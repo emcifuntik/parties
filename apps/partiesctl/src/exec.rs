@@ -13,9 +13,13 @@
 //! send, so that the answer is the server's; where there is none (`channel
 //! show`), the command fails as NOT_FOUND.
 
+use core::fmt::Write as _;
 use core::time::Duration;
 
-use parties_core::{BulkRequest, Request, RequestError, SessionHandle, SessionState};
+use parties_core::{
+    BulkRequest, PictureError, PictureHash, PictureLookup, Request, RequestError, SessionHandle,
+    SessionState,
+};
 use parties_identity::Zeroizing;
 use parties_identity::handshake::{PasswordKdfParams, PasswordKey};
 use parties_perm::{CATALOGUE, PermissionScope};
@@ -28,7 +32,7 @@ use crate::command::{
 };
 use crate::connect;
 use crate::error::CtlError;
-use crate::output::{Names, Output, PermissionRow, Status};
+use crate::output::{Names, Output, PermissionRow, ServerPicture, Status};
 use crate::settings::LimitName;
 
 /// The most rows `--all` collects before it stops: a listing is held in
@@ -41,6 +45,10 @@ pub const FOLLOW_INTERVAL: Duration = Duration::from_secs(2);
 /// The length of the random salt of a new join password, in bytes.
 const SALT_LEN: usize = 16;
 
+/// How long `settings picture show` waits for the server to send the
+/// picture its settings name.
+pub const PICTURE_WAIT: Duration = Duration::from_secs(20);
+
 /// What the caller does with a result. The flag says that the result
 /// continues the one before it: a later batch of `audit tail --follow`.
 pub type Emit<'a> = &'a mut dyn FnMut(&Output, &Names, bool) -> Result<(), CtlError>;
@@ -51,6 +59,8 @@ pub type Emit<'a> = &'a mut dyn FnMut(&Output, &Names, bool) -> Result<(), CtlEr
 pub struct Secrets {
     /// The new join password of `settings password`.
     pub new_password: Option<Zeroizing<String>>,
+    /// The file of `settings picture set`, checked to be a picture.
+    pub picture: Option<Bytes>,
 }
 
 /// The names a table shows next to ids, from the mirror.
@@ -123,6 +133,66 @@ impl Run<'_> {
             RoleRef::Everyone => self.state().everyone_role_id,
         }
     }
+}
+
+impl Run<'_> {
+    /// The picture the settings of the server name, as the server sends
+    /// it: asked for, and waited for at most [`PICTURE_WAIT`].
+    async fn server_picture(&self) -> Result<Option<Box<ServerPicture>>, CtlError> {
+        let deadline = tokio::time::Instant::now() + PICTURE_WAIT;
+        // Listened to before the first look, so that the picture cannot
+        // come in between.
+        let mut changes = self.session.reader().changes();
+        loop {
+            match self.session.server_picture() {
+                PictureLookup::None => return Ok(None),
+                PictureLookup::Ready(picture) => {
+                    return Ok(Some(Box::new(ServerPicture {
+                        sha512: hex(PictureHash::of(&picture.bytes).as_bytes()),
+                        format: picture_format(&picture.bytes),
+                        bytes: picture.bytes,
+                    })));
+                }
+                PictureLookup::Unavailable => {
+                    return Err(CtlError::Local(
+                        "the server did not send the picture its settings name".to_owned(),
+                    ));
+                }
+                PictureLookup::Pending => {}
+            }
+            match tokio::time::timeout_at(deadline, changes.next()).await {
+                Ok(Some(_)) => {}
+                Ok(None) => return Err(RequestError::Disconnected.into()),
+                Err(_) => return Err(RequestError::TimedOut.into()),
+            }
+        }
+    }
+}
+
+/// A picture the server refused is the server's answer; anything else is
+/// a failure on this side (the file was checked before it was sent).
+fn picture_error(error: PictureError) -> CtlError {
+    match error {
+        PictureError::Request(error) => CtlError::Request(error),
+        other => CtlError::Local(other.to_string()),
+    }
+}
+
+/// `jpeg` or `png`, as the content of a picture says.
+fn picture_format(bytes: &[u8]) -> &'static str {
+    match parties_core::pictures::check_own(bytes) {
+        Ok(v2::PictureFormat::Jpeg) => "jpeg",
+        Ok(v2::PictureFormat::Png) => "png",
+        _ => "unknown",
+    }
+}
+
+/// Lower-case hex digits.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
 }
 
 fn caps_of(base: Option<v2::LimitCaps>, edits: &[(LimitName, Option<u32>)]) -> v2::LimitCaps {
@@ -664,6 +734,28 @@ impl Run<'_> {
                     update.limit_caps = Some(caps_of(current.limit_caps, caps));
                 })
                 .await?
+            }
+            Command::PictureShow { .. } => Output::Picture(self.server_picture().await?),
+            Command::PictureSet { .. } => {
+                let bytes = secrets
+                    .picture
+                    .ok_or_else(|| CtlError::Local("the picture was not read".to_owned()))?;
+                self.session
+                    .set_server_picture(bytes.clone())
+                    .await
+                    .map_err(picture_error)?;
+                Output::Picture(Some(Box::new(ServerPicture {
+                    sha512: hex(PictureHash::of(&bytes).as_bytes()),
+                    format: picture_format(&bytes),
+                    bytes,
+                })))
+            }
+            Command::PictureRemove => {
+                self.session
+                    .remove_server_picture()
+                    .await
+                    .map_err(picture_error)?;
+                Output::Done
             }
 
             Command::ChannelList => Output::Channels(

@@ -6,6 +6,7 @@ use serde_json::json;
 
 use crate::client::{Area, Client, NETWORK, Res, SHORTLY, SOON};
 use crate::motion::{Motion, Verdict};
+use crate::png;
 use crate::press::{self, truthy};
 use crate::report::Outcome;
 use crate::screen::{self, Screen};
@@ -226,6 +227,7 @@ pub fn settings(world: &mut World) -> Res<()> {
             calm(&a);
         }
         match page {
+            "profile" => profile_picture(world, &a)?,
             "voice-and-audio" => voice_page(world, &a)?,
             "video-and-sharing" => video_page(world, &a)?,
             "hotkeys" => hotkeys_page(world, &a)?,
@@ -248,9 +250,117 @@ pub fn settings(world: &mut World) -> Res<()> {
     Ok(())
 }
 
+/// The picture of the Profile page: with one, "Remove" stands before
+/// "Change picture", which keeps its place at the edge of the card.
+fn profile_picture(world: &World, a: &Client) -> Res<()> {
+    let step = "a profile with a picture offers \"Remove\" before \"Change picture\"";
+    open_page(a, "profile")?;
+    if !a.layout()?.has("profile-change-picture") {
+        world
+            .report
+            .fail(step, "there is no #profile-change-picture");
+        return Ok(());
+    }
+    // The audit of the page may have removed the picture: choose one.
+    if !a.layout()?.has("profile-remove-picture") {
+        let file = world.scratch_file("profile.png", &png::picture(256))?;
+        a.answer_dialog("open_picture", &[&file])?;
+        a.click("profile-change-picture")?;
+        if a.wait_id("crop-save").is_ok() {
+            a.click("crop-save")?;
+            a.wait_gone("crop-save")?;
+        } else {
+            calm(a);
+        }
+    }
+    // "Remove" fades in: it is waited for.
+    let layout = a.wait_layout("the picture of the profile", NETWORK, |layout| {
+        layout.has("profile-remove-picture") && layout.has("profile-picture-file")
+    });
+    let before = layout.as_ref().is_ok_and(|layout| {
+        match (
+            layout.by_id("profile-remove-picture"),
+            layout.by_id("profile-change-picture"),
+        ) {
+            (Some(remove), Some(change)) => remove.rect.right() <= change.rect.x + 1.0,
+            _ => false,
+        }
+    });
+    world.report.add(
+        step,
+        if before { Outcome::Pass } else { Outcome::Fail },
+        match &layout {
+            Ok(layout) => format!(
+                "the card names the file \"{}\"",
+                layout.text_in("profile-picture-file")
+            ),
+            Err(fault) => fault.to_string(),
+        },
+        None,
+        &a.shot_or_none("profile-picture"),
+    );
+    Ok(())
+}
+
+/// One press on a second list while a first is open opens the second:
+/// the press that closes the open list is not lost.
+fn second_list(world: &World, a: &Client, first: &str, second: &str) -> Res<()> {
+    let step = "one press on another list while a list is open opens that list";
+    calm(a);
+    a.click(first)?;
+    let open = a.wait("the first list", SOON, |state, layout| {
+        truthy(state.at("open_list")) && layout.has("list-option-0")
+    });
+    let Ok((state, layout)) = open else {
+        world
+            .report
+            .fail(step, format!("#{first} did not open its list"));
+        calm(a);
+        return Ok(());
+    };
+    // Not where the open list lies: a press there is a press on a row.
+    let covered = match (layout.by_id(second), layout.by_id("list-popup")) {
+        (Some(field), Some(list)) => {
+            let (x, y) = field.rect.center();
+            list.rect.contains(x, y)
+        }
+        _ => false,
+    };
+    if covered || !layout.has(second) {
+        world.report.skip(
+            step,
+            format!("the open list of #{first} lies over #{second}, or it is not there"),
+        );
+        calm(a);
+        return Ok(());
+    }
+    let was = state.at("open_list").clone();
+    let pressed = press::press(a, second, "second-list", &Area::Window)?;
+    screen::discard(&pressed.motion);
+    let opened = a
+        .wait("the second list", SOON, |state, layout| {
+            truthy(state.at("open_list"))
+                && *state.at("open_list") != was
+                && layout.has("list-option-0")
+        })
+        .is_ok();
+    world.report.add(
+        step,
+        if opened { Outcome::Pass } else { Outcome::Fail },
+        format!(
+            "#{first} was open ({was}); after one press on #{second} the open list is {}",
+            a.state()?.at("open_list")
+        ),
+        None,
+        &a.shot_or_none("second-list"),
+    );
+    calm(a);
+    Ok(())
+}
+
 /// The longest a dialog takes to show with "Reduce motion" on: the
-/// short fade of the client is 120 ms, and a frame or two lie around it.
-const REDUCED_FADE_MS: f64 = 180.0;
+/// short fade of the client is 140 ms, and a frame or two lie around it.
+const REDUCED_FADE_MS: f64 = 200.0;
 
 /// Sets the "Reduce motion" switch of the Appearance page.
 fn set_reduce_motion(a: &Client, on: bool) -> Res<()> {
@@ -562,6 +672,9 @@ fn video_page(world: &World, a: &Client) -> Res<()> {
             format!("its rows: {}", rows.join(" | ")),
         );
     }
+
+    second_list(world, a, "video-share-resolution", "video-share-frame-rate")?;
+    open_page(a, "video-and-sharing")?;
 
     // The bitrate, in words, against what the roles of the user allow.
     let value = a.layout()?.text_in("video-bitrate-value");

@@ -321,9 +321,12 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
             instance::claim(&pipe).expect("answered"),
             Claim::Running
         ));
-        soon(instance::hand_over(&pipe, &Handover::Link(link.clone())))
-            .await
-            .expect("handed over");
+        assert_eq!(
+            soon(instance::hand_over(&pipe, &Handover::Link(link.clone())))
+                .await
+                .expect("handed over"),
+            instance::Delivery::Taken
+        );
     }
     #[cfg(not(windows))]
     shell.handover(Handover::Link(link.clone()));

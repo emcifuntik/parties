@@ -2768,7 +2768,8 @@ fn the_first_run_makes_a_key_on_this_device() {
         view.onboarding,
         Some(Onboarding::Backup(crate::model::BackupPhrase {
             words: words.clone(),
-            written: false
+            written: false,
+            in_passkey: false,
         }))
     );
     assert!(matches!(

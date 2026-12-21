@@ -226,6 +226,7 @@ pub const fn key_cancelled(task: KeyTask) -> &'static str {
         KeyTask::Restore => "Cancelled. Nothing was restored.",
         KeyTask::Unlock => "Cancelled. Your key is still locked.",
         KeyTask::Add => "Cancelled. No key was added.",
+        KeyTask::Reveal => "Cancelled. The recovery phrase was not shown.",
     }
 }
 

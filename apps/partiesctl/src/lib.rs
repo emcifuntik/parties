@@ -116,6 +116,8 @@ use std::io::{BufRead, Read as _, Write};
 use std::path::Path;
 
 use parties_identity::{PublicKey, Zeroizing};
+use parties_proto::bytes::Bytes;
+use parties_proto::limits::MAX_PICTURE_LEN;
 
 pub use crate::cli::{Parsed, UsageError};
 pub use crate::command::{Command, Invocation};
@@ -240,7 +242,45 @@ fn secrets(
             Source::File(path) => first_line(&mut open_file(path)?, &path.display().to_string())?,
         });
     }
+    match &invocation.command {
+        Command::PictureSet { file } => secrets.picture = Some(read_picture(file)?),
+        // Said before anything is sent, not after the picture came.
+        Command::PictureShow { out: Some(path) } if path.exists() => {
+            return Err(usage(format!(
+                "{}: the file exists and is not replaced",
+                path.display()
+            )));
+        }
+        _ => {}
+    }
     Ok((join, secrets))
+}
+
+/// Reads the file of `settings picture set` and checks it is a picture a
+/// server takes: 256 by 256 pixels, JPEG or PNG, at most 128 KiB. A file
+/// that is not is a mistake of the command line; nothing is sent.
+fn read_picture(path: &Path) -> Result<Bytes, CtlError> {
+    let limit = u64::try_from(MAX_PICTURE_LEN + 1).unwrap_or(u64::MAX);
+    let mut bytes = Vec::new();
+    open_file(path)?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|error| CtlError::Local(format!("{}: {error}", path.display())))?;
+    parties_core::pictures::check_own(&bytes)
+        .map_err(|error| usage(format!("{}: {error}", path.display())))?;
+    Ok(Bytes::from(bytes))
+}
+
+/// Writes the picture `settings picture show --out` names. An existing
+/// file is not replaced.
+fn write_picture(path: &Path, bytes: &[u8]) -> Result<(), CtlError> {
+    let failed = |error: std::io::Error| CtlError::Local(format!("{}: {error}", path.display()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(failed)?;
+    file.write_all(bytes).map_err(failed)
 }
 
 fn identity_output(key: &PublicKey) -> Output {
@@ -272,6 +312,11 @@ fn carry_out(invocation: &Invocation, io: &mut Io<'_>) -> Result<(), CtlError> {
     let options = &invocation.options;
     let as_json = options.json;
     let mut emit = |output: &Output, names: &Names, continuation: bool| {
+        if let (Output::Picture(Some(picture)), Command::PictureShow { out: Some(path) }) =
+            (output, &invocation.command)
+        {
+            write_picture(path, &picture.bytes)?;
+        }
         let text = match output {
             // A later batch of a followed log: rows without the header.
             Output::Audit { entries, .. } if continuation && !as_json => {

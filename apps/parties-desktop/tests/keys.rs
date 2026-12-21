@@ -39,7 +39,18 @@ async fn create(model: &ShellModel, home: KeyHome) {
     model.onboarding_name_signal().set("Mila".to_owned());
     model.dispatch(Command::SetKeyHome(home));
     model.dispatch(Command::CreateIdentity);
-    shows(model, "the identity", |state| state.onboarding.is_none()).await;
+    // A key in a passkey has a recovery phrase to write down first (doc
+    // 13, 7.2); a key on a hardware key has none.
+    let state = shows(model, "the identity", |state| {
+        state.onboarding.is_none() || matches!(state.onboarding, Some(Onboarding::Backup(_)))
+    })
+    .await;
+    if state.onboarding.is_some() {
+        assert_eq!(home, KeyHome::Passkey, "only a passkey has words");
+        model.dispatch(Command::SetPhraseWritten(true));
+        model.dispatch(Command::FinishBackup);
+        shows(model, "the identity", |state| state.onboarding.is_none()).await;
+    }
 }
 
 /// Comes into a new server as its owner.
@@ -206,7 +217,7 @@ async fn a_passkey_identity_is_asked_once_for_this_device() {
     assert_eq!(model.snapshot().onboarding, None);
     model.dispatch(Command::ShowRecoveryPhrase);
     let state = shows(&model, "the recovery phrase", |state| {
-        state.key_dialog.is_some()
+        matches!(state.key_dialog, Some(KeyDialog::RecoveryPhrase(_)))
     })
     .await;
     let Some(KeyDialog::RecoveryPhrase(words)) = state.key_dialog else {
@@ -215,7 +226,9 @@ async fn a_passkey_identity_is_asked_once_for_this_device() {
     let output = FakeAuthenticator::output_of(FIRST_MADE.1);
     let (phrase, _) = passkey::unlock(output.expose(), None).expect("nothing to match");
     assert_eq!(words.join(" "), phrase.expose().as_str());
-    assert_eq!(fakes.authenticator.calls().len(), 2);
+    // The start asked nothing; the words were shown after the passkey
+    // was asked once more.
+    assert_eq!(fakes.authenticator.calls().len(), 3);
     settled(&shell).await;
     soon(shell.stop()).await;
 

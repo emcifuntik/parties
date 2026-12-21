@@ -137,7 +137,11 @@ names its files:
   logical pixels and maximised: nothing outside the window, no text out
   of its box, no text given far less or far more room than its length
   needs, no two children of a row or a column over each other, and what
-  holds more than it shows scrolls. The dialogs a scenario opens by name
+  holds more than it shows scrolls. A text of the class `excerpt` (a
+  quoted message, a line of a notice) is cut by design: the rule about
+  the room of a text passes it by. What stands at the right edge of a
+  bar (`screen::right_edge_holds`) keeps its distance to that edge at
+  the smallest size. The dialogs a scenario opens by name
   (the share picker, the camera menu, the join dialog, the crop dialog)
   get the same at every size (`screen::audit_overlay`); what a pressed
   control opens is audited at the usual size and at the smallest.
@@ -150,7 +154,12 @@ names its files:
   and by a press beside it; a switch is put back. Every list is opened
   once more at the smallest size of the window. What changes by itself
   is not the effect of a press: a field such as `latency_ms`, or a
-  notice that goes away while the press is recorded.
+  notice that goes away while the press is recorded. The emoji picker
+  (`#emoji-picker`, `emoji_picker` in the state) is a layer like a menu.
+  A control whose press only brings a notice is pressed twice: the
+  second time with no notice left and with the recording cut to the
+  place where the notice comes, so the verdict is about the notice
+  (`screen::notice`).
 - **Motion** (`src/motion.rs`, the verdict in
   `crates/parties-ui/src/mcp/sheet.rs`): what comes, goes or moves is
   recorded frame by frame, and each frame is placed on the way from the
@@ -164,7 +173,15 @@ names its files:
   counting its frames. Record the thing
   that moves and nothing else: a bar that appears at once beside a
   sliding switch makes the recording a jump cut (`screen::switch`
-  records the pill of the switch for that reason).
+  records the pill of the switch for that reason). The movements of the
+  client take 140, 220, 320 or 480 ms (`client::LONGEST_MOTION`): what
+  left is in the layout for that long, so "it is gone" is waited for
+  (`Client::wait_gone`, `wait_layout`), never read at once.
+- **The first frame of a window**: every client records its main window
+  from the first answer of its MCP server (`Client::take_opening`);
+  `scenarios::opened_complete` passes when the first frame it has is the
+  settled picture, and skips when the window had presented many frames
+  before the recording began.
 - **Motion on a live picture**: a window that shows a stream or a
   camera preview presents most frames without the recorder seeing them.
   `Motion::unseen` tells such a recording, and its step is skipped with
@@ -230,10 +247,17 @@ fixed its check passes; do not weaken a check to make a run green.
 ## Limits
 
 - A run types faster than a person: the server lets a member send five
-  messages in five seconds. A message it did not take says "Not sent";
-  the scenarios then wait and press "Try again" (`scenarios::sent`) and
-  the report says that they did.
-
+  messages in five seconds. A message it did not take says "Not sent."
+  and why; the scenarios then wait and press "Try again"
+  (`scenarios::sent`) and the report says that they did, with the line
+  it read. The `chat` scenario sends such a burst on purpose. The slow
+  mode of one channel is set by `partiesctl` only, never from the
+  window, so it is not what refuses there.
+- The rows of the other members in the list of a room and the picture
+  of a party in the switcher have no id: the first is found beside
+  `#own-room-row`, the second is read from the state.
+- The first frame of a second window (a popped-out stream) is not
+  judged: it shows a live picture, which the recorder does not see.
 - A text that ends in an ellipsis and lost only a few letters is not
   found: the toolkit does not say how wide a text would be, so the audit
   goes by how many pixels a letter of that size usually takes.

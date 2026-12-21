@@ -436,6 +436,69 @@ pub fn members(world: &mut World) -> Res<(Arc<Client>, Arc<Client>)> {
     Ok((a, b))
 }
 
+/// The most frames a window may have drawn before its recording began
+/// for the recording to say how it opened: a way in of the client takes
+/// 480 ms at most, some thirty frames.
+const OPENING_SEEN_WITHIN: u64 = 30;
+
+/// The part of the window that may differ between the first recorded
+/// frame and the settled one: a caret, a dot that says a party answers,
+/// a line that arrived. A view that fades or rises in differs in most of
+/// the window.
+const OPENING_SAME: f64 = 0.02;
+
+/// The window of `client` opened complete: the first frame the runner
+/// recorded of it (`Client::start` records before anything else is
+/// asked) is the picture it settled on. Judged once for each start of a
+/// client; `what` names the window in the report.
+pub fn opened_complete(world: &World, client: &Client, what: &str) {
+    let step = format!("the first frame of {what} is the settled one");
+    let opening = match client.take_opening() {
+        None => return,
+        Some(Err(fault)) => {
+            world.report.skip(
+                &step,
+                format!("the window could not be recorded as it opened: {fault}"),
+            );
+            return;
+        }
+        Some(Ok(opening)) => opening,
+    };
+    let motion = &opening.motion;
+    if opening.drawn_before > OPENING_SEEN_WITHIN {
+        world.report.add(
+            &step,
+            Outcome::Skip,
+            format!(
+                "the window had drawn {} frames when the runner reached it: a way in would have been over \
+                 ({})",
+                opening.drawn_before,
+                motion.summary()
+            ),
+            None,
+            std::slice::from_ref(&motion.sheet),
+        );
+        return;
+    }
+    world.report.add(
+        &step,
+        if motion.total_pixels < OPENING_SAME {
+            Outcome::Pass
+        } else {
+            Outcome::Fail
+        },
+        format!(
+            "{:.2} % of the window differs between the first recorded frame and the last; the window had \
+             drawn {} frame(s) when the recording began ({})",
+            motion.total_pixels * 100.0,
+            opening.drawn_before,
+            motion.summary()
+        ),
+        None,
+        std::slice::from_ref(&motion.sheet),
+    );
+}
+
 /// The id of the message whose text contains `text`, as the window lists
 /// it.
 #[must_use]
@@ -458,30 +521,67 @@ const SEND_AGAIN_AFTER: Duration = Duration::from_millis(5500);
 /// How long a refusal of a sent message takes to show.
 const REFUSAL_SHOWS: Duration = Duration::from_millis(400);
 
+/// The "Try again" links of the messages that were not sent, as the
+/// window lists them: `message-{id}-retry`.
+#[must_use]
+pub fn retry_links(layout: &Layout) -> Vec<String> {
+    layout
+        .with_prefix("message-")
+        .into_iter()
+        .filter_map(|node| node.id.clone())
+        .filter(|id| id.ends_with("-retry"))
+        .collect()
+}
+
+/// What the line under a message that was not sent says, by its "Try
+/// again" link: "Not sent. You are writing too fast. You can write again
+/// in 4 s."
+#[must_use]
+pub fn failure_line(layout: &Layout, retry_link: &str) -> String {
+    let line = retry_link
+        .strip_suffix("-retry")
+        .map_or_else(String::new, |message| format!("{message}-failure"));
+    layout.text_in(&line)
+}
+
+/// Whether the line of a message that was not sent says why: more than
+/// the two words.
+#[must_use]
+pub fn says_why(line: &str) -> bool {
+    line.strip_prefix("Not sent. ")
+        .is_some_and(|reason| reason.trim().len() >= 8)
+}
+
 /// After a message was sent: a run types faster than the server lets a
 /// member send (five messages in five seconds). A message the server did
-/// not take says "Not sent" with "Try again" beside it; the run does
-/// what a person would, waits and presses it, and says so in the report.
+/// not take says "Not sent" and why, with "Try again" beside it; the run
+/// does what a person would, waits and presses it, and says so in the
+/// report with the reason it read.
 ///
 /// # Errors
 ///
 /// When the client cannot be driven.
 pub fn sent(world: &World, client: &Client) -> Res<()> {
-    let retry = |layout: &Layout| -> Option<String> {
-        layout
-            .with_prefix("message-")
-            .into_iter()
-            .filter_map(|node| node.id.clone())
-            .find(|id| id.ends_with("-retry"))
-    };
-    let Ok(layout) =
-        client.wait_layout("a refusal", REFUSAL_SHOWS, |layout| retry(layout).is_some())
-    else {
+    let Ok(layout) = client.wait_layout("a refusal", REFUSAL_SHOWS, |layout| {
+        !retry_links(layout).is_empty()
+    }) else {
         return Ok(());
     };
-    let Some(link) = retry(&layout) else {
+    let Some(link) = retry_links(&layout).into_iter().next() else {
         return Ok(());
     };
+    let line = failure_line(&layout, &link);
+    world.report.add(
+        "a message the server did not take says why",
+        if says_why(&line) {
+            Outcome::Pass
+        } else {
+            Outcome::Fail
+        },
+        format!("under the message: \"{line}\""),
+        None,
+        &client.shot_or_none("not-sent"),
+    );
     std::thread::sleep(SEND_AGAIN_AFTER);
     client.click(&link)?;
     let went = client
@@ -490,8 +590,10 @@ pub fn sent(world: &World, client: &Client) -> Res<()> {
     world.report.add(
         "a message the server did not take at once goes with \"Try again\"",
         if went { Outcome::Pass } else { Outcome::Fail },
-        "the sender saw \"Not sent\" without a reason (the server lets a member send five messages in five \
-         seconds), waited and pressed \"Try again\"",
+        format!(
+            "the sender saw \"{line}\" (the server lets a member send five messages in five seconds), \
+             waited and pressed \"Try again\""
+        ),
         None,
         &client.shot_or_none("sent-again"),
     );
@@ -554,6 +656,25 @@ mod tests {
             &json!({"scale_factor": 1.0, "width": 100.0, "height": 100.0, "nodes": nodes}),
         );
         assert_eq!(phrase_shown(&layout), ["ocean", "", "zebra"]);
+    }
+
+    #[test]
+    fn a_line_of_a_message_that_was_not_sent_says_why_or_not() {
+        let layout = Layout::from_json(
+            &json!({"scale_factor": 1.0, "width": 100.0, "height": 100.0, "nodes": [
+                {"i": 0, "p": null, "d": 0, "tag": "Text", "id": "message-12-failure",
+                 "text": "Not sent. You are writing too fast. You can write again in 4 s.",
+                 "x": 0, "y": 0, "w": 10, "h": 10},
+                {"i": 1, "p": null, "d": 0, "tag": "Row", "id": "message-12-retry", "x": 0, "y": 20, "w": 10, "h": 10},
+                {"i": 2, "p": null, "d": 0, "tag": "Text", "id": "message-text-12", "text": "hello", "x": 0, "y": 40, "w": 10, "h": 10}
+            ]}),
+        );
+        assert_eq!(retry_links(&layout), ["message-12-retry"]);
+        let line = failure_line(&layout, "message-12-retry");
+        assert!(says_why(&line), "{line}");
+        assert!(!says_why("Not sent"));
+        assert!(!says_why("Not sent. "));
+        assert_eq!(failure_line(&layout, "message-13-retry"), "");
     }
 
     #[test]

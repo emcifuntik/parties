@@ -1014,28 +1014,40 @@ async fn the_window_shows_one_of_two_parties_and_switches() {
         .join_code_dialog_signal()
         .set(cinema.link(None).to_code().to_string());
     live.dispatch(Command::ContinueJoin);
+    // The name, the channels and the cards come from separate answers:
+    // what is shown is waited for whole, not read at the first of them.
     let state = live
-        .until("the second party", |state| {
-            state.party.name == "Cinema Sunday"
-        })
+        .until(
+            "the second party with its channels, both connected",
+            |state| {
+                state.party.name == "Cinema Sunday"
+                    && state
+                        .text_channels
+                        .first()
+                        .is_some_and(|c| c.name == "films")
+                    && state.home.parties.len() == 2
+                    && state
+                        .home
+                        .parties
+                        .iter()
+                        .all(|card| card.link.is_connected())
+            },
+        )
         .await;
     let second = party_of(state.switcher.view);
     let _cinema_peer = cinema.peer().await;
     assert_ne!(first, second);
-    assert_eq!(state.text_channels[0].name, "films");
-    assert_eq!(state.home.parties.len(), 2);
-    assert!(
-        state
-            .home
-            .parties
-            .iter()
-            .all(|card| card.link.is_connected())
-    );
 
     live.dispatch(Command::ShowView(View::Party(first)));
-    let state = live.state();
-    assert_eq!(state.party.name, "Night Shift");
-    assert_eq!(state.text_channels[0].name, "general");
+    let state = live
+        .until("the first party in front", |state| {
+            state.party.name == "Night Shift"
+                && state
+                    .text_channels
+                    .first()
+                    .is_some_and(|c| c.name == "general")
+        })
+        .await;
     assert_eq!(state.switcher.connected, Some(first));
 }
 

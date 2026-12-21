@@ -23,6 +23,15 @@
 //! another account ([`ClaimError::Foreign`]) is handed nothing, and the
 //! client starts as the first of its own account, without the check.
 //!
+//! The first client answers each handover with one byte: taken, or
+//! "leaving" once its window closed and it is on its way out. A client
+//! that is ending still owns the pipe for a while, and a start that handed
+//! it something and ended would leave the user with nothing. So a start
+//! that is told "leaving", or that reaches a pipe nobody answers on, waits
+//! ([`claim_or_hand_over`]) until the pipe is free and becomes the first
+//! client itself, for [`TAKEOVER_TIMEOUT`] at most; after that it says why
+//! it could not start rather than end as if it had handed over.
+//!
 //! Only Windows has the pipe; elsewhere [`claim`] says
 //! [`ClaimError::Unsupported`] and the client runs without the check. The
 //! macOS shell will use a socket in the data directory behind the same
@@ -44,6 +53,19 @@ pub const MAX_HANDOVER_LEN: usize = 1024;
 /// and how long a second start tries to deliver one.
 pub const HANDOVER_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long a start waits for a client of its data directory that is
+/// ending to let the directory go: longer than such a client takes to
+/// stop its engine and its runtime.
+pub const TAKEOVER_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How often a start that waits for a client that is ending looks again.
+pub const TAKEOVER_RETRY: Duration = Duration::from_millis(50);
+
+/// The answer of the first client to a handover it took.
+const TAKEN: u8 = b'+';
+/// The answer of the first client that is ending: it took nothing.
+const LEAVING: u8 = b'-';
+
 /// What a second start hands to the first.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Handover {
@@ -61,6 +83,25 @@ impl core::fmt::Debug for Handover {
             Self::Link(_) => "Link(...)",
         })
     }
+}
+
+/// What the first client answered to a handover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// It took the handover: the start that sent it ends.
+    Taken,
+    /// It is ending and took nothing, or it closed the pipe without an
+    /// answer.
+    Leaving,
+}
+
+/// The outcome of [`claim_or_hand_over`].
+#[derive(Debug)]
+pub enum Start {
+    /// This is the first client of the data directory now: it listens.
+    Primary(Listener),
+    /// The client that runs took the handover: this start ends.
+    HandedOver,
 }
 
 /// Why a message is not a handover.
@@ -151,6 +192,10 @@ pub enum ClaimError {
     /// The system refused.
     #[error("the pipe of the client could not be used: {0}")]
     Io(#[from] std::io::Error),
+    /// The client of the data directory neither took the handover nor
+    /// let the directory go in this time.
+    #[error("the client that runs neither took this start nor ended within {0:?}")]
+    Stuck(Duration),
 }
 
 /// The outcome of [`claim`].
@@ -164,6 +209,58 @@ pub enum Claim {
 
 pub use platform::{Listener, claim, hand_over};
 
+/// Whether the bytes read so far hold a whole handover: its two lines
+/// ended. The pipe stays open for the answer, so the end of the message
+/// is not the end of the stream.
+fn complete(bytes: &[u8]) -> bool {
+    bytes.iter().filter(|byte| **byte == b'\n').count() >= 2
+}
+
+/// Becomes the first client of the data directory whose pipe is `name`,
+/// or hands `handover` to the client that is. A client that is ending
+/// answers that it takes nothing, or no longer answers at all: then this
+/// start waits until the pipe is free and takes it, for `limit` at most.
+/// Must be called inside a tokio runtime.
+///
+/// # Errors
+///
+/// [`ClaimError::Stuck`] when the client that runs neither took the
+/// handover nor let the pipe go within `limit`; [`ClaimError::Foreign`]
+/// when another account holds the pipe; [`ClaimError::Unsupported`]
+/// where there is no pipe; [`ClaimError::Io`] when the pipe can neither
+/// be made nor reached at the first try.
+pub async fn claim_or_hand_over(
+    name: &str,
+    handover: &Handover,
+    limit: Duration,
+) -> Result<Start, ClaimError> {
+    let deadline = tokio::time::Instant::now() + limit;
+    // Once a client was found, a pipe that cannot be reached is one that
+    // is being taken down: it is tried again.
+    let mut found = false;
+    loop {
+        match claim(name) {
+            Ok(Claim::Primary(listener)) => return Ok(Start::Primary(listener)),
+            Ok(Claim::Running) => {
+                found = true;
+                match hand_over(name, handover).await {
+                    Ok(Delivery::Taken) => return Ok(Start::HandedOver),
+                    Err(error @ (ClaimError::Foreign | ClaimError::Unsupported)) => {
+                        return Err(error);
+                    }
+                    Ok(Delivery::Leaving) | Err(ClaimError::Io(_) | ClaimError::Stuck(_)) => {}
+                }
+            }
+            Err(ClaimError::Io(_)) if found => {}
+            Err(error) => return Err(error),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(ClaimError::Stuck(limit));
+        }
+        tokio::time::sleep(TAKEOVER_RETRY).await;
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use std::io;
@@ -171,7 +268,10 @@ mod platform {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 
-    use super::{Claim, ClaimError, HANDOVER_TIMEOUT, Handover, MAX_HANDOVER_LEN, decode, encode};
+    use super::{
+        Claim, ClaimError, Delivery, HANDOVER_TIMEOUT, Handover, LEAVING, MAX_HANDOVER_LEN, TAKEN,
+        complete, decode, encode,
+    };
     use crate::os::windows::win32::pipe_server_is_this_user;
 
     /// `ERROR_PIPE_BUSY`: every instance of the pipe is taken right now.
@@ -214,14 +314,15 @@ mod platform {
         }
     }
 
-    /// Delivers `handover` to the client that owns the pipe `name`.
+    /// Delivers `handover` to the client that owns the pipe `name`, and
+    /// says what it answered.
     ///
     /// # Errors
     ///
     /// [`ClaimError::Io`] when nobody takes it within [`HANDOVER_TIMEOUT`],
     /// [`ClaimError::Foreign`] when the pipe is another account's: nothing
     /// is written then.
-    pub async fn hand_over(name: &str, handover: &Handover) -> Result<(), ClaimError> {
+    pub async fn hand_over(name: &str, handover: &Handover) -> Result<Delivery, ClaimError> {
         let deliver = async {
             let mut client = loop {
                 match ClientOptions::new().open(name) {
@@ -235,15 +336,23 @@ mod platform {
             // A link is a credential: it goes to a client of this user
             // or nowhere.
             if !pipe_server_is_this_user(&client) {
-                return Ok(false);
+                return Ok(None);
             }
             client.write_all(&encode(handover)).await?;
-            client.shutdown().await?;
-            Ok(true)
+            // One byte back. A client that closes its end without one
+            // ended before it could take anything.
+            let mut answer = [0_u8; 1];
+            let delivery = match client.read(&mut answer).await {
+                Ok(1) if answer[0] == TAKEN => Delivery::Taken,
+                Ok(_) => Delivery::Leaving,
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Delivery::Leaving,
+                Err(error) => return Err(error),
+            };
+            Ok(Some(delivery))
         };
         match tokio::time::timeout(HANDOVER_TIMEOUT, deliver).await {
-            Ok(Ok(true)) => Ok(()),
-            Ok(Ok(false)) => Err(ClaimError::Foreign),
+            Ok(Ok(Some(delivery))) => Ok(delivery),
+            Ok(Ok(None)) => Err(ClaimError::Foreign),
             Ok(Err(error)) => Err(ClaimError::Io(error)),
             Err(_) => Err(ClaimError::Io(io::ErrorKind::TimedOut.into())),
         }
@@ -251,9 +360,11 @@ mod platform {
 
     impl Listener {
         /// Takes handovers until the task is dropped: each one that reads
-        /// as a handover goes to `on`; anything else is dropped. One
-        /// client is served at a time, each within [`HANDOVER_TIMEOUT`].
-        pub async fn serve(mut self, on: impl Fn(Handover) + Send + Sync) {
+        /// as a handover goes to `on`, which says whether it took it (a
+        /// client that is ending takes nothing), and the start that sent
+        /// it is told; anything else is dropped. One client is served at
+        /// a time, each within [`HANDOVER_TIMEOUT`].
+        pub async fn serve(mut self, on: impl Fn(Handover) -> bool + Send + Sync) {
             loop {
                 if self.server.connect().await.is_err() {
                     tracing::warn!("the single-instance pipe stopped listening");
@@ -263,44 +374,61 @@ mod platform {
                 let next = ServerOptions::new()
                     .reject_remote_clients(true)
                     .create(&self.name);
-                let connected = match next {
+                let mut connected = match next {
                     Ok(next) => core::mem::replace(&mut self.server, next),
                     Err(error) => {
                         tracing::warn!(%error, "the single-instance pipe could not be renewed");
                         return;
                     }
                 };
-                match tokio::time::timeout(HANDOVER_TIMEOUT, read(connected)).await {
-                    // A start that only looked whether a client runs.
-                    Ok(Ok(bytes)) if bytes.is_empty() => {}
-                    Ok(Ok(bytes)) => match decode(&bytes) {
-                        Ok(handover) => on(handover),
-                        Err(error) => tracing::warn!(%error, "a handover was refused"),
-                    },
-                    Ok(Err(error)) => tracing::warn!(%error, "a handover could not be read"),
-                    Err(_) => tracing::warn!("a handover took too long"),
+                let served = async {
+                    match read(&mut connected).await {
+                        // A start that only looked whether a client runs.
+                        Ok(bytes) if bytes.is_empty() => {}
+                        Ok(bytes) => match decode(&bytes) {
+                            Ok(handover) => {
+                                let answer = if on(handover) { TAKEN } else { LEAVING };
+                                // A start that went away meanwhile needs
+                                // no answer.
+                                let _ = connected.write_all(&[answer]).await;
+                            }
+                            Err(error) => tracing::warn!(%error, "a handover was refused"),
+                        },
+                        Err(error) => tracing::warn!(%error, "a handover could not be read"),
+                    }
+                };
+                if tokio::time::timeout(HANDOVER_TIMEOUT, served)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("a handover took too long");
                 }
             }
         }
     }
 
-    /// Everything a client writes before it closes its end, up to one
-    /// byte more than a handover may have.
-    async fn read(pipe: NamedPipeServer) -> io::Result<Vec<u8>> {
+    /// What a client writes until its message is whole or it closes its
+    /// end, up to one byte more than a handover may have.
+    async fn read(pipe: &mut NamedPipeServer) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::with_capacity(MAX_HANDOVER_LEN + 1);
-        let mut limited = pipe.take(MAX_HANDOVER_LEN as u64 + 1);
-        match limited.read_to_end(&mut bytes).await {
-            Ok(_) => Ok(bytes),
-            // A client that closed its end: what it wrote is all there is.
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(bytes),
-            Err(error) => Err(error),
+        let mut chunk = [0_u8; 256];
+        while !complete(&bytes) && bytes.len() <= MAX_HANDOVER_LEN {
+            match pipe.read(&mut chunk).await {
+                Ok(0) => break,
+                Ok(count) => bytes.extend_from_slice(&chunk[..count]),
+                // A client that closed its end: what it wrote is all there
+                // is.
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
+                Err(error) => return Err(error),
+            }
         }
+        Ok(bytes)
     }
 }
 
 #[cfg(not(windows))]
 mod platform {
-    use super::{Claim, ClaimError, Handover};
+    use super::{Claim, ClaimError, Delivery, Handover};
 
     /// The listening end of the first client. Never made on this system.
     #[derive(Debug)]
@@ -320,13 +448,13 @@ mod platform {
     /// # Errors
     ///
     /// Always [`ClaimError::Unsupported`].
-    pub async fn hand_over(_name: &str, _handover: &Handover) -> Result<(), ClaimError> {
+    pub async fn hand_over(_name: &str, _handover: &Handover) -> Result<Delivery, ClaimError> {
         Err(ClaimError::Unsupported)
     }
 
     impl Listener {
         /// Never called: there is no listener on this system.
-        pub async fn serve(self, _on: impl Fn(Handover) + Send + Sync) {}
+        pub async fn serve(self, _on: impl Fn(Handover) -> bool + Send + Sync) {}
     }
 }
 
@@ -437,12 +565,16 @@ mod tests {
             listener.serve(move |handover| {
                 got.lock().expect("the list").push(handover);
                 let _ = seen.send(());
+                true
             })
         });
 
         // The probe of `claim` above connected and said nothing: dropped.
         // Then three starts, one after the other, and garbage in between.
-        hand_over(&name, &Handover::Activate).await.expect("taken");
+        assert_eq!(
+            hand_over(&name, &Handover::Activate).await.expect("taken"),
+            Delivery::Taken
+        );
         each.recv().await.expect("the first arrived");
         {
             use tokio::io::AsyncWriteExt as _;
@@ -487,5 +619,97 @@ mod tests {
         .await
         .expect("the pipe is free once its owner is gone");
         drop(again);
+    }
+
+    #[test]
+    fn a_message_is_whole_once_its_two_lines_end() {
+        let message = encode(&Handover::Activate);
+        assert!(complete(&message));
+        for part in 0..message.len() {
+            assert!(!complete(&message[..part]), "{part}");
+        }
+    }
+
+    /// A first client on its own pipe whose `on` answers `takes`, with
+    /// what it was handed and the task that serves it.
+    #[cfg(windows)]
+    fn first_client(
+        name: &str,
+        takes: bool,
+    ) -> (
+        std::sync::Arc<std::sync::Mutex<Vec<Handover>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use std::sync::{Arc, Mutex};
+
+        let Claim::Primary(listener) = claim(name).expect("claimed") else {
+            panic!("nobody else has this directory");
+        };
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let serving = tokio::spawn({
+            let got = Arc::clone(&got);
+            listener.serve(move |handover| {
+                got.lock().expect("the list").push(handover);
+                takes
+            })
+        });
+        (got, serving)
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_start_hands_over_to_a_client_that_takes_it() {
+        let temp = tempfile::tempdir().expect("a directory");
+        let name = pipe_name(temp.path());
+        let (got, serving) = first_client(&name, true);
+        let start = claim_or_hand_over(&name, &Handover::Link(link()), TAKEOVER_TIMEOUT)
+            .await
+            .expect("an outcome");
+        assert!(matches!(start, Start::HandedOver), "{start:?}");
+        assert_eq!(*got.lock().expect("the list"), [Handover::Link(link())]);
+        serving.abort();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_start_waits_for_a_client_that_is_ending_and_takes_its_place() {
+        let temp = tempfile::tempdir().expect("a directory");
+        let name = pipe_name(temp.path());
+        // The window of the first client closed: it takes nothing, and it
+        // lets the pipe go a while later.
+        let (got, serving) = first_client(&name, false);
+        let ending = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            serving.abort();
+            let _ = serving.await;
+        });
+        let start = claim_or_hand_over(&name, &Handover::Activate, TAKEOVER_TIMEOUT)
+            .await
+            .expect("an outcome");
+        // Before the fix the start ended here, as if it had handed over.
+        let Start::Primary(listener) = start else {
+            panic!("the start ended with a client that was ending: {start:?}");
+        };
+        assert!(
+            !got.lock().expect("the list").is_empty(),
+            "the ending client was asked first"
+        );
+        ending.await.expect("ended");
+        drop(listener);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_client_that_neither_takes_a_start_nor_ends_is_not_waited_for_forever() {
+        let temp = tempfile::tempdir().expect("a directory");
+        let name = pipe_name(temp.path());
+        let (_got, serving) = first_client(&name, false);
+        let limit = Duration::from_millis(300);
+        let outcome = claim_or_hand_over(&name, &Handover::Activate, limit).await;
+        assert!(
+            matches!(outcome, Err(ClaimError::Stuck(waited)) if waited == limit),
+            "{outcome:?}"
+        );
+        serving.abort();
     }
 }

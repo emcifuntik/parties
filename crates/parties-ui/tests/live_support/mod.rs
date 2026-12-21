@@ -74,7 +74,13 @@ use tokio::task::JoinHandle;
 
 /// The longest any step of a test may take. Far above what loopback needs,
 /// so that a slow machine does not fail a test, and far below forever.
-pub const STEP: Duration = Duration::from_secs(10);
+///
+/// A minute: the tests of a file run side by side, each with a server, an
+/// engine and a runtime of four threads, and a build may run next to
+/// them. A step that takes 50 ms alone was seen to take more than ten
+/// seconds then, and nothing a test asserts is about how long a step
+/// took: this only bounds a wait for something that has to happen.
+pub const STEP: Duration = Duration::from_secs(60);
 
 /// Awaits `future`, and fails the test when it does not finish in time.
 pub async fn soon<T>(future: impl Future<Output = T>) -> T {
@@ -737,7 +743,13 @@ impl Live {
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "the window never showed: {what}"
+                "the window never showed: {what}; it shows the view {:?}, the join dialog \
+                 {:?}, the trust dialog {:?}, the prompt {:?} and the notices {:?}",
+                state.switcher.view,
+                state.join,
+                state.trust,
+                state.prompt,
+                state.toasts
             );
             tokio::time::sleep(POLL).await;
         }

@@ -330,6 +330,19 @@ pub enum Command {
         /// As above.
         revision: Option<u64>,
     },
+    /// `settings picture show [--out FILE]`
+    PictureShow {
+        /// Where to write the file of the picture; `None` shows only what
+        /// it is.
+        out: Option<PathBuf>,
+    },
+    /// `settings picture set FILE`
+    PictureSet {
+        /// The file: 256 by 256 pixels, JPEG or PNG, at most 128 KiB.
+        file: PathBuf,
+    },
+    /// `settings picture remove`
+    PictureRemove,
 
     /// `channel list`
     ChannelList,

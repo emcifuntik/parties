@@ -1308,6 +1308,32 @@ fn member_commands() {
 }
 
 #[test]
+fn the_picture_of_the_server() {
+    assert_eq!(
+        command(&["settings", "picture", "show"]),
+        Command::PictureShow { out: None }
+    );
+    assert_eq!(
+        command(&["settings", "picture", "show", "--out", "party.png"]),
+        Command::PictureShow {
+            out: Some(PathBuf::from("party.png"))
+        }
+    );
+    assert_eq!(
+        command(&["settings", "picture", "set", "party.png"]),
+        Command::PictureSet {
+            file: PathBuf::from("party.png")
+        }
+    );
+    assert_eq!(
+        command(&["settings", "picture", "remove"]),
+        Command::PictureRemove
+    );
+    assert!(refused(&["settings", "picture", "set"]).contains("required"));
+    assert!(refused(&["settings", "picture"]).contains("show"));
+}
+
+#[test]
 fn member_mistakes() {
     assert!(refused(&["member", "kick"]).contains("required"));
     assert!(refused(&["member", "kick", "jonas"]).contains("positive whole number"));

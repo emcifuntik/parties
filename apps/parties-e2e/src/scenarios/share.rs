@@ -759,74 +759,69 @@ pub fn share(world: &mut World) -> Res<()> {
         &Screen {
             name: "stream view",
             root: Some("stream-view"),
-            // The next scenario opens these; the sound row is inert
-            // without sound.
+            // The next scenario opens the first two; the sound row is
+            // inert without sound; "Back" leaves the stream, and has its
+            // own step below.
             skip: &[
                 "stream-pop-out",
                 "stream-fullscreen",
                 "stream-mute",
                 "stream-volume",
+                "stream-back",
             ],
             inert: &["stream-sound"],
             ..Screen::default()
         },
         &watching_stream,
     )?;
-    // Back to the room's stage without leaving the room: by Escape, or
-    // by a control of the stream view that says so.
+    // What stands at the right edge of the bar over the stream stays
+    // there in the smallest window.
     watch(&b, a_user)?;
-    b.escape()?;
-    let mut closed = b
-        .wait_state(
-            "the stream view to close",
-            Duration::from_millis(1500),
-            |state| !truthy(state.at("stream_view")),
-        )
-        .is_ok();
-    let mut ways = Vec::new();
-    if !closed {
-        let layout = b.layout()?;
-        let buttons = b.buttons()?;
-        if let Some(view) = layout.by_id("stream-view") {
-            ways = layout
-                .descendants(view)
-                .filter_map(|node| node.id.clone())
-                .filter(|id| buttons.contains(id))
-                .filter(|id| {
-                    ["close", "back", "stop", "leave", "return"]
-                        .iter()
-                        .any(|word| id.contains(word))
-                })
-                .collect();
+    screen::right_edge_holds(
+        world,
+        &b,
+        "the buttons of the bar over a watched stream",
+        &[("stream-fullscreen", "stream-bar")],
+    )?;
+
+    // Back to the room's stage without leaving the room: by Escape, and
+    // by "Back" of the bar over the stream.
+    for (way, how) in [("Escape", "Escape"), ("stream-back", "\"Back\" of its bar")] {
+        watch(&b, a_user)?;
+        if way == "Escape" {
+            b.escape()?;
+        } else if b.layout()?.has(way) {
+            b.click(way)?;
         }
-        for id in &ways {
-            b.click(id)?;
-            if b.wait_state(
-                "the stream view to close",
-                Duration::from_millis(1500),
-                |state| !truthy(state.at("stream_view")),
-            )
-            .is_ok()
-            {
-                closed = true;
-                break;
-            }
-        }
-    }
-    world.report.add(
-        "a watched stream can be left again without leaving the room",
-        if closed { Outcome::Pass } else { Outcome::Fail },
-        if closed {
-            String::new()
-        } else {
+        let closed = b
+            .wait_state("the stream view to close", SOON, |state| {
+                !truthy(state.at("stream_view"))
+            })
+            .is_ok();
+        let state = b.state()?;
+        let stays =
+            truthy(state.at("me.room")) && b.layout()?.has(&format!("stage-stream-{a_user}-watch"));
+        world.report.add(
+            &format!("{how} leaves a watched stream, and the room with the tile of the stream stays"),
+            if closed && stays {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
             format!(
-                "Escape does not close the stream view, and none of its controls does ({ways:?} were tried): the \
-                 stage of the room comes back only when the share ends or the room is left"
-            )
-        },
-        None,
-        &b.shot_or_none("stream-view-stays"),
-    );
+                "the stream view closed: {closed}; the client is in the room: {}; the tile offers to watch \
+                 again: {}",
+                truthy(state.at("me.room")),
+                b.layout()?.has(&format!("stage-stream-{a_user}-watch"))
+            ),
+            None,
+            &if closed && stays {
+                Vec::new()
+            } else {
+                b.shot_or_none("stream-view-stays")
+            },
+        );
+    }
 
     // The end of the share.
     stop_share(&a)?;
@@ -959,10 +954,28 @@ pub fn stream_windows(world: &mut World) -> Res<()> {
             state.at("stream_view.fullscreen") != true
         })
         .is_ok();
-    world
-        .report
-        .check("Escape leaves the whole screen", normal, "");
+    // One layer for one key: the stream is still watched, in the window.
+    let watched = truthy(b.state()?.at("stream_view"));
+    world.report.check(
+        "Escape leaves the whole screen, and the stream is still watched",
+        normal && watched,
+        format!("left the whole screen: {normal}; the stream view is open: {watched}"),
+    );
     b.go_home()?;
+    // A second Escape leaves the stream.
+    if normal && watched {
+        b.escape()?;
+        let left = b
+            .wait_state("the stream view to close", SOON, |state| {
+                !truthy(state.at("stream_view"))
+            })
+            .is_ok();
+        world.report.check(
+            "a second Escape, after the whole screen was left, leaves the watched stream",
+            left && truthy(b.state()?.at("me.room")),
+            "",
+        );
+    }
     finish(&a, &b)
 }
 
@@ -1189,9 +1202,11 @@ fn share_card(world: &mut World, a: &Client, owner: u64) -> Res<()> {
         },
     )?;
     a.click_if_there("share-diagnostics-close")?;
+    // The card leaves with a movement: it is in the window a moment
+    // longer.
     world.report.check(
         "the readings of a share can be closed",
-        !a.layout()?.has("share-diagnostics-layer"),
+        a.wait_gone("share-diagnostics-layer").is_ok(),
         "",
     );
     Ok(())

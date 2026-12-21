@@ -540,10 +540,25 @@ pub fn settle(
             view.onboarding = Some(Onboarding::Backup(crate::model::BackupPhrase {
                 words,
                 written: false,
+                in_passkey: false,
             }));
             Vec::new()
         }
-        Outcome::IdentityRestored | Outcome::KeyIdentityCreated => {
+        // A key in a passkey has a recovery phrase as a key on this device
+        // has (doc 13, 7.2): the passkey just gave it, and it is written
+        // down before the identity is used.
+        Outcome::KeyIdentityCreated { words: Some(words) } => {
+            view.display_name
+                .clone_from(&sources.client.settings.account.display_name);
+            close_key_wait(view);
+            view.onboarding = Some(Onboarding::Backup(crate::model::BackupPhrase {
+                words,
+                written: false,
+                in_passkey: true,
+            }));
+            Vec::new()
+        }
+        Outcome::IdentityRestored | Outcome::KeyIdentityCreated { words: None } => {
             view.display_name
                 .clone_from(&sources.client.settings.account.display_name);
             view.onboarding = None;
@@ -668,6 +683,8 @@ pub fn settle(
             Vec::new()
         }
         Outcome::RecoveryPhrase(read) => {
+            // The passkey answered, when it was asked.
+            close_key_wait(view);
             match read {
                 Ok(words) => view.key_dialog = Some(KeyDialog::RecoveryPhrase(words)),
                 Err(text) => view.failed(text, now_ms),

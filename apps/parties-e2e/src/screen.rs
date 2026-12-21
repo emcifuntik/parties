@@ -168,6 +168,84 @@ pub fn home_size(client: &Client) -> Res<()> {
     Ok(())
 }
 
+/// How far the right side of the element `inner` is from the right side
+/// of `outer`, and how wide `outer` is, in logical pixels.
+fn right_gap(layout: &Layout, inner: &str, outer: &str) -> Option<(f32, f32)> {
+    let (inner, outer) = (layout.by_id(inner)?, layout.by_id(outer)?);
+    Some((
+        (outer.rect.right() - inner.rect.right()) / layout.scale,
+        outer.rect.w / layout.scale,
+    ))
+}
+
+/// How far the gap at the right edge of a row may differ between two
+/// sizes of the window, in logical pixels: rounding.
+const RIGHT_EDGE_TOLERANCE: f32 = 1.0;
+
+/// What stands at the right edge of a row stays there when the rest of
+/// the row gives way: for each pair of an element and its row, the gap
+/// between their right sides is the same in the smallest window as at
+/// the size a run works at. `what` names the elements in the report.
+/// The window is at the size of a run again afterwards.
+///
+/// # Errors
+///
+/// When the client cannot be driven.
+pub fn right_edge_holds(
+    world: &World,
+    client: &Client,
+    what: &str,
+    pairs: &[(&str, &str)],
+) -> Res<()> {
+    let step = format!("{what} stay at the right edge in the smallest window");
+    home_size(client)?;
+    client.settle();
+    let designed = client.layout()?;
+    let Some((width, height)) = pixels(Size::Minimum, &client.state()?) else {
+        world
+            .report
+            .skip(&step, "the client does not say how small its window gets");
+        return Ok(());
+    };
+    client.resize(width, height)?;
+    client.settle();
+    let small = client.layout()?;
+    let shots = client.shot_or_none(&format!("right-edge-{}", pairs[0].1));
+    home_size(client)?;
+    let mut said = Vec::new();
+    let mut holds = true;
+    for (inner, outer) in pairs {
+        match (
+            right_gap(&designed, inner, outer),
+            right_gap(&small, inner, outer),
+        ) {
+            (Some((wanted, wide)), Some((found, narrow))) => {
+                holds &= (found - wanted).abs() <= RIGHT_EDGE_TOLERANCE;
+                said.push(format!(
+                    "#{inner} ends {found:.1} px before the end of #{outer} ({narrow:.0} px wide) in the \
+                     smallest window, {wanted:.1} px at the size of a run ({wide:.0} px wide)"
+                ));
+            }
+            (at_home, at_least) => {
+                holds = false;
+                said.push(format!(
+                    "#{inner} in #{outer} is there at the size of a run: {}; in the smallest window: {}",
+                    at_home.is_some(),
+                    at_least.is_some()
+                ));
+            }
+        }
+    }
+    world.report.add(
+        &step,
+        if holds { Outcome::Pass } else { Outcome::Fail },
+        said.join("; "),
+        None,
+        &shots,
+    );
+    Ok(())
+}
+
 /// Maximises the window on the monitor beside the main one, when there
 /// is one, and says whether it is maximised now. [`home_size`] brings it
 /// back.
@@ -1128,29 +1206,129 @@ fn button(
         return Ok(false);
     }
     if pressed.changed.iter().any(|field| field == "toasts") {
-        let notice = format!("{step}: its notice comes in animated");
-        // The recording is of the whole window: what the press changed
-        // at once is in it beside the notice.
+        notice(world, client, step, id, &pressed)?;
+        return Ok(false);
+    }
+    discard(&pressed.motion);
+    Ok(false)
+}
+
+/// How long the notices get to leave once each was pressed: a notice
+/// that takes no press goes by itself after six seconds.
+const NOTICES_LEAVE: Duration = Duration::from_secs(8);
+
+/// The panels of the notices that show: `toast-{number}`.
+fn notice_panels(layout: &Layout) -> Vec<&Node> {
+    layout
+        .with_prefix("toast-")
+        .into_iter()
+        .filter(|node| {
+            node.id
+                .as_deref()
+                .and_then(|id| id.strip_prefix("toast-"))
+                .is_some_and(|number| {
+                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+        .collect()
+}
+
+/// Where the first notice of the column stands when the newest of
+/// `layout` is the only one: at the top of the column, as large as the
+/// newest.
+fn notice_place(layout: &Layout) -> Option<Rect> {
+    let panels = notice_panels(layout);
+    let number = |node: &&Node| {
+        node.id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("toast-"))
+            .and_then(|number| number.parse::<u64>().ok())
+    };
+    let newest = panels.iter().copied().max_by_key(|node| number(node))?;
+    let top = panels
+        .iter()
+        .map(|node| node.rect.y)
+        .fold(f32::INFINITY, f32::min);
+    let margin = 8.0 * layout.scale;
+    let place = Rect::new(
+        newest.rect.x - margin,
+        top - margin,
+        newest.rect.w + 2.0 * margin,
+        newest.rect.h + 2.0 * margin,
+    )
+    .intersection(&layout.window());
+    (place.area() > 0.0).then_some(place)
+}
+
+/// Sends every notice away with a press on it, and waits until none is
+/// left in the window. Says whether none is.
+fn clear_notices(client: &Client) -> Res<bool> {
+    for panel in notice_panels(&client.layout()?) {
+        let (x, y) = panel.rect.center();
+        client.click_at(x, y)?;
+    }
+    let gone = client
+        .wait_layout("the notices to leave", NOTICES_LEAVE, |layout| {
+            notice_panels(layout).is_empty()
+        })
+        .is_ok();
+    client.settle();
+    Ok(gone)
+}
+
+/// The notice a press brought comes in animated.
+///
+/// The recording of the press is of the whole window: what was pressed
+/// changes at once in it beside the notice, and which of the two jumped
+/// it does not tell. So the notice is recorded by itself: the notices
+/// are sent away, and the control is pressed once more with nothing
+/// recorded but the place the notice comes to.
+fn notice(world: &World, client: &Client, step: &str, id: &str, pressed: &Pressed) -> Res<()> {
+    let label = format!("{step}: its notice comes in animated");
+    let place = notice_place(&pressed.layout);
+    let cleared = clear_notices(client)?;
+    let there = client.layout()?.has(id);
+    let (Some(place), true, true) = (place, cleared, there) else {
+        // Nothing to record by itself: the recording of the window says
+        // what it can.
         if pressed.motion.mixed() {
             world.report.add(
-                &notice,
+                &label,
                 Outcome::Skip,
                 format!(
-                    "the recording of the whole window holds an animation and one frame that carries most of \
-                     the change: what was pressed changed at once beside the notice, and which of the two \
-                     jumped is not told by it ({})",
+                    "the notice could not be recorded by itself (its place was found: {}; the notices before \
+                     it left: {cleared}; #{id} is still there: {there}), and the recording of the whole \
+                     window holds an animation and one frame that carries most of the change ({})",
+                    place.is_some(),
                     pressed.motion.summary()
                 ),
                 None,
                 std::slice::from_ref(&pressed.motion.sheet),
             );
         } else {
-            expect_animated(world, &notice, &pressed.motion);
+            expect_animated(world, &label, &pressed.motion);
         }
-        return Ok(false);
+        return Ok(());
+    };
+    let again = press::press(client, id, &format!("notice-of-{id}"), &Area::Rect(place))?;
+    if again.changed.iter().any(|field| field == "toasts") {
+        discard(&pressed.motion);
+        expect_animated(world, &label, &again.motion);
+    } else {
+        world.report.add(
+            &label,
+            Outcome::Skip,
+            format!(
+                "a second press, made to record the notice by itself, brought none ({}); the recording of \
+                 the whole window at the first press: {}",
+                again.effect(),
+                pressed.motion.summary()
+            ),
+            None,
+            &[pressed.motion.sheet.clone(), again.motion.sheet.clone()],
+        );
     }
-    discard(&pressed.motion);
-    Ok(false)
+    Ok(())
 }
 
 /// What a press opened closes with Escape and with a press beside it,
@@ -1232,7 +1410,11 @@ fn closes(
 /// one by its name: the pages are made of cards, and the card of a
 /// member lies in a layer of its own.
 fn is_layer(id: &str) -> bool {
-    id.ends_with("-layer") || id.ends_with("-menu") || id.ends_with("-dialog") || id == "list-popup"
+    id.ends_with("-layer")
+        || id.ends_with("-menu")
+        || id.ends_with("-dialog")
+        || id == "list-popup"
+        || id == "emoji-picker"
 }
 
 /// Whether a layer lies over the screen.

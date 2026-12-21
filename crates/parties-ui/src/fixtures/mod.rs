@@ -870,6 +870,7 @@ pub fn glass_backup(pictures: &Pictures) -> ShellState {
     state.onboarding = Some(Onboarding::Backup(BackupPhrase {
         words: FIXTURE_PHRASE.map(str::to_owned).to_vec(),
         written: true,
+        in_passkey: false,
     }));
     state
 }

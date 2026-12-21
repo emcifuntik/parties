@@ -41,6 +41,7 @@
 //! | `audit tail` | `{"entries": [<entry>], "reached_end"}`; with `--follow` one such object per batch of new entries |
 //! | `permissions` | `{"permissions": [{"name", "bit", "group", "scope", "grants"}]}` |
 //! | `identity show`, `identity new` | `{"identity": {"public_key", "fingerprint"}}` |
+//! | `settings picture show`, `settings picture set` | `{"picture": {"sha512", "format" (`jpeg`, `png`), "size"}}`; `{"picture": null}` for a server without a picture |
 //! | Every other command | `{"ok": true}` |
 //!
 //! | Value | Keys |
@@ -467,6 +468,13 @@ pub fn output(output: &Output) -> Value {
         } => json!({
             "identity": { "public_key": public_key, "fingerprint": fingerprint },
         }),
+        Output::Picture(picture) => json!({
+            "picture": picture.as_ref().map(|picture| json!({
+                "sha512": picture.sha512,
+                "format": picture.format,
+                "size": picture.bytes.len(),
+            })),
+        }),
     }
 }
 
@@ -508,7 +516,7 @@ mod tests {
     use parties_proto::bytes::Bytes;
 
     use super::*;
-    use crate::output::PermissionRow;
+    use crate::output::{PermissionRow, ServerPicture};
 
     /// An id as the server assigns them: above 2^53, where the numbers of
     /// JavaScript stop being exact.
@@ -995,6 +1003,15 @@ mod tests {
         );
 
         assert_eq!(output(&Output::Done), json!({"ok": true}));
+        assert_eq!(output(&Output::Picture(None)), json!({"picture": null}));
+        assert_eq!(
+            output(&Output::Picture(Some(Box::new(ServerPicture {
+                sha512: "ab".into(),
+                format: "png",
+                bytes: Bytes::from_static(b"\x89PNG"),
+            })))),
+            json!({"picture": {"sha512": "ab", "format": "png", "size": 4}})
+        );
         assert_eq!(
             output(&Output::Identity {
                 public_key: "key".into(),

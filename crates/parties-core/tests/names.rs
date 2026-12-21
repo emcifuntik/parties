@@ -9,6 +9,12 @@
 //! the one where the server is. Everything stays on the loopback
 //! interface; the tests that need `::1` say nothing and pass when the
 //! machine has no IPv6.
+//!
+//! The addresses are tried a stagger of 250 ms apart and given up after
+//! timeouts of a few hundred milliseconds, and the tests say how long
+//! that took: each runs in a process of its own, ahead of a build that
+//! may run next to it ([`parties_testkit::ahead`]), so that it measures
+//! the engine's timers and not how late its own threads were.
 
 mod support;
 
@@ -24,6 +30,7 @@ use parties_core::{
 use parties_identity::Host;
 use parties_proto::codes::CloseCode;
 use parties_store::PartyAddress;
+use parties_testkit::ahead::ahead_of_other_work;
 use parties_transport::{ClientConfig, ConnectError as TransportConnectError};
 use support::query::{QueryPeer, info};
 use support::real::RealServer;
@@ -104,6 +111,11 @@ async fn connect(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_connects_through_its_second_address_when_the_first_has_no_server() {
+    if ahead_of_other_work(
+        "a_name_connects_through_its_second_address_when_the_first_has_no_server",
+    ) {
+        return;
+    }
     // The case of the field: `localhost` is `::1` first, and the server
     // listens on 127.0.0.1 only.
     let server = RealServer::start(201);
@@ -135,6 +147,9 @@ async fn a_name_connects_through_its_second_address_when_the_first_has_no_server
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_connects_through_its_second_address_the_other_way_round() {
+    if ahead_of_other_work("a_name_connects_through_its_second_address_the_other_way_round") {
+        return;
+    }
     if !has_ipv6() {
         return;
     }
@@ -160,6 +175,9 @@ async fn a_name_connects_through_its_second_address_the_other_way_round() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn silent_addresses_fail_in_the_time_of_one_plus_the_staggers() {
+    if ahead_of_other_work("silent_addresses_fail_in_the_time_of_one_plus_the_staggers") {
+        return;
+    }
     let quick = EngineConfig {
         transport: ClientConfig {
             handshake_timeout: HANDSHAKE,
@@ -213,6 +231,11 @@ async fn silent_addresses_fail_in_the_time_of_one_plus_the_staggers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_server_at_the_first_address_neither_is_trusted_nor_keeps_the_right_one_away() {
+    if ahead_of_other_work(
+        "another_server_at_the_first_address_neither_is_trusted_nor_keeps_the_right_one_away",
+    ) {
+        return;
+    }
     let mut hostile = TestServer::start(3, snapshot("Not The Party"));
     let mut right = TestServer::start(4, snapshot("Friday Night"));
     let client = client_resolving(9, vec![hostile.address, right.address]);
@@ -247,6 +270,11 @@ async fn another_server_at_the_first_address_neither_is_trusted_nor_keeps_the_ri
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_key_is_a_key_change_only_when_no_address_presents_the_right_one() {
+    if ahead_of_other_work(
+        "another_key_is_a_key_change_only_when_no_address_presents_the_right_one",
+    ) {
+        return;
+    }
     let mut hostile = TestServer::start(3, snapshot("Not The Party"));
     let right_key = support::key(4).public_key();
     let quick = EngineConfig {
@@ -284,6 +312,9 @@ async fn another_key_is_a_key_change_only_when_no_address_presents_the_right_one
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_a_key_the_first_address_that_answers_is_shown_to_the_user() {
+    if ahead_of_other_work("without_a_key_the_first_address_that_answers_is_shown_to_the_user") {
+        return;
+    }
     let mut first = TestServer::start(3, snapshot("First"));
     let mut second = TestServer::start(4, snapshot("Second"));
 
@@ -322,6 +353,9 @@ async fn without_a_key_the_first_address_that_answers_is_shown_to_the_user() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_address_is_not_looked_up() {
+    if ahead_of_other_work("an_address_is_not_looked_up") {
+        return;
+    }
     let mut server = TestServer::start(4, snapshot("Friday Night"));
     let addresses = Arc::new(Mutex::new(Vec::new()));
     let asked = Arc::new(AtomicUsize::new(0));
@@ -344,6 +378,9 @@ async fn an_address_is_not_looked_up() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_that_resolves_to_nothing_usable_is_an_address_error() {
+    if ahead_of_other_work("a_name_that_resolves_to_nothing_usable_is_an_address_error") {
+        return;
+    }
     let unusable = vec![
         SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 7800),
         SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), 7800),
@@ -361,6 +398,9 @@ async fn a_name_that_resolves_to_nothing_usable_is_an_address_error() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reconnect_resolves_the_name_again_and_passes_over_another_server() {
+    if ahead_of_other_work("a_reconnect_resolves_the_name_again_and_passes_over_another_server") {
+        return;
+    }
     let mut first = TestServer::start(4, snapshot("Friday Night"));
     let addresses = Arc::new(Mutex::new(vec![first.address]));
     let asked = Arc::new(AtomicUsize::new(0));
@@ -428,6 +468,9 @@ fn query_client(addresses: Vec<SocketAddr>, timeout: Duration) -> Client {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_query_answers_through_the_second_address() {
+    if ahead_of_other_work("the_query_answers_through_the_second_address") {
+        return;
+    }
     let peer = QueryPeer::bind(1).await;
     let port = peer.address.port();
     let asker = query_client(
@@ -451,6 +494,9 @@ async fn the_query_answers_through_the_second_address() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_query_answers_through_the_second_address_the_other_way_round() {
+    if ahead_of_other_work("the_query_answers_through_the_second_address_the_other_way_round") {
+        return;
+    }
     if !has_ipv6() {
         return;
     }
@@ -475,6 +521,9 @@ async fn the_query_answers_through_the_second_address_the_other_way_round() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn with_a_key_only_its_answer_counts_from_whichever_address() {
+    if ahead_of_other_work("with_a_key_only_its_answer_counts_from_whichever_address") {
+        return;
+    }
     let hostile = QueryPeer::bind(3).await;
     let right = QueryPeer::bind(4).await;
     let asker = query_client(vec![hostile.address, right.address], Duration::from_secs(2));
@@ -512,6 +561,9 @@ async fn with_a_key_only_its_answer_counts_from_whichever_address() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_a_key_the_first_answer_counts_and_is_unverified() {
+    if ahead_of_other_work("without_a_key_the_first_answer_counts_and_is_unverified") {
+        return;
+    }
     let first = QueryPeer::bind(3).await;
     let second = QueryPeer::bind(4).await;
     let asker = query_client(vec![first.address, second.address], Duration::from_secs(2));
@@ -533,6 +585,9 @@ async fn without_a_key_the_first_answer_counts_and_is_unverified() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn silent_addresses_are_asked_within_the_one_deadline_of_the_query() {
+    if ahead_of_other_work("silent_addresses_are_asked_within_the_one_deadline_of_the_query") {
+        return;
+    }
     let silent_sockets: Vec<_> = (0..3).map(|_| silent()).collect();
     let addresses: Vec<SocketAddr> = silent_sockets.iter().map(|(_, at)| *at).collect();
     let timeout = Duration::from_millis(400);
@@ -553,6 +608,9 @@ async fn silent_addresses_are_asked_within_the_one_deadline_of_the_query() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_query_sends_at_most_one_datagram_to_each_of_a_bounded_list() {
+    if ahead_of_other_work("a_query_sends_at_most_one_datagram_to_each_of_a_bounded_list") {
+        return;
+    }
     let silent_sockets: Vec<_> = (0..MAX_ADDRESSES_PER_NAME + 2).map(|_| silent()).collect();
     let addresses: Vec<SocketAddr> = silent_sockets.iter().map(|(_, at)| *at).collect();
     // Time enough for every address of the list and more.
@@ -574,6 +632,9 @@ async fn a_query_sends_at_most_one_datagram_to_each_of_a_bounded_list() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_is_sent_to_an_address_that_names_no_single_host() {
+    if ahead_of_other_work("nothing_is_sent_to_an_address_that_names_no_single_host") {
+        return;
+    }
     let peer = QueryPeer::bind(1).await;
     let port = peer.address.port();
     let mut addresses: Vec<SocketAddr> = [
@@ -601,6 +662,9 @@ async fn nothing_is_sent_to_an_address_that_names_no_single_host() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_query_of_an_address_is_not_looked_up() {
+    if ahead_of_other_work("the_query_of_an_address_is_not_looked_up") {
+        return;
+    }
     let peer = QueryPeer::bind(1).await;
     let looked_up = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&looked_up);

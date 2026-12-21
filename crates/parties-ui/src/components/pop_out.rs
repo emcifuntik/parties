@@ -116,6 +116,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Shows or hides the controls.
+fn show_controls(controls: &Signal<bool>, on: bool) {
+    if controls.get_untracked() != on {
+        controls.set(on);
+    }
+}
+
 /// The root of the window of a popped-out stream.
 pub struct PopOut {
     /// Whether the two controls are shown: the pointer is over the window.
@@ -278,19 +285,15 @@ impl Component for PopOut {
             // that opens under the pointer is never entered.
             .on_mouse_enter({
                 let controls = self.controls.clone();
-                move || controls.set(true)
+                move || show_controls(&controls, true)
             })
             .on_mouse_move({
                 let controls = self.controls.clone();
-                move |_: MouseEvent| {
-                    if !controls.get_untracked() {
-                        controls.set(true);
-                    }
-                }
+                move |_: MouseEvent| show_controls(&controls, true)
             })
             .on_mouse_leave({
                 let controls = self.controls.clone();
-                move || controls.set(false)
+                move || show_controls(&controls, false)
             });
         root = root.child(content(&tokens, &model, &stream, &view));
         // This window has its own tree: what draws it when its picture

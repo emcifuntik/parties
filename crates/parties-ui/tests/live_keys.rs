@@ -115,6 +115,29 @@ fn create(live: &Live, home: KeyHome) {
     live.dispatch(Command::CreateIdentity);
 }
 
+/// Waits until the identity that was made is entered, through the card
+/// of its recovery phrase when one comes (a key in a passkey has one, a
+/// key on a hardware key none). Answers with the state and the words the
+/// card showed.
+async fn entered(live: &Live) -> (parties_ui::model::ShellState, Option<Vec<String>>) {
+    let state = live
+        .until("the identity", |state| {
+            state.onboarding.is_none() || matches!(state.onboarding, Some(Onboarding::Backup(_)))
+        })
+        .await;
+    let Some(Onboarding::Backup(backup)) = &state.onboarding else {
+        return (state, None);
+    };
+    let words = backup.words.clone();
+    assert!(backup.in_passkey, "only a key in a passkey gets here");
+    live.dispatch(Command::SetPhraseWritten(true));
+    live.dispatch(Command::FinishBackup);
+    let state = live
+        .until("the identity entered", |state| state.onboarding.is_none())
+        .await;
+    (state, Some(words))
+}
+
 /// Comes into a new server as its owner, with its first join code.
 async fn claim(live: &Live, server: &RealServer) {
     let address = server.address.to_string();
@@ -212,9 +235,7 @@ async fn a_passkey_identity_is_made_kept_and_has_its_recovery_phrase() {
     let fake = FakeAuthenticator::new();
     let live = first_run(&fake).await;
     create(&live, KeyHome::Passkey);
-    let state = live
-        .until("the identity", |state| state.onboarding.is_none())
-        .await;
+    let (state, written) = entered(&live).await;
     assert_eq!(state.key_dialog, None);
     assert_eq!(state.switcher.view, View::Home);
     assert_eq!(state.me.name, "Mila");
@@ -255,17 +276,45 @@ async fn a_passkey_identity_is_made_kept_and_has_its_recovery_phrase() {
         (KeyKind::Passkey, "Passkey")
     );
 
-    // Its recovery phrase is on this device: it is shown.
+    // Its recovery phrase was shown to be written down as the identity
+    // was made, from what the passkey had just given (doc 13, 7.2).
+    let written = written.expect("the card of the recovery phrase came");
+    assert_eq!(written.join(" "), phrase.expose().as_str());
+
+    // "Show recovery phrase" asks the passkey again before it shows the
+    // same words: never from the copy on this device alone.
     live.dispatch(Command::ShowRecoveryPhrase);
     let state = live
-        .until("the recovery phrase", |state| state.key_dialog.is_some())
+        .until("the recovery phrase", |state| {
+            matches!(state.key_dialog, Some(KeyDialog::RecoveryPhrase(_)))
+        })
         .await;
     let Some(KeyDialog::RecoveryPhrase(words)) = state.key_dialog else {
         panic!("the dialog of the phrase is open");
     };
-    assert_eq!(words.join(" "), phrase.expose().as_str());
-    // Nothing more was asked of the system for it.
-    assert_eq!(fake.calls().len(), 2);
+    assert_eq!(words, written);
+    assert_eq!(
+        fake.calls().get(2),
+        Some(&FakeCall::Ask(AskCredential {
+            attachment: Attachment::Any,
+            credential: Some(id.to_vec()),
+        }))
+    );
+    live.dispatch(Command::KeyDialogAccept);
+
+    // A passkey that does not answer shows no words.
+    fake.fail_next_ask(AuthenticatorError::Cancelled);
+    live.dispatch(Command::ShowRecoveryPhrase);
+    let state = live
+        .until("the cancel", |state| {
+            state
+                .toasts
+                .iter()
+                .any(|toast| toast.text == "Cancelled. The recovery phrase was not shown.")
+        })
+        .await;
+    assert_eq!(state.key_dialog, None);
+    assert_eq!(fake.calls().len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -273,9 +322,9 @@ async fn a_hardware_key_identity_is_made_signs_in_and_has_no_recovery_phrase() {
     let fake = FakeAuthenticator::new();
     let live = first_run(&fake).await;
     create(&live, KeyHome::HardwareKey);
-    let state = live
-        .until("the identity", |state| state.onboarding.is_none())
-        .await;
+    let (state, written) = entered(&live).await;
+    // A key on a hardware key has no phrase to write down (doc 13, 6.7).
+    assert_eq!(written, None);
     let (id, seed) = FIRST_MADE;
     let calls = fake.calls();
     let [FakeCall::Make(made), FakeCall::Ask(asked)] = calls.as_slice() else {
@@ -422,8 +471,7 @@ async fn a_credential_that_was_made_and_not_read_is_read_at_the_next_try() {
     assert!(stored_keys(&live).await.is_empty());
 
     live.dispatch(Command::KeyDialogAccept);
-    live.until("the identity", |state| state.onboarding.is_none())
-        .await;
+    entered(&live).await;
     let calls = fake.calls();
     assert!(
         matches!(
@@ -455,8 +503,7 @@ async fn a_credential_that_was_made_and_not_read_is_read_at_the_next_try() {
     // Another provider, chosen at the next try, is asked for a new one.
     fake.set_no_prf(false);
     live.dispatch(Command::KeyDialogAccept);
-    live.until("the identity", |state| state.onboarding.is_none())
-        .await;
+    entered(&live).await;
     let makes = fake
         .calls()
         .iter()
@@ -627,19 +674,23 @@ async fn a_passkey_identity_is_unlocked_once_by_its_passkey_or_by_its_phrase() {
             .await;
         assert_eq!(fake.calls().len(), usize::from(!by_phrase));
 
-        // The key is in the keystore now: it signs in, and its phrase is
-        // shown, with nothing more asked of the system.
+        // The key is in the keystore now: it signs in with nothing more
+        // asked of the system. Its phrase is shown once the passkey was
+        // asked once more.
         let server = RealServer::start(1);
         claim(&live, &server).await;
+        assert_eq!(fake.calls().len(), usize::from(!by_phrase));
         live.dispatch(Command::ShowRecoveryPhrase);
         let state = live
-            .until("the recovery phrase", |state| state.key_dialog.is_some())
+            .until("the recovery phrase", |state| {
+                matches!(state.key_dialog, Some(KeyDialog::RecoveryPhrase(_)))
+            })
             .await;
         let Some(KeyDialog::RecoveryPhrase(words)) = state.key_dialog else {
             panic!("the dialog of the phrase is open");
         };
         assert_eq!(words.join(" "), identity_of(5).0.expose().as_str());
-        assert_eq!(fake.calls().len(), usize::from(!by_phrase));
+        assert_eq!(fake.calls().len(), usize::from(!by_phrase) + 1);
         server.shutdown().await;
     }
 }
@@ -884,9 +935,7 @@ async fn the_key_that_signs_in_is_not_removed() {
     let fake = FakeAuthenticator::new();
     let live = first_run(&fake).await;
     create(&live, KeyHome::Passkey);
-    let state = live
-        .until("the identity", |state| state.onboarding.is_none())
-        .await;
+    let (state, _) = entered(&live).await;
     let row = state.keys.keys[0].id;
     live.dispatch(Command::RemoveKey(row));
     live.dispatch(Command::AcceptPrompt);

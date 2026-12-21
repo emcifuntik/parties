@@ -72,13 +72,120 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
         assert!(go(&mut view, &sources, Command::KeyDialogAccept).is_empty());
         assert!(matches!(view.key_dialog, Some(KeyDialog::Waiting(_))));
 
-        // The identity is there: no phrase to write down first.
-        settle(&mut view, &sources, Outcome::KeyIdentityCreated, NOW);
+        // The identity is there. A key in a passkey has a recovery phrase,
+        // written down first; a key on a hardware key has none (doc 13,
+        // 6.7 and 7.2).
+        let words: Vec<String> = (0..12).map(|n| format!("word{n}")).collect();
+        let passkey = kind == KeyKind::Passkey;
+        settle(
+            &mut view,
+            &sources,
+            Outcome::KeyIdentityCreated {
+                words: passkey.then(|| words.clone()),
+            },
+            NOW,
+        );
         assert_eq!(view.key_dialog, None);
-        assert_eq!((view.onboarding.as_ref(), view.view), (None, View::Home));
         assert_eq!(view.display_name, "Mila");
         assert!(view.toasts.is_empty());
+        if passkey {
+            assert_eq!(
+                view.onboarding,
+                Some(Onboarding::Backup(crate::model::BackupPhrase {
+                    words,
+                    written: false,
+                    in_passkey: true,
+                }))
+            );
+        } else {
+            assert_eq!((view.onboarding.as_ref(), view.view), (None, View::Home));
+        }
     }
+}
+
+#[test]
+fn the_recovery_phrase_of_a_key_in_a_passkey_is_shown_only_after_the_passkey_answered() {
+    let mut sources = one_party();
+    let mut view = ViewState::new(true, "Mila");
+    // A key on this device: the words are read from the keystore.
+    assert_eq!(
+        go(&mut view, &sources, Command::ShowRecoveryPhrase),
+        [Effect::ReadRecoveryPhrase]
+    );
+    assert_eq!(view.key_dialog, None);
+
+    // A key in a passkey: the window waits for the system, which asks
+    // the passkey before any word is read.
+    let Some(identity) = &mut sources.client.identity else {
+        panic!("an identity");
+    };
+    identity.storage = KeyStorage::Passkey;
+    assert_eq!(
+        go(&mut view, &sources, Command::ShowRecoveryPhrase),
+        [Effect::ReadRecoveryPhrase]
+    );
+    assert_eq!(
+        view.key_dialog,
+        Some(KeyDialog::Waiting(KeyWait::of(
+            KeyKind::Passkey,
+            KeyTask::Reveal
+        )))
+    );
+    // One request at a time.
+    assert!(go(&mut view, &sources, Command::ShowRecoveryPhrase).is_empty());
+    let words: Vec<String> = (0..12).map(|n| format!("word{n}")).collect();
+    settle(
+        &mut view,
+        &sources,
+        Outcome::RecoveryPhrase(Ok(words.clone())),
+        NOW,
+    );
+    assert_eq!(view.key_dialog, Some(KeyDialog::RecoveryPhrase(words)));
+
+    // The passkey did not answer: no words, and the window says so.
+    view.key_dialog = None;
+    go(&mut view, &sources, Command::ShowRecoveryPhrase);
+    settle(
+        &mut view,
+        &sources,
+        failed(
+            KeyKind::Passkey,
+            KeyTask::Reveal,
+            AuthenticatorError::Cancelled,
+        ),
+        NOW,
+    );
+    assert_eq!(view.key_dialog, None);
+    assert_eq!(
+        texts(&view),
+        [(
+            "Cancelled. The recovery phrase was not shown.",
+            ToastKind::Failed
+        )]
+    );
+    // It gave another key: the problem says so, and "Try again" asks again.
+    settle(
+        &mut view,
+        &sources,
+        Outcome::KeyFailed {
+            kind: KeyKind::Passkey,
+            task: KeyTask::Reveal,
+            failure: KeyFailure::WrongKey,
+        },
+        NOW,
+    );
+    assert!(matches!(
+        view.key_dialog,
+        Some(KeyDialog::Problem(KeyProblem {
+            fault: KeyFault::WrongKey,
+            task: KeyTask::Reveal,
+            ..
+        }))
+    ));
+    assert_eq!(
+        go(&mut view, &sources, Command::KeyDialogAccept),
+        [Effect::ReadRecoveryPhrase]
+    );
 }
 
 #[test]
@@ -277,7 +384,12 @@ fn an_identity_that_was_made_is_entered_even_after_a_cancel() {
     let mut view = first_run(KeyHome::HardwareKey);
     go(&mut view, &sources, Command::CreateIdentity);
     go(&mut view, &sources, Command::KeyDialogCancel);
-    settle(&mut view, &sources, Outcome::KeyIdentityCreated, NOW);
+    settle(
+        &mut view,
+        &sources,
+        Outcome::KeyIdentityCreated { words: None },
+        NOW,
+    );
     assert_eq!((view.onboarding.as_ref(), view.view), (None, View::Home));
 }
 

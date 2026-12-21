@@ -120,6 +120,9 @@ pub struct Client {
     /// The count of the frames the window had drawn when the recording
     /// that runs began.
     drawn_at_record: Mutex<Option<u64>>,
+    /// The recording of the window as it opened, or why there is none,
+    /// until a step asked for it.
+    opening: Mutex<Option<Result<Opening, String>>>,
     /// Where the window was started, and belongs between the steps: its
     /// top left corner in physical pixels of the screen.
     pub home: (i32, i32),
@@ -198,9 +201,33 @@ pub fn arguments(data_dir: &Path, position: (i32, i32)) -> Vec<String> {
     args
 }
 
+/// The longest movement of the client: its motion tokens are 140, 220,
+/// 320 and 480 ms. What left a list or a swapped panel is still in the
+/// layout for as long as its way out takes, so a step that looks for
+/// something to be gone waits (`wait_gone`, `wait_layout`) rather than
+/// looks once.
+pub const LONGEST_MOTION: Duration = Duration::from_millis(480);
+
 /// How long a window that moves by itself gets to finish what a step set
-/// off: the longest animation of the client is 320 ms.
-pub const RESTLESS_WAIT: Duration = Duration::from_millis(420);
+/// off: [`LONGEST_MOTION`] and a few frames.
+pub const RESTLESS_WAIT: Duration = Duration::from_millis(580);
+
+/// How long the recording of a window that just opened runs at most, and
+/// how many frames it keeps.
+const OPENING_LIMIT: Duration = Duration::from_millis(1500);
+const OPENING_IDLE: Duration = Duration::from_millis(260);
+const OPENING_FRAMES: u32 = 90;
+
+/// What a window showed from the moment the runner reached it: a
+/// recording of the whole window that began before anything else was
+/// asked of the client.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opening {
+    pub motion: Motion,
+    /// The frames the window had drawn when the recording began: few when
+    /// the runner was there at once.
+    pub drawn_before: u64,
+}
 
 /// How often a window is asked whether it is at rest.
 const REST_POLL: Duration = Duration::from_millis(12);
@@ -351,12 +378,47 @@ impl Client {
             bounds: Mutex::new(None),
             restless: AtomicBool::new(false),
             drawn_at_record: Mutex::new(None),
+            opening: Mutex::new(None),
             home: start.position,
         };
+        // Before anything else is asked of the window: what it shows
+        // while it opens.
+        let opening = client.record_opening().map_err(|fault| fault.to_string());
+        *client
+            .opening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(opening);
         client.wait_layout("the window is laid out", START_TIMEOUT, |layout| {
             !layout.nodes.is_empty()
         })?;
         Ok(client)
+    }
+
+    /// Records the whole window from the first moment the client answers.
+    fn record_opening(&self) -> Res<Opening> {
+        self.call(
+            "record_frames",
+            json!({ "frames": OPENING_FRAMES, "max_width": 960 }),
+        )?;
+        let drawn_before = self.rest()?.frames;
+        *self
+            .drawn_at_record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(drawn_before);
+        let motion = self.sheet("opening", OPENING_IDLE, OPENING_LIMIT)?;
+        Ok(Opening {
+            motion,
+            drawn_before,
+        })
+    }
+
+    /// The recording of the window as it opened, once: `None` when a step
+    /// took it before, `Err` with why the window could not be recorded.
+    pub fn take_opening(&self) -> Option<Result<Opening, String>> {
+        self.opening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 
     /// The process, for the list of what runs.
@@ -1194,7 +1256,7 @@ mod tests {
         assert!(!ran_out(Duration::from_millis(300), limit));
         assert!(!ran_out(Duration::ZERO, limit));
         // The longest animation of the client fits into the short wait.
-        assert!(RESTLESS_WAIT >= Duration::from_millis(320));
+        assert!(RESTLESS_WAIT > LONGEST_MOTION);
     }
 
     #[test]

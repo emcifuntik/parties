@@ -730,8 +730,10 @@ pub enum Outcome {
     /// Making or restoring the identity failed, as a sentence.
     IdentityFailed(String),
     /// The identity was made, and its key is in a passkey or on a hardware
-    /// key.
-    KeyIdentityCreated,
+    /// key. `words`: the recovery phrase of a key in a passkey, which the
+    /// passkey just gave and the user writes down next; `None` for a
+    /// hardware key, whose key has no phrase (doc 13, 6.7).
+    KeyIdentityCreated { words: Option<Vec<String>> },
     /// A passkey or a hardware key did not do what it was asked for.
     KeyFailed {
         kind: KeyKind,

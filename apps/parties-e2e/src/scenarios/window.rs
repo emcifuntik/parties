@@ -9,7 +9,7 @@ use crate::screen;
 use crate::world::{NAME_A, World};
 
 use super::first_run::out_of_the_way;
-use super::{calm, identity};
+use super::{calm, identity, opened_complete};
 
 pub fn window(world: &mut World) -> Res<()> {
     let a = identity(world, "a", NAME_A)?;
@@ -84,6 +84,7 @@ pub fn window(world: &mut World) -> Res<()> {
     // The close button ends the program: tried on a client nothing else
     // needs.
     let d = world.client("d")?;
+    opened_complete(world, &d, "the window of a client started alone");
     d.wait_id("window-close")?;
     let node = d.reach("window-close")?;
     let (x, y) = node.rect.center();

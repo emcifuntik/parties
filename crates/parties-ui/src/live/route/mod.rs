@@ -52,10 +52,10 @@ use crate::commands::Command;
 use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
     CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
-    KeyDialog, KeyHome, KeyKind, KeyTask, KeyWait, ListField, NewJoinCode, Nickname, NicknameOf,
-    Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt,
-    RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog,
-    TrustKind, View, VoiceBlockMenu,
+    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Nickname,
+    NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence,
+    Prompt, RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage,
+    TrustDialog, TrustKind, View, VoiceBlockMenu,
 };
 
 /// The first step of the first run. The key lives on this device until
@@ -1088,6 +1088,12 @@ fn ask_key(view: &mut ViewState, kind: KeyKind, task: KeyTask) -> Vec<Effect> {
             }
             Effect::AddKey { kind }
         }
+        KeyTask::Reveal => {
+            if view.onboarding.is_some() {
+                return Vec::new();
+            }
+            Effect::ReadRecoveryPhrase
+        }
     };
     view.key_cancelled = false;
     view.key_named = None;
@@ -1681,7 +1687,14 @@ pub fn route(
             ask_own_name(view, sources, party);
             Vec::new()
         }
-        Command::ShowRecoveryPhrase => vec![Effect::ReadRecoveryPhrase],
+        // The words of a key in a passkey come from the passkey, which
+        // verifies its user first: the window waits for the system then.
+        Command::ShowRecoveryPhrase => {
+            match sources.client.identity.as_ref().map(|identity| identity.storage) {
+                Some(KeyStorage::Passkey) => ask_key(view, KeyKind::Passkey, KeyTask::Reveal),
+                _ => vec![Effect::ReadRecoveryPhrase],
+            }
+        }
         // The chat: its lists, its messages, the draft and its files.
         Command::TogglePinned
         | Command::ToggleSearch

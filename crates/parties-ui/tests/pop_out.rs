@@ -455,8 +455,8 @@ fn the_platform_is_told_the_proportions_of_the_picture_until_it_has_the_window()
         })
     };
     let mut window = Window::with(PopOutProps {
-        model: shell.model.clone(),
         settle: Some(settle),
+        ..PopOutProps::plain(shell.model.clone())
     });
     let told = move || told.lock().expect("a list").clone();
     let step = |window: &mut Window, after: Duration| {
@@ -495,8 +495,8 @@ fn the_platform_is_told_the_proportions_of_the_picture_until_it_has_the_window()
         })
     };
     let mut window = Window::with(PopOutProps {
-        model: shell.model.clone(),
         settle: Some(never),
+        ..PopOutProps::plain(shell.model.clone())
     });
     for tick in 1..=200_u32 {
         step(&mut window, Duration::from_millis(60) * tick);

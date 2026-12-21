@@ -196,13 +196,19 @@ pub fn join_owner(world: &mut World) -> Res<()> {
     Ok(())
 }
 
-/// Makes a channel through the dialog of the "+" beside a list.
-fn make_channel(a: &Client, button: &str, name: &str) -> Res<()> {
+/// Makes a channel through the dialog of the "+" beside a list: with a
+/// press on the button of the dialog, or with Enter, which presses the
+/// button a dialog goes on with.
+fn make_channel(a: &Client, button: &str, name: &str, with_enter: bool) -> Res<()> {
     a.click(button)?;
     a.wait_id("prompt-name-input")?;
     a.click("prompt-name-input")?;
     a.type_text(name)?;
-    a.click("prompt-accept")?;
+    if with_enter {
+        a.key("Enter", &[])?;
+    } else {
+        a.click("prompt-accept")?;
+    }
     a.wait_gone("prompt-name-input")?;
     Ok(())
 }
@@ -225,7 +231,7 @@ pub fn party_view(world: &mut World) -> Res<()> {
     // A channel with a name in Cyrillic.
     let before: Vec<u64> = channel_ids(&a)?;
     if before.len() < 2 {
-        make_channel(&a, "add-channel", "Новости и планы")?;
+        make_channel(&a, "add-channel", "Новости и планы", false)?;
     }
     let state = a.wait_state("the new channel in the list", NETWORK, |state| {
         state
@@ -277,7 +283,11 @@ pub fn party_view(world: &mut World) -> Res<()> {
         .as_array()
         .is_some_and(|rooms| rooms.len() < 2)
     {
-        make_channel(&a, "add-room", "Комната отдыха")?;
+        // With Enter: the dialog goes on with its default button.
+        let closed = make_channel(&a, "add-room", "Комната отдыха", true);
+        if closed.is_err() {
+            calm(&a);
+        }
         let made = a
             .wait_state("the new room in the list", NETWORK, |state| {
                 state
@@ -286,8 +296,34 @@ pub fn party_view(world: &mut World) -> Res<()> {
                     .is_some_and(|rooms| rooms.len() >= 2)
             })
             .is_ok();
-        world.report.check("a voice room can be made", made, "");
+        world.report.add(
+            "Enter in the dialog of a new room presses its default button, and the room is made",
+            if closed.is_ok() && made {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
+            match &closed {
+                Ok(()) => format!("the room is in the list: {made}"),
+                Err(fault) => format!("the dialog stayed open after Enter: {fault}"),
+            },
+            None,
+            &a.shot_or_none("room-made-with-enter"),
+        );
+        if !made {
+            make_channel(&a, "add-room", "Комната отдыха", false)?;
+            let made = a
+                .wait_state("the new room in the list", NETWORK, |state| {
+                    state
+                        .at("voice_rooms")
+                        .as_array()
+                        .is_some_and(|rooms| rooms.len() >= 2)
+                })
+                .is_ok();
+            world.report.check("a voice room can be made", made, "");
+        }
     }
+    join_code_keys(world, &a)?;
 
     open_chat(&a)?;
     screen::audit_layouts(
@@ -332,21 +368,15 @@ pub fn party_view(world: &mut World) -> Res<()> {
         )?;
     }
 
-    // The emoji button of the composer.
+    // What stands at the right edge of the header stays there in the
+    // smallest window, where the topic gives way.
     open_chat(&a)?;
-    let emoji = press::press(&a, "composer-emoji", "composer-emoji", &Area::Window)?;
-    world.report.add(
-        "the emoji button of the composer does something",
-        if emoji.did_something() {
-            Outcome::Pass
-        } else {
-            Outcome::Fail
-        },
-        emoji.effect(),
-        None,
-        std::slice::from_ref(&emoji.motion.sheet),
-    );
-    calm(&a);
+    screen::right_edge_holds(
+        world,
+        &a,
+        "the buttons of the chat header",
+        &[("chat-members", "chat-header")],
+    )?;
 
     // The members panel hides and shows, animated.
     open_chat(&a)?;
@@ -377,6 +407,63 @@ pub fn party_view(world: &mut World) -> Res<()> {
         show.effect(),
     );
     screen::expect_animated(world, "the members panel shows animated", &show.motion);
+    Ok(())
+}
+
+/// The dialog of a new join code and the two keys: Enter makes the code
+/// (the button the dialog goes on with); once the code shows, which is
+/// shown once, neither Enter nor Escape takes the dialog away: only its
+/// own button does.
+fn join_code_keys(world: &World, a: &Client) -> Res<()> {
+    open_chat(a)?;
+    a.click("party-menu")?;
+    a.wait_id("party-menu-code")?;
+    a.click("party-menu-code")?;
+    a.wait_id("prompt-title")?;
+    if a.layout()?.has("prompt-copy-code") {
+        // The dialog came with a code already: nothing for Enter to make.
+        a.click("prompt-close")?;
+        a.wait_gone("prompt-title")?;
+        world.report.skip(
+            "Enter in the dialog of a new join code makes the code",
+            "the dialog opened with a code already made",
+        );
+        return Ok(());
+    }
+    a.key("Enter", &[])?;
+    let made = a
+        .wait_layout("the new join code", NETWORK, |layout| {
+            layout.has("prompt-copy-code")
+        })
+        .is_ok();
+    world.report.add(
+        "Enter in the dialog of a new join code makes the code",
+        if made { Outcome::Pass } else { Outcome::Fail },
+        a.layout()?.text_in("prompt-title"),
+        None,
+        &a.shot_or_none("join-code-made-with-enter"),
+    );
+    if made {
+        a.key("Enter", &[])?;
+        a.escape()?;
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let kept = truthy(a.state()?.at("prompt")) && a.layout()?.has("prompt-copy-code");
+        world.report.check(
+            "a join code that is shown once is not taken away by Enter or Escape",
+            kept,
+            if kept {
+                ""
+            } else {
+                "the dialog closed, and the code with it"
+            },
+        );
+    }
+    if a.layout()?.has("prompt-close") {
+        a.click("prompt-close")?;
+    } else {
+        calm(a);
+    }
+    a.wait_gone("prompt-title")?;
     Ok(())
 }
 

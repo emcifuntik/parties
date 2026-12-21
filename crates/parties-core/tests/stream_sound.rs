@@ -13,7 +13,11 @@
 //! energy at the frequency that was sent, on the channel it was sent on.
 //!
 //! These run in real time, in debug builds and next to each other: the
-//! bounds are generous.
+//! bounds are generous. What they measure is whether threads ran when
+//! their timers were due (a tone without a gap, a picture within 20 ms of
+//! its sound), which a build next to the tests takes away: each test
+//! therefore runs in a process of its own, ahead of such work
+//! ([`parties_testkit::ahead`]), and one at a time ([`ALONE`]).
 
 mod support;
 
@@ -30,6 +34,7 @@ use parties_core::{
 };
 use parties_identity::JoinLink;
 use parties_proto::v2::{self, ChannelKind};
+use parties_testkit::ahead::ahead_of_other_work;
 use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
 use parties_video::clock::{now_us, wire_ms};
 use parties_video::stream_audio::{
@@ -419,6 +424,9 @@ static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_of_a_share_reaches_who_watches_it_each_side_on_its_own() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("the_sound_of_a_share_reaches_who_watches_it_each_side_on_its_own") {
+        return;
+    }
     let (party, mila, mut jonas, ada, screen, sound) = shared(220).await;
     // The capture is that of the screen: the system mix.
     assert_eq!(sound.last_scope(), Some(StreamAudioScope::System));
@@ -494,6 +502,11 @@ async fn the_sound_of_a_share_reaches_who_watches_it_each_side_on_its_own() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_goes_on_while_the_pictures_are_off_and_stops_with_the_watching() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work(
+        "the_sound_goes_on_while_the_pictures_are_off_and_stops_with_the_watching",
+    ) {
+        return;
+    }
     let (party, mut mila, mut jonas, _ada, screen, sound) = shared(221).await;
     jonas.watch(screen).await;
     jonas.hears().await;
@@ -605,6 +618,9 @@ async fn the_sound_goes_on_while_the_pictures_are_off_and_stops_with_the_watchin
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_volume_scales_the_sound_and_mute_and_deafen_silence_it() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("the_volume_scales_the_sound_and_mute_and_deafen_silence_it") {
+        return;
+    }
     let (party, mila, mut jonas, _ada, screen, _sound) = shared(222).await;
     jonas.watch(screen).await;
     jonas.hears().await;
@@ -691,6 +707,9 @@ async fn the_volume_scales_the_sound_and_mute_and_deafen_silence_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("a_stream_that_is_neither_seen_nor_heard_costs_nothing") {
+        return;
+    }
     let sound = SyntheticStreamAudio::default();
     let (party, mut mila) = Party::start(223, 41, Some(sound.clone())).await;
     let mut jonas = party.member(42, "Jonas").await;
@@ -782,6 +801,9 @@ async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_share_goes_on_without_the_sound_it_cannot_have() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("a_share_goes_on_without_the_sound_it_cannot_have") {
+        return;
+    }
     // A capture that does not start.
     let broken = SyntheticStreamAudio::failing(StreamAudioError::Failed("no device".into()));
     let (party, mut mila) = Party::start(224, 41, Some(broken.clone())).await;
@@ -872,6 +894,9 @@ async fn a_share_goes_on_without_the_sound_it_cannot_have() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn loss_and_reordering_leave_the_sound_of_a_stream_flowing() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("loss_and_reordering_leave_the_sound_of_a_stream_flowing") {
+        return;
+    }
     let sound = SyntheticStreamAudio::default();
     let (party, mut mila) = Party::start(225, 41, Some(sound.clone())).await;
     // Jonas reaches the server through a relay that loses a twentieth of
@@ -1129,6 +1154,9 @@ fn impaired() -> LinkImpairment {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_of_a_stream_is_measured_against_its_pictures() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("the_sound_of_a_stream_is_measured_against_its_pictures") {
+        return;
+    }
     let (party, mut mila, mut jonas, _) = sharer_and_viewer(226, Some(pulsed()), false).await;
     let screen = mila.share(true).await;
     mila.sound_is_on(screen).await;
@@ -1184,6 +1212,11 @@ fn sound_stats(seat: &Seat, screen: u32) -> parties_video::SoundSyncStats {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn muting_and_deafening_let_the_pictures_go_and_the_sound_brings_them_back() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work(
+        "muting_and_deafening_let_the_pictures_go_and_the_sound_brings_them_back",
+    ) {
+        return;
+    }
     let (party, mut mila, mut jonas, _) = sharer_and_viewer(230, Some(pulsed()), false).await;
     let screen = mila.share(true).await;
     mila.sound_is_on(screen).await;
@@ -1275,7 +1308,6 @@ async fn muting_and_deafening_let_the_pictures_go_and_the_sound_brings_them_back
 /// they are timed by, and how long they take. `bound_ms`: the most the
 /// middle picture may take from capture to the slot, when a test asks.
 async fn without_sound(seed: u8, bound_ms: Option<i64>) {
-    let _alone = ALONE.lock().await;
     let (party, mut mila, mut jonas, _) = sharer_and_viewer(seed, Some(pulsed()), false).await;
     let screen = mila.share(false).await;
     watch_silent(&mut jonas, screen).await;
@@ -1309,6 +1341,10 @@ async fn without_sound(seed: u8, bound_ms: Option<i64>) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_pictures_of_a_stream_without_sound_are_measured() {
+    let _alone = ALONE.lock().await;
+    if ahead_of_other_work("the_pictures_of_a_stream_without_sound_are_measured") {
+        return;
+    }
     without_sound(227, None).await;
 }
 
@@ -1320,12 +1356,21 @@ async fn the_pictures_of_a_stream_without_sound_are_measured() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "a real-time bound: run alone on a quiet machine"]
 async fn the_pictures_of_a_stream_without_sound_are_shown_within_30_ms() {
+    let _alone = ALONE.lock().await;
+    if ahead_of_other_work("the_pictures_of_a_stream_without_sound_are_shown_within_30_ms") {
+        return;
+    }
     without_sound(231, Some(30)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_of_a_stream_is_measured_against_its_pictures_on_an_impaired_path() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work(
+        "the_sound_of_a_stream_is_measured_against_its_pictures_on_an_impaired_path",
+    ) {
+        return;
+    }
     let (party, mut mila, mut jonas, relay) = sharer_and_viewer(228, Some(pulsed()), true).await;
     let relay = relay.expect("a relay");
     let screen = mila.share(true).await;
@@ -1363,6 +1408,11 @@ async fn the_sound_of_a_stream_is_measured_against_its_pictures_on_an_impaired_p
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_pictures_of_a_stream_without_sound_are_measured_on_an_impaired_path() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work(
+        "the_pictures_of_a_stream_without_sound_are_measured_on_an_impaired_path",
+    ) {
+        return;
+    }
     let (party, mut mila, mut jonas, relay) = sharer_and_viewer(229, Some(pulsed()), true).await;
     let relay = relay.expect("a relay");
     let screen = mila.share(false).await;

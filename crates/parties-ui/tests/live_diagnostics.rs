@@ -17,6 +17,12 @@
 //! condition, with a generous bound, and the tests of this file run one at
 //! a time ([`ALONE`]) so that one does not take the processor from
 //! another.
+//!
+//! "A clean path loses nothing, plays nothing late and never freezes" is
+//! true of a path, not of a machine whose every core compiles something:
+//! there a packet is late because its thread was. Each of these tests
+//! therefore runs in a process of its own, ahead of such work
+//! ([`parties_testkit::ahead`]).
 
 #![cfg(feature = "live")]
 
@@ -36,6 +42,7 @@ use parties_core::{
 };
 use parties_encdec::{Codec, CodecSet};
 use parties_identity::JoinLink;
+use parties_testkit::ahead::ahead_of_other_work;
 use parties_testkit::relay::{ImpairedRelay, LinkImpairment, Outage};
 use parties_ui::Command;
 use parties_ui::model::{
@@ -355,6 +362,9 @@ fn longest_freeze_ms(card: &StreamCard) -> f64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_is_sampled_while_no_diagnostics_are_on_show() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("nothing_is_sampled_while_no_diagnostics_are_on_show") {
+        return;
+    }
     let stage = Stage::start(60).await;
     stage.share_and_talk().await;
     stage.watch();
@@ -459,6 +469,9 @@ async fn nothing_is_sampled_while_no_diagnostics_are_on_show() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_cards_and_the_overlay_show_what_the_engine_measures() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("the_cards_and_the_overlay_show_what_the_engine_measures") {
+        return;
+    }
     let stage = Stage::start(70).await;
     stage.share_and_talk().await;
     stage.watch();
@@ -631,6 +644,9 @@ async fn the_cards_and_the_overlay_show_what_the_engine_measures() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn each_number_moves_for_its_own_reason() {
     let _alone = ALONE.lock().await;
+    if ahead_of_other_work("each_number_moves_for_its_own_reason") {
+        return;
+    }
     let stage = Stage::start(80).await;
     stage.share_and_talk().await;
     let (mila, jonas) = (&stage.mila, &stage.jonas);

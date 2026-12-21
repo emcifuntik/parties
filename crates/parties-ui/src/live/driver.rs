@@ -2392,6 +2392,16 @@ impl Shared {
             Ok(answer) => answer,
             Err(error) => return failed(KeyFailure::Asked(error)),
         };
+        // A key in a passkey has a recovery phrase, which the user writes
+        // down next; a key on a hardware key has none (doc 13, 6.7 and
+        // 7.2).
+        let words = (kind == KeyKind::Passkey).then(|| {
+            passkey::recovery_phrase(answer.prf.expose())
+                .expose()
+                .split(' ')
+                .map(str::to_owned)
+                .collect()
+        });
         let stored = self
             .with_rows(move |store, platform| -> Result<(), String> {
                 set_display_name(store, name)?;
@@ -2406,7 +2416,7 @@ impl Shared {
             Ok(()) => {
                 // It was read and kept: there is nothing to read again.
                 *lock(&self.made_credential) = None;
-                Outcome::KeyIdentityCreated
+                Outcome::KeyIdentityCreated { words }
             }
             Err(text) => failed(KeyFailure::NotKept(text)),
         }
@@ -2495,6 +2505,42 @@ impl Shared {
             Err(StoreError::KeyMismatch) => failed(KeyFailure::WrongKey),
             Err(error) => failed(KeyFailure::NotKept(text::store_error_text(&error))),
         }
+    }
+
+    /// "Show recovery phrase" of an identity whose key is in a passkey:
+    /// the passkey is asked, as at an unlock, and the words are those of
+    /// the key it gives, which must be the key of the identity. `None`
+    /// when the key of the identity is not in a passkey: the words are
+    /// read from this device then.
+    async fn reveal_from_passkey(self: &Arc<Self>, engine: &Engine) -> Option<Outcome> {
+        let failed = |failure| Outcome::KeyFailed {
+            kind: KeyKind::Passkey,
+            task: KeyTask::Reveal,
+            failure,
+        };
+        let primary = match engine.with_store(|store| store.identity()).await? {
+            Ok(Some(identity)) => identity.primary,
+            Ok(None) => return None,
+            Err(error) => {
+                return Some(failed(KeyFailure::NotKept(text::store_error_text(&error))));
+            }
+        };
+        if primary.home != parties_store::KeyHome::Passkey {
+            return None;
+        }
+        let answer = match self
+            .ask_credential(KeyKind::Passkey, primary.credential_id.clone())
+            .await
+        {
+            Ok(answer) => answer,
+            Err(error) => return Some(failed(KeyFailure::Asked(error))),
+        };
+        let expected = primary.fingerprint();
+        let Ok((phrase, _)) = passkey::unlock(answer.prf.expose(), expected.as_ref()) else {
+            return Some(failed(KeyFailure::WrongKey));
+        };
+        let words = phrase.expose().split(' ').map(str::to_owned).collect();
+        Some(Outcome::RecoveryPhrase(Ok(words)))
     }
 
     /// "Add a passkey", "Add a hardware key": one more key of the
@@ -3326,10 +3372,15 @@ impl Shared {
                 Some(Outcome::PictureRemoved(removed))
             }
             Effect::ReadRecoveryPhrase => {
+                // A key in a passkey: the words come from the passkey,
+                // once it verified its user, never from the copy on this
+                // device alone.
+                if let Some(outcome) = self.reveal_from_passkey(&engine).await {
+                    return Some(outcome);
+                }
                 let platform = Arc::clone(&self.platform);
                 // The keystore asks whatever it asks before it hands the
-                // secret out; nothing else stands between the user and the
-                // words yet.
+                // secret out.
                 let read = engine
                     .with_store(move |store| -> Result<Vec<String>, String> {
                         let key = store

@@ -169,6 +169,7 @@ partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
 
   status                              server and connection summary
   settings get | set <key> <value> | password | new-members | caps
+  settings picture show [--out <file>] | set <file> | remove
   channel list | show | create | update | rename | move | order | delete | sync
   channel overwrite list | set | delete
   role list | show | create | update | order | delete | assign | revoke
@@ -205,6 +206,17 @@ partiesctl --local [--server-data <data_dir>] --identity admin.key <command>
   the first join code of section 2 makes the identity the owner: there is
   no `owner claim` command any more. Every administrative command takes
   `--reason`.
+- `settings picture` is the picture of the server
+  ([13](13-profiles-access-and-hardware-keys.md) section 3.5) as the
+  Overview of the window has it. `show` says whether there is one, with
+  its SHA-512, its format and its size, and waits (at most 20 seconds) for
+  the server to send the bytes, so the answer is what members see; `--out`
+  writes the file and never replaces one that exists. `set` takes a file
+  as the window's crop makes it (256 by 256 pixels, JPEG or PNG, at most
+  128 KiB) and checks it before anything is sent: another file is a
+  mistake of the command line (exit 2). `set` and `remove` need
+  `ManageServer`. They go through the same request as the window, which
+  carries no reason: `--reason` is not recorded for them.
 - `--json` output for scripts: one object per line, identifiers as strings.
   The exit code tells the failures apart: 2 bad arguments, 3 could not
   connect or not admitted, 4 server key not trusted, 5 refused by the server

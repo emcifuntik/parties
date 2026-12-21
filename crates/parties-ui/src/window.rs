@@ -15,7 +15,9 @@
 //! for each time it says so; the window closes itself when the state no
 //! longer does. It opens where the last one was while the client runs
 //! ([`ShellModel::pop_out_place`]), and the first time inside the bottom
-//! right corner of the main window ([`PopOutPlace::first`]).
+//! right corner of the main window ([`PopOutPlace::first`]). It opens
+//! complete, as the main window does ([`open_complete`], in
+//! [`mount_pop_out`]).
 //!
 //! lurq opens a further window with a title, a size and no frame, and
 //! nothing else: it cannot keep one above the other windows, cannot open
@@ -365,16 +367,22 @@ fn open_pop_out(ctx: &mut Ctx, model: &ShellModel, platform: Option<&PopOutPlatf
     };
     // The toolkit takes the size in logical pixels.
     let logical = |physical: u32| (physical as f32 / scale).round().max(1.0) as u32;
-    ctx.window_opener().open_undecorated(
-        pop_out::TITLE,
-        logical(place.width),
-        logical(place.height),
-        move |app, tree| {
-            // The window of a stream fades its controls like the main one.
-            theme::motion::install(tree);
-            tree.mount_root::<PopOut>(app, props);
-        },
-    );
+    let size = (logical(place.width), logical(place.height));
+    ctx.window_opener()
+        .open_undecorated(pop_out::TITLE, size.0, size.1, move |app, tree| {
+            mount_pop_out(app, tree, props, size);
+        });
+}
+
+/// Mounts the root of the window of a popped-out stream into `tree`, the
+/// tree of that window before the window is made, which opens `size`
+/// large (logical pixels): it fades its controls like the main window,
+/// and opens complete ([`open_complete`]): its first frame is the one it
+/// settles on.
+pub fn mount_pop_out(app: &mut App, tree: &mut Tree, props: PopOutProps, size: (u32, u32)) {
+    theme::motion::install(tree);
+    tree.mount_root::<PopOut>(app, props);
+    open_complete(tree, app, Some(size));
 }
 
 /// Work of the host, run on the window's thread.

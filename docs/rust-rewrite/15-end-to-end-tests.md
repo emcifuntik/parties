@@ -94,6 +94,9 @@ rules.
   (`window.idle` of `app_state`), never with `lurq_wait`: that tool
   answers five seconds after its own limit when the window never rests,
   which a window with a live picture never does.
+- What left the window is in its layout until its movement ends (140 to
+  480 ms): a scenario waits for an element to be gone, and never reads
+  that from one layout taken right after the press.
 - Several runs at once on one machine are safe when each has its own
   target directory or `--report-dir`: a run has its own report folder,
   its own list of started programs, its own data and a free port.

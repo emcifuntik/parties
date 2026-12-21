@@ -318,38 +318,52 @@ mod tests {
         )
         .expect("the encoder starts");
         // A second of sound in blocks that do not line up with frames,
-        // each handed over when its last frame exists, as a capture does:
-        // the queue holds 200 ms.
+        // each stamped with the time its last frame stands for, as a
+        // capture that knows its times does. They are handed over as fast
+        // as the encoder takes them, never more than 100 ms ahead of what
+        // it sent (the queue holds 200 ms): the test does not depend on
+        // how soon a thread runs, and the stamps are the test's own.
         let began_us = now_us();
         let pcm = tone(48_000, 440.0, 1_000.0);
-        let mut handed = 0i64;
-        for piece in pcm.chunks(441 * 2) {
-            handed += (piece.len() / 2) as i64;
-            parties_video::clock::sleep_until_us(began_us + handed * 1_000_000 / 48_000);
-            assert_eq!(sink.push(piece), piece.len() / 2);
-        }
         let mut decoder = Decoder::new(ChannelLayout::Stereo).expect("decoder");
         let mut decoded = vec![0.0_f32; OPUS_FRAME_SIZE * 2];
         let mut played = Vec::new();
         let mut seqs = Vec::new();
         let mut stamps: Vec<u32> = Vec::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while seqs.len() < 49 && std::time::Instant::now() < deadline {
-            match received.try_recv() {
-                Ok(packet) => {
-                    assert_eq!(packet.header.track, TrackId(9));
-                    // The stamp is a time of the pictures' clock, and says
-                    // so.
-                    assert!(packet.header.flags.contains(AudioFlags::CAPTURE_CLOCK));
-                    stamps.push(packet.header.timestamp);
-                    seqs.push(packet.header.seq);
-                    decoder
-                        .decode(packet.payload(), &mut decoded)
-                        .expect("decode");
-                    played.extend_from_slice(&decoded);
-                }
-                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut take = |seqs: &mut Vec<u16>| match received.try_recv() {
+            Ok(packet) => {
+                assert_eq!(packet.header.track, TrackId(9));
+                // The stamp is a time of the pictures' clock, and says
+                // so.
+                assert!(packet.header.flags.contains(AudioFlags::CAPTURE_CLOCK));
+                stamps.push(packet.header.timestamp);
+                seqs.push(packet.header.seq);
+                decoder
+                    .decode(packet.payload(), &mut decoded)
+                    .expect("decode");
+                played.extend_from_slice(&decoded);
             }
+            Err(_) => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{} packets came",
+                    seqs.len()
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let mut handed = 0usize;
+        for piece in pcm.chunks(441 * 2) {
+            handed += piece.len() / 2;
+            while handed > seqs.len() * OPUS_FRAME_SIZE + 4_800 {
+                take(&mut seqs);
+            }
+            let until_us = began_us + (handed as i64) * 1_000_000 / 48_000;
+            assert_eq!(sink.push_at(piece, until_us), piece.len() / 2);
+        }
+        while seqs.len() < 49 {
+            take(&mut seqs);
         }
         drop(sender);
         assert!(seqs.len() >= 49, "{} packets", seqs.len());

@@ -969,7 +969,11 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
             paragraph(
                 TextRole::Detail,
                 tokens.text_secondary,
-                "Write these 12 words down in order. They are the only way to bring this identity back on another device.",
+                if backup.in_passkey {
+                    "Write these 12 words down in order. They bring this identity back if your passkey is ever lost."
+                } else {
+                    "Write these 12 words down in order. They are the only way to bring this identity back on another device."
+                },
             )
             .width(FILL)
             .height(40.0),

@@ -353,6 +353,34 @@ fn settings_commands() -> Grammar {
             .arg(cap_arg().required(true))
             .arg(revision_arg()),
         )
+        .subcommand(
+            group("picture", "The picture of the server, as members see it")
+                .subcommand(
+                    leaf("show", "Show whether the server has a picture, its hash, format and size")
+                        .arg(
+                            option(
+                                "out",
+                                "FILE",
+                                "Also write the picture to a file; an existing file is not replaced",
+                            )
+                            .value_parser(clap::value_parser!(PathBuf)),
+                        ),
+                )
+                .subcommand(
+                    leaf(
+                        "set",
+                        "Make a file the picture of the server: 256 by 256 pixels, JPEG or PNG, at most 128 KiB (ManageServer)",
+                    )
+                    .arg(
+                        positional("file", "The picture")
+                            .value_parser(clap::value_parser!(PathBuf)),
+                    ),
+                )
+                .subcommand(leaf(
+                    "remove",
+                    "Remove the picture of the server (ManageServer)",
+                )),
+        )
 }
 
 fn channel_commands() -> Grammar {
@@ -1032,7 +1060,21 @@ fn command(matches: &ArgMatches) -> Result<(Command, &ArgMatches), String> {
         "permissions" => (Command::Permissions, sub),
         "settings" => {
             let (name, leaf) = nested()?;
-            (settings_command(name, leaf)?, leaf)
+            if name == "picture" {
+                let (name, leaf) = leaf.subcommand().ok_or_else(no_command)?;
+                let command = match name {
+                    "show" => Command::PictureShow {
+                        out: one(leaf, "out"),
+                    },
+                    "set" => Command::PictureSet {
+                        file: required(leaf, "file")?,
+                    },
+                    _ => Command::PictureRemove,
+                };
+                (command, leaf)
+            } else {
+                (settings_command(name, leaf)?, leaf)
+            }
         }
         "channel" => {
             let (name, leaf) = nested()?;

@@ -59,7 +59,14 @@ fn an_identity_needs_a_name() {
     shell.pass();
     assert!(!shell.has_class("create-identity", "inert"));
     shell.click("create-identity");
-    // A passkey has no phrase to save: the window opens on Home.
+    // A key in a passkey has a recovery phrase to save first (doc 13,
+    // 7.2), then the window opens on Home.
+    let Some(Onboarding::Backup(backup)) = step(&shell) else {
+        panic!("the recovery phrase, not {:?}", step(&shell));
+    };
+    assert!(backup.in_passkey);
+    shell.model.dispatch(Command::SetPhraseWritten(true));
+    shell.model.dispatch(Command::FinishBackup);
     let state = shell.model.snapshot();
     assert_eq!(state.onboarding, None);
     assert_eq!(state.switcher.view, View::Home);

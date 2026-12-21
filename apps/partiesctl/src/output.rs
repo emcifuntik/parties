@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 
 use crate::settings::{SettingKey, SettingValue};
@@ -165,4 +166,18 @@ pub enum Output {
         /// Its fingerprint.
         fingerprint: String,
     },
+    /// `settings picture show`, `settings picture set`: the picture of
+    /// the server; `None` when it has none.
+    Picture(Option<Box<ServerPicture>>),
+}
+
+/// The picture of the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerPicture {
+    /// Its SHA-512 hash, as the settings name it: 128 hex digits.
+    pub sha512: String,
+    /// `jpeg` or `png`, as its content says.
+    pub format: &'static str,
+    /// The file. Never printed: `--out` writes it.
+    pub bytes: Bytes,
 }

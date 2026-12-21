@@ -9,7 +9,7 @@ use crate::press::{self, truthy};
 use crate::screen::{self, Screen};
 use crate::world::{NAME_A, World};
 
-use super::{calm, identity, phrase_shown};
+use super::{calm, identity, opened_complete, phrase_shown};
 
 /// The letters and digits of a fingerprint, to compare two spellings.
 fn bare(fingerprint: &str) -> String {
@@ -18,6 +18,60 @@ fn bare(fingerprint: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|character| character.to_ascii_uppercase())
         .collect()
+}
+
+/// A card of the first run in the smallest window: its title and its
+/// buttons (`keep`) stay in sight whole. Where the window is too low for
+/// all of the card its middle scrolls between them (`#{card}-scroll`);
+/// the step says which of the two it found.
+fn card_in_a_low_window(world: &World, client: &Client, card: &str, keep: &[&str]) -> Res<()> {
+    let state = client.state()?;
+    let (Some(width), Some(height)) = (
+        state.window["min_width"].as_f64(),
+        state.window["min_height"].as_f64(),
+    ) else {
+        return Ok(());
+    };
+    client.resize(width as u32, height as u32)?;
+    client.settle();
+    let layout = client.layout()?;
+    let window = layout.window();
+    let cut: Vec<&str> = keep
+        .iter()
+        .copied()
+        .filter(|id| {
+            !layout.by_id(id).is_some_and(|node| {
+                let seen = layout.visible_part(node);
+                seen.area() >= node.rect.area() * 0.95
+                    && node.rect.outside(&window).iter().all(|side| *side <= 1.5)
+            })
+        })
+        .collect();
+    let scrolls = layout.has(&format!("{card}-scroll"));
+    world.report.add(
+        &format!("the title and the buttons of #{card} stay in sight in the smallest window"),
+        if cut.is_empty() && layout.has(card) {
+            crate::report::Outcome::Pass
+        } else {
+            crate::report::Outcome::Fail
+        },
+        format!(
+            "at {width:.0}x{height:.0} {}; not whole in sight: {}",
+            if scrolls {
+                format!("the middle of the card scrolls (#{card}-scroll)")
+            } else {
+                "the card fits whole".to_owned()
+            },
+            if cut.is_empty() {
+                "nothing".to_owned()
+            } else {
+                cut.join(", ")
+            }
+        ),
+        None,
+        &client.shot_or_none(&format!("{card}-in-a-low-window")),
+    );
+    screen::home_size(client)
 }
 
 /// The create card, as far as it goes before the identity is made.
@@ -29,6 +83,12 @@ fn create_card(world: &mut World, a: &Client) -> Res<bool> {
             name: "onboarding",
             ..Screen::default()
         },
+    )?;
+    card_in_a_low_window(
+        world,
+        a,
+        "create-card",
+        &["onboarding-title", "create-identity", "create-restore"],
     )?;
     let layout = a.layout()?;
     world.report.check(
@@ -136,6 +196,12 @@ fn backup_card(world: &mut World, a: &Client) -> Res<()> {
             ..Screen::default()
         },
     )?;
+    card_in_a_low_window(
+        world,
+        a,
+        "backup-card",
+        &["onboarding-title", "backup-written", "backup-continue"],
+    )?;
     let words = phrase_shown(&a.layout()?);
     world.report.check(
         "the recovery phrase has twelve words",
@@ -234,6 +300,7 @@ pub fn out_of_the_way(world: &World, client: &Client) -> Res<()> {
 
 pub fn first_run(world: &mut World) -> Res<()> {
     let a = world.client("a")?;
+    opened_complete(world, &a, "the window of a first run");
     screen::home_size(&a)?;
     out_of_the_way(world, &a)?;
     if !truthy(a.state()?.at("onboarding")) {
@@ -271,6 +338,7 @@ pub fn restore(world: &mut World) -> Res<()> {
     let fingerprint = a.wait_id("home-fingerprint")?.text_in("home-fingerprint");
 
     let c = world.client("c")?;
+    opened_complete(world, &c, "the window of a second device");
     screen::home_size(&c)?;
     out_of_the_way(world, &c)?;
     c.wait_id("create-restore")?;
@@ -287,6 +355,12 @@ pub fn restore(world: &mut World) -> Res<()> {
             name: "restore",
             ..Screen::default()
         },
+    )?;
+    card_in_a_low_window(
+        world,
+        &c,
+        "restore-card",
+        &["onboarding-title", "restore-back", "restore-accept"],
     )?;
 
     // Words that are no phrase are not accepted.

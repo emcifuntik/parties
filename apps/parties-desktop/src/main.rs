@@ -19,7 +19,7 @@ use parties_core::EngineConfig;
 use parties_desktop::cli::{
     self, AudioArg, Invocation, KeystoreArg, Options, RendererArg, VideoArg,
 };
-use parties_desktop::instance::{self, Claim, Handover};
+use parties_desktop::instance::{self, Handover};
 use parties_desktop::os::{self, SystemOptions};
 use parties_desktop::paths::{self, DataDir};
 use parties_desktop::platform::{AudioChoice, KeystoreChoice, VideoChoice};
@@ -131,30 +131,26 @@ fn run(options: Options) -> Result<(), String> {
         .map_err(|error| format!("the runtime could not be started: {error}"))?;
 
     // One client per data directory: a second start hands over what it
-    // was started with, and ends.
+    // was started with, and ends; a client that is ending is waited for.
     let pipe = instance::pipe_name(data.root());
-    let claimed = {
-        let _in_runtime = runtime.enter();
-        instance::claim(&pipe)
-    };
+    let handover = options
+        .link
+        .clone()
+        .map_or(Handover::Activate, Handover::Link);
+    let claimed = runtime.block_on(instance::claim_or_hand_over(
+        &pipe,
+        &handover,
+        instance::TAKEOVER_TIMEOUT,
+    ));
     let (listener, claim_error) = match claimed {
-        Ok(Claim::Primary(listener)) => (Some(listener), None),
-        Ok(Claim::Running) => {
-            let handover = options
-                .link
-                .clone()
-                .map_or(Handover::Activate, Handover::Link);
-            match runtime.block_on(instance::hand_over(&pipe, &handover)) {
-                Ok(()) => return Ok(()),
-                // Another account holds the pipe: it got nothing, and this
-                // client is the first of its own account.
-                Err(error @ instance::ClaimError::Foreign) => (None, Some(error)),
-                Err(error) => {
-                    return Err(format!("the running client could not be reached: {error}"));
-                }
-            }
+        Ok(instance::Start::Primary(listener)) => (Some(listener), None),
+        Ok(instance::Start::HandedOver) => return Ok(()),
+        Err(error @ instance::ClaimError::Stuck(_)) => {
+            return Err(format!("the running client could not be reached: {error}"));
         }
-        // Without the check the client still runs; the log says why.
+        // Another account holds the pipe: it got nothing, and this client
+        // is the first of its own account. Without the check the client
+        // still runs; the log says why.
         Err(error) => (None, Some(error)),
     };
 
@@ -223,10 +219,10 @@ fn run(options: Options) -> Result<(), String> {
         .block_on(Shell::start(setup, services))
         .map_err(|error| error.to_string())?;
 
-    if let Some(listener) = listener {
+    let serving = listener.map(|listener| {
         let shell = shell.clone();
-        runtime.spawn(listener.serve(move |handover| shell.handover(handover)));
-    }
+        runtime.spawn(listener.serve(move |handover| shell.handover(handover)))
+    });
 
     // The tray icon belongs to this thread, which runs the window.
     let tray = if options.no_tray {
@@ -340,8 +336,13 @@ fn run(options: Options) -> Result<(), String> {
     };
     parties_ui::window::run_with(shell.model(), start);
 
-    // The window is closed: everything else follows.
+    // The window is closed: everything else follows. The data directory
+    // is let go first, so that a start that comes now does not wait for
+    // the engine to stop.
     shell.window_closed();
+    if let Some(serving) = serving {
+        serving.abort();
+    }
     drop(tray);
     runtime.block_on(shell.stop());
     runtime.shutdown_timeout(RUNTIME_SHUTDOWN);

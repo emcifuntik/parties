@@ -113,6 +113,91 @@ fn every_remaining_request_reaches_the_server_and_is_answered() {
     }
 }
 
+/// A file that starts as a PNG of 256 by 256 pixels does, padded to
+/// `len` bytes. Neither the engine nor the server decodes a picture, so
+/// this is one to both.
+fn png(len: usize, salt: u8) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    bytes.extend_from_slice(&13_u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&256_u32.to_be_bytes());
+    bytes.extend_from_slice(&256_u32.to_be_bytes());
+    bytes.resize(len, salt);
+    bytes
+}
+
+/// The picture of the server: set from a file by a member who may change
+/// the server, seen by every member (in a session of its own, so the bytes
+/// come from the server), written to a file, and removed.
+#[test]
+fn the_picture_of_the_server_is_shown_set_and_removed() {
+    let server = TestServer::start();
+    let dir = TempDir::new("picture");
+    let link = server.link();
+    let (owner, _) = owner_of(&server, &dir);
+    let (guest, _) = join(&server, &dir, &owner, "Guest");
+
+    // A new server has none.
+    let none = guest.json(&link, &["settings", "picture", "show"]);
+    assert_eq!(none, json!({"picture": null}));
+    assert_eq!(
+        guest
+            .run(&link, &["settings", "picture", "show"])
+            .ok()
+            .stdout,
+        "no picture\n"
+    );
+
+    let file = dir.file("party.png");
+    let bytes = png(4000, 7);
+    std::fs::write(&file, &bytes).expect("the picture file");
+    let set = owner.json(&link, &["settings", "picture", "set", &file]);
+    let picture = &set["picture"];
+    assert_eq!(picture["format"], "png");
+    assert_eq!(picture["size"], 4000);
+    let sha512 = text(&picture["sha512"]);
+    assert_eq!(sha512.len(), 128);
+
+    // Another member, in a session of its own, gets the same bytes.
+    let out = dir.file("seen.png");
+    let seen = guest.json(&link, &["settings", "picture", "show", "--out", &out]);
+    assert_eq!(seen["picture"], *picture);
+    assert_eq!(std::fs::read(&out).expect("the written picture"), bytes);
+    // A file that is there is not replaced, and nothing is asked.
+    let error = guest
+        .run(&link, &["settings", "picture", "show", "--out", &out])
+        .failed(2)
+        .stderr;
+    assert!(
+        error.contains("the file exists and is not replaced"),
+        "{error}"
+    );
+
+    // Only a member who may change the server sets or removes it.
+    let refused = guest
+        .run(&link, &["settings", "picture", "remove", "--json"])
+        .failed(5)
+        .error();
+    assert_eq!(refused["status"], "PERMISSION_DENIED");
+    // A file that is not a picture is refused before anything is sent.
+    let wrong = dir.file("wide.png");
+    let mut wide = png(4000, 7);
+    wide[16..20].copy_from_slice(&512_u32.to_be_bytes());
+    std::fs::write(&wrong, &wide).expect("the wrong file");
+    let error = owner
+        .run(&link, &["settings", "picture", "set", &wrong])
+        .failed(2)
+        .stderr;
+    assert!(
+        error.contains("the picture is 512 by 256 pixels, not 256 by 256"),
+        "{error}"
+    );
+
+    owner.run(&link, &["settings", "picture", "remove"]).ok();
+    let gone = guest.json(&link, &["settings", "picture", "show"]);
+    assert_eq!(gone, json!({"picture": null}));
+}
+
 #[test]
 fn an_operator_gets_a_new_server_with_its_first_join_code_and_sets_it_up() {
     let server = TestServer::start();

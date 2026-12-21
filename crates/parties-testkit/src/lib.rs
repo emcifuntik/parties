@@ -17,6 +17,7 @@
 //!
 //! | Module | What it holds |
 //! |---|---|
+//! | [`ahead`] | A test that measures time, run in a process the scheduler prefers to a build |
 //! | [`relay`] | The impairment relay (`tests/net_impairment.h`): [`LinkModel`], one direction as a state machine; [`ImpairedRelay`], two of them on UDP sockets |
 //! | [`clock`] | The kit's monotonic clock, and a sleep that does not depend on the runtime's timer |
 //! | [`runtime`] | [`PeerRuntime`]: a thread and an async runtime per peer; how fine its timers are |
@@ -80,6 +81,7 @@
 
 #![warn(missing_docs)]
 
+pub mod ahead;
 pub mod clock;
 pub mod dgram;
 pub mod frames;

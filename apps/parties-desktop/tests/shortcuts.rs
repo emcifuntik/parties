@@ -129,4 +129,25 @@ async fn a_capture_ends_with_its_page_and_its_focus_and_asks_about_a_clash() {
     stored(&shell, HotkeyAction::ToggleDeafen, &HotkeyBinding::Unset).await;
 
     soon(shell.stop()).await;
+    drop(shell);
+
+    // The next run shows what the database keeps, and "Reset" writes the
+    // defaults back.
+    let shell = start(setup(data.path(), false), &fakes).await;
+    let model = shell.model();
+    until("the kept shortcuts on the page", || {
+        shown_keys(&shell, camera).as_deref() == Some("Ctrl + Shift + M")
+            && shown_keys(&shell, model::HotkeyAction::ToggleMute).is_none()
+            && shown_keys(&shell, model::HotkeyAction::ToggleDeafen).is_none()
+    })
+    .await;
+    model.dispatch(Command::ResetHotkeys);
+    for action in HotkeyAction::ALL {
+        stored(&shell, *action, &HotkeyBinding::Default).await;
+    }
+    until("the default keys on the page", || {
+        shown_keys(&shell, model::HotkeyAction::ToggleMute).as_deref() == Some("Ctrl + Shift + M")
+    })
+    .await;
+    soon(shell.stop()).await;
 }

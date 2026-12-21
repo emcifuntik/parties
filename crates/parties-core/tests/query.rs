@@ -8,6 +8,20 @@
 //! hostile or broken one may do: answer late, twice, from another address,
 //! with another key, with a name no server has. Everything stays on the
 //! loopback interface.
+//!
+//! The periods, timeouts and lifetimes are a few hundred milliseconds
+//! here, and the tests say when a query was sent, to 100 ms. The rules
+//! themselves are tested on times of a test's own
+//! (`parties_core::query::schedule`, `lookup_wait`); what these add is
+//! that the engine keeps them on real sockets and real timers. Two things
+//! keep a busy machine out of that:
+//!
+//! - Each test runs in a process of its own, ahead of a build that may
+//!   run next to it ([`parties_testkit::ahead`]).
+//! - "Not before" is counted from a moment the test knows precedes the
+//!   first query, not from when the test noticed that query: a test that
+//!   notices late would otherwise measure too short a wait. Such a bound
+//!   needs no tolerance, since a timer never fires early.
 
 mod support;
 
@@ -26,6 +40,7 @@ use parties_proto::query::{
 };
 use parties_proto::v2;
 use parties_store::{NewParty, PartyAddress, PartyId, Timestamp};
+use parties_testkit::ahead::ahead_of_other_work;
 use support::query::{QueryPeer, info};
 use support::real::RealServer;
 use support::{Client, config, soon};
@@ -125,6 +140,11 @@ fn record(client: &Client) -> Arc<Mutex<Vec<Arc<QueryState>>>> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_saved_party_is_online_with_its_count_while_somebody_looks_and_is_not_asked_otherwise() {
+    if ahead_of_other_work(
+        "a_saved_party_is_online_with_its_count_while_somebody_looks_and_is_not_asked_otherwise",
+    ) {
+        return;
+    }
     let server = RealServer::start(201);
     let owner = client(9);
     let session = claim(&owner, &server).await;
@@ -231,6 +251,9 @@ async fn a_saved_party_is_online_with_its_count_while_somebody_looks_and_is_not_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_server_that_stops_is_silent_once_its_answer_ran_out() {
+    if ahead_of_other_work("a_server_that_stops_is_silent_once_its_answer_ran_out") {
+        return;
+    }
     let server = RealServer::start(202);
     let owner = client(9);
     let session = claim(&owner, &server).await;
@@ -284,6 +307,9 @@ async fn a_server_that_stops_is_silent_once_its_answer_ran_out() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
+    if ahead_of_other_work("an_answer_signed_by_another_key_is_not_shown_as_the_partys") {
+        return;
+    }
     // The server has one key; the client has pinned another for the party
     // at its address.
     let server = RealServer::start(203);
@@ -356,6 +382,9 @@ async fn an_answer_signed_by_another_key_is_not_shown_as_the_partys() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_address_where_nobody_answers_is_no_answer_and_not_an_error() {
+    if ahead_of_other_work("an_address_where_nobody_answers_is_no_answer_and_not_an_error") {
+        return;
+    }
     let server = RealServer::start(204);
     let address = address_of(&server);
     let asker = client(9);
@@ -389,6 +418,9 @@ async fn an_address_where_nobody_answers_is_no_answer_and_not_an_error() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_request_is_padded_and_only_the_address_asked_may_answer() {
+    if ahead_of_other_work("the_request_is_padded_and_only_the_address_asked_may_answer") {
+        return;
+    }
     let peer = QueryPeer::bind(1).await;
     // Another socket with the same key: what it sends is signed as well as
     // what the peer sends.
@@ -440,6 +472,9 @@ async fn the_request_is_padded_and_only_the_address_asked_may_answer() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_a_second_and_a_stale_answer_change_nothing() {
+    if ahead_of_other_work("a_late_a_second_and_a_stale_answer_change_nothing") {
+        return;
+    }
     let peer = QueryPeer::bind(1).await;
     let saver = client(9);
     let party = save(&saver, peer.party_address(), Some(peer.public_key())).await;
@@ -492,6 +527,9 @@ async fn a_late_a_second_and_a_stale_answer_change_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_no_server_has_and_a_reply_that_is_too_long_are_not_shown() {
+    if ahead_of_other_work("a_name_no_server_has_and_a_reply_that_is_too_long_are_not_shown") {
+        return;
+    }
     let peer = QueryPeer::bind(1).await;
     let asker = client(9);
     let (address, key) = (peer.party_address(), peer.public_key());
@@ -556,6 +594,9 @@ async fn a_name_no_server_has_and_a_reply_that_is_too_long_are_not_shown() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dialog_sends_no_more_queries_than_its_budget() {
+    if ahead_of_other_work("a_dialog_sends_no_more_queries_than_its_budget") {
+        return;
+    }
     let window = Duration::from_millis(1500);
     let asker = client_with(
         9,
@@ -569,6 +610,8 @@ async fn a_dialog_sends_no_more_queries_than_its_budget() {
     let peer = QueryPeer::bind(1).await;
     let mut lookups = asker.engine.queries().lookups();
     let address = peer.party_address();
+    // Before the first query can have been sent.
+    let began = Instant::now();
     let asking = tokio::spawn(async move {
         for _ in 0..4 {
             let _ = lookups.ask(address.clone(), None).await;
@@ -581,13 +624,11 @@ async fn a_dialog_sends_no_more_queries_than_its_budget() {
     }
     soon(asking).await.expect("the lookups end");
     // Three within the window; the fourth waited until the first was a
-    // window old.
-    assert!(arrived[2] - arrived[0] < window);
-    let fourth = arrived[3] - arrived[0];
-    assert!(
-        fourth >= window - Duration::from_millis(100),
-        "the fourth query came after {fourth:?}"
-    );
+    // window old. The first was sent after `began`, so the fourth cannot
+    // have arrived a window after `began` unless it waited too little.
+    assert!(arrived[2] - began < window);
+    let fourth = arrived[3] - began;
+    assert!(fourth >= window, "the fourth query came after {fourth:?}");
     // Another dialog has a budget of its own.
     let mut other = asker.engine.queries().lookups();
     let address = peer.party_address();
@@ -600,6 +641,9 @@ async fn a_dialog_sends_no_more_queries_than_its_budget() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn no_more_queries_are_under_way_than_the_bound() {
+    if ahead_of_other_work("no_more_queries_are_under_way_than_the_bound") {
+        return;
+    }
     let timeout = Duration::from_millis(700);
     let saver = client_with(9, QueryPolicy { timeout, ..quick() });
     // More silent parties than there are places.
@@ -615,6 +659,8 @@ async fn no_more_queries_are_under_way_than_the_bound() {
                 .map(|_| Instant::now())
         });
     }
+    // Before the first query can have been sent.
+    let began = Instant::now();
     saver.engine.queries().set_watching(true);
     let mut arrived = Vec::new();
     while let Some(when) = soon(watchers.join_next()).await {
@@ -623,18 +669,21 @@ async fn no_more_queries_are_under_way_than_the_bound() {
     arrived.sort();
     assert_eq!(arrived.len(), parties);
     // The first ones at once, as many as there are places; the rest when
-    // those gave up.
-    let first = arrived[0];
-    assert!(arrived[MAX_QUERIES_IN_FLIGHT - 1] - first < Duration::from_millis(300));
-    let next = arrived[MAX_QUERIES_IN_FLIGHT] - first;
+    // those gave up, which none did before its time: a timeout after
+    // `began` at the earliest.
+    assert!(arrived[MAX_QUERIES_IN_FLIGHT - 1] - began < Duration::from_millis(300));
+    let next = arrived[MAX_QUERIES_IN_FLIGHT] - began;
     assert!(
-        next >= timeout - Duration::from_millis(100),
+        next >= timeout,
         "a ninth query was under way after {next:?}"
     );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_party_is_asked_once_a_period_and_a_silent_one_less_and_less_often() {
+    if ahead_of_other_work("a_party_is_asked_once_a_period_and_a_silent_one_less_and_less_often") {
+        return;
+    }
     let answering = Arc::new(QueryPeer::bind(1).await);
     let silent = QueryPeer::bind(2).await;
     let saver = client(9);
@@ -704,6 +753,9 @@ async fn a_party_is_asked_once_a_period_and_a_silent_one_less_and_less_often() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_pinned_parties_are_asked_and_nothing_outlives_the_engine() {
+    if ahead_of_other_work("only_pinned_parties_are_asked_and_nothing_outlives_the_engine") {
+        return;
+    }
     // A party whose key was accepted for one session only: no pin.
     let unpinned = QueryPeer::bind(1).await;
     let pinned = QueryPeer::bind(2).await;
@@ -751,6 +803,9 @@ async fn only_pinned_parties_are_asked_and_nothing_outlives_the_engine() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lookup_that_is_let_go_ends_and_frees_its_place() {
+    if ahead_of_other_work("a_lookup_that_is_let_go_ends_and_frees_its_place") {
+        return;
+    }
     let peer = Arc::new(QueryPeer::bind(1).await);
     let asker = client_with(
         9,
@@ -794,6 +849,9 @@ async fn a_lookup_that_is_let_go_ends_and_frees_its_place() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_is_resolved_and_the_party_behind_it_asked() {
+    if ahead_of_other_work("a_name_is_resolved_and_the_party_behind_it_asked") {
+        return;
+    }
     // The one name that resolves without asking anybody: this machine.
     let Some(local) = ("localhost", 0)
         .to_socket_addrs()

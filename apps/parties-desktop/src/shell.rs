@@ -281,6 +281,8 @@ struct Inner {
     /// back: where it is and how large is the screen's, not its own place.
     full_screen: AtomicBool,
     stopping: AtomicBool,
+    /// The window closed: the client is ending.
+    window_gone: AtomicBool,
     follower: Mutex<Option<JoinHandle<()>>>,
     /// The task that tells `live` whether somebody looks at the window.
     attention: Mutex<Option<JoinHandle<()>>>,
@@ -1048,6 +1050,7 @@ impl Shell {
             }),
             full_screen: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
+            window_gone: AtomicBool::new(false),
             follower: Mutex::new(None),
             attention: Mutex::new(None),
         });
@@ -1248,6 +1251,7 @@ impl Shell {
 
     /// The window is gone.
     pub fn window_closed(&self) {
+        self.inner.window_gone.store(true, Ordering::Release);
         self.inner.ui.detach();
     }
 
@@ -1286,8 +1290,15 @@ impl Shell {
         self.inner.open_link(link);
     }
 
-    /// What a second start handed over. From any thread.
-    pub fn handover(&self, handover: Handover) {
+    /// What a second start handed over. From any thread. Says whether it
+    /// was taken: once the window closed the client is ending, and takes
+    /// nothing (the start then waits for it to end and runs itself).
+    pub fn handover(&self, handover: Handover) -> bool {
+        if self.inner.window_gone.load(Ordering::Acquire)
+            || self.inner.stopping.load(Ordering::Acquire)
+        {
+            return false;
+        }
         match handover {
             Handover::Activate => {
                 let inner = Arc::clone(&self.inner);
@@ -1295,6 +1306,7 @@ impl Shell {
             }
             Handover::Link(link) => self.open_link(link),
         }
+        true
     }
 
     /// Stops the client: see the module documentation. A second call does

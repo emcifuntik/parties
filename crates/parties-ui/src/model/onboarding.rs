@@ -298,13 +298,17 @@ impl RestoreMethod {
     }
 }
 
-/// "Save your recovery phrase", right after a key was made on this device.
+/// "Save your recovery phrase", right after a key was made on this device
+/// or in a passkey.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupPhrase {
     /// The words, in order.
     pub words: Vec<String>,
     /// The user says they wrote them down.
     pub written: bool,
+    /// The key is in a passkey, which brings the identity to the user's
+    /// other devices: the words are for when the passkey is lost.
+    pub in_passkey: bool,
 }
 
 #[cfg(test)]

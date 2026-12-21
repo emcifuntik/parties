@@ -643,6 +643,22 @@
 //!   party that is silent, a network that is down: the card is offline,
 //!   the line says that no party answers. No notice, no error.
 //!
+//! # Hotkeys
+//!
+//! The shortcuts are kept in the client database like the other settings
+//! (`parties_store::settings::HotkeySettings`, the group of the Hotkeys
+//! page), but by the shell, not by this core: a chord is made of the key
+//! codes of the system that captured it, and only the shell reads keys and
+//! knows their names. The window holds the text of each chord (`hotkeys`).
+//! The shell sees `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`,
+//! `ResetHotkeys` and `KeepHotkeyFor` ([`LiveOptions::observe`]), writes
+//! the group at each change, and at its start sends `SetHotkey` with the
+//! text of every chord the database holds; `HotkeyClash` when another
+//! action has a captured chord. A capture ends in the window when the page
+//! or the view changes ([`route::capture_upkeep`]); the shell ends it on a
+//! loss of focus and after ten seconds. A core without such a shell shows
+//! the default keys and keeps a change for the run.
+//!
 //! # No source yet
 //!
 //! What the window shows or asks for that nothing can give or do yet. The
@@ -694,7 +710,6 @@
 //! | The list `NotificationSound` | "Soft chime", the one set of cues there is, and "Off" | More sets of cues |
 //! | `StorageSettings` with an engine that was given no folder for pictures (`EngineConfig::picture_cache`) | "Pictures are not kept on this computer"; the list `PictureCacheLimit` does not open, and `ClearPictureCache` does nothing | Nothing in the window: the host names the folder, and the desktop client does |
 //! | The modes of a camera the system would not say (`Camera::modes` empty) | The two lists of the Video and sharing page offer every size and rate, and the camera runs at the closest it has | Nothing: the system is the one that knows |
-//! | `hotkeys`; `CaptureHotkey`, `CancelHotkeyCapture`, `SetHotkey`, `ResetHotkeys`, `HotkeyClash`, `KeepHotkeyFor` | Kept in the view state only: not read from or written to the client database. A shell that keeps chords sees these commands ([`LiveOptions::observe`]), sends `SetHotkey` with the text of a chord it captured or read, and `HotkeyClash` when another action has the chord. A capture ends in the window when the page or the view changes ([`route::capture_upkeep`]); the shell ends it on a loss of focus and after ten seconds | Nothing in the window: the database keeps chords, the window shows text, and the shell stands between them |
 //! | Push to talk: the key itself | No command of the window carries a key going down or up. The input mode is the engine's; the shell calls [`LiveCore::set_talking`] for the key | Nothing: the key is the shell's |
 //! | A passkey or a hardware key (`CreateIdentity`, `RestoreIdentity`, `AddPasskey`, `AddHardwareKey`) in a core that was given no [`LiveOptions::authenticator`] | The dialog "Passkeys are not available here" (or "Hardware keys are not available here"), with the way around it | An [`authenticator::Authenticator`] from the shell: Windows has one, another system not yet |
 //! | `KeyDialog::Pin` | Never opened: the system asks for the PIN of a security key in its own dialog | Nothing: it is the system's |

@@ -699,10 +699,12 @@ fn create_identity(state: &mut ShellState) {
     let home = create.home;
     state.profile.display_name = name;
     commit_display_name(state);
-    if home == KeyHome::Device {
+    // A key on a hardware key has no phrase to write down (doc 13, 6.7).
+    if home != KeyHome::HardwareKey {
         state.onboarding = Some(Onboarding::Backup(BackupPhrase {
             words: FIXTURE_PHRASE.map(str::to_owned).to_vec(),
             written: false,
+            in_passkey: home == KeyHome::Passkey,
         }));
     } else {
         enter(state);

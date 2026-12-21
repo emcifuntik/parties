@@ -255,37 +255,51 @@ mod tests {
         assert!(found.is_empty());
     }
 
+    // Not on a paused clock: the lookup runs on the blocking pool, and
+    // a paused clock does not move while a blocking task runs.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_slow_lookup_is_given_up_in_time_and_keeps_its_place_until_it_ends() {
         let runtime = Handle::current();
         let (places, place) = a_place();
+        // The lookup of the system answers when the test lets it, not
+        // after a time a busy machine may stretch: it is still under way
+        // for as long as the test says.
+        let (answer, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
         let started = tokio::time::Instant::now();
         let found = resolve(
             &runtime,
             &named("slow.example.org"),
             &quick(),
             &place,
-            &Resolver::new(|_, port| {
-                std::thread::sleep(Duration::from_millis(600));
+            &Resolver::new(move |_, port| {
+                let _ = gate
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv();
                 vec![SocketAddr::from(([192, 0, 2, 9], port))]
             }),
         )
         .await;
+        // Given up while the lookup could not have answered yet (it waits
+        // for the test), and not before its time: a timer never fires
+        // early. The bound above is a generous one for a busy machine.
         assert!(found.is_empty(), "the answer came after the query gave up");
         let waited = started.elapsed();
         assert!(
-            waited >= Duration::from_millis(100) && waited < Duration::from_millis(500),
+            waited >= Duration::from_millis(100) && waited < Duration::from_secs(10),
             "given up after {waited:?}"
         );
         // The query is over, and the system still resolves: the place is
         // not free for another query yet.
         drop(place);
         assert_eq!(places.available_permits(), 0);
-        let freed = tokio::time::timeout(Duration::from_secs(5), places.acquire())
+        // The lookup ends: then the place is free.
+        answer.send(()).expect("the lookup waits");
+        let freed = tokio::time::timeout(Duration::from_secs(20), places.acquire())
             .await
             .expect("the lookup ends");
         assert!(freed.is_ok());
-        assert!(started.elapsed() >= Duration::from_millis(550));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

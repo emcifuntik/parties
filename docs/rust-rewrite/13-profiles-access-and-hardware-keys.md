@@ -558,6 +558,22 @@ What follows from that:
 - **The identity still has a recovery phrase.** The derived entropy can be
   shown as the usual words, so a paper backup remains possible. Without it or
   a second key (section 6.4), deleting the passkey deletes the identity.
+  This is where 7.2 and 6.7 part: a hardware key has no phrase because its
+  home is chosen to keep the key off the device, while a passkey is chosen
+  for convenience and is often bound to one device or one provider (a
+  Windows Hello passkey does not leave the device, 7.4), so the words are
+  the way back when it is lost. The 2.0 client therefore:
+  - shows "Save your recovery phrase" right after a passkey identity is
+    made, with the words derived from what the passkey just gave, and the
+    line "Write these 12 words down in order. They bring this identity back
+    if your passkey is ever lost.";
+  - shows the words at "Show recovery phrase" only after it asked the
+    passkey again (user verification, the PRF of 7.2) and the derived key
+    has the fingerprint of the identity. The copy in the OS keystore (7.3)
+    signs in, but it never shows the words by itself. While the system
+    asks, the window says "Show your recovery phrase", "Windows is asking for
+    the passkey of your identity."; a cancel says "Cancelled. The recovery
+    phrase was not shown."
 
 ### 7.3 Unlocking and what stays on the device
 

@@ -701,37 +701,51 @@ impl StreamAudioProvider for SyntheticStreamAudio {
     }
 }
 
-/// The body of a synthetic capture: what a device would have delivered by
-/// now, every [`SYNTHETIC_BLOCK`].
-fn synthesize(
+/// What a synthetic capture has to deliver, as a function of the time: the
+/// frames a device that started at `start_us` would have captured by
+/// `now_us`. It reads no clock itself, so that its rate, its stalls and
+/// its pulses are tested with times a test chooses.
+struct Synthesizer {
     tone: SyntheticTone,
-    mut sink: StreamAudioSink,
-    stop: &AtomicBool,
-    ends: &AtomicU64,
-    ends_at_start: u64,
-) {
-    let start_us = now_us();
-    let rate = f64::from(STREAM_AUDIO_RATE);
-    let steps = [
-        core::f64::consts::TAU * f64::from(tone.left_hz) / rate,
-        core::f64::consts::TAU * f64::from(tone.right_hz) / rate,
-    ];
-    let mut delivered = 0u64;
-    let mut block = vec![0.0_f32; SYNTHETIC_MAX_CATCH_UP_FRAMES as usize * STREAM_AUDIO_CHANNELS];
-    while !stop.load(Ordering::Acquire)
-        && !sink.is_closed()
-        && ends.load(Ordering::Acquire) == ends_at_start
-    {
-        std::thread::sleep(SYNTHETIC_BLOCK);
-        let elapsed_us = now_us().saturating_sub(start_us).max(0) as u64;
-        let due = elapsed_us * u64::from(STREAM_AUDIO_RATE) / 1_000_000;
+    /// When the capture started, on the pipelines' clock.
+    start_us: i64,
+    /// The phase step of each channel per frame.
+    steps: [f64; STREAM_AUDIO_CHANNELS],
+    /// Frames delivered or skipped so far: the index of the next one.
+    delivered: u64,
+    /// Room for the most one call delivers.
+    block: Vec<f32>,
+}
+
+impl Synthesizer {
+    fn new(tone: SyntheticTone, start_us: i64) -> Self {
+        let rate = f64::from(STREAM_AUDIO_RATE);
+        Self {
+            tone,
+            start_us,
+            steps: [
+                core::f64::consts::TAU * f64::from(tone.left_hz) / rate,
+                core::f64::consts::TAU * f64::from(tone.right_hz) / rate,
+            ],
+            delivered: 0,
+            block: vec![0.0_f32; SYNTHETIC_MAX_CATCH_UP_FRAMES as usize * STREAM_AUDIO_CHANNELS],
+        }
+    }
+
+    /// Pushes what is due at `now_us` and was not delivered yet, and
+    /// returns how many frames that was.
+    fn deliver(&mut self, now_us: i64, sink: &mut StreamAudioSink) -> usize {
+        let elapsed_us = now_us.saturating_sub(self.start_us).max(0) as u64;
+        let due = (elapsed_us * u64::from(STREAM_AUDIO_RATE) / 1_000_000).max(self.delivered);
         // A stall is not caught up with: the frames in between were never
         // captured.
-        if due.saturating_sub(delivered) > SYNTHETIC_MAX_CATCH_UP_FRAMES {
-            delivered = due - SYNTHETIC_MAX_CATCH_UP_FRAMES;
+        if due - self.delivered > SYNTHETIC_MAX_CATCH_UP_FRAMES {
+            self.delivered = due - SYNTHETIC_MAX_CATCH_UP_FRAMES;
         }
-        let frames = (due - delivered) as usize;
-        for (offset, frame) in block[..frames * STREAM_AUDIO_CHANNELS]
+        let frames = (due - self.delivered) as usize;
+        let (tone, start_us, steps, delivered) =
+            (self.tone, self.start_us, self.steps, self.delivered);
+        for (offset, frame) in self.block[..frames * STREAM_AUDIO_CHANNELS]
             .chunks_exact_mut(STREAM_AUDIO_CHANNELS)
             .enumerate()
         {
@@ -754,10 +768,30 @@ fn synthesize(
         // This capture knows when its frames stand for: the last one of
         // the block for the time `due` frames after the start.
         sink.push_at(
-            &block[..frames * STREAM_AUDIO_CHANNELS],
-            start_us.saturating_add(frames_us(due)),
+            &self.block[..frames * STREAM_AUDIO_CHANNELS],
+            self.start_us.saturating_add(frames_us(due)),
         );
-        delivered = due;
+        self.delivered = due;
+        frames
+    }
+}
+
+/// The body of a synthetic capture: what a device would have delivered by
+/// now, every [`SYNTHETIC_BLOCK`].
+fn synthesize(
+    tone: SyntheticTone,
+    mut sink: StreamAudioSink,
+    stop: &AtomicBool,
+    ends: &AtomicU64,
+    ends_at_start: u64,
+) {
+    let mut synthesizer = Synthesizer::new(tone, now_us());
+    while !stop.load(Ordering::Acquire)
+        && !sink.is_closed()
+        && ends.load(Ordering::Acquire) == ends_at_start
+    {
+        std::thread::sleep(SYNTHETIC_BLOCK);
+        synthesizer.deliver(now_us(), &mut sink);
     }
 }
 
@@ -1011,41 +1045,135 @@ mod tests {
         2.0 * (sine * sine + cosine * cosine) / (samples.len() as f64 * energy)
     }
 
-    #[test]
-    fn the_synthetic_capture_delivers_its_tones_at_the_rate_of_the_clock() {
-        let provider = SyntheticStreamAudio::default();
-        let (sink, mut source) = stream_audio_queue();
-        let began = now_us();
-        let mut capture = provider
-            .start(StreamAudioScope::System, sink)
-            .expect("the synthetic capture starts");
-        assert_eq!((provider.started(), provider.running()), (1, 1));
-        assert_eq!(provider.last_scope(), Some(StreamAudioScope::System));
+    /// Lets `synthesizer` deliver at `start_us` plus each of `at_us`, and
+    /// reads the queue empty after each: what a reader that keeps up
+    /// gets. Returns the samples and how many frames each call delivered.
+    fn deliver_at(
+        synthesizer: &mut Synthesizer,
+        sink: &mut StreamAudioSink,
+        source: &mut StreamAudioSource,
+        start_us: i64,
+        at_us: impl IntoIterator<Item = i64>,
+    ) -> (Vec<f32>, Vec<usize>) {
         let mut samples = Vec::new();
-        let mut piece = [0.0_f32; 1_920];
-        while now_us() - began < 300_000 {
+        let mut delivered = Vec::new();
+        let mut piece = vec![0.0_f32; 2 * STREAM_AUDIO_QUEUE_FRAMES];
+        for at in at_us {
+            delivered.push(synthesizer.deliver(start_us + at, sink));
             let count = source.read(&mut piece);
             samples.extend_from_slice(&piece[..count]);
-            std::thread::sleep(Duration::from_millis(2));
         }
-        capture.stop();
-        assert_eq!(provider.running(), 0);
-        assert!(source.is_ended());
-        let elapsed_us = (now_us() - began) as usize;
-        let frames = samples.len() / 2;
-        // What the clock says, give or take what was in the air.
-        let expected = elapsed_us * STREAM_AUDIO_RATE as usize / 1_000_000;
-        assert!(
-            frames + 4_800 > expected && frames <= expected,
-            "{frames} frames in {elapsed_us} us"
+        (samples, delivered)
+    }
+
+    #[test]
+    fn the_synthetic_capture_delivers_its_tones_at_the_rate_of_the_clock() {
+        // The clock is the test's: blocks of 10 ms, one of them late by
+        // 7 ms and the next early by as much, for 300 ms.
+        let start_us = 5_000_000;
+        let mut synthesizer = Synthesizer::new(SyntheticTone::DEFAULT, start_us);
+        let (mut sink, mut source) = stream_audio_queue();
+        let times = (1..=30).map(|block| match block {
+            12 => 127_000,
+            _ => block * 10_000,
+        });
+        let (samples, delivered) =
+            deliver_at(&mut synthesizer, &mut sink, &mut source, start_us, times);
+        // What the clock says, to the frame: 300 ms at 48 kHz, whatever
+        // the blocks were.
+        assert_eq!(samples.len() / 2, 14_400);
+        assert_eq!(delivered.iter().sum::<usize>(), 14_400);
+        assert_eq!(
+            (delivered[10], delivered[11], delivered[12]),
+            (480, 816, 144)
         );
         assert_eq!(source.stats().dropped_frames, 0);
+        // The last frame of the last block stands for the time of the
+        // clock.
+        assert_eq!(source.capture_time_us(14_400), Some(start_us + 300_000));
         let left: Vec<f32> = samples.iter().step_by(2).copied().collect();
         let right: Vec<f32> = samples.iter().skip(1).step_by(2).copied().collect();
         assert!(share_of(&left, 440.0) > 0.95, "{}", share_of(&left, 440.0));
         assert!(share_of(&right, 1_000.0) > 0.95);
         assert!(share_of(&left, 1_000.0) < 0.01);
         assert!(share_of(&right, 440.0) < 0.01);
+        // A clock that does not move delivers nothing.
+        assert_eq!(synthesizer.deliver(start_us + 300_000, &mut sink), 0);
+    }
+
+    #[test]
+    fn a_synthetic_capture_that_stood_still_skips_what_it_never_captured() {
+        let start_us = 5_000_000;
+        let mut synthesizer = Synthesizer::new(SyntheticTone::DEFAULT, start_us);
+        let (mut sink, mut source) = stream_audio_queue();
+        let (before, _) = deliver_at(
+            &mut synthesizer,
+            &mut sink,
+            &mut source,
+            start_us,
+            [10_000, 20_000],
+        );
+        assert_eq!(before.len() / 2, 960);
+        // Half a second without a block: the last 100 ms are delivered,
+        // the 380 ms before them never were captured.
+        let (after, delivered) = deliver_at(
+            &mut synthesizer,
+            &mut sink,
+            &mut source,
+            start_us,
+            [520_000],
+        );
+        assert_eq!(delivered, [SYNTHETIC_MAX_CATCH_UP_FRAMES as usize]);
+        assert_eq!(source.stats().dropped_frames, 0);
+        // What came after the stall is the tone where it would have been:
+        // frame 20,160 of the sine, not frame 960.
+        let step = core::f64::consts::TAU * 440.0 / f64::from(STREAM_AUDIO_RATE);
+        let expected = SyntheticTone::DEFAULT.amplitude * ((20_160.0 * step).sin() as f32);
+        assert!(
+            (after[0] - expected).abs() < 1e-6,
+            "{} against {expected}",
+            after[0]
+        );
+        // And the pace is the clock's again.
+        let (next, _) = deliver_at(
+            &mut synthesizer,
+            &mut sink,
+            &mut source,
+            start_us,
+            [530_000],
+        );
+        assert_eq!(next.len() / 2, 480);
+    }
+
+    #[test]
+    fn the_thread_of_a_synthetic_capture_delivers_until_it_is_stopped() {
+        let provider = SyntheticStreamAudio::default();
+        let (sink, mut source) = stream_audio_queue();
+        let mut capture = provider
+            .start(StreamAudioScope::System, sink)
+            .expect("the synthetic capture starts");
+        assert_eq!((provider.started(), provider.running()), (1, 1));
+        assert_eq!(provider.last_scope(), Some(StreamAudioScope::System));
+        // Sound comes, however long the machine takes for it: the rate
+        // and the tones are the synthesizer's, tested above on a clock
+        // of their own.
+        let mut frames = 0;
+        let mut piece = [0.0_f32; 1_920];
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while frames < 4_800 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{frames} frames of a running capture"
+            );
+            let count = source.read(&mut piece);
+            assert!(piece[..count].iter().all(|sample| sample.abs() <= 0.25));
+            frames += count / 2;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!source.is_ended());
+        capture.stop();
+        assert_eq!(provider.running(), 0);
+        assert!(source.is_ended());
     }
 
     #[test]
@@ -1054,30 +1182,44 @@ mod tests {
             period_us: 100_000,
             on_us: 20_000,
         };
-        let provider = SyntheticStreamAudio::new(SyntheticTone {
+        let tone = SyntheticTone {
             pulse: Some(pulse),
             ..SyntheticTone::DEFAULT
-        });
-        let (sink, mut source) = stream_audio_queue();
-        let mut capture = provider
-            .start(StreamAudioScope::System, sink)
-            .expect("the synthetic capture starts");
-        std::thread::sleep(Duration::from_millis(150));
-        capture.stop();
-        let mut samples = vec![0.0_f32; 2 * STREAM_AUDIO_QUEUE_FRAMES];
-        let count = source.read(&mut samples);
-        samples.truncate(count);
-        let sounding = samples
-            .chunks_exact(2)
-            .filter(|frame| frame[0] != 0.0 || frame[1] != 0.0)
-            .count();
-        let frames = samples.len() / 2;
-        // A fifth of the time, give or take a burst at either end.
-        assert!(sounding > 0 && sounding < frames);
-        assert!(
-            sounding <= frames / 5 + 960 && sounding + 960 >= frames / 5,
-            "{sounding} of {frames} frames sound"
+        };
+        // A capture that starts 30 ms into a period of the clock.
+        let start_us = 7_030_000;
+        let mut synthesizer = Synthesizer::new(tone, start_us);
+        let (mut sink, mut source) = stream_audio_queue();
+        let (samples, _) = deliver_at(
+            &mut synthesizer,
+            &mut sink,
+            &mut source,
+            start_us,
+            (1..=30).map(|block| block * 10_000),
         );
+        let sounding: Vec<bool> = samples
+            .chunks_exact(2)
+            .map(|frame| frame[0] != 0.0 || frame[1] != 0.0)
+            .collect();
+        assert_eq!(sounding.len(), 14_400);
+        // Silent until the next period of the clock begins, 70 ms in;
+        // then 20 ms of every 100.
+        for (index, sounds) in sounding.iter().enumerate() {
+            let at_us = start_us + (index as i64 * 1_000_000 / i64::from(STREAM_AUDIO_RATE));
+            let expected = at_us.rem_euclid(pulse.period_us) < pulse.on_us;
+            // A sine passes through zero: a frame of a burst may be
+            // silent, a frame outside one never sounds.
+            assert!(expected || !sounds, "frame {index} sounds outside a burst");
+        }
+        let first = sounding.iter().position(|sounds| *sounds).expect("a burst");
+        assert!(
+            (3_360..3_362).contains(&first),
+            "the first burst at frame {first}"
+        );
+        let count = sounding.iter().filter(|sounds| **sounds).count();
+        // Three bursts of 960 frames, less the zero crossings of the two
+        // sines.
+        assert!((2_800..=2_880).contains(&count), "{count} frames sound");
     }
 
     #[test]

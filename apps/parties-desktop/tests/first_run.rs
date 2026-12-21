@@ -302,10 +302,13 @@ async fn jobs_wait_for_the_windows_thread_while_there_is_a_window() {
 
     // The window is gone: what waited runs, and what comes later runs
     // where it is asked for.
-    shell.handover(parties_desktop::instance::Handover::Activate);
+    assert!(shell.handover(parties_desktop::instance::Handover::Activate));
     assert!(!fakes.window.visible(), "it waits for the window's thread");
     shell.window_closed();
     assert!(fakes.window.visible(), "the job ran when the window went");
+    // A client whose window closed is ending: a start is told that it
+    // took nothing, and waits to run itself.
+    assert!(!shell.handover(parties_desktop::instance::Handover::Activate));
     shell.hide_window();
     assert!(!fakes.window.visible());
     soon(shell.stop()).await;

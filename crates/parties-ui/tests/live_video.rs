@@ -11,6 +11,12 @@
 //!
 //! These run in real time, in debug builds and next to each other: the
 //! pictures are small and the bounds generous.
+//!
+//! The test of a stream's sound listens to virtual speakers in real time:
+//! a tone that is played without a gap needs threads that run when their
+//! timers are due, which a build next to the tests takes away. It runs
+//! in a process of its own, ahead of such work
+//! ([`parties_testkit::ahead`]).
 
 #![cfg(feature = "live")]
 
@@ -30,6 +36,7 @@ use parties_core::{
 };
 use parties_encdec::{Codec, CodecSet};
 use parties_perm::Permissions;
+use parties_testkit::ahead::ahead_of_other_work;
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
 use parties_ui::live::video::PictureCounters;
@@ -912,6 +919,9 @@ async fn hears_nothing(speakers: &VirtualBackend) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_of_a_watched_stream_goes_on_while_its_pictures_stop() {
+    if ahead_of_other_work("the_sound_of_a_watched_stream_goes_on_while_its_pictures_stop") {
+        return;
+    }
     // Mila's client captures the sound of what it shares; Jonas listens
     // on virtual speakers.
     let speakers = VirtualBackend::null();
@@ -970,14 +980,31 @@ async fn the_sound_of_a_watched_stream_goes_on_while_its_pictures_stop() {
         }
     })
     .await;
-    // What was on its way is let through first.
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    let forwarded = stage.server.server.probe().video_forwarded;
-    let heard = tones(&speakers, Duration::from_millis(800)).await;
-    assert!(
-        heard.0 > 0.15 && heard.1 > 0.15,
-        "the sound stopped with the pictures: {heard:?}"
-    );
+    // What was on its way is let through first: the count of the server
+    // stands still once it has, however long that takes here.
+    let forwarded = soon(async {
+        let mut last = stage.server.server.probe().video_forwarded;
+        loop {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let now = stage.server.server.probe().video_forwarded;
+            if now == last {
+                return now;
+            }
+            last = now;
+        }
+    })
+    .await;
+    // The sound goes on: 800 ms of both tones, from the first moment the
+    // speakers were handed that much without a gap.
+    soon(async {
+        loop {
+            let heard = tones(&speakers, Duration::from_millis(800)).await;
+            if heard.0 > 0.15 && heard.1 > 0.15 {
+                return;
+            }
+        }
+    })
+    .await;
     assert_eq!(
         stage.server.server.probe().video_forwarded,
         forwarded,

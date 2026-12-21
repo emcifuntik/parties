@@ -25,9 +25,33 @@
 //! clock. Waiting is for events, with generous bounds; nothing here
 //! proves anything by sleeping, except that a request is *not* sent,
 //! which a sleep can only make likelier to be seen.
+//!
+//! Three rules of the pipeline depend on the time, and a test that is to
+//! hold on a machine that is busy with something else must not lean on
+//! them by accident:
+//!
+//! - **Only the last frame of a batch is shown.** How many frames the
+//!   decoder finds queued depends on how late its thread was. Where a
+//!   test says which pictures are shown, the frames arrive one by one,
+//!   each when the picture before it is out ([`Watch::step`]); where it
+//!   only says where the pictures stop and go on, they arrive at the pace
+//!   of a stream ([`Watch::feed`]).
+//! - **The hold of the reorder buffer** is 160 ms here. A test of frames
+//!   that arrive out of order *within* the hold makes the hold long
+//!   ([`Watch::start_holding`]), so that a thread that was late does not
+//!   turn a swapped pair into a loss.
+//! - **Keyframe requests are paced**, the first retry
+//!   `KEYFRAME_REQUEST_BASE_BACKOFF_MS` after the request. How many
+//!   there may be is counted from the time that passed, not from how long
+//!   the test takes on a quiet machine.
+//!
+//! The statistics are published every 250 ms: a test waits for the
+//! number it expects ([`Watch::until_stats`]) instead of reading one that
+//! may be a moment old.
 
 mod support;
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -35,6 +59,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use parties_encdec::backends::openh264::OpenH264Encoder;
 use parties_encdec::{Codec, EncoderConfig, GpuFrame, VideoEncoder};
+use parties_media::{KEYFRAME_REQUEST_BASE_BACKOFF_MS, KEYFRAME_REQUEST_MAX_BACKOFF_MS};
 use parties_proto::ids::TrackId;
 use parties_proto::media::{
     KeyframeRequest, VideoCodecId, VideoFlags, VideoFrameHeader, VideoLayer,
@@ -43,7 +68,7 @@ use parties_video::clock::{now_us, wire_ms};
 use parties_video::limits::RECEIVE_EVENT_QUEUE;
 use parties_video::source::synthetic::render;
 use parties_video::{
-    KeyframeRequestSink, ReceiveConfig, ReceiveDrop, ReceiveInput, ReceivePipeline,
+    KeyframeRequestSink, ReceiveConfig, ReceiveDrop, ReceiveInput, ReceivePipeline, ReceiveStats,
 };
 use support::{Reference, Shown, collecting_receive, inspect, software_codecs};
 
@@ -137,12 +162,30 @@ struct Watch {
     requests: Requests,
     shown: Vec<Shown>,
     reference: Reference,
+    /// How many whole frames were handed to the input so far.
+    fed: Cell<u64>,
 }
 
 impl Watch {
     fn start(track: u32) -> Self {
+        Self::start_with(track, None)
+    }
+
+    /// A watch whose reorder buffer holds a frame that came before its
+    /// predecessor for `hold`, whatever the round trip: long enough that
+    /// "within the hold" does not depend on how soon a thread ran.
+    fn start_holding(track: u32, hold: Duration) -> Self {
+        Self::start_with(track, Some(hold))
+    }
+
+    fn start_with(track: u32, hold: Option<Duration>) -> Self {
         let mut config: ReceiveConfig = collecting_receive(TrackId(track));
         config.router.playout = false;
+        if let Some(hold) = hold {
+            let hold_ms = u32::try_from(hold.as_millis()).expect("a hold of seconds");
+            config.router.reorder.min_hold_ms = hold_ms;
+            config.router.reorder.max_hold_ms = hold_ms;
+        }
         let requests = Requests::default();
         let pipeline =
             ReceivePipeline::start(config, software_codecs(), Box::new(requests.clone()))
@@ -160,13 +203,21 @@ impl Watch {
                 sizes: vec![SIZE],
                 detail: 0,
             },
+            fed: Cell::new(0),
         }
     }
 
     /// One whole frame arrives.
     fn arrive(&self, frame: &Frame) {
         self.input.on_frame_started(&frame.header);
+        self.arrive_unannounced(frame);
+    }
+
+    /// One whole frame arrives without its stream having been seen to
+    /// begin: what a flood looks like.
+    fn arrive_unannounced(&self, frame: &Frame) {
         self.input.on_frame(&frame.header, frame.payload.clone());
+        self.fed.set(self.fed.get() + 1);
     }
 
     /// The frames arrive one after the other, at the pace of a stream.
@@ -174,6 +225,20 @@ impl Watch {
         for frame in frames {
             self.arrive(frame);
             std::thread::sleep(SPACING);
+        }
+    }
+
+    /// The frames arrive one by one, each when the picture of the one
+    /// before it is shown: every one of them is a batch of its own for
+    /// the decoder, and so every one is shown, however late a thread is.
+    /// For frames that are whole and in order after a keyframe.
+    fn step<'a>(&mut self, frames: impl IntoIterator<Item = &'a Frame>) {
+        for frame in frames {
+            self.arrive(frame);
+            let seq = frame.header.frame_seq;
+            self.until_shown("the picture of a frame that arrived alone", |shown| {
+                shown.last().is_some_and(|s| s.frame_seq == seq)
+            });
         }
     }
 
@@ -211,10 +276,29 @@ impl Watch {
         }
     }
 
-    /// Waits until the router has handed on everything it was given, and
-    /// the decoder has worked through it: the frames received stop
-    /// changing for a while.
+    /// Waits until the statistics say `wanted`, and returns them. They
+    /// are published every 250 ms, so a number that is due is waited for.
+    fn until_stats(&self, what: &str, wanted: impl Fn(&ReceiveStats) -> bool) -> ReceiveStats {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let stats = self.pipeline.stats();
+            if wanted(&stats) {
+                return stats;
+            }
+            assert!(Instant::now() < deadline, "{what}: {stats:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Waits until the router has taken everything it was given, and
+    /// then until it and the decoder have worked through it: every frame
+    /// fed is counted as received or as turned away, and the frames
+    /// delivered and decoded stop changing for a while.
     fn settle(&mut self) {
+        let fed = self.fed.get();
+        self.until_stats("the router takes every frame it was given", |stats| {
+            stats.frames_received + stats.drops.get(ReceiveDrop::EventQueueFull) >= fed
+        });
         let mut last = (u64::MAX, u64::MAX);
         let mut quiet_since = Instant::now();
         let deadline = Instant::now() + WAIT;
@@ -315,20 +399,47 @@ fn a_stream_whose_first_keyframe_was_lost_shows_nothing_and_asks_for_one() {
     );
     // The reorder buffer holds the deltas until a keyframe sets the order:
     // none reaches the decoder.
-    let stats = watch.pipeline.stats();
-    assert_eq!(stats.frames_received, 14, "{stats:?}");
+    let stats = watch.until_stats("the deltas are counted", |stats| {
+        stats.frames_received == 14
+    });
     assert_eq!(stats.router.frames_delivered, 0, "{stats:?}");
     assert_eq!(stats.pictures_decoded, 0, "{stats:?}");
 
-    // The next keyframe: the stream starts there.
-    watch.feed(&frames[15..]);
-    watch.until_shown("the pictures after the keyframe", |shown| {
-        shown.last().is_some_and(|s| s.frame_seq == 129)
-    });
+    // The next keyframe: the stream starts there. Frame by frame, so
+    // that the keyframe is a picture of its own and not the reference of
+    // the frames a late decoder found behind it.
+    watch.step(&frames[15..]);
     watch.settle();
     assert_eq!(watch.shown[0].frame_seq, 115, "the keyframe is shown");
     assert!(watch.shown[0].keyframe);
     watch.assert_sound(100);
+}
+
+/// How many keyframe requests the pacing of the router lets through for
+/// a stream that stays broken for `elapsed`: one at once, and one after
+/// each backoff, which doubles from its base to its bound.
+fn paced_requests(elapsed: Duration) -> u64 {
+    let bound = Duration::from_millis(u64::from(KEYFRAME_REQUEST_MAX_BACKOFF_MS));
+    let mut backoff = Duration::from_millis(u64::from(KEYFRAME_REQUEST_BASE_BACKOFF_MS));
+    let mut at = Duration::ZERO;
+    let mut count = 0;
+    while at <= elapsed {
+        count += 1;
+        at += backoff;
+        backoff = (backoff * 2).min(bound);
+    }
+    count
+}
+
+#[test]
+fn the_pacing_of_requests_is_counted_as_the_router_does_it() {
+    // At 0, 0.5, 1.5, 3.5 and 7.5 s, then every 4 s.
+    let at = |ms| paced_requests(Duration::from_millis(ms));
+    assert_eq!(
+        (at(0), at(499), at(500), at(1_499), at(1_500)),
+        (1, 1, 2, 2, 3)
+    );
+    assert_eq!((at(3_499), at(3_500), at(7_500), at(11_500)), (3, 4, 5, 6));
 }
 
 /// Loses `lost` frames from frame 10 on: the pictures stop at frame 9, and
@@ -347,6 +458,7 @@ fn loss_stops_the_pictures_until_the_gap_is_repaired(track: u32, lost: u32, late
         shown.last().is_some_and(|s| s.frame_seq == 1_009)
     });
     let before = watch.requests.count();
+    let gap_began = Instant::now();
     watch.feed(&frames[gap.end..30]);
     // The reorder buffer gives up waiting for the gap, and asks.
     watch.until_requests(before + 1);
@@ -368,14 +480,14 @@ fn loss_stops_the_pictures_until_the_gap_is_repaired(track: u32, lost: u32, late
             shown.last().is_some_and(|s| s.frame_seq == 1_029)
         });
         watch.settle();
-        assert_eq!(watch.pipeline.stats().router.frames_delivered, 30);
+        watch.until_stats("every frame went to the decoder", |stats| {
+            stats.router.frames_delivered == 30
+        });
     }
 
-    // The keyframe.
-    watch.feed(&frames[30..]);
-    watch.until_shown("the pictures after the keyframe", |shown| {
-        shown.last().is_some_and(|s| s.frame_seq == 1_039)
-    });
+    // The keyframe, and what follows it, frame by frame: the keyframe is
+    // then a picture of its own.
+    watch.step(&frames[30..]);
     watch.settle();
     if !late {
         let after: Vec<u32> = watch
@@ -395,11 +507,16 @@ fn loss_stops_the_pictures_until_the_gap_is_repaired(track: u32, lost: u32, late
     );
     assert_eq!(stats.decode_failures, 0, "{stats:?}");
     // One gap is one request, give or take the retry of a decoder that
-    // still waits: not one per frame that could not be decoded.
+    // still waits: not one per frame that could not be decoded. Retries
+    // are paced, so how many there may be is a matter of how long the
+    // gap was open: four in the time a quiet machine takes, and what the
+    // pacing lets through beyond that on one that took longer.
+    let requests = watch.requests.count() - before;
+    let allowed = (paced_requests(gap_began.elapsed()) + 1).max(4);
     assert!(
-        watch.requests.count() - before <= 4,
-        "{} requests for one gap",
-        watch.requests.count() - before
+        requests <= allowed,
+        "{requests} requests for one gap that was open for {:?}",
+        gap_began.elapsed()
     );
 }
 
@@ -457,7 +574,9 @@ fn frames_reordered_within_the_hold_are_all_decoded_in_order_across_the_wrap() {
     // The frame numbers wrap in the middle of the stream.
     let first = u32::MAX - 9;
     let frames = encode(first, 30, &[]);
-    let mut watch = Watch::start(5);
+    // The hold is far longer than a thread is ever late: a pair that is
+    // swapped is within it whenever its second frame arrives.
+    let mut watch = Watch::start_holding(5, WAIT);
     // Pairs swapped: 1 before 0, 3 before 2, ...
     let mut order: Vec<&Frame> = Vec::new();
     for pair in frames.chunks(2) {
@@ -472,13 +591,10 @@ fn frames_reordered_within_the_hold_are_all_decoded_in_order_across_the_wrap() {
     });
     watch.settle();
     watch.assert_sound(first);
-    let stats = watch.pipeline.stats();
-    assert_eq!(
-        stats.router.frames_delivered, 30,
-        "every frame went to the decoder: {stats:?}"
-    );
+    let stats = watch.until_stats("every frame went to the decoder and was decoded", |stats| {
+        stats.router.frames_delivered == 30 && stats.pictures_decoded == 30
+    });
     assert_eq!(stats.drops.get(ReceiveDrop::Discontinuity), 0, "{stats:?}");
-    assert_eq!(stats.pictures_decoded, 30, "{stats:?}");
     assert_eq!(watch.requests.count(), 0, "nothing was missing");
 }
 
@@ -497,15 +613,16 @@ fn garbage_and_truncated_frames_never_panic_and_the_stream_recovers_at_a_keyfram
     damaged[35].payload = Bytes::new();
     damaged[44].header.width = u16::MAX;
     damaged[44].header.height = u16::MAX;
-    watch.feed(&damaged[..50]);
+    // The clean stretch before the first damage, each frame by itself:
+    // which of its pictures are shown must not depend on how many frames
+    // the decoder found queued behind the garbage.
+    watch.step(&damaged[..3]);
+    watch.feed(&damaged[3..50]);
     watch.settle();
     let requests_during_damage = watch.requests.count();
 
-    // The clean keyframe at 50 and what follows it.
-    watch.feed(&damaged[50..]);
-    watch.until_shown("the pictures after the last keyframe", |shown| {
-        shown.last().is_some_and(|s| s.frame_seq == 59)
-    });
+    // The clean keyframe at 50 and what follows it, each by itself too.
+    watch.step(&damaged[50..]);
     watch.settle();
     let stats = watch.pipeline.stats();
     println!(
@@ -540,16 +657,17 @@ fn a_flood_of_frames_is_held_to_the_bounds_of_the_queues_and_the_stream_recovers
     // A peer that sends far more than a stream can: the frames it sent and
     // the next ten, over and over, as fast as the input takes them.
     for round in 0..(4 * RECEIVE_EVENT_QUEUE) {
-        let frame = &frames[round % 20];
-        watch.input.on_frame(&frame.header, frame.payload.clone());
+        watch.arrive_unannounced(&frames[round % 20]);
     }
     watch.settle();
-    let stats = watch.pipeline.stats();
-    println!("flood: {stats:?}");
     // Every event was either taken by the router or turned away at the
     // bound of its queue, and counted: whether the router kept up depends
     // on the machine, that nothing is lost without a count does not.
     let sent = 10 + 4 * RECEIVE_EVENT_QUEUE as u64;
+    let stats = watch.until_stats("every event of the flood is accounted for", |stats| {
+        stats.frames_received + stats.drops.get(ReceiveDrop::EventQueueFull) >= sent
+    });
+    println!("flood: {stats:?}");
     let refused = stats.drops.get(ReceiveDrop::EventQueueFull);
     println!("flood: {refused} of {sent} events turned away at the bound");
     assert_eq!(stats.frames_received + refused, sent, "{stats:?}");

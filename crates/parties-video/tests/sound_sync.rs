@@ -12,6 +12,13 @@
 //! These run in real time, in debug builds, next to other tests: the
 //! bounds are wider than what the pipeline does on a quiet machine, and
 //! the numbers the tests print (`--nocapture`) say what that is.
+//!
+//! What they measure is when a thread of the pipeline ran, to 20 ms. A
+//! build next to them keeps every core busy, and a thread that wakes
+//! then waits its turn for longer than that: so each test runs in a
+//! process of its own, ahead of such work
+//! ([`parties_testkit::ahead`]). The rules themselves, on times of a
+//! test's own, are tested in `parties_video::receive::sound_sync`.
 
 mod support;
 
@@ -20,6 +27,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use parties_proto::ids::TrackId;
+use parties_testkit::ahead::ahead_of_other_work;
 use parties_video::clock::{now_us, wire_samples};
 use parties_video::limits::SOUND_TOLERANCE_US;
 use parties_video::{ReceiveDrop, SoundClock, SoundReading};
@@ -107,6 +115,9 @@ fn median_latency(shown: &[&Shown]) -> i64 {
 
 #[test]
 fn pictures_keep_time_with_a_sound_that_starts_moves_and_stops() {
+    if ahead_of_other_work("pictures_keep_time_with_a_sound_that_starts_moves_and_stops") {
+        return;
+    }
     let sound = Sound::silent();
     let mut session = session(31, &sound);
 
@@ -233,6 +244,9 @@ fn pictures_keep_time_with_a_sound_that_starts_moves_and_stops() {
 
 #[test]
 fn a_sound_too_far_behind_is_not_waited_for_and_counted() {
+    if ahead_of_other_work("a_sound_too_far_behind_is_not_waited_for_and_counted") {
+        return;
+    }
     // Stamps that say the sound is three seconds behind its pictures.
     let sound = Sound::silent();
     sound.set(3_000_000);
@@ -277,6 +291,9 @@ fn a_sound_too_far_behind_is_not_waited_for_and_counted() {
 
 #[test]
 fn a_clock_with_nothing_to_say_changes_nothing() {
+    if ahead_of_other_work("a_clock_with_nothing_to_say_changes_nothing") {
+        return;
+    }
     // A stream whose sound is never heard: the pipeline has a clock to
     // ask and gets no reading.
     let sound = Sound::silent();

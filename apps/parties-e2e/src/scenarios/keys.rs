@@ -468,6 +468,14 @@ fn first_run_in(world: &mut World, run: &FirstRun<'_>) -> Res<(Arc<Client>, Stri
         &client.shot_or_none(&format!("created-{name}")),
     );
     let words = words?;
+    // A key in a passkey has a recovery phrase to write down; a key on a
+    // hardware key has none (doc 13, 6.7 and 7.2).
+    let wanted = if what == "in a passkey" { 12 } else { 0 };
+    world.report.check(
+        &format!("the first run of an identity {what} shows {wanted} words to write down"),
+        words.len() == wanted,
+        format!("{} words were shown", words.len()),
+    );
     let fingerprint = client.layout()?.text_in("home-fingerprint");
     world.report.check(
         &format!("Home shows the fingerprint of the identity {what}"),
@@ -510,6 +518,20 @@ fn new_notice(client: &Client, before: &[u64]) -> Option<String> {
 
 /// "Show recovery phrase" of the Keys page: the words, or a notice that
 /// says why there are none.
+/// What the authenticator of `client` was asked so far, by kind of call.
+fn asks(client: &Client) -> Res<usize> {
+    Ok(client.keys_state()?["calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|call| call["call"] == "ask")
+        .count())
+}
+
+/// "Show recovery phrase". A key in a passkey has a phrase (doc 13, 7.2):
+/// it was written down at the first run, and it is shown again only after
+/// the passkey was asked once more. A key on a hardware key has none
+/// (6.7): a notice says so.
 fn recovery_phrase(world: &World, client: &Client, what: &str, words: &[String]) -> Res<()> {
     open_page(client, "keys")?;
     if !client.layout()?.has("keys-show-recovery-phrase") {
@@ -519,19 +541,32 @@ fn recovery_phrase(world: &World, client: &Client, what: &str, words: &[String])
         );
         return Ok(());
     }
+    let in_passkey = what == "in a passkey";
     let before = notices(client)?;
+    let asked = asks(client)?;
     client.click("keys-show-recovery-phrase")?;
+    if in_passkey {
+        // The passkey answers first; the words come after it.
+        let _ = client.wait_layout("the recovery phrase", SOON, |layout| {
+            layout.has("phrase-word-1")
+        });
+    }
     let refused = new_notice(client, &before);
     let shown = phrase_shown(&client.layout()?);
+    let asked = asks(client)?.saturating_sub(asked);
     let (ok, said) = match (&refused, shown.len()) {
         (Some(notice), 0) => (
-            notice.contains("recovery phrase"),
+            !in_passkey && notice.contains("recovery phrase"),
             format!("it is refused with the notice \"{notice}\""),
         ),
         (None, 12) => (
-            words.is_empty() || shown == words,
+            if in_passkey {
+                shown == words && asked == 1
+            } else {
+                words.is_empty() || shown == words
+            },
             format!(
-                "12 words are shown; {} were shown at the first run",
+                "12 words are shown; {} were shown at the first run; the authenticator was asked {asked} time(s) for them",
                 words.len()
             ),
         ),

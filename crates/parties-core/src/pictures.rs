@@ -229,7 +229,7 @@ pub(crate) fn inspect(bytes: &[u8]) -> Option<(PictureFormat, u32, u32)> {
 /// # Errors
 ///
 /// The [`PictureError`] of the first rule the file breaks.
-pub(crate) fn check_own(bytes: &[u8]) -> Result<PictureFormat, PictureError> {
+pub fn check_own(bytes: &[u8]) -> Result<PictureFormat, PictureError> {
     if bytes.is_empty() {
         return Err(PictureError::Empty);
     }

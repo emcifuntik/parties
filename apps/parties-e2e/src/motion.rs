@@ -247,7 +247,7 @@ pub struct Look {
 }
 
 /// The shortest an animation runs to be one: the fastest of the client
-/// takes 120 ms.
+/// takes 140 ms.
 pub const MIN_WATCHED_MS: f64 = 60.0;
 
 /// The verdict for a window that cannot be recorded frame by frame,

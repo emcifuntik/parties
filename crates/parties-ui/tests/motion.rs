@@ -13,11 +13,12 @@ mod common;
 use common::Harness;
 use lurq::layout::quad::{Quad, QuadContent};
 use parties_ui::{
-    Command, Shell, ShellModel,
+    Command,
     fixtures::{self, Pictures},
     model::{AppSwitch, PartySettingsPage, SettingsPage, ShellState, UserId},
-    theme, window,
 };
+#[cfg(feature = "window")]
+use parties_ui::{Shell, ShellModel, components::pop_out::PopOutProps, theme, window};
 
 /// Somewhere inside every motion of the interface, in milliseconds.
 const INSIDE: u64 = 60;
@@ -533,6 +534,8 @@ fn a_text_blends_to_the_colour_of_its_new_state() {
     assert!(!moving.tree.has_active_timeline());
 }
 
+// The tree of a window of its own is the desktop window's.
+#[cfg(feature = "window")]
 #[test]
 fn a_window_opens_complete() {
     // What the window does before it is shown (`window::open_complete`):
@@ -564,4 +567,27 @@ fn a_window_opens_complete() {
         })
         .collect();
     assert_eq!(found, vec![(heading.0, heading.1, 1.0)]);
+}
+
+// The tree of a window of its own is the desktop window's.
+#[cfg(feature = "window")]
+#[test]
+fn the_window_of_a_popped_out_stream_opens_complete() {
+    // What the shell mounts into the tree of that window before the window
+    // is made (`window::mount_pop_out`): laid out at the size it opens
+    // with, and nothing on its way in at its first frame.
+    let mut app = lurq::app::App::new();
+    theme::install(&mut app);
+    app.theme().set_reduced_motion(Some(false));
+    let mut tree = window::tree();
+    let model = ShellModel::new(fixtures::glass_pop_out(&Pictures::none()));
+    window::mount_pop_out(&mut app, &mut tree, PopOutProps::plain(model), (480, 270));
+    // The first frame the window draws, at the wall clock.
+    tree.pass_headless(&mut app);
+    assert!(!tree.has_active_timeline(), "nothing is on its way in");
+    let root = tree
+        .get_element_by_id_mut("pop-out")
+        .and_then(|root| root.bounds())
+        .expect("the root is laid out");
+    assert_eq!((root.width, root.height), (480.0, 270.0));
 }

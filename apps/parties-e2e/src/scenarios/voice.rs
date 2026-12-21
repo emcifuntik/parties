@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
-use crate::client::{Area, Client, NETWORK, Res, State};
+use crate::client::{Area, Client, LONGEST_MOTION, NETWORK, Res, State};
 use crate::press::{self, truthy};
 use crate::report::Outcome;
 use crate::screen::{self, Screen};
+use crate::tree::{Layout, Rect};
 use crate::world::World;
 
 use super::{calm, members, open_party};
@@ -150,13 +151,13 @@ fn renaming(client: &Client) -> Res<bool> {
 }
 
 /// A double click on one's own name renames oneself: in the list of the
-/// room at the left, and on the stage, which says so in words.
+/// room at the left, and on the stage (`#stage-own-name`), which says so
+/// in words. Either way the field opens in the list of the room.
 fn rename(world: &World, a: &Client) -> Res<()> {
-    let me = user_of(a)?;
     for (id, place) in [
         ("own-room-row".to_owned(), "in the list of the room"),
         (
-            format!("stage-person-{me}"),
+            "stage-own-name".to_owned(),
             "on the stage, which says \"Double-click your name to rename\"",
         ),
     ] {
@@ -220,9 +221,11 @@ fn rename(world: &World, a: &Client) -> Res<()> {
         // Escape leaves the name as it was.
         a.type_text(" Q")?;
         a.escape()?;
+        // The field may leave with a movement: it is waited for.
+        let ended = a.wait_gone("rename-self-input").is_ok();
         world.report.check(
             &format!("Escape ends the rename {place} and keeps the name"),
-            !renaming(a)? && !a.layout()?.text_in("left-panel").contains(" Q"),
+            ended && !a.layout()?.text_in("left-panel").contains(" Q"),
             a.layout()?.text_in("own-room-row"),
         );
         if renaming(a)? {
@@ -385,18 +388,51 @@ pub fn voice(world: &mut World) -> Res<()> {
 
     rename(world, &a)?;
 
-    // Leaving.
-    let left = press::press(&b, "leave-button", "leave-voice-room", &Area::Window)?;
+    // What stands at the right edge of the header of a room stays there.
+    join_room(&a)?;
+    screen::right_edge_holds(
+        world,
+        &a,
+        "the buttons of the header of a room",
+        &[("room-members", "room-header")],
+    )?;
+
+    // Leaving. The window of the one who stays is recorded where the row
+    // of the other stands in the list of the room, while the other
+    // leaves: the row fades and its place closes.
+    join_room(&a)?;
+    calm(&b);
+    a.settle();
+    let place = other_row(&a.layout()?);
+    let (x, y) = b.reach("leave-button")?.rect.center();
+    if let Some(place) = place {
+        a.record(&Area::Rect(place), 90)?;
+    }
+    b.click_at(x, y)?;
     let out = b.wait_state("the member to be out of the room", NETWORK, |state| {
         !truthy(state.at("me.room"))
     });
     world
         .report
-        .check("\"Leave\" leaves the room", out.is_ok(), left.effect());
-    screen::discard(&left.motion);
+        .check("\"Leave\" leaves the room", out.is_ok(), "");
     let seen = a.wait_state("the owner to be alone in the room", NETWORK, |state| {
         room_members(state).len() == 1
     });
+    let step = "the row of a member who leaves goes from the list of the room animated";
+    if place.is_some() {
+        let motion = a.sheet(
+            "member-row-leaves",
+            Duration::from_millis(260),
+            LONGEST_MOTION * 5,
+        )?;
+        screen::expect_animated(world, step, &motion);
+    } else {
+        world.report.skip(
+            step,
+            "the row of the other member was not found in the list of the room: it has no id, and is \
+             looked for beside #own-room-row",
+        );
+    }
     world.report.check(
         "the one who stays sees the other leave",
         seen.is_ok(),
@@ -404,4 +440,23 @@ pub fn voice(world: &mut World) -> Res<()> {
     );
     leave_room(&a)?;
     Ok(())
+}
+
+/// Where the row of the other member stands in the list of the room at
+/// the left, in a room of two. The rows of the others have no id: the
+/// user's own row has one (`own-room-row`), its place is one of the
+/// places of the block of the room, and the place beside it is the
+/// other's.
+fn other_row(layout: &Layout) -> Option<Rect> {
+    let own = layout.by_id("own-room-row")?;
+    let own_place = layout.parent(own)?;
+    let block = layout.parent(own_place)?;
+    let other = layout.children(block).find(|place| {
+        place.index != own_place.index
+            && place.id.is_none()
+            && place.tag == own_place.tag
+            && place.rect.area() > 16.0
+    })?;
+    let seen = layout.visible_part(other);
+    (seen.area() > 16.0).then_some(seen)
 }

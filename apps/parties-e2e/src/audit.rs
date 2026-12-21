@@ -7,7 +7,7 @@
 //! |---|---|
 //! | [`Rule::OutsideWindow`] | A text, an icon, an input or an element with an id that reaches out of the window and is in nothing that scrolls |
 //! | [`Rule::TextOverflow`] | A text that reaches out of the box it is in |
-//! | [`Rule::TextCut`] | A single line of text that got far less width than its length needs: cut off, or ended in an ellipsis |
+//! | [`Rule::TextCut`] | A single line of text that got far less width than its length needs: cut off, or ended in an ellipsis. Not a text of the class [`EXCERPT`], which is cut by design |
 //! | [`Rule::TextSpaced`] | A single line of text far wider than its length needs: letters set apart |
 //! | [`Rule::TextCollapsed`] | A text that got no room at all |
 //! | [`Rule::Overlap`] | Two elements of a row or a column that cover each other |
@@ -47,6 +47,14 @@ pub const DEFAULT_CHARACTER_WIDTH: f32 = 0.37;
 /// The shortest text the two width rules judge, in characters: below it
 /// one wide or narrow letter decides.
 pub const MIN_JUDGED_CHARACTERS: usize = 6;
+
+/// The class of a text that is the start of something shown whole
+/// somewhere else (the message a reply answers, the note of a stream
+/// tile, a line of the pinned messages): one line that ends in an
+/// ellipsis wherever its row ends. The client marks it so
+/// (`theme::typography::EXCERPT_CLASS`), and [`Rule::TextCut`] leaves it
+/// alone.
+pub const EXCERPT: &str = "excerpt";
 
 /// What a finding is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -177,7 +185,9 @@ impl TextScale {
         let mut widths: Vec<f32> = layout
             .nodes
             .iter()
-            .filter(|node| is_text(node) && !node.dropped)
+            // An excerpt is cut by design: it says nothing about how wide
+            // a character is.
+            .filter(|node| is_text(node) && !node.dropped && !node.has_class(EXCERPT))
             .filter_map(|node| {
                 let text = node.text.as_deref()?;
                 let count = characters(text);
@@ -356,7 +366,8 @@ pub fn audit(layout: &Layout, options: &Options<'_>) -> Vec<Finding> {
             {
                 let usual = scale.usual_width(node.rect.h, count);
                 let part = node.rect.w / usual;
-                if part < CUT_BELOW {
+                // An excerpt is cut by design, and marked so.
+                if part < CUT_BELOW && !node.has_class(EXCERPT) {
                     findings.push(finding(
                         Rule::TextCut,
                         format!(
@@ -563,6 +574,20 @@ mod tests {
             "{}",
             finding.line()
         );
+    }
+
+    #[test]
+    fn an_excerpt_is_cut_by_design() {
+        let mut excerpt = text(
+            0,
+            0,
+            1,
+            "The start of a long message that goes on",
+            [10.0, 300.0, 90.0, 20.0],
+        );
+        assert_eq!(rules(&window(vec![excerpt.clone()])), [Rule::TextCut]);
+        excerpt["cls"] = json!([EXCERPT]);
+        assert_eq!(rules(&window(vec![excerpt])), []);
     }
 
     #[test]

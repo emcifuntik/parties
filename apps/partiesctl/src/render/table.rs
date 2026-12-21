@@ -693,15 +693,22 @@ pub fn output(output: &Output, names: &Names) -> String {
             ("public key", public_key.clone()),
             ("fingerprint", fingerprint.clone()),
         ]),
+        Output::Picture(None) => "no picture\n".to_owned(),
+        Output::Picture(Some(picture)) => fields(&[
+            ("sha512", picture.sha512.clone()),
+            ("format", picture.format.to_owned()),
+            ("size", format!("{} bytes", picture.bytes.len())),
+        ]),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use parties_proto::bytes::Bytes;
     use parties_proto::ids::TimeSortableId;
 
     use super::*;
-    use crate::output::PermissionRow;
+    use crate::output::{PermissionRow, ServerPicture};
     use crate::text::is_hidden;
 
     /// A name that tries everything: an escape sequence, a direction
@@ -1175,6 +1182,18 @@ mod tests {
     #[test]
     fn the_small_results_are_one_line_or_two() {
         assert_eq!(output(&Output::Done, &names()), "ok\n");
+        assert_eq!(output(&Output::Picture(None), &names()), "no picture\n");
+        assert_eq!(
+            output(
+                &Output::Picture(Some(Box::new(ServerPicture {
+                    sha512: "ab".into(),
+                    format: "png",
+                    bytes: Bytes::from_static(b"\x89PNG"),
+                }))),
+                &names()
+            ),
+            "sha512  ab\nformat  png\nsize    4 bytes\n"
+        );
         assert_eq!(
             output(
                 &Output::Identity {

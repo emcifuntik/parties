@@ -124,6 +124,9 @@ pub enum KeyTask {
     Unlock,
     /// "Add a passkey", "Add a hardware key": a second key of the identity.
     Add,
+    /// "Show recovery phrase" of an identity in a passkey: the words are
+    /// shown once the passkey verified its user and gave the key again.
+    Reveal,
 }
 
 impl KeyWait {
@@ -170,6 +173,16 @@ impl KeyWait {
                 "Touch your security key",
                 "Windows is asking for your key and its PIN.",
                 "Needed each time Parties starts.",
+            ),
+            (KeyKind::Passkey, KeyTask::Reveal) => (
+                "Show your recovery phrase",
+                "Windows is asking for the passkey of your identity.",
+                "The words show once it has answered.",
+            ),
+            (KeyKind::HardwareKey, KeyTask::Reveal) => (
+                "Touch your security key",
+                "Windows is asking for your key and its PIN.",
+                "The words show once it has answered.",
             ),
         };
         Self {
@@ -409,7 +422,7 @@ impl KeyProblem {
         match (self.task, self.passkey()) {
             (KeyTask::Create, _) => "Keep it on this device",
             (KeyTask::Restore, _) | (KeyTask::Unlock, true) => "Use recovery phrase instead",
-            (KeyTask::Unlock, false) | (KeyTask::Add, _) => "Close",
+            (KeyTask::Unlock, false) | (KeyTask::Add | KeyTask::Reveal, _) => "Close",
         }
     }
 }
@@ -434,11 +447,12 @@ mod tests {
         KeyFault::Failed { code: 0x8009_0027 },
     ];
     const KINDS: [KeyKind; 2] = [KeyKind::Passkey, KeyKind::HardwareKey];
-    const TASKS: [KeyTask; 4] = [
+    const TASKS: [KeyTask; 5] = [
         KeyTask::Create,
         KeyTask::Restore,
         KeyTask::Unlock,
         KeyTask::Add,
+        KeyTask::Reveal,
     ];
 
     /// The dialog has one line for each text, at a fixed width: a text
