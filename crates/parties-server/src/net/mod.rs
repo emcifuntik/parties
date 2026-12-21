@@ -72,6 +72,7 @@ use self::admission::{AddressKey, AddressTable, Attempt};
 use self::files::FileStore;
 use self::limits::{MEDIA_TICK, NetLimits, PATH_SAMPLE_INTERVAL, WORLD_QUEUE};
 use self::media::MediaTable;
+use self::police::{ArrivalClock, VideoClock};
 use self::query::QueryResponder;
 use self::video::{Action, ForwardingCore, PathSampler};
 use self::world_task::Command;
@@ -247,6 +248,8 @@ pub(crate) struct VideoHub {
 pub(crate) struct Shared {
     pub limits: NetLimits,
     epoch: Instant,
+    /// What the role limits on video are measured in.
+    pub video_clock: Arc<dyn VideoClock>,
     pub world: mpsc::Sender<Command>,
     pub ended: mpsc::UnboundedSender<SessionId>,
     table: Mutex<AddressTable>,
@@ -532,10 +535,22 @@ impl Server {
     /// # Errors
     ///
     /// A [`NetError`]; nothing is left running then.
-    pub fn start(
+    pub fn start(world: World, key: Arc<SigningKey>, config: NetConfig) -> Result<Self, NetError> {
+        Self::start_with_video_clock(world, key, config, Arc::new(ArrivalClock))
+    }
+
+    /// [`Server::start`], measuring the frame rate and the bitrate of
+    /// video tracks against the role limits in the time of `video_clock`
+    /// ([`police`]) instead of when the frames arrive.
+    ///
+    /// # Errors
+    ///
+    /// A [`NetError`]; nothing is left running then.
+    pub fn start_with_video_clock(
         mut world: World,
         key: Arc<SigningKey>,
         config: NetConfig,
+        video_clock: Arc<dyn VideoClock>,
     ) -> Result<Self, NetError> {
         if config.listen.is_empty() {
             return Err(NetError::NoAddress);
@@ -596,6 +611,7 @@ impl Server {
         let (ended_tx, ended_rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             epoch: Instant::now(),
+            video_clock,
             world: world_tx,
             ended: ended_tx,
             table: Mutex::new(AddressTable::new(config.limits.clone())),

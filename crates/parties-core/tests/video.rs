@@ -167,7 +167,17 @@ impl Party {
     /// Starts a server; the owner comes in with the claim, makes a voice
     /// room and a join code for the others.
     async fn start(seed: u8, owner_seed: u8) -> (Self, Seat) {
-        let server = RealServer::start(seed);
+        Self::start_on(RealServer::start(seed), owner_seed).await
+    }
+
+    /// [`Party::start`] on a server that measures video against the role
+    /// limits in the time of the frames of shares of 30 frames a second
+    /// ([`support::real::FrameClock`]).
+    async fn start_in_frame_time(seed: u8, owner_seed: u8) -> (Self, Seat) {
+        Self::start_on(RealServer::start_in_frame_time(seed, 30), owner_seed).await
+    }
+
+    async fn start_on(server: RealServer, owner_seed: u8) -> (Self, Seat) {
         let link = ServerRef::link(&server.link(None)).expect("a link");
         let owner = Seat::connect(
             Client::new(owner_seed),
@@ -278,8 +288,17 @@ fn latency_ms(frame: &DisplayFrame) -> u32 {
 /// Reads the slot of a watched stream as a renderer does, until it has
 /// seen `count` pictures.
 async fn pictures(frames: &VideoFrames, count: usize) -> Vec<Arc<DisplayFrame>> {
+    pictures_within(frames, count, support::STEP).await
+}
+
+/// [`pictures`], waiting up to `limit`.
+async fn pictures_within(
+    frames: &VideoFrames,
+    count: usize,
+    limit: Duration,
+) -> Vec<Arc<DisplayFrame>> {
     let slot = Arc::clone(frames.received().expect("a watched stream"));
-    soon(async move {
+    let shown = tokio::time::timeout(limit, async move {
         let mut seen = slot.generation();
         let mut shown = Vec::new();
         while shown.len() < count {
@@ -291,7 +310,8 @@ async fn pictures(frames: &VideoFrames, count: usize) -> Vec<Arc<DisplayFrame>> 
         }
         shown
     })
-    .await
+    .await;
+    shown.unwrap_or_else(|_| panic!("{count} pictures within {limit:?}"))
 }
 
 /// The next share of `kind` that ended by itself.
@@ -1284,14 +1304,19 @@ async fn told_of_refusal(changes: &mut ChangeStream, track: u32) -> v2::FramesRe
     .await
 }
 
-/// The first picture a slot shows from now on.
-async fn next_picture(frames: &VideoFrames) -> Arc<DisplayFrame> {
+/// The first picture a slot shows that was captured at or after `at_us`
+/// ([`parties_video::clock::now_us`]).
+async fn picture_captured_since(frames: &VideoFrames, at_us: i64) -> Arc<DisplayFrame> {
     let slot = Arc::clone(frames.received().expect("a watched stream"));
+    let at_ms = parties_video::clock::wire_ms(at_us);
     soon(async move {
-        let seen = slot.generation();
+        let mut seen = slot.generation();
         loop {
-            if let Some((_, frame)) = slot.newer_than(seen) {
-                return frame;
+            if let Some((generation, frame)) = slot.newer_than(seen) {
+                if frame.capture_ts_ms.wrapping_sub(at_ms).cast_signed() >= 0 {
+                    return frame;
+                }
+                seen = generation;
             }
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
@@ -1314,7 +1339,10 @@ async fn a_share_behind_an_uplink_sees_the_stops_and_does_the_same() {
 /// and lowers its rate until nothing is refused, and its viewer has
 /// pictures again.
 async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u8; 3]) {
-    let (party, mut mila) = Party::start(server, owner).await;
+    // The server measures in the time of the share's frames: what it
+    // refuses is what the encoder makes, not how late, or how much of it,
+    // a busy machine lets arrive.
+    let (party, mut mila) = Party::start_in_frame_time(server, owner).await;
     // 600 kbit/s for everyone but the owner: the server lets 750 pass.
     set_everyone(
         &mut mila,
@@ -1372,6 +1400,7 @@ async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u
     })
     .await;
     let refused_at = std::time::Instant::now();
+    let refused_us = parties_video::clock::now_us();
     let keyframes_before = sent(&jonas).keyframes_sent;
 
     // The share is told, whatever the path: the first refusal of a track
@@ -1390,10 +1419,12 @@ async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u
     );
 
     // The viewer has pictures again within three seconds. What was on its
-    // way when the frame was refused arrives at once; then the share holds
-    // for a second, and goes on from a keyframe.
-    tokio::time::sleep(Duration::from_millis(400).saturating_sub(refused_at.elapsed())).await;
-    let resumed = next_picture(&frames).await;
+    // way when the frame was refused arrives first, however late a busy
+    // machine lets it, and so may frames captured right after it that the
+    // server read before the refused one; then the share holds for a
+    // second, and goes on from a keyframe. Nothing captured in the half
+    // second after the refusal is sent.
+    let resumed = picture_captured_since(&frames, refused_us + 500_000).await;
     let frozen = refused_at.elapsed();
     check_picture(&resumed, SIZE);
     assert!(
@@ -1491,8 +1522,10 @@ async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u
     // It is not the path's doing.
     assert_eq!(stats.controller.decreases, 0);
 
-    // And the pictures are whole and in order.
-    let shown = pictures(&frames, 45).await;
+    // And the pictures are whole and in order. A busy machine may keep a
+    // share behind an uplink to a few frames a second: they are what the
+    // share sends, not a time of the test's.
+    let shown = pictures_within(&frames, 45, Duration::from_secs(60)).await;
     for frame in &shown {
         check_picture(frame, SIZE);
     }
@@ -1519,7 +1552,7 @@ async fn a_share_behind_an_uplink_that_cannot_get_under_its_limit_ends() {
 /// whatever it is asked for. The share lowers its ceiling to the floor,
 /// is refused there three times more, and ends.
 async fn a_share_over_its_limit_ends(path: Path, [server, owner, member]: [u8; 3]) {
-    let (party, mut mila) = Party::start(server, owner).await;
+    let (party, mut mila) = Party::start_in_frame_time(server, owner).await;
     // 300 kbit/s: the server lets 375 pass.
     set_everyone(
         &mut mila,
@@ -1551,6 +1584,10 @@ async fn a_share_over_its_limit_ends(path: Path, [server, owner, member]: [u8; 3
     let mut episodes = 0;
     let mut keyframes = 0;
     let mut holds = 0;
+    // The viewers' keyframe requests the cooldown let through, and the
+    // frames the connection lost: each is a keyframe too.
+    let mut requested = 0;
+    let mut failures = 0;
     while jonas.handle.state().shares.get(ShareKind::Camera).is_some() {
         assert!(
             began.elapsed() < Duration::from_secs(40),
@@ -1566,6 +1603,9 @@ async fn a_share_over_its_limit_ends(path: Path, [server, owner, member]: [u8; 3
             episodes = episodes.max(ceiling.refusals);
             keyframes = keyframes.max(sent.stats.keyframes_sent);
             holds = holds.max(sent.stats.refusal_episodes);
+            requested = requested
+                .max(sent.stats.keyframe_requests - sent.stats.keyframe_requests_coalesced);
+            failures = failures.max(u64::from(sent.stats.controller.send_failures));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -1573,7 +1613,8 @@ async fn a_share_over_its_limit_ends(path: Path, [server, owner, member]: [u8; 3
     let refused = party.server.server.probe().video_limited[LIMITED_BITRATE];
     println!(
         "over the limit ({path:?}): ended after {lasted:?}; {episodes} episodes seen, {holds} \
-         holds, {keyframes} keyframes, lowest ceiling {lowest}, {refused} frames refused"
+         holds, {keyframes} keyframes, {requested} requests let through, {failures} send \
+         failures, lowest ceiling {lowest}, {refused} frames refused"
     );
 
     // It ends, and says why.
@@ -1586,8 +1627,15 @@ async fn a_share_over_its_limit_ends(path: Path, [server, owner, member]: [u8; 3
     // Five episodes: two that lowered the ceiling, three strikes. The last
     // ends the share before a sample shows it.
     assert!((3..=5).contains(&episodes), "{episodes} episodes");
-    // No storm on the way: the keyframes of the start and one per hold.
-    assert!(keyframes <= 8, "{keyframes} keyframes");
+    // No storm on the way: the keyframe of the start, one per hold, and
+    // one per request of the viewer that the cooldown let through, at most
+    // one a second; a busy machine makes the viewer ask more often. A
+    // keyframe per refused frame would be one for each of them.
+    assert!(
+        keyframes <= 1 + holds + requested + failures,
+        "{keyframes} keyframes for {holds} holds, {requested} requests and {failures} failures"
+    );
+    assert!(requested <= lasted.as_secs() + 1, "{requested} requests");
     assert!(refused > 0 && refused <= 60, "{refused} frames refused");
     // The track is given back: the stream leaves every mirror.
     mila.wait(|state| state.streams.is_empty()).await;

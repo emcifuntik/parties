@@ -150,6 +150,15 @@ enum Outcome {
     Refused,
 }
 
+/// A frame the far end refused, as the link saw it go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefusedFrame {
+    /// When the sender handed it to the link ([`now_us`]).
+    pub sent_us: i64,
+    pub frame_seq: u32,
+    pub keyframe: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LinkStats {
     pub frames: u64,
@@ -206,6 +215,8 @@ struct State {
     busy_until_us: i64,
     refuser: Refuser,
     stats: LinkStats,
+    /// Every frame the far end refused, in the order they were sent.
+    refused: Vec<RefusedFrame>,
 }
 
 impl State {
@@ -255,6 +266,7 @@ impl Link {
                 busy_until_us: 0,
                 refuser: Refuser::default(),
                 stats: LinkStats::default(),
+                refused: Vec::new(),
             }),
             ready: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -321,6 +333,11 @@ impl Link {
         self.shared.state.lock().unwrap().stats
     }
 
+    /// The frames the far end refused so far, in the order they were sent.
+    pub fn refused(&self) -> Vec<RefusedFrame> {
+        self.shared.state.lock().unwrap().refused.clone()
+    }
+
     pub fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
         self.shared.ready.notify_all();
@@ -380,6 +397,11 @@ impl FrameTransport for LinkTransport {
             if header.is_keyframe() {
                 state.stats.refused_keyframes += 1;
             }
+            state.refused.push(RefusedFrame {
+                sent_us: now,
+                frame_seq: header.frame_seq,
+                keyframe: header.is_keyframe(),
+            });
             let told = first_byte + config.delay_us;
             if state.refuser.unseen {
                 state.schedule(ack, Event::Completion(frame.completion, Outcome::Delivered));

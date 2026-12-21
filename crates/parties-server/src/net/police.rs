@@ -48,12 +48,17 @@
 //! changes its size or codec announces it with `UpdateTrack` before the
 //! first frame of the new kind. A publisher that does neither only loses
 //! its own frames: nothing over the limit reaches a viewer.
+//!
+//! The frame rate and the bitrate are measured in the time of a
+//! [`VideoClock`]: when each frame's header arrived ([`ArrivalClock`]),
+//! unless the host that starts the server gives another
+//! (`Server::start_with_video_clock`).
 
 use std::collections::HashMap;
 
 use parties_media::video_seq_newer;
 use parties_proto::ids::{SessionId, TrackId};
-use parties_proto::media::video::VideoFrameHeader;
+use parties_proto::media::video::{VideoFrameHeader, VideoStreamHeader};
 use parties_proto::v2::FrameRefusalReason;
 
 use crate::routing::VideoLimits;
@@ -255,6 +260,33 @@ impl RefusalReports {
         pending.count = 0;
         pending.reported_us = Some(now_us);
         Some(report)
+    }
+}
+
+/// The time the frame rate and the bitrate of video tracks are measured
+/// in ([`VideoPolicer`]).
+///
+/// A server measures in [`ArrivalClock`]: when a frame's header arrived.
+/// The tests of a share that the server holds to its limits measure in
+/// the time of the frames themselves (their capture times and the share's
+/// frame interval), which a machine too busy to run the publisher's
+/// threads in time does not move: frames that arrive in a burst after
+/// such a delay were not sent in one.
+pub trait VideoClock: Send + Sync + core::fmt::Debug {
+    /// The time of the frame whose header this is, in microseconds, given
+    /// when it arrived (`arrival_us`, on the monotonic clock of the
+    /// network part). Each track's frames are measured on one clock.
+    fn frame_us(&self, header: &VideoStreamHeader, arrival_us: i64) -> i64;
+}
+
+/// Measures video in the time its frames' headers arrive: what a server
+/// does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArrivalClock;
+
+impl VideoClock for ArrivalClock {
+    fn frame_us(&self, _header: &VideoStreamHeader, arrival_us: i64) -> i64 {
+        arrival_us
     }
 }
 

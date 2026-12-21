@@ -15,12 +15,15 @@
 //! codes it makes lead to it.
 
 use core::net::SocketAddr;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use parties_identity::{Host, JoinCode, JoinLink, SigningKey};
+use parties_proto::media::video::VideoStreamHeader;
 use parties_server::net::limits::NetLimits;
+use parties_server::net::police::{ArrivalClock, VideoClock};
 use parties_server::net::{NetConfig, Server, server_transport, wall_clock};
 use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{Storage, World};
@@ -61,6 +64,64 @@ impl Drop for TempDir {
     }
 }
 
+/// Measures the video of each track in the time of its frames: a frame
+/// interval of the share for each frame, and the time it was captured
+/// after the frame before (`capture_ts_ms`) for a keyframe, instead of when
+/// the frames arrived.
+///
+/// What a server measures is when frames arrive. On a machine too busy to
+/// run a publisher's threads, its relay and its connection in time, what
+/// arrives depends on the machine: frames that were captured a frame apart
+/// arrive in a burst after a delay, which a budget that was full during the
+/// delay cannot hold, and a pipeline that sees its acknowledgements late
+/// skips frames it would have sent, so that an encoder that makes more
+/// than it was asked for per frame makes less a second. In the time of its
+/// frames, a share makes what its encoder makes per frame at its frame
+/// rate, however many of them a busy machine lets out and however they
+/// arrive. A pipeline that holds after a refusal sends nothing for the
+/// hold and then a keyframe: the time of the hold counts in full.
+#[derive(Debug)]
+pub struct FrameClock {
+    /// One frame interval, in microseconds.
+    interval_us: i64,
+    /// Per track: the newest capture time read, in the milliseconds of the
+    /// wire, and the track's time, in microseconds.
+    tracks: Mutex<HashMap<u32, (u32, i64)>>,
+}
+
+impl FrameClock {
+    /// The clock of shares of `fps` frames a second.
+    pub fn new(fps: u32) -> Self {
+        Self {
+            interval_us: 1_000_000 / i64::from(fps.max(1)),
+            tracks: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl VideoClock for FrameClock {
+    fn frame_us(&self, header: &VideoStreamHeader, _arrival_us: i64) -> i64 {
+        let ms = header.frame.capture_ts_ms;
+        let mut tracks = self.tracks.lock().expect("not poisoned");
+        let (last_ms, at_us) = tracks
+            .entry(header.track.0)
+            .or_insert((ms, i64::from(ms) * 1000));
+        // The wire's milliseconds wrap: what lies between is a step. A
+        // frame read before an older one (each comes on a stream of its
+        // own) moves nothing.
+        let step_us = i64::from(ms.wrapping_sub(*last_ms).cast_signed()) * 1000;
+        if step_us > 0 {
+            *last_ms = ms;
+            *at_us += if header.frame.is_keyframe() {
+                step_us
+            } else {
+                step_us.min(self.interval_us)
+            };
+        }
+        *at_us
+    }
+}
+
 /// A real server and what a test needs to reach it.
 pub struct RealServer {
     pub server: Server,
@@ -90,16 +151,38 @@ impl RealServer {
 
     /// The same, listening on `listen` only.
     pub fn start_at(seed: u8, listen: SocketAddr) -> Self {
-        Self::start_with(seed, listen, NetLimits::default())
+        Self::start_with(seed, listen, NetLimits::default(), Arc::new(ArrivalClock))
     }
 
     /// The same, with limits of the test's: a wait a test does not have
     /// the time for, made short.
     pub fn start_with_limits(seed: u8, limits: NetLimits) -> Self {
-        Self::start_with(seed, "127.0.0.1:0".parse().expect("an address"), limits)
+        Self::start_with(
+            seed,
+            "127.0.0.1:0".parse().expect("an address"),
+            limits,
+            Arc::new(ArrivalClock),
+        )
     }
 
-    fn start_with(seed: u8, listen: SocketAddr, limits: NetLimits) -> Self {
+    /// The same, measuring the frame rate and the bitrate of video against
+    /// the role limits in the time of the frames of shares of `fps` frames
+    /// a second ([`FrameClock`]).
+    pub fn start_in_frame_time(seed: u8, fps: u32) -> Self {
+        Self::start_with(
+            seed,
+            "127.0.0.1:0".parse().expect("an address"),
+            NetLimits::default(),
+            Arc::new(FrameClock::new(fps)),
+        )
+    }
+
+    fn start_with(
+        seed: u8,
+        listen: SocketAddr,
+        limits: NetLimits,
+        video_clock: Arc<dyn VideoClock>,
+    ) -> Self {
         let dir = TempDir::new("server");
         let key = Arc::new(key(seed));
         let mut storage =
@@ -120,7 +203,7 @@ impl RealServer {
         let mut world = World::open(storage, config, wall_clock()).expect("the world opens");
         let (secret, _) = world.issue_owner_code(wall_clock());
         let owner_code = secret.expect("a join code for the owner");
-        let server = Server::start(
+        let server = Server::start_with_video_clock(
             world,
             Arc::clone(&key),
             NetConfig {
@@ -131,6 +214,7 @@ impl RealServer {
                 uploads_dir: dir.path().join("tmp"),
                 owner_code_file: None,
             },
+            video_clock,
         )
         .expect("the server starts");
         let address = server.local_addrs()[0];

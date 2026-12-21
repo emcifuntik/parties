@@ -704,12 +704,13 @@ async fn video_frame(
     // The role limits that need the header only: before a byte of the
     // payload is read.
     let limits = route.video.unwrap_or(VideoLimits::NONE);
+    let now_us = shared.video_clock.frame_us(&header, shared.now_us());
     let checked = shared
         .video()
         .policers
         .entry(header.track)
-        .or_insert_with(|| VideoPolicer::new(limits, shared.now_us()))
-        .check_header(&header.frame, limits, shared.now_us());
+        .or_insert_with(|| VideoPolicer::new(limits, now_us))
+        .check_header(&header.frame, limits, now_us);
     if let Err(reason) = checked {
         refuse_frame(&shared, session, reader, reason);
         return;

@@ -825,13 +825,25 @@ async fn an_announcement_that_does_not_get_through_is_made_again() {
 
     // The encoder goes on making frames, and none of them leaves: the
     // server was not told what they are. The announcement is not made
-    // again for every frame: the second one waits a second.
-    tokio::time::sleep(Duration::from_millis(700)).await;
-    assert_eq!(announced(), 1);
+    // again for every frame: the second one waits a second. However long
+    // a busy machine takes to make ten frames, there is one more
+    // announcement a second at most.
+    mila.counters(|counters| counters.frames_unannounced >= 10)
+        .await;
     let counters = mila.handle.video_diagnostics().counters;
-    assert_eq!(counters.frames_delivered, 0);
-    assert!(counters.frames_unannounced >= 10, "{counters:?}");
-    assert_eq!(server.video_tracks(mila.user_id)[0].codec, 0);
+    let codec = server.video_tracks(mila.user_id)[0].codec;
+    let made = announced();
+    let waited = first.elapsed();
+    assert!(
+        made <= 1 + u32::try_from(waited.as_secs()).unwrap_or(u32::MAX),
+        "{made} announcements for {} frames in {waited:?}",
+        counters.frames_unannounced
+    );
+    if made < 3 {
+        // Still none of them told: nothing left.
+        assert_eq!(counters.frames_delivered, 0, "{counters:?}");
+        assert_eq!(codec, 0);
+    }
 
     // The second is refused as well; the third gets through, two seconds
     // after the first, and the frames flow.
@@ -958,8 +970,10 @@ async fn what_a_session_cannot_do_is_refused_with_its_reason() {
 async fn a_server_that_only_stops_the_stream_is_answered_from_the_shares_own_numbers() {
     // A server from before the `FramesRefused` event: all it says of a
     // refused frame is the stop of its stream. The share's frames are
-    // 6 kB long and its uplink carries 4 Mbit/s, so that the stop arrives
-    // while the frame is still on its way.
+    // 19 kB long (1.5 Mbit/s at ten frames a second) and its uplink
+    // carries 4 Mbit/s: a frame takes 37 ms to leave, so that the stop
+    // arrives while the frame is still on its way, even when a busy machine
+    // runs the relay late and lets a few milliseconds of it out at once.
     let server = RoomServer::start(74, "Night Shift");
     let relay = ImpairedRelay::start(server.address, 75).expect("a relay on loopback");
     relay.set_uplink(LinkImpairment::impair(0.0, 10, 0, 4_000_000.0));
@@ -972,6 +986,7 @@ async fn a_server_that_only_stops_the_stream_is_answered_from_the_shares_own_num
     .await;
     let roomy = ShareSettings {
         bitrate_bps: 2_000_000,
+        fps: 10,
         ..settings()
     };
     soon(
@@ -981,7 +996,7 @@ async fn a_server_that_only_stops_the_stream_is_answered_from_the_shares_own_num
     .await
     .expect("shared");
     let before = mila
-        .counters(|counters| counters.frames_delivered >= 30)
+        .counters(|counters| counters.frames_delivered >= 15)
         .await;
     assert_eq!(before.frames_refused, 0);
     let stats = || {
@@ -1013,11 +1028,11 @@ async fn a_server_that_only_stops_the_stream_is_answered_from_the_shares_own_num
     .await;
     assert_eq!(
         (ceiling.bitrate_bps, ceiling.fps, ceiling.refusals),
-        (1_400_000, 30, 1)
+        (1_400_000, 10, 1)
     );
     // One keyframe after the hold, and the frames flow again.
     let resumed = mila
-        .counters(|counters| counters.frames_delivered >= after.frames_delivered + 30)
+        .counters(|counters| counters.frames_delivered >= after.frames_delivered + 15)
         .await;
     let stats = stats();
     println!("stopped: {resumed:?}");

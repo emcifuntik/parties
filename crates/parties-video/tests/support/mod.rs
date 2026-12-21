@@ -25,7 +25,7 @@ use parties_video::{
 };
 
 #[allow(unused_imports)]
-pub use link::{Link, LinkConfig, LossMode, RequestRelay};
+pub use link::{Link, LinkConfig, LossMode, RefusedFrame, RequestRelay};
 
 /// The software backends, in a registry of the Windows chain on every
 /// platform: the chains of the other platforms have no software H.264
@@ -159,6 +159,10 @@ pub struct Shown {
     pub height: u32,
     pub keyframe: bool,
     pub psnr_db: Option<f64>,
+    /// When the sender captured the picture, in the milliseconds of the
+    /// wire ([`DisplayFrame::capture_ts_ms`]): the sender's own stamp,
+    /// which a late thread of the receiver does not move.
+    pub capture_ms: u32,
     /// From capture to decoded, in microseconds.
     pub latency_us: i64,
     pub decoded_at_us: i64,
@@ -197,6 +201,7 @@ pub fn inspect(frame: &DisplayFrame, reference: &Reference) -> Shown {
         height: frame.picture.height,
         keyframe: frame.keyframe,
         psnr_db: quality.map(|(_, db)| db),
+        capture_ms: frame.capture_ts_ms,
         latency_us: i64::from(latency_ms.cast_signed()) * 1000,
         decoded_at_us: frame.decoded_at_us,
         due_at_us: frame.due_us,
@@ -302,10 +307,16 @@ impl Session {
     /// needs, and a test asks for what it needs instead of for a time.
     /// Returns whether `done` was satisfied.
     pub fn run_until(&mut self, limit: Duration, done: impl Fn(&[Shown]) -> bool) -> bool {
+        self.run_until_with(limit, |session| done(&session.shown))
+    }
+
+    /// [`Session::run_until`] with a condition on the whole session: the
+    /// pipelines' counters, the link's, and what was shown.
+    pub fn run_until_with(&mut self, limit: Duration, done: impl Fn(&Self) -> bool) -> bool {
         let end = Instant::now() + limit;
         loop {
             self.collect();
-            if done(&self.shown) {
+            if done(self) {
                 return true;
             }
             if Instant::now() >= end {

@@ -883,7 +883,10 @@ async fn a_share_goes_on_without_the_sound_it_cannot_have() {
     );
     assert_eq!(share.phase, SharePhase::Live);
     assert!(!share.audio());
-    // The pictures flow, and the room has no track of a sound.
+    // The pictures flow, and the room has no track of a sound. Jonas
+    // watches once his session knows of the stream: the server tells the
+    // room of a share after it told the one who shares.
+    jonas.wait(|state| state.streams.contains(screen)).await;
     soon(jonas.video().watch(jonas.session, screen))
         .await
         .expect("watched");
