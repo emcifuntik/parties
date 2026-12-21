@@ -42,3 +42,36 @@ inherits = "dev"
 opt-level = 2
 debug = false
 incremental = false
+
+# The signal processing of voice, optimized even in a debug build: echo
+# cancellation, noise suppression, their FFTs and Opus. Unoptimized, one
+# 10 ms step of the audio worker (three voices in, the microphone out)
+# cost 3.7 ms, which leaves a debug client little margin before its
+# speakers run dry; optimized, 0.3 ms. They build once, in about 20 s, and
+# are not edited here.
+[profile.dev.package.sonora]
+opt-level = 2
+[profile.dev.package.sonora-aec3]
+opt-level = 2
+[profile.dev.package.sonora-agc2]
+opt-level = 2
+[profile.dev.package.sonora-common-audio]
+opt-level = 2
+[profile.dev.package.sonora-ns]
+opt-level = 2
+[profile.dev.package.sonora-simd]
+opt-level = 2
+[profile.dev.package.sonora-fft]
+opt-level = 2
+[profile.dev.package.nnnoiseless]
+opt-level = 2
+[profile.dev.package.easyfft]
+opt-level = 2
+[profile.dev.package.rustfft]
+opt-level = 2
+[profile.dev.package.realfft]
+opt-level = 2
+[profile.dev.package.opus]
+opt-level = 2
+[profile.dev.package.opusic-sys]
+opt-level = 2

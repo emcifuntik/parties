@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use parties_audio::playback::MixKind;
-use parties_core::audio::SourceDiagnostics;
+use parties_core::audio::{DeviceDropouts, Dropouts, SourceDiagnostics};
 use parties_core::video::{Freeze, FreezeCause, ReceiveDrop, ReceiveStats, SendDrop, SendStats};
 use parties_core::{
     AppliedSettings, AudioLevels, LinkDiagnostics, PlayedSource, Playout, SentStream,
@@ -298,6 +298,13 @@ fn sample(second: u64) -> Sample {
                 played(JONAS_VOICE, false, JONAS),
                 played(SCREEN_SOUND, true, JONAS),
             ],
+            dropouts: DeviceDropouts {
+                playback: Dropouts {
+                    count: 3,
+                    frames: 1_440,
+                },
+                capture: Dropouts::default(),
+            },
             ..Playout::default()
         },
         played: Some(SESSION),
@@ -911,6 +918,7 @@ fn the_overlay_shows_the_session_as_a_whole() {
             ("level", "level", "-23 dB"),
             ("gate", "gate", "open"),
             ("sent", "sent", "15120 packets"),
+            ("overruns", "overruns", "0"),
             ("unsent", "not sent", "3 packets"),
             ("echo", "echo cancellation", "off"),
             ("denoise", "noise suppression", "on"),
@@ -923,6 +931,7 @@ fn the_overlay_shows_the_session_as_a_whole() {
             ("lost", "lost", "19"),
             ("late", "late", "4"),
             ("dropped", "not played", "5"),
+            ("dropouts", "speaker dropouts", "3, 30 ms"),
         ]
     );
     assert_eq!(rows(&overlay.process), [("memory", "memory", "182 MB")]);

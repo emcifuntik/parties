@@ -453,6 +453,8 @@ impl AudioBackend for CpalBackend {
             Arc::clone(&health)
         )
         .map_err(|error| device_error(&error, &info.id))?;
+        // WASAPI says its period; a host that cannot say leaves it unknown.
+        let period_frames = stream.buffer_size().ok().filter(|&frames| frames > 0);
         Ok(PlaybackStream {
             stream: Box::new(CpalStream {
                 stream,
@@ -461,6 +463,7 @@ impl AudioBackend for CpalBackend {
             }),
             samples: producer,
             sample_rate,
+            period_frames,
         })
     }
 }

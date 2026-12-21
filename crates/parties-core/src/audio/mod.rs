@@ -84,7 +84,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub use parties_audio::device::{DeviceChoice, DeviceError, DeviceId, DeviceInfo, Direction};
-pub use parties_audio::diagnostics::SourceDiagnostics;
+pub use parties_audio::diagnostics::{DeviceDropouts, Dropouts, SourceDiagnostics};
 use parties_store::settings::{SENSITIVITY_RANGE, VOLUME_RANGE, VoiceSettings};
 use thiserror::Error;
 use tokio::sync::watch;
@@ -390,6 +390,10 @@ pub struct Playout {
     /// How often the worker has copied the counters since the engine was
     /// made: it stands still while no diagnostics view is on show.
     pub copies: u64,
+    /// What the devices lost since the engine was made: the speakers ran
+    /// dry, or the microphone overran. Counted whether or not a
+    /// diagnostics view is on show.
+    pub dropouts: DeviceDropouts,
 }
 
 impl Playout {

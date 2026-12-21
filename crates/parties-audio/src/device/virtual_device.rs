@@ -435,6 +435,8 @@ impl AudioBackend for VirtualBackend {
             }),
             samples: producer,
             sample_rate,
+            // No callbacks: a test decides how much is taken when.
+            period_frames: None,
         })
     }
 }

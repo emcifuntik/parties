@@ -353,6 +353,7 @@ fn steady_steps_of_the_worker(every_stage: bool) {
         .push(Command::SetPlayback(Some(PlaybackEnd {
             samples: playback.samples,
             sample_rate: playback.sample_rate,
+            period_frames: playback.period_frames,
         })))
         .expect("room for a command");
 

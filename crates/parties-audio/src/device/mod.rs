@@ -256,6 +256,36 @@ pub struct PlaybackStream {
     pub samples: SampleProducer,
     /// The rate of the frames in the ring.
     pub sample_rate: u32,
+    /// How many frames the device takes per callback in steady state, its
+    /// period, when the backend says so. A virtual device has none.
+    pub period_frames: Option<u32>,
+}
+
+impl PlaybackStream {
+    /// Queues silence for the first callbacks of the stream
+    /// ([`start_lead_frames`]), so that they do not run dry while the
+    /// writer of the ring is still being handed it. Call it before the
+    /// stream starts. Returns the frames queued: none when the period is
+    /// unknown.
+    pub fn prime(&mut self) -> usize {
+        let frames = start_lead_frames(self.period_frames);
+        self.samples
+            .write_from_iter(frames * 2, core::iter::repeat_n(0.0, frames * 2))
+            / 2
+    }
+}
+
+/// How many device periods of sound a playback stream needs when it
+/// starts. WASAPI in shared mode asks for its whole buffer in the first
+/// callback, a little more than two periods (1056 frames for a period of
+/// 480 on the devices measured), and for one period at a time after that.
+pub const START_LEAD_PERIODS: u32 = 3;
+
+/// The frames a playback stream with this period needs queued when it
+/// starts: [`START_LEAD_PERIODS`] periods, none when the period is unknown.
+#[must_use]
+pub fn start_lead_frames(period_frames: Option<u32>) -> usize {
+    period_frames.map_or(0, |period| period as usize * START_LEAD_PERIODS as usize)
 }
 
 /// The audio system.
@@ -365,6 +395,22 @@ impl DeviceWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_playback_stream_is_primed_for_its_first_callbacks() {
+        let mut backend = virtual_device::VirtualBackend::null();
+        let mut stream = backend
+            .open_playback(&DeviceChoice::Default)
+            .expect("the virtual speakers open");
+        // A virtual device has no period: nothing is queued.
+        assert_eq!(stream.prime(), 0);
+        assert_eq!(stream.samples.queued(), 0);
+        // WASAPI's usual period: three of them, in silence.
+        stream.period_frames = Some(480);
+        assert_eq!(stream.prime(), 1_440);
+        assert_eq!(stream.samples.queued(), 2_880);
+        assert_eq!(start_lead_frames(Some(1_024)), 3_072);
+    }
 
     fn list(devices: &[&str], default: Option<&str>) -> DeviceList {
         DeviceList {

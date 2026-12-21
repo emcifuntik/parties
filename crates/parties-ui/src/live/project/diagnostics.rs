@@ -9,6 +9,7 @@
 //! sample does not hold is a dash ([`UNKNOWN`]), never a zero: before the
 //! first sample every reading of a card is one.
 
+use parties_core::audio::Dropouts;
 use parties_core::video::{FreezeCause, ReceiveDrop, ReceiveStats, SendDrop};
 use parties_core::{ConnectionState, SentStream, ShareKind as VideoKind, ShareSound, VideoStream};
 
@@ -1130,6 +1131,17 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
         1 => "1 packet".to_owned(),
         count => format!("{count} packets"),
     };
+    // What the devices lost: heard as crackle on the speakers, missing
+    // from what the microphone sends.
+    let dropouts = data
+        .latest
+        .as_deref()
+        .filter(|_| in_room)
+        .map(|sample| sample.playout.dropouts);
+    let lost = |lost: Dropouts| match lost.count {
+        0 => "0".to_owned(),
+        times => format!("{times}, {} ms", lost.lost_ms()),
+    };
     let microphone = ReadingGroup::new("microphone", "Microphone")
         // A position between -60 dB and 0 dB, as the meter of the Voice
         // and audio page has it.
@@ -1140,6 +1152,9 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             if levels.gate_open { "open" } else { "closed" }.to_owned()
         }))
         .with(known("sent", "sent", voice, |voice| packets(voice.sent)))
+        .with(known("overruns", "overruns", dropouts, |dropouts| {
+            lost(dropouts.capture)
+        }))
         .with(known("unsent", "not sent", voice, |voice| {
             packets(
                 voice
@@ -1176,7 +1191,13 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
                     .saturating_add(voice.unknown_sender)
                     .saturating_add(voice.malformed),
             )
-        }));
+        }))
+        .with(known(
+            "dropouts",
+            "speaker dropouts",
+            dropouts,
+            |dropouts| lost(dropouts.playback),
+        ));
 
     // Who is heard: the voices of the room, by name.
     let playout = data

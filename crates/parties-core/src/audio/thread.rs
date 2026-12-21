@@ -34,6 +34,7 @@ use parties_audio::device::{
     AudioBackend, DEVICE_POLL_INTERVAL_MS, DeviceChoice, DeviceError, DeviceEvent, DeviceInfo,
     DeviceList, Direction,
 };
+use parties_audio::diagnostics::{DeviceDropouts, DropoutLog};
 use parties_audio::playback::MixKind;
 use parties_audio::ring::{QueueConsumer, QueueProducer};
 use parties_audio::worker::{
@@ -46,8 +47,8 @@ use super::service::{Inner, Route, Wish, lock};
 use super::{AudioFault, AudioLevels, AudioSettings, DeviceProblem, DeviceState, InputMode};
 use crate::engine::SessionId;
 use crate::limits::{
-    AUDIO_TICK, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK, TEST_SOUND,
-    TEST_SOUND_TAIL,
+    AUDIO_TICK, DROPOUT_LOG_INTERVAL, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK,
+    TEST_SOUND, TEST_SOUND_TAIL,
 };
 
 /// The audio worker: not made yet, made and without a thread, or running.
@@ -164,6 +165,11 @@ struct Control {
     /// is on, or the microphone is tested. The test sound alone opens the
     /// output only.
     microphone: bool,
+    /// The dropouts of the devices as last read, and what the log has yet
+    /// to say of them.
+    dropouts_seen: DeviceDropouts,
+    playback_dropouts: DropoutLog,
+    capture_dropouts: DropoutLog,
 }
 
 /// How a switch of device ended: the end of the new stream, and the error
@@ -250,6 +256,9 @@ impl Control {
             sounds_served: 0,
             sound_until: None,
             microphone: false,
+            dropouts_seen: DeviceDropouts::default(),
+            playback_dropouts: DropoutLog::new(DROPOUT_LOG_INTERVAL),
+            capture_dropouts: DropoutLog::new(DROPOUT_LOG_INTERVAL),
         }
     }
 
@@ -683,6 +692,7 @@ impl Control {
     }
 
     fn stop(&mut self) {
+        self.log_dropouts(Instant::now(), true);
         // Applied before anything else when the worker next runs.
         let _ = self.tell(Command::ClearTracks);
         let _ = self.tell(Command::SetLoopback(false));
@@ -845,23 +855,6 @@ impl Control {
                 (self.tell(Command::SetPlayback(end)), problem, sample_rate)
             }
         };
-        // For whoever reads the log of a user's machine: what runs now.
-        match (self.manager.device(direction), sample_rate) {
-            (Some(device), Some(sample_rate)) => tracing::info!(
-                ?direction,
-                device = %device.name,
-                sample_rate,
-                chosen = ?wish,
-                fell_back = problem.is_some(),
-                "an audio device was opened"
-            ),
-            _ => tracing::warn!(
-                ?direction,
-                chosen = ?wish,
-                ?problem,
-                "no audio device was opened"
-            ),
-        }
         let dir = self.dir_mut(direction);
         // A device that is gone is called by the name it last had.
         let missing = missing.map(|wanted| match (&wish, &dir.wished) {
@@ -875,8 +868,64 @@ impl Control {
             })
         });
         // A ring the worker did not get is opened again in the next round.
-        dir.applied = told.then_some(wish);
+        dir.applied = told.then_some(wish.clone());
+        self.log_opened(direction, &wish, sample_rate);
         self.publish(direction);
+    }
+
+    /// Says in the log what runs now for a direction, and why it is not
+    /// the device that was chosen when it is not: for whoever reads the
+    /// log of a user's machine.
+    fn log_opened(&self, direction: Direction, wish: &Wish, sample_rate: Option<u32>) {
+        let problem = &self.dir(direction).problem;
+        let (Some(device), Some(sample_rate)) = (self.manager.device(direction), sample_rate)
+        else {
+            tracing::warn!(
+                ?direction,
+                chosen = ?wish,
+                ?problem,
+                "no audio device was opened"
+            );
+            return;
+        };
+        match problem {
+            None => tracing::info!(
+                ?direction,
+                device = %device.name,
+                sample_rate,
+                chosen = ?wish,
+                "an audio device was opened"
+            ),
+            Some(DeviceProblem::FellBack {
+                wanted,
+                error: None,
+            }) => tracing::warn!(
+                ?direction,
+                device = %device.name,
+                sample_rate,
+                %wanted,
+                "the chosen audio device is missing: the default device was opened"
+            ),
+            Some(DeviceProblem::FellBack {
+                wanted,
+                error: Some(error),
+            }) => tracing::warn!(
+                ?direction,
+                device = %device.name,
+                sample_rate,
+                %wanted,
+                %error,
+                "the chosen audio device did not open: the default device was opened"
+            ),
+            Some(problem) => tracing::info!(
+                ?direction,
+                device = %device.name,
+                sample_rate,
+                chosen = ?wish,
+                ?problem,
+                "an audio device was opened"
+            ),
+        }
     }
 
     /// Looks at a direction again after the system said something about
@@ -999,6 +1048,7 @@ impl Control {
         if now.saturating_duration_since(self.levels_at) >= LEVEL_INTERVAL {
             self.levels_at = now;
             self.publish_levels();
+            self.log_dropouts(now, false);
         }
 
         if now.saturating_duration_since(self.polled_at)
@@ -1007,6 +1057,44 @@ impl Control {
             self.polled_at = now;
             self.poll();
             self.check_worker();
+        }
+    }
+
+    /// Says in the log that the speakers ran dry or the microphone
+    /// overran, at most every [`DROPOUT_LOG_INTERVAL`]; `flush` says what
+    /// is left at once, before the devices close.
+    fn log_dropouts(&mut self, now: Instant, flush: bool) {
+        let read = self.inner.diagnostics.dropouts();
+        self.playback_dropouts
+            .add(read.playback.since(&self.dropouts_seen.playback));
+        self.capture_dropouts
+            .add(read.capture.since(&self.dropouts_seen.capture));
+        self.dropouts_seen = read;
+        let speakers = if flush {
+            self.playback_dropouts.flush()
+        } else {
+            self.playback_dropouts.due(now)
+        };
+        if let Some(lost) = speakers {
+            tracing::warn!(
+                device = ?self.manager.device(Direction::Playback).map(|device| &device.name),
+                dropouts = lost.count,
+                lost_ms = lost.lost_ms(),
+                "the speakers ran dry: the audio worker did not keep up, heard as crackle"
+            );
+        }
+        let microphone = if flush {
+            self.capture_dropouts.flush()
+        } else {
+            self.capture_dropouts.due(now)
+        };
+        if let Some(lost) = microphone {
+            tracing::warn!(
+                device = ?self.manager.device(Direction::Capture).map(|device| &device.name),
+                overruns = lost.count,
+                lost_ms = lost.lost_ms(),
+                "the microphone overran: the audio worker did not keep up, sound was dropped"
+            );
         }
     }
 

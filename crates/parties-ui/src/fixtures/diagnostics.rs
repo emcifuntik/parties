@@ -282,6 +282,7 @@ pub fn overlay() -> Overlay {
                 ("level", "level", "-23 dB"),
                 ("gate", "gate", "open"),
                 ("sent", "sent", "15120 packets"),
+                ("overruns", "overruns", "0"),
                 ("unsent", "not sent", "3 packets"),
                 ("echo", "echo cancellation", "on"),
                 ("denoise", "noise suppression", "on"),
@@ -295,6 +296,7 @@ pub fn overlay() -> Overlay {
                 ("lost", "lost", "19"),
                 ("late", "late", "4"),
                 ("dropped", "not played", "0"),
+                ("dropouts", "speaker dropouts", "0"),
             ],
         ),
         speakers: vec![

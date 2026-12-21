@@ -443,6 +443,7 @@ impl AudioService {
             sources,
             unlisted: table.unlisted(),
             copies: table.published(),
+            dropouts: table.dropouts(),
         }
     }
 

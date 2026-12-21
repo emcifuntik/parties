@@ -44,6 +44,9 @@ pub struct PlaybackEnd {
     pub samples: SampleProducer,
     /// The rate of the frames.
     pub sample_rate: u32,
+    /// The period of the device in frames, when it is known: the worker
+    /// keeps more ahead of a device that takes more at a time.
+    pub period_frames: Option<u32>,
 }
 
 /// How a switch of device ended. `E` is [`CaptureEnd`] or
@@ -248,6 +251,9 @@ impl<B: AudioBackend> DeviceManager<B> {
 
     fn open_playback_stream(&mut self, choice: &DeviceChoice) -> Result<PlaybackEnd, DeviceError> {
         let mut opened = self.backend.open_playback(choice)?;
+        // The stream may call back before the worker has its ring: it
+        // finds silence there, not nothing.
+        opened.prime();
         if self.running {
             opened.stream.start()?;
         }
@@ -258,6 +264,7 @@ impl<B: AudioBackend> DeviceManager<B> {
         Ok(PlaybackEnd {
             samples: opened.samples,
             sample_rate: opened.sample_rate,
+            period_frames: opened.period_frames,
         })
     }
 

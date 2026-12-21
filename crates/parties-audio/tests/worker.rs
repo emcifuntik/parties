@@ -1236,6 +1236,62 @@ fn the_jitter_counters_are_copied_only_while_somebody_looks() {
 }
 
 #[test]
+fn a_device_that_ran_dry_is_counted_and_one_that_did_not_is_not() {
+    let backend = VirtualBackend::null();
+    let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    let table = std::sync::Arc::clone(core.diagnostics());
+    let mut now_us = 0;
+    let mut sent: Vec<AudioPacket> = Vec::new();
+    // In step: the ring never runs dry.
+    run_for(
+        &backend,
+        &mut core,
+        &mut handles,
+        &mut sent,
+        &mut now_us,
+        500,
+        48_000,
+    );
+    assert_eq!(table.dropouts().playback.count, 0);
+    assert_eq!(table.dropouts().capture.count, 0);
+
+    // The worker is held up for 50 ms: the 20 ms and more it kept ahead
+    // play, and then up to 30 ms of silence nobody rendered.
+    backend.advance(2_400);
+    now_us += 50_000;
+    core.step(now_us);
+    let dropouts = table.dropouts();
+    assert_eq!(dropouts.playback.count, 1, "{dropouts:?}");
+    assert!(
+        (20..=30).contains(&dropouts.playback.lost_ms()),
+        "{dropouts:?}"
+    );
+
+    // Held up for 150 ms: the capture ring of 100 ms overran as well.
+    backend.advance(7_200);
+    now_us += 150_000;
+    core.step(now_us);
+    let dropouts = table.dropouts();
+    assert_eq!(dropouts.playback.count, 2, "{dropouts:?}");
+    assert_eq!(dropouts.capture.count, 1, "{dropouts:?}");
+    assert_eq!(dropouts.capture.lost_ms(), 50, "{dropouts:?}");
+}
+
+#[test]
+fn a_device_with_a_long_period_is_kept_further_ahead() {
+    use parties_audio::worker::playback_target_frames;
+    // 20 ms, the floor, for the usual period of 10 ms and for a device
+    // that does not say.
+    assert_eq!(playback_target_frames(48_000, Some(480)), 960);
+    assert_eq!(playback_target_frames(48_000, None), 960);
+    assert_eq!(playback_target_frames(44_100, None), 882);
+    // Two periods of a device that takes more at a time.
+    assert_eq!(playback_target_frames(48_000, Some(1_024)), 2_048);
+    // Never so much that a rendered block does not fit in the ring.
+    assert_eq!(playback_target_frames(48_000, Some(4_800)), 3_840);
+}
+
+#[test]
 fn the_microphone_test_plays_the_microphone_back_and_stops() {
     let backend = VirtualBackend::null();
     let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));

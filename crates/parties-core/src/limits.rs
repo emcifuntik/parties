@@ -45,6 +45,7 @@
 //! | [`MAX_STREAM_AUDIO_ENTRIES`] | The same for the sound of one more member's stream |
 //! | [`MAX_LISTED_DEVICES`] | Devices beyond it are not listed in the state. They can still be the default |
 //! | [`LEVEL_INTERVAL`] | The input meter is published at most this often |
+//! | [`DROPOUT_LOG_INTERVAL`] | The log says at most this often that the speakers ran dry or the microphone overran; what came meanwhile is told together |
 //! | [`TEST_SOUND`], [`TEST_SOUND_TAIL`] | The output device stays open this long for the test sound when nothing else needs it; a second sound asked for meanwhile starts the first over |
 //! | [`SETTINGS_PERSIST_DELAY`] | Every change of the settings within it is one write to the client database |
 //!
@@ -300,6 +301,10 @@ pub const SYNTHETIC_AUDIO_TICK: Duration = Duration::from_millis(5);
 
 /// How often the input meter is published: 20 times a second.
 pub const LEVEL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// How often at most the log says that the audio devices lost sound: the
+/// first time at once, then what came meanwhile.
+pub const DROPOUT_LOG_INTERVAL: Duration = Duration::from_secs(10);
 
 /// How many members may have a volume or a local mute of their own, over
 /// all sessions.

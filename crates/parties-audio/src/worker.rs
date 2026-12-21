@@ -82,8 +82,8 @@ use parties_proto::ids::TrackId;
 use crate::capture::CaptureChain;
 use crate::codec::{ChannelLayout, CodecError};
 use crate::constants::{FRAME_SIZE, SAMPLE_RATE};
-use crate::device::Direction;
 use crate::device::manager::{CaptureEnd, PlaybackEnd};
+use crate::device::{DEVICE_RING_MS, Direction};
 use crate::diagnostics::{AudioDiagnostics, PUBLISH_INTERVAL_US, SourceDiagnostics};
 use crate::echo::{EchoFactory, EchoStage, default_factory};
 use crate::playback::{MixKind, PlaybackChain};
@@ -97,8 +97,24 @@ pub const WORKER_TICK_MS: u64 = 2;
 
 /// How much sound the worker keeps ahead of the playback device, in
 /// milliseconds: one device period of 10 ms and as much again for the
-/// jitter of the worker's own schedule.
+/// jitter of the worker's own schedule. A device whose period is longer
+/// gets two of its periods ([`playback_target_frames`]).
 pub const PLAYBACK_TARGET_MS: u32 = 20;
+
+/// How many frames the worker keeps ahead of a playback device at
+/// `sample_rate` that takes `period_frames` per callback:
+/// [`PLAYBACK_TARGET_MS`], or two periods when that is more. A callback
+/// that asks for more than the ring holds plays silence for the rest. The
+/// target leaves room in the ring ([`DEVICE_RING_MS`]) for two rendered
+/// blocks more.
+#[must_use]
+pub fn playback_target_frames(sample_rate: u32, period_frames: Option<u32>) -> usize {
+    let ms = |ms: u32| sample_rate as usize * ms as usize / 1_000;
+    let periods = period_frames.map_or(0, |period| period as usize * 2);
+    ms(PLAYBACK_TARGET_MS)
+        .max(periods)
+        .min(ms(DEVICE_RING_MS - 20))
+}
 
 /// How many commands can wait for the worker.
 pub const COMMAND_QUEUE_LEN: usize = 64;
@@ -658,7 +674,7 @@ impl WorkerCore {
                         .div_ceil(u64::from(SAMPLE_RATE));
                     let converted = vec![0.0; (frames_per_block as usize + 64) * 2];
                     let target_samples =
-                        (end.sample_rate as usize * PLAYBACK_TARGET_MS as usize / 1_000) * 2;
+                        playback_target_frames(end.sample_rate, end.period_frames) * 2;
                     let underflow_seen = end.samples.stats().underflow();
                     self.output = Some(PlaybackOutput {
                         end,
@@ -844,6 +860,7 @@ impl WorkerCore {
             let at_48k = dropped.saturating_mul(u64::from(SAMPLE_RATE))
                 / u64::from(input.end.sample_rate.max(1));
             self.capture_clock = self.capture_clock.wrapping_add(at_48k as u32);
+            self.diagnostics.note_capture_overrun(at_48k);
         }
         self.input = Some(input);
 
@@ -864,13 +881,17 @@ impl WorkerCore {
         let underflow = output.end.samples.stats().underflow();
         let missed = underflow.wrapping_sub(output.underflow_seen);
         output.underflow_seen = underflow;
-        if missed > 0 && self.echo.active() {
+        if missed > 0 {
             // The ring counts samples of two channels at the rate of the
             // device.
             let frames = (missed / 2).saturating_mul(u64::from(SAMPLE_RATE))
                 / u64::from(output.end.sample_rate.max(1));
-            self.echo
-                .far_end_gap(usize::try_from(frames).unwrap_or(usize::MAX));
+            // Heard as a click: counted for the log and the diagnostics.
+            self.diagnostics.note_playback_dropout(frames);
+            if self.echo.active() {
+                self.echo
+                    .far_end_gap(usize::try_from(frames).unwrap_or(usize::MAX));
+            }
         }
         let mut rendered = false;
         for _ in 0..MAX_PLAYBACK_BLOCKS_PER_STEP {
@@ -883,7 +904,7 @@ impl WorkerCore {
             self.shared.playback_blocks.fetch_add(1, Ordering::Relaxed);
             match &mut output.resampler {
                 None => {
-                    // The ring is five times the target: the block fits.
+                    // The target leaves room for the block.
                     output.end.samples.write(&self.render);
                 }
                 Some(resampler) => {
