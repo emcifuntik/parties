@@ -9,16 +9,17 @@
 
 use lurq::{
     app::events::DragEvent,
-    components::{Column, Image, Rect, Row, Spacer, Stack},
-    images::{ImageKey, ImageSource},
+    components::{Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
+    ui::PictureFit,
 };
 
 use super::{
     icon::{Icon, icon},
     icon_button,
     party_settings::{BUTTON, plain_button, primary_button},
+    picture::picture as pictured,
     settings_voice::slider,
     surface::{FILL, surfaced},
 };
@@ -133,22 +134,24 @@ pub(crate) fn content(
 
 /// The picture drawn so that the kept square of `crop` is `square` wide
 /// and starts `origin` right of and below the corner of its parent.
-fn picture(crop: &PictureCrop, square: f32, origin: f32) -> Image {
+fn picture(crop: &PictureCrop, square: f32, origin: f32) -> Stack {
     let region = crop.region();
     let scale = square / region.side;
-    Image::from_source(
-        ImageSource::Bytes(crop.source.bytes.clone()),
-        ImageKey::new(crop.source.key),
-    )
-    .downscale_to(DECODE, DECODE)
-    .stretch()
-    .absolute(
-        origin - region.x * scale,
-        origin - region.y * scale,
-        crop.width as f32 * scale,
-        crop.height as f32 * scale,
-    )
-    .pointer_events_none()
+    let (width, height) = (crop.width as f32 * scale, crop.height as f32 * scale);
+    Stack::new()
+        .absolute(
+            origin - region.x * scale,
+            origin - region.y * scale,
+            width,
+            height,
+        )
+        .pointer_events_none()
+        .child(
+            pictured(&crop.source)
+                .downscale_to(DECODE, DECODE)
+                .fit(PictureFit::Fill)
+                .size_px(width, height),
+        )
 }
 
 /// The picture under the round frame. What the frame leaves out is dimmed,

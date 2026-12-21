@@ -18,7 +18,7 @@ use parties_ui::view_model::StreamSurface;
 /// A grey NV12 picture of `width` by `height`, as a surface holds it.
 fn picture(width: u32, height: u32) -> StreamingImage {
     let luma = width as usize * height as usize;
-    StreamingImage::new_nv12_manual_redraw(vec![128; luma + luma / 2], width, height)
+    StreamingImage::new_nv12(vec![128; luma + luma / 2], width, height)
 }
 
 fn surface(owner: u64, source: StreamSource, image: &StreamingImage) -> StreamSurface {

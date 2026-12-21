@@ -155,7 +155,7 @@ fn the_small_picture_draws_the_camera_in_its_proportions() {
     assert!(!shell.exists("stream-camera-live-4"));
     // The camera's first picture, 4 to 3.
     let luma = 192 * 144;
-    let image = StreamingImage::new_nv12_manual_redraw(vec![128; luma + luma / 2], 192, 144);
+    let image = StreamingImage::new_nv12(vec![128; luma + luma / 2], 192, 144);
     shell.model.set_stream_surfaces(vec![StreamSurface {
         owner: UserId(4),
         source: StreamSource::Camera,

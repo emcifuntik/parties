@@ -2,12 +2,13 @@
 //! an optional presence dot and an optional speaking ring.
 
 use lurq::{
-    components::{Image, Rect, Row, Stack},
-    images::{ImageKey, ImageSource},
+    components::{Rect, Row, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{Gradient, color::Color},
+    ui::PictureFit,
 };
 
+use super::picture::picture as pictured;
 use crate::{
     model::{Avatar, Picture, Presence},
     theme::{Animated, Enter, Exit, TextRole, Tokens, typography::text},
@@ -102,40 +103,39 @@ fn decode_size(size: f32) -> u32 {
 
 /// The picture a party chose for itself, filling a tile of `size` with the
 /// tile's corners: drawn where the built-in icon of a party would be.
-pub(crate) fn party_picture(picture: &Picture, size: f32, radius: f32) -> Image {
+pub(crate) fn party_picture(picture: &Picture, size: f32, radius: f32) -> Row {
+    Row::new()
+        .size(size, size)
+        .rounded(radius)
+        .clip()
+        .child(cut(picture, size))
+}
+
+/// `picture` covering a square of `size`, decoded no larger than it needs.
+fn cut(picture: &Picture, size: f32) -> lurq::ui::Picture {
     let decode_size = decode_size(size);
-    Image::from_source(
-        ImageSource::Bytes(picture.bytes.clone()),
-        ImageKey::new(picture.key),
-    )
-    .downscale_to(decode_size, decode_size)
-    .cover()
-    .size(size, size)
-    .rounded(radius)
-    .clip()
+    pictured(picture)
+        .downscale_to(decode_size, decode_size)
+        .fit(PictureFit::Cover)
+        .size_px(size, size)
 }
 
 pub(crate) fn avatar(tokens: &Tokens, avatar: &Avatar, look: AvatarLook) -> Stack {
     let size = look.size;
     let radius = size / 2.0;
     let opacity = if look.dimmed { DIMMED } else { 1.0 };
-    let decode_size = decode_size(size);
     // lurq clips children to their parent by default; the speaking ring and
     // the presence dot hang over the edge of the picture on purpose.
     let mut stack = Stack::new().width(size).height(size).overflow_visible();
 
     stack = match &avatar.picture {
         Some(picture) => stack.child(
-            Image::from_source(
-                ImageSource::Bytes(picture.bytes.clone()),
-                ImageKey::new(picture.key),
-            )
-            .downscale_to(decode_size, decode_size)
-            .cover()
-            .size(size, size)
-            .rounded(radius)
-            .clip()
-            .opacity(opacity),
+            Row::new()
+                .size(size, size)
+                .rounded(radius)
+                .clip()
+                .opacity(opacity)
+                .child(cut(picture, size)),
         ),
         None => stack.child(
             Row::new()

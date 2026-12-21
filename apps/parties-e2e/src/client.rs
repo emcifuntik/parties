@@ -1029,9 +1029,16 @@ impl Client {
     /// Asks for a size of the window in screenshot pixels and answers
     /// with the size it has afterwards.
     pub fn resize(&self, width: u32, height: u32) -> Res<(u32, u32)> {
+        // `lurq_resize` takes logical pixels (lurq 0.82 and later): the
+        // size asked for is divided by the scale of the window.
+        let scale = f64::from(self.layout()?.scale.max(f32::EPSILON));
+        let logical = |pixels: u32| (f64::from(pixels) / scale).round() as u32;
         // A refusal is an answer too: the system may hold the window to
         // another size, which the caller reads back.
-        let _ = self.call("lurq_resize", json!({ "width": width, "height": height }));
+        let _ = self.call(
+            "lurq_resize",
+            json!({ "width": logical(width), "height": logical(height) }),
+        );
         self.settle();
         let layout = self.layout()?;
         Ok((layout.width.round() as u32, layout.height.round() as u32))

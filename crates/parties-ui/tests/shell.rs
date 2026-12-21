@@ -571,13 +571,13 @@ fn a_join_code_is_pasted_into_the_dialog_that_home_opens() {
     assert!(!caret_in(&mut shell, "join-code"));
 }
 
-/// Whether a caret, a line one pixel wide, is drawn inside the element
-/// with `id`.
+/// Whether a caret, a line as wide as the toolkit's theme draws it (1.5
+/// pixels), is drawn inside the element with `id`.
 fn caret_in(shell: &mut Harness, id: &str) -> bool {
     let (x, y, width, height) = shell.bounds(id);
     shell.tree.painted_quads().iter().any(|quad| {
         matches!(quad.content, lurq::layout::quad::QuadContent::Rect { .. })
-            && quad.width == 1.0
+            && quad.width == 1.5
             && quad.x > x
             && quad.x < x + width
             && quad.y > y
@@ -1112,11 +1112,14 @@ fn the_video_page_sits_where_the_design_draws_it() {
     assert_eq!(shell.text("video-bitrate-value"), "8 Mbps");
 }
 
-/// A window with a camera preview draws when a picture of the camera
-/// arrived, and not at the rate of its display: a preview of 30 pictures
-/// a second had a window of 144 Hz draw 144 times a second.
+/// A window with a camera preview is at rest between two pictures of the
+/// camera: nothing of the window asks for frames at the rate of its
+/// display. Each picture wakes the window by itself (it is the toolkit's
+/// streaming picture), and no pass of the window's components runs for
+/// it: a preview of 30 pictures a second once had a window of 144 Hz draw
+/// 144 times a second.
 #[test]
-fn a_camera_preview_draws_the_window_for_each_picture_and_not_at_the_display_rate() {
+fn a_camera_preview_leaves_the_window_at_rest_between_its_pictures() {
     // The preview is on from the start: a press would leave the toolkit
     // waiting for a second one, which is a frame of its own.
     let mut state = fixtures::glass_settings(&Pictures::none(), SettingsPage::VideoAndSharing);
@@ -1125,72 +1128,32 @@ fn a_camera_preview_draws_the_window_for_each_picture_and_not_at_the_display_rat
     let (width, height) = (320_u32, 180_u32);
     let len = (width * height * 3 / 2) as usize;
     // The picture as the driver makes it (`live::video::Surface`).
-    let picture = StreamingImage::new_nv12_manual_redraw(vec![128; len], width, height);
+    let picture = StreamingImage::new_nv12(vec![128; len], width, height);
     shell
         .model
         .set_camera_preview_surface(Some(picture.image_data()));
     shell.settle();
     assert!(shell.exists("video-preview-live"));
-    // Nothing asks for frames: the picture is not one the toolkit draws
-    // again by itself, and the window is at rest.
-    assert!(!picture.image_data().requires_continuous_redraw());
-    let wants_a_frame =
+    let wants_a_pass =
         |shell: &Harness| shell.tree.needs_redraw() || shell.tree.has_active_timeline();
-    assert!(!wants_a_frame(&shell));
-    // Draws until the window is at rest again, and says how many frames
-    // that took. The toolkit follows every change of the model with one
-    // pass more (any change of state does that, not only a picture), so
-    // a picture is a frame or two, never a frame per refresh.
-    let frames_for = |shell: &mut Harness| {
-        let mut frames = 0_u32;
-        while wants_a_frame(shell) {
-            shell.pass();
-            frames += 1;
-            assert!(frames <= 2, "a picture is drawn in two frames at most");
-        }
-        frames
-    };
+    assert!(!wants_a_pass(&shell));
 
     // One second on a display of 144 Hz, with a camera of 30 pictures a
-    // second: the window draws at a refresh only when it has to.
-    let (mut paints, mut pictures, mut idle_paints) = (0_u32, 0_u32, 0_u32);
-    let mut since_picture = u32::MAX;
+    // second: the pictures change the picture on show and nothing else.
+    let mut pictures = 0_u32;
     for refresh in 0..144_u32 {
         if refresh * 30 / 144 >= pictures {
             picture.set_nv12(vec![(pictures % 200) as u8; len]);
-            shell.model.picture_drawn();
             pictures += 1;
-            since_picture = 0;
-        } else {
-            since_picture = since_picture.saturating_add(1);
         }
-        if wants_a_frame(&shell) {
-            shell.pass();
-            paints += 1;
-            // The frame of a picture and its follow-up: nothing later.
-            if since_picture > 1 {
-                idle_paints += 1;
-            }
-        }
+        assert!(!wants_a_pass(&shell), "no pass of the window for a picture");
     }
     assert_eq!(pictures, 30);
+    assert_eq!(picture.version(), 30);
     assert!(
-        (pictures..=2 * pictures).contains(&paints),
-        "{paints} frames for {pictures} pictures"
+        picture.image_data().requires_continuous_redraw(),
+        "the toolkit draws each new picture"
     );
-    assert_eq!(idle_paints, 0, "no frame at a refresh without a picture");
-    frames_for(&mut shell);
-
-    // A camera that delivers nothing leaves the window at rest.
-    for _ in 0..144 {
-        assert!(!wants_a_frame(&shell));
-    }
-    // Two pictures between two refreshes are drawn as one.
-    shell.model.picture_drawn();
-    shell.model.picture_drawn();
-    assert!(wants_a_frame(&shell));
-    assert!((1..=2).contains(&frames_for(&mut shell)));
-    assert_eq!(shell.model.pictures_drawn_so_far(), 32);
 }
 
 #[test]
@@ -1211,12 +1174,8 @@ fn the_preview_button_starts_and_stops_the_camera_preview() {
     let (width, height) = (320, 180);
     let luma = width * height;
     shell.model.set_camera_preview_surface(Some(
-        StreamingImage::new_nv12_manual_redraw(
-            vec![128; luma + luma / 2],
-            width as u32,
-            height as u32,
-        )
-        .image_data(),
+        StreamingImage::new_nv12(vec![128; luma + luma / 2], width as u32, height as u32)
+            .image_data(),
     ));
     shell.pass();
     assert_eq!(shell.bounds("video-preview"), place);

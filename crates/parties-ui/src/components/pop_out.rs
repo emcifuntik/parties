@@ -42,7 +42,6 @@ use lurq::{
 
 use super::{
     icon::{Icon, icon},
-    shell::PictureDriver,
     stream_view::{problem, stream_picture},
     surface::{FILL, surfaced},
     swallow_press,
@@ -296,9 +295,6 @@ impl Component for PopOut {
                 move || show_controls(&controls, false)
             });
         root = root.child(content(&tokens, &model, &stream, &view));
-        // This window has its own tree: what draws it when its picture
-        // got new pixels is mounted here as in the shell.
-        root = root.child(ctx.mount::<PictureDriver>(model.clone()));
         for zone in resize_zones(&window, width, height) {
             root = root.child(zone);
         }

@@ -47,10 +47,10 @@ use lurq::{
         ctx::Ctx,
         events::{KeyboardEvent, MouseEvent, TextInputEvent},
     },
-    components::{Column, Image, Row, Spacer, Stack, TextInputController, TextOverflow},
-    images::{ImageKey, ImageSource},
+    components::{Column, Row, Spacer, Stack, TextInputController, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, padding::Padding},
+    ui::PictureFit,
 };
 
 use super::{
@@ -59,6 +59,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     message_list::file_icon,
+    picture::picture as pictured,
     surface::{FILL, glass, surfaced},
     tokens,
 };
@@ -551,12 +552,9 @@ fn upload_sign(tokens: &Tokens, upload: &Upload) -> Row {
             .rounded(UPLOAD_PICTURE_RADIUS)
             .clip()
             .child(
-                Image::from_source(
-                    ImageSource::Bytes(picture.bytes.clone()),
-                    ImageKey::new(picture.key),
-                )
-                .cover()
-                .size(UPLOAD_PICTURE, UPLOAD_PICTURE),
+                pictured(picture)
+                    .fit(PictureFit::Cover)
+                    .size_px(UPLOAD_PICTURE, UPLOAD_PICTURE),
             ),
         None => sign.child(icon(file_icon(upload.kind), 14.0, tokens.text_secondary)),
     }

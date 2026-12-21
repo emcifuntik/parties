@@ -45,9 +45,8 @@ use lurq::{
         ctx::{Ctx, Timeout},
         events::{DragEvent, MouseEvent},
     },
-    components::{Column, Image, Rect, Row, Slider, Spacer, Stack, Video},
+    components::{Column, Rect, Row, Slider, Spacer, Stack, Video},
     core::Signal,
-    images::{ImageKey, ImageSource},
     layout::{
         Alignment,
         layout_kind::{Justify, ShrinkLimit},
@@ -57,6 +56,7 @@ use lurq::{
         border::{Border, BorderPlacement},
         color::Color,
     },
+    ui::{Length, PictureFit},
 };
 
 use super::{
@@ -64,6 +64,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     party_settings::primary_button,
+    picture::picture as pictured,
     surface::{FILL, surfaced},
     tokens,
 };
@@ -155,15 +156,16 @@ pub(crate) struct Parking {
 /// is never squeezed. It is scaled the same in both directions until it
 /// covers the box, and what reaches past the box is cut off, the same on
 /// both sides ([`cover`](crate::model::cover) says which part is drawn;
-/// the toolkit's `Image::cover` draws that part). A preview twice as wide
-/// as its tile loses its left and its right quarter. The toolkit decodes
-/// a picture on a thread of its own and draws nothing of it until then,
-/// so a still that takes the place of another is drawn over the one
+/// the toolkit's `PictureFit::Cover` draws that part). A preview twice as
+/// wide as its tile loses its left and its right quarter. The toolkit
+/// decodes a picture on a thread of its own and draws nothing of it until
+/// then, so a still that takes the place of another is drawn over the one
 /// before it ([`RoomStream::preview_before`]), which stays until the new
-/// one is decoded: a tile does not go empty whenever its still changes.
+/// one is decoded: a tile does not go empty whenever its still changes
+/// ([`Still`]).
 ///
-/// The live picture is lurq's `Video` node: the toolkit draws it again
-/// with every frame of the display while it is on screen, and takes the
+/// The live picture is lurq's `Video` node: the toolkit draws the window
+/// again when the picture has a frame it has not drawn, and takes the
 /// pixels the surface holds then. Nothing of the component is built again
 /// for a frame.
 pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<Element> {
@@ -178,24 +180,63 @@ pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<
                 .into(),
         );
     }
-    let still = |picture: &Picture| {
-        Image::from_source(
-            ImageSource::Bytes(picture.bytes.clone()),
-            ImageKey::new(picture.key),
-        )
-        .cover()
-    };
-    let mut shown = still(stream.preview.as_ref()?);
-    if let Some(before) = &stream.preview_before {
-        shown = shown.placeholder(still(before).width(FILL).height(FILL));
+    Some(Element::component::<Still>(StillProps {
+        id: format!("stream-still-{}-{slug}", stream.owner.0),
+        shown: stream.preview.clone()?,
+        before: stream.preview_before.clone(),
+    }))
+}
+
+/// The still of a stream, covering its box: the one from before under it
+/// until it is decoded, and then it alone.
+struct Still {
+    /// Counted on when the still's pixels come: what has the one from
+    /// before taken away.
+    loaded: Signal<u64>,
+}
+
+#[derive(Clone, PartialEq)]
+struct StillProps {
+    id: String,
+    shown: Picture,
+    before: Option<Picture>,
+}
+
+impl Component for Still {
+    type Props = StillProps;
+
+    fn create(ctx: &mut Ctx) -> Self {
+        Self {
+            loaded: ctx.signal(0),
+        }
     }
-    Some(
-        shown
-            .id(format!("stream-still-{}-{slug}", stream.owner.0))
-            .width(FILL)
-            .height(FILL)
-            .into(),
-    )
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let props = ctx.props::<StillProps>().clone();
+        let _loaded = self.loaded.get();
+        // Keyed by the picture: the still that becomes the one from before
+        // keeps its pixels.
+        let still = |picture: &Picture| {
+            pictured(picture)
+                .key(picture.key.to_string())
+                .fit(PictureFit::Cover)
+                .width(Length::Fill)
+                .height(Length::Fill)
+        };
+        let loaded = self.loaded.clone();
+        let shown =
+            still(&props.shown).on_load(move || loaded.set(loaded.get_untracked().wrapping_add(1)));
+        let before = props
+            .before
+            .as_ref()
+            .filter(|_| shown.pixels().is_none())
+            .map(still);
+        let mut layers = Stack::new().id(props.id).width(FILL).height(FILL);
+        if let Some(before) = before {
+            layers = layers.child(before);
+        }
+        layers.child(shown)
+    }
 }
 
 /// The middle panel while a stream is watched: the stream and the strip,

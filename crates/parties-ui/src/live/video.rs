@@ -34,14 +34,13 @@
 //!   pixels in place. The view model learns of a surface when it is made
 //!   and when the size of its stream changes; a frame changes nothing the
 //!   projection makes.
-//! - **One frame of the window per picture.** The picture of the toolkit
-//!   is one that is redrawn when asked (`new_nv12_manual_redraw`), not
-//!   one the toolkit redraws at the rate of the display for as long as it
-//!   is on show: a camera preview of 30 pictures a second had a window of
-//!   144 Hz draw 144 times a second with nothing else changing. The task
-//!   that copies the pictures says when one was copied
-//!   ([`ShellModel::picture_drawn`](crate::ShellModel::picture_drawn)),
-//!   and the window draws then.
+//! - **One frame of the window per picture.** Each new picture wakes the
+//!   windows that draw the toolkit's picture, and a window draws it again
+//!   only for a picture it has not drawn: a camera preview of 30 pictures
+//!   a second has a window of 144 Hz draw 30 times a second, and a stream
+//!   that stands still has it draw nothing. The copy wakes the window from
+//!   the thread it runs on; no turn and no render of a component runs for
+//!   it.
 //! - **Pictures on the graphics card are not drawn yet.** This window
 //!   does not hand the toolkit a texture. The engine keeps such pictures
 //!   away from it: decoders get no render device, so their pictures
@@ -321,7 +320,7 @@ impl Surface {
             _ => {
                 // Drawn when a picture was copied, and not at the rate
                 // of the display: see the module documentation.
-                let image = StreamingImage::new_nv12_manual_redraw(pixels, size.0, size.1);
+                let image = StreamingImage::new_nv12(pixels, size.0, size.1);
                 self.image = Some((image, size));
                 Look::Remade
             }

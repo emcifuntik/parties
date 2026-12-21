@@ -77,6 +77,7 @@ pub mod party_codes;
 pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
+pub(crate) mod picture;
 pub mod picture_crop;
 pub mod pop_out;
 pub mod profile_card;

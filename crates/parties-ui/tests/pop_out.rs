@@ -126,8 +126,7 @@ fn surface(source: StreamSource, width: u32, height: u32) -> StreamSurface {
     StreamSurface {
         owner: UserId(4),
         source,
-        image: StreamingImage::new_nv12_manual_redraw(vec![128; luma + luma / 2], width, height)
-            .image_data(),
+        image: StreamingImage::new_nv12(vec![128; luma + luma / 2], width, height).image_data(),
     }
 }
 

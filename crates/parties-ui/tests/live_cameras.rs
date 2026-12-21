@@ -385,24 +385,18 @@ async fn the_preview_shows_the_camera_and_releases_it_with_the_page() {
     assert_eq!(requests[0].0, "desk");
     assert_eq!(requests[0].1.fps, 30);
     assert_eq!(requests[0].1.max_size.map(|(_, height)| height), Some(720));
-    // Its pictures keep coming. The picture is not one the toolkit
-    // draws again by itself, at the rate of the display: the window is
-    // told of each picture that was copied, and draws then.
+    // Its pictures keep coming, into the one picture the page draws: each
+    // copy is a new version of it, which wakes the window to draw it.
     let shown = live.model.camera_preview_picture().expect("the picture");
-    assert!(!shown.requires_continuous_redraw());
     let copied = live.core.picture_counters().copied;
-    let drawn = live.model.pictures_drawn_so_far();
+    let version = shown.version();
     eventually("more pictures", || {
         live.core.picture_counters().copied >= copied + 5
     })
     .await;
-    eventually("a frame of the window for each", || {
-        live.model.pictures_drawn_so_far() >= drawn + 4
-    })
-    .await;
     assert!(
-        live.model.pictures_drawn_so_far() <= live.core.picture_counters().copied,
-        "never more frames than pictures"
+        shown.version() >= version + 4,
+        "the picture on show has the new pixels"
     );
 
     // Another frame rate: the preview is started again with it, on the
@@ -441,14 +435,14 @@ async fn the_preview_shows_the_camera_and_releases_it_with_the_page() {
     // Coming back starts nothing.
     live.dispatch(Command::ShowSettingsPage(SettingsPage::VideoAndSharing));
     live.settled().await;
-    let drawn = live.model.pictures_drawn_so_far();
+    let copied = live.core.picture_counters().copied;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!live.state().video.camera_preview);
     assert_eq!(desk.opened(), 4);
     assert_eq!(
-        live.model.pictures_drawn_so_far(),
-        drawn,
-        "without a picture nothing has the window draw"
+        live.core.picture_counters().copied,
+        copied,
+        "without a preview no picture is copied"
     );
     assert_eq!(
         desk.most_open.load(Ordering::Acquire),

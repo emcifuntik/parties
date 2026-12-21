@@ -20,8 +20,8 @@
 //! - `--backend dx12|vulkan`: the wgpu back end (`wgpu` mode only; lurq
 //!   draws with Direct3D 12 on Windows).
 //! - `--memory-hints performance|memory`: what wgpu sizes its memory
-//!   blocks for (`wgpu` mode only; lurq asks for `performance`, wgpu's
-//!   default).
+//!   blocks for (`wgpu` mode only; lurq asks for `memory`, which is the
+//!   default here too).
 //! - `--touch`: after the first frame, make one small texture and write one
 //!   buffer, so that the allocator takes its first blocks of device and of
 //!   upload memory, as any real window does.
@@ -86,7 +86,7 @@ fn parse_options() -> Options {
     let mut options = Options {
         mode: Mode::Wgpu,
         backends: wgpu::Backends::DX12,
-        hints: wgpu::MemoryHints::Performance,
+        hints: wgpu::MemoryHints::MemoryUsage,
         touch: false,
         seconds: 30,
         position: None,
@@ -251,6 +251,7 @@ impl Bare {
             power_preference: wgpu::PowerPreference::default(),
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         }))
         .unwrap_or_else(|error| usage(&format!("no adapter: {error}")));
         println!("adapter: {:?}", adapter.get_info());
@@ -265,7 +266,7 @@ impl Bare {
             .formats
             .iter()
             .copied()
-            .find(|format| !format.is_srgb())
+            .find(|format| format.remove_srgb_suffix() == *format)
             .unwrap_or(caps.formats[0]);
         let size = window.inner_size();
         // As lurq configures its surface.
@@ -277,7 +278,8 @@ impl Bare {
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: 1,
+            color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
         println!("surface: {}x{} {format:?}", config.width, config.height);
@@ -333,7 +335,7 @@ impl Bare {
             });
         }
         gpu.queue.submit([encoder.finish()]);
-        frame.present();
+        gpu.queue.present(frame);
         self.frames += 1;
         if self.frames == 1 && self.options.touch {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -346,6 +348,7 @@ impl Bare {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
+                texture_binding_view_dimension: None,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],

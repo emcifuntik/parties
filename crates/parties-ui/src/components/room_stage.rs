@@ -38,7 +38,7 @@ use lurq::{
 use super::{
     Arrivals,
     avatar::{AvatarLook, avatar},
-    chat_panel::header_topic,
+    chat_panel::{header_title, header_topic},
     icon::{Icon, icon},
     icon_button,
     stream_view::{stream_picture, stream_view},
@@ -325,7 +325,7 @@ fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: b
                 .spacing(10.0)
                 .align_items(Alignment::Center)
                 .child(icon(Icon::Speaker, 18.0, tokens.text_muted))
-                .child(text(TextRole::HeadingPage, tokens.text, &room.name).id("room-title"))
+                .child(header_title(tokens, "room-title", &room.name))
                 .child(header_topic(
                     tokens,
                     "room-topic",

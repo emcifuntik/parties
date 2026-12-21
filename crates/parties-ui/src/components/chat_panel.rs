@@ -4,9 +4,12 @@ use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Placement, Popup, Rect, Row, Stack},
+    components::{Column, Placement, Popup, Rect, Row, Stack, Text},
     core::ElementRef,
-    layout::{Alignment, layout_kind::ScrollState},
+    layout::{
+        Alignment,
+        layout_kind::{ScrollState, ShrinkLimit},
+    },
     node::{Element, border::Border, padding::Padding},
 };
 
@@ -194,7 +197,7 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                 .spacing(10.0)
                 .align_items(Alignment::Center)
                 .child(icon(Icon::Hash, 18.0, tokens.text_muted))
-                .child(text(TextRole::HeadingPage, tokens.text, &chat.name).id("chat-title"))
+                .child(header_title(tokens, "chat-title", &chat.name))
                 .child(header_topic(tokens, "chat-topic", &chat.topic)),
         )
         .child(
@@ -225,6 +228,17 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                         .on_click(model.command(Command::ToggleMembersPanel)),
                 ),
         )
+}
+
+/// The name in the header of a channel or a room. It keeps to its whole
+/// width while the topic beside it gives way, and is cut only once the
+/// topic has gone: a topic held at its least width stands while anything
+/// else of its line can still trim (lurq 0.82), and the name's first floor
+/// is its whole width, so nothing of it is counted as able to trim.
+pub(crate) fn header_title(tokens: &Tokens, id: &str, name: &str) -> Text {
+    text(TextRole::HeadingPage, tokens.text, name)
+        .shrink_limit(ShrinkLimit::ContentFirst)
+        .id(id)
 }
 
 /// The topic in the header of a channel or a room, behind the line that

@@ -5,10 +5,11 @@
 //! [`SIZE`] and [`content`] give the dialog layer what it needs.
 
 use lurq::{
-    components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
-    images::{ImageData, ImageKey, ImageSource},
+    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
+    images::ImageData,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element},
+    ui::{Length, PictureFit},
 };
 
 use super::{
@@ -16,6 +17,7 @@ use super::{
     icon_button,
     list_popup::opens_list,
     party_settings::{list_field, plain_button, primary_button},
+    picture::{picture as pictured, pixels},
     settings::switch,
     settings_voice::field_label,
     surface::{FILL, scrollbar, surfaced},
@@ -138,7 +140,7 @@ fn icon_alone(tokens: &Tokens, id: u32, application: ImageData) -> Row {
         .align_items(Alignment::Center)
         .justify(Justify::Center)
         .background(tokens.well.fill)
-        .child(Image::new(application).width(ICON_ALONE).height(ICON_ALONE))
+        .child(pixels(application).size_px(ICON_ALONE, ICON_ALONE))
 }
 
 fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool) -> Stack {
@@ -149,30 +151,26 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
     let (now, application) = live.map_or((None, None), |live| (live.picture, live.icon));
     let picture: Element = match (now, &source.preview, application.clone()) {
         (Some(now), _, _) => {
-            let now = Image::new(now);
             // A screen fills its tile; a window is shown whole, whatever
             // its shape.
-            let now = match source.kind {
-                ShareKind::Screen => now.cover(),
-                ShareKind::Window => now.contain(),
-            };
+            let now = pixels(now).fit(match source.kind {
+                ShareKind::Screen => PictureFit::Cover,
+                ShareKind::Window => PictureFit::Contain,
+            });
             Row::new()
                 .id(format!("share-source-{}-picture", source.id))
                 .width(FILL)
                 .height(FILL)
                 .background(tokens.well.fill)
-                .child(now.width(FILL).height(FILL))
+                .child(now.width(Length::Fill).height(Length::Fill))
                 .into()
         }
-        (None, Some(picture), _) => Image::from_source(
-            ImageSource::Bytes(picture.bytes.clone()),
-            ImageKey::new(picture.key),
-        )
-        .downscale_to(PREVIEW_DECODE, PREVIEW_DECODE)
-        .cover()
-        .width(FILL)
-        .height(FILL)
-        .into(),
+        (None, Some(picture), _) => pictured(picture)
+            .downscale_to(PREVIEW_DECODE, PREVIEW_DECODE)
+            .fit(PictureFit::Cover)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
         (None, None, Some(application)) => icon_alone(tokens, source.id, application).into(),
         (None, None, None) => placeholder(tokens).into(),
     };
@@ -184,10 +182,9 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
             .spacing(6.0)
             .align_items(Alignment::Center)
             .child(
-                Image::new(application)
+                pixels(application)
                     .id(format!("share-source-{}-icon", source.id))
-                    .width(ICON)
-                    .height(ICON),
+                    .size_px(ICON, ICON),
             )
             .child(title.text_overflow(TextOverflow::Elipsis).flex_shrink(1.0))
             .into(),

@@ -24,10 +24,12 @@ type Bounds = (f32, f32, f32, f32);
 /// it, and far longer than it takes.
 const DECODED: Duration = Duration::from_secs(20);
 
-/// Lays the window out once the pictures it shows were decoded.
+/// Lays the window out once the pictures it shows were decoded, and once
+/// more for what their coming changed (a still from before taken away).
 fn settle(shell: &mut Harness) {
     shell.pass();
     assert!(wait_for_decoded_images(DECODED), "pictures are decoded");
+    shell.pass();
     shell.pass();
 }
 
@@ -59,13 +61,34 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 /// Asserts that the tile whose picture box is `id` paints a still of
-/// `size` by the rule: over the whole box, the part [`cover`] names.
-/// Returns that part.
+/// `size`, and nothing else, by the rule: over the whole box, the part
+/// [`cover`] names. Returns that part.
 fn assert_covered(shell: &mut Harness, id: &str, size: (u32, u32)) -> PicturePart {
     let frame = shell.bounds(id);
     let painted = painted_in(shell, frame);
     assert_eq!(painted.len(), 1, "{id}: one still: {painted:?}");
-    let (shown, uv_min, uv_max) = painted[0];
+    assert_paints(id, frame, painted[0], size)
+}
+
+/// Asserts that `painted` is a still of `size` painted by the rule over
+/// the whole of `frame`, the picture box `id`. Returns the part painted.
+fn assert_paints(
+    id: &str,
+    frame: Bounds,
+    painted: (Bounds, [f32; 2], [f32; 2]),
+    size: (u32, u32),
+) -> PicturePart {
+    paints(frame, painted, size).unwrap_or_else(|fault| panic!("{id}: {fault}"))
+}
+
+/// The part of a still of `size` that `painted` shows, when it is painted
+/// by the rule over the whole of `frame`; what is wrong with it otherwise.
+fn paints(
+    frame: Bounds,
+    painted: (Bounds, [f32; 2], [f32; 2]),
+    size: (u32, u32),
+) -> Result<PicturePart, String> {
+    let (shown, uv_min, uv_max) = painted;
     // Over the whole box: nothing of the tile's fill shows around it.
     for (found, wanted) in [
         (shown.0, frame.0),
@@ -73,29 +96,29 @@ fn assert_covered(shell: &mut Harness, id: &str, size: (u32, u32)) -> PicturePar
         (shown.2, frame.2),
         (shown.3, frame.3),
     ] {
-        assert!(
-            (found - wanted).abs() < 0.6,
-            "{id}: painted {shown:?} in a box of {frame:?}"
-        );
+        if (found - wanted).abs() >= 0.6 {
+            return Err(format!("painted {shown:?} in a box of {frame:?}"));
+        }
     }
     let size = (size.0 as f32, size.1 as f32);
     let part = cover(size, (shown.2, shown.3));
     let (min, max) = part.corners(size);
-    assert!(
-        near(uv_min[0], min[0])
-            && near(uv_min[1], min[1])
-            && near(uv_max[0], max[0])
-            && near(uv_max[1], max[1]),
-        "{id}: painted from {uv_min:?} to {uv_max:?}, the rule gives {min:?} to {max:?}"
-    );
+    if !(near(uv_min[0], min[0])
+        && near(uv_min[1], min[1])
+        && near(uv_max[0], max[0])
+        && near(uv_max[1], max[1]))
+    {
+        return Err(format!(
+            "painted from {uv_min:?} to {uv_max:?}, the rule gives {min:?} to {max:?}"
+        ));
+    }
     // The part has the proportions of the box, so nothing is stretched:
     // the picture is scaled the same across and down.
     let (across, down) = (shown.2 / part.width, shown.3 / part.height);
-    assert!(
-        (across / down - 1.0).abs() < 0.001,
-        "{id}: scaled {across} across and {down} down"
-    );
-    part
+    if (across / down - 1.0).abs() >= 0.001 {
+        return Err(format!("scaled {across} across and {down} down"));
+    }
+    Ok(part)
 }
 
 #[test]
@@ -246,29 +269,37 @@ fn a_tile_keeps_the_still_from_before_until_the_new_one_is_decoded() {
         fresh(180, 320, 13),
     ];
 
-    // The first still of a stream has none before it: the pass that first
-    // meets it draws nothing, and the tile shows its fill, as it did
-    // before any still. (This is what a tile is spared from then on, and
-    // what the rest of this test would not notice without.)
+    // The first still of a stream has none before it: until it is
+    // decoded the tile shows its fill, as it did before any still.
     let mut shell = Harness::with(with(&stills[0], None));
     let frame = shell.bounds("stage-stream-4-picture");
-    assert!(
-        painted_in(&shell, frame).is_empty(),
-        "not decoded within the pass that asks for it"
-    );
     settle(&mut shell);
     assert_covered(&mut shell, "stage-stream-4-picture", SIZES[0]);
 
     for next in 1..stills.len() {
         // The next still arrives. One pass, without waiting for anything:
-        // the tile shows the one from before, all over itself and cut by
-        // the rule.
+        // the tile is never empty. It shows the one from before, all over
+        // itself and cut by the rule, until the new one is decoded, which
+        // the toolkit may finish within that pass; then the new one over
+        // it, or alone.
         shell
             .model
             .apply(with(&stills[next], Some(&stills[next - 1])));
         shell.pass();
         assert_eq!(shell.bounds("stage-stream-4-picture"), frame);
-        assert_covered(&mut shell, "stage-stream-4-picture", SIZES[next - 1]);
+        let painted = painted_in(&shell, frame);
+        match painted[..] {
+            [only] => assert!(
+                paints(frame, only, SIZES[next - 1]).is_ok()
+                    || paints(frame, only, SIZES[next]).is_ok(),
+                "one of the two stills: {painted:?}"
+            ),
+            [before, new] => {
+                assert_paints("stage-stream-4-picture", frame, before, SIZES[next - 1]);
+                assert_paints("stage-stream-4-picture", frame, new, SIZES[next]);
+            }
+            _ => panic!("the one from before, and the new one once decoded: {painted:?}"),
+        }
         // Decoded, the new one is what the tile shows, alone.
         settle(&mut shell);
         assert_covered(&mut shell, "stage-stream-4-picture", SIZES[next]);
@@ -284,7 +315,7 @@ fn a_live_picture_takes_the_place_of_the_still_and_is_shown_whole() {
     assert!(shell.exists("stream-still-3-screen"));
     let frame = shell.bounds("stage-stream-3-picture");
 
-    let image = StreamingImage::new_nv12_manual_redraw(vec![128; 640 * 180 * 3 / 2], 640, 180);
+    let image = StreamingImage::new_nv12(vec![128; 640 * 180 * 3 / 2], 640, 180);
     shell.model.set_stream_surfaces(vec![StreamSurface {
         owner: UserId(3),
         source: StreamSource::Screen,

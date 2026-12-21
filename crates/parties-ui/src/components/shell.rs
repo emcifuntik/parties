@@ -6,7 +6,7 @@ use lurq::{
     app::{component::Component, ctx::Ctx, events::KeyboardEvent},
     components::{
         ChromeBorderPolicy, ChromeTitleBar, Column, Rect, ResizeHandlePlacement,
-        ResizeHandlePolicy, Row, Spacer, Stack, WindowChrome, WindowChromeMode, WindowChromeProps,
+        ResizeHandlePolicy, Row, Stack, WindowChrome, WindowChromeMode, WindowChromeProps,
     },
     node::{Element, Gradient, GradientStop, color::Color},
 };
@@ -43,41 +43,6 @@ use crate::{
 };
 
 const TRANSPARENT: Color = Color::new(0, 0, 0, 0);
-
-/// What makes a window draw a frame when a live picture in it got new
-/// pixels, and only then.
-///
-/// The pictures of the streams and of the camera preview are pictures the
-/// toolkit redraws when asked (`live::video`): one that it redraws by
-/// itself is drawn at the rate of the display for as long as it is on
-/// show, so a camera preview of 30 pictures a second had the window draw
-/// 144 times a second on a display of 144 Hz while nothing else changed.
-/// Whoever writes the pixels counts ([`ShellModel::picture_drawn`]); this
-/// component reads the count and draws nothing, and being rendered again
-/// is what makes the toolkit draw the window once, with the new pixels.
-/// Nothing counts while no picture arrives, so a window with a stream
-/// that stands still is at rest. Each window that shows a live picture
-/// mounts one: the main window ([`Shell`]) and the window of a popped-out
-/// stream.
-///
-/// A frame drawn for a picture is a whole pass, which takes every
-/// movement of the interface a step further as well; the frames of a
-/// movement between two pictures are asked for by the toolkit, as in a
-/// window without a stream.
-pub struct PictureDriver;
-
-impl Component for PictureDriver {
-    type Props = ShellModel;
-
-    fn create(_ctx: &mut Ctx) -> Self {
-        Self
-    }
-
-    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        let _drawn = ctx.props::<ShellModel>().pictures_drawn();
-        Spacer::new().absolute(0.0, 0.0, 0.0, 0.0)
-    }
-}
 
 /// The main window. Mount it as the root with the window's [`ShellModel`].
 pub struct Shell;
@@ -168,8 +133,6 @@ impl Component for Shell {
         let root = root.child(ctx.mount::<Notices>(model.clone()));
         // A dialog lies over everything, the title bar included.
         let root = root.child(ctx.mount::<DialogLayer>(model.clone()));
-        // What draws the window when a live picture got new pixels.
-        let root = root.child(ctx.mount::<PictureDriver>(model.clone()));
         // The list of a field hangs under it, wherever the field is.
         if model.list_shown() {
             root.child(ctx.mount::<ListLayer>(model.clone()))

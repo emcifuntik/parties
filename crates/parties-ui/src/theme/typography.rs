@@ -279,19 +279,18 @@ pub fn install(app: &mut App) {
 /// beside a name, a short label) says so with [`fixed`]; a sentence is a
 /// [`paragraph`], which wraps.
 ///
-/// Two of them in one row give way in proportion to their lengths, so
+/// Two of them in one row give way in proportion to their widths, so
 /// that a long name does not take a short one out of the row: the toolkit
-/// shares what is missing by the factor alone, and the factor of a text
-/// is its length.
+/// shares what is missing by the shrink factor times the size, as CSS
+/// does, and every text has the same factor.
 pub fn text(role: TextRole, color: Color, content: &str) -> Text {
-    let length = content.chars().count().max(1);
     Text::new(content)
         .variant(role.typography_style())
         .foreground(color)
         .transition(motion::tint())
         .nowrap()
         .text_overflow(TextOverflow::Elipsis)
-        .flex_shrink(length as f32)
+        .flex_shrink(1.0)
 }
 
 /// The class of an [`excerpt`]: what audits the layout reads it.

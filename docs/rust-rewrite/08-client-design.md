@@ -1681,10 +1681,16 @@ most of them in lurq itself:
 | Windows 11 snap layouts on the maximise button | The flyout needs non-client hit testing, which lurq does not do; the window buttons are ordinary elements | Upstream, or in the Windows shell |
 | Draw-call batching | The chat window takes 251 to 301 draw calls, about one per quad, icon and picture | Texts that follow one another now share a draw (see "Text rendering" below): 316 to 280 on this window. The rest are quads, icons and pictures that sit between the texts; batching those is the next step, upstream |
 
-`parties-ui` builds against lurq 0.61 from crates.io. Moving to it from the
-clone of lurq's master that the first window was developed on needed no
-change in the crate, and the captures of the window stayed the same within
-1/255 on both renderers. To work on lurq itself, put a clone under `vendor/`
+`parties-ui` builds against lurq 0.85 from crates.io (0.61 until
+2026-12-21). Moving to 0.61 from the clone of lurq's master that the first
+window was developed on needed no change in the crate, and the captures of
+the window stayed the same within 1/255 on both renderers. The move to 0.85
+took the pictures to `lurq::ui::Picture` (`components/picture.rs`, the old
+`Image` is deprecated), the shrink of texts to one factor for all of them
+(lurq now shares by factor times size, as CSS does), and the window's own
+pacing of live pictures away (section 6.4). Since 0.84 lurq draws a
+window's frames on a thread of its own on Windows; what the window's thread
+did before (the passes of the components, the host's jobs) stays there. To work on lurq itself, put a clone under `vendor/`
 and select it with a `[patch.crates-io]` in an untracked
 `.cargo/config.toml`; `Cargo.lock` changes while that is active, and that
 change must not be committed.
@@ -2381,24 +2387,21 @@ has four parts, three of them pure:
   a surface when a stream comes on show, leaves or changes its size, and
   never of a frame: no turn runs for one and nothing is projected.
   The window draws one frame for a picture that was copied, and none for
-  the display: the picture of the toolkit is one that is drawn when asked
-  (`StreamingImage::new_nv12_manual_redraw`), the task counts each round
-  in which it copied (`ShellModel::picture_drawn`, on the window's thread
-  where the host applies there), and a component that draws nothing reads
-  the count (`components::shell::PictureDriver`, in the main window and in
-  the window of a popped-out stream), which is what has the toolkit draw.
-  Before 2026-12-20 the picture was one the toolkit redraws by itself, at
-  the rate of the display for as long as it is on show: the camera preview
-  of 30 pictures a second had a window on a 144 Hz display draw 144 times
-  a second with nothing else changing. Tested without a window
-  (`tests/shell.rs`: one second of 144 refreshes with 30 pictures is
-  between 30 and 60 passes, none at a refresh without a picture, and none
-  while the camera gives nothing); the rate of a real window was not
-  measured. A picture costs two passes, not one: lurq follows every
-  change of a signal that a component renders from with one pass more
-  (any change of the model does that, measured on four pages), so a
-  camera of 30 pictures a second draws the window up to 60 times a
-  second. That second pass is the toolkit's to drop.
+  the display: the picture of the toolkit (`StreamingImage::new_nv12`)
+  wakes its window when it gets new pixels, and the window draws again
+  only a picture whose version it has not drawn (lurq 0.65 and later).
+  No pass of the window's components runs for a picture: the window
+  presents the render list of its last pass with the new picture put in.
+  Before 2026-12-20 the picture was one the toolkit redrew at the rate of
+  the display for as long as it was on show: the camera preview of 30
+  pictures a second had a window on a 144 Hz display draw 144 times a
+  second with nothing else changing. From then until the move to lurq
+  0.85 the window asked for each frame itself (a counter of copied
+  pictures that a component read, `PictureDriver`), which cost two whole
+  passes per picture; that is gone. Tested without a window
+  (`tests/shell.rs`: one second of 144 refreshes with 30 pictures asks
+  for no pass, and each picture is a new version of the one on show);
+  the rate of a real window was not measured.
   Nothing is copied while the room is not in view. The slots of the
   engine do not say when a picture arrives, so the task looks at them
   every 4 ms while a stream is on show and not at all otherwise.
@@ -2863,17 +2866,13 @@ never draws a frame for ends with an error after 45 seconds.
    frames of 16 in a second), and the lists of the Video page opened in
    two or three steps while its camera preview ran. A pulse of our own
    closed that gap at first (a whole pass after each such frame while a
-   timeline ran). Since 2026-12-20 the pictures are ones the toolkit
-   draws when asked, and the window asks once for each picture that was
-   copied (`PictureDriver`, section 6.4): such a frame is a whole pass,
-   and between two pictures the toolkit asks for the frames of a
-   movement as in a window without a stream, so the pulse is gone and
-   the window of a popped-out stream is no exception any more. The gap
-   was seen closed in the running client with the pulse (the end-to-end
-   run of 2026-12-20); with the pictures drawn when asked it is tested
-   without a window only, and a movement over a running stream is to be
-   looked at in the next run on a screen. For lurq the note stands: a
-   pass with an active timeline should not reuse the list.
+   timeline ran), then a frame asked for by the window for each picture
+   (`PictureDriver`, 2026-12-20). Since lurq 0.85 the toolkit closes the
+   gap itself: a pass whose timeline draws something else by now does
+   not reuse the list (`can_reuse_cached_render_list`), and a playing
+   picture's frames carry the frames a movement asks for meanwhile. The
+   window has no pacing of its own for pictures any more. A movement over
+   a running stream is to be looked at in the next run on a screen.
 4. *What leaves takes everything inside it through its way out.* When a
    container with presence keeps a child that was removed, lurq turns the
    whole subtree to its exit animations (`Node::begin_exit`), and keeps

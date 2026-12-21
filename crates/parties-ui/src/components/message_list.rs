@@ -9,14 +9,14 @@ use std::collections::HashSet;
 
 use lurq::{
     app::events::{MouseButton, MouseEvent},
-    components::{Column, Image, Rect, Row, ScrollVertical, Spacer, Stack},
+    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
-    images::{ImageKey, ImageSource},
     layout::{
         Alignment,
         layout_kind::{Justify, ScrollState},
     },
     node::{CursorIcon, padding::Padding},
+    ui::PictureFit,
 };
 
 use super::{
@@ -25,6 +25,7 @@ use super::{
     file_name::{file_name, room_of},
     icon::{Icon, icon},
     icon_button,
+    picture::picture as pictured,
     surface::{FILL, glass, scrollbar, surfaced},
 };
 use crate::{
@@ -460,12 +461,9 @@ fn image_attachment(
     };
     let frame = match picture {
         Some(picture) => frame.child(
-            Image::from_source(
-                ImageSource::Bytes(picture.bytes.clone()),
-                ImageKey::new(picture.key),
-            )
-            .cover()
-            .size(width, height),
+            pictured(picture)
+                .fit(PictureFit::Cover)
+                .size_px(width, height),
         ),
         None => frame,
     };
