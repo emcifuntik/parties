@@ -162,6 +162,15 @@ pub struct Shown {
     /// From capture to decoded, in microseconds.
     pub latency_us: i64,
     pub decoded_at_us: i64,
+    /// When the pipeline meant the picture to be shown from.
+    pub due_at_us: i64,
+    /// From capture to the moment the pipeline meant the picture to be
+    /// shown from ([`DisplayFrame::due_us`]), in microseconds.
+    pub due_latency_us: i64,
+    /// From capture to the moment the sound captured with the picture is
+    /// handed to the output device, as the pipeline placed it
+    /// ([`DisplayFrame::sound_at_us`]), in microseconds.
+    pub sound_latency_us: Option<i64>,
 }
 
 /// What a test learns from a shown picture.
@@ -174,6 +183,13 @@ pub fn inspect(frame: &DisplayFrame, reference: &Reference) -> Shown {
     let planes = frame.picture.as_i420().or(converted.as_ref());
     let quality = planes.and_then(|planes| psnr(planes, reference));
     let latency_ms = clock::wire_ms(frame.decoded_at_us).wrapping_sub(frame.capture_ts_ms);
+    let since_capture_us = |at_us: i64| {
+        i64::from(
+            clock::wire_ms(at_us)
+                .wrapping_sub(frame.capture_ts_ms)
+                .cast_signed(),
+        ) * 1000
+    };
     Shown {
         frame_seq: frame.frame_seq,
         index: quality.map(|(index, _)| index),
@@ -183,6 +199,9 @@ pub fn inspect(frame: &DisplayFrame, reference: &Reference) -> Shown {
         psnr_db: quality.map(|(_, db)| db),
         latency_us: i64::from(latency_ms.cast_signed()) * 1000,
         decoded_at_us: frame.decoded_at_us,
+        due_at_us: frame.due_us,
+        due_latency_us: since_capture_us(frame.due_us),
+        sound_latency_us: frame.sound_at_us.map(since_capture_us),
     }
 }
 
@@ -276,6 +295,24 @@ impl Session {
             self.collect();
         }
         self.collect();
+    }
+
+    /// Runs until what was shown satisfies `done`, collecting it, for at
+    /// most `limit`: a slow encoder on a busy machine gets the time it
+    /// needs, and a test asks for what it needs instead of for a time.
+    /// Returns whether `done` was satisfied.
+    pub fn run_until(&mut self, limit: Duration, done: impl Fn(&[Shown]) -> bool) -> bool {
+        let end = Instant::now() + limit;
+        loop {
+            self.collect();
+            if done(&self.shown) {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Takes the pictures shown since the last call.

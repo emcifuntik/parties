@@ -101,9 +101,6 @@ features = [
 # none touches a GPU. Without its assembly, binaries and threading it builds
 # with cargo alone.
 rav1e = { version = "0.8", default-features = false }
-# The tests that measure time run ahead of a build that runs next to them
-# (`parties_testkit::ahead`): the workspace's own crate.
-parties-testkit = { path = "../parties-testkit" }
 
 # The ignored GPU tests (`tests/capture.rs`) make a Direct3D 12 device for the
 # decoders that hand out GPU surfaces: the same crate and version as above.

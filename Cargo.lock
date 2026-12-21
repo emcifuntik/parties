@@ -3645,7 +3645,6 @@ dependencies = [
  "parties-encdec",
  "parties-media",
  "parties-proto",
- "parties-testkit",
  "png 0.18.1",
  "rav1e",
  "rtrb",

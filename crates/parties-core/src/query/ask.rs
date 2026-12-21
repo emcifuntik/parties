@@ -15,7 +15,7 @@ use tokio::time::Instant;
 
 use super::service::QueryService;
 use super::{QueryFailure, QueryPolicy, ServerAnswer, ServerDetails};
-use crate::limits::{ADDRESS_STAGGER, QUERY_NAME_CHARS};
+use crate::limits::QUERY_NAME_CHARS;
 use crate::resolve::{self, Resolver};
 
 /// Resolves the address of a server to the addresses a query goes to, in
@@ -96,8 +96,10 @@ enum Unanswered {
 ///
 /// The addresses of a name are asked in turn with a stagger, as a connect
 /// tries them ([`resolve::staggered`]): the first at once, each next one
-/// when the one before had no answer that counts or [`ADDRESS_STAGGER`]
-/// after it was asked, all within the one deadline of the query
+/// when the one before had no answer that counts or
+/// [`QueryPolicy::stagger`]
+/// ([`ADDRESS_STAGGER`](crate::limits::ADDRESS_STAGGER) by default) after
+/// it was asked, all within the one deadline of the query
 /// ([`QueryPolicy::timeout`]). Each address gets one datagram with a token
 /// of its own, so a query sends at most
 /// [`MAX_ADDRESSES_PER_NAME`](crate::limits::MAX_ADDRESSES_PER_NAME)
@@ -122,7 +124,7 @@ pub(crate) async fn ask(
     let place = Arc::new(place);
     let servers = resolve(runtime, address, policy, &place, resolver).await;
     let deadline = Instant::now() + policy.timeout;
-    let asked = resolve::staggered(&servers, ADDRESS_STAGGER, |server| async move {
+    let asked = resolve::staggered(&servers, policy.stagger, |server| async move {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(Unanswered::NotAsked);

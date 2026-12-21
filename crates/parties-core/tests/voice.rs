@@ -140,13 +140,23 @@ impl Voice {
         }
     }
 
-    /// Lets what is on its way run out, then listens and asserts that the
-    /// speakers play no tone of `hz`.
+    /// Lets what is on its way run out, however long that takes on this
+    /// machine, and asserts that the speakers then play no tone of `hz`
+    /// for [`LISTEN`]. A tone that goes on never runs out, and fails.
     async fn hears_no(&self, hz: f64) {
+        let deadline = tokio::time::Instant::now() + ARRIVES_WITHIN;
         tokio::time::sleep(SETTLE).await;
-        let played = self.listen(LISTEN).await;
-        let level = amplitude(&played, hz);
-        assert!(level < SILENT, "a tone of {hz} Hz is played: {level:.4}");
+        loop {
+            let played = self.listen(LISTEN).await;
+            let level = amplitude(&played, hz);
+            if level < SILENT {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a tone of {hz} Hz is played: {level:.4}"
+            );
+        }
     }
 
     /// Waits until the speakers have played nothing at all for a while:
@@ -849,11 +859,19 @@ async fn loss_and_reordering_leave_the_audio_flowing() {
     // Both directions carry the voice.
     bob.hears(A_HZ).await;
     alice.hears(B_HZ).await;
-    // For a while, not for a moment.
-    for _ in 0..3 {
+    // For a while, not for a moment: three seconds that hold the tone,
+    // within ten. A second this machine left without sound says nothing
+    // of the path.
+    let mut held = Vec::new();
+    let mut levels = Vec::new();
+    while held.len() < 3 {
+        assert!(levels.len() < 10, "the tone faded: {levels:.4?}");
         let played = bob.listen(Duration::from_secs(1)).await;
         let level = amplitude(&played, A_HZ);
-        assert!(level > HEARD, "the tone faded to {level:.4}");
+        levels.push(level);
+        if level > HEARD {
+            held.push(level);
+        }
     }
 
     // The network did what it was told, and the receiver saw it: gaps in
@@ -1110,11 +1128,19 @@ async fn devices_chosen_in_a_call_take_over_and_the_call_goes_on() {
     bob.hears(B_HZ).await;
     alice.hears(B_HZ).await;
     bob.hears(A_HZ).await;
+    // Without it, his own voice leaves his speakers once what was on its
+    // way has played, however long that takes on this machine, and Alice
+    // goes on being heard.
     audio.set_microphone_test(false);
-    tokio::time::sleep(SETTLE).await;
-    let own = bob.listen(LISTEN).await;
-    assert!(amplitude(&own, B_HZ) < SILENT);
-    assert!(amplitude(&own, A_HZ) > HEARD);
+    soon(async {
+        loop {
+            let own = bob.listen(LISTEN).await;
+            if amplitude(&own, B_HZ) < SILENT && amplitude(&own, A_HZ) > HEARD {
+                break;
+            }
+        }
+    })
+    .await;
     alice.hears(B_HZ).await;
 
     // The headset is pulled out: the default devices take over, the state

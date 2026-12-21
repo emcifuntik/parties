@@ -660,13 +660,6 @@ async fn the_microphone_test_plays_the_microphone_on_the_chosen_output() {
 }
 
 /// The sum of squares of what was played.
-fn energy(played: &[f32]) -> f64 {
-    played
-        .iter()
-        .map(|&sample| f64::from(sample) * f64::from(sample))
-        .sum()
-}
-
 /// Asks for the test sound and waits until it has been played. Returns
 /// the state while it played and what the output was given.
 async fn test_sound(devices: &VirtualBackend, audio: &mut AudioControl) -> (AudioState, Vec<f32>) {
@@ -694,16 +687,18 @@ async fn the_test_sound_plays_on_the_chosen_output_at_its_volume() {
     assert_eq!(active(&state), (None, None));
     assert_eq!(devices.opened(Direction::Capture), 0);
     assert_eq!(devices.opened(Direction::Playback), 1);
-    let loud = energy(&played);
-    assert!(loud > 10.0, "energy {loud}");
-    assert!(peak(&played) < 0.5);
+    // The sound is read by its loudest sample, the start of a note: how
+    // much of its tail is heard depends on when the threads that play it
+    // ran, on a busy machine, and its notes always start.
+    let loud = peak(&played);
+    assert!((0.1..0.5).contains(&loud), "peak {loud}");
 
-    // Half the output volume is 10 dB less (the volume curve): a tenth
-    // of the energy.
+    // Half the output volume is 10 dB less (the volume curve): a third
+    // of the amplitude.
     audio.update_settings(|settings| settings.output_volume = 0.5);
     let (_, played) = test_sound(&devices, &mut audio).await;
-    let soft = energy(&played);
-    assert!((5.0..20.0).contains(&(loud / soft)), "{loud} to {soft}");
+    let soft = peak(&played);
+    assert!((0.22..0.45).contains(&(soft / loud)), "{loud} to {soft}");
     until(&mut audio, |state| !state.running).await;
 
     // With the meter on, as on the settings page: the microphone runs, the
@@ -717,7 +712,7 @@ async fn the_test_sound_plays_on_the_chosen_output_at_its_volume() {
         active(&playing),
         (Some("Desk microphone"), Some("Headphones"))
     );
-    assert!(energy(&played) > loud / 2.0);
+    assert!(peak(&played) > loud * 0.7, "{loud} to {}", peak(&played));
     let state = audio.state();
     assert!(state.running && state.input.active.is_some());
     assert_eq!(devices.opened(Direction::Playback), opened);

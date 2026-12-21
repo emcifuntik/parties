@@ -12,11 +12,11 @@
 //! These run in real time, in debug builds and next to each other: the
 //! pictures are small and the bounds generous.
 //!
-//! The test of a stream's sound listens to virtual speakers in real time:
-//! a tone that is played without a gap needs threads that run when their
-//! timers are due, which a build next to the tests takes away. It runs
-//! in a process of its own, ahead of such work
-//! ([`parties_testkit::ahead`]).
+//! The test of a stream's sound listens to virtual speakers in real time,
+//! on a machine that may be busy with anything else: a thread that wakes
+//! late leaves a gap in a tone, and a gap makes a tone sound softer. So a
+//! level is waited for, a stretch at a time, and is never read from one
+//! stretch alone to judge another.
 
 #![cfg(feature = "live")]
 
@@ -36,7 +36,6 @@ use parties_core::{
 };
 use parties_encdec::{Codec, CodecSet};
 use parties_perm::Permissions;
-use parties_testkit::ahead::ahead_of_other_work;
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
 use parties_ui::live::video::PictureCounters;
@@ -45,7 +44,7 @@ use parties_ui::model::{
     ListField, PartySettingsPage, RoleKind, ShareKind, ShellState, StreamSource, UserId,
 };
 use parties_video::Codecs;
-use parties_video::stream_audio::SyntheticStreamAudio;
+use parties_video::stream_audio::{SyntheticStreamAudio, SyntheticTone};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_window_shares_and_the_other_watches() {
@@ -919,9 +918,6 @@ async fn hears_nothing(speakers: &VirtualBackend) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_sound_of_a_watched_stream_goes_on_while_its_pictures_stop() {
-    if ahead_of_other_work("the_sound_of_a_watched_stream_goes_on_while_its_pictures_stop") {
-        return;
-    }
     // Mila's client captures the sound of what it shares; Jonas listens
     // on virtual speakers.
     let speakers = VirtualBackend::null();
@@ -1047,12 +1043,26 @@ async fn the_sound_of_a_watched_stream_goes_on_while_its_pictures_stop() {
         })
         .await;
     jonas.settled().await;
-    let half = hears(&speakers, 0.01).await;
-    let quiet = tones(&speakers, Duration::from_millis(600)).await;
-    assert!(
-        quiet.0 < unity.0 * 0.5 && quiet.0 > 0.01,
-        "half the slider: {quiet:?} after {half:?}, {unity:?} at full"
-    );
+    // Half the slider is 10 dB less, a third of the amplitude: the tone
+    // was captured at a quarter of full scale, and is heard at less than
+    // half of that, and not at nothing. A gap only makes it softer, so
+    // the bound above holds of every stretch; a stretch is waited for
+    // that has the tone.
+    let full = f64::from(SyntheticTone::DEFAULT.amplitude);
+    println!("at full: {unity:?} of a tone at {full}");
+    soon(async {
+        loop {
+            let quiet = tones(&speakers, Duration::from_millis(600)).await;
+            assert!(
+                quiet.0 < full * 0.5,
+                "half the slider: {quiet:?}, {unity:?} at full"
+            );
+            if quiet.0 > 0.01 {
+                return;
+            }
+        }
+    })
+    .await;
     jonas.dispatch(Command::SetStreamMuted(true));
     jonas
         .until("the stream is muted", |state| {

@@ -6,7 +6,7 @@
 mod support;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parties_encdec::{Backend, Codec, CodecSet, Platform, Registry};
 use parties_proto::ids::TrackId;
@@ -18,6 +18,9 @@ use support::{
 };
 
 const SIZE: (u32, u32) = (320, 180);
+/// How long a test may take on a busy machine to see what it needs: it
+/// runs until it has seen it, not for a time.
+const LIMIT: Duration = Duration::from_secs(60);
 const PSNR_FLOOR_DB: f64 = 30.0;
 
 /// The software codecs plus a scripted decoder under `backend`.
@@ -72,10 +75,18 @@ fn finish(session: Session, what: &str) -> (ReceiveStats, Vec<Shown>) {
 fn a_hardware_decoder_that_cannot_be_made_is_not_asked_again() {
     let (codecs, counters) = with_double(Backend::Nvdec, Script::CannotBeMade);
     let mut session = start(31, codecs);
-    session.run_for(Duration::from_secs(2));
+    assert!(session.run_until(LIMIT, |shown| shown.len() >= 15));
     // A new size makes a new decoder: the double is not asked again.
     session.set_source_size(256, 144);
-    session.run_for(Duration::from_secs(2));
+    let resized = |shown: &[Shown]| {
+        shown.len() >= 30
+            && shown
+                .iter()
+                .filter(|s| (s.width, s.height) == (256, 144))
+                .count()
+                >= 5
+    };
+    assert!(session.run_until(LIMIT, resized));
     let (receive, shown) = finish(session, "cannot be made");
 
     assert_eq!(counters.attempts(), 1, "asked once for the stream");
@@ -95,7 +106,7 @@ fn a_hardware_decoder_that_cannot_be_made_is_not_asked_again() {
 fn a_hardware_decoder_that_keeps_failing_gives_way_to_the_next() {
     let (codecs, counters) = with_double(Backend::Nvdec, Script::FailsEveryFrame);
     let mut session = start(32, codecs);
-    session.run_for(Duration::from_secs(5));
+    assert!(session.run_until(LIMIT, |shown| shown.len() >= 30));
     let (receive, shown) = finish(session, "keeps failing");
 
     let limit = u64::from(DECODE_FAILURES_BEFORE_FALLBACK);
@@ -127,10 +138,19 @@ fn a_software_decoder_is_never_left_out() {
         .expect("OpenH264 is in the chain");
     let registry = Arc::new(registry);
     let mut session = start(33, Codecs::new(Arc::clone(&registry), registry));
-    session.run_for(Duration::from_secs(5));
+    let limit = u64::from(DECODE_FAILURES_BEFORE_FALLBACK);
+    let end = Instant::now() + LIMIT;
+    while counters.created() <= limit + 1 && Instant::now() < end {
+        session.run_for(Duration::from_millis(100));
+    }
+    // Nothing more arrives; the frame the decoder is failing on is
+    // counted by the pipeline once it has failed.
+    session.link.stop();
+    while session.receive.stats().decode_failures != counters.failures() && Instant::now() < end {
+        session.run_for(Duration::from_millis(20));
+    }
     let (receive, shown) = finish(session, "software keeps failing");
 
-    let limit = u64::from(DECODE_FAILURES_BEFORE_FALLBACK);
     assert!(
         counters.created() > limit,
         "made again past the limit: {}",
@@ -166,7 +186,13 @@ fn an_h265_stream_no_decoder_takes_is_undecodable_until_the_codec_changes() {
         SIZE,
         60,
     );
-    session.run_for(Duration::from_secs(2));
+    let end = Instant::now() + LIMIT;
+    let refused = |receive: &ReceiveStats| {
+        receive.frames_received > 0 && receive.drops.get(ReceiveDrop::NoDecoder) > 0
+    };
+    while !refused(&session.receive.stats()) && Instant::now() < end {
+        session.run_for(Duration::from_millis(100));
+    }
     let receive = session.receive.stats();
     println!("H.265: {receive:?}");
     assert_eq!(session.receive.undecodable(), Some(Codec::H265));
@@ -186,7 +212,7 @@ fn an_h265_stream_no_decoder_takes_is_undecodable_until_the_codec_changes() {
     session
         .send
         .set_codecs(Codec::H264, CodecSet::of(Codec::H264));
-    session.run_for(Duration::from_secs(3));
+    assert!(session.run_until(LIMIT, |shown| shown.len() >= 30));
     let (receive, shown) = finish(session, "H.265, then H.264");
     assert_eq!(receive.undecodable, None);
     assert_eq!(receive.decoder.map(|d| d.codec), Some(Codec::H264));
@@ -198,8 +224,22 @@ fn an_h265_stream_no_decoder_takes_is_undecodable_until_the_codec_changes() {
 #[test]
 fn nv12_pictures_of_a_hardware_decoder_are_shown_and_counted() {
     let (codecs, counters) = with_double(Backend::Nvdec, Script::Nv12);
-    let mut session = start(34, codecs);
-    session.run_for(Duration::from_secs(4));
+    // The pictures are taken as a window takes them: the newest one, and
+    // no queue of them. A queue that keeps every picture until the test
+    // looks at it would keep the pool's buffers for as long as a busy
+    // machine keeps the test from looking, which no window does.
+    let mut receive = collecting_receive(TrackId(34));
+    receive.picture_queue = 1;
+    let mut session = Session::start(
+        h264_send(TrackId(34), 30, 1_500_000),
+        software_codecs(),
+        receive,
+        codecs,
+        LinkConfig::clean(34, 10_000),
+        SIZE,
+        60,
+    );
+    session.run_until(Duration::from_secs(60), |shown| shown.len() >= 30);
     let (receive, shown) = finish(session, "NV12");
 
     assert_eq!(receive.decoder.map(|d| d.backend), Some(Backend::Nvdec));

@@ -80,8 +80,8 @@ pub(crate) use self::service::QueryService;
 use crate::engine::Shared;
 use crate::error::NamedKey;
 use crate::limits::{
-    MAX_LOOKUPS_PER_MINUTE, QUERY_ANSWER_LIFETIME, QUERY_BACKOFF_MAX, QUERY_PERIOD,
-    QUERY_RESOLVE_TIMEOUT, QUERY_SILENCE_LIFETIME, QUERY_TIMEOUT,
+    ADDRESS_STAGGER, MAX_LOOKUPS_PER_MINUTE, QUERY_ANSWER_LIFETIME, QUERY_BACKOFF_MAX,
+    QUERY_PERIOD, QUERY_RESOLVE_TIMEOUT, QUERY_SILENCE_LIFETIME, QUERY_TIMEOUT,
 };
 
 /// The times of the server query. The defaults are those of
@@ -98,6 +98,9 @@ pub struct QueryPolicy {
     pub timeout: Duration,
     /// How long the name of a host may take to resolve.
     pub resolve_timeout: Duration,
+    /// How long after one address of a name was asked the next one is
+    /// asked as well, while none has given an answer that counts.
+    pub stagger: Duration,
     /// How long an answer is held.
     pub answer_lifetime: Duration,
     /// How long it is held that a party did not answer.
@@ -116,6 +119,7 @@ impl QueryPolicy {
         backoff_max: QUERY_BACKOFF_MAX,
         timeout: QUERY_TIMEOUT,
         resolve_timeout: QUERY_RESOLVE_TIMEOUT,
+        stagger: ADDRESS_STAGGER,
         answer_lifetime: QUERY_ANSWER_LIFETIME,
         silence_lifetime: QUERY_SILENCE_LIFETIME,
         lookups: MAX_LOOKUPS_PER_MINUTE,

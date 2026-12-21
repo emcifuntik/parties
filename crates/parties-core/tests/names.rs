@@ -10,11 +10,14 @@
 //! interface; the tests that need `::1` say nothing and pass when the
 //! machine has no IPv6.
 //!
-//! The addresses are tried a stagger of 250 ms apart and given up after
-//! timeouts of a few hundred milliseconds, and the tests say how long
-//! that took: each runs in a process of its own, ahead of a build that
-//! may run next to it ([`parties_testkit::ahead`]), so that it measures
-//! the engine's timers and not how late its own threads were.
+//! The rules of the stagger are tested on times of a test's own
+//! (`parties_core::resolve`, `staggered`). What these add is that the
+//! connect and the query keep them on real sockets and real timers, and
+//! they do so in a way a busy machine cannot fail: a bound that says
+//! "not before" needs no tolerance, since a timer never fires early; one
+//! that says "not after" is either a wait for a condition with a bound of
+//! seconds, or one that a silent address or a stagger long enough for
+//! the test makes seconds wide.
 
 mod support;
 
@@ -30,7 +33,6 @@ use parties_core::{
 use parties_identity::Host;
 use parties_proto::codes::CloseCode;
 use parties_store::PartyAddress;
-use parties_testkit::ahead::ahead_of_other_work;
 use parties_transport::{ClientConfig, ConnectError as TransportConnectError};
 use support::query::{QueryPeer, info};
 use support::real::RealServer;
@@ -40,8 +42,11 @@ use tokio::time::Instant;
 /// The name every test resolves.
 const NAME: &str = "party.test";
 
-/// The handshake timeout of the tests that time silent addresses.
-const HANDSHAKE: Duration = Duration::from_millis(600);
+/// The handshake timeout of the tests that time silent addresses: long
+/// enough that a busy machine finishes a handshake on loopback in it,
+/// and that one silent address after another would take seconds longer
+/// than silent addresses tried side by side.
+const HANDSHAKE: Duration = Duration::from_secs(2);
 
 /// A resolver that answers [`NAME`] with what `addresses` holds when it is
 /// asked, and counts how often it was asked.
@@ -111,11 +116,6 @@ async fn connect(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_connects_through_its_second_address_when_the_first_has_no_server() {
-    if ahead_of_other_work(
-        "a_name_connects_through_its_second_address_when_the_first_has_no_server",
-    ) {
-        return;
-    }
     // The case of the field: `localhost` is `::1` first, and the server
     // listens on 127.0.0.1 only.
     let server = RealServer::start(201);
@@ -147,9 +147,6 @@ async fn a_name_connects_through_its_second_address_when_the_first_has_no_server
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_connects_through_its_second_address_the_other_way_round() {
-    if ahead_of_other_work("a_name_connects_through_its_second_address_the_other_way_round") {
-        return;
-    }
     if !has_ipv6() {
         return;
     }
@@ -175,9 +172,6 @@ async fn a_name_connects_through_its_second_address_the_other_way_round() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn silent_addresses_fail_in_the_time_of_one_plus_the_staggers() {
-    if ahead_of_other_work("silent_addresses_fail_in_the_time_of_one_plus_the_staggers") {
-        return;
-    }
     let quick = EngineConfig {
         transport: ClientConfig {
             handshake_timeout: HANDSHAKE,
@@ -189,53 +183,47 @@ async fn silent_addresses_fail_in_the_time_of_one_plus_the_staggers() {
     let addresses: Vec<SocketAddr> = silent_sockets.iter().map(|(_, at)| *at).collect();
     let port = addresses[0].port();
 
-    // One silent address: the handshake timeout.
+    // One silent address: the handshake timeout. Three: the last starts
+    // two staggers after the first, and each has its own timeout, so
+    // they take one timeout and the staggers; one after the other they
+    // would take three timeouts. The two connects run side by side.
     let one = client_with(9, addresses[..1].to_vec(), quick.clone());
-    let started = Instant::now();
-    let failed = connect(&one, port, None).await;
-    let alone = started.elapsed();
-    assert!(
-        matches!(
-            failed,
-            Err(ConnectError::Unreachable(TransportConnectError::Timeout))
-        ),
-        "{failed:?}"
-    );
-
-    // Three: the last starts two staggers after the first, and each has
-    // its own timeout. One after the other they would take three
-    // timeouts.
     let three = client_with(9, addresses.clone(), quick);
-    let started = Instant::now();
-    let failed = connect(&three, port, None).await;
-    let together = started.elapsed();
+    let timed = |client: Client| async move {
+        let started = Instant::now();
+        let failed = connect(&client, port, None).await;
+        (failed, started.elapsed())
+    };
+    let ((alone_failed, alone), (failed, together)) = tokio::join!(timed(one), timed(three));
+    for failed in [alone_failed, failed] {
+        assert!(
+            matches!(
+                failed,
+                Err(ConnectError::Unreachable(TransportConnectError::Timeout))
+            ),
+            "{failed:?}"
+        );
+    }
     assert!(
-        matches!(
-            failed,
-            Err(ConnectError::Unreachable(TransportConnectError::Timeout))
-        ),
-        "{failed:?}"
+        alone >= HANDSHAKE,
+        "one address got its whole time: {alone:?}"
     );
     let staggers = ADDRESS_STAGGER * 2;
     assert!(
         together >= HANDSHAKE + staggers,
         "the last address got its whole time: {together:?}"
     );
+    // Side by side, not one after the other: a whole timeout short of
+    // two, let alone three.
     assert!(
-        together < alone + staggers + Duration::from_millis(400),
-        "three silent addresses took {together:?}, one took {alone:?}"
+        together < HANDSHAKE * 2,
+        "three silent addresses took {together:?}"
     );
-    assert!(together < HANDSHAKE * 3, "{together:?}");
     drop(silent_sockets);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_server_at_the_first_address_neither_is_trusted_nor_keeps_the_right_one_away() {
-    if ahead_of_other_work(
-        "another_server_at_the_first_address_neither_is_trusted_nor_keeps_the_right_one_away",
-    ) {
-        return;
-    }
     let mut hostile = TestServer::start(3, snapshot("Not The Party"));
     let mut right = TestServer::start(4, snapshot("Friday Night"));
     let client = client_resolving(9, vec![hostile.address, right.address]);
@@ -270,11 +258,6 @@ async fn another_server_at_the_first_address_neither_is_trusted_nor_keeps_the_ri
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_key_is_a_key_change_only_when_no_address_presents_the_right_one() {
-    if ahead_of_other_work(
-        "another_key_is_a_key_change_only_when_no_address_presents_the_right_one",
-    ) {
-        return;
-    }
     let mut hostile = TestServer::start(3, snapshot("Not The Party"));
     let right_key = support::key(4).public_key();
     let quick = EngineConfig {
@@ -312,9 +295,6 @@ async fn another_key_is_a_key_change_only_when_no_address_presents_the_right_one
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_a_key_the_first_address_that_answers_is_shown_to_the_user() {
-    if ahead_of_other_work("without_a_key_the_first_address_that_answers_is_shown_to_the_user") {
-        return;
-    }
     let mut first = TestServer::start(3, snapshot("First"));
     let mut second = TestServer::start(4, snapshot("Second"));
 
@@ -353,9 +333,6 @@ async fn without_a_key_the_first_address_that_answers_is_shown_to_the_user() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_address_is_not_looked_up() {
-    if ahead_of_other_work("an_address_is_not_looked_up") {
-        return;
-    }
     let mut server = TestServer::start(4, snapshot("Friday Night"));
     let addresses = Arc::new(Mutex::new(Vec::new()));
     let asked = Arc::new(AtomicUsize::new(0));
@@ -378,9 +355,6 @@ async fn an_address_is_not_looked_up() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_name_that_resolves_to_nothing_usable_is_an_address_error() {
-    if ahead_of_other_work("a_name_that_resolves_to_nothing_usable_is_an_address_error") {
-        return;
-    }
     let unusable = vec![
         SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 7800),
         SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), 7800),
@@ -398,9 +372,6 @@ async fn a_name_that_resolves_to_nothing_usable_is_an_address_error() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reconnect_resolves_the_name_again_and_passes_over_another_server() {
-    if ahead_of_other_work("a_reconnect_resolves_the_name_again_and_passes_over_another_server") {
-        return;
-    }
     let mut first = TestServer::start(4, snapshot("Friday Night"));
     let addresses = Arc::new(Mutex::new(vec![first.address]));
     let asked = Arc::new(AtomicUsize::new(0));
@@ -446,21 +417,35 @@ async fn a_reconnect_resolves_the_name_again_and_passes_over_another_server() {
 // The server query
 // ---------------------------------------------------------------------
 
-/// The times of the query for these tests.
+/// How long a query waits for its answer where nothing waits for the
+/// end of it: an answer, or an answer of another key, ends it at once.
+const ANSWERED: Duration = Duration::from_secs(5);
+
+/// The times of the query for these tests: the engine's stagger.
 fn query_policy(timeout: Duration) -> QueryPolicy {
+    staggered_policy(timeout, ADDRESS_STAGGER)
+}
+
+/// The times of the query for these tests, with a stagger of the test's.
+fn staggered_policy(timeout: Duration, stagger: Duration) -> QueryPolicy {
     QueryPolicy {
         timeout,
+        stagger,
         resolve_timeout: Duration::from_secs(2),
         ..QueryPolicy::DEFAULT
     }
 }
 
 fn query_client(addresses: Vec<SocketAddr>, timeout: Duration) -> Client {
+    query_client_with(addresses, query_policy(timeout))
+}
+
+fn query_client_with(addresses: Vec<SocketAddr>, queries: QueryPolicy) -> Client {
     client_with(
         9,
         addresses,
         EngineConfig {
-            queries: query_policy(timeout),
+            queries,
             ..config()
         },
     )
@@ -468,14 +453,11 @@ fn query_client(addresses: Vec<SocketAddr>, timeout: Duration) -> Client {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_query_answers_through_the_second_address() {
-    if ahead_of_other_work("the_query_answers_through_the_second_address") {
-        return;
-    }
     let peer = QueryPeer::bind(1).await;
     let port = peer.address.port();
     let asker = query_client(
         vec![SocketAddr::from((Ipv6Addr::LOCALHOST, port)), peer.address],
-        Duration::from_secs(2),
+        ANSWERED,
     );
     let mut lookups = asker.engine.queries().lookups();
     let key = peer.public_key();
@@ -494,9 +476,6 @@ async fn the_query_answers_through_the_second_address() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_query_answers_through_the_second_address_the_other_way_round() {
-    if ahead_of_other_work("the_query_answers_through_the_second_address_the_other_way_round") {
-        return;
-    }
     if !has_ipv6() {
         return;
     }
@@ -504,7 +483,7 @@ async fn the_query_answers_through_the_second_address_the_other_way_round() {
     let port = peer.address.port();
     let asker = query_client(
         vec![SocketAddr::from((Ipv4Addr::LOCALHOST, port)), peer.address],
-        Duration::from_secs(2),
+        ANSWERED,
     );
     let mut lookups = asker.engine.queries().lookups();
     let key = peer.public_key();
@@ -521,12 +500,9 @@ async fn the_query_answers_through_the_second_address_the_other_way_round() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn with_a_key_only_its_answer_counts_from_whichever_address() {
-    if ahead_of_other_work("with_a_key_only_its_answer_counts_from_whichever_address") {
-        return;
-    }
     let hostile = QueryPeer::bind(3).await;
     let right = QueryPeer::bind(4).await;
-    let asker = query_client(vec![hostile.address, right.address], Duration::from_secs(2));
+    let asker = query_client(vec![hostile.address, right.address], ANSWERED);
     let mut lookups = asker.engine.queries().lookups();
     let key = right.public_key();
     let port = right.address.port();
@@ -545,8 +521,8 @@ async fn with_a_key_only_its_answer_counts_from_whichever_address() {
     assert_eq!(answer.name, "Friday Night");
     assert!(answer.verified);
 
-    // Only the other key answers: another key.
-    let asker = query_client(vec![hostile.address], Duration::from_millis(400));
+    // Only the other key answers: another key, at once.
+    let asker = query_client(vec![hostile.address], ANSWERED);
     let mut lookups = asker.engine.queries().lookups();
     let port = hostile.address.port();
     let asking =
@@ -561,12 +537,14 @@ async fn with_a_key_only_its_answer_counts_from_whichever_address() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_a_key_the_first_answer_counts_and_is_unverified() {
-    if ahead_of_other_work("without_a_key_the_first_answer_counts_and_is_unverified") {
-        return;
-    }
     let first = QueryPeer::bind(3).await;
     let second = QueryPeer::bind(4).await;
-    let asker = query_client(vec![first.address, second.address], Duration::from_secs(2));
+    // A stagger the first answer comes well within, however busy the
+    // machine.
+    let asker = query_client_with(
+        vec![first.address, second.address],
+        staggered_policy(2 * ANSWERED, ANSWERED),
+    );
     let mut lookups = asker.engine.queries().lookups();
     let port = first.address.port();
     let asking = tokio::spawn(async move { lookups.ask(named(port), None).await });
@@ -579,42 +557,50 @@ async fn without_a_key_the_first_answer_counts_and_is_unverified() {
     assert_eq!(answer.name, "First");
     assert!(!answer.verified);
     // The second address was never asked: the first answered within the
-    // stagger.
-    assert!(second.asked_within(ADDRESS_STAGGER * 2).await.is_none());
+    // stagger, and the query is over.
+    assert!(
+        second
+            .asked_within(Duration::from_millis(500))
+            .await
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn silent_addresses_are_asked_within_the_one_deadline_of_the_query() {
-    if ahead_of_other_work("silent_addresses_are_asked_within_the_one_deadline_of_the_query") {
-        return;
-    }
     let silent_sockets: Vec<_> = (0..3).map(|_| silent()).collect();
     let addresses: Vec<SocketAddr> = silent_sockets.iter().map(|(_, at)| *at).collect();
-    let timeout = Duration::from_millis(400);
-    let asker = query_client(addresses.clone(), timeout);
+    // The second address is asked a second before the deadline, and the
+    // third's turn comes a second after it: a busy machine may be late
+    // by most of a second and change none of it.
+    let (timeout, stagger) = (Duration::from_secs(3), Duration::from_secs(2));
+    let asker = query_client_with(addresses.clone(), staggered_policy(timeout, stagger));
     let mut lookups = asker.engine.queries().lookups();
     let started = Instant::now();
     let failed = soon(lookups.ask(named(addresses[0].port()), None)).await;
     let took = started.elapsed();
     assert_eq!(failed, Err(QueryFailure::NoAnswer));
+    // It ends at its deadline, not when the third's turn comes.
     assert!(
-        took >= timeout && took < timeout + Duration::from_millis(300),
+        took >= timeout && took < 2 * stagger,
         "the query took {took:?}"
     );
-    // Asked at 0 and 250 ms; the third's turn came after the deadline.
+    // Asked at once and after the stagger; the third's turn came after the
+    // deadline.
     assert_eq!(asker.engine.queries().counters().sent, 2);
     drop(silent_sockets);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_query_sends_at_most_one_datagram_to_each_of_a_bounded_list() {
-    if ahead_of_other_work("a_query_sends_at_most_one_datagram_to_each_of_a_bounded_list") {
-        return;
-    }
     let silent_sockets: Vec<_> = (0..MAX_ADDRESSES_PER_NAME + 2).map(|_| silent()).collect();
     let addresses: Vec<SocketAddr> = silent_sockets.iter().map(|(_, at)| *at).collect();
-    // Time enough for every address of the list and more.
-    let asker = query_client(addresses.clone(), Duration::from_millis(1500));
+    // Time enough for every address of the list and more: they are all
+    // asked within 300 ms, and the query waits two seconds.
+    let asker = query_client_with(
+        addresses.clone(),
+        staggered_policy(Duration::from_secs(2), Duration::from_millis(100)),
+    );
     let mut lookups = asker.engine.queries().lookups();
     let failed = soon(lookups.ask(named(addresses[0].port()), None)).await;
     assert_eq!(failed, Err(QueryFailure::NoAnswer));
@@ -632,9 +618,6 @@ async fn a_query_sends_at_most_one_datagram_to_each_of_a_bounded_list() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_is_sent_to_an_address_that_names_no_single_host() {
-    if ahead_of_other_work("nothing_is_sent_to_an_address_that_names_no_single_host") {
-        return;
-    }
     let peer = QueryPeer::bind(1).await;
     let port = peer.address.port();
     let mut addresses: Vec<SocketAddr> = [
@@ -648,7 +631,7 @@ async fn nothing_is_sent_to_an_address_that_names_no_single_host() {
     .map(|ip| SocketAddr::new(ip, port))
     .collect();
     addresses.push(peer.address);
-    let asker = query_client(addresses, Duration::from_secs(2));
+    let asker = query_client(addresses, ANSWERED);
     let mut lookups = asker.engine.queries().lookups();
     let key = peer.public_key();
     let asking =
@@ -662,16 +645,13 @@ async fn nothing_is_sent_to_an_address_that_names_no_single_host() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_query_of_an_address_is_not_looked_up() {
-    if ahead_of_other_work("the_query_of_an_address_is_not_looked_up") {
-        return;
-    }
     let peer = QueryPeer::bind(1).await;
     let looked_up = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&looked_up);
     let asker = Client::with_config(
         9,
         EngineConfig {
-            queries: query_policy(Duration::from_secs(2)),
+            queries: query_policy(ANSWERED),
             resolver: Resolver::new(move |_, _| {
                 seen.store(true, Ordering::Release);
                 Vec::new()

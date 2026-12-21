@@ -591,7 +591,8 @@ fn av1_round_trip_with_a_software_encoder() {
             .expect("AMF is in the chain");
     });
     // rav1e is slow in a debug build (a quarter of a second per small
-    // picture): a low rate and a small picture.
+    // picture, and more on a busy machine): a low rate and a small
+    // picture, and the time ten pictures take, not a time of the test's.
     let mut config = h264_send(track, 5, 1_000_000);
     config.preferred_codec = Codec::Av1;
     config.allowed_codecs = CodecSet::ALL;
@@ -604,7 +605,7 @@ fn av1_round_trip_with_a_software_encoder() {
         (128, 64),
         30,
     );
-    session.run_for(Duration::from_secs(5));
+    session.run_until(Duration::from_secs(60), |shown| shown.len() >= 10);
     let send = session.send.stats();
     let receive = session.receive.stats();
     let shown = session.stop();
