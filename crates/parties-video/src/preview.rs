@@ -80,6 +80,7 @@
 //! | Reader | Module | Platform | State |
 //! |---|---|---|---|
 //! | Direct3D 11 pixel shader into R8 and R8G8 targets, two staging pairs | `source::windows::preview` | Windows | Its test passes on WARP and on a GPU (see the module) |
+//! | `VTPixelTransferSession`, then a copy of its rows | `source::macos::transfer` | macOS | Tested in the usual tests |
 
 use std::sync::Arc;
 

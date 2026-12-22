@@ -440,6 +440,7 @@ pub(super) fn share_picker(data: &PartyData, room: &str, view: &ViewState) -> Op
                 preview: None,
             })
             .collect(),
+        withheld: pick.withheld,
         selected: pick.selected,
         resolution: picker_resolution(pick),
         frame_rate: picker_frame_rate(pick),

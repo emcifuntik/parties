@@ -85,14 +85,14 @@ const fn refused(reason: &'static str) -> DecodeError {
     DecodeError::Corrupt(failure(reason, -1))
 }
 
-/// A picture in a CoreVideo pixel buffer: what a [`PixelBuffer`] of the
-/// VideoToolbox decoder holds in its handle. It keeps the buffer from being
-/// written again for as long as it lives.
+/// A picture in a CoreVideo pixel buffer: what a [`PixelBuffer`] of an Apple
+/// system holds in its handle, whether the decoder made it or a capture. It
+/// keeps the buffer from being written again for as long as it lives.
 pub struct CoreVideoBuffer(CFRetained<CVPixelBuffer>);
 
 // SAFETY: CoreVideo objects are counted atomically and may be used from any
-// thread. Nothing writes the pixels of a decoder's picture while somebody
-// holds it, and nothing here writes them at all.
+// thread. Nothing writes the pixels of a picture while somebody holds it
+// (`CoreVideoBuffer::new`), and nothing here writes them at all.
 #[allow(unsafe_code)]
 unsafe impl Send for CoreVideoBuffer {}
 // SAFETY: as above.
@@ -100,6 +100,12 @@ unsafe impl Send for CoreVideoBuffer {}
 unsafe impl Sync for CoreVideoBuffer {}
 
 impl CoreVideoBuffer {
+    /// The picture in `buffer`, which nobody writes while this value lives.
+    #[must_use]
+    pub const fn new(buffer: CFRetained<CVPixelBuffer>) -> Self {
+        Self(buffer)
+    }
+
     /// The `CVPixelBufferRef`, for a renderer that retains it. Valid for as
     /// long as this value lives.
     #[must_use]
@@ -107,8 +113,9 @@ impl CoreVideoBuffer {
         CFRetained::as_ptr(&self.0).as_ptr().cast()
     }
 
-    /// The buffer, for the encoder, which holds it while it reads it.
-    pub(super) fn retained(&self) -> CFRetained<CVPixelBuffer> {
+    /// The buffer, for whoever holds it while they read it.
+    #[must_use]
+    pub fn retained(&self) -> CFRetained<CVPixelBuffer> {
         self.0.clone()
     }
 

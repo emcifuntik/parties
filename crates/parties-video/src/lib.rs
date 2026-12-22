@@ -67,9 +67,10 @@
 //! Foundation and the window list, and the Direct3D 11 scaler and preview
 //! reader (`source::windows::scaler`, `source::windows::preview`) the
 //! shader compiler, the draw and the mapping of staging textures, and the
-//! list of display adapters ([`encoder_probe`]) calls DXGI; each block is allowed
-//! one at a time and
-//! carries a `SAFETY:` comment.
+//! list of display adapters ([`encoder_probe`]) calls DXGI. The capture
+//! modules of macOS (`source::macos`) call ScreenCaptureKit, CoreGraphics and
+//! VideoToolbox. Each block is allowed one at a time and carries a `SAFETY:`
+//! comment.
 
 #![warn(missing_docs)]
 

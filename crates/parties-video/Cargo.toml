@@ -12,8 +12,8 @@ publish.workspace = true
 # docs/rust-rewrite/11-quality-and-release.md section 3), so it declares its
 # own lint table instead of `workspace = true`: the workspace table with
 # `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it is
-# in the Windows capture modules or in the list of display adapters
-# (`encoder_probe`), carries `#[allow(unsafe_code)]` and a
+# in the capture modules of Windows and macOS or in the list of display
+# adapters (`encoder_probe`), carries `#[allow(unsafe_code)]` and a
 # `SAFETY:` comment that states the invariant; `undocumented_unsafe_blocks`
 # keeps the comment mandatory. The pipelines themselves have none.
 [lints.rust]
@@ -94,6 +94,22 @@ features = [
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+# Capture on macOS (Zlib OR Apache-2.0 OR MIT): ScreenCaptureKit for screens
+# and windows, VideoToolbox to scale its pictures, AppKit for the icons of
+# the applications. The bindings are the ones `parties-encdec` uses, so that
+# a captured buffer is the type its encoder takes.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphicsContext", "NSImage", "NSImageRep", "NSRunningApplication", "libc", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "objc2"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDirectDisplay", "CGError", "CGGeometry", "CGImage", "CGWindow", "objc2"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMSampleBuffer", "CMSync", "CMTime", "objc2", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSString", "NSValue", "objc2-core-foundation"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCError", "SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTPixelTransferProperties", "VTPixelTransferSession", "VTSession", "objc2-core-video"] }
 
 [dev-dependencies]
 # Makes the AV1 bitstreams of the AV1 round trip in code (BSD-2-Clause), as

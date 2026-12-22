@@ -259,6 +259,7 @@ fn list_targets(pick: &mut SharePick, targets: ShareTargets) {
         );
     }
     pick.targets = listed;
+    pick.withheld = targets.withheld;
     pick.last_id = last_id;
     // Until the user chose a tab, a screen share that has no screen to
     // list shows the windows instead of an empty grid (and the other way
@@ -1231,7 +1232,7 @@ mod tests {
                 id: "usb#cam".to_owned(),
                 name: "Integrated camera".to_owned(),
             }],
-            synthetic: Vec::new(),
+            ..ShareTargets::default()
         }
     }
 
@@ -1240,6 +1241,23 @@ mod tests {
             .iter()
             .map(|target| (target.kind, target.title.as_str(), target.detail.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn a_screen_the_program_may_not_record_is_said_until_it_may() {
+        let mut pick = pick(ShareKind::Screen);
+        list_targets(
+            &mut pick,
+            ShareTargets {
+                withheld: true,
+                ..ShareTargets::default()
+            },
+        );
+        assert!(pick.withheld);
+        assert_eq!(pick.selected, None);
+        list_targets(&mut pick, desktop());
+        assert!(!pick.withheld);
+        assert!(pick.selected.is_some());
     }
 
     #[test]

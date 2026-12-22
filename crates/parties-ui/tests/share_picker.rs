@@ -245,6 +245,28 @@ fn nothing_is_shared_while_nothing_is_chosen() {
     assert!(!shell.has_class("share-start", "inert"));
 }
 
+#[test]
+fn a_screen_that_may_not_be_recorded_is_said_in_place_of_the_sources() {
+    let mut state = fixtures::glass_share(&Pictures::none());
+    let picker = state.share.as_mut().expect("the dialog is open");
+    picker.sources.clear();
+    picker.selected = None;
+    picker.withheld = true;
+    let mut shell = Harness::with(state);
+    assert!(!shell.exists("share-empty"));
+    assert_eq!(shell.text("share-count"), "");
+    assert!(shell.has_class("share-start", "inert"));
+    // The sentence takes more than a line, inside the place of the grid.
+    let (place, notice) = (shell.bounds("share-grid"), shell.bounds("share-withheld"));
+    assert_eq!(place, notice);
+    let line = shell.text("share-withheld-text");
+    assert!(line.contains("Privacy & Security"), "{line}");
+    let line = shell.bounds("share-withheld-text");
+    assert!(line.3 > 24.0, "{line:?}");
+    assert!(close(line.0 + line.2 / 2.0, place.0 + place.2 / 2.0));
+    assert!(close(line.1 + line.3 / 2.0, place.1 + place.3 / 2.0));
+}
+
 /// What the element with `id` is made of: its kind, and how many parts it
 /// has.
 fn made_of(shell: &mut Harness, id: &str) -> (String, usize) {

@@ -85,8 +85,8 @@ Options:
                           file dialogs, the file manager and the
                           notifications of the system are then not used:
                           the test plays their part. Implies
-                          `--audio none --video none`, whatever was asked;
-                          `--video patterns` stays.
+                          `--audio none`, whatever was asked, and
+                          `--video none` unless another is asked for.
   -h, --help             Print this text.
   -V, --version           Print the version.
 ";
@@ -290,6 +290,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
         };
     }
     let mut options = Options::default();
+    let mut video_asked = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = |option: &'static str| args.next().ok_or(CliError::MissingValue(option));
@@ -339,6 +340,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
                 };
             }
             "--video" => {
+                video_asked = true;
                 options.video = match value("--video")?.as_str() {
                     "system" => VideoArg::System,
                     "patterns" => VideoArg::Patterns,
@@ -393,12 +395,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
         return Err(CliError::McpNeedsDataDir);
     }
     if options.mcp {
-        // A driven client opens no device of the machine, whatever else
-        // was asked: its microphone, speakers, screens and cameras are the
-        // virtual ones of a test. Test patterns on the codecs of the
-        // machine open none either.
+        // A driven client opens no device of the machine by itself: its
+        // microphone, speakers, screens and cameras are the virtual ones of
+        // a test. A trial of the capture asks for the screens by name.
         options.audio = AudioArg::None;
-        if options.video == VideoArg::System {
+        if !video_asked {
             options.video = VideoArg::None;
         }
     }
@@ -716,20 +717,19 @@ mod tests {
     fn a_driven_client_has_its_own_data_and_a_build_made_for_it() {
         assert_eq!(run(&["--mcp"]), Err(CliError::McpNeedsDataDir));
         assert!(options(&["--data-dir", "trial", "--mcp"]).mcp);
-        // No device of the machine, whatever else the line asks for.
-        let driven = options(&[
-            "--data-dir",
-            "trial",
-            "--mcp",
-            "--audio",
-            "system",
-            "--video",
-            "system",
-        ]);
+        // No microphone and no speakers, whatever else the line asks for;
+        // the screens only when it does.
+        let driven = options(&["--data-dir", "t", "--mcp", "--audio", "system"]);
         assert_eq!(driven.audio, AudioArg::None);
         assert_eq!(driven.video, VideoArg::None);
-        let watching = options(&["--data-dir", "t", "--mcp", "--video", "patterns"]);
-        assert_eq!(watching.video, VideoArg::Patterns);
+        for (asked, video) in [
+            ("none", VideoArg::None),
+            ("patterns", VideoArg::Patterns),
+            ("system", VideoArg::System),
+        ] {
+            let driven = options(&["--video", asked, "--data-dir", "t", "--mcp"]);
+            assert_eq!(driven.video, video);
+        }
         assert!(!options(&["--data-dir", "trial"]).mcp);
         assert_eq!(allow_mcp(true, false), Err(CliError::McpNotBuilt));
         assert_eq!(allow_mcp(true, true), Ok(()));

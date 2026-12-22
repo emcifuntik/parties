@@ -140,6 +140,8 @@ pub struct SharePick {
     /// What can be shared, as the engine last listed it: at most
     /// [`MAX_SHARE_TARGETS`](super::limits::MAX_SHARE_TARGETS).
     pub targets: Vec<ShareTarget>,
+    /// The user does not let the program record the screen.
+    pub withheld: bool,
     /// The number of the last target that was given one.
     pub last_id: u32,
     /// The source that will be shared.
@@ -162,6 +164,7 @@ impl SharePick {
             tab,
             tab_chosen: false,
             targets: Vec::new(),
+            withheld: false,
             last_id: 0,
             selected: None,
             scale: video.share_scale,

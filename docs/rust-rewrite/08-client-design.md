@@ -682,7 +682,7 @@ the delay, and lets echo through in some seconds while it does.
 
 | Stage | Windows | macOS | iOS |
 |---|---|---|---|
-| Screen and window capture | Windows.Graphics.Capture; in-app picker with thumbnails | ScreenCaptureKit; system picker, in-app list where the OS allows | ReplayKit broadcast extension (after launch) |
+| Screen and window capture | Windows.Graphics.Capture; in-app picker with thumbnails | ScreenCaptureKit; in-app picker with thumbnails (macOS 14 and later; names and icons before) | ReplayKit broadcast extension (after launch) |
 | Stream audio | WASAPI process loopback | ScreenCaptureKit audio | With ReplayKit |
 | Camera | Media Foundation | AVFoundation | AVFoundation |
 | Scale and convert | GPU | GPU | GPU |
@@ -694,6 +694,13 @@ a second ahead of its rate. The two hard limits of 1.x are gone: on an Apple
 M5 they left a third to two thirds of the bitrate unused, cost 2 to 9 dB and
 bounded no frame (2026-12-22, `backends::video_toolbox` has the figures). A
 frame of 1440 lines takes about 7.5 ms to encode.
+
+Its capture draws NV12 of BT.709 into buffers of the system, and the encoder
+reads those: nothing is copied and nothing is converted twice. Where the
+share is smaller than the screen, VideoToolbox scales it, and the small
+picture of the user's own preview is made the same way. The picker lists the
+windows on the screen and those in full screen on a desktop of their own; the
+system does not tell other windows elsewhere from hidden and minimised ones.
 
 The encoder thread asks the ported `VideoSendController` before encoding each
 frame (admission) and follows its bitrate decisions. Self-preview shows the
@@ -1084,6 +1091,11 @@ viewer's. It also showed:
   opens the microphone by itself once it may. After "Don't Allow" the
   client says where to change that, and the settings show "Microphone not
   allowed" in the field of the device.
+- **A screen the system withholds.** macOS shows the screen only to a
+  program its user allowed to record it, and counts the answer from the next
+  start of the program. Opening the share dialog makes the system ask; until
+  the client may, the dialog says in place of the sources where that is
+  changed.
 - **A client without a microphone** joins a room, says "The microphone
   cannot be used." once, and hears and watches like any other. The
   settings still named an input device "System default" there. Fixed:
@@ -3352,7 +3364,7 @@ implementations. What the table leaves open and the shell settles:
 | Camera on macOS and iOS | AVFoundation capture, Phase 3 (macOS) and Phase 6 (iOS) |
 | Multi-stream viewing on Apple | Same grid as Windows, Phase 3 |
 | Chat attachments on Apple | Cross-platform file dialogs and the iOS document picker, Phase 4 |
-| In-app share picker on macOS | Where ScreenCaptureKit permits, Phase 3 |
+| In-app share picker on macOS | Done with ScreenCaptureKit (section 5.1) |
 | iOS publishing (screen, camera) | Camera in Phase 6; screen through ReplayKit after launch |
 | CallKit and notifications on iOS | Phase 6 |
 | Localisation | Done for every platform the window runs on (section 6.3); a macOS or iOS shell takes its own texts from `l10n/` in the same way |

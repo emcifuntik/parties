@@ -11,14 +11,18 @@
 //! |---|---|---|---|
 //! | Moving test pattern | [`synthetic`] | All | Complete, tested; for tests and a headless client |
 //! | Screen or window | `windows::screen` | Windows | Windows Graphics Capture; ran once on a real machine (a monitor, 2026-11-15), its tests are ignored (they need the screen) |
+//! | Screen or window | `macos::screen` | macOS | ScreenCaptureKit; its tests are ignored (they need the screen and its user's permission) and passed on a real Mac (2026-12-22) |
 //! | Camera | `windows::camera` | Windows | Media Foundation; written and compiled, never run (it needs a camera) |
 //! | What can be shared | [`targets`], `windows::enumerate` | Windows | The picker's lists; the filters are pure and tested on scripted lists, the enumeration itself ran once on a real machine and has no test that runs |
 //! | Small pictures of what can be shared | [`thumbnail`], `windows::thumbnail` | Windows | GDI: the desktop's picture for a display, `PrintWindow` for a window, the window's icon. The sizes and the pixel arithmetic are pure and tested; the GDI path is tested on a bitmap in memory; taking a picture of the real screen or of a real window is `#[ignore]`d and was not run |
+//! | The lists, pictures and icons of the picker | `macos::enumerate`, `macos::thumbnail` | macOS | ScreenCaptureKit; tried with the capture |
 //!
 //! The sound of a shared screen or window is not captured here: see
 //! [`crate::stream_audio`].
 
 pub mod camera_format;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod synthetic;
 pub mod targets;
 pub mod thumbnail;
@@ -58,8 +62,9 @@ pub struct SourceRequest {
 /// One captured picture.
 #[derive(Clone, Debug)]
 pub struct CapturedFrame {
-    /// The picture: a Direct3D 11 texture from Windows capture, planes in
-    /// memory from the synthetic source.
+    /// The picture: a Direct3D 11 texture from Windows capture, a CoreVideo
+    /// buffer from that of macOS, planes in memory from the synthetic
+    /// source.
     pub frame: GpuFrame,
     /// When it was captured, on [`crate::clock::now_us`].
     pub capture_us: i64,
@@ -99,6 +104,12 @@ pub enum SourceError {
     /// The source cannot be used on this machine or now.
     #[error("the source is not available: {0}")]
     Unavailable(&'static str),
+    /// The user does not let the program record the screen.
+    #[error("the user does not let the program record the screen")]
+    NotAllowed,
+    /// The user ended the capture with a control of the system.
+    #[error("the user ended the capture in the system")]
+    Stopped,
     /// A call into the operating system failed.
     #[error("{operation} failed with code {code:#x}")]
     Platform {

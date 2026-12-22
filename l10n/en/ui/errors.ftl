@@ -246,6 +246,13 @@ capture-device-lost = The capture device was lost.
 capture-unavailable = It cannot be captured on this device.
 capture-refused = The system did not start the capture.
 capture-failed = It could not be captured.
+
+# On a Mac: the path is the one of its System Settings.
+capture-not-allowed-mac = Parties may not record the screen. Allow it in System Settings, under Privacy & Security, Screen & System Audio Recording, then start Parties again.
+
+# The user ended the share with a control of the system: the menu bar of a Mac.
+capture-stopped = You stopped sharing in the menu bar.
+
 camera-preview-gone = The camera is not there any more. The preview has stopped.
 camera-preview-failed = The camera could not be opened. Another app may be using it.
 video-error-no-room = Join a voice room first.

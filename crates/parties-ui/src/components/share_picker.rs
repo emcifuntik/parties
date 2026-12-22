@@ -50,6 +50,9 @@ pub(crate) fn size(room: f32) -> (f32, f32) {
 }
 const PADDING: f32 = 24.0;
 const GAP: f32 = 12.0;
+/// How wide the sentence is that stands for the sources when the program
+/// may not see them.
+const WITHHELD: f32 = 420.0;
 /// A source: its picture, its name and what it shows.
 const TILE: (f32, f32) = (216.0, 172.0);
 const PREVIEW: f32 = 112.0;
@@ -273,6 +276,25 @@ fn sources(tokens: &Tokens, model: &ShellModel, picker: &SharePicker, dialog: f3
     let two_rows = TILE.1 * 2.0 + GAP;
     let height = two_rows - (SIZE.1 - dialog).max(0.0);
     let place = Column::new().id("share-grid").width(FILL).height(height);
+    if picker.withheld {
+        return place.child(
+            Row::new()
+                .id("share-withheld")
+                .width(FILL)
+                .height(FILL)
+                .align_items(Alignment::Center)
+                .justify(Justify::Center)
+                .child(
+                    paragraph(
+                        TextRole::Detail,
+                        tokens.text_muted,
+                        msg::capture_not_allowed_mac(),
+                    )
+                    .id("share-withheld-text")
+                    .width(WITHHELD),
+                ),
+        );
+    }
     if listed.is_empty() {
         return place.child(
             Row::new()

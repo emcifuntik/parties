@@ -365,6 +365,9 @@ fn source_error_text(error: &SourceError) -> &'static str {
         SourceError::DeviceLost => msg::capture_device_lost(),
         SourceError::Unavailable(_) => msg::capture_unavailable(),
         SourceError::Platform { .. } => msg::capture_refused(),
+        // Only macOS asks its user.
+        SourceError::NotAllowed => msg::capture_not_allowed_mac(),
+        SourceError::Stopped => msg::capture_stopped(),
         // A reason a later version of the capture names.
         _ => msg::capture_failed(),
     }

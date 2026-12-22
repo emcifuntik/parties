@@ -10,7 +10,8 @@
 //! |---|---|---|---|
 //! | [`VideoHost::synthetic`] | Test patterns | Software | The default: what a headless client and every test run on. It opens no device and no GPU |
 //! | [`VideoHost::system`] (Windows) | Windows Graphics Capture, Media Foundation cameras, test patterns | Hardware first; H.265 decoded while a hardware decoder of it can be made | Shared a real monitor and decoded it with NVDEC (2026-11-15); windows and cameras have not run. Its tests need the screen, a camera and the GPU; its H.265 probe ran in `parties-encdec`'s hardware tests |
-//! | [`VideoHost::patterns`] | Test patterns | As `system` | A trial that watches as a user does and shows nothing of the machine; the host of a Mac, which has no capture yet |
+//! | [`VideoHost::system`] (macOS) | ScreenCaptureKit, test patterns; no cameras yet | As on Windows | Its tests need the screen |
+//! | [`VideoHost::patterns`] | Test patterns | As `system` | A trial that watches as a user does and shows nothing of the machine |
 //!
 //! Making a host touches nothing: no device is listed, opened or asked for
 //! before a caller lists the targets or starts a share, a codec only
@@ -655,7 +656,7 @@ mod system {
                 // A machine whose cameras cannot be listed has none to
                 // offer.
                 cameras: enumerate::cameras().unwrap_or_default(),
-                synthetic: Vec::new(),
+                ..ShareTargets::default()
             }
         }
 
@@ -764,7 +765,105 @@ mod system {
     }
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "macos")]
+mod system {
+    //! The video of a Mac. No test runs it: everything here looks at the
+    //! screen, and only where its user allowed that.
+
+    use parties_video::source::macos::screen::ScreenSource;
+    use parties_video::source::macos::{CaptureTarget, enumerate, thumbnail as pictures};
+
+    use super::{
+        Codec, CodecSet, Codecs, OpenedSource, ShareSource, ShareTargets, SourceError,
+        SyntheticSources, Thumbnail, ThumbnailError, VideoHost, VideoSources,
+    };
+
+    /// The screens and windows of macOS through ScreenCaptureKit. Test
+    /// patterns open too, and are not listed. A Mac has no cameras here
+    /// yet.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct SystemSources;
+
+    impl SystemSources {
+        fn capture(target: CaptureTarget) -> OpenedSource {
+            OpenedSource {
+                source: Box::new(ScreenSource::new(target)),
+                // The encoder needs no device to read the pictures.
+                device: None,
+                scaler: Some(ScreenSource::scaler_factory()),
+                preview: Some(ScreenSource::preview_reader_factory()),
+            }
+        }
+    }
+
+    impl VideoSources for SystemSources {
+        fn targets(&self) -> ShareTargets {
+            match enumerate::targets() {
+                Ok((screens, windows)) => ShareTargets {
+                    screens,
+                    windows,
+                    ..ShareTargets::default()
+                },
+                // The picker says so for as long as it is open, and asks
+                // again and again.
+                Err(SourceError::NotAllowed) => ShareTargets {
+                    withheld: true,
+                    ..ShareTargets::default()
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "the screens and windows could not be listed");
+                    ShareTargets::default()
+                }
+            }
+        }
+
+        fn open(&self, source: &ShareSource) -> Result<OpenedSource, SourceError> {
+            match source {
+                ShareSource::Screen { id } => Ok(Self::capture(CaptureTarget::Display(*id))),
+                ShareSource::Window { id, .. } => Ok(Self::capture(CaptureTarget::Window(*id))),
+                ShareSource::Camera { .. } => Err(SourceError::Unavailable(
+                    "cameras are not captured on macOS yet",
+                )),
+                ShareSource::Synthetic(_) => SyntheticSources::open_pattern(source),
+            }
+        }
+
+        fn thumbnail(&self, source: &ShareSource) -> Result<Thumbnail, ThumbnailError> {
+            match source {
+                ShareSource::Screen { id } => pictures::of_screen(*id),
+                ShareSource::Window { id, .. } => pictures::of_window(*id),
+                ShareSource::Camera { .. } => Err(ThumbnailError::Unavailable(
+                    "a camera is not opened for a small picture",
+                )),
+                ShareSource::Synthetic(_) => SyntheticSources.thumbnail(source),
+            }
+        }
+
+        fn icon(&self, source: &ShareSource) -> Option<Thumbnail> {
+            match source {
+                ShareSource::Window { process_id, .. } => pictures::icon_of_process(*process_id),
+                _ => None,
+            }
+        }
+
+        fn thumbnail_backend(&self) -> &'static str {
+            pictures::BACKEND
+        }
+    }
+
+    impl VideoHost {
+        /// The video of a Mac: screens and windows through
+        /// ScreenCaptureKit, and the built-in codecs, hardware first. It
+        /// tells a room what it decodes as [`VideoHost::patterns`] does.
+        #[must_use]
+        pub fn system() -> Self {
+            Self::new(Codecs::builtin(), Self::software_decode(), SystemSources)
+                .with_hardware_decode(CodecSet::of(Codec::H265))
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 pub use self::system::SystemSources;
 
 #[cfg(test)]

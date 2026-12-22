@@ -124,7 +124,7 @@ fn desk() -> ShareTargets {
             id: "usb#cam".to_owned(),
             name: "Integrated camera".to_owned(),
         }],
-        synthetic: Vec::new(),
+        ..ShareTargets::default()
     }
 }
 

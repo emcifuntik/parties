@@ -14,6 +14,9 @@ pub struct SharePicker {
     pub tab: ShareKind,
     /// Everything that can be shared, of every kind.
     pub sources: Vec<ShareSource>,
+    /// The user does not let the program record the screen: nothing is
+    /// listed, and the dialog says where that is changed.
+    pub withheld: bool,
     /// The source that will be shared.
     pub selected: Option<u32>,
     /// "1440p", "60 fps", "Automatic (AV1)": what the lists under the grid
@@ -47,8 +50,12 @@ impl SharePicker {
             .find(|source| source.id == id && source.kind == self.tab)
     }
 
-    /// "6 windows open", "1 screen", "No screens".
+    /// "6 windows open", "1 screen", "No screens"; nothing while the
+    /// program may not see what there is.
     pub fn count_line(&self) -> String {
+        if self.withheld {
+            return String::new();
+        }
         let count = self.listed().len();
         match self.tab {
             ShareKind::Screen => msg::share_screens_count(count),
@@ -119,6 +126,7 @@ mod tests {
                 source(2, ShareKind::Window),
                 source(3, ShareKind::Window),
             ],
+            withheld: false,
             selected: Some(3),
             resolution: String::new(),
             frame_rate: String::new(),
@@ -132,6 +140,10 @@ mod tests {
         picker.tab = ShareKind::Screen;
         assert_eq!(picker.count_line(), "1 screen");
         assert_eq!(picker.chosen(), None, "the choice is of another kind");
+        // There are screens; the program does not see them.
+        picker.withheld = true;
+        assert_eq!(picker.count_line(), "");
+        picker.withheld = false;
         picker.sources.clear();
         assert_eq!(picker.count_line(), "No screens");
     }

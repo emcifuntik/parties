@@ -1080,6 +1080,7 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
         room: room.to_owned(),
         tab,
         sources,
+        withheld: false,
         selected,
         resolution: "1440p".to_owned(),
         frame_rate: msg::common_fps(60),

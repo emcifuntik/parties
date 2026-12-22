@@ -215,6 +215,9 @@ pub struct ShareTargets {
     pub cameras: Vec<CameraTarget>,
     /// Test patterns.
     pub synthetic: Vec<SyntheticTarget>,
+    /// The user does not let the program record the screen, so there are no
+    /// displays and no windows in the lists. Only macOS asks them.
+    pub withheld: bool,
 }
 
 /// What to share: one row of [`ShareTargets`].
