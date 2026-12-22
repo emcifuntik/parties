@@ -5,9 +5,8 @@ name: Rust
 
 on:
   push:
-    # The branch of the rewrite until it is merged: the only place where it is
-    # built for macOS and Linux.
-    branches: [main, feature/rust-rewrite]
+    # A branch is built through its pull request.
+    branches: [main]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -17,6 +16,8 @@ on:
       - "crates/**"
       - "l10n/**"
       - ".github/workflows/rust.yml"
+      - ".github/scripts/**"
+      - "scripts/**"
   pull_request:
     branches: [main]
     paths:
@@ -28,6 +29,8 @@ on:
       - "crates/**"
       - "l10n/**"
       - ".github/workflows/rust.yml"
+      - ".github/scripts/**"
+      - "scripts/**"
 
 permissions:
   contents: read
@@ -56,6 +59,7 @@ jobs:
       # rust-toolchain.toml selects the toolchain and its components.
       - run: rustup show
       - run: cargo fmt --all --check
+      - run: pwsh scripts/check-limits.ps1
 
   check:
     strategy:
@@ -78,8 +82,15 @@ jobs:
             packages: --workspace --exclude parties-ui --exclude parties-desktop --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
     steps:
+      # The token may write packages: only the two steps that need it get it,
+      # not the build scripts of the dependencies.
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       # `partiesctl` plays sound through ALSA.
       - name: Libraries
         if: runner.os == 'Linux'
@@ -87,14 +98,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake libasound2-dev pkg-config
       - run: rustup show
-      - uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: rust-2-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/macos/patch-lurq.sh') }}
-          restore-keys: rust-2-${{ matrix.os }}-
+      # The dependencies are compiled once for a Cargo.lock and kept in the
+      # packages of the repository. Without them the build only takes longer.
+      - uses: oras-project/setup-oras@v2
+      - name: Compiled dependencies
+        id: deps
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/deps-cache.sh pull ${{ matrix.os }}
       # The assembly of the AV1 decoder, on x86 only.
       - name: Assembler
         if: matrix.os == 'macos-15-intel'
@@ -124,6 +136,18 @@ jobs:
         if: ${{ failure() && steps.clippy.outcome == 'failure' }}
         run: python3 .github/scripts/annotate.py Clippy "$RUNNER_TEMP/clippy.log"
       # Also when clippy found something: one run says all there is to fix.
+      - name: Build of the tests
+        if: ${{ !cancelled() }}
+        id: build
+        run: cargo test ${{ matrix.packages }} --locked --no-run 2>&1 | tee "$RUNNER_TEMP/build.log"
+      # Before the tests, so that a test that fails or hangs does not cost the
+      # next run its dependencies. A fork may read them and not write.
+      - name: Keep the compiled dependencies
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.deps.outputs.exact != 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/deps-cache.sh push ${{ matrix.os }}
       - name: Test
         if: ${{ !cancelled() }}
         id: test
@@ -139,5 +163,20 @@ jobs:
         id: fuzz
         run: cargo test -p parties-fuzz --no-default-features --locked --no-fail-fast 2>&1 | tee -a "$RUNNER_TEMP/test.log"
       - name: What the tests found
-        if: ${{ failure() && (steps.test.outcome == 'failure' || steps.keystore.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
-        run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/test.log"
+        if: ${{ failure() && (steps.build.outcome == 'failure' || steps.test.outcome == 'failure' || steps.keystore.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
+        run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/$([ -f "$RUNNER_TEMP/test.log" ] && echo test.log || echo build.log)"
+
+  # Three states of the dependencies for each of the four systems.
+  prune:
+    needs: check
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash .github/scripts/deps-cache.sh prune 12

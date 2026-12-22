@@ -10,6 +10,7 @@ document sets the bar for that.
 
 | Gate | Tool | Fails the build when |
 |---|---|---|
+| Limits | `scripts/check-limits.ps1` | A source file over 600 lines or a line over 150 characters; a file that was longer when the limits came grew (`scripts/limits-baseline.txt`) |
 | Formatting | `cargo fmt --check` | Any diff |
 | Lints | `cargo clippy`, workspace lint table | Any warning; `unsafe` outside the allowed crates; `unwrap`/`expect` on network-derived data in server and protocol crates |
 | Dependencies | `cargo deny` | A licence outside the allow-list, a known advisory, a duplicate or banned crate, a non-registry source |
@@ -21,6 +22,49 @@ document sets the bar for that.
 
 Today CI builds the C++ tree and runs one test. The Rust CI runs the whole
 suite on every platform it can.
+
+On the machine of a developer or an agent the gate is
+`scripts/gate.ps1`: limits, formatting and lints of the packages a change
+touches, and of the tests only those it adds or alters. The whole suite is
+CI's: it takes ten minutes and more, and runs locally only when somebody
+wants it to.
+
+### 1.1 Builds that do not start from nothing
+
+- **Locally: sccache.** `cargo install sccache --locked --no-default-features`,
+  and in `.cargo/config.toml` of the checkout, which git ignores:
+
+  ```toml
+  [build]
+  rustc-wrapper = "sccache"
+
+  [target.x86_64-pc-windows-msvc]
+  rustflags = ["-Clink-arg=/Brepro"]
+
+  [env]
+  SCCACHE_DIR = "<a folder>"
+  SCCACHE_CACHE_SIZE = "30G"
+  SCCACHE_BASEDIRS = "<home>/.cargo/registry"
+  ```
+
+  Every worktree below the checkout finds that file too, so a new build
+  directory takes what another one has compiled. The last two parts are
+  what makes it work on Windows. Without `/Brepro` each build of a
+  procedural macro carries the time it was linked at, and all that uses
+  one, lurq among them, misses. With a base directory named, whichever it
+  is, sccache leaves the build directory out of the comparison. Measured
+  on 2026-12-22, lurq and what it needs in a new directory: 160 s without
+  the cache, 28 s from it; in a directory of the same path 8 s. `cargo
+  clippy` is not cached. Crates that are compiled
+  incrementally, which are the members of the workspace in a `dev` build,
+  are not cached; `CARGO_INCREMENTAL=0` caches them as well. `sccache
+  --show-stats` says what it did.
+- **On GitHub: a package.** The compiled dependencies are an artifact of the
+  container registry, `ghcr.io/<owner>/parties-rust-deps`, one tag for each
+  system and state of `Cargo.lock` (`.github/scripts/deps-cache.sh`). The
+  cache of the actions holds 10 GB for a repository, which the four systems
+  and the C++ build outgrow. Only builds of this repository write it; a
+  pull request from a fork reads it.
 
 ## 2. Test strategy
 
