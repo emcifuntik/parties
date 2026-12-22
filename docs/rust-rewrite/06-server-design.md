@@ -32,7 +32,8 @@ parts in more detail:
 | Connection task | One per connection | Handshake state machine, control stream parsing, rate limits, outbox, media ingress for that peer |
 | World task | Exactly one | All community state; authorization; event fan-out; routing snapshots |
 | Track forwarder | One per published video track | Ingress reorder buffer, per-viewer gates, keyframe request coalescing |
-| Storage thread | One writer thread, small reader pool | SQLite |
+| Storage | The world's own connection, on its thread: every write, and the reads of a bounded page | SQLite |
+| Search thread | One, with a queue of 16 | A read-only connection to the same database (section 5.2) |
 | File workers | Blocking pool | Streaming uploads and downloads to and from disk |
 | Maintenance task | Timer | Retention, quota, expiry of bans, join codes, timeouts and address records |
 
@@ -47,10 +48,15 @@ flowchart TD
     C -- yes --> R[refuse]
     C -- no --> D{Address validated?}
     D -- yes --> ACC[accept]
-    D -- no --> E{Under load, or always-validate set?}
+    D -- no --> E{Under load, always_retry set, or an attempt of this address without a proof under way?}
     E -- yes --> RT[retry]
     E -- no --> ACC
 ```
+
+An attempt that has not proved its address counts towards the global cap
+and holds the one place such attempts have for their address; it is no
+connection of the address. So whoever forges the address of a member costs
+that member one round trip and nothing else.
 
 Counters are kept per address (per /64 for IPv6) in a fixed-size table.
 Addresses with recent authentication failures are delayed here, before a
@@ -154,9 +160,28 @@ One command at a time:
 
 Because persistence is synchronous from the world's point of view, the
 storage thread must be fast: prepared statements, WAL mode, small
-transactions. Requests that read a lot (history, search, audit log, member
-pages) do not go through the world's write path at all; they are authorized
-by the world and executed on the reader pool.
+transactions. The reads of a page (history, audit log, members) follow an
+index, are bounded by the size of the page, and run on the world's thread
+too; a pool of readers for them is not built.
+
+A **search** is different: how long it takes depends on what the words are
+and how often they occur. It runs on a thread of its own with a read-only
+connection (`net::search`, `storage::search`):
+
+1. The world checks the permission and the limits and names the channels
+   the member may search. At most 16 words are taken, counted by the
+   tokenizer of the index.
+2. The thread asks the index for messages with all of the words, and checks
+   phrases itself: a phrase that matches nothing keeps FTS5 busy where it
+   cannot be interrupted. After 1 s the search is stopped.
+3. The answer goes back through the world, which checks the permission
+   **again** and reads the messages itself: a channel the member lost
+   meanwhile, and a message that was deleted, are not in the answer. A
+   member who may not search any more gets the refusal a new search would
+   get.
+
+At most 16 searches wait; a member has at most two under way over all of
+their connections. What does not fit is answered with `RATE_LIMITED`.
 
 The first pass of `parties-server` (2026-11-14) builds the world as a plain
 value with no task around it: the task that owns it calls it with the
@@ -205,7 +230,8 @@ For each inbound audio datagram the connection task:
 3. Applies the per-track packet rate cap.
 4. In rooms above the speaker limit, consults the room's loudest-speaker set,
    maintained from the `level` byte with hysteresis, and drops audio from
-   members outside it.
+   members outside it. **Not built yet:** the limit is stored and carried
+   with the routes, and every speaker is forwarded.
 5. Sends the same buffer to each recipient's connection.
 
 Each connection's datagram send buffer is sized for roughly 200 ms of audio.
@@ -400,7 +426,7 @@ size.
   backups/              pre-migration, scheduled and manual backups, owner-only: each a database, with the key in it
   logs/                 the log, only where the server is a Windows service (section 10.1)
   server.toml           optional: the configuration, read when no --config names another
-  tls/                  optional CA-issued certificate chain and key
+  tls/                  not built yet: optional CA-issued certificate chain and key
   server.lock           locked while a server or an offline command uses the directory
 ```
 
@@ -466,10 +492,15 @@ format = "text"          # or "json"
 max_connections = 2000
 max_unauthenticated = 200
 max_file_storage_gb = 50
+max_new_identities_per_address = 100   # new members a day from one address without a join code; 0: no limit
 
-[tls]                    # optional: CA-issued certificate
-cert_chain = "tls/fullchain.pem"
-private_key = "tls/privkey.pem"
+[transport]
+always_retry = false     # true: every connection proves its address first, for one more round trip
+
+# Not built yet: a server with this section does not start.
+# [tls]                  # optional: CA-issued certificate
+# cert_chain = "tls/fullchain.pem"
+# private_key = "tls/privkey.pem"
 
 [owner]                  # optional: without it the first join code decides
 key = "<identity key>"   # names the owner once; the recorded owner then stands until `owner reset`
@@ -534,7 +565,7 @@ service yet**).
 |---|---|
 | Name and account | `PartiesServer`, under the virtual account `NT SERVICE\PartiesServer`: Windows makes it with the service, it has no password, and it has no rights over other services, unlike `LocalService`, which many share |
 | Data directory | `%ProgramData%\Parties`, or the one `--data-dir` names at the installation. It is written into the command line of the service. `server.toml` is read from it; the service takes no `--config` |
-| Its access list | Every user can make directories in `%ProgramData%`, so one that is there is not trusted for that: `install` makes `Administrators` the owner of all of it and leaves access to the service's account, `SYSTEM` and `Administrators` only. It refuses a drive root, a link, and a directory that holds anything a server does not keep in one, since those permissions would be lost |
+| Its access list | Every user can make directories in `%ProgramData%`, so one that is there is not trusted for that: `install` makes `Administrators` the owner of all of it and leaves access to the service's account, `SYSTEM` and `Administrators` only. It refuses a drive root, a link, and a directory that holds anything a server does not keep in one, since those permissions would be lost. It also refuses one in which anything belongs to an account other than `Administrators`, `SYSTEM`, the one that installs and the service's own, and names it: whoever prepared the directory could have put a database into it that makes them the owner. The owners are read with .NET through Windows PowerShell, once before the service is registered and once more after the directory is closed to others |
 | The executable | Stays where it is. One in a user's profile is refused (the account cannot read it there); one outside `Program Files` is installed with a warning, because whoever can replace it runs as the service |
 | States | "Running" is reported when the server listens, not when the process starts; `service start` waits for it and fails when the server stops instead. The stop, and the notice Windows gives before a shutdown (30 s, not the 5 s of the shutdown itself), run the same shutdown as Ctrl+C |
 | Failure | A crash, and a stop with an error, start the service again after 5 s, 30 s, then every 5 minutes |

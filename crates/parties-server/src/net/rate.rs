@@ -1,7 +1,8 @@
 //! The rate classes of requests, per connection
 //! (`docs/rust-rewrite/03-protocol-v2.md` section 9, "Rate classes").
 //!
-//! Every request is charged to its class before the world sees it. A
+//! Every request is charged to its class before the world sees it, also one
+//! this version does not know ([`rate_class`]). A
 //! request over the budget of its class is answered `RATE_LIMITED` with
 //! `retry_after_ms` and costs the world nothing; [`RATE_LIMIT_STRIKES`]
 //! such answers within [`RATE_LIMIT_STRIKE_WINDOW`] are "sustained abuse"
@@ -11,8 +12,18 @@
 
 use parties_media::TokenBucket;
 use parties_proto::limits::RateClass;
+use parties_proto::request::RequestKind;
 
 use super::limits::{RATE_LIMIT_STRIKE_WINDOW, RATE_LIMIT_STRIKES};
+
+/// The class a request is charged to. A frame whose body this version does
+/// not know is refused by the world, which costs it a command, so it is
+/// charged as well: to the class with the smallest budget, since nothing
+/// says what the request is.
+#[must_use]
+pub fn rate_class(kind: Option<RequestKind>) -> RateClass {
+    kind.map_or(RateClass::Search, |kind| kind.rate_class())
+}
 
 /// What to do with a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +108,20 @@ impl RequestRates {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_nobody_knows_has_the_smallest_budget() {
+        let unknown = rate_class(None).limit();
+        for class in RateClass::ALL {
+            let limit = class.limit();
+            assert!(unknown.burst <= limit.burst, "{class:?}");
+            assert!(unknown.interval() >= limit.interval(), "{class:?}");
+        }
+        assert_eq!(
+            rate_class(Some(RequestKind::SendMessage)),
+            RateClass::ChatSend
+        );
+    }
 
     #[test]
     fn a_burst_passes_then_the_class_is_limited_with_a_retry_time() {

@@ -505,6 +505,21 @@ async fn only_so_many_uploads_run_at_once() {
     server.shutdown().await;
 }
 
+/// Windows warns before it runs a file that came from elsewhere, when the
+/// file says that it did. A download says so, and says nothing of where
+/// from.
+#[cfg(windows)]
+#[track_caller]
+fn assert_marked_as_downloaded(path: &Path) {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let mark = std::fs::read_to_string(stream).expect("the mark");
+    assert_eq!(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+#[cfg(not(windows))]
+fn assert_marked_as_downloaded(_: &Path) {}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_download_is_checked_against_its_attachment() {
     let dir = TempDir::new("download");
@@ -528,6 +543,7 @@ async fn a_download_is_checked_against_its_attachment() {
         }
     );
     assert_eq!(std::fs::read(&good).expect("the file"), bytes);
+    assert_marked_as_downloaded(&good);
     let entries: Vec<_> = std::fs::read_dir(dir.path())
         .expect("the directory")
         .map(|entry| entry.expect("an entry").file_name())
@@ -599,6 +615,7 @@ async fn a_download_continues_behind_a_partial_file() {
         TransferStatus::Done
     );
     assert_eq!(std::fs::read(&target).expect("the file"), bytes);
+    assert_marked_as_downloaded(&target);
     assert!(!exists(&part_of(&target)));
     assert_eq!(server.asked().download_offsets, [MIB as u64]);
 

@@ -429,7 +429,7 @@ fn read_config(path: &Path) -> Result<String, LoadError> {
 pub fn describe(config: &Config) -> String {
     let addresses: Vec<String> = config.addresses.iter().map(ToString::to_string).collect();
     format!(
-        "configuration file: {}\nlisten: {} port {}\npublic address: {}\ndata directory: {}\nlog: {:?} as {:?}\nceilings: {} connections, {} unauthenticated, {} GB of files{}\nowner: {}\ncongestion control of what the server sends: {}",
+        "configuration file: {}\nlisten: {} port {}\npublic address: {}\ndata directory: {}\nlog: {:?} as {:?}\nceilings: {} connections, {} unauthenticated, {} GB of files{}\nnew members a day from one address without a join code: {}\nowner: {}\ncongestion control of what the server sends: {}\nretry: {}",
         config.file.as_ref().map_or_else(
             || "none: the defaults and the environment (server.toml in the data directory is read when there is one)".to_owned(),
             |file| file.display().to_string(),
@@ -451,11 +451,20 @@ pub fn describe(config: &Config) -> String {
         } else {
             ""
         },
+        match config.max_new_identities_per_address {
+            0 => "no limit".to_owned(),
+            max => max.to_string(),
+        },
         config.owner_key.as_ref().map_or_else(
             || "whoever joins with the first join code, once; the recorded owner from then on".to_owned(),
             |key| format!("{key}, while the server has no owner; the recorded owner from then on"),
         ),
         config.congestion.name(),
+        if config.always_retry {
+            "every connection proves its address first"
+        } else {
+            "under load, and for an address with an unproven attempt"
+        },
     )
 }
 

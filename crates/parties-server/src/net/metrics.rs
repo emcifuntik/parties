@@ -16,6 +16,7 @@
 //! | `parties_sessions` | gauge | Sessions signed in |
 //! | `parties_admission_total{decision}` | counter | Connection attempts: `accepted`, `retried`, and `refused_<reason>` |
 //! | `parties_handshakes_total{result}` | counter | Accepted attempts that became a session, failed to authenticate, or were abandoned |
+//! | `parties_newcomers_refused_total` | counter | Newcomers the join policy would have admitted, from an address that had made its members of the day |
 //! | `parties_requests_total{kind,status}` | counter | Requests answered by the world, by kind and status class (`ok`, `refused`, `rate_limited`, `error`) |
 //! | `parties_requests_rate_limited_total` | counter | Requests refused by the connection for their rate class |
 //! | `parties_audio_forwarded_total` | counter | Audio datagrams forwarded, per recipient |
@@ -252,6 +253,16 @@ pub(crate) fn render(shared: &Shared, gauges: &Gauges, queries: &QueryStats) -> 
         );
     }
 
+    text.header(
+        "parties_newcomers_refused_total",
+        "counter",
+        "Newcomers refused because their address had made its members of the day.",
+    );
+    text.value(
+        "parties_newcomers_refused_total",
+        &[],
+        load(&counters.newcomers_refused),
+    );
     text.header(
         "parties_local_logins_total",
         "counter",

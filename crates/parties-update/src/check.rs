@@ -6,6 +6,7 @@ use semver::Version;
 use crate::choice::{Channel, Decision, Installation, decide};
 use crate::feed::{Feed, FeedError, read_small};
 use crate::manifest::{MAX_MANIFEST_LEN, Manifest, ManifestError, ReleaseKey};
+use crate::signed_at::SignedAt;
 use crate::staging::{StageError, Staged, Staging};
 
 /// Why a check came to no answer. What was staged before stays.
@@ -20,6 +21,15 @@ pub enum CheckError {
     /// The manifest is the one of another channel.
     #[error("the update manifest is of another channel")]
     WrongChannel,
+    /// It was signed before one this installation took already: the feed
+    /// hands out what was replaced.
+    #[error("the update manifest of {offered} is older than the one of {newest} seen before")]
+    Replayed {
+        /// When the refused one was signed.
+        offered: SignedAt,
+        /// When the newest one that was taken was signed.
+        newest: SignedAt,
+    },
     /// The package.
     #[error(transparent)]
     Stage(#[from] StageError),
@@ -69,6 +79,15 @@ impl Checker<'_> {
         if manifest.channel != channel {
             return Err(CheckError::WrongChannel);
         }
+        // Not after the decision: one that offers nothing (a release that
+        // was taken back) counts as well.
+        self.staging
+            .accept(channel, manifest.signed)
+            .map_err(StageError::Disk)?
+            .map_err(|newest| CheckError::Replayed {
+                offered: manifest.signed,
+                newest,
+            })?;
         let package = match decide(&manifest, self.installation) {
             Decision::Update(package) => package,
             Decision::HeldBack => {
@@ -127,6 +146,8 @@ mod tests {
         secret: ReleaseSecret,
         staging: Staging,
         installation: Installation,
+        /// The day the next manifest is signed on.
+        day: u8,
     }
 
     impl World {
@@ -142,6 +163,7 @@ mod tests {
                     platform: "windows-x86_64".to_owned(),
                     rollout: RolloutId([1; 16]),
                 },
+                day: 1,
             }
         }
 
@@ -149,6 +171,8 @@ mod tests {
         fn publish(&mut self, channel: Channel, version: &str, rollout: u8, bytes: &[u8]) {
             let manifest = Manifest {
                 channel,
+                signed: SignedAt::parse(&format!("2026-12-{:02}T10:20:30Z", self.day))
+                    .expect("a moment"),
                 version: crate::parse_version(version).expect("a version"),
                 rollout,
                 packages: vec![Package {
@@ -258,6 +282,68 @@ mod tests {
         };
         assert_eq!(next.version, Version::new(2, 0, 2));
         assert!(!staged.path().exists() && next.path().exists());
+    }
+
+    #[test]
+    fn a_manifest_that_was_replaced_is_refused() {
+        let mut world = World::new();
+        world.day = 5;
+        world.publish(Channel::Stable, "2.0.1", 100, b"has a hole");
+        let replaced = world.shelf.files["stable.manifest"].clone();
+        world.check(Channel::Stable).expect("checked");
+        // The release is taken back, and a check sees that.
+        world.day = 7;
+        world.publish(Channel::Stable, "2.0.1", 0, b"has a hole");
+        let newest = world.shelf.files["stable.manifest"].clone();
+        for _ in 0..2 {
+            // The same one again is no older one.
+            assert!(matches!(
+                world.check(Channel::Stable),
+                Ok(Found::HeldBack(_))
+            ));
+        }
+        // Whoever holds the feed puts the old one back.
+        world.fetched();
+        world
+            .shelf
+            .files
+            .insert("stable.manifest".to_owned(), replaced);
+        let refused = world.check(Channel::Stable);
+        assert!(
+            matches!(refused, Err(CheckError::Replayed { offered, newest }) if offered < newest),
+            "{refused:?}"
+        );
+        assert_eq!(world.fetched(), ["stable.manifest"], "no package");
+        // It is remembered on the disk: another run knows it too.
+        world.staging = Staging::new(world.staging.root().to_owned());
+        assert!(world.check(Channel::Stable).is_err());
+        world
+            .shelf
+            .files
+            .insert("stable.manifest".to_owned(), newest);
+        assert!(world.check(Channel::Stable).is_ok());
+        // Every channel has its own.
+        world.day = 2;
+        world.publish(Channel::Beta, "2.1.0-beta.1", 100, b"beta");
+        assert!(matches!(world.check(Channel::Beta), Ok(Found::Ready(_))));
+    }
+
+    #[test]
+    fn what_was_refused_is_not_remembered() {
+        let mut world = World::new();
+        world.day = 28;
+        world.publish(Channel::Beta, "2.1.0-beta.1", 100, b"beta");
+        let beta = world.shelf.files["beta.manifest"].clone();
+        world.shelf.files.insert("stable.manifest".to_owned(), beta);
+        assert!(world.check(Channel::Stable).is_err());
+        // One of another key: the installation expects the key of today.
+        world.publish(Channel::Stable, "2.0.1", 100, b"of a stranger");
+        world.secret = ReleaseSecret::generate().expect("a key");
+        assert!(world.check(Channel::Stable).is_err());
+        assert_eq!(world.staging.newest(Channel::Stable), None);
+        world.day = 3;
+        world.publish(Channel::Stable, "2.0.1", 100, b"stable");
+        assert!(matches!(world.check(Channel::Stable), Ok(Found::Ready(_))));
     }
 
     #[test]

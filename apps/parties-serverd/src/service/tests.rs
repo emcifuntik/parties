@@ -14,6 +14,7 @@ struct Fake {
     script: RefCell<Vec<State>>,
     calls: RefCell<Vec<String>>,
     created: RefCell<Option<Definition>>,
+    strangers: RefCell<Vec<String>>,
     refuse_access_lists: Cell<bool>,
     refuse_everything: Cell<bool>,
     waited: Cell<Duration>,
@@ -87,6 +88,10 @@ impl System for Fake {
             status.state = State::Stopping;
         }
         Ok(())
+    }
+
+    fn strangers(&self, _: &Path) -> Result<Vec<String>, SystemError> {
+        Ok(self.strangers.borrow().clone())
     }
 
     fn give_data_dir(&self, dir: &Path, account: &str) -> Result<(), SystemError> {
@@ -238,6 +243,47 @@ fn nothing_is_registered_when_something_is_wrong() {
     assert!(matches!(error, ServiceError::System(_)), "{error}");
     assert_eq!(fake.calls().last().map(String::as_str), Some("delete"));
     assert!(fake.service.borrow().is_none());
+}
+
+#[test]
+fn a_data_directory_somebody_else_prepared_is_not_taken() {
+    let temp = TempDir::new("strangers");
+    let place = place(&temp.0);
+    let fake = Fake::default();
+    *fake.strangers.borrow_mut() = vec!["parties.db (belongs to S-1-5-21-1-2-3-1002)".to_owned()];
+    let error = install(&fake, &place, |_| {
+        panic!("a configuration of somebody else is not read")
+    })
+    .expect_err("refused");
+    let text = error.to_string();
+    for said in [
+        "parties.db",
+        "S-1-5-21-1-2-3-1002",
+        "ProgramData",
+        "--data-dir",
+        "/setowner",
+    ] {
+        assert!(text.contains(said), "{said:?} in {text}");
+    }
+    assert_eq!(fake.calls(), Vec::<String>::new());
+    assert!(fake.service.borrow().is_none());
+}
+
+/// The identifier in this source is the one Windows computes. `showsid`
+/// asks nothing of a service and changes nothing.
+#[cfg(windows)]
+#[test]
+fn the_identifier_of_the_service_account_is_the_right_one() {
+    let output = std::process::Command::new("sc.exe")
+        .args(["showsid", SERVICE_NAME])
+        .output()
+        .expect("sc.exe runs");
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        text.split_whitespace()
+            .any(|word| word == SERVICE_ACCOUNT_SID),
+        "{text}"
+    );
 }
 
 #[test]

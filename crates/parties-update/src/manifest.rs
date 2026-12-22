@@ -6,6 +6,7 @@
 //! PARTIES-UPDATE 1
 //! <the signature: 128 hexadecimal digits>
 //! channel stable
+//! signed 2026-12-22T10:20:30Z
 //! version 2.0.1
 //! rollout 25
 //! package windows-x86_64 48211968 <SHA-256: 64 digits> Parties-2.0.1-windows-x86_64-setup.exe
@@ -23,7 +24,7 @@ use semver::Version;
 use zeroize::Zeroizing;
 
 use crate::choice::Channel;
-use crate::{hex, names, parse_version};
+use crate::{SignedAt, hex, names, parse_version};
 
 /// The first line of a manifest.
 const MAGIC: &str = "PARTIES-UPDATE 1";
@@ -72,6 +73,9 @@ pub struct Manifest {
     /// The channel it is published on. It is signed, so that a manifest of
     /// the beta channel cannot be served as one of the stable channel.
     pub channel: Channel,
+    /// When it was signed. A client takes no manifest that is older than
+    /// one it took before ([`crate::staging::Staging::accept`]).
+    pub signed: SignedAt,
     /// The version of the release.
     pub version: Version,
     /// The percentage of installations it is offered to.
@@ -146,8 +150,9 @@ impl Manifest {
     #[must_use]
     pub fn body(&self) -> String {
         let mut text = format!(
-            "channel {}\nversion {}\nrollout {}\n",
+            "channel {}\nsigned {}\nversion {}\nrollout {}\n",
             self.channel.slug(),
+            self.signed,
             self.version,
             self.rollout
         );
@@ -173,6 +178,8 @@ impl Manifest {
         };
         let channel =
             Channel::from_slug(field("channel")?).ok_or(ManifestError::Malformed("the channel"))?;
+        let signed =
+            SignedAt::parse(field("signed")?).ok_or(ManifestError::Malformed("the date"))?;
         let version =
             parse_version(field("version")?).ok_or(ManifestError::Malformed("the version"))?;
         let rollout = field("rollout")?
@@ -187,6 +194,7 @@ impl Manifest {
         }
         let manifest = Self {
             channel,
+            signed,
             version,
             rollout,
             packages,
@@ -353,9 +361,12 @@ mod tests {
         ReleaseSecret(SigningKey::from_bytes(&[seed; 32]))
     }
 
+    const SIGNED: &str = "2026-12-22T10:20:30Z";
+
     fn manifest() -> Manifest {
         Manifest {
             channel: Channel::Stable,
+            signed: SignedAt::parse(SIGNED).expect("a moment"),
             version: Version::new(2, 0, 1),
             rollout: 25,
             packages: vec![Package {
@@ -430,7 +441,8 @@ mod tests {
     #[test]
     fn a_signed_text_is_still_checked() {
         let hash = "07".repeat(32);
-        let head = "channel stable\nversion 2.0.1\nrollout 25\n";
+        let start = format!("channel stable\nsigned {SIGNED}\n");
+        let head = format!("{start}version 2.0.1\nrollout 25\n");
         let line = format!("package windows-x86_64 1234 {hash} a.exe\n");
         let key = secret(1).public();
         assert!(
@@ -438,23 +450,26 @@ mod tests {
         );
         for body in [
             String::new(),
-            head.to_owned(),
+            head.clone(),
             line.clone(),
             // Written another way: a leading zero, two spaces, CRLF, no
             // line end, an empty line, a field twice.
-            format!("channel stable\nversion 2.0.1\nrollout 025\n{line}"),
-            format!("channel  stable\nversion 2.0.1\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1\nrollout 025\n{line}"),
+            format!("channel  stable\nsigned {SIGNED}\nversion 2.0.1\nrollout 25\n{line}"),
             format!("{head}{line}").replace('\n', "\r\n"),
             format!("{head}{}", line.trim_end()),
             format!("{head}\n{line}"),
             format!("{head}{line}\n"),
             format!("rollout 25\n{head}{line}"),
+            // Without a date, and with one that is none.
+            format!("channel stable\nversion 2.0.1\nrollout 25\n{line}"),
+            format!("channel stable\nsigned 2026-12-22\nversion 2.0.1\nrollout 25\n{line}"),
             // Values out of bounds.
-            format!("channel nightly\nversion 2.0.1\nrollout 25\n{line}"),
-            format!("channel stable\nversion 2.0\nrollout 25\n{line}"),
-            format!("channel stable\nversion 2.0.1+x\nrollout 25\n{line}"),
-            format!("channel stable\nversion 2.0.1\nrollout 101\n{line}"),
-            format!("channel stable\nversion 2.0.1\nrollout -1\n{line}"),
+            format!("channel nightly\nsigned {SIGNED}\nversion 2.0.1\nrollout 25\n{line}"),
+            format!("{start}version 2.0\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1+x\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1\nrollout 101\n{line}"),
+            format!("{start}version 2.0.1\nrollout -1\n{line}"),
             format!("{head}package windows-x86_64 0 {hash} a.exe\n"),
             format!("{head}package windows-x86_64 99999999999999999999 {hash} a.exe\n"),
             format!(

@@ -10,6 +10,7 @@
 //! | [`manifest`] | [`Manifest`]: what a release is, its signature, and reading it back. Pure |
 //! | [`choice`] | Whether a manifest offers this installation anything: channel, version, platform, staged rollout. Pure |
 //! | [`config`] | What a build is given: where the feed is, whose signature counts. Pure |
+//! | [`signed_at`] | When a manifest was signed. Pure |
 //! | [`names`] | The rule every file name from outside must keep. Pure |
 //! | [`bundle`] | The package an installer carries: the files of a release. Pure |
 //! | [`feed`] | Fetching from the feed, with a bound on every size |
@@ -25,7 +26,11 @@
 //! 2. The manifest is one file: a signature and the text it signs. The
 //!    signature is checked over the bytes that arrived, before anything of
 //!    them is read ([`Manifest::open`]).
-//! 3. A version that is not newer is refused, whoever signed it.
+//! 3. A manifest that was signed before the newest one this installation
+//!    took from the same channel is refused, so that whoever holds the
+//!    feed cannot hand out one that was replaced
+//!    ([`staging::Staging::accept`]). A version that is not newer is
+//!    refused, whoever signed it.
 //! 4. The package is written into a directory of the user, bounded by the
 //!    size the manifest gives, and hashed on the way
 //!    ([`staging::Staging::receive`]).
@@ -45,12 +50,14 @@ pub mod feed;
 mod hex;
 pub mod manifest;
 pub mod names;
+pub mod signed_at;
 pub mod staging;
 
 pub use choice::{Channel, Decision};
 pub use config::UpdateConfig;
 pub use manifest::{Manifest, Package, ReleaseKey, ReleaseSecret};
 pub use semver::Version;
+pub use signed_at::SignedAt;
 
 /// The longest version this crate takes, as text.
 pub const MAX_VERSION_LEN: usize = 48;

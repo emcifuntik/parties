@@ -27,6 +27,7 @@ use tokio::task::JoinSet;
 use crate::gate::served_by_connection;
 use crate::routing::VideoLimits;
 
+use super::admission::HandshakeEnd;
 use super::files;
 use super::limits::{
     CLOSE_LINGER, LEAVE_LINGER, MAX_REQUESTS_IN_FLIGHT, MAX_VIDEO_FRAMES_IN_FLIGHT,
@@ -34,7 +35,7 @@ use super::limits::{
 };
 use super::media::{AudioRates, Peer, audio_route};
 use super::outbox::{Next, Outbox};
-use super::rate::{Charge, RequestRates};
+use super::rate::{Charge, RequestRates, rate_class};
 use super::video::{Action, ForwardedFrame, LimitReason, PathSampler, VideoPolicer};
 use super::world_task::{AdmitReply, Command, SessionGuard};
 use super::{Counters, Shared};
@@ -43,6 +44,9 @@ use super::{Counters, Shared};
 struct WorldPolicy {
     shared: Arc<Shared>,
     admitted: Option<(Arc<Outbox>, SessionGuard)>,
+    /// The last login was refused for how many members its address has made
+    /// ([`super::limits::MAX_NEW_IDENTITIES_PER_ADDRESS`]).
+    too_many_newcomers: bool,
 }
 
 impl AdmissionPolicy for WorldPolicy {
@@ -55,7 +59,9 @@ impl AdmissionPolicy for WorldPolicy {
         if self.shared.world.send(command).await.is_err() {
             return Admission::Refuse(Refusal::ServerFull);
         }
-        match answer.await {
+        let answer = answer.await;
+        self.too_many_newcomers = matches!(answer, Ok(AdmitReply::TooManyNewcomers));
+        match answer {
             Ok(AdmitReply::Admitted {
                 ok,
                 ready,
@@ -66,22 +72,27 @@ impl AdmissionPolicy for WorldPolicy {
                 Admission::admit(ok, ready)
             }
             Ok(AdmitReply::Refused(refusal)) => Admission::Refuse(refusal),
+            // A join code is what still admits this newcomer.
+            Ok(AdmitReply::TooManyNewcomers) => Admission::Refuse(Refusal::JoinRequired),
             Err(_) => Admission::Refuse(Refusal::ServerFull),
         }
     }
 }
 
 /// Runs a connection that was accepted: the handshake, then the session.
+/// `validated` is whether the client had proved its address by then.
 pub(super) async fn serve(
     shared: Arc<Shared>,
     unauthenticated: Unauthenticated,
     address: SocketAddr,
+    validated: bool,
 ) {
     let ip = address.ip();
     let info = shared.info();
     let mut policy = WorldPolicy {
         shared: Arc::clone(&shared),
         admitted: None,
+        too_many_newcomers: false,
     };
     let result = unauthenticated.handshake(&info, &mut policy).await;
     let session = match result {
@@ -94,12 +105,16 @@ pub(super) async fn serve(
             } else {
                 Counters::add(&shared.counters.handshakes_abandoned);
             }
-            shared.table().handshake_ended(
-                ip,
-                false,
-                error.is_failed_authentication(),
-                shared.now_us(),
-            );
+            // That others behind the address joined today is not held
+            // against it: a member there signs in without a delay.
+            let end = if error.is_failed_authentication() && !policy.too_many_newcomers {
+                HandshakeEnd::Failed
+            } else {
+                HandshakeEnd::Abandoned
+            };
+            shared
+                .table()
+                .handshake_ended(ip, validated, end, shared.now_us());
             tracing::debug!(%error, "handshake failed");
             // An admitted session whose handshake failed ends with the
             // guard here.
@@ -108,7 +123,7 @@ pub(super) async fn serve(
     };
     shared
         .table()
-        .handshake_ended(ip, true, false, shared.now_us());
+        .handshake_ended(ip, validated, HandshakeEnd::Session, shared.now_us());
     if let Some((outbox, guard)) = policy.admitted.take() {
         Counters::add(&shared.counters.sessions_admitted);
         run_session(&shared, session, outbox, guard, ip).await;
@@ -324,37 +339,35 @@ async fn reader(
         };
         shared.traffic.add_in(frame.encoded_len());
         let kind = frame.body.as_ref().map(RequestKind::of);
-        if let Some(kind) = kind {
-            let charge = rates
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .charge(kind.rate_class(), shared.now_us());
-            match charge {
-                Charge::Pass => {}
-                Charge::Limited { retry_after_ms } => {
-                    shared.counters.rate_limited.fetch_add(1, Ordering::Relaxed);
-                    respond(
-                        &outbox,
-                        v2::Response {
-                            request_id: frame.request_id,
-                            status: Some(v2::Status {
-                                retry_after_ms,
-                                ..status(v2::StatusCode::RateLimited, "rate limited")
-                            }),
-                            payload: None,
-                        },
-                    );
-                    continue;
-                }
-                Charge::Close => {
-                    outbox.abort(CloseCode::RateLimited);
-                    return;
-                }
-            }
-            if served_by_connection(kind) {
-                respond(&outbox, link_report(&shared, &peer, frame.request_id));
+        let charge = rates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .charge(rate_class(kind), shared.now_us());
+        match charge {
+            Charge::Pass => {}
+            Charge::Limited { retry_after_ms } => {
+                shared.counters.rate_limited.fetch_add(1, Ordering::Relaxed);
+                respond(
+                    &outbox,
+                    v2::Response {
+                        request_id: frame.request_id,
+                        status: Some(v2::Status {
+                            retry_after_ms,
+                            ..status(v2::StatusCode::RateLimited, "rate limited")
+                        }),
+                        payload: None,
+                    },
+                );
                 continue;
             }
+            Charge::Close => {
+                outbox.abort(CloseCode::RateLimited);
+                return;
+            }
+        }
+        if kind.is_some_and(served_by_connection) {
+            respond(&outbox, link_report(&shared, &peer, frame.request_id));
+            continue;
         }
         let Ok(permit) = Arc::clone(&in_flight).acquire_owned().await else {
             return;
@@ -591,33 +604,32 @@ async fn bulk(context: &StreamContext, mut send: SendStream, recv: RecvStream) {
     let shared = &context.shared;
     shared.traffic.add_in(frame.encoded_len());
     let mut writer = FrameWriter::<v2::Response>::new(send, FrameCodec::BULK);
-    if let Some(kind) = frame.body.as_ref().map(RequestKind::of) {
-        let charge = context
-            .rates
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .charge(kind.rate_class(), shared.now_us());
-        match charge {
-            Charge::Pass => {}
-            Charge::Limited { retry_after_ms } => {
-                shared.counters.rate_limited.fetch_add(1, Ordering::Relaxed);
-                let refusal = v2::Response {
-                    request_id: frame.request_id,
-                    status: Some(v2::Status {
-                        retry_after_ms,
-                        ..status(v2::StatusCode::RateLimited, "rate limited")
-                    }),
-                    payload: None,
-                };
-                if writer.send(&refusal).await.is_ok() {
-                    let _ = writer.stream_mut().finish();
-                }
-                return;
+    let kind = frame.body.as_ref().map(RequestKind::of);
+    let charge = context
+        .rates
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .charge(rate_class(kind), shared.now_us());
+    match charge {
+        Charge::Pass => {}
+        Charge::Limited { retry_after_ms } => {
+            shared.counters.rate_limited.fetch_add(1, Ordering::Relaxed);
+            let refusal = v2::Response {
+                request_id: frame.request_id,
+                status: Some(v2::Status {
+                    retry_after_ms,
+                    ..status(v2::StatusCode::RateLimited, "rate limited")
+                }),
+                payload: None,
+            };
+            if writer.send(&refusal).await.is_ok() {
+                let _ = writer.stream_mut().finish();
             }
-            Charge::Close => {
-                context.outbox.abort(CloseCode::RateLimited);
-                return;
-            }
+            return;
+        }
+        Charge::Close => {
+            context.outbox.abort(CloseCode::RateLimited);
+            return;
         }
     }
     let (reply, answer) = oneshot::channel();

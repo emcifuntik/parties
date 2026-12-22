@@ -12,7 +12,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use parties_desktop::instance::{Answer, Handover};
 use parties_desktop::services::fake::Fakes;
@@ -21,7 +21,7 @@ use parties_desktop::updates::{Pace, UpdateSetup};
 use parties_ui::Command;
 use parties_ui::model::{Onboarding, Prompt, ShellState, UpdateChannel, UpdateState, View};
 use parties_update::feed::{Feed, FeedError};
-use parties_update::{Channel, Manifest, Package, ReleaseSecret, parse_version};
+use parties_update::{Channel, Manifest, Package, ReleaseSecret, SignedAt, parse_version};
 use sha2::{Digest as _, Sha256};
 use support::{TestServer, Wire, settled, setup, shows, soon, start, until};
 
@@ -65,6 +65,7 @@ impl Releases {
         let name = format!("setup-{version}.exe");
         let manifest = Manifest {
             channel,
+            signed: SignedAt::of(SystemTime::now()).expect("a moment"),
             version: parse_version(version).expect("a version"),
             rollout: 100,
             packages: vec![Package {

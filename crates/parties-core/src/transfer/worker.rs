@@ -7,6 +7,9 @@
 //! far it is through a counter the session task samples, and ends with a
 //! typed result. Dropping a step resets its stream with `CANCELLED`.
 //!
+//! A file that was downloaded carries the mark Windows puts on what comes
+//! from the internet.
+//!
 //! Nothing a server sends is trusted here: a reply that does not decode, a
 //! download with other bytes or more bytes than announced, a stream that
 //! says nothing for [`TRANSFER_STALL_TIMEOUT`].
@@ -593,8 +596,27 @@ pub(crate) async fn download(
         let _ = tokio::fs::remove_file(&part).await;
         return Err(TransferError::HashMismatch.into());
     }
+    #[cfg(windows)]
+    mark_as_downloaded(&part).await;
     tokio::fs::rename(&part, &wanted.path).await?;
     Ok(())
+}
+
+/// Writes the mark that says a file came from the internet, which Windows
+/// asks for before it opens a program or a document: the stream
+/// `Zone.Identifier` of the file. It is written before the file has its
+/// name, so that the file is never there without it. It does not say which
+/// server the file is from: whoever gets the file next would read that.
+///
+/// A file system without streams (a memory stick) takes no mark. That is
+/// no reason to lose the download.
+#[cfg(windows)]
+async fn mark_as_downloaded(path: &Path) {
+    let mut stream = OsString::from(path.as_os_str());
+    stream.push(":Zone.Identifier");
+    if let Err(error) = tokio::fs::write(&stream, "[ZoneTransfer]\r\nZoneId=3\r\n").await {
+        tracing::debug!(%error, "a download could not be marked as one");
+    }
 }
 
 /// Where the bytes of a download go as they arrive.

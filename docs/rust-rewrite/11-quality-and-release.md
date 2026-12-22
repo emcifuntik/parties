@@ -59,7 +59,7 @@ Miri or a sanitizer in CI.
 |---|---|
 | Pinned toolchain and lockfile | `rust-toolchain.toml` and `Cargo.lock` are committed; updates are deliberate changes |
 | Licence allow-list | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode; MPL-2.0 case by case. Copyleft and proprietary licences need an explicit, recorded exception (see D-18) |
-| Advisories | `cargo deny` on every change and on a daily schedule against the released lockfile |
+| Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover; a schedule against the lockfile of the last release is still to be added when there is one |
 | Dependency review | New direct dependencies are justified in the change that adds them; prefer widely used crates; avoid build scripts that download |
 | Build provenance | Release builds run only from protected tags in an isolated job; actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
 | Embedded dependency list | Release binaries embed their dependency versions so an installed binary can be audited |
@@ -138,6 +138,13 @@ It prints the public half, which is not a secret: every build is given it.
    `--rollout 0` stops offering it. Clients that have it already keep it: a
    mistake is corrected with a higher version.
 
+A manifest carries the time it was signed, from the clock of the machine
+that signs, and a client refuses one that is older than another it has seen.
+So the clock has to be right: a manifest dated in the future makes clients
+refuse every later one until that date. Sign into the folder of the last
+release (`--out`): the command then refuses to go back in time. `verify`
+prints the dates.
+
 The feed is a folder of plain files on an HTTPS server that answers without
 redirects:
 
@@ -192,6 +199,7 @@ sequenceDiagram
 
     C->>F: fetch manifest for channel and platform
     Note over C: Verify Ed25519 signature with the release key compiled into the client
+    Note over C: Refuse if signed before the newest manifest seen on this channel
     Note over C: Refuse if version is not newer
     C->>F: download package
     Note over C: Verify size and SHA-256 from the manifest
@@ -211,7 +219,7 @@ Tooling is decision D-17: Sparkle on macOS, where it already satisfies these
 rules; on Windows our own updater around the signed manifest:
 
 - **Manifest.** At most 16 KiB of text with one way to write it: channel,
-  version, percentage, and for each platform the size, the SHA-256 and the
+  time of the signature (UTC), version, percentage, and for each platform the size, the SHA-256 and the
   file name of the package. The signature covers a context string and the
   exact bytes. The channel is inside, so the manifest of one channel is not
   accepted for the other.
@@ -221,6 +229,13 @@ rules; on Windows our own updater around the signed manifest:
   from a request.
 - **Version.** The same or an older one is never offered, whatever is
   signed.
+- **Replay.** The client remembers for each channel when the newest manifest
+  it took was signed (`updates/newest-<channel>`) and refuses an older one,
+  so that whoever holds the feed cannot bring back a release that was taken
+  back. A manifest that is merely old is no error, because the release key
+  is offline and nothing is signed without a release: from 90 days on the
+  log says so. Whoever holds the feed can still keep serving the newest
+  manifest a client knows.
 - **Download.** HTTPS only, checked against the certificates the system
   trusts, no redirects, no more bytes than the manifest names. It goes into
   `updates` in the client's data directory, and gets its name when its size

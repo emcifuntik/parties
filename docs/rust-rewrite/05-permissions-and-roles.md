@@ -368,11 +368,11 @@ the code, which also knows the voice channel of a session),
 |---|---|---|---|
 | `JoinVoice` | Channel | `ViewChannel`, `Connect` | User limit unless `BypassUserLimit`. In a full room, a seat an older session of the same member still holds is ended and not counted: a member who is back after a dropped connection is not refused their own seat |
 | `PublishTrack` (screen) | Current voice channel | `StreamScreen` | Role limits |
-| `SendMessage` | Channel | `SendMessages` | Attachments need `AttachFiles`; slow mode unless `BypassSlowMode` |
+| `SendMessage` | Channel | `SendMessages` | Attachments need `AttachFiles`; a reply needs `ReadMessageHistory`, because it shows the start of what it answers; slow mode unless `BypassSlowMode` |
 | `FetchHistory`, `SearchMessages`, download | Channel | `ViewChannel`, `ReadMessageHistory` | |
 | `DeleteMessage` | Channel of message | `ManageMessages` | Or the author |
 | `PinMessage` | Channel of message | `PinMessages` | |
-| `CreateChannel` | Parent category or server | `ManageChannels` | |
+| `CreateChannel` | Parent category or server | `ManageChannels` | The overwrites that come with it: one about `ViewChannel` alone sets that bit and keeps the rest of what the category says about its target; one with any other bit replaces it and needs what `SetOverwrite` needs |
 | `SetOverwrite`, `DeleteOverwrite` | Channel | `ManageRoles` | H4, H6, H7 |
 | `CreateRole`, `UpdateRole` | Server | `ManageRoles` | H2, H4 |
 | `DeleteRole`, `ReorderRoles` | Server | `ManageRoles` | H2, H8 |

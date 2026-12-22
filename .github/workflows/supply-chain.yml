@@ -1,0 +1,50 @@
+name: Supply chain
+
+# Advisories, licences and sources of the Rust dependencies, held to
+# deny.toml: on every change of the dependencies, and once a day, because an
+# advisory appears without a change here. GitHub runs the daily job for the
+# default branch only.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "deny.toml"
+      - ".github/workflows/supply-chain.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "deny.toml"
+      - ".github/workflows/supply-chain.yml"
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup show
+      - uses: actions/cache@v4
+        id: tool
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-0.22.3-${{ runner.os }}-${{ runner.arch }}
+      - name: cargo-deny
+        if: steps.tool.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --version 0.22.3 --locked
+      - run: cargo deny --locked check

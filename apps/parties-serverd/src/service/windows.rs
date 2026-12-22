@@ -27,8 +27,8 @@ use windows_service::{define_windows_service, service_dispatcher};
 
 use super::host::{self, Phase, Report};
 use super::{
-    Definition, PRESHUTDOWN_TIMEOUT, SERVICE_DESCRIPTION, SERVICE_DISPLAY_NAME, SERVICE_NAME,
-    ServiceError, State, Status, System, SystemError,
+    Definition, PRESHUTDOWN_TIMEOUT, SERVICE_ACCOUNT_SID, SERVICE_DESCRIPTION,
+    SERVICE_DISPLAY_NAME, SERVICE_NAME, ServiceError, State, Status, System, SystemError,
 };
 use crate::cli::Options;
 use crate::private_file::windows_acl;
@@ -218,8 +218,18 @@ impl System for Machine {
         }
     }
 
+    fn strangers(&self, dir: &Path) -> Result<Vec<String>, SystemError> {
+        match windows_acl::strangers(dir, &[SERVICE_ACCOUNT_SID]) {
+            Ok(found) => Ok(found.iter().map(ToString::to_string).collect()),
+            Err(problem) => Err(SystemError::Other(format!(
+                "{}: whose it is cannot be told: {problem}",
+                dir.display()
+            ))),
+        }
+    }
+
     fn give_data_dir(&self, dir: &Path, account: &str) -> Result<(), SystemError> {
-        windows_acl::give_directory(dir, account).map_err(|problem| {
+        windows_acl::give_directory(dir, account, &[SERVICE_ACCOUNT_SID]).map_err(|problem| {
             SystemError::Other(format!(
                 "{}: the access list cannot be set: {problem}",
                 dir.display()

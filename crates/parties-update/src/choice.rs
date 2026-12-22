@@ -125,6 +125,7 @@ mod tests {
     fn manifest(offered: &str, rollout: u8) -> Manifest {
         Manifest {
             channel: Channel::Stable,
+            signed: crate::SignedAt::parse("2026-12-22T10:20:30Z").expect("a moment"),
             version: version(offered),
             rollout,
             packages: vec![Package {

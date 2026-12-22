@@ -34,6 +34,15 @@
 #max_unauthenticated = 200
 # All attachments together; 0 is no limit.
 #max_file_storage_gb = 50
+# New members in a day from one address, on a server that lets everybody in
+# or asks for a password; with a join code they still get in. 0 is no limit.
+#max_new_identities_per_address = 100
+
+[transport]
+# true: every connection first proves that its address is its own, which
+# takes it one round trip more. The server asks for that by itself when it is
+# under load; turn it on when somebody floods it with forged addresses.
+#always_retry = false
 
 # Copies of the database into backups/ in the data directory, while the
 # server runs.

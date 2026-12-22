@@ -32,7 +32,7 @@ use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 use crate::World;
 use crate::local::{self, LocalLogin};
 use crate::model::{PictureHash, PictureType};
-use crate::outcome::{Admitted, Outcome};
+use crate::outcome::{Admitted, BulkHandled, Outcome};
 use crate::world::{DownloadTicket, HostError, UploadTicket};
 
 use super::admission::{CredentialKind, Lockout};
@@ -40,6 +40,7 @@ use super::limits::{MAX_WORLD_SLEEP, OUTBOX_FRAME_OVERHEAD};
 use super::media::{MediaTable, Peer};
 use super::outbox::{Outbox, Push};
 use super::police::RefusalReport;
+use super::search::{Search, SearchDesk, Searched};
 use super::{Shared, wall_clock};
 
 /// A host action run on the world's thread.
@@ -166,6 +167,9 @@ pub(crate) enum AdmitReply {
         guard: SessionGuard,
     },
     Refused(Refusal),
+    /// The join policy would admit this newcomer, but it has made all the
+    /// members it makes for one address and day.
+    TooManyNewcomers,
 }
 
 struct WorldTask {
@@ -174,6 +178,7 @@ struct WorldTask {
     outboxes: HashMap<SessionId, Arc<Outbox>>,
     peers: HashMap<SessionId, Arc<Peer>>,
     routing: Arc<crate::routing::RoutingTable>,
+    searches: SearchDesk,
     codec: FrameCodec,
     /// Bytes in and out at the start of the current bandwidth window.
     bandwidth_mark: (std::time::Instant, u64, u64),
@@ -186,6 +191,7 @@ pub(crate) async fn run(
     world: World,
     mut commands: mpsc::Receiver<Command>,
     mut ended: mpsc::UnboundedReceiver<SessionId>,
+    searches: SearchDesk,
     shared: Arc<Shared>,
 ) -> World {
     let mut task = WorldTask {
@@ -194,6 +200,7 @@ pub(crate) async fn run(
         shared,
         outboxes: HashMap::new(),
         peers: HashMap::new(),
+        searches,
         codec: FrameCodec::CONTROL,
         bandwidth_mark: (std::time::Instant::now(), 0, 0),
         bandwidth: (0, 0),
@@ -204,6 +211,7 @@ pub(crate) async fn run(
         tokio::select! {
             biased;
             Some(session) = ended.recv() => task.ended(session),
+            Some(searched) = task.searches.done() => task.searched(searched),
             command = commands.recv() => match command {
                 None => break,
                 Some(Command::Shutdown { reply }) => {
@@ -224,6 +232,8 @@ pub(crate) async fn run(
         }
         task.publish_query_facts();
     }
+    // The search thread ends before the world gives its database back.
+    drop(task.searches);
     task.world
 }
 
@@ -298,14 +308,12 @@ impl WorldTask {
                 reply,
             } => {
                 let kind = frame.body.as_ref().map(RequestKind::of);
+                if kind == Some(RequestKind::SearchMessages) {
+                    self.search(session, *frame, reply, now);
+                    return;
+                }
                 let handled = self.world.handle_bulk(session, *frame, now);
-                self.apply(handled.outcome);
-                let status = handled
-                    .frames
-                    .iter()
-                    .find_map(|frame| frame.status.as_ref());
-                self.shared.requests.record(kind, status);
-                let _ = reply.send(handled.frames);
+                self.answer_bulk(kind, handled, reply);
             }
             Command::UploadTicket {
                 session,
@@ -409,6 +417,107 @@ impl WorldTask {
         }
     }
 
+    /// The answer to a bulk request.
+    fn answer_bulk(
+        &mut self,
+        kind: Option<RequestKind>,
+        handled: BulkHandled,
+        reply: oneshot::Sender<Vec<v2::Response>>,
+    ) {
+        self.apply(handled.outcome);
+        let status = handled
+            .frames
+            .iter()
+            .find_map(|frame| frame.status.as_ref());
+        self.shared.requests.record(kind, status);
+        let _ = reply.send(handled.frames);
+    }
+
+    /// `SearchMessages`: begun here and answered in
+    /// [`WorldTask::searched`]; the search itself runs on the search
+    /// thread. Its limit holds for the member: the one per connection was
+    /// tested before.
+    fn search(
+        &mut self,
+        session: SessionId,
+        frame: v2::ClientFrame,
+        reply: oneshot::Sender<Vec<v2::Response>>,
+        now: Timestamp,
+    ) {
+        let kind = Some(RequestKind::SearchMessages);
+        let request_id = frame.request_id;
+        let Some(user) = self.world.session_user(session) else {
+            // The session ended with this request in the queue.
+            return;
+        };
+        if let Err(retry_after_ms) = self.searches.begin(user, self.shared.now_us()) {
+            self.refuse_search(request_id, retry_after_ms, reply);
+            return;
+        }
+        if !self.searches.has_thread() {
+            let handled = self.world.handle_bulk(session, frame, now);
+            self.searches.end(user);
+            self.answer_bulk(kind, handled, reply);
+            return;
+        }
+        let begun = self.world.begin_search(session, frame, now);
+        match begun.ticket {
+            Ok(ticket) => {
+                self.apply(begun.outcome);
+                let search = Search {
+                    user,
+                    ticket,
+                    reply,
+                };
+                if let Err((search, retry_after_ms)) = self.searches.submit(search) {
+                    self.searches.end(user);
+                    self.refuse_search(request_id, retry_after_ms, search.reply);
+                }
+            }
+            Err(frames) => {
+                self.searches.end(user);
+                let handled = BulkHandled {
+                    frames,
+                    outcome: begun.outcome,
+                };
+                self.answer_bulk(kind, handled, reply);
+            }
+        }
+    }
+
+    fn refuse_search(
+        &self,
+        request_id: u32,
+        retry_after_ms: u32,
+        reply: oneshot::Sender<Vec<v2::Response>>,
+    ) {
+        super::Counters::add(&self.shared.counters.rate_limited);
+        let status = v2::Status {
+            code: v2::StatusCode::RateLimited.into(),
+            message: "rate limited".to_owned(),
+            retry_after_ms,
+            ..v2::Status::default()
+        };
+        self.shared
+            .requests
+            .record(Some(RequestKind::SearchMessages), Some(&status));
+        let _ = reply.send(vec![parties_proto::bulk::failure(request_id, status)]);
+    }
+
+    /// A search ended: the world answers it with the permissions of now.
+    fn searched(&mut self, searched: Searched) {
+        let Search {
+            user,
+            ticket,
+            reply,
+        } = searched.search;
+        self.searches.end(user);
+        let handled = self
+            .world
+            .finish_search(ticket, searched.found, wall_clock());
+        self.answer_bulk(Some(RequestKind::SearchMessages), handled, reply);
+    }
+
     fn admit(
         &mut self,
         mut request: AdmissionRequest,
@@ -463,8 +572,22 @@ impl WorldTask {
             // gets in; a newcomer is told JOIN_REQUIRED whatever it holds.
             request.authenticate.join_credential = None;
         }
+        let enrols = self.world.enrols_by_policy(&request, now);
+        if enrols && !self.shared.table().may_enrol(address, mono) {
+            super::Counters::add(&self.shared.counters.newcomers_refused);
+            let _ = reply.send(AdmitReply::TooManyNewcomers);
+            return;
+        }
         match self.world.admit(&request, now) {
-            Ok(admitted) => self.admitted(admitted, false, reply),
+            Ok(admitted) => {
+                if enrols && self.shared.table().enrolled(address, mono) {
+                    tracing::warn!(
+                        %address,
+                        "the join policy makes no further member for this address today; a join code still admits"
+                    );
+                }
+                self.admitted(admitted, false, reply);
+            }
             Err(refused) => {
                 let new_identity = self.world.user_of_key(&request.user_key).is_none();
                 if refused.refusal == Refusal::JoinRequired

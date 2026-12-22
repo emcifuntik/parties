@@ -67,6 +67,13 @@ impl SessionView {
         self.channels.contains_key(&channel)
     }
 
+    /// Whether the session may read what was said in the channel before.
+    fn reads_history(&self, channel: ChannelId) -> bool {
+        self.channels
+            .get(&channel)
+            .is_some_and(|held| held.contains(Permissions::READ_MESSAGE_HISTORY))
+    }
+
     /// The channels the session has been told about.
     pub(super) fn channels(&self) -> impl Iterator<Item = ChannelId> {
         self.channels.keys().copied()
@@ -415,18 +422,23 @@ impl World {
 
     /// A chat message on the wire. Private: a message leaves this module
     /// only through a function that has checked the receiver's view.
-    fn wire_message(&self, message: &StoredMessage) -> v2::Message {
+    /// `history` is whether the receiver may read the channel's history:
+    /// the quote of a reply is a piece of it, and without the permission
+    /// the message is shown as if it answered nothing.
+    fn wire_message(&self, message: &StoredMessage, history: bool) -> v2::Message {
         v2::Message {
             id: message.id.0,
             channel_id: message.channel.0,
             author_id: self.wire_author(message.author),
             text: message.text.clone(),
-            reply_to: message.reply_to.as_ref().map(|reply| v2::ReplyReference {
-                message_id: reply.message.0,
-                author_id: self.wire_author(reply.author),
-                excerpt: reply.excerpt.clone(),
-                deleted: reply.deleted,
-                has_attachments: reply.has_attachments,
+            reply_to: message.reply_to.as_ref().filter(|_| history).map(|reply| {
+                v2::ReplyReference {
+                    message_id: reply.message.0,
+                    author_id: self.wire_author(reply.author),
+                    excerpt: reply.excerpt.clone(),
+                    deleted: reply.deleted,
+                    has_attachments: reply.has_attachments,
+                }
             }),
             attachments: message.attachments.iter().map(wire_attachment).collect(),
             reactions: message.reactions.iter().map(wire_reaction).collect(),
@@ -486,8 +498,9 @@ impl World {
         session: SessionId,
         message: &StoredMessage,
     ) -> Option<v2::Message> {
-        self.session_sees(session, message.channel)
-            .then(|| self.wire_message(message))
+        let view = &self.sessions.get(&session)?.view;
+        view.sees(message.channel)
+            .then(|| self.wire_message(message, view.reads_history(message.channel)))
     }
 
     /// Messages for a page sent to `session`: the ones in channels the
@@ -906,13 +919,25 @@ impl World {
     // ------------------------------------------------------------------
 
     /// A message was posted. It has no reactions yet, so it is the same
-    /// for every receiver.
+    /// for every receiver, but for the quote of a reply: that is for those
+    /// who may read the channel's history.
     pub(super) fn emit_message_created(&mut self, message: &StoredMessage) {
-        let body = Body::MessageCreated(v2::MessageCreated {
-            message: Some(self.wire_message(message)),
-        });
-        let recipients = self.seeing(message.channel);
-        self.outbox.push(body, recipients);
+        let (readers, others): (Vec<_>, Vec<_>) = self
+            .seeing(message.channel)
+            .into_iter()
+            .partition(|session| {
+                message.reply_to.is_none()
+                    || self
+                        .sessions
+                        .get(session)
+                        .is_some_and(|session| session.view.reads_history(message.channel))
+            });
+        for (recipients, history) in [(readers, true), (others, false)] {
+            let body = Body::MessageCreated(v2::MessageCreated {
+                message: Some(self.wire_message(message, history)),
+            });
+            self.outbox.push(body, recipients);
+        }
     }
 
     /// A message was edited, pinned or unpinned.

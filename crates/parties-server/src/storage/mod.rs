@@ -25,6 +25,7 @@
 
 mod chat;
 mod schema;
+mod search;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -46,6 +47,7 @@ pub use chat::{
     StoredFile, StoredMessage, StoredReaction, SystemNotice, first_id_at,
 };
 pub use schema::{MIGRATIONS, Migration, SCHEMA_VERSION};
+pub use search::{SearchError, SearchHits, Searcher};
 
 use crate::audit::{AuditAction, AuditEntry, AuditTarget, changes_from_json, changes_to_json};
 use crate::bounds::STORAGE_BUSY_TIMEOUT_MS;
@@ -309,6 +311,21 @@ impl Storage {
         let mut storage = Self::prepare(Connection::open_in_memory()?)?;
         storage.migrate()?;
         Ok(storage)
+    }
+
+    /// A second connection to the file, for searches on another thread;
+    /// `None` for a database in memory, which has no file.
+    pub(crate) fn searcher(&self) -> Result<Option<Searcher>, StorageError> {
+        self.connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(|path| Searcher::open(Path::new(path)))
+            .transpose()
+    }
+
+    /// Searches on this connection, for as long as it takes.
+    pub(crate) fn search(&self, query: &SearchQuery) -> Result<SearchHits, SearchError> {
+        search::search_here(&self.connection, query)
     }
 
     fn prepare(connection: Connection) -> Result<Self, StorageError> {

@@ -293,13 +293,20 @@ impl Raw {
     pub async fn request(&mut self, body: Body) -> v2::Response {
         let request_id = self.next_request;
         self.next_request += 1;
-        soon(self.session.control_tx.send(&v2::ClientFrame {
+        self.request_frame(v2::ClientFrame {
             request_id,
             reason: String::new(),
             body: Some(body),
-        }))
+        })
         .await
-        .expect("sent");
+    }
+
+    /// [`Raw::request`] with a frame the test made itself.
+    pub async fn request_frame(&mut self, frame: v2::ClientFrame) -> v2::Response {
+        let request_id = frame.request_id;
+        soon(self.session.control_tx.send(&frame))
+            .await
+            .expect("sent");
         loop {
             let frame = soon(self.session.control_rx.next())
                 .await
@@ -362,17 +369,21 @@ impl Raw {
 
     /// Runs one bulk request; its response frames.
     pub async fn bulk(&mut self, body: Body) -> Vec<v2::Response> {
+        self.bulk_frame(v2::ClientFrame {
+            request_id: 1,
+            reason: String::new(),
+            body: Some(body),
+        })
+        .await
+    }
+
+    /// [`Raw::bulk`] with a frame the test made itself.
+    pub async fn bulk_frame(&mut self, frame: v2::ClientFrame) -> Vec<v2::Response> {
         let (send, recv) = soon(self.session.connection.open_stream(StreamType::Bulk))
             .await
             .expect("a bulk stream");
         let mut writer = FrameWriter::<v2::ClientFrame>::new(send, FrameCodec::BULK);
-        soon(writer.send(&v2::ClientFrame {
-            request_id: 1,
-            reason: String::new(),
-            body: Some(body),
-        }))
-        .await
-        .expect("sent");
+        soon(writer.send(&frame)).await.expect("sent");
         writer.stream_mut().finish().expect("finished");
         let mut reader = FrameReader::<v2::Response>::new(recv, FrameCodec::BULK);
         let mut frames = Vec::new();

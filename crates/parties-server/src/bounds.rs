@@ -99,6 +99,12 @@ pub const PRESENCE_OFFLINE_GRACE_MS: u64 = 5000;
 /// server (`docs/rust-rewrite/06-server-design.md` section 1).
 pub const DEFAULT_SPEAKER_LIMIT: u32 = 8;
 
+/// How many tokens a search can ask for, as the index counts them: words,
+/// and the parts of a word such as `a-b`. A repeated word counts once. Each
+/// token is one more list of the index to walk, and nobody types more words
+/// than this into a search field.
+pub const MAX_SEARCH_TOKENS: usize = 16;
+
 /// How long a write waits for the lock of the database file when another
 /// process holds it, in milliseconds. The world is the only writer of its
 /// database, so only a tool run next to the server can be in the way; the

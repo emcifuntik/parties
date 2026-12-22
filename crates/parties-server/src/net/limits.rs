@@ -14,12 +14,16 @@
 //! | [`OUTBOX_BYTES`] | 2 MiB per session | Nothing on the control stream may be dropped, so the session is closed with `SLOW_CONSUMER` |
 //! | [`OUTBOX_FRAME_OVERHEAD`] | 64 bytes per frame | Counted with every frame against the outbox bound, so that many tiny frames cost what they hold |
 //! | [`MAX_UNAUTHENTICATED`] | 200 connections | A new attempt is refused |
-//! | [`MAX_UNAUTHENTICATED_PER_ADDRESS`] | 8 per address (per /64 for IPv6) | A new attempt from that address is refused |
-//! | [`MAX_CONNECTIONS_PER_ADDRESS`] | 32 per address | A new attempt from that address is refused |
+//! | [`MAX_UNAUTHENTICATED_PER_ADDRESS`] | 8 per address (per /64 for IPv6), validated ones | A new attempt from that address is refused |
+//! | (not a setting) | 1 unvalidated attempt per address | The next one is asked to prove its address (QUIC Retry) |
+//! | [`MAX_CONNECTIONS_PER_ADDRESS`] | 32 per address, validated ones | A new attempt from that address is refused |
+//! | [`MAX_NEW_IDENTITIES_PER_ADDRESS`] in [`NEW_IDENTITY_WINDOW`] | 100 a day per address (per /64 for IPv6) | The join policy (open, or a password) makes no further member for that address: `JOIN_REQUIRED`. A join code still admits |
 //! | [`ADDRESS_TABLE_CAPACITY`] | 8192 addresses | The oldest idle entry is forgotten; with none idle, the attempt is refused |
 //! | [`AUTH_BACKOFF_BASE`], [`AUTH_BACKOFF_MAX`] | 1 s doubling to 60 s | After a failed authentication, attempts from that address are refused until the delay has passed |
 //! | [`JOIN_FAILURE_WINDOW`], [`MAX_JOIN_FAILURES_PER_ADDRESS`], [`MAX_JOIN_FAILURES_GLOBAL`], [`JOIN_LOCKOUT`] | 10 min, 10, 100, 15 min | Join credentials from that address (or from everyone) are not looked at until the lockout ends; one audit entry per lockout |
 //! | [`RATE_LIMIT_STRIKES`] in [`RATE_LIMIT_STRIKE_WINDOW`] | 50 in 10 s | The connection is closed with `RATE_LIMITED` |
+//! | [`SEARCH_TIME`] | 1 s per search | The page as far as it got, or `LIMIT_EXCEEDED` when nothing was found |
+//! | [`SEARCH_QUEUE`], [`MAX_SEARCHES_PER_MEMBER`] | 16 waiting, 2 under way per member | A new search is answered `RATE_LIMITED` |
 //! | [`MAX_TRANSFERS`] | 256 at once | A new transfer stream is reset with `LIMIT_EXCEEDED` |
 //! | [`MAX_TRANSFERS_PER_ADDRESS`] | 32 per address (per /64 for IPv6) | As above: the connections of one address cannot take the whole pool |
 //! | [`VIDEO_BITRATE_WINDOW`], [`VIDEO_BITRATE_TOLERANCE`] | 2 s, 5/4 | A frame over the role's bitrate (a burst of the window) is reset with `LIMIT_EXCEEDED`, counted, and the track waits for its next keyframe |
@@ -60,11 +64,27 @@ pub const OUTBOX_FRAME_OVERHEAD: usize = 64;
 /// (`[ceilings] max_unauthenticated`).
 pub const MAX_UNAUTHENTICATED: u32 = 200;
 
-/// Connections from one address that have not authenticated.
+/// Connections from one address that have not authenticated. Only those
+/// whose address is validated count: anyone can write any address on a
+/// packet.
 pub const MAX_UNAUTHENTICATED_PER_ADDRESS: u32 = 8;
 
-/// Connections from one address, authenticated or not.
+/// Connections from one address, authenticated or not, that proved it.
 pub const MAX_CONNECTIONS_PER_ADDRESS: u32 = 32;
+
+/// New members the join policy alone may make for one address within
+/// [`NEW_IDENTITY_WINDOW`] (`[ceilings] max_new_identities_per_address`),
+/// where a server is open to everybody or asks for a password. An identity
+/// costs nothing to make, so something has to bound how many one computer
+/// brings. A school or an office is one address too: a hundred people who
+/// join on the same day from there all get in, while whoever wants to fill
+/// a server of 100,000 members needs a thousand addresses for a day. Beyond
+/// the number a join code still admits, because a member vouches with it.
+pub const MAX_NEW_IDENTITIES_PER_ADDRESS: u32 = 100;
+
+/// How long new members of an address are counted: a day from the first.
+/// The count is in memory, so a restart begins a new one.
+pub const NEW_IDENTITY_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How many addresses the admission table remembers. It is larger than the
 /// ceiling of connections, so an entry with a live connection is never the
@@ -96,6 +116,18 @@ pub const RATE_LIMIT_STRIKES: u32 = 50;
 
 /// The window the strikes are counted in.
 pub const RATE_LIMIT_STRIKE_WINDOW: Duration = Duration::from_secs(10);
+
+/// How long one search may take. The searches of everybody run one after
+/// another on one thread, so this is also how long one of them can keep the
+/// next one waiting.
+pub const SEARCH_TIME: Duration = Duration::from_secs(1);
+
+/// How many searches wait for the search thread at most.
+pub const SEARCH_QUEUE: usize = 16;
+
+/// How many searches of one member wait or run at once, over all their
+/// sessions: an eighth of the queue.
+pub const MAX_SEARCHES_PER_MEMBER: usize = SEARCH_QUEUE / 8;
 
 /// Transfer streams (uploads, downloads, pictures) across the server. Each
 /// holds one buffer of `TRANSFER_CHUNK_LEN` and one open file.
@@ -190,6 +222,8 @@ pub struct NetLimits {
     pub max_unauthenticated_per_address: u32,
     /// See [`MAX_CONNECTIONS_PER_ADDRESS`].
     pub max_connections_per_address: u32,
+    /// See [`MAX_NEW_IDENTITIES_PER_ADDRESS`]; 0 for no limit.
+    pub max_new_identities_per_address: u32,
     /// See [`ADDRESS_TABLE_CAPACITY`].
     pub address_table_capacity: usize,
     /// See [`AUTH_BACKOFF_BASE`].
@@ -221,6 +255,7 @@ impl Default for NetLimits {
             max_unauthenticated: MAX_UNAUTHENTICATED,
             max_unauthenticated_per_address: MAX_UNAUTHENTICATED_PER_ADDRESS,
             max_connections_per_address: MAX_CONNECTIONS_PER_ADDRESS,
+            max_new_identities_per_address: MAX_NEW_IDENTITIES_PER_ADDRESS,
             address_table_capacity: ADDRESS_TABLE_CAPACITY,
             auth_backoff_base: AUTH_BACKOFF_BASE,
             auth_backoff_max: AUTH_BACKOFF_MAX,

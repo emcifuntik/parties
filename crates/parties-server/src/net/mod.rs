@@ -5,7 +5,8 @@
 //! # Tasks
 //!
 //! - **The world** runs on a thread of its own, with a current-thread
-//!   runtime: it is the only owner of the [`World`] and of SQLite. Connection
+//!   runtime: it is the only owner of the [`World`] and of the connection
+//!   that writes to SQLite. Connection
 //!   tasks talk to it over one bounded queue ([`limits::WORLD_QUEUE`]) and get
 //!   answers back on one-shot channels. It turns every [`Outcome`] into
 //!   frames, written once and shared by every recipient's outbox
@@ -13,6 +14,9 @@
 //!   says for the other tasks to read without asking it. It
 //!   sleeps until [`World::next_deadline`], at most
 //!   [`limits::MAX_WORLD_SLEEP`]: the one timer of the world.
+//! - **The search thread** runs what the world only begins and answers: the
+//!   search over the text of messages, on a read-only connection of its
+//!   own, one search at a time and each for [`limits::SEARCH_TIME`] at most.
 //! - **An accept loop** per listening address decides on every attempt before
 //!   any state exists ([`admission`]).
 //! - **A connection task** per connection runs the transport handshake, with
@@ -38,6 +42,7 @@ pub mod outbox;
 pub mod police;
 pub mod query;
 pub mod rate;
+mod search;
 pub mod video;
 mod world_task;
 
@@ -67,6 +72,7 @@ use tokio::task::JoinHandle;
 use crate::World;
 use crate::local::LocalAccess;
 use crate::outcome::Outcome;
+use crate::storage::StorageError;
 
 use self::admission::{AddressKey, AddressTable, Attempt};
 use self::files::FileStore;
@@ -74,6 +80,7 @@ use self::limits::{MEDIA_TICK, NetLimits, PATH_SAMPLE_INTERVAL, WORLD_QUEUE};
 use self::media::MediaTable;
 use self::police::{ArrivalClock, VideoClock};
 use self::query::QueryResponder;
+use self::search::SearchDesk;
 use self::video::{Action, ForwardingCore, PathSampler};
 use self::world_task::Command;
 
@@ -145,6 +152,9 @@ pub enum NetError {
     /// The file store could not be prepared.
     #[error("the file store cannot be prepared: {0}")]
     Files(#[from] std::io::Error),
+    /// The database file could not be opened for searches.
+    #[error("the database cannot be opened for searches: {0}")]
+    Search(#[from] StorageError),
     /// The world's thread could not be started, or it failed.
     #[error("the world's thread failed")]
     WorldThread,
@@ -197,6 +207,9 @@ pub(crate) struct Counters {
     pub admission_refused: [AtomicU64; admission::REFUSE_REASONS],
     pub admission_retried: AtomicU64,
     pub admission_accepted: AtomicU64,
+    /// Logins the join policy would have made a member of, from an address
+    /// that had made its members of the day.
+    pub newcomers_refused: AtomicU64,
     /// Handshakes that ended in a session.
     pub sessions_admitted: AtomicU64,
     /// Handshakes that ended in a failed authentication.
@@ -482,6 +495,8 @@ pub struct Probe {
     pub unauthenticated: u32,
     /// Addresses the admission table remembers.
     pub addresses: usize,
+    /// Connection attempts that were asked to prove their address first.
+    pub retried: u64,
     /// Sessions the media table knows.
     pub peers: usize,
     /// Transfer streams open.
@@ -559,6 +574,7 @@ impl Server {
         let info =
             ServerInfo::new(hello.server_name, hello.join).map_err(|_| NetError::ServerInfo)?;
         let files = FileStore::open(&config.files_dir, &config.uploads_dir)?;
+        let searches = SearchDesk::start(world.searcher()?).map_err(|_| NetError::WorldThread)?;
 
         // The unspecified IPv6 address first: where the system makes it a
         // dual-stack socket (Linux by default), it takes the IPv4 port too,
@@ -649,8 +665,13 @@ impl Server {
                         return;
                     }
                 };
-                let world =
-                    runtime.block_on(world_task::run(world, world_rx, ended_rx, thread_shared));
+                let world = runtime.block_on(world_task::run(
+                    world,
+                    world_rx,
+                    ended_rx,
+                    searches,
+                    thread_shared,
+                ));
                 let _ = done_tx.send(world);
             })
             .map_err(|_| NetError::WorldThread)?;
@@ -720,6 +741,7 @@ impl Server {
         Probe {
             unauthenticated: table.unauthenticated(),
             addresses: table.len(),
+            retried: counters.admission_retried.load(Ordering::Relaxed),
             peers: shared.media().peers.len(),
             transfers: shared
                 .limits
@@ -878,10 +900,10 @@ impl Drop for Server {
 async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
     while let Some(incoming) = endpoint.accept().await {
         let address = incoming.remote_address();
-        let attempt =
-            shared
-                .table()
-                .attempt(address.ip(), incoming.address_validated(), shared.now_us());
+        let validated = incoming.address_validated();
+        let attempt = shared
+            .table()
+            .attempt(address.ip(), validated, shared.now_us());
         let counters = &shared.counters;
         match attempt {
             Attempt::Accept => Counters::add(&counters.admission_accepted),
@@ -895,6 +917,7 @@ async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
                     Arc::clone(&shared),
                     unauthenticated,
                     address,
+                    validated,
                 ));
             }
             Attempt::Retry => {

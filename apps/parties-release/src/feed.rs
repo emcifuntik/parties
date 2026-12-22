@@ -16,7 +16,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use parties_update::manifest::{MAX_MANIFEST_LEN, MAX_PACKAGE_LEN};
-use parties_update::{Channel, Manifest, Package, ReleaseKey, ReleaseSecret, Version};
+use parties_update::{Channel, Manifest, Package, ReleaseKey, ReleaseSecret, SignedAt, Version};
 use sha2::{Digest as _, Sha256};
 
 use crate::{ReleaseError, file};
@@ -64,6 +64,10 @@ fn measure(path: &Path) -> Result<(u64, [u8; 32]), ReleaseError> {
 /// Signs a release: writes the manifest of each of `channels` into the
 /// folder `out`, with the packages beside it. Returns the manifests.
 ///
+/// `signed` is now. Clients refuse a manifest that was signed before one
+/// they know, so a manifest in `out` that is newer than now is refused
+/// here: one of the two clocks was wrong.
+///
 /// # Errors
 ///
 /// A [`ReleaseError`]; no manifest was written then.
@@ -71,6 +75,7 @@ pub fn sign(
     secret: &ReleaseSecret,
     channels: &[Channel],
     rollout: u8,
+    signed: SignedAt,
     packages: &[PathBuf],
     out: &Path,
 ) -> Result<Vec<PathBuf>, ReleaseError> {
@@ -114,8 +119,19 @@ pub fn sign(
     // Everything is made before anything is written.
     let mut sealed = Vec::new();
     for channel in channels {
+        let path = out.join(channel.manifest_name());
+        if let Some(earlier) = signed_before(&path, &secret.public())?
+            && earlier > signed
+        {
+            return Err(ReleaseError::refused(format!(
+                "{} was signed at {earlier}, and the clock of this machine says {signed}: \
+                 clients would refuse the new one",
+                path.display()
+            )));
+        }
         let manifest = Manifest {
             channel: *channel,
+            signed,
             version: version.clone(),
             rollout,
             packages: listed.clone(),
@@ -123,7 +139,7 @@ pub fn sign(
         let bytes = manifest
             .seal(secret)
             .map_err(|error| ReleaseError::refused(error.to_string()))?;
-        sealed.push((out.join(channel.manifest_name()), bytes));
+        sealed.push((path, bytes));
     }
     fs::create_dir_all(out).map_err(file(out))?;
     for (path, package) in packages.iter().zip(package_paths(packages, out)) {
@@ -142,6 +158,23 @@ pub fn sign(
     // What a client will be told, read the way a client reads it.
     verify(&secret.public(), out)?;
     Ok(written)
+}
+
+/// When the manifest at `path` was signed. `None` when there is none, or it
+/// is not one of this key.
+fn signed_before(path: &Path, key: &ReleaseKey) -> Result<Option<SignedAt>, ReleaseError> {
+    let mut bytes = Vec::new();
+    match fs::File::open(path) {
+        Ok(source) => source
+            .take(MAX_MANIFEST_LEN + 1)
+            .read_to_end(&mut bytes)
+            .map_err(file(path))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(file(path)(error)),
+    };
+    Ok(Manifest::open(&bytes, key)
+        .ok()
+        .map(|manifest| manifest.signed))
 }
 
 fn package_paths<'a>(packages: &'a [PathBuf], out: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
@@ -193,12 +226,13 @@ pub fn verify(key: &ReleaseKey, folder: &Path) -> Result<Vec<String>, ReleaseErr
                 )));
             }
             found.push(format!(
-                "{}: {} for {} to {} % ({}, {size} bytes)",
+                "{}: {} for {} to {} % ({}, {size} bytes), signed {}",
                 channel.slug(),
                 manifest.version,
                 package.platform,
                 manifest.rollout,
-                package.name
+                package.name,
+                manifest.signed
             ));
         }
     }
@@ -244,7 +278,25 @@ mod tests {
             rollout: u8,
             packages: &[PathBuf],
         ) -> Result<Vec<PathBuf>, ReleaseError> {
-            sign(&self.secret, channels, rollout, packages, &self.out())
+            self.sign_at("2026-12-22T10:20:30Z", channels, rollout, packages)
+        }
+
+        fn sign_at(
+            &self,
+            signed: &str,
+            channels: &[Channel],
+            rollout: u8,
+            packages: &[PathBuf],
+        ) -> Result<Vec<PathBuf>, ReleaseError> {
+            let signed = SignedAt::parse(signed).expect("a moment");
+            sign(
+                &self.secret,
+                channels,
+                rollout,
+                signed,
+                packages,
+                &self.out(),
+            )
         }
     }
 
@@ -293,6 +345,29 @@ mod tests {
             .expect("signed again");
         let lines = verify(&world.secret.public(), &world.out()).expect("whole");
         assert!(lines[0].contains("100 %") && lines[1].contains("10 %"));
+    }
+
+    #[test]
+    fn a_manifest_says_when_it_was_signed_and_never_goes_back() {
+        let world = World::new();
+        let package = world.package("Parties-2.0.1-windows-x86_64-setup.exe");
+        let packages = std::slice::from_ref(&package);
+        let stable = [Channel::Stable];
+        world
+            .sign_at("2026-12-22T10:20:30Z", &stable, 10, packages)
+            .expect("signed");
+        let lines = || verify(&world.secret.public(), &world.out()).expect("whole");
+        assert!(lines()[0].contains("signed 2026-12-22T10:20:30Z"));
+        // A clock that is behind: clients would refuse the result.
+        let refused = world
+            .sign_at("2026-12-22T10:20:29Z", &stable, 100, packages)
+            .expect_err("refused");
+        assert!(refused.to_string().contains("clock"), "{refused}");
+        assert!(lines()[0].contains("10 %"), "nothing was written");
+        world
+            .sign_at("2026-12-23T00:00:00Z", &stable, 100, packages)
+            .expect("signed");
+        assert!(lines()[0].contains("100 %"));
     }
 
     #[test]

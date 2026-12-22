@@ -222,15 +222,37 @@ impl World {
         }
     }
 
+    /// Whether [`World::admit`] would make a new member of this login by the
+    /// join policy alone: the server is open to everybody or asks for a
+    /// password, and nobody vouches for the key, neither a member with a
+    /// join code nor the host. Whether the password is right is not said.
+    #[must_use]
+    pub fn enrols_by_policy(&self, request: &AdmissionRequest, now: Timestamp) -> bool {
+        let vouched = match &request.authenticate.join_credential {
+            Some(JoinCredential::JoinCode(text)) => {
+                self.is_owner_code(text) || self.redeemable_code(text, now).is_some()
+            }
+            _ => false,
+        };
+        let configured_owner = self.d.owner.is_none() && self.owner_key == Some(request.user_key);
+        !vouched
+            && !configured_owner
+            && !self.keys.contains_key(&request.user_key)
+            && matches!(
+                self.d.settings.join_policy,
+                JoinPolicy::Open | JoinPolicy::Password
+            )
+    }
+
     /// The join code a text names, when it can be redeemed now. A code
     /// whose creator is no longer a member is none: it vouched with a
     /// standing that is gone. (A kick and a ban revoke the codes of the
     /// member they remove; this holds for whatever else removes one.)
-    fn redeemable_code(&self, text: &str) -> Option<JoinCodeId> {
+    fn redeemable_code(&self, text: &str, now: Timestamp) -> Option<JoinCodeId> {
         let code = JoinCode::parse(text).ok()?;
         let id = *self.codes.get(&join_code_hash(&code))?;
         let record = self.d.join_codes.get(&id)?;
-        (record.status(self.now) == JoinCodeStatus::Active
+        (record.status(now) == JoinCodeStatus::Active
             && self.d.members.contains_key(&record.creator))
         .then_some(id)
     }
@@ -361,7 +383,7 @@ impl World {
                 let level = identity_level(&key, login.identity_level_counter);
 
                 let code = match credential {
-                    Some(JoinCredential::JoinCode(text)) => self.redeemable_code(text),
+                    Some(JoinCredential::JoinCode(text)) => self.redeemable_code(text, now),
                     _ => None,
                 };
                 let proven = match (credential, &self.d.settings.join_password) {

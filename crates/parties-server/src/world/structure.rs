@@ -197,9 +197,11 @@ impl World {
     }
 
     /// The overwrites `CreateChannel` carries, put over the ones the new
-    /// channel took from its category: an entry replaces the category's for
-    /// the same target. Masks of `ViewChannel` alone need nothing beyond
-    /// creating the channel; any other bit needs what `SetOverwrite` needs.
+    /// channel took from its category. An entry about `ViewChannel` alone,
+    /// or about nothing, sets that bit for its target and leaves what the
+    /// category says about the others; it needs nothing beyond creating the
+    /// channel. An entry with any other bit replaces the category's for the
+    /// same target, and needs what `SetOverwrite` needs.
     /// When the result takes `ViewChannel` from the creator (who is then
     /// neither the owner nor an administrator), the creator's highest role
     /// is allowed it, or the creator alone when they have no role: whoever
@@ -233,12 +235,20 @@ impl World {
             let view_only = (allow | deny)
                 .difference(Permissions::VIEW_CHANNEL)
                 .is_empty();
+            let seen_or_not = || {
+                let (kept_allow, kept_deny) = masks_for(&channel.overwrites, target);
+                Overwrite::new(
+                    target,
+                    (kept_allow - Permissions::VIEW_CHANNEL) | allow,
+                    (kept_deny - Permissions::VIEW_CHANNEL) | deny,
+                )
+                .map_err(|error| Reject::invalid(&format!("overwrites: {error}")))
+            };
             let entry = match target {
                 OverwriteTarget::Role(role) => {
                     let role = self.d.roles.get(&role).ok_or_else(Reject::not_found)?;
                     if view_only {
-                        Overwrite::new(target, allow, deny)
-                            .map_err(|error| Reject::invalid(&format!("overwrites: {error}")))?
+                        seen_or_not()?
                     } else {
                         check_set_overwrite(
                             &perm.member(),
@@ -254,8 +264,7 @@ impl World {
                 OverwriteTarget::Member(user) => {
                     let subject = self.perm(user).ok_or_else(Reject::not_found)?;
                     if view_only {
-                        Overwrite::new(target, allow, deny)
-                            .map_err(|error| Reject::invalid(&format!("overwrites: {error}")))?
+                        seen_or_not()?
                     } else {
                         check_set_overwrite(
                             &perm.member(),

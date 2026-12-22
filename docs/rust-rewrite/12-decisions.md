@@ -273,8 +273,8 @@ no-escalation rule, and numeric role limits. See
 
 ### D-11 — End-to-end media encryption
 **Proposed:** not in 2.0. The packet layout reserves what it needs. The
-product must state plainly that the server operator can access media, and the
-README claim is corrected now.
+product must state plainly that the server operator can access media; the
+README claim was corrected on 2026-12-22.
 **Alternative:** make it a 2.0 requirement, at the cost of a later launch
 (key agreement for groups is a project of its own).
 **Needs from the owner:** priority (question Q6).
@@ -342,8 +342,9 @@ in Rust. Sparkle stays on macOS.
   a second time during a call.
 
 **Known limits.** A manifest does not expire: whoever controls the feed can
-hold clients on the version they have by serving an old manifest, and they
-cannot give them an older one. The key is replaced by a release that is
+hold clients on the version they have by serving the newest manifest those
+clients know, and they cannot give them an older one (it is dated since
+2026-12-22, and a client refuses one from before the newest it has seen). The key is replaced by a release that is
 signed with the old key and carries the new one; if the old key is lost,
 users have to install by hand.
 
@@ -367,6 +368,19 @@ client links it from vcpkg: Cisco's offer to pay the H.264 patent royalties
 covers only the binary Cisco distributes, so it does not apply to either
 build. That is a patent question, not a copyright one, and is recorded here
 to be cleared with the rest.
+
+Recorded exceptions to the allow-list of
+[11](11-quality-and-release.md) section 4, found on 2026-12-22 in the
+licence fields of the locked dependencies; `deny.toml` names the same ones
+and nothing else. The first three rows are permissive, as this decision
+asks; the last is **for the owner to confirm**:
+
+| Crate | Licence | Where |
+|---|---|---|
+| `clipboard-win`, `error-code` | BSL-1.0 | The clipboard of the Windows client |
+| `to_method` | CC0-1.0 | `rav1d`, the AV1 decoder of the client |
+| `target-lexicon` | Apache-2.0 WITH LLVM-exception | Only while building the client on Linux, which is not shipped |
+| `option-ext` | MPL-2.0 (weak copyleft, for changes of its own files) | `tray-icon` on Linux only: a client that is not shipped |
 
 ### D-19 — Codec negotiation
 **Proposed:** participants advertise what they can decode; the publisher

@@ -275,6 +275,9 @@ impl World {
         let reply_to = match request.reply_to_id {
             0 => None,
             id => {
+                // The reply shows the start of the original, to its author
+                // first of all.
+                require(auth.held(), Permissions::READ_MESSAGE_HISTORY)?;
                 let original = self
                     .read(|storage| storage.message_head(MessageId(id)))?
                     .filter(|original| original.channel == channel)

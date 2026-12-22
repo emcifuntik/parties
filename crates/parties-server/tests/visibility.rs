@@ -1204,6 +1204,135 @@ fn a_member_who_may_not_read_history_hears_new_messages_and_reads_no_old_ones() 
     h.check_chat();
 }
 
+/// A reply carries the start of the message it answers. That is history: a
+/// member who may not read it can neither answer an old message to be shown
+/// it, nor is shown it when somebody else answers one.
+#[test]
+fn a_reply_shows_its_quote_only_to_who_may_read_history() {
+    let (mut h, owner) = Harness::open();
+    let ada = h.join(2, "Ada");
+    let bob = h.join(3, "Bob");
+    let general = h.channel("general");
+    let old = h.send(owner, general, format!("old {SECRET_WORD}").as_str());
+    let quoting = |text: &str| v2::SendMessage {
+        channel_id: general.0,
+        text: text.to_owned(),
+        reply_to_id: old.id,
+        ..Default::default()
+    };
+    // Ada answered it while she could read.
+    let hers = h.send_with(ada, quoting("indeed"));
+    assert!(hers.reply_to.is_some());
+
+    h.ok(
+        owner,
+        Body::SetOverwrite(v2::SetOverwrite {
+            channel_id: general.0,
+            base_revision: h.revision(general),
+            overwrite: Some(v2::Overwrite {
+                allow: 0,
+                deny: Permissions::READ_MESSAGE_HISTORY.bits(),
+                target: Some(v2::overwrite::Target::UserId(ada.user.0)),
+            }),
+        }),
+    );
+    let (ada_mark, bob_mark) = (h.mark(ada), h.mark(bob));
+    let refused = h.refused(
+        ada,
+        Body::SendMessage(quoting("what was it?")),
+        StatusCode::PermissionDenied,
+    );
+    assert_eq!(
+        refused.missing_permissions,
+        Permissions::READ_MESSAGE_HISTORY.bits()
+    );
+
+    // Somebody else answers it: Bob sees the quote, and Ada the answer.
+    h.send_with(bob, quoting("so it was"));
+    assert!(sent_text(h.mirror(ada), ada_mark, "so it was"));
+    assert!(!sent_text(h.mirror(ada), ada_mark, SECRET_WORD));
+    assert!(sent_text(h.mirror(bob), bob_mark, SECRET_WORD));
+
+    // The answer to her own edit, of a text that changed and one that did
+    // not.
+    for text in ["indeed!", "indeed!"] {
+        let edited = h.ok(
+            ada,
+            Body::EditMessage(v2::EditMessage {
+                message_id: hers.id,
+                text: text.to_owned(),
+                mentions: None,
+            }),
+        );
+        let edited = match edited {
+            Some(Payload::EditMessage(result)) => result.message.expect("the message"),
+            other => panic!("the message: {other:?}"),
+        };
+        assert_eq!(edited.text, text);
+        assert_eq!(edited.reply_to, None);
+    }
+    assert!(!sent_text(h.mirror(ada), ada_mark, SECRET_WORD));
+    h.check();
+    h.check_chat();
+}
+
+/// A new channel in a category keeps what the category denies. An entry of
+/// `CreateChannel` that is about seeing the channel changes who sees it, and
+/// an entry that says nothing changes nothing else.
+#[test]
+fn a_new_channel_keeps_the_denials_of_its_category() {
+    let (mut h, owner) = Harness::open();
+    let builders = h.create_role(owner, "Builders", Permissions::MANAGE_CHANNELS);
+    let builder = h.join(2, "Builder");
+    h.assign(owner, builder, builders);
+    let everyone = h.everyone();
+    let category = h.create_channel(owner, v2::ChannelKind::Category, "Area", None);
+    let quiet = Permissions::SEND_MESSAGES | Permissions::ATTACH_FILES;
+    h.overwrite_role(
+        owner,
+        category,
+        everyone,
+        Permissions::ADD_REACTIONS,
+        quiet | Permissions::VIEW_CHANNEL,
+    );
+    h.overwrite_role(
+        owner,
+        category,
+        builders,
+        Permissions::VIEW_CHANNEL,
+        Permissions::EMPTY,
+    );
+    let view = Permissions::VIEW_CHANNEL;
+    let none = Permissions::EMPTY;
+    for (name, (allow, deny), denied) in [
+        ("opened", (view, none), quiet),
+        ("hidden", (none, view), quiet | view),
+        ("neither", (none, none), quiet),
+    ] {
+        h.ok(
+            builder,
+            Body::CreateChannel(v2::CreateChannel {
+                kind: v2::ChannelKind::Text as i32,
+                parent_id: category.0,
+                name: name.to_owned(),
+                overwrites: vec![v2::Overwrite {
+                    target: Some(v2::overwrite::Target::RoleId(everyone.0)),
+                    allow: allow.bits(),
+                    deny: deny.bits(),
+                }],
+                ..Default::default()
+            }),
+        );
+        let channel = h.channel(name);
+        let stored = h.durable().channels[&channel]
+            .overwrite_for(parties_perm::OverwriteTarget::Role(everyone))
+            .expect("the entry of the category");
+        assert_eq!(stored.allow(), Permissions::ADD_REACTIONS | allow, "{name}");
+        assert_eq!(stored.deny(), denied, "{name}");
+    }
+    h.check();
+}
+
 #[test]
 fn a_chat_goes_quiet_for_who_loses_its_channel_and_is_all_there_when_it_comes_back() {
     let (mut h, owner) = Harness::open();

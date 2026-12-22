@@ -31,6 +31,7 @@ mod chat;
 mod moderation;
 mod roles;
 mod routes;
+mod search;
 mod server;
 mod session;
 mod structure;
@@ -53,6 +54,7 @@ use thiserror::Error;
 
 pub use self::chat::{DownloadTicket, RETENTION_FIELD, UploadTicket};
 pub use self::moderation::{BanRequest, HostError};
+pub use self::search::{SearchBegun, SearchTicket};
 pub use self::server::{MIN_IDENTITY_LEVEL_UNSUPPORTED, NO_PUBLIC_ADDRESS};
 pub use self::session::CONFIGURED_OWNER_KEY;
 
@@ -758,7 +760,9 @@ impl World {
     /// travel on a bulk stream is refused with `INVALID`.
     ///
     /// The network part has decoded the frame, charged it to its rate
-    /// class and counted the stream against the session's bulk streams.
+    /// class and counted the stream against the session's bulk streams. It
+    /// takes a search over a database file in two steps instead
+    /// ([`World::begin_search`]), because this one ends when the search does.
     pub fn handle_bulk(
         &mut self,
         session: SessionId,
@@ -974,11 +978,13 @@ impl World {
         session: SessionId,
         frame: v2::ClientFrame,
     ) -> Result<Payload, Reject> {
+        if matches!(frame.body, Some(Body::SearchMessages(_))) {
+            return self.search_here(session, frame);
+        }
         let (body, auth, _) = self.admit_request(session, frame, true)?;
         let auth = &auth;
         match body {
             Body::FetchHistory(request) => self.fetch_history(auth, &request),
-            Body::SearchMessages(request) => self.search_messages(auth, &request),
             Body::FetchPins(_) => self.fetch_pins(auth),
             Body::ListMembers(request) => self.list_members(&request),
             Body::ListBans(request) => Ok(self.list_bans(&request)),

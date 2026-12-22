@@ -2,8 +2,9 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
-use parties_update::{Channel, ReleaseKey};
+use parties_update::{Channel, ReleaseKey, SignedAt};
 
 use crate::windows::Order;
 use crate::{ReleaseError, feed, key, windows};
@@ -37,6 +38,8 @@ Makes a release of the Parties client.
       Sign a release: write the manifests into DIR, with the packages
       beside them. A release for everybody goes to both channels. Run it
       again with another percentage to offer it to more users; 0 stops it.
+      The manifests carry the time of this machine's clock, and clients
+      refuse one that is older than another they saw: the clock must be right.
 
   parties-release verify --key <HEX> <DIR>
       Check a feed on the disk the way a client will.
@@ -277,7 +280,17 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
             rollout,
             packages,
         } => {
-            feed::sign(&key::read(secret)?, channels, *rollout, packages, out)?;
+            let signed = SignedAt::of(SystemTime::now()).ok_or_else(|| {
+                ReleaseError::refused("the clock of this machine is wrong: a manifest is dated")
+            })?;
+            feed::sign(
+                &key::read(secret)?,
+                channels,
+                *rollout,
+                signed,
+                packages,
+                out,
+            )?;
             format!(
                 "The feed is in {}. Put the packages on the server first, and the \
                  manifests last.",

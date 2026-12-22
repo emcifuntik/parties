@@ -160,6 +160,7 @@ pub fn create_with(
 /// The access lists of Windows, through the system's own tools.
 #[cfg(windows)]
 pub mod windows_acl {
+    use std::io::Write as _;
     use std::os::windows::process::CommandExt as _;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -170,6 +171,38 @@ pub mod windows_acl {
     /// The well-known identifiers of `SYSTEM` and `Administrators`.
     const SYSTEM: &str = "S-1-5-18";
     const ADMINISTRATORS: &str = "S-1-5-32-544";
+
+    /// The most entries [`strangers`] names.
+    const MAX_NAMED: usize = 10;
+
+    /// Prints who owns the paths it is given, for [`strangers`]: a line
+    /// `<index> <identifier>` for each one whose owner is not expected (`?`
+    /// where the owner cannot be read), and `done <count>` at the end.
+    ///
+    /// The input is UTF-8 lines: the expected identifiers with a space
+    /// between them, then the paths. It is never part of the script. Only
+    /// methods of .NET are called: a cmdlet is found through
+    /// `PSModulePath`, which another PowerShell may have set for itself.
+    const OWNERS_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+        $in = New-Object IO.StreamReader([Console]::OpenStandardInput(), \
+            (New-Object Text.UTF8Encoding($false))); \
+        $expected = $in.ReadLine().Split(' '); \
+        $index = 0; \
+        while ($null -ne ($path = $in.ReadLine())) { \
+            try { \
+                if ([IO.Directory]::Exists($path)) { \
+                    $acl = [IO.Directory]::GetAccessControl($path, 'Owner') \
+                } else { \
+                    $acl = [IO.File]::GetAccessControl($path, 'Owner') \
+                }; \
+                $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value \
+            } catch { $owner = '?' }; \
+            if ($expected -cnotcontains $owner) { \
+                [Console]::Out.WriteLine('{0} {1}', $index, $owner) \
+            }; \
+            $index++ \
+        }; \
+        [Console]::Out.WriteLine('done {0}', $index)";
 
     /// The longest output of a tool read.
     const MAX_OUTPUT: usize = 64 * 1024;
@@ -183,12 +216,32 @@ pub mod windows_acl {
     }
 
     fn run(name: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
-        let output = Command::new(tool(name))
+        run_with(name, args, "")
+    }
+
+    /// Runs a tool that reads `input`.
+    fn run_with(name: &str, args: &[&std::ffi::OsStr], input: &str) -> Result<String, String> {
+        let failed = |error: std::io::Error| format!("{name}: {error}");
+        let mut child = Command::new(tool(name))
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|error| format!("{name}: {error}"))?;
+            .spawn()
+            .map_err(failed)?;
+        let stdin = child.stdin.take();
+        // From a thread of its own: a tool that answers while it reads
+        // would wait for this process, and this process for it.
+        let output = std::thread::scope(|scope| {
+            scope.spawn(move || {
+                // A tool that reads nothing may be gone already; whether it
+                // did its work is what its exit code says.
+                stdin.map(|mut pipe| pipe.write_all(input.as_bytes()))
+            });
+            child.wait_with_output()
+        })
+        .map_err(failed)?;
         if !output.status.success() {
             return Err(format!("{name} failed: {}", output.status));
         }
@@ -277,6 +330,105 @@ pub mod windows_acl {
         run("icacls.exe", &args).map(drop)
     }
 
+    /// Something in a directory that belongs to an account it should not.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Stranger {
+        /// What it is.
+        pub path: PathBuf,
+        /// The security identifier of its owner; `None` when that cannot be
+        /// read.
+        pub owner: Option<String>,
+    }
+
+    impl core::fmt::Display for Stranger {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            let owner = self.owner.as_deref().unwrap_or("nobody knows whom");
+            write!(f, "{} (belongs to {owner})", self.path.display())
+        }
+    }
+
+    /// Everything in the directory `dir`, and `dir` itself, whose owner is
+    /// none of `SYSTEM`, `Administrators`, the account of this process and
+    /// `others` (identifiers). At most [`MAX_NAMED`] are named. Empty when
+    /// there is no such directory.
+    ///
+    /// The owner is who made a file, or who took it with the rights of an
+    /// administrator: a user cannot give a file to somebody else.
+    ///
+    /// # Errors
+    ///
+    /// What went wrong, as text: a link in it, a name that is not Unicode,
+    /// a tool that does not run. Nothing is known about the directory then.
+    pub fn strangers(dir: &Path, others: &[&str]) -> Result<Vec<Stranger>, String> {
+        if let Err(error) = std::fs::symlink_metadata(dir)
+            && error.kind() == std::io::ErrorKind::NotFound
+        {
+            return Ok(Vec::new());
+        }
+        let mut paths = contents(dir)?;
+        paths.push(dir.to_path_buf());
+        strangers_among(paths, others)
+    }
+
+    /// [`strangers`] of a list of paths.
+    pub(super) fn strangers_among(
+        paths: Vec<PathBuf>,
+        others: &[&str],
+    ) -> Result<Vec<Stranger>, String> {
+        const POWERSHELL: &str = r"WindowsPowerShell\v1.0\powershell.exe";
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let me = current_sid()?;
+        let mut expected = vec![SYSTEM, ADMINISTRATORS, me.as_str()];
+        expected.extend(others);
+        let mut input = expected.join(" ");
+        for path in &paths {
+            let text = path
+                .to_str()
+                .ok_or_else(|| format!("{} is not Unicode", path.display()))?;
+            input.push('\n');
+            input.push_str(text);
+        }
+        input.push('\n');
+        let output = run_with(
+            POWERSHELL,
+            &[
+                "-NoProfile".as_ref(),
+                "-NonInteractive".as_ref(),
+                "-Command".as_ref(),
+                OWNERS_SCRIPT.as_ref(),
+            ],
+            &input,
+        )?;
+        let unclear = || "PowerShell did not say who owns the files".to_owned();
+        let mut found = Vec::new();
+        for line in output.lines() {
+            let (what, value) = line.split_once(' ').ok_or_else(unclear)?;
+            if what == "done" {
+                // Every path was looked at.
+                return if value.parse() == Ok(paths.len()) {
+                    Ok(found)
+                } else {
+                    Err(unclear())
+                };
+            }
+            let path = what
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| paths.get(index))
+                .ok_or_else(unclear)?;
+            found.push(Stranger {
+                path: path.clone(),
+                owner: (value != "?").then(|| value.to_owned()),
+            });
+            if found.len() == MAX_NAMED {
+                return Ok(found);
+            }
+        }
+        Err(unclear())
+    }
+
     /// Makes the directory `dir` where it is missing and gives it, with
     /// everything in it, to `account` (a name, or an identifier after a
     /// `*`), `SYSTEM` and `Administrators`, whoever made it: the
@@ -286,22 +438,28 @@ pub mod windows_acl {
     /// The directory may have been made by anybody, with anything in it, so
     /// the order is: first nobody else gets into it any more, then what is
     /// in it is looked at. A link in it is refused: what it leads to is not
-    /// the directory's.
+    /// the directory's. So is a file of another account than [`strangers`]
+    /// expects with `others`: somebody put it there for the server to read.
     ///
     /// Needs the rights of an administrator.
     ///
     /// # Errors
     ///
     /// What went wrong, as text.
-    pub fn give_directory(dir: &Path, account: &str) -> Result<(), String> {
+    pub fn give_directory(dir: &Path, account: &str, others: &[&str]) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-        give(dir, account, true)
+        give(dir, account, others, true)
     }
 
     /// [`give_directory`], of a directory that is there; without the
     /// change of the owner, which only an administrator can make, when
     /// `own` is false.
-    pub(super) fn give(dir: &Path, account: &str, own: bool) -> Result<(), String> {
+    pub(super) fn give(
+        dir: &Path,
+        account: &str,
+        others: &[&str],
+        own: bool,
+    ) -> Result<(), String> {
         let administrators = format!("*{ADMINISTRATORS}");
         let set_owner = |path: &Path, below: bool| {
             if !own {
@@ -326,7 +484,11 @@ pub mod windows_acl {
             &[dir.as_os_str(), "/reset".as_ref(), "/q".as_ref()],
         )?;
         grant_only(dir, true, &[account])?;
-        refuse_links(dir)?;
+        // Before the owners change: afterwards nobody can tell.
+        let strangers = strangers_among(contents(dir)?, others)?;
+        if let Some(stranger) = strangers.first() {
+            return Err(stranger.to_string());
+        }
         for entry in std::fs::read_dir(dir).map_err(|error| error.to_string())? {
             let path = entry.map_err(|error| error.to_string())?.path();
             set_owner(&path, true)?;
@@ -343,9 +505,10 @@ pub mod windows_acl {
         Ok(())
     }
 
-    /// Fails when anything below `dir` is a link of any kind (a junction
-    /// is one).
-    fn refuse_links(dir: &Path) -> Result<(), String> {
+    /// Everything below `dir`. Fails when anything there is a link of any
+    /// kind (a junction is one).
+    fn contents(dir: &Path) -> Result<Vec<PathBuf>, String> {
+        let mut found = Vec::new();
         let mut directories = vec![dir.to_path_buf()];
         while let Some(directory) = directories.pop() {
             for entry in std::fs::read_dir(&directory).map_err(|error| error.to_string())? {
@@ -357,9 +520,10 @@ pub mod windows_acl {
                 if kind.is_dir() {
                     directories.push(entry.path());
                 }
+                found.push(entry.path());
             }
         }
-        Ok(())
+        Ok(found)
     }
 
     /// Whether the access list of `path` names `account`.
@@ -465,7 +629,7 @@ mod tests {
             assert!(done.status.success());
         }
         let me = format!("*{}", windows_acl::current_sid().expect("an account"));
-        windows_acl::give(&dir, &me, false).expect("given");
+        windows_acl::give(&dir, &me, &[], false).expect("given");
         let list = windows_acl::show(&dir).expect("icacls runs");
         assert_eq!(list.matches(":(OI)(CI)(F)").count(), 3, "{list}");
         assert!(!list.contains("(I)"), "{list}");
@@ -475,6 +639,46 @@ mod tests {
             assert_eq!(list.matches("(I)").count(), 3, "{list}");
             assert_eq!(list.matches("(F)").count(), 3, "{list}");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The owner is read from the system. A file of another account cannot
+    /// be made without the rights of an administrator, so the other one here
+    /// is a program of Windows itself.
+    #[cfg(windows)]
+    #[test]
+    fn files_of_another_account_are_found() {
+        let dir = temp_dir("strangers");
+        // A name no code page of a console has whole.
+        let below = dir.join("\u{421}\u{430}fe \u{6587}\u{4ef6}");
+        fs::create_dir(&below).expect("made");
+        fs::write(below.join("it's $(1) `x`; {0}.db"), b"").expect("written");
+        assert_eq!(windows_acl::strangers(&dir, &[]), Ok(Vec::new()));
+        assert_eq!(
+            windows_acl::strangers(&dir.join("missing"), &[]),
+            Ok(Vec::new())
+        );
+
+        let system = std::env::var_os("SystemRoot").expect("Windows");
+        let theirs = std::path::PathBuf::from(system).join(r"System32\icacls.exe");
+        let paths = || vec![dir.clone(), theirs.clone(), dir.join("missing")];
+        let found = windows_acl::strangers_among(paths(), &[]).expect("looked at");
+        let [stranger, missing] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(stranger.path, theirs);
+        let owner = stranger.owner.as_deref().expect("known");
+        // The one of `NT SERVICE\TrustedInstaller`.
+        assert!(owner.starts_with("S-1-5-80-956008885-"), "{owner}");
+        assert!(stranger.to_string().contains(owner), "{stranger}");
+        // An owner that cannot be read is no reason to go on.
+        assert_eq!(missing.owner, None);
+        let found = windows_acl::strangers_among(paths(), &[owner]).expect("looked at");
+        assert_eq!(
+            &found[..],
+            core::slice::from_ref(missing),
+            "the other one is expected now"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

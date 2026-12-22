@@ -444,7 +444,9 @@ async fn too_many_unauthenticated_connections_from_one_address_are_refused() {
     };
     let server = start(dir.path(), limits);
     let mut held = Vec::new();
-    for _ in 0..3 {
+    // The first attempt has not proved its address, so it does not count as
+    // one of the address; the three after it are asked to, and do.
+    for _ in 0..4 {
         let endpoint = client_endpoint();
         let check = soon(endpoint.connect(
             server.address,
@@ -454,21 +456,149 @@ async fn too_many_unauthenticated_connections_from_one_address_are_refused() {
         .expect("connected");
         held.push((endpoint, check));
     }
-    until(|| server.server.probe().unauthenticated == 3).await;
+    until(|| server.server.probe().unauthenticated == 4).await;
+    assert_eq!(server.server.probe().retried, 3);
     let endpoint = client_endpoint();
-    let fourth = soon(endpoint.connect(
+    let next = soon(endpoint.connect(
         server.address,
         &ServerTrust::pinned(server.key.public_key()),
     ))
     .await;
-    assert!(fourth.is_err(), "the fourth is refused");
-    assert_eq!(server.server.probe().unauthenticated, 3);
+    assert!(next.is_err(), "the next one is refused");
+    assert_eq!(server.server.probe().unauthenticated, 4);
 
     // Once they are gone, the address may try again.
     drop(held);
     until(|| server.server.probe().unauthenticated == 0).await;
     let owner = claim(&server, 1).await;
     drop(owner);
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+/// An ordinary sign-in is let through as it is. While an attempt from the
+/// address is under way that proved nothing (a forged packet looks like
+/// that), the next one answers a Retry and is let in all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attempt_that_proves_nothing_costs_the_address_one_round_trip() {
+    let dir = TempDir::new("forged");
+    let limits = NetLimits {
+        max_unauthenticated_per_address: 1,
+        ..test_limits()
+    };
+    let server = start(dir.path(), limits);
+    drop(claim(&server, 1).await);
+    drop(sign_in(&server, 1, None).await.expect("a member"));
+    assert_eq!(server.server.probe().retried, 0, "no Retry was asked");
+
+    until(|| server.server.probe().unauthenticated == 0).await;
+    let endpoint = client_endpoint();
+    let _pending = soon(endpoint.connect(
+        server.address,
+        &ServerTrust::pinned(server.key.public_key()),
+    ))
+    .await
+    .expect("connected");
+    drop(sign_in(&server, 1, None).await.expect("the member again"));
+    assert_eq!(server.server.probe().retried, 1);
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+/// A request this version does not know is charged like any other: a flood
+/// of them is answered with "rate limited", on the control stream and on
+/// bulk streams.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_nobody_knows_are_rate_limited() {
+    let dir = TempDir::new("unknown");
+    let server = start(dir.path(), test_limits());
+    let mut owner = claim(&server, 1).await;
+    let unknown = v2::ClientFrame {
+        request_id: 9,
+        ..v2::ClientFrame::default()
+    };
+    let limited = |response: &v2::Response| {
+        let code = response.status.as_ref().expect("a refusal").code;
+        assert!(
+            code == v2::StatusCode::RateLimited as i32
+                || code == v2::StatusCode::Unsupported as i32,
+            "{code}"
+        );
+        code == v2::StatusCode::RateLimited as i32
+    };
+
+    let mut answers = Vec::new();
+    for _ in 0..10 {
+        answers.push(limited(&owner.request_frame(unknown.clone()).await));
+    }
+    assert!(!answers[0], "the first is answered: {answers:?}");
+    assert!(
+        answers.iter().filter(|limited| **limited).count() >= 5,
+        "{answers:?}"
+    );
+
+    // The budget is full again, for the bulk streams.
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let mut answers = Vec::new();
+    for _ in 0..10 {
+        answers.push(limited(&owner.bulk_frame(unknown.clone()).await[0]));
+    }
+    assert!(!answers[0], "the first is answered: {answers:?}");
+    assert!(
+        answers.iter().filter(|limited| **limited).count() >= 5,
+        "{answers:?}"
+    );
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+/// One address makes so many members a day where the server is open to
+/// everybody. A member, and a newcomer with a join code, get in after that
+/// as before, and nobody behind the address is made to wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_address_cannot_fill_an_open_server() {
+    let dir = TempDir::new("newcomers");
+    let limits = NetLimits {
+        max_new_identities_per_address: 2,
+        // A delay of the address would show.
+        auth_backoff_base: Duration::from_secs(60),
+        auth_backoff_max: Duration::from_secs(60),
+        ..test_limits()
+    };
+    let server = start(dir.path(), limits);
+    let mut owner = claim(&server, 1).await;
+    let text = owner.create_code().await;
+    let base_revision = owner
+        .session
+        .ready
+        .settings
+        .as_ref()
+        .expect("the settings")
+        .revision;
+    owner
+        .ok(Body::UpdateServerSettings(v2::UpdateServerSettings {
+            base_revision,
+            join_policy: Some(v2::JoinPolicy::Open.into()),
+            ..v2::UpdateServerSettings::default()
+        }))
+        .await;
+
+    for seed in 2..4 {
+        drop(
+            sign_in(&server, seed, None)
+                .await
+                .expect("open to everybody"),
+        );
+    }
+    for seed in 4..7 {
+        assert_eq!(
+            sign_in(&server, seed, None).await.err(),
+            Some(Refusal::JoinRequired)
+        );
+    }
+    drop(sign_in(&server, 2, None).await.expect("a member"));
+    drop(
+        sign_in(&server, 4, Some(code(&text)))
+            .await
+            .expect("somebody vouches"),
+    );
     soon(server.server.shutdown()).await.expect("stopped");
 }
 

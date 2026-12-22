@@ -304,3 +304,22 @@ async fn a_backup_restored_into_an_empty_directory_is_the_same_server() {
     drop(endpoint);
     running.stop().await;
 }
+
+/// A key of the configuration that is read and goes nowhere would look as
+/// if it worked.
+#[test]
+fn the_limits_of_the_configuration_are_the_ones_of_the_server() {
+    let read = |text: &str| {
+        let config =
+            config::parse(text, None, |_| None, Some(PathBuf::from("data")), None).expect("valid");
+        serve::net_config(&config, &DataDir::new(config.data_dir.clone())).limits
+    };
+    assert_eq!(read(""), parties_server::net::limits::NetLimits::default());
+    let limits = read(
+        "[ceilings]\nmax_unauthenticated = 7\nmax_new_identities_per_address = 9\n\
+         [transport]\nalways_retry = true\n",
+    );
+    assert_eq!(limits.max_unauthenticated, 7);
+    assert_eq!(limits.max_new_identities_per_address, 9);
+    assert!(limits.always_retry);
+}

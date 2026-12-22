@@ -178,9 +178,9 @@ today:
 Both are fixed in the C++ code as protocol 1.5 (2026-11-10); servers and
 clients have to be updated together.
 [04-connection-security.md](04-connection-security.md) section 13 describes the
-fixes and lists the remaining small ones. Separately, the project README
-describes transport encryption as end-to-end encryption; that wording should
-be corrected now.
+fixes and lists the remaining small ones. The project
+README called transport encryption end-to-end encryption; since 2026-12-22 it
+says what it is.
 
 ## Keeping these documents honest
 

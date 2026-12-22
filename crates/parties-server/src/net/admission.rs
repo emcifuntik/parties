@@ -14,7 +14,17 @@
 //! | Inside the delay after a failed authentication | [`Attempt::Refuse`] |
 //! | Global or per-address cap reached | [`Attempt::Refuse`] |
 //! | Not validated, and under load or always-retry | [`Attempt::Retry`] |
+//! | Not validated, and another such attempt of the address is pending | [`Attempt::Retry`] |
 //! | Otherwise | [`Attempt::Accept`], counted until [`AddressTable::handshake_ended`] |
+//!
+//! Whoever sends a packet writes its source address, so an attempt that is
+//! not validated says nothing about the address it names. One such attempt
+//! per address is let through, which saves an ordinary sign-in the round
+//! trip of a Retry; the next one is asked to prove its address. Only
+//! validated attempts count towards the caps of an address, and a handshake
+//! that ends in a session proves the address too. So nobody can use up the
+//! places of an address that is not theirs, and all that a flood of forged
+//! packets does to its owner is that Retry.
 //!
 //! Nothing here is a ban: a ban names a member, by key, and the world
 //! refuses it after the handshake (`World::admit`). The delay after failed
@@ -31,6 +41,13 @@
 //! a member still gets in and a newcomer does not, whatever they present.
 //! Each lockout is reported once, for the audit log.
 //!
+//! New identities are the third count: how many members the join policy
+//! alone made from an address within a day
+//! ([`NetLimits::max_new_identities_per_address`]). An identity is free to
+//! make, so without it one computer could fill a server that is open to
+//! everybody, or whose password it knows. A join code is somebody's word
+//! for the newcomer, and is not counted.
+//!
 //! Why the lockout of everyone holds passwords only ([`CredentialKind`]):
 //! it exists against a guess spread over many addresses, which only a
 //! secret of low entropy invites. The secret of a join code has 50 bits:
@@ -45,7 +62,7 @@
 use core::net::IpAddr;
 use std::collections::HashMap;
 
-use super::limits::NetLimits;
+use super::limits::{NEW_IDENTITY_WINDOW, NetLimits};
 
 /// What to do with a connection attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +198,15 @@ struct Window {
 }
 
 impl Window {
+    /// The count in the window at `now_us`.
+    const fn count(&self, now_us: i64, window_us: i64) -> u32 {
+        if now_us.saturating_sub(self.started_us) >= window_us {
+            0
+        } else {
+            self.count
+        }
+    }
+
     /// Counts one event at `now_us` and returns the count in the window.
     fn hit(&mut self, now_us: i64, window_us: i64) -> u32 {
         if self.count == 0 || now_us.saturating_sub(self.started_us) >= window_us {
@@ -192,14 +218,32 @@ impl Window {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+/// How the handshake of an accepted attempt ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandshakeEnd {
+    /// The session was admitted.
+    Session,
+    /// The login was refused for what the peer is or presented, or did not
+    /// verify: this starts or lengthens the delay of the address.
+    Failed,
+    /// Neither: a deadline, a client that went away, a full server.
+    Abandoned,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Entry {
+    /// Attempts that were not validated and have not authenticated: none or
+    /// one.
+    unvalidated: u32,
+    /// Validated connections that have not authenticated.
     unauthenticated: u32,
+    /// Connections whose address is proven, authenticated or not.
     connections: u32,
     auth_failures: u32,
     backoff_until_us: Option<i64>,
     join_failures: Window,
     locked_until_us: Option<i64>,
+    new_identities: Window,
     last_seen_us: i64,
 }
 
@@ -208,8 +252,19 @@ impl Entry {
     fn idle(&self, now_us: i64) -> bool {
         self.connections == 0
             && self.unauthenticated == 0
+            && self.unvalidated == 0
             && self.backoff_until_us.is_none_or(|until| until <= now_us)
             && self.locked_until_us.is_none_or(|until| until <= now_us)
+    }
+
+    /// Whether this entry says nothing at all: no connection, and nothing
+    /// that was ever held against the address or counted for it.
+    fn blank(&self) -> bool {
+        *self
+            == Self {
+                last_seen_us: self.last_seen_us,
+                ..Self::default()
+            }
     }
 }
 
@@ -278,14 +333,22 @@ impl AddressTable {
             return Attempt::Refuse(RefuseReason::GlobalUnauthenticated);
         }
         let under_load = self.unauthenticated >= self.limits.max_unauthenticated / 2;
-        if !validated && (self.limits.always_retry || under_load) {
+        let pending = self
+            .entries
+            .get(&key)
+            .is_some_and(|entry| entry.unvalidated > 0);
+        if !validated && (self.limits.always_retry || under_load || pending) {
             return Attempt::Retry;
         }
         let Some(entry) = self.entry(key, now_us) else {
             return Attempt::Refuse(RefuseReason::TableFull);
         };
-        entry.unauthenticated += 1;
-        entry.connections += 1;
+        if validated {
+            entry.unauthenticated += 1;
+            entry.connections += 1;
+        } else {
+            entry.unvalidated += 1;
+        }
         self.unauthenticated += 1;
         Attempt::Accept
     }
@@ -309,16 +372,13 @@ impl AddressTable {
         Some(entry)
     }
 
-    /// An accepted attempt finished its handshake: `authenticated` when
-    /// the session was admitted, `failed_authentication` when the login
-    /// was refused or did not verify (which starts or lengthens the delay
-    /// of the address). An attempt that did neither (a deadline, a client
-    /// that went away) is just no longer counted as authenticating.
+    /// An accepted attempt finished its handshake. `validated` is what
+    /// [`AddressTable::attempt`] was told about it.
     pub fn handshake_ended(
         &mut self,
         address: IpAddr,
-        authenticated: bool,
-        failed_authentication: bool,
+        validated: bool,
+        end: HandshakeEnd,
         now_us: i64,
     ) {
         self.unauthenticated = self.unauthenticated.saturating_sub(1);
@@ -328,28 +388,79 @@ impl AddressTable {
         let Some(entry) = self.entries.get_mut(&key) else {
             return;
         };
-        entry.unauthenticated = entry.unauthenticated.saturating_sub(1);
+        if validated {
+            entry.unauthenticated = entry.unauthenticated.saturating_sub(1);
+            entry.connections = entry.connections.saturating_sub(1);
+        } else {
+            entry.unvalidated = entry.unvalidated.saturating_sub(1);
+        }
         entry.last_seen_us = now_us;
-        if authenticated {
-            entry.auth_failures = 0;
-            entry.backoff_until_us = None;
-            return;
+        match end {
+            HandshakeEnd::Session => {
+                // Whoever finished a handshake receives at the address.
+                entry.connections = entry.connections.saturating_add(1);
+                entry.auth_failures = 0;
+                entry.backoff_until_us = None;
+            }
+            HandshakeEnd::Failed => {
+                entry.auth_failures = entry.auth_failures.saturating_add(1);
+                let doublings = entry.auth_failures.saturating_sub(1).min(32);
+                let delay = base.saturating_mul(1_i64 << doublings).min(max);
+                entry.backoff_until_us = Some(now_us.saturating_add(delay));
+            }
+            HandshakeEnd::Abandoned => {}
         }
-        entry.connections = entry.connections.saturating_sub(1);
-        if failed_authentication {
-            entry.auth_failures = entry.auth_failures.saturating_add(1);
-            let doublings = entry.auth_failures.saturating_sub(1).min(32);
-            let delay = base.saturating_mul(1_i64 << doublings.min(62)).min(max);
-            entry.backoff_until_us = Some(now_us.saturating_add(delay));
-        }
+        self.forget_blank(key);
     }
 
     /// An authenticated connection ended.
     pub fn connection_closed(&mut self, address: IpAddr, now_us: i64) {
-        if let Some(entry) = self.entries.get_mut(&AddressKey::of(address)) {
+        let key = AddressKey::of(address);
+        if let Some(entry) = self.entries.get_mut(&key) {
             entry.connections = entry.connections.saturating_sub(1);
             entry.last_seen_us = now_us;
         }
+        self.forget_blank(key);
+    }
+
+    /// Drops the entry of `key` when it says nothing: forged addresses
+    /// leave nothing behind that pushes the entry of a real one out.
+    fn forget_blank(&mut self, key: AddressKey) {
+        if self.entries.get(&key).is_some_and(Entry::blank) {
+            self.entries.remove(&key);
+        }
+    }
+
+    /// Whether the join policy may make one more member for `address`.
+    #[must_use]
+    pub fn may_enrol(&self, address: IpAddr, now_us: i64) -> bool {
+        let max = self.limits.max_new_identities_per_address;
+        max == 0
+            || self
+                .entries
+                .get(&AddressKey::of(address))
+                .is_none_or(|entry| {
+                    entry
+                        .new_identities
+                        .count(now_us, micros(NEW_IDENTITY_WINDOW))
+                        < max
+                })
+    }
+
+    /// The join policy made a member for `address`. `true` when this used
+    /// up what the address has for the day.
+    pub fn enrolled(&mut self, address: IpAddr, now_us: i64) -> bool {
+        let max = self.limits.max_new_identities_per_address;
+        if max == 0 {
+            return false;
+        }
+        self.entry(AddressKey::of(address), now_us)
+            .is_some_and(|entry| {
+                entry
+                    .new_identities
+                    .hit(now_us, micros(NEW_IDENTITY_WINDOW))
+                    == max
+            })
     }
 
     /// Whether a join credential of `kind` from `address` is locked out at
@@ -449,13 +560,13 @@ mod tests {
         // The world told it `BANNED` (a banned key): a failed
         // authentication.
         assert_eq!(table.attempt(banned, true, 0), Attempt::Accept);
-        table.handshake_ended(banned, false, true, 0);
+        table.handshake_ended(banned, true, HandshakeEnd::Failed, 0);
         assert_eq!(
             table.attempt(banned, true, base - 1),
             Attempt::Refuse(RefuseReason::Backoff)
         );
         assert_eq!(table.attempt(banned, true, base), Attempt::Accept);
-        table.handshake_ended(banned, false, true, base);
+        table.handshake_ended(banned, true, HandshakeEnd::Failed, base);
         // The delay doubles.
         assert_eq!(
             table.attempt(banned, true, base * 3 - 1),
@@ -464,7 +575,7 @@ mod tests {
         // A member behind the same address gets in once the delay is over,
         // and that clears it.
         assert_eq!(table.attempt(banned, true, base * 3), Attempt::Accept);
-        table.handshake_ended(banned, true, false, base * 3);
+        table.handshake_ended(banned, true, HandshakeEnd::Session, base * 3);
         assert_eq!(table.attempt(banned, true, base * 3 + 1), Attempt::Accept);
 
         // No more unauthenticated connections than any address may hold.
@@ -485,7 +596,7 @@ mod tests {
         // session and without a failed authentication.
         for now in 0..5 {
             assert_eq!(table.attempt(a, true, now), Attempt::Accept);
-            table.handshake_ended(a, false, false, now);
+            table.handshake_ended(a, true, HandshakeEnd::Abandoned, now);
         }
         assert_eq!(table.attempt(a, true, 5), Attempt::Accept);
     }
@@ -502,9 +613,9 @@ mod tests {
         );
         // One authenticates: it no longer counts as authenticating, but
         // as a connection.
-        table.handshake_ended(a, true, false, 1);
+        table.handshake_ended(a, true, HandshakeEnd::Session, 1);
         assert_eq!(table.attempt(a, true, 2), Attempt::Accept);
-        table.handshake_ended(a, true, false, 3);
+        table.handshake_ended(a, true, HandshakeEnd::Session, 3);
         assert_eq!(
             table.attempt(a, true, 4),
             Attempt::Refuse(RefuseReason::AddressConnections)
@@ -563,7 +674,7 @@ mod tests {
         let mut now = 0;
         for expected in [1, 2, 4, 8, 16, 32, 60, 60] {
             assert_eq!(table.attempt(a, true, now), Attempt::Accept);
-            table.handshake_ended(a, false, true, now);
+            table.handshake_ended(a, true, HandshakeEnd::Failed, now);
             assert_eq!(
                 table.attempt(a, true, now + expected * S - 1),
                 Attempt::Refuse(RefuseReason::Backoff)
@@ -572,10 +683,10 @@ mod tests {
         }
         // A success clears the delay.
         assert_eq!(table.attempt(a, true, now), Attempt::Accept);
-        table.handshake_ended(a, true, false, now);
+        table.handshake_ended(a, true, HandshakeEnd::Session, now);
         table.connection_closed(a, now);
         assert_eq!(table.attempt(a, true, now), Attempt::Accept);
-        table.handshake_ended(a, false, false, now);
+        table.handshake_ended(a, true, HandshakeEnd::Abandoned, now);
         // A deadline is no failed authentication.
         assert_eq!(table.attempt(a, true, now), Attempt::Accept);
     }
@@ -646,15 +757,123 @@ mod tests {
             assert_eq!(table.attempt(ip(address), true, now), Attempt::Accept);
         }
         // Full of live entries: refused, and bounded.
-        table.handshake_ended(ip("192.0.2.3"), true, false, 3);
+        table.handshake_ended(ip("192.0.2.3"), true, HandshakeEnd::Session, 3);
         assert_eq!(
             table.attempt(ip("192.0.2.9"), true, 4),
             Attempt::Refuse(RefuseReason::TableFull)
         );
         assert_eq!(table.len(), 3);
         // The first one leaves: its entry can be forgotten.
-        table.handshake_ended(ip("192.0.2.1"), false, false, 5);
+        table.handshake_ended(ip("192.0.2.1"), true, HandshakeEnd::Abandoned, 5);
         assert_eq!(table.attempt(ip("192.0.2.9"), true, 6), Attempt::Accept);
         assert_eq!(table.len(), 3);
+    }
+
+    /// Packets that name somebody else's address use up nothing of what
+    /// that address has.
+    #[test]
+    fn forged_attempts_do_not_lock_the_owner_of_the_address_out() {
+        let mut table = AddressTable::new(NetLimits::default());
+        let victim = ip("192.0.2.1");
+        assert_eq!(table.attempt(victim, false, 0), Attempt::Accept);
+        for now in 1..10_000 {
+            assert_eq!(table.attempt(victim, false, now), Attempt::Retry);
+        }
+        // The owner answers the Retry, and has every place an address has.
+        for now in 0..table.limits.max_unauthenticated_per_address {
+            let now = 10_000 + i64::from(now);
+            assert_eq!(table.attempt(victim, true, now), Attempt::Accept);
+        }
+        assert_eq!(
+            table.attempt(victim, true, 20_000),
+            Attempt::Refuse(RefuseReason::AddressUnauthenticated)
+        );
+        // One round over, the next is let through again.
+        table.handshake_ended(victim, false, HandshakeEnd::Abandoned, 20_001);
+        table.handshake_ended(victim, true, HandshakeEnd::Session, 20_002);
+        assert_eq!(table.attempt(victim, false, 20_003), Attempt::Accept);
+        assert_eq!(table.attempt(victim, true, 20_004), Attempt::Accept);
+    }
+
+    /// Nobody waits for a Retry who signs in while nothing else is under
+    /// way at their address, and a session counts as a connection however
+    /// it was let in.
+    #[test]
+    fn an_ordinary_sign_in_needs_no_retry_and_its_session_counts() {
+        let mut table = table();
+        let home = ip("192.0.2.1");
+        for now in 0..3 {
+            assert_eq!(table.attempt(home, false, now), Attempt::Accept);
+            table.handshake_ended(home, false, HandshakeEnd::Session, now);
+        }
+        assert_eq!(
+            table.attempt(home, false, 3),
+            Attempt::Refuse(RefuseReason::AddressConnections)
+        );
+        table.connection_closed(home, 4);
+        assert_eq!(table.attempt(home, false, 5), Attempt::Accept);
+        table.handshake_ended(home, false, HandshakeEnd::Abandoned, 6);
+        table.connection_closed(home, 7);
+        table.connection_closed(home, 7);
+        assert!(table.is_empty(), "nothing is left to remember");
+    }
+
+    /// Many forged addresses: the server holds a bounded number of
+    /// attempts, and forgets the addresses as the attempts end.
+    #[test]
+    fn many_forged_addresses_leave_the_table_bounded() {
+        let mut table = AddressTable::new(NetLimits::default());
+        let guesser = ip("198.51.100.7");
+        assert!(table.join_failed(guesser, CODE, 0).is_empty());
+        let mut pending = std::collections::VecDeque::new();
+        for n in 0..50_000_u32 {
+            let now = i64::from(n);
+            let address = IpAddr::from(n.wrapping_add(0x0A00_0000).to_be_bytes());
+            match table.attempt(address, false, now) {
+                Attempt::Accept => pending.push_back(address),
+                attempt => assert_eq!(attempt, Attempt::Retry),
+            }
+            // Under load at half the global cap: what follows is a Retry.
+            assert!(table.unauthenticated() <= table.limits.max_unauthenticated / 2);
+            assert!(table.len() <= pending.len() + 1);
+            if n % 3 == 0
+                && let Some(address) = pending.pop_front()
+            {
+                table.handshake_ended(address, false, HandshakeEnd::Abandoned, now);
+            }
+        }
+        // What was counted against a real address is still there.
+        for _ in 2..table.limits.max_join_failures_per_address {
+            assert!(table.join_failed(guesser, CODE, 50_000).is_empty());
+        }
+        assert_eq!(table.join_failed(guesser, CODE, 50_000).len(), 1);
+    }
+
+    #[test]
+    fn an_address_makes_so_many_members_a_day_and_no_more() {
+        let mut table = AddressTable::new(NetLimits {
+            max_new_identities_per_address: 3,
+            ..NetLimits::default()
+        });
+        let school = ip("192.0.2.1");
+        for now in 0..3 {
+            assert!(table.may_enrol(school, now));
+            assert_eq!(table.enrolled(school, now), now == 2);
+        }
+        assert!(!table.may_enrol(school, 3));
+        assert!(table.may_enrol(ip("192.0.2.2"), 3));
+        let day = micros(NEW_IDENTITY_WINDOW);
+        assert!(!table.may_enrol(school, day - 1));
+        assert!(table.may_enrol(school, day));
+
+        let mut unlimited = AddressTable::new(NetLimits {
+            max_new_identities_per_address: 0,
+            ..NetLimits::default()
+        });
+        for now in 0..1000 {
+            assert!(!unlimited.enrolled(school, now));
+        }
+        assert!(unlimited.may_enrol(school, 1000));
+        assert!(unlimited.is_empty());
     }
 }

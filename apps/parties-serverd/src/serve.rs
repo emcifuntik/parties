@@ -119,6 +119,8 @@ pub fn net_config(config: &Config, dir: &DataDir) -> NetConfig {
         transport: server_transport(config.congestion),
         limits: NetLimits {
             max_unauthenticated: config.max_unauthenticated,
+            max_new_identities_per_address: config.max_new_identities_per_address,
+            always_retry: config.always_retry,
             ..NetLimits::default()
         },
         files_dir: dir.files(),

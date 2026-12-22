@@ -116,7 +116,7 @@ list. The words are for people to compare; a pin is always the whole key.
 | Mode | TLS certificate | How the client decides to trust |
 |---|---|---|
 | Self-signed (default) | Self-signed with the identity key, generated automatically | The key must match a pin |
-| CA-issued | Operator-supplied chain for a host name, reloadable without restart | Standard WebPKI validation of the host name; the identity key is still proven in `HelloAck` and pinned on first contact |
+| CA-issued (**not built yet**: the server refuses `[tls]`) | Operator-supplied chain for a host name, reloadable without restart | Standard WebPKI validation of the host name; the identity key is still proven in `HelloAck` and pinned on first contact |
 
 A self-signed certificate is made from the identity key alone, so it is the
 same on every start and only the key has to be stored. A client checks
@@ -281,8 +281,8 @@ Join codes are single-use by default and are specified in
 
 | Control | Rule |
 |---|---|
-| Address validation | QUIC Retry when the source is not validated and the server is under load, or always if the operator enables it |
-| Connection caps | Global cap on unauthenticated connections; per-address caps on unauthenticated and total connections; IPv6 counted per /64 |
+| Address validation | QUIC Retry when the source is not validated and the server is under load, or its address has an attempt under way that has not proved itself, or always if the operator enables it (`[transport] always_retry`). A first sign-in on a quiet server needs no Retry |
+| Connection caps | Global cap on unauthenticated connections; per-address caps on unauthenticated and total connections; IPv6 counted per /64. Only connections that proved their address count towards the caps of an address: anybody can write any source address on a packet, and must not use up what belongs to its owner. The attempts without a proof are at most one for each address, and count towards the global cap |
 | Deadline | 10 s to authenticate, independent of keep-alives |
 | Budget | One stream, 4 KiB frames, no datagrams, no file or media streams |
 | Failed authentication | The connection is closed; the address gets an exponential delay before its next attempt. What counts is what says something about the peer: a login that does not verify, `BAD_SIGNATURE`, `BANNED`, and `JOIN_REQUIRED` (no valid credential). A refusal for a state of the server (`SERVER_FULL`, `SESSION_LIMIT`, `PENDING_APPROVAL`, `IDENTITY_LEVEL_TOO_LOW`, `UNSUPPORTED_VERSION`) delays nobody: the next member behind the same address has done nothing wrong |
@@ -318,7 +318,7 @@ teeth; operators combine them:
 | Mechanism | Effect |
 |---|---|
 | Join policy other than open | A new identity needs a join code, the password or approval |
-| Per-address registration limits | Limits how many new identities one address can enrol per day |
+| Per-address registration limits | One address (one /64 for IPv6) makes at most 100 new members in 24 hours where the server is open or asks for a password (`[ceilings] max_new_identities_per_address`; 0 is no limit). A hundred is a school or an office that joins on one day; filling a server of 100,000 members takes a thousand addresses for a day. Beyond it the answer is `JOIN_REQUIRED`, and a join code still admits: a member vouches with it. Counted in memory, so a restart begins anew |
 | Identity level | A proof of work attached to the public key (leading zero bits of a hash over key and counter). The server sets a minimum. Computed once, reusable on every server, the same idea as TeamSpeak's security level. Not in force yet: no client computes the counter, so the server refuses a minimum above 0 (`UNSUPPORTED`) and treats a stored one as 0, saying so at the start |
 | New-member restrictions | Members younger than N minutes, or without a role, cannot speak, send or stream |
 
@@ -363,8 +363,10 @@ Named bounds for every buffer and queue are listed in
 1. Nothing is buffered without a cap that is checked while receiving.
 2. Uploads and downloads stream to and from disk.
 3. Per-connection memory before authentication is a small constant.
-4. Database work for one request is bounded (page sizes, search limits,
-   statement timeouts) and never runs on the task that forwards media.
+4. Database work for one request is bounded (page sizes, the words and the
+   time of a search) and never runs on the task that forwards media. A
+   search also never runs on the thread of the world
+   ([06](06-server-design.md) section 5.2).
 5. Disk use is bounded by the retention and quota settings; hitting a quota
    refuses uploads instead of failing writes.
 
@@ -379,7 +381,7 @@ Named bounds for every buffer and queue are listed in
 | Server identity key | A row of the server database, made in the transaction that creates the database and read from there at every start (D-38). The database files (`parties.db`, `-wal`, `-shm`) and `backups/` are owner-only, set before the first byte is written: the database is as secret as the key |
 | TLS key | Data directory, owner-only permissions, refused if group- or world-readable on Unix |
 | Join password | Argon2id hash in the server database |
-| Join codes | Stored hashed (the secret; the rest of a code is not secret); shown once |
+| Join codes | Stored hashed (the secret; the rest of a code is not secret); shown once. **The hash hides them from a glance, not from a search:** the secret has 50 bits, few enough to try all of them against a copy of the database. Whoever steals the database or a backup can find the codes that are still open and join with them. The same copy holds the server's identity key and every message, so it is to be kept as secret as those; after a theft, revoke the open codes |
 | First join code of a server without an owner | Its secret hashed in the database, and the code in `first-join-code.txt` in the data directory, with the permissions of the server database, so that every start can print the same code until it is used; removed once the server has an owner. Not written, and no code made, when those permissions cannot be set |
 | Local token | A file in the data directory with the permissions of the server database, new at every start and removed at a clean stop; not written when those permissions cannot be set. The server itself keeps a hash of it in memory and nothing in its database, so a token of an earlier run matches nothing. Never printed, never logged, never an argument |
 
@@ -392,8 +394,8 @@ user.
 
 In 2.0, media and messages are encrypted between each client and the server.
 The operator of a server can access them. This is the same trust model as
-today, and it must be described honestly: the README's "end-to-end encryption
-via QUIC" claim is wrong and has to change before a public launch.
+in 1.x, and it is described honestly: `README.md` and `SECURITY.md` say that
+the encryption is not end-to-end.
 
 End-to-end media encryption is a planned minor-version feature (decision
 D-11). The protocol reserves what it needs.
@@ -410,7 +412,8 @@ reaches every user at once.
   a second, independent check. On Windows the client also pins the expected
   publisher.
 - Downloads are HTTPS from an allow-listed host; version downgrades are
-  refused.
+  refused, and so is a manifest that was signed before one the client has
+  seen on that channel.
 - The server binary and container image are signed and ship with checksums
   and a software bill of materials.
 
@@ -449,7 +452,7 @@ fixes are small and worth making in the C++ code now, in this order:
 | 4 | Add a server challenge: the client signs a server nonce and the certificate fingerprint it observed | F1 | Done in protocol 1.5 |
 | 5 | Check the permission bits that exist, or correct the defaults; require a permission for pin/unpin; refuse downloads of deleted attachments | F7, F8, F9 | Open |
 | 6 | Pin the expected publisher in the Windows updater and verify the installed bytes | F17 | Open in 1.x; closed by design in 2.0 (section 11) |
-| 7 | Correct the README's encryption wording; delete the stale default config; run the container as non-root | §10, F20, F19 | Open |
+| 7 | Correct the README's encryption wording; delete the stale default config; run the container as non-root | §10, F20, F19 | The wording is corrected (2026-12-22); the rest is open |
 
 What protocol 1.5 does (2026-11-10), as described in `docs/protocol.md`:
 
@@ -508,6 +511,6 @@ Known limits of the 1.5 fixes, left for the rewrite or a later patch:
 | Authorization matrix test: every request type against a member without the permission, and against hidden channels | Phase 1 onward, generated from the requirement table |
 | Handshake tests: relay attempt, wrong exporter, wrong server key, replay, pin mismatch, rotation statement | Phase 1 |
 | Pre-authentication abuse tests with the test kit: connection floods, slow handshakes, oversize frames, stream floods | Phase 1 |
-| Dependency audit and licence checks in CI | Phase 0 onward |
+| Dependency audit and licence checks in CI (`deny.toml`, `.github/workflows/supply-chain.yml`) | Phase 0 onward |
 | Independent security review of protocol and server | Before public launch |
-| Published disclosure policy (`SECURITY.md`) | Before public launch |
+| Published disclosure policy (`SECURITY.md`) | Written 2026-12-22; three lines in it are the owner's to fill in before public launch |

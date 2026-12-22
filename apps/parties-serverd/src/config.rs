@@ -27,12 +27,14 @@
 //! max_connections = 2000
 //! max_unauthenticated = 200
 //! max_file_storage_gb = 50
+//! max_new_identities_per_address = 100  # a day, without a join code; 0: no limit
 //!
 //! [owner]
 //! key = "<identity key>"
 //!
 //! [transport]
 //! congestion = "cubic"     # "newreno", "bbr" or "media"
+//! always_retry = false     # true: every connection proves its address first
 //!
 //! [backup]
 //! interval_hours = 24      # 0: no scheduled backup
@@ -60,6 +62,11 @@
 //! is the transport's controller for live media with the loss detection
 //! measured with it.
 //!
+//! `[transport] always_retry` makes every client prove with one more round
+//! trip that its address is its own before the server spends anything on
+//! it. Without it the server asks for that only when it is under load, and
+//! of an address with an attempt that has not proved itself yet.
+//!
 //! `[backup]` schedules copies of the database with SQLite's online backup
 //! into `backups/` while the server runs; the oldest scheduled copies beyond
 //! `keep` are removed. `parties-server backup` makes one copy on demand.
@@ -80,6 +87,7 @@ use core::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use parties_identity::{Host, PublicKey};
+use parties_server::net::limits::MAX_NEW_IDENTITIES_PER_ADDRESS;
 use parties_transport::CongestionControl;
 use thiserror::Error;
 use toml::{Table, Value};
@@ -96,6 +104,9 @@ pub const MAX_UNAUTHENTICATED_RANGE: (i64, i64) = (1, 10_000);
 /// The range of `[ceilings] max_file_storage_gb`; 0 is no ceiling. The top
 /// is what fits the world's ceiling in MiB.
 pub const MAX_FILE_STORAGE_GB_RANGE: (i64, i64) = (0, 4_000_000);
+
+/// The range of `[ceilings] max_new_identities_per_address`; 0 is no limit.
+pub const MAX_NEW_IDENTITIES_RANGE: (i64, i64) = (0, 1_000_000);
 
 /// The defaults of `[ceilings]`.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 2000;
@@ -178,10 +189,14 @@ pub struct Config {
     pub max_unauthenticated: u32,
     /// `[ceilings] max_file_storage_gb`; 0 for no ceiling.
     pub max_file_storage_gb: u32,
+    /// `[ceilings] max_new_identities_per_address`; 0 for no limit.
+    pub max_new_identities_per_address: u32,
     /// `[owner] key`, `PARTIES_OWNER_KEY`.
     pub owner_key: Option<PublicKey>,
     /// `[transport] congestion`.
     pub congestion: CongestionControl,
+    /// `[transport] always_retry`.
+    pub always_retry: bool,
     /// `[backup] interval_hours`; 0 for no scheduled backup.
     pub backup_interval_hours: u32,
     /// `[backup] keep`.
@@ -266,10 +281,11 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "max_connections",
             "max_unauthenticated",
             "max_file_storage_gb",
+            "max_new_identities_per_address",
         ],
     ),
     ("owner", &["key"]),
-    ("transport", &["congestion"]),
+    ("transport", &["congestion", "always_retry"]),
     ("backup", &["interval_hours", "keep"]),
     ("metrics", &["listen", "allow_remote"]),
 ];
@@ -391,6 +407,14 @@ pub fn parse(
             MAX_FILE_STORAGE_GB_RANGE,
         )?,
     };
+    let max_new_identities_per_address = match get("ceilings", "max_new_identities_per_address") {
+        None => MAX_NEW_IDENTITIES_PER_ADDRESS,
+        Some(value) => int_in(
+            value,
+            "ceilings.max_new_identities_per_address",
+            MAX_NEW_IDENTITIES_RANGE,
+        )?,
+    };
     let mut owner_key = match get("owner", "key") {
         None => None,
         Some(value) => Some(owner(string(value, "owner.key")?, "owner.key")?),
@@ -405,6 +429,7 @@ pub fn parse(
                 )
             })?,
     };
+    let always_retry = switch(get("transport", "always_retry"), "transport.always_retry")?;
 
     let backup_interval_hours = match get("backup", "interval_hours") {
         None => DEFAULT_BACKUP_INTERVAL_HOURS,
@@ -414,12 +439,7 @@ pub fn parse(
         None => DEFAULT_BACKUP_KEEP,
         Some(value) => int_in(value, "backup.keep", BACKUP_KEEP_RANGE)?,
     };
-    let allow_remote = match get("metrics", "allow_remote") {
-        None => false,
-        Some(value) => value
-            .as_bool()
-            .ok_or_else(|| error("metrics.allow_remote", Problem::Type("true or false")))?,
-    };
+    let allow_remote = switch(get("metrics", "allow_remote"), "metrics.allow_remote")?;
     let mut metrics_listen = match get("metrics", "listen") {
         None => None,
         Some(value) => Some(socket_address(
@@ -491,8 +511,10 @@ pub fn parse(
         max_connections,
         max_unauthenticated,
         max_file_storage_gb,
+        max_new_identities_per_address,
         owner_key,
         congestion,
+        always_retry,
         backup_interval_hours,
         backup_keep,
         metrics_listen,
@@ -528,6 +550,15 @@ fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, ConfigError> {
     value
         .as_str()
         .ok_or_else(|| error(key, Problem::Type("a string")))
+}
+
+/// A key that is off unless the file says otherwise.
+fn switch(value: Option<&Value>, key: &str) -> Result<bool, ConfigError> {
+    value.map_or(Ok(false), |value| {
+        value
+            .as_bool()
+            .ok_or_else(|| error(key, Problem::Type("true or false")))
+    })
 }
 
 fn int_in<T: TryFrom<i64>>(value: &Value, key: &str, range: (i64, i64)) -> Result<T, ConfigError> {
@@ -608,6 +639,8 @@ mod tests {
         assert_eq!(config.log_level, LogLevel::Info);
         assert_eq!(config.log_format, LogFormat::Text);
         assert_eq!(config.max_connections, DEFAULT_MAX_CONNECTIONS);
+        assert_eq!(config.max_new_identities_per_address, 100);
+        assert!(!config.always_retry);
         assert_eq!(config.owner_key, None);
         // The server cannot know where it is reached: nothing stands in.
         assert_eq!(config.public_address, None);
@@ -777,6 +810,10 @@ format = "json"
 max_connections = 50
 max_unauthenticated = 10
 max_file_storage_gb = 0
+max_new_identities_per_address = 0
+
+[transport]
+always_retry = true
 
 [owner]
 key = "{}"
@@ -792,6 +829,8 @@ key = "{}"
         assert_eq!(config.max_connections, 50);
         assert_eq!(config.max_unauthenticated, 10);
         assert_eq!(config.max_file_storage_gb, 0);
+        assert_eq!(config.max_new_identities_per_address, 0);
+        assert!(config.always_retry);
         assert_eq!(config.owner_key, Some(owner_key()));
     }
 
@@ -864,6 +903,16 @@ key = "{}"
                 "[ceilings]\nmax_file_storage_gb = -1",
                 "ceilings.max_file_storage_gb",
                 Problem::Range(0, 4_000_000),
+            ),
+            (
+                "[ceilings]\nmax_new_identities_per_address = -1",
+                "ceilings.max_new_identities_per_address",
+                Problem::Range(0, 1_000_000),
+            ),
+            (
+                "[transport]\nalways_retry = 1",
+                "transport.always_retry",
+                Problem::Type("true or false"),
             ),
             ("listen = 1", "listen", Problem::Type("a table")),
         ];

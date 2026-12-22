@@ -340,7 +340,7 @@ fn attachment_row(row: &Row<'_>, first: usize) -> Result<StoredAttachment, Stora
 
 /// A list of identifiers as the inside of an SQL `IN (...)`. The values are
 /// integers, so the text holds nothing a peer chose.
-fn id_list(ids: impl Iterator<Item = u64>) -> String {
+pub(super) fn id_list(ids: impl Iterator<Item = u64>) -> String {
     let mut list = String::new();
     for id in ids {
         if !list.is_empty() {
@@ -349,26 +349,6 @@ fn id_list(ids: impl Iterator<Item = u64>) -> String {
         list.push_str(&stored(id).to_string());
     }
     list
-}
-
-/// The words of a search as an FTS5 query: every word a quoted string, so
-/// that it is looked up as it is and never read as an operator. A word
-/// without a letter or digit holds no token and is left out; `None` when no
-/// word is left.
-fn fts_query(words: &str) -> Option<String> {
-    let mut query = String::new();
-    for word in words.split_whitespace() {
-        if !word.chars().any(char::is_alphanumeric) {
-            continue;
-        }
-        if !query.is_empty() {
-            query.push(' ');
-        }
-        query.push('"');
-        query.push_str(&word.replace('"', "\"\""));
-        query.push('"');
-    }
-    (!query.is_empty()).then_some(query)
 }
 
 impl Storage {
@@ -608,46 +588,23 @@ impl Storage {
         }))
     }
 
-    /// The messages a search finds, newest first, and whether no older
-    /// message matches.
-    pub(crate) fn search(
+    /// The messages with these identifiers that are in one of `channels`,
+    /// newest first: what a search found, as the member may read it now.
+    pub(crate) fn messages_in(
         &self,
-        query: &SearchQuery,
+        ids: &[MessageId],
+        channels: &[ChannelId],
         viewer: Option<UserId>,
-    ) -> Result<(Vec<StoredMessage>, bool), StorageError> {
-        let Some(words) = fts_query(&query.words) else {
-            return Ok((Vec::new(), true));
-        };
-        if query.channels.is_empty() {
-            return Ok((Vec::new(), true));
-        }
-        let channels = id_list(query.channels.iter().map(|channel| channel.0));
-        let mut condition = format!(
-            "WHERE id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1) \
-             AND channel_id IN ({channels})"
-        );
-        let mut values = vec![Value::Text(words)];
-        if let Some(author) = query.author {
-            values.push(Value::Integer(stored(author.0)));
-            condition.push_str(&format!(" AND author_id = ?{}", values.len()));
-        }
-        if query.has_attachment {
-            condition
-                .push_str(" AND EXISTS (SELECT 1 FROM attachments WHERE message_id = messages.id)");
-        }
-        if let Some(before) = query.before {
-            values.push(Value::Integer(stored(before.0)));
-            condition.push_str(&format!(" AND id < ?{}", values.len()));
-        }
-        // One more than asked for says whether there is more.
-        values.push(Value::Integer(
-            i64::try_from(query.limit.saturating_add(1)).unwrap_or(i64::MAX),
-        ));
-        condition.push_str(&format!(" ORDER BY id DESC LIMIT ?{}", values.len()));
-        let mut messages = self.messages_where(&condition, values, viewer)?;
-        let reached_end = messages.len() <= query.limit;
-        messages.truncate(query.limit);
-        Ok((messages, reached_end))
+    ) -> Result<Vec<StoredMessage>, StorageError> {
+        self.messages_where(
+            &format!(
+                "WHERE id IN ({}) AND channel_id IN ({}) ORDER BY id DESC",
+                id_list(ids.iter().map(|id| id.0)),
+                id_list(channels.iter().map(|channel| channel.0))
+            ),
+            Vec::new(),
+            viewer,
+        )
     }
 
     /// The pinned messages of a channel, newest first.
@@ -1221,24 +1178,6 @@ impl Tx<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_word_of_a_search_is_quoted_and_operators_are_just_words() {
-        assert_eq!(
-            fts_query("hello  World").as_deref(),
-            Some("\"hello\" \"World\"")
-        );
-        assert_eq!(
-            fts_query("a OR b NOT c*").as_deref(),
-            Some("\"a\" \"OR\" \"b\" \"NOT\" \"c*\"")
-        );
-        assert_eq!(
-            fts_query("say \"hi\"").as_deref(),
-            Some("\"say\" \"\"\"hi\"\"\"")
-        );
-        assert_eq!(fts_query("  "), None);
-        assert_eq!(fts_query("!!! ---"), None);
-    }
 
     #[test]
     fn an_identifier_bound_carries_the_instant() {

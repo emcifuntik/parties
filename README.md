@@ -8,7 +8,7 @@ Self-hosted voice chat and screen sharing app. No accounts, no tracking — just
 
 - **Voice chat** with Opus codec, noise cancellation (RNNoise), and echo cancellation
 - **Screen sharing** with hardware-accelerated encoding (AV1/H.265/H.264)
-- **End-to-end encryption** via QUIC (TLS 1.3)
+- **Encrypted connections** (QUIC, TLS 1.3) between each client and the server. Not end-to-end: whoever runs the server can read everything on it
 - **Ed25519 identity** — no passwords, no email, just a seed phrase
 - **SFU architecture** — server forwards, never decodes
 - **Self-hosted** — run your own server on any machine

@@ -28,7 +28,7 @@ fixed roles, positional streams, hand-written serialization).
 | Port | UDP 7800 by default |
 | ALPN | `parties/2`. The major version is the ALPN token, so an incompatible peer fails in the TLS handshake with a clear error |
 | TLS | 1.3, default AEAD suites, no 0-RTT, no session resumption in 2.0 |
-| Server certificate | Self-signed Ed25519 by default, or a CA-issued certificate. See [04](04-connection-security.md) section 4 |
+| Server certificate | Self-signed Ed25519. A CA-issued certificate instead is planned and not built yet. See [04](04-connection-security.md) section 4 |
 | Idle timeout | 30 s; QUIC keep-alive every 10 s from the client |
 | Congestion control | Selected by the server and the client independently; not negotiated |
 
@@ -373,7 +373,7 @@ Every text channel has a chat, and so has every voice channel.
 | Id | Time-sortable: it says when the message was sent, and the messages of a channel sort by id |
 | Author | A member; none for a message the server wrote and for one whose author is no longer a member |
 | Text | Kept as sent (section 9, "Text"). A message has text that is more than white space, or an attachment |
-| Reply | The id of the message answered, in the same channel. The server adds a copy of what the line above a reply shows: author, the first 100 characters, whether it has attachments, whether it was deleted since |
+| Reply | The id of the message answered, in the same channel. The server adds a copy of what the line above a reply shows: author, the first 100 characters, whether it has attachments, whether it was deleted since. That is a piece of the channel's history: to answer a message needs `ReadMessageHistory`, and whoever lacks it gets the message without the reference |
 | Attachments | At most 10, each uploaded first (section 7): name, size, media type as the server found it, SHA-512, and the pixel size the uploader stated as a layout hint |
 | Reactions | At most 20 different emoji per message, each with a count and whether the reader is among them |
 | Mentions | Lists of members and roles, and "everyone". The server never parses the text: a mention is what the lists say. In the text its place is written `<@id>` for a member and `<@&id>` for a role, the id in decimal. "Everyone" has no place of its own: what a client writes for it (the client of 2.0 writes `@everyone`) is text like any other. Mentioning everyone, or a role that is not mentionable, needs `MentionEveryone`. At most 50 members and roles together |
@@ -422,6 +422,8 @@ clock (section 6.2). A receiver ignores the bits it does not know, so one
 from before bit 2 plays such audio as any other. `level` is the frame's audio level in −dBov
 (127 = silence); the server uses it for speaking indicators and, in large
 channels, to forward only the loudest speakers, without decoding anything.
+The second is **not built yet**: the setting `speaker_limit` is stored and
+carried with the routes, and the server forwards every speaker.
 
 The layout is the same in both directions. The server checks that the track
 belongs to the sending session and that the sender may speak, then forwards
@@ -443,6 +445,7 @@ ignored, so that a later minor version can append to it.
 | Server drops audio when | The sender lacks `Speak` (or `UseAuxAudio` for auxiliary tracks), is self-muted (the voice track only: a member's own mute is of the microphone, and leaves auxiliary and screen audio), server-muted, or timed out; or the recipient's datagram queue is stale |
 | Send queue | Bounded in bytes per peer; when full the oldest datagrams are dropped. This takes the place of the 1.3 "datagram backlog" rule, which bounds the queue by count (32 datagrams on the client, 64 per peer on the server) and by the wait of its oldest datagram (200 ms), refuses **new** media datagrams while either is reached, and holds media off for 100 ms after such an episode has drained the queue (`DatagramSendBacklog`, ported in `parties-media`). Enforced by the transport's send buffer plus an age check. The client (`parties-core`) keeps the ported rule in front of the transport's buffer: the transport does not say when a datagram leaves its queue, so the client reads that from the buffer's free space |
 | Rate cap | At most 120 audio datagrams per second per track; excess is dropped |
+| Speaker limit | In a channel with more speakers than `speaker_limit`, only the loudest are forwarded. Not built yet: the limit is stored and nothing reads it (section 6.1) |
 
 ### 6.3 Video frame streams
 
@@ -745,7 +748,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Time to authenticate | 10 s |
 | Streams before authentication | 1 bidirectional, 0 unidirectional |
 | Stream data sent and not yet read, before authentication | 16 KiB per connection: four control frames |
-| Streams after authentication | 16 bidirectional (1 control, 4 bulk, 4 file, spare), 64 unidirectional, granted by the server. The client grants the server 64 unidirectional streams and no bidirectional one |
+| Streams after authentication | 9 bidirectional (1 control, 4 bulk, 4 file), 64 unidirectional, granted by the server. The protocol allows 16 bidirectional ones, and 7 are kept for later; a client counts on 9. The client grants the server 64 unidirectional streams and no bidirectional one |
 | Stream data sent and not yet read, after authentication | 16 MiB per connection: the cap on buffered video ingress |
 | Unidirectional stream receive window | 4 MiB. The QUIC library has one window for every kind of stream, so a bidirectional stream gets the same |
 | Datagram queues | Send: 32 KiB per connection, about 200 ms of eight speakers; the oldest datagrams are dropped. Receive: 64 KiB, with the same rule |
@@ -762,6 +765,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Playout queue per video track | 64 frames; a frame is delayed at most 300 ms, from 3 s of transit history |
 | Message | 10 attachments, 20 different reaction emoji, 50 mentioned members and roles; 50 pins per channel |
 | Bulk pages (default / maximum) | History 50 / 100, search 25 / 50, members 100 / 200, bans 50 / 100, join codes 50 / 100, audit log 50 / 100; 100 members by id; 16 pictures |
+| Search | 16 words, counted as the index counts them: a repeated word once, `a-b` as two, `a-a-a` as three. More is refused as invalid. A search runs for at most 1 s: then it is answered with what it found and `reached_end = false`, or with `LIMIT_EXCEEDED` when that is nothing |
 | Preview of a video track | A PNG of at most 640 by 360 pixels and 384 KiB; sent every 60 s, accepted at most every 20 s per track |
 | Audit entry | 16 changed values of at most 256 characters each |
 | File transfer frame | 4 KiB |
@@ -780,7 +784,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Join, leave, move | 1/s, burst 5 | `JoinVoice`, `LeaveVoice`, `PublishTrack`, `UnpublishTrack` |
 | Chat send | 5 per 5 s, plus per-channel slow mode | `SendMessage`, `EditMessage`, `AddReaction`, `RemoveReaction`, `BeginUpload` |
 | History and member pages | 2/s, burst 4 | Every bulk request but the search; `ListKeys`, `FetchServerStats` |
-| Search | 1/s, burst 2 | `SearchMessages` |
+| Search | 1/s, burst 2, for each connection and again for the member over all of theirs; at most 2 of a member under way | `SearchMessages`; any request that names a kind the server does not know |
 | Administrative changes | 2/s, burst 10 | Every request of Structure, Roles and Moderation; of Server all but `FetchServerStats`; `DeleteMessage`, `PinMessage`, `UnpinMessage`; the member's own `UpdateProfile`, `LinkKey`, `UnlinkKey` |
 | Keyframe requests | 4/s, burst 4 | The keyframe request datagram |
 

@@ -21,8 +21,12 @@
 //! # The data directory
 //!
 //! `%ProgramData%` lets every user make directories in it, so one that is
-//! there already is not trusted for being there: `service install` makes
-//! `Administrators` the owner of it and of everything in it, and replaces
+//! there already is not trusted for being there. Whoever made it could have
+//! put a database into it in which they are the owner, or a configuration:
+//! `service install` refuses one with anything in it that belongs to an
+//! account other than `Administrators`, `SYSTEM`, the one that installs and
+//! the one of the service, which owns what an earlier installation wrote.
+//! Then it makes `Administrators` the owner of it and of everything in it, and replaces
 //! every access list by one that names the account of the service, `SYSTEM`
 //! and `Administrators`. As this would ruin a directory that is something
 //! else (`--data-dir C:\`), it is done only to a directory that holds
@@ -60,6 +64,12 @@ pub const SERVICE_DESCRIPTION: &str =
 
 /// The virtual account of the service.
 pub const SERVICE_ACCOUNT: &str = r"NT SERVICE\PartiesServer";
+
+/// The security identifier of [`SERVICE_ACCOUNT`]. Windows computes it from
+/// the name of the service, so it is the same on every machine, before the
+/// service is there and after it is gone (`sc.exe showsid PartiesServer`).
+pub const SERVICE_ACCOUNT_SID: &str =
+    "S-1-5-80-447516081-1036125077-208494839-4120841431-1735697306";
 
 /// What the service manager does when the service fails: when the process
 /// ends without having said that it stopped, or when it stopped with an
@@ -214,6 +224,15 @@ pub trait System {
     /// The service manager refuses.
     fn stop(&self) -> Result<(), SystemError>;
 
+    /// What in `dir`, or `dir` itself, belongs to an account other than
+    /// `Administrators`, `SYSTEM`, the one of this process and the one of
+    /// the service, in words. Empty when there is no `dir`.
+    ///
+    /// # Errors
+    ///
+    /// It cannot be told.
+    fn strangers(&self, dir: &Path) -> Result<Vec<String>, SystemError>;
+
     /// Makes `dir` where it is missing, and gives it and everything in it
     /// to `account` and administrators, and to nobody else: see the module
     /// documentation.
@@ -268,6 +287,21 @@ pub enum ServiceError {
         path: PathBuf,
         /// Why.
         problem: String,
+    },
+    /// Somebody else prepared the data directory.
+    #[error(
+        "{dir} was not made by you, by an administrator or by an earlier installation of the \
+         service. Whoever made it could have put a database into it that gives them this \
+         server:\n  {}\nRemove it, or choose another directory with --data-dir. If you know \
+         that all of it is right, make it the administrators' and run this again:\n  \
+         icacls \"{dir}\" /setowner *S-1-5-32-544 /t",
+        .strangers.join("\n  "), dir = .dir.display()
+    )]
+    Strangers {
+        /// The data directory.
+        dir: PathBuf,
+        /// What belongs to somebody else, and to whom.
+        strangers: Vec<String>,
     },
     /// The service stopped instead of starting.
     #[error(
@@ -479,6 +513,14 @@ pub fn install(
         });
     };
     check_data_dir(dir)?;
+    // Before anything in it is read.
+    let strangers = system.strangers(dir)?;
+    if !strangers.is_empty() {
+        return Err(ServiceError::Strangers {
+            dir: dir.clone(),
+            strangers,
+        });
+    }
     load(&Options {
         config: None,
         data_dir: Some(dir.clone()),

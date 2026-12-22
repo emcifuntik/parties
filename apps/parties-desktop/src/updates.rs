@@ -30,7 +30,7 @@ use core::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use parties_store::settings::UpdateChannel;
 use parties_ui::model::UpdateState;
@@ -48,6 +48,9 @@ use crate::services::Installer;
 /// The file the installer writes down what it did in, in the folder of
 /// the downloads.
 pub const SETUP_LOG: &str = "setup.log";
+
+/// The age from which a manifest is mentioned in the log.
+const OLD_MANIFEST: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
 /// When checks run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,9 +323,21 @@ impl Updater {
             }
         };
         tracing::info!(?state, "checked for updates");
+        self.note_an_old_manifest(channel);
         *lock(&self.ready) = ready;
         (self.say)(state);
         true
+    }
+
+    /// Writes down that the feed had nothing new for a long time. It is no
+    /// error: the release key is offline, and a manifest is signed when
+    /// there is a release. It may also be a feed that somebody holds back.
+    fn note_an_old_manifest(&self, channel: Channel) {
+        if let Some(signed) = self.staging.newest(channel)
+            && signed.age(SystemTime::now()) > OLD_MANIFEST
+        {
+            tracing::warn!(%signed, "the update feed has had nothing new for a long time");
+        }
     }
 
     /// Starts the installer of the update that is ready. Blocks. `true`

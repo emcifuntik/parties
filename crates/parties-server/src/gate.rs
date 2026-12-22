@@ -190,7 +190,7 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | `PublishTrack` | Voice channel | `StreamScreen`, `StreamCamera` or `UseAuxAudio`, by kind; none for voice | Role limits |
 /// | `UpdateTrack`, `UnpublishTrack` | Voice channel | none | Own track only; role limits |
 /// | `Subscribe`, `Unsubscribe` | Voice channel | none | The track is in that channel |
-/// | `SendMessage` | Channel | `SendMessages` | `AttachFiles` with attachments; `MentionEveryone` for everyone or a role that is not mentionable; slow mode unless `BypassSlowMode` |
+/// | `SendMessage` | Channel | `SendMessages` | `AttachFiles` with attachments; `ReadMessageHistory` for a reply; `MentionEveryone` for everyone or a role that is not mentionable; slow mode unless `BypassSlowMode` |
 /// | `EditMessage` | Channel of the message | `SendMessages` | Own message only; the mention rule of `SendMessage` |
 /// | `DeleteMessage` | Channel of the message | none for one's own | `ManageMessages` for someone else's |
 /// | `AddReaction` | Channel of the message | none | `AddReactions` for an emoji the message does not have yet; otherwise `AddReactions` or `SendMessages` |
@@ -207,7 +207,7 @@ const READ_CHAT: Permissions = Permissions::VIEW_CHANNEL.union(Permissions::READ
 /// | `RemovePicture` | Server | `ManageNicknames`, H5 | |
 /// | `ServerMute`, `ServerDeafen`, `DisconnectMember` | The member's voice channels | `MuteMembers`, `DeafenMembers`, `DisconnectMembers`; H5 | |
 /// | `MoveMember` | The member's voice channels | `MoveMembers`, H5 | `ViewChannel` and `Connect` in the destination, for the actor and for the member |
-/// | `CreateChannel` | Parent category, or server | `ManageChannels` | The overwrites it carries: what `SetOverwrite` needs, but for masks of `ViewChannel` alone |
+/// | `CreateChannel` | Parent category, or server | `ManageChannels` | The overwrites it carries: what `SetOverwrite` needs, but for masks of `ViewChannel` alone, which leave the other bits of the category's |
 /// | `ReorderChannels` | Parent category, or server | `ManageChannels` | |
 /// | `UpdateChannel`, `DeleteChannel` | Channel | `ManageChannels` | Moving: `ManageChannels` in the destination too |
 /// | `SetOverwrite`, `DeleteOverwrite`, `SyncChannelPermissions` | Channel | `ManageRoles` | H1, H4, H6, H7 through `check_set_overwrite` |

@@ -6,6 +6,7 @@
 //! ```text
 //! updates/
 //!   rollout-id                      the place of this installation in rollouts
+//!   newest-stable                   when the newest manifest of that channel was signed
 //!   setup.log                       what the last installation wrote
 //!   2.0.1/Parties-...-setup.exe     a verified package
 //! ```
@@ -23,12 +24,15 @@ use std::path::{Path, PathBuf};
 use semver::Version;
 use sha2::{Digest as _, Sha256};
 
-use crate::choice::RolloutId;
+use crate::choice::{Channel, RolloutId};
 use crate::hex;
 use crate::manifest::{MAX_PACKAGE_LEN, Package};
+use crate::signed_at::SignedAt;
 
 /// The file of the random number of this installation.
 const ROLLOUT_FILE: &str = "rollout-id";
+/// The start of the name of the file that remembers a channel.
+const NEWEST: &str = "newest-";
 /// The end of the name of a package that is being received.
 const PART: &str = ".part";
 /// How much is read at a time.
@@ -81,12 +85,7 @@ impl Staging {
     /// Only when the system gives no random numbers.
     pub fn rollout_id(&self) -> Result<RolloutId, getrandom::Error> {
         let path = self.root.join(ROLLOUT_FILE);
-        // Bounded: another program may have put anything there.
-        let mut text = String::new();
-        if let Ok(file) = File::open(&path) {
-            let _ = file.take(64).read_to_string(&mut text);
-        }
-        if let Some(id) = hex::decode(text.trim_end()) {
+        if let Some(id) = hex::decode(read_line(&path).trim_end()) {
             return Ok(RolloutId(id));
         }
         let mut id = [0_u8; 16];
@@ -94,6 +93,38 @@ impl Staging {
         let _ = fs::create_dir_all(&self.root)
             .and_then(|()| fs::write(&path, format!("{}\n", hex::encode(&id))));
         Ok(RolloutId(id))
+    }
+
+    /// When the newest manifest of `channel` that this installation took
+    /// was signed. A file that says something else says nothing: it is
+    /// written anew with the next manifest.
+    #[must_use]
+    pub fn newest(&self, channel: Channel) -> Option<SignedAt> {
+        SignedAt::parse(read_line(&self.newest_path(channel)).trim_end())
+    }
+
+    fn newest_path(&self, channel: Channel) -> PathBuf {
+        self.root.join(format!("{NEWEST}{}", channel.slug()))
+    }
+
+    /// Takes a manifest of `channel` that was signed at `signed`, and
+    /// remembers it. Refused with the newest one that was taken when that
+    /// one was signed later. How old a manifest is does not matter: the
+    /// release key is offline, and nobody signs one again only to say that
+    /// there is nothing new.
+    ///
+    /// # Errors
+    ///
+    /// The disk: what cannot be remembered is not taken.
+    pub fn accept(&self, channel: Channel, signed: SignedAt) -> io::Result<Result<(), SignedAt>> {
+        match self.newest(channel) {
+            Some(newest) if newest > signed => return Ok(Err(newest)),
+            Some(newest) if newest == signed => return Ok(Ok(())),
+            _ => {}
+        }
+        fs::create_dir_all(&self.root)?;
+        fs::write(self.newest_path(channel), format!("{signed}\n"))?;
+        Ok(Ok(()))
     }
 
     /// Where the package of a version is. Both parts are plain names: a
@@ -171,6 +202,16 @@ impl Staging {
             }
         }
     }
+}
+
+/// The text of a small file of this directory, empty when there is none.
+/// Bounded: another program may have put anything there.
+fn read_line(path: &Path) -> String {
+    let mut text = String::new();
+    if let Ok(file) = File::open(path) {
+        let _ = file.take(64).read_to_string(&mut text);
+    }
+    text
 }
 
 fn receive_into(
@@ -493,6 +534,11 @@ mod tests {
     fn old_versions_are_removed_and_nothing_else() {
         let (_temp, staging) = staging();
         let id = staging.rollout_id().expect("a number");
+        let signed = SignedAt::parse("2026-12-22T10:20:30Z").expect("a moment");
+        assert!(matches!(
+            staging.accept(Channel::Stable, signed),
+            Ok(Ok(()))
+        ));
         for name in ["2.0.0", "2.0.1", "notes"] {
             fs::create_dir_all(staging.root().join(name)).expect("made");
             fs::write(staging.root().join(name).join("x"), b"x").expect("written");
@@ -504,6 +550,7 @@ mod tests {
         staging.keep_only(None);
         assert!(!left("2.0.1") && left("notes"));
         assert_eq!(staging.rollout_id(), Ok(id), "the number stays");
+        assert_eq!(staging.newest(Channel::Stable), Some(signed));
     }
 
     #[test]

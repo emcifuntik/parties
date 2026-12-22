@@ -1060,7 +1060,7 @@
                     <p>Parties gives you voice, chat, and screen sharing without a central identity provider. Your recovery phrase is the key.</p>
                 </div>
                 <div class="onboarding-proof" data-if="onboarding_step == 0">
-                    <div><span>01</span><p>Peer-to-peer media</p></div>
+                    <div><span>01</span><p>Media over your own server</p></div>
                     <div><span>02</span><p>Portable identity</p></div>
                     <div><span>03</span><p>No account tracking</p></div>
                 </div>
@@ -1072,7 +1072,7 @@
                     <div class="recovery-aside-rule"></div>
                     <p class="recovery-aside-detail">No email reset · No support override · No central account</p>
                 </div>
-                <div class="onboarding-story-footer">Encrypted locally · Open protocol</div>
+                <div class="onboarding-story-footer">Encrypted in transit · Open protocol</div>
             </div>
 
             <div class="onboarding-main">

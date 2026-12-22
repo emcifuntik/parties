@@ -14,7 +14,7 @@
 //! | Request | What the page holds |
 //! |---|---|
 //! | `FetchHistory` | Messages of one channel, oldest first, around an anchor |
-//! | `SearchMessages` | Messages that hold every word, newest first, from the channels the member may read |
+//! | `SearchMessages` | Messages that hold every word, newest first, from the channels the member may read (in `search`) |
 //! | `FetchPins` | The pinned messages of a channel |
 //! | `ListMembers` | The member directory in pages, or members by id |
 //! | `ListBans` | The bans, newest first |
@@ -31,7 +31,7 @@ use parties_proto::bytes::Bytes;
 use parties_proto::ids::{AuditEntryId, MessageId};
 use parties_proto::limits::{
     AUDIT_PAGE, BAN_PAGE, HISTORY_PAGE, JOIN_CODE_PAGE, MAX_MEMBER_LOOKUP, MAX_PICTURES_PER_FETCH,
-    MEMBER_PAGE, PageLimit, SEARCH_PAGE,
+    MEMBER_PAGE, PageLimit,
 };
 use parties_proto::text;
 use parties_proto::v2::{self, fetch_audit_log, fetch_history, response::Payload};
@@ -41,15 +41,15 @@ use super::access::{Authorized, Reject, field};
 use crate::audit::AuditAction;
 use crate::ids::BanId;
 use crate::model::{ChannelKind, JoinCodeStatus, MemberState, PictureHash};
-use crate::storage::{Anchor, AuditQuery, SearchQuery};
+use crate::storage::{Anchor, AuditQuery};
 
 /// How many entries a page holds at most.
-fn page_len(limit: PageLimit, asked: u32) -> usize {
+pub(super) fn page_len(limit: PageLimit, asked: u32) -> usize {
     usize::try_from(limit.resolve(asked)).unwrap_or(usize::MAX)
 }
 
 /// An id a request names, where 0 stands for none.
-fn named<T>(id: u64, wrap: impl FnOnce(u64) -> T) -> Option<T> {
+pub(super) fn named<T>(id: u64, wrap: impl FnOnce(u64) -> T) -> Option<T> {
     (id != 0).then(|| wrap(id))
 }
 
@@ -63,7 +63,7 @@ fn cut<T>(mut entries: Vec<T>, limit: usize) -> (Vec<T>, bool) {
 
 impl World {
     /// The channel a request was authorized in, when it has a chat.
-    fn chat_of(&self, auth: &Authorized) -> Result<ChannelId, Reject> {
+    pub(super) fn chat_of(&self, auth: &Authorized) -> Result<ChannelId, Reject> {
         let channel = auth
             .channel()
             .and_then(|channel| self.d.channels.get(&channel))
@@ -96,47 +96,6 @@ impl World {
             messages: self.messages_for(auth.session(), &history.messages),
             reached_start: history.reached_start,
             reached_end: history.reached_end,
-        }))
-    }
-
-    /// `SearchMessages`: in the channel named, or in every channel where
-    /// the member holds `ViewChannel` and `ReadMessageHistory`.
-    pub(super) fn search_messages(
-        &mut self,
-        auth: &Authorized,
-        request: &v2::SearchMessages,
-    ) -> Result<Payload, Reject> {
-        let user = auth.user();
-        let words = field("query", text::search_query(&request.query))?;
-        let channels = match auth.channel() {
-            // The gate has tested both permissions there.
-            Some(_) => vec![self.chat_of(auth)?],
-            None => {
-                let perm = self
-                    .perm(user)
-                    .ok_or_else(|| Reject::precondition("the session has no member"))?;
-                let needed = Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY;
-                self.d
-                    .channels
-                    .values()
-                    .filter(|channel| channel.kind != ChannelKind::Category)
-                    .filter(|channel| perm.in_channel(channel, self.now).contains(needed))
-                    .map(|channel| channel.id)
-                    .collect()
-            }
-        };
-        let query = SearchQuery {
-            words,
-            channels,
-            author: named(request.author_id, UserId),
-            has_attachment: request.has_attachment,
-            before: named(request.before_id, MessageId),
-            limit: page_len(SEARCH_PAGE, request.limit),
-        };
-        let (messages, reached_end) = self.read(|storage| storage.search(&query, Some(user)))?;
-        Ok(Payload::SearchMessages(v2::SearchPage {
-            messages: self.messages_for(auth.session(), &messages),
-            reached_end,
         }))
     }
 

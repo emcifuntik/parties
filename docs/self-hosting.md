@@ -82,7 +82,11 @@ until Ctrl+C.
 
 To keep the data elsewhere, name the directory when you install:
 `parties-server service install --data-dir D:\Parties`. It must be a
-directory of its own: its permissions are replaced. Add
+directory of its own: its permissions are replaced. When something in it
+belongs to another account, the installation stops and names it, because
+whoever put a database there could own your server. That also happens when
+you copied `server.toml` there as one user and install as another; the
+message says how to go on. Add
 `--data-dir D:\Parties` to the other `parties-server` commands on this page
 too (but not to `service start`, `stop`, `status` and `uninstall`), and
 `--server-data D:\Parties` to `partiesctl --local`.
@@ -151,7 +155,8 @@ variables win over the file. On Linux, `--network host` instead of `-p`
 spares the server Docker's address translation. It also lets the server see
 where each member comes from. Where Docker hides that (Docker Desktop does),
 all members look like one address, and the limits that hold off somebody who
-guesses join codes count for all of them together.
+guesses join codes count for all of them together. So does the limit on new
+members in a day ([Who may join](#who-may-join)).
 
 ## The first join code
 
@@ -173,6 +178,25 @@ No first join code? The server says why in its log. Nearly always
 If the owner lost their identity, stop the server and run
 `parties-server owner reset`. It prints a new first join code. Your members,
 channels and messages stay.
+
+## Who may join
+
+A new server admits with join codes only. You can open it to everybody or to
+everybody with a password, in the client or with `partiesctl`. Making an
+identity costs nothing, so then one address on the internet makes at most
+**100 new members in 24 hours**. A school or an office behind one address
+gets in; somebody who wants to flood your server with members does not get
+far. With a join code people get in beyond that number, and members you have
+already are never affected.
+
+`max_new_identities_per_address` under `[ceilings]` in `server.toml` changes
+the number; 0 is no limit. Raise it when the server cannot tell its members
+apart by their address (Docker Desktop, some proxies).
+
+**Under attack.** `always_retry = true` under `[transport]` makes every
+connection prove first that its address is its own. The server asks for that
+by itself when it is under load, so you need it only when somebody floods it
+with forged addresses. It makes each connection take one round trip longer.
 
 ## Managing it from the terminal
 
@@ -267,6 +291,14 @@ It prints the path of the copy. These copies are on the same disk as the
 server: **copy them to another computer**, and `files/` with them if the
 attachments matter. From Docker:
 `docker cp parties:/data/backups ./parties-backups`.
+
+**Keep the copies as secret as the server itself.** A backup is not
+encrypted. It holds the server's identity key and every message, and whoever
+steals one can also find the secrets of the join codes that are still open:
+the copy holds only their hashes, but a code is short enough to be found by
+trying. If a backup gets into the wrong hands, revoke the open join codes
+at once. This version cannot give a server a new identity key, so whoever has
+the copy can still pose as your server.
 
 ## Restore
 
