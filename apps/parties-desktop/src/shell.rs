@@ -316,6 +316,7 @@ const fn stored(action: model::HotkeyAction) -> HotkeyAction {
         model::HotkeyAction::ToggleMute => HotkeyAction::ToggleMute,
         model::HotkeyAction::ToggleDeafen => HotkeyAction::ToggleDeafen,
         model::HotkeyAction::ToggleScreenShare => HotkeyAction::ToggleScreenShare,
+        model::HotkeyAction::ShareActiveWindow => HotkeyAction::ShareActiveWindow,
         model::HotkeyAction::ToggleCamera => HotkeyAction::ToggleCamera,
         model::HotkeyAction::DiagnosticsOverlay => HotkeyAction::DiagnosticsOverlay,
         model::HotkeyAction::PushToMute => HotkeyAction::PushToMute,
@@ -329,6 +330,7 @@ const fn shown(action: HotkeyAction) -> model::HotkeyAction {
         HotkeyAction::ToggleMute => model::HotkeyAction::ToggleMute,
         HotkeyAction::ToggleDeafen => model::HotkeyAction::ToggleDeafen,
         HotkeyAction::ToggleScreenShare => model::HotkeyAction::ToggleScreenShare,
+        HotkeyAction::ShareActiveWindow => model::HotkeyAction::ShareActiveWindow,
         HotkeyAction::ToggleCamera => model::HotkeyAction::ToggleCamera,
         HotkeyAction::DiagnosticsOverlay => model::HotkeyAction::DiagnosticsOverlay,
         HotkeyAction::PushToMute => model::HotkeyAction::PushToMute,
@@ -726,6 +728,7 @@ impl Inner {
             HotkeyAction::ToggleMute => Command::ToggleMute,
             HotkeyAction::ToggleDeafen => Command::ToggleDeafen,
             HotkeyAction::ToggleScreenShare => Command::ChooseShare(StreamSource::Screen),
+            HotkeyAction::ShareActiveWindow => Command::ShareActiveWindow,
             HotkeyAction::ToggleCamera => Command::ChooseShare(StreamSource::Camera),
             HotkeyAction::DiagnosticsOverlay => {
                 let on = model.app().is_on(AppSwitch::DiagnosticsOverlay);

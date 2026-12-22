@@ -352,6 +352,7 @@ volume-music-failed = The volume of this music could not be changed.
 mute-music-failed = This music could not be muted for you.
 key-hardware-added = Hardware key added
 failed-share-screen = Could not share your screen.
+failed-share-window = Could not share the active window.
 failed-turn-on-camera = Could not turn on your camera.
 failed-share-music = Could not share music.
 failed-stop-music = Could not stop the music.
@@ -457,4 +458,7 @@ stream-not-drawn = This stream arrives, but its pictures cannot be shown.
 too-busy = Too much is going on. Try again in a moment.
 already-sharing-music = You are sharing music already.
 already-camera-on = Your camera is on already.
+# The shortcut that shares the active window was pressed in Parties itself,
+# or on the desktop.
+no-active-window = There is no window to share here. Go to the window you want to share and press the shortcut there.
 already-sharing-screen = You are sharing your screen already.

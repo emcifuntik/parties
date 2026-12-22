@@ -2030,6 +2030,7 @@ pub fn route(
 
         // Sharing, the share dialog and the stream on show.
         Command::ChooseShare(_)
+        | Command::ShareActiveWindow
         | Command::ToggleStream(_)
         | Command::SetShareKind(_)
         | Command::SelectShareSource(_)

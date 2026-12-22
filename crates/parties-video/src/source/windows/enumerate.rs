@@ -31,8 +31,9 @@ use windows::Win32::System::Threading::{
     QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, GUID, PWSTR};
 
@@ -177,6 +178,30 @@ pub fn windows() -> Vec<WindowTarget> {
     #[allow(unsafe_code)]
     let own = unsafe { GetCurrentProcessId() };
     filter_windows(all, own)
+}
+
+/// The window the user works in, when it is one the picker would offer:
+/// the window in front, or the one it belongs to where the one in front is
+/// a palette or has no title. `None` for the desktop, the taskbar and a
+/// window of this program.
+#[must_use]
+pub fn active_window() -> Option<WindowTarget> {
+    // SAFETY: neither call has a precondition: the second takes the handle
+    // of any window, and gives none for one that is gone.
+    #[allow(unsafe_code)]
+    let (front, owner, own) = unsafe {
+        let front = GetForegroundWindow();
+        (
+            front,
+            GetAncestor(front, GA_ROOTOWNER),
+            GetCurrentProcessId(),
+        )
+    };
+    let windows = [front, owner]
+        .into_iter()
+        .filter(|window| !window.is_invalid())
+        .map(window_info);
+    filter_windows(windows, own).into_iter().next()
 }
 
 /// Reads a string attribute of a device.

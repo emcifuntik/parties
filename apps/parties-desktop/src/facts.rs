@@ -22,6 +22,7 @@
 //! | The user muted or unmuted | `Mute`, `Unmute` |
 //! | The user deafened or undeafened (it says nothing about mute then) | `Deafen`, `Undeafen` |
 //! | Someone in the user's room started a screen share or a camera | `StreamStarted` |
+//! | The user's own screen share is live | `StreamStarted` |
 //! | A message mentioned the user | none: there is no cue for it |
 //!
 //! `ViewerJoined` is never played: the engine has no video yet, so nobody
@@ -31,7 +32,9 @@
 //!
 //! The switches of the App page gate the sound as well as the notification
 //! ([`cue`]): "Someone joins your room" the sounds of others coming and
-//! going, "A stream started" the sound of a stream. "Do not disturb"
+//! going, "A stream started" the sound of a stream of others. A share of
+//! the user has its sound whatever they say: started by a shortcut from
+//! within a game, it is the only sign that it runs. "Do not disturb"
 //! silences both, and every notification: what the user does still has
 //! its sound.
 //!
@@ -56,7 +59,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use parties_audio::sounds::Cue;
-use parties_core::SessionState;
+use parties_core::{SessionState, ShareKind, SharePhase};
 use parties_proto::v2::TrackKind;
 use parties_ui::l10n::APP;
 
@@ -94,6 +97,8 @@ pub struct SessionFacts {
     pub muted: bool,
     /// The user deafened themselves.
     pub deafened: bool,
+    /// The user's own screen share is live.
+    pub sharing: bool,
     /// The channels that hold unread mentions of the user: the id of each,
     /// its name and how many. No more rows than the session mirrors
     /// channels.
@@ -176,6 +181,11 @@ pub fn of_session(state: &SessionState) -> SessionFacts {
         room,
         muted: state.voice.muted,
         deafened: state.voice.deafened,
+        sharing: connected
+            && state
+                .shares
+                .get(ShareKind::Screen)
+                .is_some_and(|share| share.phase == SharePhase::Live),
         mentions,
     }
 }
@@ -206,6 +216,8 @@ pub enum Happening {
     Muted(bool),
     /// The user deafened (`true`) or undeafened.
     Deafened(bool),
+    /// The user's own screen share is live.
+    ShareLive,
     /// Others in the user's room started to share a screen or a camera.
     StreamsStarted {
         /// The party.
@@ -290,6 +302,9 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
             } else if old.muted != new.muted {
                 happened.push(Happening::Muted(new.muted));
             }
+            if new.sharing && !old.sharing {
+                happened.push(Happening::ShareLive);
+            }
             // A count that rose is a new mention. What a sign-in finds
             // waiting is not: the channel list shows it.
             let mentioned: Vec<String> = new
@@ -329,6 +344,7 @@ pub const fn cue(happening: &Happening, wanted: NotifyFor) -> Option<Cue> {
         Happening::Muted(false) => Cue::Unmute,
         Happening::Deafened(true) => Cue::Deafen,
         Happening::Deafened(false) => Cue::Undeafen,
+        Happening::ShareLive => Cue::StreamStarted,
         Happening::StreamsStarted { .. } if others && wanted.streams => Cue::StreamStarted,
         // The interface sounds have none for a mention.
         Happening::OthersJoined { .. }
@@ -461,6 +477,7 @@ mod tests {
             room,
             muted: false,
             deafened: false,
+            sharing: false,
             mentions: BTreeMap::new(),
         }
     }
@@ -584,6 +601,25 @@ mod tests {
         let live = one(session(Some(room(5, &[(2, "Juno")], &[(9, "Juno")]))));
         assert_eq!(cues(&quiet, &live), [Cue::StreamStarted]);
         assert_eq!(cues(&live, &quiet), [], "a stream that ends is silent");
+    }
+
+    #[test]
+    fn the_users_own_share_has_its_sound_whatever_the_switches_say() {
+        let quiet = one(session(Some(room(5, &[], &[]))));
+        let sharing = one(SessionFacts {
+            sharing: true,
+            ..session(Some(room(5, &[], &[])))
+        });
+        let nothing_of_others = NotifyFor {
+            streams: false,
+            do_not_disturb: true,
+            ..ALL
+        };
+        assert_eq!(
+            cues_for(&quiet, &sharing, nothing_of_others),
+            [Cue::StreamStarted]
+        );
+        assert_eq!(cues(&sharing, &quiet), [], "a share that ends is silent");
     }
 
     #[test]

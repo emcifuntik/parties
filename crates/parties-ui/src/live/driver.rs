@@ -3447,6 +3447,21 @@ impl Shared {
                     error,
                 })
             }
+            Effect::ShareActiveWindow { session, settings } => {
+                let id = Self::session_id(&engine, session)?;
+                let failed = |error| Outcome::VideoRefused {
+                    failed: msg::failed_share_window().to_owned(),
+                    error,
+                };
+                match engine.video().active_window().await {
+                    Ok(Some(source)) => {
+                        let shared = engine.video().share(id, source, settings).await;
+                        shared.err().map(failed)
+                    }
+                    Ok(None) => Some(Outcome::NoActiveWindow),
+                    Err(error) => Some(failed(VideoError::Source(error))),
+                }
+            }
             // The engine takes the word at once: it asks the saved
             // parties while somebody looks, and stops when nobody does.
             Effect::WatchParties(watching) => {

@@ -257,6 +257,8 @@ impl FixtureCore {
             // The file dialogs belong to the shell.
             Command::ChooseKeyFile | Command::SaveRecoveryPhrase => {}
             Command::ChooseShare(source) => choose_share(state, source),
+            // A fixture has no other window.
+            Command::ShareActiveWindow => {}
             Command::SetShareKind(kind) => {
                 if let Some(share) = &mut state.share {
                     share.tab = kind;

@@ -129,7 +129,7 @@ pub struct ShareTarget {
 
 /// The share dialog while it is open: what the engine listed, what is
 /// chosen, and how the share goes out. The formats start from the Video
-/// and sharing page and are this share's own from then on.
+/// and sharing page; those of a share that starts become the page's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SharePick {
     /// The kind of source the grid lists.

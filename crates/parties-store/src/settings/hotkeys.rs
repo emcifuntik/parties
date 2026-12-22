@@ -26,6 +26,8 @@ choice! {
         ToggleDeafen => "toggle-deafen",
         /// Open the share picker, or end the share.
         ToggleScreenShare => "toggle-screen-share",
+        /// Share the window in front at once, or end the share.
+        ShareActiveWindow => "share-active-window",
         /// Turn the camera on or off.
         ToggleCamera => "toggle-camera",
         /// Show or hide the diagnostics overlay.

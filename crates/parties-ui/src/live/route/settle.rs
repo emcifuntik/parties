@@ -751,6 +751,10 @@ pub fn settle(
             }
             Vec::new()
         }
+        Outcome::NoActiveWindow => {
+            view.failed(msg::no_active_window(), now_ms);
+            Vec::new()
+        }
         Outcome::VideoRefused { failed, error } => {
             match error {
                 // The user took it back, or it had ended already: there is

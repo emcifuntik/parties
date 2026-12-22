@@ -86,6 +86,19 @@ pub trait VideoSources: Send + Sync + 'static {
     /// What can be shared right now.
     fn targets(&self) -> ShareTargets;
 
+    /// The window the user works in right now, for a share that starts
+    /// without a picker; `None` when the window in front is none a picker
+    /// would list: the desktop, or a window of this program. A host that
+    /// says nothing more has none.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be told: the user does not let the program record the
+    /// screen ([`SourceError::NotAllowed`]).
+    fn active_window(&self) -> Result<Option<ShareSource>, SourceError> {
+        Ok(None)
+    }
+
     /// The cameras, each with the modes it offers, for a page that
     /// chooses one outside a room. No screen and no window is listed for
     /// it. A host that says nothing more lists the cameras of
@@ -252,6 +265,15 @@ impl VideoSources for SyntheticSources {
             synthetic: Self::patterns(),
             ..ShareTargets::default()
         }
+    }
+
+    /// The pattern that stands for a screen, whatever is in front.
+    fn active_window(&self) -> Result<Option<ShareSource>, SourceError> {
+        Ok(Self::patterns()
+            .into_iter()
+            .map(|target| target.pattern)
+            .find(|pattern| pattern.kind == ShareKind::Screen)
+            .map(ShareSource::Synthetic))
     }
 
     fn open(&self, source: &ShareSource) -> Result<OpenedSource, SourceError> {
@@ -660,6 +682,10 @@ mod system {
             }
         }
 
+        fn active_window(&self) -> Result<Option<ShareSource>, SourceError> {
+            Ok(enumerate::active_window().map(ShareSource::from))
+        }
+
         /// The cameras of Media Foundation with the modes each reports.
         /// Reading the modes makes the device source of each camera and
         /// shuts it down again; no stream is started and no picture is
@@ -843,6 +869,10 @@ mod system {
                     targets
                 }
             }
+        }
+
+        fn active_window(&self) -> Result<Option<ShareSource>, SourceError> {
+            Ok(enumerate::active_window()?.map(ShareSource::from))
         }
 
         fn cameras(&self) -> Vec<Camera> {

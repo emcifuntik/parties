@@ -1459,13 +1459,17 @@ fn the_hotkeys_page_lists_every_action_with_its_state() {
     let mut shell = Harness::settings(SettingsPage::Hotkeys);
     assert_eq!(shell.text("settings-title"), "Hotkeys");
 
-    // Seven shortcuts, 200 px fields at the right edge of the card.
+    // Eight shortcuts, 200 px fields at the right edge of the card.
     for action in HotkeyAction::ALL {
         let id = format!("hotkey-{}", action.slug());
         let (x, _, width, height) = shell.bounds(&id);
         assert_eq!((x, width, height), (1200.0, 200.0, 36.0), "{id}");
     }
     assert_eq!(shell.text("hotkey-push-to-talk-keys"), "Mouse 4");
+    assert_eq!(
+        shell.text("hotkey-share-active-window-keys"),
+        "Ctrl + Shift + E"
+    );
     assert_eq!(shell.text("hotkey-push-to-mute-keys"), "Add shortcut");
     // The camera shortcut is being captured, as the frame draws it.
     assert!(shell.has_class("hotkey-toggle-camera", "capturing"));

@@ -220,6 +220,12 @@ pub enum Effect {
         source: ShareSource,
         settings: ShareSettings,
     },
+    /// Share the window the user works in into the voice room the session
+    /// is in.
+    ShareActiveWindow {
+        session: SessionKey,
+        settings: ShareSettings,
+    },
     /// Stop a share.
     StopShare {
         session: SessionKey,
@@ -789,6 +795,9 @@ pub enum Outcome {
     Cameras(Vec<Camera>),
     /// The engine did not start the camera preview: nothing was opened.
     CameraPreviewRefused(SourceError),
+    /// The window in front is none that can be shared: the desktop, or a
+    /// window of the client.
+    NoActiveWindow,
     /// Something about video was refused: "share your screen", and why.
     VideoRefused { failed: String, error: VideoError },
     /// The stream the window wanted to watch could not be watched.

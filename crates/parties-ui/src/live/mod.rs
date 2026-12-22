@@ -421,8 +421,11 @@
 //!   number, as the engine names and orders them ("Screen 1" is the main
 //!   one, the others follow from left to right), with its size under it:
 //!   "3840 × 2160, main". The dialog starts from the formats of the Video
-//!   and sharing page; what is chosen in it is this share's own. A second
-//!   press of the row stops the share. A window is shared with the sound
+//!   and sharing page; what a share is started with becomes the page's,
+//!   so the next one starts from it. A second press of the row stops the
+//!   share. The shortcut "Share the active window" shares the window the
+//!   user works in at once, with the formats of the page
+//!   ([`Effect::ShareActiveWindow`]), and stops the share that runs. A window is shared with the sound
 //!   of its application, always: the dialog says "This window only" and
 //!   offers no choice. While the dialog is open every source of the tab
 //!   on show has a small picture of what it shows now, taken anew about

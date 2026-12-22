@@ -308,6 +308,9 @@ pub enum Command {
     /// it. A screen asks in the share dialog, a camera in the camera menu,
     /// music in the music menu.
     ChooseShare(StreamSource),
+    /// Share the window the user works in at once, as the last screen or
+    /// window was shared, or stop sharing the screen.
+    ShareActiveWindow,
     /// Show the sources of one kind in the share dialog.
     SetShareKind(ShareKind),
     /// Choose a source in the share dialog, by its id.

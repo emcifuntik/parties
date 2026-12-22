@@ -1,10 +1,15 @@
 //! What can be shared on a Mac: the lists of the picker.
 
-use objc2_core_foundation::CGRect;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_core_foundation::{CFRetained, CFString, CGRect};
 use objc2_core_graphics::{
     CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGError, CGGetActiveDisplayList,
-    CGMainDisplayID,
+    CGMainDisplayID, CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowAlpha,
+    kCGWindowLayer, kCGWindowNumber,
 };
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+use objc2_screen_capture_kit::SCWindow;
 
 use super::Content;
 use crate::source::SourceError;
@@ -51,40 +56,99 @@ pub fn targets() -> Result<(Vec<ScreenTarget>, Vec<WindowTarget>), SourceError> 
         }
     });
     let screens = arrange_screens(screens);
-    let windows = content.windows().into_iter().map(|window| {
-        // SAFETY: getters without arguments.
-        #[allow(unsafe_code)]
-        let (id, title, layer, on_screen, frame, owner) = unsafe {
-            (
-                window.windowID(),
-                window.title(),
-                window.windowLayer(),
-                window.isOnScreen(),
-                window.frame(),
-                window.owningApplication(),
-            )
-        };
-        // SAFETY: getters without arguments.
-        #[allow(unsafe_code)]
-        let owner =
-            owner.map(|owner| unsafe { (owner.applicationName().to_string(), owner.processID()) });
-        WindowInfo {
-            id: u64::from(id),
-            title: title.map(|title| title.to_string()).unwrap_or_default(),
-            process_id: owner
-                .as_ref()
-                .and_then(|(_, id)| u32::try_from(*id).ok())
-                .unwrap_or_default(),
-            process_name: owner.map(|(name, _)| name).filter(|name| !name.is_empty()),
-            visible: on_screen || displays.iter().any(|display| fills(frame, *display)),
-            cloaked: false,
-            // The menu bar, the Dock and what floats over the windows are
-            // on layers of their own.
-            tool_window: layer != 0,
-        }
-    });
+    let windows = content
+        .windows()
+        .into_iter()
+        .map(|window| window_info(&window, &displays));
     let windows = filter_windows(windows, std::process::id());
     Ok((screens, windows))
+}
+
+/// What the system reports of one window, with the displays there are.
+fn window_info(window: &Retained<SCWindow>, displays: &[CGRect]) -> WindowInfo {
+    // SAFETY: getters without arguments.
+    #[allow(unsafe_code)]
+    let (id, title, layer, on_screen, frame, owner) = unsafe {
+        (
+            window.windowID(),
+            window.title(),
+            window.windowLayer(),
+            window.isOnScreen(),
+            window.frame(),
+            window.owningApplication(),
+        )
+    };
+    // SAFETY: getters without arguments.
+    #[allow(unsafe_code)]
+    let owner =
+        owner.map(|owner| unsafe { (owner.applicationName().to_string(), owner.processID()) });
+    WindowInfo {
+        id: u64::from(id),
+        title: title.map(|title| title.to_string()).unwrap_or_default(),
+        process_id: owner
+            .as_ref()
+            .and_then(|(_, id)| u32::try_from(*id).ok())
+            .unwrap_or_default(),
+        process_name: owner.map(|(name, _)| name).filter(|name| !name.is_empty()),
+        visible: on_screen || displays.iter().any(|display| fills(frame, *display)),
+        cloaked: false,
+        // The menu bar, the Dock and what floats over the windows are
+        // on layers of their own.
+        tool_window: layer != 0,
+    }
+}
+
+/// The window the user works in, when it is one the picker would offer.
+/// `None` where only the desktop is, and for a window of this program.
+///
+/// # Errors
+///
+/// [`SourceError::NotAllowed`] while the user does not let the program
+/// record the screen, and why the system gave no list.
+pub fn active_window() -> Result<Option<WindowTarget>, SourceError> {
+    // Which window is in front is asked first: the list of what can be
+    // recorded takes its time, and the user may go on meanwhile.
+    let front = front_window();
+    let content = Content::now()?;
+    let window = front
+        .and_then(|id| content.window(u64::from(id)))
+        .map(|window| window_info(&window, &[]));
+    Ok(filter_windows(window, std::process::id())
+        .into_iter()
+        .next())
+}
+
+/// The id of the window in front of all others, among those that are
+/// windows of a program: the system lists what is on the screen front to
+/// back.
+fn front_window() -> Option<u32> {
+    let options =
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    let windows = CGWindowListCopyWindowInfo(options, 0)?;
+    // SAFETY: the list is an array of dictionaries from strings to objects,
+    // and an array of either name is the same object, which lives as long
+    // as `windows`.
+    #[allow(unsafe_code)]
+    let windows: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*CFRetained::as_ptr(&windows).as_ptr().cast() };
+    // SAFETY: the keys are constants of the system.
+    #[allow(unsafe_code)]
+    let (number, layer, alpha) = unsafe { (kCGWindowNumber, kCGWindowLayer, kCGWindowAlpha) };
+    windows.iter().find_map(|window| {
+        let seen = value(&window, alpha).is_none_or(|alpha| alpha.as_f64() > 0.0);
+        (seen && value(&window, layer)?.as_i64() == 0)
+            .then(|| value(&window, number))
+            .flatten()
+            .map(|number| number.as_u32())
+    })
+}
+
+/// The number the system keeps of a window under `key`.
+fn value(window: &NSDictionary<NSString, AnyObject>, key: &CFString) -> Option<Retained<NSNumber>> {
+    // SAFETY: a string of either name is the same object.
+    #[allow(unsafe_code)]
+    let key: &NSString = unsafe { &*core::ptr::from_ref(key).cast() };
+    window.objectForKey(key)?.downcast().ok()
 }
 
 /// The size of the picture of display `id`, in its own pixels. A size of

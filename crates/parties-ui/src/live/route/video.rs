@@ -9,9 +9,16 @@
 //! is a stream of its own and never part of sharing a screen, and the two
 //! can run at once. Either way the engine is asked what there is
 //! ([`Effect::ListShareTargets`]). The dialog starts from the formats of the
-//! Video and sharing page; what is chosen in it is this share's own. "Share"
-//! hands the chosen source and those settings to the engine
-//! ([`Effect::Share`]). The camera menu has no formats of its own: it shows
+//! Video and sharing page. "Share" hands the chosen source and the formats
+//! chosen in it to the engine ([`Effect::Share`]), and keeps them as the
+//! page's: the next share starts from what was chosen last.
+//!
+//! The shortcut "Share the active window" asks nothing: the engine shares
+//! the window the user works in ([`Effect::ShareActiveWindow`]), as the
+//! last share went out. Any screen share that runs is stopped by it, also
+//! one of another window: a second press never puts a window on show the
+//! user did not mean to.
+//! The camera menu has no formats of its own: it shows
 //! the two of the page, and the camera it starts is remembered as the
 //! page's. The page is what the next share starts from: a change of it
 //! never reaches a share that runs.
@@ -78,7 +85,8 @@
 use parties_core::video::music_targets;
 use parties_core::video::{Codec, MAX_SHARE_BITRATE, Scale};
 use parties_core::{
-    ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, ShareTargets, WatchState,
+    ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, ShareTargets, VideoError,
+    WatchState,
 };
 use parties_store::settings as stored;
 
@@ -88,6 +96,7 @@ use super::super::limits::{
 };
 use super::super::source::SessionKey;
 use super::super::source::{PartyData, Sources};
+use super::super::text::video_refused;
 use super::super::view::{
     CameraPick, CameraTarget, MusicPick, MusicTarget, SharePick, ShareTarget, StreamOnShow,
     ViewState,
@@ -144,6 +153,12 @@ pub(super) fn share_settings(pick: &SharePick, video: &stored::VideoSettings) ->
         codec: codec(pick.codec),
         audio: pick.audio,
     }
+}
+
+/// The settings a window is shared with that is shared without the dialog:
+/// those of the Video and sharing page, which are those chosen last.
+fn last_settings(video: &stored::VideoSettings) -> ShareSettings {
+    share_settings(&SharePick::new(ShareKind::Window, video), video)
 }
 
 /// The settings a camera is turned on with: the two formats of the Video
@@ -452,6 +467,31 @@ fn choose_share(view: &mut ViewState, sources: &Sources, source: StreamSource) -
     vec![Effect::ListShareTargets]
 }
 
+/// The shortcut that shares the window the user works in: at once, or it
+/// stops the screen share that runs or is starting.
+fn share_active_window(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Effect> {
+    let session = voice(view, sources)
+        .map(|(_, session)| session)
+        .filter(|session| session.data.in_room());
+    let Some(session) = session else {
+        let why = video_refused(msg::failed_share_window(), &VideoError::NotInRoom);
+        view.failed(why, now_ms);
+        return Vec::new();
+    };
+    let key = session.key;
+    if session.data.shares.contains(VideoKind::Screen) {
+        return vec![Effect::StopShare {
+            session: key,
+            kind: VideoKind::Screen,
+        }];
+    }
+    view.share = None;
+    vec![Effect::ShareActiveWindow {
+        session: key,
+        settings: last_settings(&sources.client.settings.video),
+    }]
+}
+
 /// "Share music": what is chosen in the music menu goes into the room.
 fn start_music(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Effect> {
     let Some(pick) = &view.music else {
@@ -536,7 +576,9 @@ fn start_camera(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Eff
     effects
 }
 
-/// "Share": the chosen source goes into the room, as the dialog says.
+/// "Share": the chosen source goes into the room, as the dialog says, and
+/// the formats of the dialog are remembered as those of the Video and
+/// sharing page.
 fn start_sharing(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Effect> {
     let Some(pick) = &view.share else {
         return Vec::new();
@@ -558,12 +600,20 @@ fn start_sharing(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Ef
         return Vec::new();
     }
     let settings = share_settings(pick, &sources.client.settings.video);
+    let mut effects = save(sources, |settings| {
+        let video = &mut settings.video;
+        video.share_scale = pick.scale;
+        video.share_frame_rate = pick.share_rate;
+        video.codec = pick.codec;
+        video.share_audio = pick.audio;
+    });
     view.share = None;
-    vec![Effect::Share {
+    effects.push(Effect::Share {
         session: session.key,
         source,
         settings,
-    }]
+    });
+    effects
 }
 
 /// Applies a command about video.
@@ -577,6 +627,7 @@ pub(super) fn route(
         Command::ChooseShare(source) | Command::ToggleStream(source) => {
             choose_share(view, sources, source)
         }
+        Command::ShareActiveWindow => share_active_window(view, sources, now_ms),
         Command::SetShareKind(kind) => {
             if let Some(pick) = &mut view.share {
                 pick.tab_chosen = true;

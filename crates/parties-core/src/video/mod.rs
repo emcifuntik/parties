@@ -246,6 +246,15 @@ pub enum ShareSource {
     Synthetic(SyntheticPattern),
 }
 
+impl From<WindowTarget> for ShareSource {
+    fn from(window: WindowTarget) -> Self {
+        Self::Window {
+            id: window.id,
+            process_id: window.process_id,
+        }
+    }
+}
+
 impl ShareSource {
     /// What the source is shared as.
     #[must_use]
@@ -1030,6 +1039,25 @@ impl VideoControl {
             .spawn_blocking(move || host.sources.targets())
             .await
             .unwrap_or_default()
+    }
+
+    /// The window the user works in right now, for a share that starts
+    /// without a picker; `None` when what is in front is none a picker
+    /// would list: the desktop, or a window of this program. A client
+    /// without a video host has the test pattern that stands for a screen.
+    /// It is read on the blocking pool.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be told ([`SourceError::NotAllowed`] while the user
+    /// does not let the program record the screen).
+    pub async fn active_window(&self) -> Result<Option<ShareSource>, SourceError> {
+        let host = self.engine.video.host();
+        self.engine
+            .runtime
+            .spawn_blocking(move || host.sources.active_window())
+            .await
+            .unwrap_or(Ok(None))
     }
 
     /// The taking of small pictures of what can be shared, for a share

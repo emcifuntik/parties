@@ -77,6 +77,19 @@ fn enumeration_lists_screens_windows_and_cameras() {
 
 #[test]
 #[ignore = "needs the screen, a camera or a GPU: run on purpose"]
+fn the_window_in_front_is_one_of_the_list() {
+    let active = enumerate::active_window();
+    let windows = enumerate::windows();
+    println!("a window is in front: {}", active.is_some());
+    if let Some(active) = active {
+        let place = windows.iter().position(|window| window.id == active.id);
+        println!("its place in the list, front to back: {place:?}");
+        assert!(place.is_some(), "a picker would offer it");
+    }
+}
+
+#[test]
+#[ignore = "needs the screen, a camera or a GPU: run on purpose"]
 fn screen_capture_delivers_textures() {
     let screen = primary_screen();
     let mut source = ScreenSource::new(CaptureTarget::Monitor(screen.id), None).expect("WGC");

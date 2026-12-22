@@ -162,6 +162,19 @@ fn a_display_and_its_windows_are_captured() {
 }
 
 #[test]
+#[ignore = "looks at the screen: run on purpose"]
+fn the_window_in_front_is_one_of_the_list() {
+    let active = enumerate::active_window().expect("the window in front");
+    let (_, windows) = enumerate::targets().expect("the lists");
+    println!("a window is in front: {}", active.is_some());
+    if let Some(active) = active {
+        let place = windows.iter().position(|window| window.id == active.id);
+        println!("its place in the list, front to back: {place:?}");
+        assert!(place.is_some(), "a picker would offer it");
+    }
+}
+
+#[test]
 #[ignore = "asks the system for the screen: run on purpose"]
 fn a_window_that_is_not_there_is_closed_or_withheld() {
     let mut source = ScreenSource::new(CaptureTarget::Window(u64::from(u32::MAX)));

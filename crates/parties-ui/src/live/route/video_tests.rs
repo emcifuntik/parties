@@ -371,8 +371,8 @@ fn sharing_hands_the_engine_the_source_and_the_formats_of_the_dialog() {
     let mut view = on_party();
     open_dialog(&mut view, &sources, StreamSource::Screen);
 
-    // The lists of the dialog offer the formats, and keep the choice for
-    // this share: the page stays as it was.
+    // The lists of the dialog offer the formats, and the page stays as it
+    // was until the share starts.
     for (field, index) in [
         (ListField::PickerResolution, 2),
         (ListField::PickerFrameRate, 1),
@@ -404,22 +404,86 @@ fn sharing_hands_the_engine_the_source_and_the_formats_of_the_dialog() {
     go(&mut view, &sources, Command::SetShareWithAudio(false));
 
     let effects = go(&mut view, &sources, Command::StartSharing);
+    let chosen = ShareSettings {
+        scale: Scale::Half,
+        max_height: None,
+        fps: 30,
+        bitrate_bps: 9_000_000,
+        codec: Codec::H264,
+        audio: false,
+    };
+    let [Effect::SaveSettings(saved), share] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
     assert_eq!(
-        effects,
-        [Effect::Share {
+        *share,
+        Effect::Share {
             session: SESSION,
             source: ShareSource::Synthetic(patterns().synthetic[0].pattern),
-            settings: ShareSettings {
-                scale: Scale::Half,
-                max_height: None,
-                fps: 30,
-                bitrate_bps: 9_000_000,
-                codec: Codec::H264,
-                audio: false,
-            },
-        }]
+            settings: chosen,
+        }
     );
     assert_eq!(view.share, None, "the dialog closes");
+
+    // What was chosen last is what the next share starts from: that of the
+    // dialog, which has nothing new to keep then, and that of the shortcut.
+    sources.client.settings = (**saved).clone();
+    open_dialog(&mut view, &sources, StreamSource::Screen);
+    let again = go(&mut view, &sources, Command::StartSharing);
+    assert_eq!(again.as_slice(), core::slice::from_ref(share));
+    assert_eq!(
+        go(&mut view, &sources, Command::ShareActiveWindow),
+        [Effect::ShareActiveWindow {
+            session: SESSION,
+            settings: chosen,
+        }]
+    );
+}
+
+#[test]
+fn the_shortcut_of_the_active_window_shares_at_once_and_stops_what_runs() {
+    // Outside a room it says what is missing.
+    let outside = one_party();
+    let mut view = on_party();
+    assert!(go(&mut view, &outside, Command::ShareActiveWindow).is_empty());
+    assert_eq!(
+        view.toasts[0].toast.text,
+        "Could not share the active window. Join a voice room first."
+    );
+
+    // In a room no dialog opens, and one that is open goes. A camera is a
+    // stream of its own.
+    let sources = room(vec![(VideoKind::Camera, 9)], Vec::new());
+    let mut view = on_party();
+    open_dialog(&mut view, &sources, StreamSource::Screen);
+    let effects = go(&mut view, &sources, Command::ShareActiveWindow);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::ShareActiveWindow {
+            session: SESSION,
+            ..
+        }]
+    ));
+    assert_eq!(view.share, None);
+
+    // A second press stops the share, whatever window it is of.
+    let sharing = room(vec![(VideoKind::Screen, 9)], Vec::new());
+    assert_eq!(
+        go(&mut view, &sharing, Command::ShareActiveWindow),
+        [Effect::StopShare {
+            session: SESSION,
+            kind: VideoKind::Screen,
+        }]
+    );
+
+    // The desktop, or Parties itself, is in front.
+    settle(&mut view, &sources, Outcome::NoActiveWindow, NOW);
+    let last = view.toasts.last().expect("a notice");
+    assert!(
+        last.toast
+            .text
+            .starts_with("There is no window to share here.")
+    );
 }
 
 #[test]

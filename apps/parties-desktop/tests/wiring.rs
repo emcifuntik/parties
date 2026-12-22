@@ -536,6 +536,31 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         "no screen and no window of the machine, and no camera at all"
     );
     model.dispatch(Command::CancelShare);
+    // The shortcut that shares the active window opens no dialog: what
+    // stands for the window in front in a trial goes into the room, with
+    // its sound. Pressed again it comes out.
+    let shares = |state: &model::ShellState| {
+        state.voice_rooms.iter().any(|room| {
+            room.streams.iter().any(|stream| {
+                stream.owner == state.me.user && stream.source == model::StreamSource::Screen
+            })
+        })
+    };
+    let ctrl_shift = Modifiers::CTRL.with(Modifiers::SHIFT);
+    fakes.keys.hold(ctrl_shift, &[Key::Code(0x45)]);
+    let state = shows(&model, "the active window in the room", shares).await;
+    assert_eq!(state.share, None, "nothing is asked");
+    let_go(&fakes).await;
+    until("the sound of the user's own share", || {
+        fakes.cues.cues().contains(&Cue::StreamStarted)
+    })
+    .await;
+    fakes.keys.hold(ctrl_shift, &[Key::Code(0x45)]);
+    shows(&model, "the active window out of the room", |state| {
+        !shares(state) && !state.me.streams.screen
+    })
+    .await;
+    let_go(&fakes).await;
     // A camera has a menu of its own, which lists the trial's pattern for
     // one and no camera of the machine.
     model.dispatch(Command::ChooseShare(model::StreamSource::Camera));

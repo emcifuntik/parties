@@ -114,17 +114,19 @@ pub enum HotkeyAction {
     ToggleMute,
     ToggleDeafen,
     ToggleScreenShare,
+    ShareActiveWindow,
     ToggleCamera,
     DiagnosticsOverlay,
     PushToMute,
 }
 
 impl HotkeyAction {
-    pub const ALL: [HotkeyAction; 7] = [
+    pub const ALL: [HotkeyAction; 8] = [
         Self::PushToTalk,
         Self::ToggleMute,
         Self::ToggleDeafen,
         Self::ToggleScreenShare,
+        Self::ShareActiveWindow,
         Self::ToggleCamera,
         Self::DiagnosticsOverlay,
         Self::PushToMute,
@@ -136,6 +138,7 @@ impl HotkeyAction {
             Self::ToggleMute => msg::hotkey_toggle_mute(),
             Self::ToggleDeafen => msg::hotkey_toggle_deafen(),
             Self::ToggleScreenShare => msg::hotkey_toggle_share(),
+            Self::ShareActiveWindow => msg::hotkey_share_window(),
             Self::ToggleCamera => msg::hotkey_toggle_camera(),
             Self::DiagnosticsOverlay => msg::hotkey_diagnostics(),
             Self::PushToMute => msg::hotkey_push_to_mute(),
@@ -149,6 +152,7 @@ impl HotkeyAction {
             Self::ToggleMute => msg::hotkey_toggle_mute_hint(),
             Self::ToggleDeafen => msg::hotkey_toggle_deafen_hint(),
             Self::ToggleScreenShare => msg::hotkey_toggle_share_hint(),
+            Self::ShareActiveWindow => msg::hotkey_share_window_hint(),
             Self::ToggleCamera => msg::hotkey_toggle_camera_hint(),
             Self::DiagnosticsOverlay => msg::hotkey_diagnostics_hint(),
             Self::PushToMute => msg::hotkey_push_to_mute_hint(),
@@ -162,6 +166,7 @@ impl HotkeyAction {
             Self::ToggleMute => "toggle-mute",
             Self::ToggleDeafen => "toggle-deafen",
             Self::ToggleScreenShare => "toggle-screen-share",
+            Self::ShareActiveWindow => "share-active-window",
             Self::ToggleCamera => "toggle-camera",
             Self::DiagnosticsOverlay => "diagnostics-overlay",
             Self::PushToMute => "push-to-mute",
@@ -175,6 +180,7 @@ impl HotkeyAction {
             Self::ToggleMute => KeyName::Printed('M'),
             Self::ToggleDeafen => KeyName::Printed('D'),
             Self::ToggleScreenShare => KeyName::Printed('S'),
+            Self::ShareActiveWindow => KeyName::Printed('E'),
             Self::DiagnosticsOverlay => KeyName::Function(3),
             Self::ToggleCamera | Self::PushToMute => return None,
         };

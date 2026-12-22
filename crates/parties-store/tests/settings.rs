@@ -38,6 +38,10 @@ fn changed() -> Settings {
         chord(Modifiers::ALT, &[Key::Code(71), Key::Code(68)]),
     );
     hotkeys.set(
+        HotkeyAction::ShareActiveWindow,
+        chord(Modifiers::ALT, &[Key::Code(69)]),
+    );
+    hotkeys.set(
         HotkeyAction::ToggleCamera,
         chord(Modifiers::META, &[Key::Code(67)]),
     );
@@ -108,7 +112,7 @@ const ROWS: [(&str, i64); 7] = [
     ("account", 1),
     ("voice", 12),
     ("video", 8),
-    ("hotkeys", 7),
+    ("hotkeys", 8),
     ("app", 13),
     ("appearance", 4),
     ("storage", 1),

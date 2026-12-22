@@ -2620,16 +2620,28 @@ has four parts, three of them pure:
   main one is "Screen 1", the others follow from left to right), and the
   line under the name says its size and which is the main one
   ("3840 × 2160, main"). The dialog
-  starts from the formats of the Video and sharing page, and what is
-  chosen in it is this share's own. The page holds the defaults of the
-  next share: a change of it while a share runs does not touch that
-  share, which only its own controls change. A frame rate above what the
+  starts from the formats of the Video and sharing page, and what a
+  share is started with becomes the page's. So the page holds what was
+  chosen last, for the next share: a change of it while a share runs
+  does not touch that share, which only its own controls change. A frame
+  rate above what the
   user's roles allow where the user shares is marked in its list ("120
   fps (your roles allow 60)"), and the bitrate of the page says the limit
   when the slider reaches above it. A
   share that ended without the user is said once, with its reason, from
   the session's changes; a refusal of the party or of a role limit is one
   notice in the window's words.
+- **Sharing the active window.** A shortcut (Ctrl + Shift + E in a new
+  installation) shares the window the user works in, a game for example,
+  at once and without the dialog, with the formats used last. The engine
+  asks the system which window is in front
+  (`VideoSources::active_window`) and takes only what the dialog would
+  list: not the desktop, and no window of the client, which the window
+  says in a notice. Pressed again it stops the share, also when another
+  window is in front by then: a press that was meant to end a share never
+  shows a window. The user's own share, however it was started, has the
+  sound of a stream that starts, since nothing else tells a player that
+  it runs; its end is silent.
 - **A camera is a stream of its own.** It is never part of sharing a
   screen: the "Camera" row of the Stream menu opens a small dialog of
   its own, the camera menu, and stops a camera that is on. The menu

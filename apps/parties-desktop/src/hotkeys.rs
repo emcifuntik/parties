@@ -82,6 +82,8 @@ pub mod vk {
     pub const SPACE: u32 = 0x20;
     /// `D`.
     pub const D: u32 = 0x44;
+    /// `E`.
+    pub const E: u32 = 0x45;
     /// `M`.
     pub const M: u32 = 0x4D;
     /// `S`.
@@ -130,6 +132,7 @@ pub fn default_chord(action: HotkeyAction) -> Option<Chord> {
         HotkeyAction::ToggleMute => Chord::new(ctrl_shift, &[Key::Code(vk::M)]),
         HotkeyAction::ToggleDeafen => Chord::new(ctrl_shift, &[Key::Code(vk::D)]),
         HotkeyAction::ToggleScreenShare => Chord::new(ctrl_shift, &[Key::Code(vk::S)]),
+        HotkeyAction::ShareActiveWindow => Chord::new(ctrl_shift, &[Key::Code(vk::E)]),
         HotkeyAction::DiagnosticsOverlay => Chord::new(ctrl_shift, &[Key::Code(vk::F3)]),
         HotkeyAction::ToggleCamera | HotkeyAction::PushToMute => None,
     }
@@ -773,6 +776,7 @@ mod tests {
             (HotkeyAction::ToggleMute, Shown::ToggleMute),
             (HotkeyAction::ToggleDeafen, Shown::ToggleDeafen),
             (HotkeyAction::ToggleScreenShare, Shown::ToggleScreenShare),
+            (HotkeyAction::ShareActiveWindow, Shown::ShareActiveWindow),
             (HotkeyAction::ToggleCamera, Shown::ToggleCamera),
             (HotkeyAction::DiagnosticsOverlay, Shown::DiagnosticsOverlay),
             (HotkeyAction::PushToMute, Shown::PushToMute),
@@ -828,6 +832,7 @@ mod tests {
                 HotkeyAction::ToggleMute,
                 HotkeyAction::ToggleDeafen,
                 HotkeyAction::ToggleScreenShare,
+                HotkeyAction::ShareActiveWindow,
                 HotkeyAction::DiagnosticsOverlay,
             ]
         );
@@ -851,6 +856,7 @@ mod tests {
             [
                 HotkeyAction::ToggleDeafen,
                 HotkeyAction::ToggleScreenShare,
+                HotkeyAction::ShareActiveWindow,
                 HotkeyAction::ToggleCamera,
                 HotkeyAction::DiagnosticsOverlay,
                 HotkeyAction::PushToMute,

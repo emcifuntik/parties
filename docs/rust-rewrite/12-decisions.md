@@ -841,7 +841,7 @@ its own ([05](05-permissions-and-roles.md) sections 6 and 9). The client
 sends at most 50 Mbit/s per video track; it was 20, as in 1.x. The numbers
 come from the owner's own share: 20 Mbit/s asked, held at 8 by the role.
 An existing server keeps its roles as they are; its owner changes them in
-the party's settings or with `partiesctl role edit`. The server forwards
+the party's settings or with `partiesctl role update`. The server forwards
 what a publisher sends to every viewer, so a stream of 40 Mbit/s costs its
 host that much upload per viewer: that is why it takes a role.
 
