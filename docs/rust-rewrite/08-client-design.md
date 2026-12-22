@@ -619,6 +619,14 @@ Platform specifics:
 | macOS | CoreAudio | Software chain by default; the system voice-processing unit as an option |
 | iOS | `AVAudioSession` (play-and-record, voice chat mode) owned by the Swift host; the voice-processing I/O unit | The system unit. It is far better than a software canceller on a phone speaker and cheaper on battery |
 
+macOS wakes ordinary threads together to save power, whatever their
+priority or quality of service. Measured on a machine of GitHub (Intel,
+macOS 15, on 2026-12-22): a sleep of 16 ms ended up to 60 ms late, one of
+2 ms up to 7 ms; on a thread that asked for real time (the time-constraint
+policy) at most 1 ms late. The audio worker asks for it. The threads that
+pace pictures sleep as ordinary ones; how late a client with a window in
+front is woken has to be measured on a real Mac.
+
 iOS also needs interruption handling (phone calls), route changes (already
 modelled in `ios_audio_routes.h`), and background audio. CallKit integration
 is planned so an active voice session appears as a call and survives the
@@ -3192,11 +3200,11 @@ at 200%.
 | Tray / status item, menus | Yes | Yes | — |
 | Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | Event tap; the client guides the user through the Input Monitoring permission | — |
 | Deep links (`parties://`) | Registry registration | Bundle URL scheme | URL scheme and universal links |
-| Single instance | Yes; second launch forwards its link | Yes | — |
+| Single instance | Yes; second launch forwards its link | Yes; tested by the build only | — |
 | Sleep inhibit during voice | Yes | Yes | Idle timer disabled |
 | Notifications | Toasts | User notifications | Local now; push after launch through a relay (see [09](09-feature-parity.md)) |
 | Updates | See [11](11-quality-and-release.md) | Sparkle or equivalent | App Store / TestFlight |
-| Secrets | DPAPI-backed credential | Keychain | Keychain |
+| Secrets | DPAPI-backed credential | Login keychain (written; tested by the build only) | Keychain |
 | Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
 
 `apps/parties-desktop` is the Windows column, without sleep inhibit. Its
@@ -3218,7 +3226,10 @@ implementations. What the table leaves open and the shell settles:
   user, before it writes anything; a pipe of another account is handed
   nothing, and the client starts as the first of its own account without
   the check, which the log says. The refusal itself has not been tried
-  with a second account: the tests run as one user.
+  with a second account: the tests run as one user. On macOS the pipe is a
+  socket in the user's temporary directory, and the first client is the one
+  that holds the lock of a file beside it, so a crash leaves nothing in the
+  way of the next start.
 - **Only the installed client registers with the system.** The autostart
   entry (the per-user `Run` key), the `parties://` handler and the name of
   the notifications are written by a client on the default data directory

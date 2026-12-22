@@ -41,6 +41,12 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 keyring-core = "1"
 windows-native-keyring-store = { version = "1.1", default-features = false }
 
+# The same for macOS. `keychain` is the login keychain; `protected`, the one
+# iOS has, takes a signed program with an entitlement.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring-core = "1"
+apple-native-keyring-store = { version = "1", default-features = false, features = ["keychain"] }
+
 [dev-dependencies]
 # A directory per test for database files.
 tempfile = "3"

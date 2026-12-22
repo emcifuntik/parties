@@ -129,11 +129,7 @@ impl RaisePriority {
     fn once(&mut self) {
         if !self.done {
             self.done = true;
-            // `ThreadPriority::Max` is `THREAD_PRIORITY_HIGHEST` on
-            // Windows: what `set_current_thread_highest_priority` asked
-            // for. A refusal is not worth breaking the stream over.
-            let _ =
-                thread_priority::set_current_thread_priority(thread_priority::ThreadPriority::Max);
+            crate::priority::raise_device_callback();
         }
     }
 }

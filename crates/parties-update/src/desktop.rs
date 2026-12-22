@@ -67,7 +67,9 @@ pub fn link_command(executable: &Path) -> String {
 
 /// The name of the pipe of the client whose data directory is `root`:
 /// `\\.\pipe\parties-` and sixteen hexadecimal digits made of the
-/// directory's path. The same directory gives the same name in every
+/// directory's path. Off Windows it is the path of a socket with such a
+/// name in the user's temporary directory: the path of a socket has room
+/// for about a hundred bytes, which a data directory may exceed. The same directory gives the same name in every
 /// process and every version of the client and its installer.
 #[must_use]
 pub fn pipe_name(root: &Path) -> String {
@@ -79,7 +81,15 @@ pub fn pipe_name(root: &Path) -> String {
         // Windows paths do not tell upper from lower case.
         text = text.to_lowercase();
     }
-    format!(r"\\.\pipe\parties-{:016x}", fnv1a(text.as_bytes()))
+    let name = format!("parties-{:016x}", fnv1a(text.as_bytes()));
+    if cfg!(windows) {
+        format!(r"\\.\pipe\{name}")
+    } else {
+        std::env::temp_dir()
+            .join(name + ".sock")
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 /// FNV-1a, 64 bits: a hash that is the same in every build, which the one
@@ -255,7 +265,12 @@ mod tests {
         std::fs::create_dir_all(&one).expect("made");
         std::fs::create_dir_all(&two).expect("made");
         let name = pipe_name(&one);
-        assert!(name.starts_with(r"\\.\pipe\parties-"), "{name}");
+        if cfg!(windows) {
+            assert!(name.starts_with(r"\\.\pipe\parties-"), "{name}");
+        } else {
+            // What the path of a socket has room for on macOS.
+            assert!(name.ends_with(".sock") && name.len() < 104, "{name}");
+        }
         assert_eq!(name.len(), r"\\.\pipe\parties-".len() + 16);
         assert_eq!(name, pipe_name(&one));
         assert_eq!(name, pipe_name(&one.join("..").join("one")));

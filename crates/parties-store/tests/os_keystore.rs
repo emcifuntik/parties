@@ -111,7 +111,7 @@ fn a_service_name_must_be_a_valid_name() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn a_platform_without_a_keystore_says_so() {
     assert_eq!(

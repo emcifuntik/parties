@@ -317,9 +317,7 @@ fn run(capture: Capture) {
         ready,
     } = capture;
 
-    // As the other audio threads of the crate, and as the C++ did for this
-    // one. A refusal leaves the thread at normal priority.
-    let _ = thread_priority::set_current_thread_priority(thread_priority::ThreadPriority::Max);
+    crate::priority::raise_worker();
 
     // Declared before the device, so that it is dropped after it.
     let _apartment = match Apartment::join() {

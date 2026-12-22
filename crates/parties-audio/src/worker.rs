@@ -981,11 +981,7 @@ impl AudioWorker {
         let thread = std::thread::Builder::new()
             .name("parties-audio".into())
             .spawn(move || {
-                // As the C++ did for its audio threads. A refusal leaves
-                // the thread at normal priority.
-                let _ = thread_priority::set_current_thread_priority(
-                    thread_priority::ThreadPriority::Max,
-                );
+                crate::priority::raise_worker();
                 while !stop_flag.load(Ordering::Relaxed) {
                     core.step(crate::clock::now_us());
                     std::thread::sleep(Duration::from_millis(WORKER_TICK_MS));

@@ -9,15 +9,16 @@ publish.workspace = true
 
 # A platform crate may declare its own lint table to allow `unsafe`
 # (docs/rust-rewrite/02-target-architecture.md section 2, principle 5). This
-# one does, for one module: the capture of the system's sound calls WASAPI
-# directly (`src/system_capture/windows.rs`), and no dependency wraps process
-# loopback. The table is the workspace table with `unsafe_code` lowered from
+# one does, for two modules: the capture of the system's sound calls WASAPI
+# directly (`src/system_capture/windows.rs`), as no dependency wraps process
+# loopback, and on macOS the audio worker asks for real time
+# (`src/priority.rs`). The table is the workspace table with `unsafe_code` lowered from
 # `forbid` to `deny`, because a `forbid` cannot be lifted for one module.
-# That module alone carries `#![allow(unsafe_code)]`; every block in it has a
+# Those modules alone allow `unsafe_code`; every block in them has a
 # `SAFETY:` comment that states the invariant, and
 # `undocumented_unsafe_blocks` keeps the comment mandatory. Everywhere else
-# in the crate `unsafe` is an error, as before: devices, the codec, thread
-# priority and the rings go through safe APIs of dependencies.
+# in the crate `unsafe` is an error, as before: devices, the codec and the
+# rings go through safe APIs of dependencies.
 [lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
@@ -62,6 +63,11 @@ rtrb = "0.4"
 thread-priority = "3"
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# The Mach calls of a thread of real time (`src/priority.rs`).
+# (BSD-2-Clause OR MIT OR Apache-2.0; `cpal` brings it.)
+[target.'cfg(target_os = "macos")'.dependencies]
+mach2 = "0.6"
 
 # WASAPI process loopback for the sound of a shared screen or window
 # (`src/system_capture`), which `cpal` does not offer (MIT OR Apache-2.0).

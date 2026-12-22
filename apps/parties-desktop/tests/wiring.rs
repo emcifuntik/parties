@@ -304,7 +304,6 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     assert_eq!(fakes.clipboard.texts(), [fingerprint]);
 
     // ----- 2. A second instance hands over a link -----
-    #[cfg(windows)]
     {
         use parties_desktop::instance::Claim;
 
@@ -328,8 +327,6 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
             instance::Delivery::Taken
         );
     }
-    #[cfg(not(windows))]
-    shell.handover(Handover::Link(link.clone()));
     shows(&model, "the join dialog of the handover", |state| {
         state.join.is_some()
     })

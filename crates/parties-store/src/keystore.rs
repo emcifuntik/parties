@@ -315,7 +315,8 @@ impl fmt::Debug for MemoryKeystore {
 /// | Platform | Store | State |
 /// |---|---|---|
 /// | Windows | Credential Manager: a generic credential per entry, named `<service>:<entry>`, kept on this machine (it does not roam with the profile) and encrypted by Windows for the signed-in user | Implemented |
-/// | macOS, iOS | Keychain | Not yet: [`OsKeystore::open`] answers [`KeystoreError::Unsupported`] |
+/// | macOS | The login keychain of the signed-in user: a generic password per entry, with the service and the entry as its service and account. It stays on this machine (iCloud does not carry that keychain), and another program is let in only when the user agrees | Implemented |
+/// | iOS | Keychain | Not yet: [`OsKeystore::open`] answers [`KeystoreError::Unsupported`] |
 /// | Others | | [`KeystoreError::Unsupported`] |
 ///
 /// What is held ([`Keystore::hold`]) never reaches the credential store: it
@@ -380,15 +381,21 @@ impl fmt::Debug for OsKeystore {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod platform {
-    //! Windows Credential Manager, through the keyring project.
+    //! Windows Credential Manager and the login keychain of macOS, through
+    //! the keyring project.
 
+    #[cfg(windows)]
     use std::collections::HashMap;
     use std::sync::Arc;
 
+    #[cfg(target_os = "macos")]
+    use apple_native_keyring_store::keychain::Store;
+
     use keyring_core::api::CredentialStoreApi as _;
     use keyring_core::{Entry, Error};
+    #[cfg(windows)]
     use windows_native_keyring_store::Store;
     use zeroize::{Zeroize as _, Zeroizing};
 
@@ -412,6 +419,15 @@ mod platform {
         }
 
         /// The credential of an entry. Nothing is read or written yet.
+        #[cfg(target_os = "macos")]
+        fn entry(&self, entry: &str) -> Result<Entry, KeystoreError> {
+            self.store
+                .build(&self.service, entry, None)
+                .map_err(convert)
+        }
+
+        /// The credential of an entry. Nothing is read or written yet.
+        #[cfg(windows)]
         fn entry(&self, entry: &str) -> Result<Entry, KeystoreError> {
             // The name the credential has in Credential Manager.
             let target = format!("{}:{entry}", self.service);
@@ -477,7 +493,7 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     //! No credential store yet: the type has no value, so a keystore cannot
     //! be opened and nothing below is ever reached.

@@ -67,6 +67,10 @@ jobs:
           # `parties-setup` installs on Windows only.
           - os: macos-latest
             packages: --workspace --exclude parties-setup
+          # The same on a processor of Intel: such a machine is free at once
+          # when those of Apple's own have none for hours.
+          - os: macos-15-intel
+            packages: --workspace --exclude parties-setup
           # The client targets Windows, macOS and iOS; the server targets
           # Windows and Linux. Linux therefore skips the client and what
           # drives it; the fuzz targets of the server have their own step.
@@ -110,8 +114,10 @@ jobs:
         run: |
           sudo ifconfig lo0 alias 127.0.0.2
           for host in $(seq 1 100); do sudo ifconfig lo0 alias "127.0.1.$host"; done
-      # Without this a thread that sleeps for 2 ms is woken with others, up
-      # to 95 ms later, and the tests in real time fail.
+      # macOS wakes ordinary threads together: a sleep of 16 ms came back up
+      # to 60 ms late here, 0.3 ms with this. The tests drive the client from
+      # such threads; its own audio thread asks for better
+      # (`crates/parties-audio/src/priority.rs`).
       - name: Timers that keep their time
         if: runner.os == 'macOS'
         run: sudo sysctl kern.timer.coalescing_enabled=0 || true
@@ -126,10 +132,16 @@ jobs:
         if: ${{ !cancelled() }}
         id: test
         run: cargo test ${{ matrix.packages }} --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # Writes to the credential store of the user, so nobody's own run does
+      # it unasked.
+      - name: Keystore of the system
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        id: keystore
+        run: cargo test -p parties-store --test os_keystore --locked -- --ignored 2>&1 | tee -a "$RUNNER_TEMP/test.log"
       - name: Fuzz targets of the server
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         id: fuzz
         run: cargo test -p parties-fuzz --no-default-features --locked --no-fail-fast 2>&1 | tee -a "$RUNNER_TEMP/test.log"
       - name: What the tests found
-        if: ${{ failure() && (steps.test.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
+        if: ${{ failure() && (steps.test.outcome == 'failure' || steps.keystore.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
         run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/test.log"

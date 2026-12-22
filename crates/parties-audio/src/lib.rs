@@ -57,12 +57,13 @@
 //! - **Everything is bounded**: the packets a source queues, the sources a
 //!   mixer holds, every ring and queue, the cues that play at once. Each
 //!   bound is a named constant next to what it bounds.
-//! - **`unsafe` in one place.** Devices, the codec, thread priority and
-//!   the rings come through safe interfaces of dependencies, and `unsafe`
-//!   is an error everywhere but in the Windows part of [`system_capture`]
+//! - **`unsafe` in two places.** Devices, the codec and the rings come
+//!   through safe interfaces of dependencies, and `unsafe` is an error
+//!   everywhere but in the Windows part of [`system_capture`]
 //!   (`src/system_capture/windows.rs`), which calls WASAPI process
-//!   loopback directly because no dependency wraps it. Every block there
-//!   states the invariant it relies on.
+//!   loopback directly, and in the macOS part of `src/priority.rs`, which
+//!   asks for a thread of real time: no dependency wraps either. Every
+//!   block there states the invariant it relies on.
 //! - **Nothing from a peer, a file or the user panics.** Packets go
 //!   through libopus, which may refuse them; sound files are parsed with
 //!   every length checked; settings that are not numbers are ignored.
@@ -192,6 +193,7 @@ pub mod jitter;
 pub mod level;
 pub mod mixer;
 pub mod playback;
+mod priority;
 pub mod resample;
 pub mod ring;
 pub mod sounds;
