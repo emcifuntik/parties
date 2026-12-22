@@ -65,6 +65,8 @@ struct Shared {
     playback_devices: DeviceList,
     /// Devices that refuse to open.
     failing: Vec<DeviceId>,
+    /// Why no microphone may be opened.
+    withheld: Option<DeviceError>,
     capture: Option<OpenCapture>,
     playback: Option<OpenPlayback>,
     /// Samples a test queued for the microphone.
@@ -170,6 +172,7 @@ impl VirtualBackend {
                 capture_devices,
                 playback_devices,
                 failing: Vec::new(),
+                withheld: None,
                 capture: None,
                 playback: None,
                 fed: VecDeque::new(),
@@ -238,6 +241,12 @@ impl VirtualBackend {
         if failing {
             shared.failing.push(device.clone());
         }
+    }
+
+    /// Refuses every microphone with an error, as a system does that waits
+    /// for the word of its user, or takes them again.
+    pub fn withhold_microphone(&self, why: Option<DeviceError>) {
+        self.lock().withheld = why;
     }
 
     /// Marks the open stream of a direction with a state, as the system
@@ -376,6 +385,9 @@ impl AudioBackend for VirtualBackend {
 
     fn open_capture(&mut self, choice: &DeviceChoice) -> Result<CaptureStream, DeviceError> {
         let mut shared = self.lock();
+        if let Some(why) = &shared.withheld {
+            return Err(why.clone());
+        }
         let device = Self::resolve(
             &shared.capture_devices,
             Direction::Capture,

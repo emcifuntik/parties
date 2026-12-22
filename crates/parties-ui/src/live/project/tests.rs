@@ -1648,6 +1648,17 @@ fn a_client_without_a_microphone_is_told_so_and_not_given_a_default() {
     // The speakers are not touched by it.
     assert_eq!(shown(&sources).output_device, "System default");
 
+    // A microphone that is there and that the system does not let the
+    // client hear: as little to choose or to test, and the field says why.
+    sources.audio.input.devices = vec![DeviceInfo::new("mic", "Desk microphone")];
+    sources.audio.input.problem = Some(DeviceProblem::Unavailable(DeviceError::NotAllowed));
+    assert_eq!(said(&sources), ("Microphone not allowed".to_owned(), true));
+    // While the system asks, nothing is refused yet.
+    sources.audio.input.problem = Some(DeviceProblem::Unavailable(DeviceError::NotAnswered));
+    assert!(!shown(&sources).no_microphone);
+    sources.audio.input.devices.clear();
+    sources.audio.input.problem = Some(no_device());
+
     // A microphone that is listed and does not open is another thing: it
     // is named, and another can be chosen.
     sources.audio.input.wanted_name = None;

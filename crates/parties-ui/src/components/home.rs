@@ -6,6 +6,13 @@
 //! as the design draws it (1136 px) and centred; a narrower window takes the
 //! width from the list of parties.
 //!
+//! # No parties
+//!
+//! Somebody who has just started has no party yet. The card of the list
+//! then says what a party is and how to get into one, with the button that
+//! does it ([`no_parties`]); "Add a party" beside it would say the same
+//! again and is left out, and so is the line that counts who is online.
+//!
 //! # Many parties
 //!
 //! The card of the parties is as high as its rows, and at least as high as
@@ -21,7 +28,7 @@ use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Button, Column, Placement, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
-    layout::{Alignment, layout_kind::Justify},
+    layout::{Alignment, layout_kind::Justify, text_style::TextAlign},
     node::{CursorIcon, Element, color::Color, padding::Padding},
 };
 
@@ -66,6 +73,13 @@ const IDENTITY_HEIGHT: f32 = 206.0;
 const ADD_PARTY_HEIGHT: f32 = 162.0;
 /// From the sentence of "Add a party" to its button.
 const ADD_PARTY_GAP: f32 = 28.0;
+/// Height of the card that stands where the parties would be, the width of
+/// its sentence, and the side of the tile over it.
+const NO_PARTIES_HEIGHT: f32 = 320.0;
+const NO_PARTIES_TEXT_WIDTH: f32 = 380.0;
+const NO_PARTIES_TILE: f32 = 56.0;
+/// Width of its button.
+const NO_PARTIES_BUTTON: f32 = 200.0;
 /// Padding inside the list card, around the rows.
 const LIST_PADDING: f32 = 8.0;
 /// Space between two party rows.
@@ -174,6 +188,7 @@ impl Component for Home {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
         let parties = model.home_parties();
+        let empty = parties.is_empty();
         let online = parties
             .iter()
             .filter(|party| party.link.is_online())
@@ -211,49 +226,60 @@ impl Component for Home {
                     .height(fit.shown),
             );
 
+        let card = if empty {
+            glass(&tokens.panel, no_parties(&tokens, &model))
+                .id("home-no-parties")
+                .height(NO_PARTIES_HEIGHT.min(room))
+        } else {
+            glass(&tokens.panel, list)
+                .id("home-parties")
+                .height(fit.card)
+        };
+        let side = Column::new()
+            .width(SIDE_WIDTH)
+            .spacing(PANEL_GAP)
+            .child(identity_card(
+                &tokens,
+                &model,
+                &model.me(),
+                &model.identity(),
+            ));
+        let side = if empty {
+            side
+        } else {
+            side.child(add_party_card(&tokens, &model))
+        };
         let cards = Row::new()
             .width(FILL)
             .spacing(PANEL_GAP)
             .align_items(Alignment::Start)
-            .child(
-                glass(&tokens.panel, list)
-                    .id("home-parties")
-                    .flex(1.0)
-                    .height(fit.card),
+            .child(card.flex(1.0))
+            .child(side);
+
+        let heading = Column::new()
+            .height(HEADING)
+            .padding_left(4.0)
+            .spacing(6.0)
+            .child(text(TextRole::Display, tokens.text, msg::home_title()).id("home-title"));
+        let heading = if empty {
+            heading
+        } else {
+            heading.child(
+                text(
+                    TextRole::Lead,
+                    tokens.text_secondary,
+                    &msg::home_online(online, parties.len()),
+                )
+                .id("home-online"),
             )
-            .child(
-                Column::new()
-                    .width(SIDE_WIDTH)
-                    .spacing(PANEL_GAP)
-                    .child(identity_card(
-                        &tokens,
-                        &model,
-                        &model.me(),
-                        &model.identity(),
-                    ))
-                    .child(add_party_card(&tokens, &model)),
-            );
+        };
 
         let page = Column::new()
             .id("home")
             .flex(1.0)
             .max_width(PAGE_WIDTH)
             .padding_top(TITLE_TOP)
-            .child(
-                Column::new()
-                    .height(HEADING)
-                    .padding_left(4.0)
-                    .spacing(6.0)
-                    .child(text(TextRole::Display, tokens.text, msg::home_title()).id("home-title"))
-                    .child(
-                        text(
-                            TextRole::Lead,
-                            tokens.text_secondary,
-                            &msg::home_online(online, parties.len()),
-                        )
-                        .id("home-online"),
-                    ),
-            )
+            .child(heading)
             .child(Spacer::new().height(HEADING_GAP))
             .child(cards);
         // The menu of a row hangs under its button.
@@ -806,7 +832,65 @@ fn card_button(tokens: &Tokens, surface: Surface, label: &str, label_color: Colo
     .child(text(TextRole::LabelStrong, label_color, label))
 }
 
-/// "Add a party": the one way in, a button that opens the join dialog with
+/// The button that opens the join dialog: on "Add a party", or on the card
+/// of somebody without parties. Only one of them is on show.
+fn join_button(tokens: &Tokens, model: &ShellModel) -> Button {
+    card_button(
+        tokens,
+        tokens.send,
+        msg::home_join_with_code(),
+        tokens.on_accent,
+    )
+    .id("home-join")
+    .ringed(tokens.on_accent)
+    .on_click(model.command(Command::JoinWithCode))
+}
+
+/// What the list says while the user is in no party.
+fn no_parties(tokens: &Tokens, model: &ShellModel) -> Column {
+    let tile = surfaced!(
+        Row::new()
+            .size(NO_PARTIES_TILE, NO_PARTIES_TILE)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center),
+        Surface {
+            radius: RADIUS_CONTROL,
+            ..tokens.tile
+        }
+    )
+    .child(icon(Icon::Ticket, 26.0, tokens.accent));
+    Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding(CARD_PADDING)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .child(tile)
+        .child(Spacer::new().height(18.0))
+        .child(text(
+            TextRole::HeadingPage,
+            tokens.text,
+            msg::home_no_parties(),
+        ))
+        .child(Spacer::new().height(8.0))
+        .child(
+            paragraph(
+                TextRole::Detail,
+                tokens.text_secondary,
+                msg::home_no_parties_hint(),
+            )
+            .width(NO_PARTIES_TEXT_WIDTH)
+            .text_align(TextAlign::Center),
+        )
+        .child(Spacer::new().height(24.0))
+        .child(
+            Row::new()
+                .width(NO_PARTIES_BUTTON)
+                .child(join_button(tokens, model)),
+        )
+}
+
+/// "Add a party": one way in, a button that opens the join dialog with
 /// its field empty and the caret in it. A join code names the party's
 /// address and key, so there is nothing else to ask; the dialog has the
 /// only field a code is pasted into.
@@ -829,19 +913,7 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
             .width(FILL),
         )
         .child(Spacer::new().height(ADD_PARTY_GAP))
-        .child(
-            Row::new().width(FILL).spacing(8.0).child(
-                card_button(
-                    tokens,
-                    tokens.send,
-                    msg::home_join_with_code(),
-                    tokens.on_accent,
-                )
-                .id("home-join")
-                .ringed(tokens.on_accent)
-                .on_click(model.command(Command::JoinWithCode)),
-            ),
-        );
+        .child(Row::new().width(FILL).child(join_button(tokens, model)));
     glass(&tokens.panel, content)
         .id("home-add")
         .width(FILL)

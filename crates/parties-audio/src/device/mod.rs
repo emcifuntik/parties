@@ -7,6 +7,7 @@
 //! | [`manager`] | Opening and switching streams with a way back when the new device fails |
 //! | [`virtual_device`] | The null device and the loopback device, for tests and for running without hardware |
 //! | [`cpal_backend`] | The real devices, through `cpal` |
+//! | `permission` | Whether the system lets the program hear the microphone |
 //!
 //! # The contract of a stream
 //!
@@ -45,6 +46,7 @@ use crate::ring::{SampleConsumer, SampleProducer};
 
 pub mod cpal_backend;
 pub mod manager;
+mod permission;
 pub mod virtual_device;
 
 /// How long a ring between a device and the worker is, in milliseconds of
@@ -144,9 +146,26 @@ pub enum DeviceError {
     /// The device offers no format this crate can use.
     #[error("the device offers no usable format: {0}")]
     UnsupportedFormat(String),
+    /// The user, or whoever runs the machine, does not let the program
+    /// hear the microphone.
+    #[error("the system does not let the program use the microphone")]
+    NotAllowed,
+    /// The system asks the user right now whether the program may hear the
+    /// microphone.
+    #[error("the user was not yet asked for the microphone, or has not answered")]
+    NotAnswered,
     /// The device or the system refused.
     #[error("the audio system refused: {0}")]
     Backend(String),
+}
+
+impl DeviceError {
+    /// The device is there, and what is missing is the word of the user:
+    /// it can come at any moment, so the device is worth trying again.
+    #[must_use]
+    pub const fn is_permission(&self) -> bool {
+        matches!(self, Self::NotAllowed | Self::NotAnswered)
+    }
 }
 
 /// The state of a stream.

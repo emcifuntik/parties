@@ -279,6 +279,30 @@ async fn devices_are_listed_chosen_followed_and_fall_back() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_microphone_the_user_allows_later_opens_by_itself() {
+    let (_client, devices, mut audio) = engine();
+    devices.withhold_microphone(Some(DeviceError::NotAnswered));
+    audio.set_monitoring(true);
+    let problem = |error| Some(DeviceProblem::Unavailable(error));
+    let state = until(&mut audio, |state| state.input.problem.is_some()).await;
+    assert_eq!(state.input.problem, problem(DeviceError::NotAnswered));
+    assert!(state.input.active.is_none());
+    // The microphone is listed all the same.
+    assert!(!state.input.devices.is_empty());
+
+    // "Don't allow", and then the switch in the settings of the system.
+    // Nothing is chosen again in the client meanwhile.
+    devices.withhold_microphone(Some(DeviceError::NotAllowed));
+    until(&mut audio, |state| {
+        state.input.problem == problem(DeviceError::NotAllowed)
+    })
+    .await;
+    devices.withhold_microphone(None);
+    let state = until(&mut audio, |state| state.input.active.is_some()).await;
+    assert_eq!(state.input.problem, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_input_meter_follows_the_microphone_at_a_bounded_rate() {
     let (_client, devices, mut audio) = engine();
     audio.update_settings(|settings| settings.noise_suppression = false);

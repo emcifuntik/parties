@@ -281,6 +281,12 @@ microphone-fell-back = { $device } is not there. The default microphone is used 
 speakers-fell-back = { $device } is not there. The default speakers are used instead.
 
 microphone-unusable = The microphone cannot be used.
+
+# The privacy settings of the system do not let the app hear the microphone.
+microphone-not-allowed = Parties may not use the microphone. Allow it in the privacy settings of your system.
+
+# The same on a Mac: the path is the one of its System Settings.
+microphone-not-allowed-mac = Parties may not use the microphone. Allow it in System Settings, under Privacy & Security, Microphone.
 speakers-unusable = The speakers cannot be used.
 microphone-not-listed = The microphone could not be listed.
 speakers-not-listed = The speakers could not be listed.

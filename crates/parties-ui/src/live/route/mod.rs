@@ -19,7 +19,7 @@ mod picks;
 mod settle;
 mod video;
 
-use parties_core::{AudioSettings, DeviceChoice, DeviceId, DeviceProblem};
+use parties_core::{AudioSettings, DeviceChoice, DeviceError, DeviceId, DeviceProblem};
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
@@ -371,6 +371,18 @@ pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData
                 },
                 now_ms,
             ),
+            // The system asks by itself, in a window of its own.
+            Some(DeviceProblem::Unavailable(DeviceError::NotAnswered)) => {}
+            Some(DeviceProblem::Unavailable(DeviceError::NotAllowed)) if microphone => {
+                view.failed(
+                    if crate::ON_A_MAC {
+                        msg::microphone_not_allowed_mac()
+                    } else {
+                        msg::microphone_not_allowed()
+                    },
+                    now_ms,
+                );
+            }
             Some(DeviceProblem::Unavailable(_) | DeviceProblem::UnsupportedRate(_)) => {
                 view.failed(
                     if microphone {

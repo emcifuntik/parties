@@ -115,6 +115,13 @@ struct Dir {
     problem: Option<DeviceProblem>,
 }
 
+impl Dir {
+    /// Only the word of the user is missing.
+    fn waits_for_the_user(&self) -> bool {
+        matches!(&self.problem, Some(DeviceProblem::Unavailable(error)) if error.is_permission())
+    }
+}
+
 /// What a round works from: a copy of what is wanted.
 struct View {
     settings: AudioSettings,
@@ -856,6 +863,7 @@ impl Control {
             }
         };
         let dir = self.dir_mut(direction);
+        let before = dir.problem.take();
         // A device that is gone is called by the name it last had.
         let missing = missing.map(|wanted| match (&wish, &dir.wished) {
             (Wish::Device(id), Some(known)) if known.id == *id => known.name.clone(),
@@ -869,7 +877,12 @@ impl Control {
         });
         // A ring the worker did not get is opened again in the next round.
         dir.applied = told.then_some(wish.clone());
-        self.log_opened(direction, &wish, sample_rate);
+        // A microphone that waits for the word of the user is tried every
+        // second, and is one line in the log.
+        let dir = self.dir(direction);
+        if !(dir.waits_for_the_user() && dir.problem == before) {
+            self.log_opened(direction, &wish, sample_rate);
+        }
         self.publish(direction);
     }
 
@@ -974,7 +987,8 @@ impl Control {
             }
         }
         for direction in [Direction::Capture, Direction::Playback] {
-            if touched[direction as usize] {
+            // The user may have let the program hear the microphone since.
+            if touched[direction as usize] || self.dir(direction).waits_for_the_user() {
                 self.revisit(direction);
             }
         }

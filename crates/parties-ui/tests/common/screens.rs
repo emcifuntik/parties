@@ -86,6 +86,7 @@ pub fn screens() -> Vec<Screen> {
         screen("restore", fixtures::glass_restore(&none)),
         screen("backup", fixtures::glass_backup(&none)),
         screen("home", fixtures::glass_home(&none)),
+        screen("home without parties", fixtures::glass_home_with(&none, 0)),
         screen("home with 12 parties", fixtures::glass_home_with(&none, 12)),
         screen("home with 40 parties", fixtures::glass_home_with(&none, 40)),
         screen("join", fixtures::glass_join(&none)),

@@ -15,7 +15,7 @@ mod party;
 mod share_limit;
 mod video;
 
-use parties_core::{CacheUsage, ConnectionState, DeviceProblem, DeviceState, Reach};
+use parties_core::{CacheUsage, ConnectionState, DeviceError, DeviceProblem, DeviceState, Reach};
 use parties_proto::v2::ChannelKind;
 use parties_store::settings as stored;
 
@@ -545,8 +545,16 @@ pub fn meter_in_view(view: &ViewState) -> bool {
 /// "The microphone cannot be used." comes from, with nothing to choose
 /// instead. An empty list alone does not say it: the list is empty too
 /// until the engine's audio is first used.
+///
+/// A microphone the system does not let the client hear is none either,
+/// though it is listed.
 fn no_microphone(input: &DeviceState) -> bool {
-    input.devices.is_empty() && matches!(input.problem, Some(DeviceProblem::Unavailable(_)))
+    microphone_not_allowed(input)
+        || input.devices.is_empty() && matches!(input.problem, Some(DeviceProblem::Unavailable(_)))
+}
+
+fn microphone_not_allowed(input: &DeviceState) -> bool {
+    input.problem == Some(DeviceProblem::Unavailable(DeviceError::NotAllowed))
 }
 
 fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
@@ -555,7 +563,9 @@ fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
     // of a device nobody can choose.
     let no_microphone = no_microphone(&audio.input);
     VoiceSettings {
-        input_device: if no_microphone {
+        input_device: if microphone_not_allowed(&audio.input) {
+            msg::voice_microphone_not_allowed().to_owned()
+        } else if no_microphone {
             VoiceSettings::no_microphone().to_owned()
         } else {
             lists::device_label(&audio.input)

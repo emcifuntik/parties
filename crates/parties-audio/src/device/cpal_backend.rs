@@ -111,6 +111,7 @@ const fn usable_format(format: SampleFormat) -> bool {
 fn device_error(error: &cpal::Error, device: &DeviceId) -> DeviceError {
     match error.kind() {
         cpal::ErrorKind::DeviceNotAvailable => DeviceError::NotFound(device.clone()),
+        cpal::ErrorKind::PermissionDenied => DeviceError::NotAllowed,
         cpal::ErrorKind::UnsupportedConfig => DeviceError::UnsupportedFormat(error.to_string()),
         _ => DeviceError::Backend(error.to_string()),
     }
@@ -409,6 +410,7 @@ impl AudioBackend for CpalBackend {
     }
 
     fn open_capture(&mut self, choice: &DeviceChoice) -> Result<CaptureStream, DeviceError> {
+        super::permission::microphone()?;
         let (device, info) = self.resolve(Direction::Capture, choice)?;
         let (config, format) = Self::format(&device, &info, Direction::Capture)?;
         let sample_rate = config.sample_rate;

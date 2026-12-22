@@ -97,7 +97,7 @@ pub struct VoiceSettings {
     /// [`VoiceSettings::no_microphone`] where there is none.
     pub input_device: String,
     /// There is no microphone: the system has none to list and none
-    /// opens. The field of the device says so and opens no list, and what
+    /// opens, or it does not let the client hear one. The field of the device says so and opens no list, and what
     /// only a microphone gives (its test, its level, the sensitivity) is
     /// shown as not available. What is kept for the day one is plugged in
     /// (how it opens, what cleans it up) stays as it is.

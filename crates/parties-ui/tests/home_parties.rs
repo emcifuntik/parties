@@ -137,7 +137,7 @@ fn the_card_of_the_parties_never_grows_past_the_window() {
             let mut four = home(4, size);
             (four.bounds("home-identity"), four.bounds("home-add"))
         };
-        for count in [0, 1, 4, 7, 12, 40, 200] {
+        for count in [1, 4, 7, 12, 40, 200] {
             let mut shell = home(count, size);
             let card = shell.bounds("home-parties");
             let list = shell.bounds("home-parties-list");
@@ -158,6 +158,33 @@ fn the_card_of_the_parties_never_grows_past_the_window() {
             assert!(bottom(page) <= bottom(add).max(bottom(card)) + 0.01);
         }
     }
+}
+
+#[test]
+fn somebody_without_parties_is_told_how_to_get_into_one() {
+    for size in SIZES {
+        let mut shell = home(0, size);
+        // The card stands where the list would, with one way in: the card
+        // beside it would say the same again, and nobody can be online.
+        for id in ["home-parties", "home-add", "home-online"] {
+            assert!(!shell.exists(id), "{id} in {size:?}");
+        }
+        let card = shell.bounds("home-no-parties");
+        let identity = shell.bounds("home-identity");
+        assert_eq!((card.1, identity.1), (222.0, 222.0));
+        assert_eq!(card.0 + card.2 + PANEL_GAP, identity.0);
+        assert!(bottom(card) <= size.1 as f32 - PANEL_GAP + 0.01, "{size:?}");
+        // The button is inside the card, in its middle.
+        let button = shell.bounds("home-join");
+        assert!(bottom(button) <= bottom(card) - 8.0, "{button:?} {card:?}");
+        assert!((button.0 + button.2 / 2.0 - card.0 - card.2 / 2.0).abs() < 1.0);
+        shell.click("home-join");
+        assert!(shell.exists("join-code"), "the dialog opened");
+    }
+    // The first party brings the list back.
+    let mut shell = home(1, SIZES[0]);
+    assert!(!shell.exists("home-no-parties"));
+    assert!(shell.exists("home-parties") && shell.exists("home-add"));
 }
 
 #[test]

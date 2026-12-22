@@ -192,6 +192,9 @@ voice-output-volume = Output volume
 # In the field of the input device.
 voice-no-microphone = No microphone
 
+# In the same field, when the system does not let the app hear a microphone.
+voice-microphone-not-allowed = Microphone not allowed
+
 # In the field of the camera.
 video-no-camera = No camera
 

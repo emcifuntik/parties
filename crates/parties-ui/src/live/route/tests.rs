@@ -4598,6 +4598,30 @@ fn a_device_that_is_not_there_is_said_once() {
 }
 
 #[test]
+fn a_microphone_the_system_withholds_is_said_and_one_it_asks_for_is_not() {
+    use parties_core::{DeviceError, DeviceProblem};
+    let before = one_party().audio;
+    let with = |error| {
+        let mut after = before.clone();
+        after.input.problem = Some(DeviceProblem::Unavailable(error));
+        after
+    };
+    let mut view = ViewState::new(true, "Mila");
+    // The question of the system is on the screen: nothing to add to it.
+    let asked = with(DeviceError::NotAnswered);
+    audio_changed(&mut view, &before, &asked, NOW);
+    assert!(view.toasts.is_empty());
+    // "Don't allow": the way back is said.
+    audio_changed(&mut view, &asked, &with(DeviceError::NotAllowed), NOW);
+    let said = if crate::ON_A_MAC {
+        "Parties may not use the microphone. Allow it in System Settings, under Privacy & Security, Microphone."
+    } else {
+        "Parties may not use the microphone. Allow it in the privacy settings of your system."
+    };
+    assert_eq!(texts(&view), [(said, ToastKind::Failed)]);
+}
+
+#[test]
 fn what_was_set_of_the_audio_is_kept_until_the_engine_was_told() {
     use parties_core::{DeviceChoice, DeviceId, DeviceInfo, DeviceProblem};
     let mut sources = one_party();

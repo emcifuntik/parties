@@ -1068,6 +1068,15 @@ viewer's. It also showed:
 - **A share whose window closes** ends with "Your screen share ended.
   What was shared is not there any more." on the sharer's side and
   leaves the room's tiles as they were: as meant.
+- **A microphone the system withholds.** macOS asks the user once whether
+  the client may hear the microphone; until they agree, a microphone opens
+  as always and gives silence, which nobody would notice but the others in
+  the room. So the client asks for the permission before it opens one
+  (`parties_audio::device::permission`, macOS 14 and later): while the
+  system waits for the answer the client tries again every second, and
+  opens the microphone by itself once it may. After "Don't Allow" the
+  client says where to change that, and the settings show "Microphone not
+  allowed" in the field of the device.
 - **A client without a microphone** joins a room, says "The microphone
   cannot be used." once, and hears and watches like any other. The
   settings still named an input device "System default" there. Fixed:
@@ -1760,7 +1769,9 @@ panel, where a click watches a stream and the header says what is live), with th
 (the stream over the panel, its diagnostics card and bar of controls, the
 people in a strip under it; on fixture data the picture is a still, and fed
 by the engine it is the live picture of the stream, section 6.4).
-Home's "Join with a code" opens the "Join a party" dialog over a scrim,
+Somebody in no party sees a card in place of the list that says what a
+party is, with that button on it; "Add a party" and the count of who is
+online are left out then (the owner's decision of 2026-12-22). Home's "Join with a code" opens the "Join a party" dialog over a scrim,
 empty and with the caret in its field (the only field a join code or its
 link is pasted into; the name in the party, the refusal of a code; the
 dialog is as high as what it shows), and a key that changed can only be refused, as

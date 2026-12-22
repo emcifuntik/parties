@@ -46,6 +46,10 @@ home-add-party = Add a party
 home-add-party-hint = A join code names the party's address and key. Ask a member to create one for you.
 home-join-with-code = Join with a code
 
+# In place of the list, for somebody who is in no party yet.
+home-no-parties = No parties yet
+home-no-parties-hint = A party is where your people talk, chat and share screens. Paste the join code or the link you were given to get in.
+
 # $count (Number) - the people in a voice room
 home-people = { $count ->
     [one] 1 person
