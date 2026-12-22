@@ -182,6 +182,12 @@ const fn failure(operation: &'static str, code: i64) -> BackendFailure {
     }
 }
 
+/// A result OpenH264 gives as a `long`: 32 bits on Windows, 64 elsewhere.
+#[allow(clippy::useless_conversion)] // It is one where a `long` has 64 bits.
+fn from_c_long(result: c_long) -> i64 {
+    i64::from(result)
+}
+
 /// A value as the `int` OpenH264 takes, saturating.
 fn as_c_int(value: u32) -> c_int {
     c_int::try_from(value).unwrap_or(c_int::MAX)
@@ -745,7 +751,7 @@ impl RawDecoder {
             .filter(|_| result == 0)
             .ok_or(CreateError::Backend(failure(
                 "WelsCreateDecoder",
-                i64::from(result),
+                from_c_long(result),
             )))?;
         // SAFETY: as in `RawEncoder::create`: the first field of the
         // instance points to its static table.
@@ -792,7 +798,7 @@ impl RawDecoder {
         #[allow(unsafe_code)]
         let result = unsafe { (this.table.initialize)(this.decoder.as_ptr(), &params) };
         if result != c_long::from(cmResultSuccess) {
-            return Err(failure("Initialize", i64::from(result)).into());
+            return Err(failure("Initialize", from_c_long(result)).into());
         }
         this.initialized = true;
         let mut quiet: c_int = WELS_LOG_QUIET as c_int;

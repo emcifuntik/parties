@@ -15,23 +15,30 @@ LONGEST = 3500
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 # An error of rustc, clippy, cargo or cargo-deny; what a failed test printed;
 # the list of the tests that failed.
-START = re.compile(r"^(error\b|---- .* stdout ----|test .* FAILED$|\s+\S+ \(signal|failures:$)")
+START = re.compile(r"^(error\b|warning: \S+@\S+: |---- .* stdout ----|test .* FAILED$|\s+\S+ \(signal|failures:$)")
 
 # A build script that failed says why some paragraphs further down, among
 # what it told cargo. It ends where cargo goes on.
 SCRIPT = "error: failed to run custom build command"
-TOLD = re.compile(r"^\s*(cargo:|[A-Z0-9_a-z]+ = (None|Some))")
-ON = re.compile(r"^(error|warning: build failed|\s+(Compiling|Checking|Building|Finished) )")
+TOLD = re.compile(r"^\s*(cargo:(?!warning)|[A-Z0-9_a-z-]+ = (None|Some))")
+ON = re.compile(r"^(error|warning: build failed)")
+# What cargo is doing meanwhile, between the lines of an error.
+PROGRESS = re.compile(r"^\s+(Compiling|Checking|Building|Finished|Downloading|Downloaded|Running) ")
 
 
 def blocks(lines):
     """The paragraphs that begin with an error."""
     block = []
     for line in lines:
-        if block and block[0].startswith(SCRIPT) and not ON.match(line):
-            if line.strip() and not TOLD.match(line):
-                block.append(line)
+        if PROGRESS.match(line):
             continue
+        if block and block[0].startswith(SCRIPT):
+            if not ON.match(line):
+                if line.strip() and not TOLD.match(line):
+                    block.append(line)
+                continue
+            yield block
+            block = []
         if START.match(line):
             if block:
                 yield block
