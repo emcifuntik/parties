@@ -225,7 +225,15 @@ async fn a_stream_nobody_opened_shows_its_preview_and_each_new_one() {
     // soon, the picture Mila's client made of what it captures.
     let started = tokio::time::Instant::now();
     share(mila, StreamSource::Screen).await;
-    let first = next_still(jonas, mila_id, StreamSource::Screen, None).await;
+    let before = |state: &ShellState| {
+        stream_of(state, mila_id, StreamSource::Screen)
+            .and_then(|stream| Some((stream.preview.clone()?, stream.preview_before.clone())))
+    };
+    let state = jonas
+        .until("the first still", |state| before(state).is_some())
+        .await;
+    let (first, earlier) = before(&state).expect("a still");
+    assert_eq!(earlier, None, "the first still has none before it");
     let took = started.elapsed();
     println!("the first still after {took:?}");
     assert!(took < Duration::from_secs(5), "soon: {took:?}");
@@ -237,13 +245,6 @@ async fn a_stream_nobody_opened_shows_its_preview_and_each_new_one() {
     // The tile draws it: all over its box, cut to the shape of the box.
     window.settle();
     window.assert_covered(&format!("stage-stream-{}-picture", mila_id.0), SCREEN);
-
-    // The first still has none before it.
-    let before = |state: &ShellState| {
-        stream_of(state, mila_id, StreamSource::Screen)
-            .and_then(|stream| Some((stream.preview.clone()?, stream.preview_before.clone())))
-    };
-    assert_eq!(before(&jonas.state()), Some((first.clone(), None)));
 
     // After every interval a new one, and the tile shows the new one. The
     // window is given the one from before with it, which the tile shows
