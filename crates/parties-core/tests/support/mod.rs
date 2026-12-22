@@ -68,11 +68,17 @@ use tokio::task::JoinHandle;
 /// so that a slow machine does not fail a test, and far below forever.
 pub const STEP: Duration = Duration::from_secs(10);
 
-/// Awaits `future`, and fails the test when it does not finish in time.
-pub async fn soon<T>(future: impl Future<Output = T>) -> T {
-    tokio::time::timeout(STEP, future)
-        .await
-        .expect("the step finishes in time")
+/// Awaits `future`, and fails the test when it does not finish in time,
+/// with the line that waited for it.
+#[track_caller]
+pub fn soon<T>(future: impl Future<Output = T>) -> impl Future<Output = T> {
+    let step = std::panic::Location::caller();
+    async move {
+        match tokio::time::timeout(STEP, future).await {
+            Ok(done) => done,
+            Err(_) => panic!("the step at {step} did not finish in time"),
+        }
+    }
 }
 
 /// A signing key that depends only on `seed`.
