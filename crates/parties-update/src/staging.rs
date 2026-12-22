@@ -1,24 +1,24 @@
 //! The private directory a download is verified in.
 //!
 //! It is a folder of the client's data directory, which Windows keeps from
-//! other accounts. Inside it every version has a folder of its own:
+//! other accounts; on a Mac nobody but the user can enter it, whatever the
+//! folders above it allow. Inside it every version has a folder of its own:
 //!
 //! ```text
 //! updates/
 //!   rollout-id                      the place of this installation in rollouts
 //!   newest-stable                   when the newest manifest of that channel was signed
 //!   setup.log                       what the last installation wrote
-//!   2.0.1/Parties-...-setup.exe     a verified package
+//!   2.0.1/Parties-...-setup.exe     a verified package; a disk image on a Mac
 //! ```
 //!
 //! A package that is being received is called `<name>.part`; it gets its
 //! name once its size and its hash are the ones of the manifest. That is
-//! not yet a reason to run it: what is started is opened again so that
-//! nobody can change it, and hashed through that handle
-//! ([`Staged::lock`]).
+//! not yet a reason to use it: right before that it is opened again, so that
+//! nobody can change it, and hashed through that handle ([`Staged::lock`]).
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek as _, Write as _};
+use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
 
 use semver::Version;
@@ -28,6 +28,10 @@ use crate::choice::{Channel, RolloutId};
 use crate::hex;
 use crate::manifest::{MAX_PACKAGE_LEN, Package};
 use crate::signed_at::SignedAt;
+
+mod locked;
+
+pub use locked::LockedPackage;
 
 /// The file of the random number of this installation.
 const ROLLOUT_FILE: &str = "rollout-id";
@@ -77,6 +81,17 @@ impl Staging {
         &self.root
     }
 
+    /// Makes the directory, or closes the one that is there to others.
+    fn make_root(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&self.root, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+
     /// The random number of this installation: read, or made and kept. One
     /// that cannot be kept is still a number, for this run.
     ///
@@ -90,7 +105,8 @@ impl Staging {
         }
         let mut id = [0_u8; 16];
         getrandom::fill(&mut id)?;
-        let _ = fs::create_dir_all(&self.root)
+        let _ = self
+            .make_root()
             .and_then(|()| fs::write(&path, format!("{}\n", hex::encode(&id))));
         Ok(RolloutId(id))
     }
@@ -122,7 +138,7 @@ impl Staging {
             Some(newest) if newest == signed => return Ok(Ok(())),
             _ => {}
         }
-        fs::create_dir_all(&self.root)?;
+        self.make_root()?;
         fs::write(self.newest_path(channel), format!("{signed}\n"))?;
         Ok(Ok(()))
     }
@@ -165,6 +181,7 @@ impl Staging {
         let mut part = path.clone().into_os_string();
         part.push(PART);
         let part = PathBuf::from(part);
+        self.make_root().map_err(StageError::Disk)?;
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(StageError::Disk)?;
         }
@@ -277,9 +294,14 @@ impl Staged {
         &self.path
     }
 
-    /// Opens the package so that nobody can write, rename or remove it
+    /// Opens the package so that nobody else can write, rename or remove it
     /// while the result lives, and verifies it through that handle. What
-    /// is started while it lives is what was verified.
+    /// is used while it lives is what was verified.
+    ///
+    /// On Windows the system refuses to change an open file, to the user's
+    /// own programs too. A Mac has no such lock; there the directory keeps
+    /// every other account out, and a program of the same user could as well
+    /// change the client itself.
     ///
     /// # Errors
     ///
@@ -287,73 +309,8 @@ impl Staged {
     /// writing, [`StageError::Size`] and [`StageError::Hash`] when it is
     /// not the package any more.
     pub fn lock(&self) -> Result<LockedPackage, StageError> {
-        let mut file = open_locked(&self.path).map_err(StageError::Disk)?;
-        let size = file.metadata().map_err(StageError::Disk)?.len();
-        if size != self.package.size {
-            return Err(StageError::Size);
-        }
-        let mut hash = Sha256::new();
-        let mut chunk = vec![0_u8; CHUNK];
-        loop {
-            match file.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(count) => hash.update(&chunk[..count]),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(StageError::Disk(error)),
-            }
-        }
-        if <[u8; 32]>::from(hash.finalize()) != self.package.sha256 {
-            return Err(StageError::Hash);
-        }
-        file.rewind().map_err(StageError::Disk)?;
-        Ok(LockedPackage {
-            file,
-            path: self.path.clone(),
-        })
+        LockedPackage::open(&self.path, &self.package)
     }
-}
-
-/// A verified package that cannot change while this lives.
-#[derive(Debug)]
-pub struct LockedPackage {
-    file: File,
-    path: PathBuf,
-}
-
-impl LockedPackage {
-    /// Where it is.
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// The handle that holds it: a further check (the publisher) reads
-    /// through it.
-    #[must_use]
-    pub const fn file(&self) -> &File {
-        &self.file
-    }
-}
-
-/// Opens a file for reading and lets others only read it (and run it)
-/// meanwhile.
-#[cfg(windows)]
-fn open_locked(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt as _;
-
-    /// `FILE_SHARE_READ`: neither writing nor removing nor renaming.
-    const SHARE_READ: u32 = 1;
-    fs::OpenOptions::new()
-        .read(true)
-        .share_mode(SHARE_READ)
-        .open(path)
-}
-
-/// Other systems have no such lock; no build for them installs updates
-/// this way.
-#[cfg(not(windows))]
-fn open_locked(path: &Path) -> io::Result<File> {
-    File::open(path)
 }
 
 #[cfg(test)]
@@ -487,6 +444,25 @@ mod tests {
             Err(StageError::Stopped)
         ));
         assert!(files(&staging).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nobody_else_can_enter_the_directory() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (_temp, staging) = staging();
+        let mode = || {
+            let metadata = fs::metadata(staging.root()).expect("made");
+            metadata.permissions().mode() & 0o777
+        };
+        staging.rollout_id().expect("a number");
+        assert_eq!(mode(), 0o700);
+        // One that was open to others is closed before a package arrives.
+        fs::set_permissions(staging.root(), fs::Permissions::from_mode(0o755)).expect("opened");
+        staging
+            .receive(&version(), &package(b"four"), &mut &b"four"[..], &|| true)
+            .expect("received");
+        assert_eq!(mode(), 0o700);
     }
 
     #[cfg(windows)]

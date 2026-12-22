@@ -166,7 +166,7 @@ policy (see [11](11-quality-and-release.md)).
 | Tray, menus, hotkeys | Win32, AppKit | `tray-icon` with `muda`; shortcuts by polling the state of the keys | A registered hotkey (`global-hotkey`) gives neither a bare key nor its release; see [08](08-client-design.md) section 7 |
 | File dialogs | `GetOpenFileNameA` | `rfd` | Fixes the Apple attachment gap |
 | Secret storage | Plain SQLite | `keyring` (DPAPI / Keychain) | |
-| Updates | Custom WinHTTP, Sparkle | `parties-update` with `ureq` on rustls; Sparkle on macOS. See [11](11-quality-and-release.md) | D-17 |
+| Updates | Custom WinHTTP, Sparkle | `parties-update` with `ureq` on rustls on Windows; the same is proposed for macOS and built. See [11](11-quality-and-release.md) | D-17 |
 | Tests | Hand-rolled programs | `cargo nextest`, `proptest`, `cargo-fuzz`, `insta` | |
 
 ## 5. Server runtime model

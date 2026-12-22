@@ -224,9 +224,10 @@ impl Record {
     }
 }
 
-/// Whether `executable` is a client an installer put where it is: only
-/// such a client updates itself. A copy started from a build directory or
-/// from an archive does not.
+/// Whether `executable` is a client an installer put where it is: on
+/// Windows only such a client updates itself (on a Mac there is no
+/// installer: [`crate::mac::app_of`]). A copy started from a build
+/// directory or from an archive does not.
 #[must_use]
 pub fn is_installed(executable: &Path) -> bool {
     let is_client = executable

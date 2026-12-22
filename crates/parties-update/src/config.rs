@@ -4,7 +4,7 @@
 //! |---|---|---|
 //! | Where the feed is | [`FEED_VARIABLE`] | `https://updates.example.org/parties` |
 //! | Whose signature counts | [`KEY_VARIABLE`] | 64 hexadecimal digits |
-//! | Who must have signed the executable | [`PUBLISHER_VARIABLE`] | The name in the certificate; optional |
+//! | Who must have signed the client | [`PUBLISHER_VARIABLE`] | On Windows the name in the certificate, on a Mac the identifier of the developer team (`AB12CD34EF`); optional |
 //!
 //! A build that is given none of them has no updater, and its interface
 //! says nothing about updates. A build that is given a part of them or
@@ -87,9 +87,9 @@ pub struct UpdateConfig {
     pub feed: FeedUrl,
     /// Whose manifests count.
     pub key: ReleaseKey,
-    /// Who must have signed the executable of an update, as the name in the
-    /// certificate. `None` while releases are not signed with one: the
-    /// signature of the manifest is then the only check.
+    /// Who must have signed an update: the name in the certificate, or on a
+    /// Mac the identifier of the developer team. `None` in a build that
+    /// names nobody: the signature of the manifest is then the only check.
     pub publisher: Option<String>,
 }
 

@@ -185,9 +185,10 @@ and runs in every test run from then on.
 | Server | Windows | Signed executable with service install | Authenticode |
 | `partiesctl` | All server platforms | Shipped with the server | Same |
 
-The existing pipeline already handles macOS notarisation, Sparkle signing
-with appcast validation, symbol upload and the container image; those steps
-are carried over, not redesigned.
+The pipeline of 1.x already handles macOS notarisation, symbol upload and
+the container image; those steps are carried over, not redesigned. Its
+Sparkle signature and appcast are not: 2.0 has one feed for all systems
+(section 6; for macOS that is proposed, decision D-17).
 
 ### 5.1 The Windows client
 
@@ -231,23 +232,47 @@ It prints the public half, which is not a secret: every build is given it.
    It puts the installer into `dist`, and beside it the bills of materials
    of the client and of the installer (`*.cdx.json`), to publish with it.
 
-3. Where the release key is, sign the manifests. The program and the
-   installer are all this needs, not the sources. A release for everybody
-   goes to both channels; a test version (`2.1.0-beta.1`) goes to `beta`
-   alone, and `stable` refuses it.
+3. On a Mac of each kind there is a client for, which never sees the release
+   key either: build the client with the settings of its updater, and make the
+   disk image (section 5.6).
 
-   ```powershell
-   parties-release manifest --secret E:\parties-release.key --channel stable --channel beta --rollout 10 --out feed dist\Parties-2.0.1-windows-x86_64-setup.exe
+   ```sh
+   PARTIES_UPDATE_FEED=https://<host>/<folder> PARTIES_UPDATE_KEY=<public key> \
+     cargo build --release --locked -p parties-desktop
+   cargo run --release -p parties-release -- macos-image --binary target/release/parties --out dist
    ```
 
-4. Check the folder, then put it on the server: the packages first, the
+   The feed and the key are the ones of step 2. `PARTIES_UPDATE_PUBLISHER`,
+   the identifier of the developer team (`AB12CD34EF`), goes with them once
+   the image is signed with `--sign-with`: a client built with it takes no
+   update without that signature, on the image and on the bundle in it. The
+   three are read when the client is **built**; `macos-image` cannot add them,
+   and a client built without them has no updater and says nothing about it.
+   What it can check it does: it asks the client for its version
+   (`--version`) and refuses one of another version than the workspace, which
+   users would be offered again and again. A client for the other kind of Mac
+   may not run there; the command then says that it did not check.
+
+4. Where the release key is, sign the manifests. The program and the
+   installer are all this needs, not the sources. A release for everybody
+   goes to both channels; a test version (`2.1.0-beta.1`) goes to `beta`
+   alone, and `stable` refuses it. The packages of all systems are signed
+   **together**: a manifest replaces the one before it, and a system that is
+   not named in it gets no update. They have to be of one version, and each
+   has the name its command gave it.
+
+   ```powershell
+   parties-release manifest --secret E:\parties-release.key --channel stable --channel beta --rollout 10 --out feed dist\Parties-2.0.1-windows-x86_64-setup.exe dist\Parties-2.0.1-macos-arm64.dmg
+   ```
+
+5. Check the folder, then put it on the server: the packages first, the
    manifests last.
 
    ```powershell
    parties-release verify --key <public key> feed
    ```
 
-5. Offer it to more users by signing again with a larger `--rollout`.
+6. Offer it to more users by signing again with a larger `--rollout`.
    `--rollout 0` stops offering it. Clients that have it already keep it: a
    mistake is corrected with a higher version.
 
@@ -265,15 +290,20 @@ redirects:
 <feed>/stable.manifest
 <feed>/beta.manifest
 <feed>/Parties-2.0.1-windows-x86_64-setup.exe
+<feed>/Parties-2.0.1-macos-arm64.dmg
 ```
 
 Serve the manifests with a short cache lifetime. Keep a package for as long
 as a manifest names it, and never replace one under the same name.
 
-**Authenticode.** There is no certificate yet, and Windows warns whoever
-starts a downloaded installer without one. When there is one,
-`--sign-with <program>` names a script that signs the file it is called
-with; the function `authenticode` of `apps/parties-release/src/windows.rs`
+**Authenticode.** Windows warns whoever starts a downloaded installer
+without a signature. The certificate exists: the releases of 1.x are signed
+with it, by a service that takes an executable over HTTPS and returns it
+signed (`.github/workflows/release.yml`, with secrets of the repository). The
+releases of 2.0 are not connected to it yet, because the workflow that makes
+the packages of the client is still to come, and signing a client of 2.0 was
+not tried. `--sign-with <program>` names a script that signs the file it is
+called with; the function `authenticode` of `apps/parties-release/src/windows.rs`
 is the one place that calls it, for the client, the uninstaller and the
 installer. `--publisher <name>` then makes the client expect that name of
 every later update: a client built with it cannot be updated by an installer
@@ -366,14 +396,19 @@ kind of Mac the executable is for are in its resources. Without
 made on: enough to try the client, and no release.
 
 `parties-release macos-image` takes the same and makes the disk image people
-download, `parties-<version>-macos-arm64.dmg`, with the bundle beside a link to
-the Applications folder, and the bill of materials next to it. The image of the
+download, `Parties-<version>-macos-<arm64|x86_64>.dmg`, with the bundle beside
+a link to the Applications folder, and the bill of materials next to it. The
+same file is the package of the update feed, so that one signature and one
+notarisation serve both. The image of the
 client was 19 MB (2026-12-22). With an identity it is signed as well, and with
 `--notarise-with <PROFILE>` Apple looks at it and its ticket is stapled to it.
 The profile is made once with `xcrun notarytool store-credentials`, so no
-password is on a command line. Signing with a Developer ID and the notarisation
-were never run: they need the certificate and the account. Still to come are
-the updates and the workflow that makes the image.
+password is on a command line. The certificate, a Developer ID, and the
+credentials for the notarisation exist as secrets of the repository, and the
+releases of 1.x are signed and notarised with them. The releases of 2.0 are not
+connected to them yet: the workflow that makes the image is still to come.
+Signing and notarising a client of 2.0 was not tried. How such a client updates
+itself is in section 6.1.
 
 ## 6. Update channel
 
@@ -400,8 +435,9 @@ sequenceDiagram
 | Stable and beta channels; staged rollout by percentage | A bad release reaches few users first |
 | The server does not update itself | Operators decide when. The client tells members with `ManageServer` when their server is behind |
 
-Tooling is decision D-17: Sparkle on macOS, where it already satisfies these
-rules; on Windows our own updater around the signed manifest:
+Tooling is decision D-17: our own updater around the signed manifest. The
+owner decided that for Windows. For macOS it is proposed, and built the same
+way, with one feed and one key:
 
 - **Manifest.** At most 16 KiB of text with one way to write it: channel,
   time of the signature (UTC), version, percentage, and for each platform the size, the SHA-256 and the
@@ -428,9 +464,56 @@ rules; on Windows our own updater around the signed manifest:
 - **When.** Shortly after the start, then every four hours, on request, and
   when the user changes the channel. It installs when the user says so.
 - **Settings of a build.** `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` and,
-  optionally, `PARTIES_UPDATE_PUBLISHER`, which the release command sets. A
-  build without them has no updater, and neither has a client that no
-  installer put in its place, or that runs on a data directory of its own.
+  optionally, `PARTIES_UPDATE_PUBLISHER`: the release command sets them for
+  Windows, and whoever builds for a Mac gives them to `cargo build` (section
+  5.2). A build without them has no updater, and neither has a client that
+  runs on a data directory of its own, or that is not where an update can
+  replace it: on Windows one that no installer put in its place, on a Mac
+  one outside of a bundle, on the disk image it came in or another volume
+  that is read only, or started where the download put it (the system then
+  runs a copy of it from elsewhere).
+
+### 6.1 How a Mac installs one
+
+There is no installer on a Mac: the client puts the new `Parties.app` in the
+place of its own and ends (`apps/parties-desktop/src/os/macos/installer.rs`).
+
+| Step | How |
+|---|---|
+| The image | Size and SHA-256 are checked again right before it is opened, in the folder `updates` that only the user can enter (mode 0700). It is opened read only, at a folder in there, not shown in the Finder, and closed afterwards. When opening it is given up after two minutes, the system may still finish: the client looks for five more seconds and closes what came |
+| The copy | `Parties.app` is copied out of it into a new folder beside the client, `.parties-update-<number of the user>`, mode 0700 |
+| The check | On the copy, with `codesign`: whole and signed, the identifier `org.parties.client`, the version of the manifest, the developer team if the build names one, and that the macOS that runs is not older than the one it needs (`LSMinimumSystemVersion`): a client that does not start could not update itself any more |
+| The change | The two bundles change places in one step of the file system (`renameatx_np` with `RENAME_SWAP`), after the new one was written through to the disk. At every moment the path holds a whole client. The app keeps its place and the name its user gave it, so the start at sign-in and the links need no change. A volume that has no such step (HFS+, exFAT) keeps the old client: anything else would have a moment without one. All of this takes seconds, so right before this step the client looks whether the user joined a voice room since they asked for the restart: then it goes on, says so, and the update stays ready |
+| The restart | A shell of the system with a fixed script waits for the old client to end, for 60 seconds at most, and then opens the app. It learns of the end from a pipe the system closes with the process. Nothing is ever made to end |
+| What is left | The old bundle, or that of an attempt that was interrupted, stays in the folder beside the client until the next start of a client with an updater, or the next attempt, removes it. An image that was left open is closed then as well. Nothing under another name is touched |
+
+Every program of the system has a time limit; one that takes longer is
+stopped, and the attempt has failed with the old client in its place. A
+user who may not change the folder of the app reads that, and what to do
+about it; the client asks for no password. When the restart cannot be
+arranged after all, the two bundles change places again.
+
+**Expected of a client without a Developer ID, and not worked around.** The
+system ties a permission such as the microphone to the signature. An ad hoc
+signature is another one with every build, so a client that is signed that
+way loses the permission with every update and has to be given it again.
+
+**Tried** on 2026-12-22 on one MacBook with Apple's own processor and macOS
+26.7.3, with stand-ins for the client (small programs signed ad hoc): the
+tests of `src/os/macos`, which use real images, `hdiutil`, `ditto`, `codesign`
+and `open`; and by hand an old client started by the system as an app and one
+started by `launchd`, which were both followed by the new one; the change of
+places on APFS, which does it, and on HFS+ and exFAT, which refuse; and images
+that were given up while they opened. The report is
+[spike 001](../spikes/001-macos-updates.md). The
+requirement for a developer team was held against one application that is
+signed by a team: it was met with the identifier of that team and refused with
+another. **Not tried:** the real client from a real feed, an update signed
+with a Developer ID or notarised, and whether macOS lets a client with a
+team replace itself without asking the user ("App Management" in the privacy
+settings); a client in Downloads, on the Desktop or in Documents, folders
+macOS may ask about before the client changes anything beside itself; a Mac
+with Intel's processor; a power cut.
 
 ## 7. Versioning and compatibility
 

@@ -317,8 +317,10 @@ simulated room and records what was built. The listening test is still to
 be done.
 
 ### D-17 — Update mechanism
-**Decided (2026-12-22), for Windows:** our own small installer and updater
-in Rust. Sparkle stays on macOS.
+**Decided by the owner (confirmed 2026-12-22), for Windows:** our own small
+installer and updater in Rust.
+**Proposed, for macOS:** our own updater too. It is built. The owner was told
+on 2026-12-22 and has not decided. The proposal before it was Sparkle.
 
 - **Tooling.** `crates/parties-update` (what a release is and how it is
   verified) is shared by the client, the installer (`apps/parties-setup`)
@@ -326,21 +328,37 @@ in Rust. Sparkle stays on macOS.
   WiX: verification, replacing the files and the restart have to be ours
   either way, and what those tools add to that is a second language and a
   tool on the build machine.
-- **Per user.** `%LOCALAPPDATA%\Programs\Parties`, without elevation. An
+- **Why not Sparkle on macOS.** `parties-update` already verifies the
+  manifest, refuses replays and does the staged rollout, with one key and one
+  feed for all systems. Sparkle would add a second feed, a second signature, a
+  framework with helper programs inside the bundle, and a window of its own
+  beside the card in the settings.
+- **On a Mac there is no installer.** The package is the disk image people
+  download. The client takes the bundle out of it, checks it, and lets it
+  change places with its own in one step
+  ([11](11-quality-and-release.md) section 6.1). It updates itself only where
+  its user may write, and never asks for a password.
+- **Per user, on Windows.** `%LOCALAPPDATA%\Programs\Parties`, without elevation. An
   update needs no administrator, and nothing of the updater ever runs with
   more rights than the client has.
 - **Trust.** The manifest is signed with an Ed25519 release key that is
   separate from code signing; its public half is compiled into the client.
   Every rule of [11](11-quality-and-release.md) section 6 holds.
-- **Authenticode comes later.** There is no certificate yet. The signature
-  has one place in the release command, and a client checks the publisher
-  only when its build names the one it expects.
+- **Authenticode and the Developer ID are not connected yet.** The
+  certificates and the secrets exist: the releases of 1.x are signed with them
+  on both systems. The workflow that makes the packages of the 2.0 client is
+  still to come, and signing and notarising such a client was not tried. The
+  signature has one place in the release command, and a client checks
+  the publisher only when its build names the one it expects: the name in the
+  certificate, or on a Mac the developer team.
 - **Settings of a build.** The address of the feed and the public release
   key are given to the build. A build without them has no updater, and its
   window says nothing about updates.
 - **The user chooses the moment.** The client downloads in the background
   and shows that an update is ready. It never restarts by itself, and asks
-  a second time during a call.
+  a second time during a call. A user who joins a call after they asked for
+  the restart, while the update is being installed, is not cut off: the
+  installation stops, and the update stays ready.
 
 **Known limits.** A manifest does not expire: whoever controls the feed can
 hold clients on the version they have by serving the newest manifest those

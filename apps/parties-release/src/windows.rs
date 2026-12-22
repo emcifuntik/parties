@@ -183,7 +183,9 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
         &[(PACKAGE_VARIABLE, package_file.into_os_string())],
     )?;
     fs::create_dir_all(&order.out).map_err(file(&order.out))?;
-    let setup = order.out.join(package_name(&version, PLATFORM));
+    let name = package_name(&version, PLATFORM)
+        .ok_or_else(|| ReleaseError::refused("there are no packages for this platform"))?;
+    let setup = order.out.join(name);
     copy(&built("parties-setup.exe"), &setup)?;
     authenticode(order, &setup)?;
     let length = fs::metadata(&setup).map_err(file(&setup))?.len();
@@ -200,10 +202,11 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
 }
 
 /// **The one place where executables get their Authenticode signature.**
-/// Nothing is signed until the owner has a certificate: then
 /// `--sign-with <PROGRAM>` names a script that signs the file it is called
-/// with, with a time stamp (`signtool sign /fd SHA256 /tr <server> /td
-/// SHA256 ...`), and `--publisher <NAME>` the name in the certificate.
+/// with, with a time stamp, and `--publisher <NAME>` the name in the
+/// certificate. The releases of 1.x are signed by a service that has the
+/// certificate (`.github/workflows/release.yml`); those of 2.0 are not
+/// connected to it yet, and without a program nothing is signed.
 ///
 /// The name is checked here as the client will check it: a client that
 /// expects a name no installer has could never be updated again.

@@ -1,12 +1,12 @@
 //! Starting the installer of an update.
 
-use std::ffi::OsString;
 use std::fs::File;
 use std::path::Path;
 use std::process::Command;
 
 use super::win32::authenticode;
-use crate::services::{Installer, ServiceError};
+use crate::services::ServiceError;
+use crate::updates::{Installer, MayEnd, StartError, Update};
 
 /// Starts installers as programs of the current user.
 #[derive(Clone, Copy, Debug)]
@@ -18,13 +18,13 @@ impl Installer for SystemInstaller {
             && !authenticode::is_revoked(file, path)
     }
 
-    fn start(&self, setup: &Path, args: &[OsString]) -> Result<(), ServiceError> {
-        Command::new(setup)
-            .args(args)
+    fn start(&self, update: &Update<'_>, _may_end: MayEnd<'_>) -> Result<(), StartError> {
+        Command::new(update.package)
+            .args(update.setup_args())
             // Not the folder of the client, which it is about to change.
             .current_dir(std::env::temp_dir())
             .spawn()
             .map(drop)
-            .map_err(ServiceError::failed)
+            .map_err(|error| ServiceError::failed(error).into())
     }
 }

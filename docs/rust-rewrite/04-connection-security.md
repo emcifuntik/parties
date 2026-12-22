@@ -409,8 +409,9 @@ reaches every user at once.
   (Ed25519). The public key is compiled into the client. The signature is
   checked on the exact bytes that get installed.
 - Platform code signing (Authenticode, Developer ID, notarisation) stays, as
-  a second, independent check. On Windows the client also pins the expected
-  publisher.
+  a second, independent check. The client also pins the expected publisher
+  when its build names one: on Windows the name in the certificate, on macOS
+  the developer team.
 - Downloads are HTTPS from an allow-listed host; version downgrades are
   refused, and so is a manifest that was signed before one the client has
   seen on that channel.
@@ -425,8 +426,20 @@ address is compiled in and redirects are not followed. The package is
 fetched into a private directory, and the installer is hashed again through
 a handle that keeps others from writing it, and started while that handle
 is held. A build that names a publisher asks Windows on the same file who
-signed it, and whether the certificate was revoked. There is no
-certificate yet, so no build names one (decision D-17).
+signed it, and whether the certificate was revoked. No build names one
+yet: the certificates of 1.x exist, and the releases of 2.0 are not
+connected to them (decision D-17).
+
+**The macOS client of 2.0** keeps the same rules with the same manifest and
+the same key. A Mac has no handle that keeps others from writing a file, so
+the image lies in a folder only the user can enter, is hashed again right
+before it is opened, and what is checked last and then gets into place is
+the copy that was taken out of it, in another such folder. A program that
+runs as the same user can get in between, and could as well change the client
+itself. `codesign` checks the copy: its seal, the identifier of the client,
+the version of the manifest, that it runs on this version of macOS and, in a
+build that names one, the developer team under Apple's certificate. Whether that certificate was revoked is not
+asked separately. Details: [11](11-quality-and-release.md) section 6.1.
 
 ## 12. Logging and privacy
 

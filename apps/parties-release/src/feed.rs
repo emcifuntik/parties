@@ -4,6 +4,7 @@
 //! ```text
 //! <feed>/stable.manifest
 //! <feed>/beta.manifest
+//! <feed>/Parties-2.0.1-macos-arm64.dmg
 //! <feed>/Parties-2.0.1-windows-x86_64-setup.exe
 //! ```
 //!
@@ -21,28 +22,39 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{ReleaseError, file};
 
-/// The start and the end of the name of an installer.
+/// The start of the name of a package.
 const NAME_START: &str = "Parties-";
-const NAME_END: &str = "-setup.exe";
+/// How it ends for the platforms there are packages for: an installer, or a
+/// disk image.
+const NAME_ENDS: [(&str, &str); 4] = [
+    ("macos-arm64", ".dmg"),
+    ("macos-x86_64", ".dmg"),
+    ("windows-aarch64", "-setup.exe"),
+    ("windows-x86_64", "-setup.exe"),
+];
 
-/// The name of the installer of `version` for `platform`.
+/// The name of the package of `version` for `platform`. `None` for a
+/// platform that has no packages.
 #[must_use]
-pub fn package_name(version: &Version, platform: &str) -> String {
-    format!("{NAME_START}{version}-{platform}{NAME_END}")
+pub fn package_name(version: &Version, platform: &str) -> Option<String> {
+    let (_, end) = NAME_ENDS.iter().find(|(known, _)| *known == platform)?;
+    Some(format!("{NAME_START}{version}-{platform}{end}"))
 }
 
 /// Reads such a name: the version and the platform.
 #[must_use]
 pub fn read_package_name(name: &str) -> Option<(Version, String)> {
-    let inner = name.strip_prefix(NAME_START)?.strip_suffix(NAME_END)?;
-    // A platform has one hyphen (`windows-x86_64`); a version may have any
-    // number of them.
-    let (rest, arch) = inner.rsplit_once('-')?;
-    let (version, system) = rest.rsplit_once('-')?;
-    let version = parties_update::parse_version(version)?;
-    let platform = format!("{system}-{arch}");
-    // Only the one way to write it.
-    (package_name(&version, &platform) == name).then_some((version, platform))
+    let rest = name.strip_prefix(NAME_START)?;
+    NAME_ENDS.iter().find_map(|(platform, end)| {
+        let version = rest
+            .strip_suffix(end)?
+            .strip_suffix(platform)?
+            .strip_suffix('-')?;
+        Some((
+            parties_update::parse_version(version)?,
+            (*platform).to_owned(),
+        ))
+    })
 }
 
 /// The size and the digest of a file.
@@ -88,7 +100,8 @@ pub fn sign(
             Some((version, platform, name.to_owned()))
         }) else {
             return Err(ReleaseError::refused(format!(
-                "{} is not named like a package of a release (Parties-<version>-<platform>-setup.exe)",
+                "{} is not named like a package of a release (Parties-<version>-windows-x86_64-setup.exe, \
+                 Parties-<version>-macos-arm64.dmg)",
                 path.display()
             )));
         };
@@ -306,16 +319,40 @@ mod tests {
             ("2.0.1", "windows-x86_64"),
             ("2.1.0-beta.1", "windows-aarch64"),
             ("2.1.0-rc-2.x", "windows-x86_64"),
+            ("2.0.1", "macos-arm64"),
+            ("2.1.0-beta.1", "macos-x86_64"),
         ] {
             let version = parties_update::parse_version(version).expect("a version");
-            let name = package_name(&version, platform);
+            let name = package_name(&version, platform).expect("a platform with packages");
             assert_eq!(
                 read_package_name(&name),
                 Some((version, platform.to_owned())),
                 "{name}"
             );
         }
+        let name = |platform| package_name(&Version::new(2, 0, 1), platform);
+        assert_eq!(
+            name("macos-arm64").as_deref(),
+            Some("Parties-2.0.1-macos-arm64.dmg")
+        );
+        assert_eq!(
+            name("windows-x86_64").as_deref(),
+            Some("Parties-2.0.1-windows-x86_64-setup.exe")
+        );
+        assert_eq!(name("other"), None);
         for name in [
+            // The ending of the other system.
+            "Parties-2.0.1-macos-arm64-setup.exe",
+            "Parties-2.0.1-windows-x86_64.dmg",
+            // A platform no client asks for.
+            "Parties-2.0.1-macos-aarch64.dmg",
+            "Parties-2.0.1-linux-x86_64-setup.exe",
+            // The name of the image before there were updates.
+            "parties-2.0.1-macos-arm64.dmg",
+            "Parties-2.0.1+1-macos-arm64.dmg",
+            "Parties-2.0.1macos-arm64.dmg",
+            "Parties-2.0.1-macos-arm64.dmg.exe",
+            "Parties-macos-arm64.dmg",
             "Parties-windows-x86_64-setup.exe",
             "Parties-2.0-windows-x86_64-setup.exe",
             "Parties-2.0.1-setup.exe",
@@ -345,6 +382,38 @@ mod tests {
             .expect("signed again");
         let lines = verify(&world.secret.public(), &world.out()).expect("whole");
         assert!(lines[0].contains("100 %") && lines[1].contains("10 %"));
+    }
+
+    #[test]
+    fn one_release_is_for_windows_and_for_the_mac() {
+        let world = World::new();
+        let names = [
+            "Parties-2.0.1-windows-x86_64-setup.exe",
+            "Parties-2.0.1-macos-x86_64.dmg",
+            "Parties-2.0.1-macos-arm64.dmg",
+        ];
+        let packages = names.map(|name| world.package(name));
+        world
+            .sign(&[Channel::Stable], 100, &packages)
+            .expect("signed");
+        let lines = verify(&world.secret.public(), &world.out()).expect("whole");
+        assert_eq!(lines.len(), 3);
+        // Every kind of client finds the file of its own system.
+        let sealed = fs::read(world.out().join("stable.manifest")).expect("there");
+        let manifest = Manifest::open(&sealed, &world.secret.public()).expect("signed");
+        let listed: Vec<_> = manifest
+            .packages
+            .iter()
+            .map(|package| (package.platform.as_str(), package.name.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("macos-arm64", names[2]),
+                ("macos-x86_64", names[1]),
+                ("windows-x86_64", names[0]),
+            ]
+        );
     }
 
     #[test]
@@ -407,6 +476,8 @@ mod tests {
         let newer = world.package("Parties-2.0.2-windows-aarch64-setup.exe");
         let test = world.package("Parties-2.1.0-beta.1-windows-x86_64-setup.exe");
         let other = world.package("setup.exe");
+        let newer_image = world.package("Parties-2.0.2-macos-arm64.dmg");
+        let wrong_ending = world.package("Parties-2.0.1-macos-arm64-setup.exe");
         let stable = [Channel::Stable];
         for (what, refused) in [
             ("no package", world.sign(&stable, 100, &[])),
@@ -421,6 +492,14 @@ mod tests {
             (
                 "two versions",
                 world.sign(&stable, 100, &[good.clone(), newer]),
+            ),
+            (
+                "an image of another version",
+                world.sign(&stable, 100, &[good.clone(), newer_image]),
+            ),
+            (
+                "an installer for a Mac",
+                world.sign(&stable, 100, &[good.clone(), wrong_ending]),
             ),
             (
                 "one platform twice",

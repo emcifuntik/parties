@@ -17,6 +17,7 @@
 //! | [`staging`] | The private directory a download is verified in, and the handle it is installed through |
 //! | [`check`] | One check for an update, from the manifest to a verified file |
 //! | [`desktop`] | What the client and its installer must agree on: names, registry keys, commands, the message that asks a client to close |
+//! | [`mac`] | What the client and the release command must agree on about `Parties.app`, and what a bundle has to meet to take its place. Pure |
 //!
 //! # The chain of trust
 //!
@@ -31,15 +32,18 @@
 //!    feed cannot hand out one that was replaced
 //!    ([`staging::Staging::accept`]). A version that is not newer is
 //!    refused, whoever signed it.
-//! 4. The package is written into a directory of the user, bounded by the
-//!    size the manifest gives, and hashed on the way
+//! 4. The package is written into a directory only the user can enter,
+//!    bounded by the size the manifest gives, and hashed on the way
 //!    ([`staging::Staging::receive`]).
-//! 5. Before it is started it is opened so that nobody can write, rename
-//!    or remove it, hashed again through that handle, and started while the
-//!    handle is held ([`staging::Staged::lock`]): the bytes that were
-//!    verified are the bytes that run.
-//! 6. The package is an installer that carries its files inside itself
-//!    ([`bundle`]): nothing else is fetched or read from beside it.
+//! 5. Right before it is used it is opened and hashed again through that
+//!    handle ([`staging::Staged::lock`]). On Windows nobody can write,
+//!    rename or remove it while the handle is held; on a Mac nobody else
+//!    gets to it.
+//! 6. The package has all of its files inside itself: nothing else is
+//!    fetched or read from beside it. On Windows it is an installer
+//!    ([`bundle`]) that is started while the handle is held; on a Mac it is
+//!    a disk image, and the client puts a copy of the bundle in it in its
+//!    own place, after it checked that copy ([`mac`]).
 
 pub mod bundle;
 pub mod check;
@@ -48,6 +52,7 @@ pub mod config;
 pub mod desktop;
 pub mod feed;
 mod hex;
+pub mod mac;
 pub mod manifest;
 pub mod names;
 pub mod signed_at;

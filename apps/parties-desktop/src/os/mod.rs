@@ -8,11 +8,13 @@
 //! so when one is asked for), and in `macos`. What a system lacks answers
 //! [`ServiceError::Unsupported`], which the shell logs and lives with.
 //!
-//! **Nothing in this module has run in a test.** Every item here reaches
+//! **Nearly nothing in this module has run in a test.** An item here reaches
 //! the user's desktop (the clipboard, a dialog, the registry, the tray, a
 //! toast, the speakers), and the tests of this crate do not. What is pure
 //! in them (the commands of the registry, the mapping of keys, the menu's
-//! events, the picture of the icon) is tested next to it.
+//! events, the picture of the icon) is tested next to it. The exceptions are
+//! what macOS starts at sign-in and how it installs an update: both work on
+//! files, and their tests give them files of their own.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,9 +30,10 @@ use crate::cues::{CueDevices, CueOutput};
 use crate::l10n::msg;
 use crate::policy::Awake;
 use crate::services::{
-    Autostart, Clipboard, CueSink, FileDialogs, FileManager, Installer, LinkHandler, Notification,
-    Notifier, ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
+    Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification, Notifier,
+    ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
 };
+use crate::updates::{Installer, MayEnd, StartError, Update};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -346,8 +349,8 @@ impl Installer for Unsupported {
         false
     }
 
-    fn start(&self, _setup: &Path, _args: &[std::ffi::OsString]) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn start(&self, _update: &Update<'_>, _may_end: MayEnd<'_>) -> Result<(), StartError> {
+        Err(ServiceError::Unsupported.into())
     }
 }
 
@@ -355,6 +358,16 @@ impl Notifier for Unsupported {
     fn notify(&self, _notification: &Notification) -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)
     }
+}
+
+/// Whether the client that runs `executable` is where an update can replace
+/// it. A copy started from a build directory or from an archive is not.
+#[must_use]
+pub fn is_installed(executable: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    return macos::installer::is_installed(executable);
+    #[cfg(not(target_os = "macos"))]
+    parties_update::desktop::is_installed(executable)
 }
 
 /// How the services of the system are set up.
@@ -465,7 +478,12 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
 
     #[cfg(windows)]
     let installer: Arc<dyn Installer> = Arc::new(windows::installer::SystemInstaller);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let installer: Arc<dyn Installer> = match &options.executable {
+        Some(executable) => Arc::new(macos::installer::SystemInstaller::new(executable)),
+        None => Arc::new(Unsupported),
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
     let installer: Arc<dyn Installer> = Arc::new(Unsupported);
 
     let services = Services {

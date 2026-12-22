@@ -84,6 +84,8 @@ use crate::services::{
 };
 use crate::updates::{UpdateSetup, Updater};
 
+mod updating;
+
 /// The most jobs that may wait for the window's thread. One more is
 /// dropped and logged: the window's thread is not running.
 pub const MAX_UI_JOBS: usize = 256;
@@ -498,27 +500,6 @@ impl Inner {
                 inner.notice(true, msg::autostart_refused());
             }
         });
-    }
-
-    // ----- Updates -----
-
-    /// The user restarts into the update that is ready: its installer is
-    /// started, and the client ends for it. Whatever is wrong with the
-    /// update, the client stays.
-    fn restart_to_update(self: &Arc<Self>) {
-        let Some(updater) = self.updater.get().cloned() else {
-            return;
-        };
-        let inner = Arc::clone(self);
-        self.runtime
-            .spawn_blocking(move || match updater.install() {
-                Ok(false) => {}
-                Ok(true) => {
-                    let ui = Arc::clone(&inner);
-                    inner.ui.post(move || ui.window.quit());
-                }
-                Err(error) => inner.notice(true, &error.to_string()),
-            });
     }
 
     // ----- Shortcuts -----
@@ -1256,23 +1237,8 @@ impl Shell {
                 .await;
         }
 
-        // The updates. It holds the shell weakly: a download that is under
-        // way does not keep the client from stopping.
         if let Some(updates) = setup.updates {
-            let weak = Arc::downgrade(&inner);
-            let updater = Arc::new(Updater::new(
-                updates,
-                setup.data.updates(),
-                settings.app.update_channel,
-                installer,
-                Box::new(move |state| {
-                    if let Some(core) = weak.upgrade().and_then(|inner| inner.core()) {
-                        core.set_updates(state);
-                    }
-                }),
-            ));
-            tokio::spawn(Arc::clone(&updater).run());
-            let _ = inner.updater.set(updater);
+            inner.start_updater(updates, settings.app.update_channel, installer);
         }
 
         *lock(&inner.follower) = Some(tokio::spawn(follow(Arc::downgrade(&inner), state)));
@@ -1433,7 +1399,7 @@ impl Shell {
                 self.inner.ui.post(move || inner.window.show(true));
             }
             Handover::Link(link) => self.open_link(link),
-            Handover::Close if self.model().snapshot().me.room.is_some() => return Answer::Busy,
+            Handover::Close if self.inner.is_in_call() => return Answer::Busy,
             Handover::Close => {
                 tracing::info!("an installer asked the client to close");
                 let inner = Arc::clone(&self.inner);

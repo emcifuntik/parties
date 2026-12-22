@@ -1,5 +1,5 @@
 //! The updater of the client: it looks for a newer version, fetches it in
-//! the background, and starts its installer when the user says so.
+//! the background, and has it installed when the user says so.
 //!
 //! What makes an update trustworthy is in `parties-update`, which this
 //! drives; here is when it happens and what the window is told.
@@ -16,15 +16,19 @@
 //! An update that is ready waits, for days if need be. The one way to its
 //! installation is [`Updater::install`], and the one caller of that is the
 //! button in the window, which asks a second time while the user is in a
-//! voice room (`parties_ui::live`, `RestartToUpdate`). The installer then
-//! waits until this client has ended; it does not end it.
+//! voice room (`parties_ui::live`, `RestartToUpdate`). What comes then
+//! waits until this client has ended; it does not end it. On Windows that is
+//! an installer, a program of its own; on a Mac this client puts the new one
+//! in its own place first ([`Installer`]). That takes seconds, in which the
+//! user may join a voice room: nobody asked them about that call, so the
+//! installation stops, the client goes on, and the update stays ready.
 //!
 //! # Who has one
 //!
-//! [`UpdateSetup::of_this_build`]: a client that an installer put where it
-//! is, on the user's own data directory, built with the address of a feed
-//! and a release key. Any other has no updater, and its window says
-//! nothing about updates.
+//! [`UpdateSetup::of_this_build`]: a client that is where an update can
+//! replace it ([`crate::os::is_installed`]), on the user's own data
+//! directory, built with the address of a feed and a release key. Any other
+//! has no updater, and its window says nothing about updates.
 
 use core::fmt;
 use std::path::{Path, PathBuf};
@@ -36,7 +40,6 @@ use parties_store::settings::UpdateChannel;
 use parties_ui::model::UpdateState;
 use parties_update::check::{CheckError, Checker, Found};
 use parties_update::choice::Installation;
-use parties_update::desktop::is_installed;
 use parties_update::feed::{Feed, HttpsFeed};
 use parties_update::manifest::PLATFORM;
 use parties_update::staging::{StageError, Staged, Staging};
@@ -44,7 +47,12 @@ use parties_update::{Channel, ReleaseKey, UpdateConfig, Version};
 use tokio::sync::Notify;
 
 use crate::l10n::msg;
-use crate::services::Installer;
+use crate::os::is_installed;
+
+pub mod fake;
+mod installer;
+
+pub use installer::{Installer, MayEnd, StartError, Update};
 
 /// The file the installer writes down what it did in, in the folder of
 /// the downloads.
@@ -82,7 +90,7 @@ pub struct UpdateSetup {
     pub feed: Arc<dyn Feed>,
     /// Whose manifests count.
     pub key: ReleaseKey,
-    /// Who must have signed the installer, in a build that expects one.
+    /// Who must have signed the update, in a build that expects somebody.
     pub publisher: Option<String>,
     /// The version that runs.
     pub version: Version,
@@ -148,7 +156,7 @@ const fn channel_of(setting: UpdateChannel) -> Channel {
 /// Told what the updater does or found.
 pub type Say = Box<dyn Fn(UpdateState) + Send + Sync>;
 
-/// Why the installer was not started, in words for the user. The client
+/// Why the update was not installed, in words for the user. The client
 /// goes on as it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InstallError {
@@ -161,9 +169,30 @@ pub enum InstallError {
     /// It is not signed by the publisher this build expects.
     #[error("{}", msg::update_publisher())]
     Publisher,
-    /// The system would not start it.
+    /// This user may not change the folder the client is in.
+    #[error("{}", msg::update_folder())]
+    Folder,
+    /// It does not run on this version of the system.
+    #[error("{}", msg::update_system())]
+    System,
+    /// The user joined a voice room since they asked for it.
+    #[error("{}", msg::update_in_call())]
+    InCall,
+    /// The system would not start it, or it is not what its manifest says.
     #[error("{}", msg::update_not_started())]
     Start,
+}
+
+impl From<&StartError> for InstallError {
+    fn from(error: &StartError) -> Self {
+        match error {
+            StartError::Folder(_) => Self::Folder,
+            StartError::Publisher(_) => Self::Publisher,
+            StartError::System(_) => Self::System,
+            StartError::InCall => Self::InCall,
+            StartError::Service(_) => Self::Start,
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -181,7 +210,7 @@ pub struct Updater {
     wanted: Notify,
     /// What a restart installs.
     ready: Mutex<Option<Staged>>,
-    /// The installer was started: this client is on its way out.
+    /// The update is being installed, or was: this client is on its way out.
     installing: AtomicBool,
     stopping: AtomicBool,
 }
@@ -223,6 +252,7 @@ impl Updater {
     pub async fn run(self: Arc<Self>) {
         (self.say)(UpdateState::Checking);
         let mut wait = self.setup.pace.first;
+        let mut cleaned = false;
         loop {
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
@@ -232,7 +262,15 @@ impl Updater {
                 return;
             }
             let this = Arc::clone(&self);
-            let Ok(answered) = tokio::task::spawn_blocking(move || this.check()).await else {
+            // Before anything can be ready to be installed.
+            let clean = !core::mem::replace(&mut cleaned, true);
+            let checked = tokio::task::spawn_blocking(move || {
+                if clean {
+                    this.installer.clean_up(this.staging.root());
+                }
+                this.check()
+            });
+            let Ok(answered) = checked.await else {
                 return;
             };
             wait = if answered {
@@ -267,6 +305,10 @@ impl Updater {
 
     /// One check. Blocks. Says whether it came to an answer.
     fn check(&self) -> bool {
+        if self.installing.load(Ordering::Acquire) {
+            // The folder of the version that is being installed stays.
+            return true;
+        }
         let channel = *lock(&self.channel);
         // What is ready stays on show while the next check runs, and when
         // that fails.
@@ -341,17 +383,20 @@ impl Updater {
         }
     }
 
-    /// Starts the installer of the update that is ready. Blocks. `true`
-    /// when it did: the caller then ends the client, which the installer
-    /// waits for. `false` when another call is at it already.
+    /// Installs the update that is ready, as far as that goes while this
+    /// client runs. Blocks. `true` when it did: the caller then ends the
+    /// client, which the rest waits for. `false` when another call is at it
+    /// already.
     ///
-    /// The installer is verified once more, through a handle that keeps it
-    /// from being changed, and started while that handle is held.
+    /// The package is verified once more, through a handle that keeps it
+    /// from being changed, and used while that handle is held. `may_end`
+    /// says whether the client may end now: it is asked late, because all
+    /// of that takes time.
     ///
     /// # Errors
     ///
-    /// An [`InstallError`]: nothing was started.
-    pub fn install(&self) -> Result<bool, InstallError> {
+    /// An [`InstallError`]: the client is as it was.
+    pub fn install(&self, may_end: MayEnd<'_>) -> Result<bool, InstallError> {
         let Some(staged) = lock(&self.ready).clone() else {
             return Err(InstallError::Nothing);
         };
@@ -360,7 +405,7 @@ impl Updater {
             // nothing about the client having to end.
             return Ok(false);
         }
-        let started = self.start(&staged);
+        let started = self.start(&staged, may_end);
         if let Err(error) = started {
             self.installing.store(false, Ordering::Release);
             if error == InstallError::Damaged {
@@ -371,7 +416,7 @@ impl Updater {
         started.map(|()| true)
     }
 
-    fn start(&self, staged: &Staged) -> Result<(), InstallError> {
+    fn start(&self, staged: &Staged, may_end: MayEnd<'_>) -> Result<(), InstallError> {
         let locked = staged.lock().map_err(|error| {
             tracing::warn!(%error, "the update is not what was fetched");
             InstallError::Damaged
@@ -384,18 +429,24 @@ impl Updater {
             tracing::error!("the update is not signed by the expected publisher");
             return Err(InstallError::Publisher);
         }
-        tracing::info!(version = %staged.version, "starting the installer of the update");
-        let args = [
-            "--update".into(),
-            "--log".into(),
-            self.staging.root().join(SETUP_LOG).into(),
-        ];
-        let started = self.installer.start(locked.path(), &args).map_err(|error| {
-            tracing::warn!(%error, "the installer could not be started");
-            InstallError::Start
+        tracing::info!(version = %staged.version, "installing the update");
+        let update = Update {
+            package: locked.path(),
+            version: &staged.version,
+            publisher: self.setup.publisher.as_deref(),
+            downloads: self.staging.root(),
+        };
+        let started = if may_end() {
+            self.installer.start(&update, may_end)
+        } else {
+            Err(StartError::InCall)
+        };
+        let started = started.map_err(|error| {
+            tracing::warn!(%error, "the update was not installed");
+            InstallError::from(&error)
         });
-        // Held until the system has the program: from then on it keeps the
-        // file from being written itself.
+        // Held until the system has the program, which it then keeps from
+        // being written itself, or until the image was read.
         drop(locked);
         started
     }

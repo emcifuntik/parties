@@ -3664,6 +3664,7 @@ dependencies = [
  "parties-update",
  "parties-video",
  "rfd",
+ "rustix 1.1.6",
  "serde_json",
  "sha2",
  "tauri-winrt-notification",

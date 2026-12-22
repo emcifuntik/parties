@@ -63,6 +63,10 @@ pub const PLATFORM: &str = if cfg!(all(windows, target_arch = "x86_64")) {
     "windows-x86_64"
 } else if cfg!(all(windows, target_arch = "aarch64")) {
     "windows-aarch64"
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    "macos-arm64"
+} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+    "macos-x86_64"
 } else {
     "other"
 };
@@ -393,6 +397,18 @@ mod tests {
         let text = String::from_utf8(file).expect("ASCII");
         assert!(text.is_ascii());
         assert!(text.ends_with("setup.exe\n"));
+    }
+
+    #[test]
+    fn every_system_with_updates_has_a_platform() {
+        let expected = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "aarch64") => "macos-arm64",
+            ("macos", "x86_64") => "macos-x86_64",
+            ("windows", "aarch64") => "windows-aarch64",
+            ("windows", "x86_64") => "windows-x86_64",
+            _ => "other",
+        };
+        assert_eq!(PLATFORM, expected);
     }
 
     #[test]

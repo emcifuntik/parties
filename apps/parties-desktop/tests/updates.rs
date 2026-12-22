@@ -324,6 +324,85 @@ async fn a_build_that_expects_a_publisher_starts_nobody_elses_installer() {
     soon(shell.stop()).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_the_user_may_not_change_is_explained() {
+    support::log_dir();
+    let releases = Releases::new();
+    releases.publish(Channel::Stable, "2.0.1");
+    let data = tempfile::tempdir().expect("a directory");
+    let fakes = Fakes::new();
+    let shell = start(releases.setup(data.path()), &fakes).await;
+    shows_update(&shell, &ready("2.0.1")).await;
+    // What the last update left was removed once, before the first check.
+    let cleaned = || fakes.installer.cleaned.lock().expect("the list").clone();
+    assert_eq!(cleaned(), [data.path().join("updates")]);
+
+    // Any other failure does not send the user to look at their folders.
+    fakes.installer.refuses.store(true, Ordering::Release);
+    refused(&shell, &fakes, "could not be started").await;
+    let speaks_of_a_folder = |state: &ShellState| {
+        let mut toasts = state.toasts.iter();
+        toasts.any(|toast| toast.text.contains("folder"))
+    };
+    assert!(!speaks_of_a_folder(&shell.model().snapshot()));
+    fakes.installer.refuses.store(false, Ordering::Release);
+
+    fakes.installer.locked_folder.store(true, Ordering::Release);
+    refused(&shell, &fakes, "move it to a folder of your own").await;
+    let state = shell.model().snapshot();
+    let mut toasts = state.toasts.iter();
+    let reason = toasts.find(|toast| toast.text.contains("folder"));
+    // What a notice has room for (`parties_ui::components::notices`).
+    assert!(reason.is_some_and(|toast| toast.text.chars().count() <= 3 * 44));
+    // The update stays ready, and the client can go on and try again.
+    assert_eq!(state_of(&shell.model().snapshot()), Some(&ready("2.0.1")));
+    fakes
+        .installer
+        .locked_folder
+        .store(false, Ordering::Release);
+    let before = releases.fetched();
+    shell.model().dispatch(Command::CheckForUpdates);
+    until("another check", || releases.fetched() > before).await;
+    shell.model().dispatch(Command::RestartToUpdate);
+    until("the installation", || fakes.installer.started().len() == 1).await;
+    assert_eq!(cleaned().len(), 1, "never while something may be installed");
+    soon(shell.stop()).await;
+}
+
+/// Makes an identity in `shell` and joins the party behind `link`.
+async fn join_a_party(shell: &Shell, link: &str) {
+    let model = shell.model();
+    model.onboarding_name_signal().set("Mila".to_owned());
+    model.dispatch(Command::CreateIdentity);
+    shows(&model, "the recovery phrase", |state| {
+        matches!(state.onboarding, Some(Onboarding::Backup(_)))
+    })
+    .await;
+    model.dispatch(Command::SetPhraseWritten(true));
+    model.dispatch(Command::FinishBackup);
+    shell.open_link(link.to_owned());
+    shows(&model, "the join dialog", |state| state.join.is_some()).await;
+    until("the link in the dialog", || {
+        model.join_code_dialog_signal().get_untracked() == link
+    })
+    .await;
+    model.dispatch(Command::ContinueJoin);
+    shows(&model, "the party", |state| {
+        matches!(state.switcher.view, View::Party(_)) && !state.voice_rooms.is_empty()
+    })
+    .await;
+}
+
+/// Joins the first voice room of the party.
+async fn join_a_room(shell: &Shell) {
+    let model = shell.model();
+    model.dispatch(Command::JoinRoom(model.snapshot().voice_rooms[0].id));
+    shows(&model, "the user in the room", |state| {
+        state.me.room.is_some()
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_is_ended_by_the_user_alone() {
     support::log_dir();
@@ -337,32 +416,30 @@ async fn a_call_is_ended_by_the_user_alone() {
     let fakes = Fakes::new();
     let shell = start(releases.setup(data.path()), &fakes).await;
     let model = shell.model();
-
-    model.onboarding_name_signal().set("Mila".to_owned());
-    model.dispatch(Command::CreateIdentity);
-    shows(&model, "the recovery phrase", |state| {
-        matches!(state.onboarding, Some(Onboarding::Backup(_)))
-    })
-    .await;
-    model.dispatch(Command::SetPhraseWritten(true));
-    model.dispatch(Command::FinishBackup);
-    shell.open_link(link.clone());
-    shows(&model, "the join dialog", |state| state.join.is_some()).await;
-    until("the link in the dialog", || {
-        model.join_code_dialog_signal().get_untracked() == link
-    })
-    .await;
-    model.dispatch(Command::ContinueJoin);
-    let state = shows(&model, "the party", |state| {
-        matches!(state.switcher.view, View::Party(_)) && !state.voice_rooms.is_empty()
-    })
-    .await;
-    model.dispatch(Command::JoinRoom(state.voice_rooms[0].id));
-    shows(&model, "the user in the room", |state| {
-        state.me.room.is_some()
-    })
-    .await;
+    join_a_party(&shell, &link).await;
     shows_update(&shell, &ready("2.0.1")).await;
+
+    // The user asks for the update outside a call, and joins one while it
+    // is being installed: nobody asked them about that call.
+    let says = |text: &'static str| {
+        shows(&model, text, move |state| {
+            state.toasts.iter().any(|toast| toast.text.contains(text))
+        })
+    };
+    fakes.installer.held.store(true, Ordering::Release);
+    model.dispatch(Command::RestartToUpdate);
+    until("the installation", || fakes.installer.is_busy()).await;
+    says("is being installed").await;
+    join_a_room(&shell).await;
+    fakes.installer.held.store(false, Ordering::Release);
+    says("You joined a voice room").await;
+    settled(&shell).await;
+    shell.run_ui();
+    assert!(fakes.installer.started().is_empty());
+    assert!(!fakes.window.has_quit(), "the call goes on");
+    let state = model.snapshot();
+    assert!(state.me.room.is_some());
+    assert_eq!(state_of(&state), Some(&ready("2.0.1")));
 
     // An installer the user started by hand is told to wait.
     assert_eq!(shell.handover(Handover::Close), Answer::Busy);

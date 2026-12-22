@@ -346,7 +346,7 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
             };
             format!("{}{signed}", setup.display())
         }
-        Command::MacosApp(order) => macos::bundle(order)?.display().to_string(),
+        Command::MacosApp(order) => macos::bundle(order)?.to_string(),
         Command::MacosImage {
             order,
             notarise_with,
@@ -357,7 +357,7 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
             } else {
                 "\nApple did not look at it: a Mac that downloads it refuses to open it."
             };
-            format!("{}{seen}", image.display())
+            format!("{image}{seen}")
         }
         Command::Licences {
             product,

@@ -158,9 +158,14 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 # the notifications of the system, and the callbacks they answer through;
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 block2 = "0.6"
-# and the memory of the process, for the diagnostics overlay (MIT OR
-# Apache-2.0).
+# the memory of the process, for the diagnostics overlay (MIT OR
+# Apache-2.0);
 libc = "0.2"
+# and for an update: two bundles that change places in one step, whether a
+# volume can be written to, and the number of the user, all without `unsafe`
+# here (MIT, among others). The version is one the workspace already
+# resolves to.
+rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
 
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.

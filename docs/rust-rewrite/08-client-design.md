@@ -3296,7 +3296,7 @@ at 200%.
 | Single instance | Yes; second launch forwards its link | Yes: a socket and the lock of a file | — |
 | Sleep inhibit during voice | Yes | Yes | Idle timer disabled |
 | Notifications | Toasts | User notifications | Local now; push after launch through a relay (see [09](09-feature-parity.md)) |
-| Updates | See [11](11-quality-and-release.md) | Sparkle or equivalent | App Store / TestFlight |
+| Updates | An installer the client starts; see [11](11-quality-and-release.md) | The client puts the new bundle in its own place; see [11](11-quality-and-release.md) section 6.1 | App Store / TestFlight |
 | Secrets | DPAPI-backed credential | Login keychain | Keychain |
 | Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
 
@@ -3305,8 +3305,9 @@ the macOS column what `src/os/macos` has: the menu bar icon, the keys, the
 links, the start at sign-in, the notifications and the keychain. The
 window, its lights and the pages up to the settings were looked at on a Mac
 once (2026-12-22); the menu bar icon, the Dock, the keys, the links, the
-notifications and the microphone were not yet. The Windows
-updater is `src/updates.rs`, and its installer `apps/parties-setup`
+notifications and the microphone were not yet. The updater of both is
+`src/updates.rs`; what installs is `apps/parties-setup` on Windows and
+`src/os/macos/installer.rs` on a Mac
 ([11](11-quality-and-release.md) sections 5 and 6). Passkeys and hardware keys are written and have not met a real
 authenticator yet ([13](13-profiles-access-and-hardware-keys.md) section
 7.5). Everything of the operating system is
