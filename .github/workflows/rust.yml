@@ -38,6 +38,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Without debug information the build fits on the disk of a Windows runner.
+  # A panic names its file and line all the same.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
 
 defaults:
   run:
@@ -60,13 +64,14 @@ jobs:
         include:
           - os: windows-latest
             packages: --workspace
+          # `parties-setup` installs on Windows only.
           - os: macos-latest
-            packages: --workspace
+            packages: --workspace --exclude parties-setup
           # The client targets Windows, macOS and iOS; the server targets
           # Windows and Linux. Linux therefore skips the client and what
-          # drives it.
+          # drives it; the fuzz targets of the server have their own step.
           - os: ubuntu-latest
-            packages: --workspace --exclude parties-ui --exclude parties-desktop --exclude parties-e2e
+            packages: --workspace --exclude parties-ui --exclude parties-desktop --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -84,8 +89,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: rust-${{ matrix.os }}-
+          key: rust-2-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: rust-2-${{ matrix.os }}-
       # lurq 0.85 does not compile for macOS with its `image` feature: its
       # renderer moves to a thread of its own and holds a CoreVideo texture,
       # which nothing says may move. It may: a CoreFoundation object is
@@ -109,6 +114,10 @@ jobs:
         if: ${{ !cancelled() }}
         id: test
         run: cargo test ${{ matrix.packages }} --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Fuzz targets of the server
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        id: fuzz
+        run: cargo test -p parties-fuzz --no-default-features --locked --no-fail-fast 2>&1 | tee -a "$RUNNER_TEMP/test.log"
       - name: What the tests found
-        if: ${{ failure() && steps.test.outcome == 'failure' }}
+        if: ${{ failure() && (steps.test.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
         run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/test.log"

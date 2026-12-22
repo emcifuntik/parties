@@ -80,18 +80,28 @@ fn windows_decoder_order_is_nvdec_amf_then_the_fallbacks() {
 #[test]
 fn apple_orders() {
     for platform in [Platform::MacOs, Platform::Ios] {
-        assert_eq!(encoder_order(platform), [Backend::VideoToolbox]);
+        assert_eq!(
+            encoder_order(platform),
+            [Backend::VideoToolbox, Backend::OpenH264]
+        );
         assert_eq!(
             decoder_order(platform),
-            [Backend::VideoToolbox, Backend::SoftwareAv1]
+            [
+                Backend::VideoToolbox,
+                Backend::OpenH264,
+                Backend::SoftwareAv1
+            ]
         );
     }
 }
 
 #[test]
-fn other_platforms_only_decode_av1_in_software() {
-    assert!(encoder_order(Platform::Other).is_empty());
-    assert_eq!(decoder_order(Platform::Other), [Backend::SoftwareAv1]);
+fn other_platforms_have_the_software_codecs() {
+    assert_eq!(encoder_order(Platform::Other), [Backend::OpenH264]);
+    assert_eq!(
+        decoder_order(Platform::Other),
+        [Backend::OpenH264, Backend::SoftwareAv1]
+    );
 }
 
 /// The loops over `codecs[]` in `NvencEncoder::init`, `AmfEncoder::init`
@@ -342,7 +352,9 @@ fn encoder_plan_stays_inside_the_allowed_codecs() {
 #[test]
 fn encoder_plan_on_apple() {
     for platform in [Platform::MacOs, Platform::Ios] {
-        let machine = Machine::new(platform).with_encoder(Backend::VideoToolbox, CodecSet::ALL);
+        let machine = Machine::new(platform)
+            .with_encoder(Backend::VideoToolbox, CodecSet::ALL)
+            .with_encoder(Backend::OpenH264, H264);
         let plan = encoder_plan(&machine, Codec::Av1, CodecSet::ALL);
         assert_eq!(
             candidates(&plan),
@@ -350,9 +362,9 @@ fn encoder_plan_on_apple() {
                 (Backend::VideoToolbox, Codec::Av1),
                 (Backend::VideoToolbox, Codec::H265),
                 (Backend::VideoToolbox, Codec::H264),
+                (Backend::OpenH264, Codec::H264),
             ]
         );
-        assert!(plan.skipped.is_empty());
     }
     // A machine that reports no AV1 encoder (Apple Silicon up to M4).
     let machine = Machine::new(Platform::MacOs).with_encoder(Backend::VideoToolbox, H26X);
@@ -378,13 +390,16 @@ fn encoder_plan_ignores_backends_of_other_platforms() {
     assert!(
         plan.skipped
             .iter()
-            .all(|skipped| skipped.backend == Backend::VideoToolbox)
+            .all(|skipped| skipped.backend != Backend::Nvenc)
     );
 
     let machine = Machine::new(Platform::Other).with_encoder(Backend::Nvenc, CodecSet::ALL);
-    assert_eq!(
-        encoder_plan(&machine, Codec::H264, CodecSet::ALL),
-        Plan::default()
+    let plan = encoder_plan(&machine, Codec::H264, CodecSet::ALL);
+    assert!(plan.candidates.is_empty());
+    assert!(
+        plan.skipped
+            .iter()
+            .all(|skipped| skipped.backend != Backend::Nvenc)
     );
 }
 
@@ -547,6 +562,7 @@ fn decoder_plan_on_apple() {
     for platform in [Platform::MacOs, Platform::Ios] {
         let machine = Machine::new(platform)
             .with_decoder(Backend::VideoToolbox, CodecSet::ALL)
+            .with_decoder(Backend::OpenH264, H264)
             .with_decoder(Backend::SoftwareAv1, AV1);
         let plan = decoder_plan(&machine, Codec::Av1, HardwareDecode::Allowed);
         assert_eq!(
@@ -561,7 +577,13 @@ fn decoder_plan_on_apple() {
         // VideoToolbox is the OS framework, not a vendor decoder: it stays
         // when the vendor decoders are disabled.
         let plan = decoder_plan(&machine, Codec::H264, HardwareDecode::Disabled);
-        assert_eq!(candidates(&plan), [(Backend::VideoToolbox, Codec::H264)]);
+        assert_eq!(
+            candidates(&plan),
+            [
+                (Backend::VideoToolbox, Codec::H264),
+                (Backend::OpenH264, Codec::H264),
+            ]
+        );
     }
 }
 

@@ -16,8 +16,8 @@
 //! | Platform | Order | C++ |
 //! |---|---|---|
 //! | Windows | NVENC, AMF, Media Foundation, OpenH264 | `create_encoder` |
-//! | macOS, iOS | VideoToolbox | `VideoEncoderMac`, used without the factory |
-//! | Other | none | |
+//! | macOS, iOS | VideoToolbox, OpenH264 | `VideoEncoderMac`, used without the factory |
+//! | Other | OpenH264 | |
 //!
 //! The order is backend first, codec second: a machine whose NVIDIA card
 //! encodes only H.264 gets NVENC H.264 even when another backend could do
@@ -26,7 +26,7 @@
 //! others best first (AV1, H.265, H.264): [`codec_order`]. OpenH264 does
 //! H.264 only, whatever is preferred.
 //!
-//! Two things differ from the C++ on purpose:
+//! Three things differ from the C++ on purpose:
 //!
 //! - **An allowed set.** The C++ falls back to any codec. In 2.0 the
 //!   publisher encodes only what every viewer can decode
@@ -37,14 +37,17 @@
 //!   encoder for macOS falls back from AV1 to H.265 and nowhere else. Here
 //!   it walks [`codec_order`] like every backend, which tries the same two
 //!   first and then goes on to H.264 instead of failing.
+//! - **OpenH264 ends the chain everywhere,** not on Windows alone. It is the
+//!   same source on every system, and without it a machine whose framework
+//!   refuses a size has no video at all.
 //!
 //! # Decoding
 //!
 //! | Platform | Order, filtered by what each backend handles | C++ |
 //! |---|---|---|
 //! | Windows | NVDEC, AMF, Media Foundation, OpenH264, software AV1 | `create_decoder`, `create_software_decoder` |
-//! | macOS, iOS | VideoToolbox, software AV1 | `VideoDecoderIOS`, used without the factory |
-//! | Other | software AV1 | |
+//! | macOS, iOS | VideoToolbox, OpenH264, software AV1 | `VideoDecoderIOS`, used without the factory |
+//! | Other | OpenH264, software AV1 | |
 //!
 //! Per codec on Windows that is, as in C++: AV1 goes NVDEC, AMF, software
 //! AV1; H.265 goes NVDEC, AMF, Media Foundation; H.264 goes NVDEC, AMF,
@@ -81,7 +84,7 @@ pub enum Platform {
     /// iOS.
     Ios,
     /// Anything else (Linux: the server and the tools build there, and so
-    /// does the software decoder).
+    /// do the software codecs).
     Other,
 }
 
@@ -120,8 +123,8 @@ pub const fn encoder_order(platform: Platform) -> &'static [Backend] {
             Backend::MediaFoundation,
             Backend::OpenH264,
         ],
-        Platform::MacOs | Platform::Ios => &[Backend::VideoToolbox],
-        Platform::Other => &[],
+        Platform::MacOs | Platform::Ios => &[Backend::VideoToolbox, Backend::OpenH264],
+        Platform::Other => &[Backend::OpenH264],
     }
 }
 
@@ -138,8 +141,12 @@ pub const fn decoder_order(platform: Platform) -> &'static [Backend] {
             Backend::OpenH264,
             Backend::SoftwareAv1,
         ],
-        Platform::MacOs | Platform::Ios => &[Backend::VideoToolbox, Backend::SoftwareAv1],
-        Platform::Other => &[Backend::SoftwareAv1],
+        Platform::MacOs | Platform::Ios => &[
+            Backend::VideoToolbox,
+            Backend::OpenH264,
+            Backend::SoftwareAv1,
+        ],
+        Platform::Other => &[Backend::OpenH264, Backend::SoftwareAv1],
     }
 }
 

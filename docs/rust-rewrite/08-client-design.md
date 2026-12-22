@@ -678,7 +678,7 @@ the delay, and lets echo through in some seconds while it does.
 | Stream audio | WASAPI process loopback | ScreenCaptureKit audio | With ReplayKit |
 | Camera | Media Foundation | AVFoundation | AVFoundation |
 | Scale and convert | GPU | GPU | GPU |
-| Encode | Media Foundation hardware encoders first; NVENC and AMF directly for AV1 and lower latency; software H.264 last | VideoToolbox H.264/H.265 | VideoToolbox |
+| Encode | Media Foundation hardware encoders first; NVENC and AMF directly for AV1 and lower latency; software H.264 last | VideoToolbox H.264/H.265; software H.264 last | VideoToolbox; software H.264 last |
 
 The encoder thread asks the ported `VideoSendController` before encoding each
 frame (admission) and follows its bitrate decisions. Self-preview shows the
