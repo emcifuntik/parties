@@ -362,7 +362,10 @@ async fn the_live_share_dialog_says_whose_sound_goes_out_as_a_line_of_text() {
     // line of text beside the switch. No frame, no caret, and a press
     // opens nothing.
     let mut window = Window::on(&live.model);
-    assert_eq!(window.text("share-audio-scope"), "Everything on this PC");
+    assert_eq!(
+        window.text("share-audio-scope"),
+        "Everything on this computer"
+    );
     assert_eq!(window.made_of("share-audio-scope"), ("Text".to_owned(), 0));
     assert!(window.has_class("share-audio-scope", "fixed"));
     assert!(!window.has_class("share-audio-scope", "inert"));

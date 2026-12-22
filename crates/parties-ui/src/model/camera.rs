@@ -98,7 +98,7 @@ mod tests {
             Some("Looking for cameras")
         );
         let none = menu(&[], None, false);
-        assert_eq!(none.empty_line(), Some("No camera found on this PC"));
+        assert_eq!(none.empty_line(), Some("No camera found on this computer"));
         assert_eq!(none.chosen(), None);
     }
 }

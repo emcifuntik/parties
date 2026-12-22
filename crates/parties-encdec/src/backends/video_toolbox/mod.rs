@@ -1,79 +1,83 @@
-//! Apple VideoToolbox on macOS and iOS: decoding of H.264, H.265 and AV1.
-//! **The encoder is not here yet**; only its rate-limit arithmetic, which
-//! needs no device, is.
+//! Apple VideoToolbox on macOS and iOS: decoding of H.264, H.265 and AV1,
+//! encoding of H.264 and H.265.
 //!
 //! # What is here
 //!
-//! - `decoder` (Apple systems): [`VideoToolboxDecoder`] and its factory,
+//! - `decoder` (Apple systems): `VideoToolboxDecoder` and its factory,
 //!   port of `encdec/src/apple/VideoDecoderIOS.mm`. Its pictures stay in
 //!   the CoreVideo buffers they were decoded into, for a renderer that
 //!   draws those, or are copied into memory.
-//! - [`data_rate_limits`], the arithmetic of
-//!   `VideoEncoderMac::apply_rate_limits` in
-//!   `encdec/src/apple/video_encoder_macos.mm`.
+//! - `encoder` (Apple systems): `VideoToolboxEncoder` and its factory,
+//!   port of `encdec/src/apple/video_encoder_macos.mm`.
+//! - [`RateGuard`]: when a frame is left out, for the system does not hold
+//!   the bitrate at any price.
 //! - The bitstream work of the two Apple files is in [`crate::bitstream`]:
 //!   parameter sets, Annex B to and from length-prefixed units, the `av1C`
 //!   record.
-//!
-//! # What goes here in a later pass
-//!
-//! **The encoder**, port of `encdec/src/apple/video_encoder_macos.mm` and
-//! `encdec/include/encdec/apple/video_encoder_macos.h`: an
-//! [`EncoderFactory`](crate::registry::EncoderFactory) for
-//! [`Backend::VideoToolbox`](crate::codec::Backend::VideoToolbox) taking
-//! [`Surface::PixelBuffer`](crate::frame::Surface::PixelBuffer) frames. A
-//! hardware compression session, real-time, no frame reordering, host-clock
-//! presentation times, the average bitrate with the windows of
-//! [`data_rate_limits`] (and the one-second window alone when the short one
-//! is refused), and output converted to Annex B with the parameter sets in
-//! front of keyframes.
 
 #[cfg(target_vendor = "apple")]
 mod decoder;
+#[cfg(target_vendor = "apple")]
+mod encoder;
 
 #[cfg(target_vendor = "apple")]
 pub use self::decoder::{
     CoreVideoBuffer, VideoToolboxDecoder, VideoToolboxDecoderFactory, hardware_decodes,
 };
-use crate::rate_control::make_stream_cbr_rate_control;
+#[cfg(target_vendor = "apple")]
+pub use self::encoder::{VideoToolboxEncoder, VideoToolboxEncoderFactory};
 
-/// The two windows of `kVTCompressionPropertyKey_DataRateLimits`, each a
-/// number of bytes over a number of seconds.
+/// How long a stream may run ahead of its bitrate, in seconds. A keyframe
+/// of a full page of text fits.
+const MOST_AHEAD_SECONDS: f64 = 1.0;
+
+/// The rate the guard counts with, as a multiple of the bitrate: an encoder
+/// that is a little above its target for a while is no reason to leave out
+/// frames.
+const TOLERANCE: f64 = 1.25;
+
+/// Leaves out frames when a stream has run a second ahead of its bitrate.
 ///
-/// Without them the average bitrate is a hint that VideoToolbox exceeds
-/// freely. The windows are real-time only when the frames carry host-clock
-/// presentation times.
+/// VideoToolbox aims at an average and keeps it on what people share, but
+/// on pictures it cannot make small enough (snow, confetti) it goes on at
+/// ten times the rate. This is the bound the other encoders keep by
+/// themselves, and what OpenH264 does too: fewer pictures, not more bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DataRateLimits {
-    /// The VBV in bytes.
-    pub vbv_bytes: i32,
-    /// The time the VBV takes to drain at the bitrate, in seconds: about
-    /// two frame intervals. A frame, keyframes included, never needs more
-    /// link time than this.
-    pub vbv_seconds: f64,
-    /// The bitrate in bytes per second.
-    pub second_bytes: i32,
-    /// The length of the second window: one second, which bounds the
-    /// average.
-    pub second_seconds: f64,
+pub struct RateGuard {
+    /// The bitrate in bits per second.
+    bitrate: f64,
+    /// The bits that were sent and that the rate has not paid for yet.
+    ahead: f64,
+    /// When that was counted, in microseconds.
+    counted_at: i64,
 }
 
-/// The data-rate windows of a stream of `bitrate` bits per second at `fps`
-/// frames per second, from the stream policy of [`crate::rate_control`].
-///
-/// `None` for a bitrate of 0, where the C++ divides by zero. The byte
-/// counts are 32-bit signed numbers because that is what VideoToolbox
-/// takes; an eighth of a `u32` always fits one.
-#[must_use]
-pub fn data_rate_limits(bitrate: u32, fps: u32) -> Option<DataRateLimits> {
-    if bitrate == 0 {
-        return None;
+impl RateGuard {
+    /// A guard of a stream of `bitrate` bits per second that begins at 0.
+    #[must_use]
+    pub fn new(bitrate: u32) -> Self {
+        Self {
+            bitrate: f64::from(bitrate),
+            ahead: 0.0,
+            counted_at: 0,
+        }
     }
-    let rate_control = make_stream_cbr_rate_control(bitrate, fps);
-    Some(DataRateLimits {
-        vbv_bytes: (rate_control.vbv_buffer_size / 8).cast_signed(),
-        vbv_seconds: f64::from(rate_control.vbv_buffer_size) / f64::from(bitrate),
-        second_bytes: (rate_control.peak_bitrate / 8).cast_signed(),
-        second_seconds: 1.0,
-    })
+
+    /// The stream goes on with another bitrate.
+    pub fn set_bitrate(&mut self, bitrate: u32) {
+        self.bitrate = f64::from(bitrate);
+    }
+
+    /// Whether the frame at `now`, in microseconds, is encoded.
+    pub fn admits(&mut self, now: i64) -> bool {
+        let passed = now.saturating_sub(self.counted_at).max(0) as f64 / 1e6;
+        self.counted_at = self.counted_at.max(now);
+        self.ahead = (self.ahead - passed * self.bitrate * TOLERANCE).max(0.0);
+        self.ahead <= self.bitrate * MOST_AHEAD_SECONDS
+    }
+
+    /// An access unit of `bytes` came out.
+    pub fn sent(&mut self, bytes: usize) {
+        self.ahead += bytes as f64 * 8.0;
+    }
 }

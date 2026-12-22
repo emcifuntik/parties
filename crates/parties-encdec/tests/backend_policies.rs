@@ -9,7 +9,7 @@ use parties_encdec::backends::amf::{
     MIN_QUERY_TIMEOUT_MS, hevc_vbv_outside_reinit_ratio, query_timeout_ms_for_fps,
 };
 use parties_encdec::backends::media_foundation::vbv_bytes;
-use parties_encdec::backends::video_toolbox::data_rate_limits;
+use parties_encdec::backends::video_toolbox::RateGuard;
 use parties_encdec::rate_control::{STREAM_VBV_MIN_BITS, make_stream_cbr_rate_control};
 
 // ── AMF ──────────────────────────────────────────────────────────────────
@@ -105,45 +105,54 @@ fn media_foundation_vbv_is_in_bytes() {
 
 // ── VideoToolbox ─────────────────────────────────────────────────────────
 
-/// `apply_rate_limits`: the VBV over its own duration, and the bitrate
-/// over one second.
+/// A stream at its rate, and a quarter above it, loses no frame; neither
+/// does one that begins with a keyframe of most of a second.
 #[test]
-fn video_toolbox_windows_follow_the_stream_policy() {
-    let limits = data_rate_limits(6_000_000, 30).expect("a bitrate");
-    // 400 000 bits of VBV: 50 000 bytes over two frame intervals.
-    assert_eq!(limits.vbv_bytes, 50_000);
-    assert!((limits.vbv_seconds - 2.0 / 30.0).abs() < 1e-9);
-    assert_eq!(limits.second_bytes, 750_000);
-    assert!((limits.second_seconds - 1.0).abs() < f64::EPSILON);
+fn video_toolbox_guard_leaves_a_stream_near_its_rate_alone() {
+    for share in [1.0, 1.2] {
+        let mut guard = RateGuard::new(6_000_000);
+        guard.sent(600_000);
+        for frame in 0..3_000_i64 {
+            assert!(guard.admits(frame * 33_333), "{share}: frame {frame}");
+            guard.sent((25_000.0 * share) as usize);
+        }
+    }
 }
 
-/// At the floor of the VBV the short window is longer than two frame
-/// intervals: the floor is there so that a keyframe fits at all.
+/// What takes ten times the rate comes out at the rate, with a second of it
+/// in advance at the most and one frame.
 #[test]
-fn video_toolbox_short_window_at_the_vbv_floor() {
-    let limits = data_rate_limits(200_000, 30).expect("a bitrate");
-    assert_eq!(limits.vbv_bytes, (STREAM_VBV_MIN_BITS / 8).cast_signed());
-    assert!((limits.vbv_seconds - 0.25).abs() < 1e-9);
-    assert_eq!(limits.second_bytes, 25_000);
+fn video_toolbox_guard_bounds_what_cannot_be_made_small() {
+    let mut guard = RateGuard::new(6_000_000);
+    let mut bytes = 0_usize;
+    let mut longest = 0;
+    let mut out = 0;
+    for frame in 0..300_i64 {
+        if guard.admits(frame * 33_333) {
+            guard.sent(250_000);
+            bytes += 250_000;
+            out = 0;
+        } else {
+            out += 1;
+            longest = longest.max(out);
+        }
+    }
+    // Ten seconds at a quarter above the rate, and the second in advance.
+    assert!(bytes <= 750_000 * 14, "{bytes}");
+    assert!(bytes >= 750_000 * 10, "{bytes}");
+    assert!(longest <= 9, "{longest} frames in a row");
 }
 
+/// A lower rate counts from the moment it is set, and time that goes
+/// backwards counts for nothing.
 #[test]
-fn video_toolbox_frame_rate_zero_is_30() {
-    assert_eq!(
-        data_rate_limits(2_000_000, 0),
-        data_rate_limits(2_000_000, 30)
-    );
-}
-
-/// Where the C++ divides by zero or wraps a 32-bit signed number.
-#[test]
-fn video_toolbox_ends_of_the_input() {
-    assert_eq!(data_rate_limits(0, 30), None);
-    let limits = data_rate_limits(u32::MAX, 1).expect("a bitrate");
-    assert_eq!(limits.vbv_bytes, (u32::MAX / 8).cast_signed());
-    assert_eq!(limits.second_bytes, (u32::MAX / 8).cast_signed());
-    assert!(limits.vbv_seconds.is_finite() && limits.vbv_seconds > 0.0);
-    let limits = data_rate_limits(1, u32::MAX).expect("a bitrate");
-    assert!(limits.vbv_seconds.is_finite());
-    assert_eq!(limits.second_bytes, 0);
+fn video_toolbox_guard_follows_the_rate_and_the_clock() {
+    let mut guard = RateGuard::new(8_000_000);
+    guard.sent(900_000);
+    assert!(guard.admits(0));
+    guard.set_bitrate(1_000_000);
+    assert!(!guard.admits(0));
+    assert!(!guard.admits(-5_000_000));
+    assert!(!guard.admits(4_900_000));
+    assert!(guard.admits(5_000_000));
 }

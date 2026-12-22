@@ -946,7 +946,7 @@ pub(crate) fn passkey_wait() -> KeyWait {
         kind: KeyKind::Passkey,
         title: msg::key_wait_unlock_passkey().to_owned(),
         line: "Windows Hello is asking for your face, fingerprint or PIN".to_owned(),
-        note: "Needed once on this PC".to_owned(),
+        note: "Needed once on this computer".to_owned(),
         another_key: true,
     }
 }

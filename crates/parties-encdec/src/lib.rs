@@ -8,7 +8,7 @@
 //! and NVDEC (on `parties-nvcodec`) and AMF encoding and decoding (on
 //! `parties-amf`). NVENC and NVDEC have run on a GPU, in the client and
 //! in the ignored tests; of AMF only the H.264 decoder has. On a Mac
-//! VideoToolbox decodes; its encoder is still to come. [`backends`] says
+//! VideoToolbox encodes and decodes. [`backends`] says
 //! what goes where and what ran.
 //!
 //! | Module | C++ unit | What it holds |
@@ -25,7 +25,7 @@
 //! | [`probe`] | The adapter checks of `factory.cpp`'s callers | The display adapters and their vendors, listed through DXGI without a device |
 //! | [`bitstream`] | Helpers inside `mft_encoder.cpp`, `VideoDecoderIOS.mm`, `video_encoder_macos.mm` | Annex B and OBU helpers |
 //! | [`convert`] | The pixel loops of `openh264_encoder.cpp` and `mft_decoder.cpp` | BGRA to I420, NV12 to and from I420, padding |
-//! | [`backends`] | `encdec/src/*/` | OpenH264, Media Foundation, NVENC and NVDEC, AMF, VideoToolbox decoding, the software AV1 decoder, what the vendor backends share (`vendor`), and the seams and policies of the backends still to come |
+//! | [`backends`] | `encdec/src/*/` | OpenH264, Media Foundation, NVENC and NVDEC, AMF, VideoToolbox, the software AV1 decoder, what the vendor backends share (`vendor`), and the seams and policies of the backends still to come |
 //! | `card` (Windows) | The `native_*` fields of `DecodedFrame` | A decoded picture that stays on the graphics card: the shared textures and their lease |
 //! | [`limits`] | | The named bounds |
 //!
@@ -68,8 +68,8 @@
 //!
 //! - `backends::software_av1`, around the AV1 decoder's C-style interface;
 //! - `backends::openh264`, around OpenH264's table of function pointers;
-//! - `backends::video_toolbox::decoder`, calls into VideoToolbox, CoreMedia
-//!   and CoreVideo (macOS and iOS);
+//! - `backends::video_toolbox::{decoder, encoder}`, calls into VideoToolbox,
+//!   CoreMedia and CoreVideo (macOS and iOS);
 //! - `backends::d3d11` (the staging texture of OpenH264's texture input, and
 //!   the texture creation, copies and device checks of the vendor
 //!   encoders, and the device of the AMF and Media Foundation decoders),

@@ -34,7 +34,7 @@ impl MusicMenu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MusicChoice {
     pub id: u32,
-    /// "Everything this PC plays", or what the application is called.
+    /// "Everything this computer plays", or what the application is called.
     pub name: String,
     /// Everything the computer plays, not one application.
     pub system: bool,
@@ -100,7 +100,7 @@ mod tests {
             room: "General".to_owned(),
             sources: vec![MusicChoice {
                 id: 1,
-                name: "Everything this PC plays".to_owned(),
+                name: "Everything this computer plays".to_owned(),
                 system: true,
             }],
             looking: false,

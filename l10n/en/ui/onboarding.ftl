@@ -75,7 +75,7 @@ restore-title-passkey = Unlock with your passkey
 restore-title-hardware = Unlock with your hardware key
 restore-line = Bring back a key you already have. Choose how you kept it.
 restore-line-phrase = Your key is missing from this device's keystore. Its phrase brings it back.
-restore-line-passkey = Your key is kept in a passkey. This PC needs it once.
+restore-line-passkey = Your key is kept in a passkey. This computer needs it once.
 restore-line-hardware = Your key is on a hardware key. Each start of Parties needs it once.
 
 # On the button that goes on.

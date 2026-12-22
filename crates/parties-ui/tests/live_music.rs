@@ -137,7 +137,7 @@ async fn music_is_chosen_shared_heard_turned_down_and_stopped() {
             .iter()
             .map(|source| (source.name.as_str(), source.system))
             .collect::<Vec<_>>(),
-        [("Everything this PC plays", true), ("Radio", false)]
+        [("Everything this computer plays", true), ("Radio", false)]
     );
     assert_eq!(menu.chosen().map(|source| source.system), Some(true));
     // Nothing is captured, and nothing plays, before "Share music".

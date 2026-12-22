@@ -1,6 +1,6 @@
 ### Sharing a screen, a camera or music, and watching one.
 
-# Under "No camera found on this PC".
+# Under "No camera found on this computer".
 camera-connect-one = Connect one, then look again.
 
 share-resolution = Resolution
@@ -128,7 +128,7 @@ share-windows-count = { $count ->
 }
 
 camera-looking = Looking for cameras
-camera-none = No camera found on this PC
+camera-none = No camera found on this computer
 
 # The two tabs of the dialog: what can be shared.
 share-tab-screens = Screens
@@ -147,11 +147,11 @@ share-screen-main = { $width } × { $height }, main
 share-pattern = { $width } × { $height }, { $fps } fps
 
 # What can be shared as music.
-music-everything = Everything this PC plays
+music-everything = Everything this computer plays
 
 music-unnamed = An application
 
 # Whose sound goes with a share.
-share-sound-everything = Everything on this PC
+share-sound-everything = Everything on this computer
 
 share-sound-window = This window only

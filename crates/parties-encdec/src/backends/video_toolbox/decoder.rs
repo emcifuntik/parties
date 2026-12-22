@@ -107,6 +107,11 @@ impl CoreVideoBuffer {
         CFRetained::as_ptr(&self.0).as_ptr().cast()
     }
 
+    /// The buffer, for the encoder, which holds it while it reads it.
+    pub(super) fn retained(&self) -> CFRetained<CVPixelBuffer> {
+        self.0.clone()
+    }
+
     /// The width and the height of the buffer, which is at least as large
     /// as the picture in it.
     #[must_use]

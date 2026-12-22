@@ -42,7 +42,7 @@
 //! | AMF | `average_bitrate` (also the peak), `vbv_buffer_size`, `max_frame_bits` |
 //! | Media Foundation | `average_bitrate`, `vbv_buffer_size` in bytes ([`crate::backends::media_foundation::vbv_bytes`]) |
 //! | OpenH264 | `average_bitrate` (also the maximum bitrate); it has no VBV, frame skipping bounds it |
-//! | VideoToolbox | `average_bitrate` and the data-rate windows derived from the VBV ([`crate::backends::video_toolbox::data_rate_limits`]) |
+//! | VideoToolbox | None: the bitrate as its average. Its hard limits cost half the rate and bounded nothing (`backends::video_toolbox`), a guard leaves out frames instead ([`crate::backends::video_toolbox::RateGuard`]) |
 
 /// The rate control of one stream. All values are in bits, per second for
 /// the bitrates (`StreamRateControl`).

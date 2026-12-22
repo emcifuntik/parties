@@ -321,7 +321,7 @@ fn a_row_of_the_stream_menu_asks_what_to_share() {
             "60 fps",
             "Automatic",
             true,
-            "Everything on this PC",
+            "Everything on this computer",
             true
         )
     );
@@ -2064,7 +2064,7 @@ fn a_machine_without_a_camera_says_so_and_starts_nothing() {
     let menu = camera_menu(&view, &sources);
     assert!(!menu.looking && menu.cameras.is_empty());
     assert_eq!(menu.chosen(), None);
-    assert_eq!(menu.empty_line(), Some("No camera found on this PC"));
+    assert_eq!(menu.empty_line(), Some("No camera found on this computer"));
     // The command starts nothing, and the menu stays to say why.
     assert!(go(&mut view, &sources, Command::StartCamera).is_empty());
     assert!(view.camera.is_some() && view.toasts.is_empty());
@@ -3020,7 +3020,10 @@ fn the_music_row_opens_a_menu_of_the_computer_and_its_applications() {
             .iter()
             .map(|source| (source.id, source.name.as_str(), source.system))
             .collect::<Vec<_>>(),
-        [(1, "Everything this PC plays", true), (2, "Tern", false)]
+        [
+            (1, "Everything this computer plays", true),
+            (2, "Tern", false)
+        ]
     );
     assert_eq!(menu.selected, Some(1));
 

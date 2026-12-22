@@ -755,8 +755,8 @@ fn video_toolbox() -> Option<CodecSet> {
 /// machine has an NVIDIA adapter, AMF when it has an AMD adapter (each
 /// reporting every codec: the driver has the last word at `create`), Media
 /// Foundation (the encoder only with a hardware adapter); on macOS the
-/// VideoToolbox decoder with what the machine decodes; everywhere the
-/// software backends. Listing them touches no GPU and loads no vendor
+/// VideoToolbox decoder with what the machine decodes, and its encoder of
+/// H.264 and H.265; everywhere the software backends. Listing them touches no GPU and loads no vendor
 /// library.
 #[test]
 fn builtin_registry_holds_only_what_is_implemented() {
@@ -798,6 +798,9 @@ fn builtin_registry_holds_only_what_is_implemented() {
             }
             Backend::Nvenc => nvidia,
             Backend::Amf => amd,
+            Backend::VideoToolbox if cfg!(target_vendor = "apple") => {
+                Some(CodecSet::of(Codec::H264).with(Codec::H265))
+            }
             _ => None,
         };
         assert_eq!(
@@ -811,7 +814,7 @@ fn builtin_registry_holds_only_what_is_implemented() {
 /// The encoder plan of the built-in registry, at plan level only (nothing
 /// is made): the vendor encoders first, in the order of `factory.cpp`
 /// (NVENC, AMF, Media Foundation, OpenH264), each with every allowed codec,
-/// the preferred one first.
+/// the preferred one first; VideoToolbox on a Mac.
 #[test]
 fn builtin_encoder_plan_puts_the_vendor_encoders_first() {
     use parties_encdec::probe::{GpuVendor, adapters, has_hardware, has_vendor};
@@ -836,6 +839,15 @@ fn builtin_encoder_plan_puts_the_vendor_encoders_first() {
             for codec in [Codec::Av1, Codec::H265, Codec::H264] {
                 expected.push(Candidate { backend, codec });
             }
+        }
+    }
+    if cfg!(target_vendor = "apple") {
+        // No Mac encodes AV1.
+        for codec in [Codec::H265, Codec::H264] {
+            expected.push(Candidate {
+                backend: Backend::VideoToolbox,
+                codec,
+            });
         }
     }
     if cfg!(feature = "software-h264") {

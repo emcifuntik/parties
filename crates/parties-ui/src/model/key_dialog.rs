@@ -60,7 +60,7 @@ pub struct KeyWait {
     pub title: String,
     /// "Windows Hello is asking for your face, fingerprint or PIN".
     pub line: String,
-    /// "Needed once on this PC", "Signing in to Night Shift".
+    /// "Needed once on this computer", "Signing in to Night Shift".
     pub note: String,
     /// Whether another key can be used instead.
     pub another_key: bool,

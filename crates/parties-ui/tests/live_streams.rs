@@ -344,7 +344,7 @@ async fn a_machine_without_a_camera_says_so_in_the_menu() {
         .await;
     let menu = state.camera_menu.expect("the camera menu");
     assert!(menu.cameras.is_empty());
-    assert_eq!(menu.empty_line(), Some("No camera found on this PC"));
+    assert_eq!(menu.empty_line(), Some("No camera found on this computer"));
     assert_eq!(menu.chosen(), None);
 
     // There is nothing to start: the command does nothing, the menu stays.

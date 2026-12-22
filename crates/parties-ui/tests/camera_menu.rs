@@ -172,7 +172,7 @@ fn a_machine_without_a_camera_says_so_and_offers_no_start() {
     });
     assert_eq!(
         shell.text("camera-empty-line"),
-        "No camera found on this PC"
+        "No camera found on this computer"
     );
     assert_eq!(
         shell.text("camera-empty-hint"),

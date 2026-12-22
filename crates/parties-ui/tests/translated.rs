@@ -179,7 +179,7 @@ const SAMPLES: &[&str] = &[
     "last used today",
     "last used yesterday",
     "linked to 3 of 4 parties",
-    "Needed once on this PC",
+    "Needed once on this computer",
     "Signing in to Night Shift",
     "YubiKey 5C NFC is blinking",
     "Windows Hello is asking for your face, fingerprint or PIN",

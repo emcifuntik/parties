@@ -324,9 +324,12 @@ fn a_scope_of_the_sound_that_follows_from_the_share_is_a_line_of_text() {
 
     // The scope of a screen is said the same way.
     let picker = state.share.as_mut().expect("the dialog is open");
-    picker.audio_scope = "Everything on this PC".to_owned();
+    picker.audio_scope = "Everything on this computer".to_owned();
     let mut shell = Harness::with(state);
-    assert_eq!(shell.text("share-audio-scope"), "Everything on this PC");
+    assert_eq!(
+        shell.text("share-audio-scope"),
+        "Everything on this computer"
+    );
     let wide = shell.bounds("share-audio-scope");
     assert!(wide.0 + wide.2 <= dialog.0 + dialog.2 - 24.0);
 
@@ -335,7 +338,10 @@ fn a_scope_of_the_sound_that_follows_from_the_share_is_a_line_of_text() {
     assert!(!shell.has_class("share-audio", "on"));
     assert!(shell.has_class("share-audio-scope", "inert"));
     assert!(shell.has_class("share-audio-scope", "fixed"));
-    assert_eq!(shell.text("share-audio-scope"), "Everything on this PC");
+    assert_eq!(
+        shell.text("share-audio-scope"),
+        "Everything on this computer"
+    );
     shell.click("share-audio-scope");
     assert_eq!(shell.model.snapshot().open_list, None);
 }

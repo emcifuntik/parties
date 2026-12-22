@@ -153,7 +153,7 @@ video-camera = Camera
 video-camera-hint = Your camera is sent to the room only while it is on. Changes apply right away, even mid-call.
 video-codec = Preferred codec
 video-encoder = Encoder
-video-encoder-hint = Detected on this PC. Falls back to software when busy.
+video-encoder-hint = Detected on this computer. Falls back to software when busy.
 video-bitrate = Bitrate
 video-share-audio = Share audio by default
 video-share-audio-hint = Send the sound of the shared window or screen.
@@ -199,7 +199,7 @@ voice-microphone-not-allowed = Microphone not allowed
 video-no-camera = No camera
 
 # In the field of the video encoder.
-video-looking-for-encoder = Checking this PC
+video-looking-for-encoder = Checking this computer
 
 video-no-encoder = No encoder was found
 storage-nothing-kept = Nothing kept right now

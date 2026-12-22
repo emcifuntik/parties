@@ -78,7 +78,7 @@ fn the_music_row_opens_a_menu_of_what_plays_sound() {
     // under the other inside the dialog and above the buttons.
     assert_eq!(
         shell.text("music-source-1-name"),
-        "Everything this PC plays"
+        "Everything this computer plays"
     );
     assert_eq!(shell.text("music-source-2-name"), "Spotify");
     assert!(shell.has_class("music-source-1", "current"));

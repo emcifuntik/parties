@@ -688,6 +688,13 @@ the delay, and lets echo through in some seconds while it does.
 | Scale and convert | GPU | GPU | GPU |
 | Encode | Media Foundation hardware encoders first; NVENC and AMF directly for AV1 and lower latency; software H.264 last | VideoToolbox H.264/H.265; software H.264 last | VideoToolbox; software H.264 last |
 
+On a Mac the average bitrate is the only rate control given to VideoToolbox,
+keyframes get a quarter of it, and a guard leaves out frames once a stream is
+a second ahead of its rate. The two hard limits of 1.x are gone: on an Apple
+M5 they left a third to two thirds of the bitrate unused, cost 2 to 9 dB and
+bounded no frame (2026-12-22, `backends::video_toolbox` has the figures). A
+frame of 1440 lines takes about 7.5 ms to encode.
+
 The encoder thread asks the ported `VideoSendController` before encoding each
 frame (admission) and follows its bitrate decisions. Self-preview shows the
 captured frame directly instead of decoding the encoder's output.
