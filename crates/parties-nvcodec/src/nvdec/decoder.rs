@@ -11,27 +11,6 @@ use crate::cuda::Context;
 use crate::error::{Error, Result};
 use crate::sys::cuvid as sys;
 
-/// Where a decoder puts its pictures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SurfaceFormat {
-    /// NV12 in the decoder's own surfaces, cropped and scaled by its output
-    /// stage and reached by mapping ([`Decoder::map`]).
-    Nv12,
-    /// NV12 written straight into surfaces the application registers, with
-    /// no output stage. Needs a driver with the opaque-output entry points
-    /// and is used by the Direct3D 12 path.
-    Nv12Opaque,
-}
-
-impl SurfaceFormat {
-    const fn raw(self) -> sys::cudaVideoSurfaceFormat {
-        match self {
-            SurfaceFormat::Nv12 => sys::cudaVideoSurfaceFormat_NV12,
-            SurfaceFormat::Nv12Opaque => sys::cudaVideoSurfaceFormat_NV12_Opaque,
-        }
-    }
-}
-
 /// How the output stage treats interlaced pictures. Progressive streams
 /// (every stream of Parties) are not touched by any of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -95,16 +74,14 @@ pub struct DecoderConfig {
     /// How many decode surfaces to allocate: at least what the sequence
     /// asks for.
     pub decode_surfaces: u32,
-    /// Where the pictures go.
-    pub output: SurfaceFormat,
     /// The part of the coded picture the output stage keeps. `None` keeps
-    /// all of it. Ignored for opaque output, which has no output stage.
+    /// all of it.
     pub display_area: Option<DisplayArea>,
     /// The width of an output picture.
     pub target_width: u32,
     /// The height of an output picture.
     pub target_height: u32,
-    /// How many pictures can be mapped at once. Zero for opaque output.
+    /// How many pictures can be mapped at once.
     pub output_surfaces: u32,
     /// The largest coded width the decoder may be reconfigured to without
     /// being made again; zero for the coded width. The decoder's memory is
@@ -127,11 +104,6 @@ pub struct Decoder {
     context: Context,
     raw: NonNull<c_void>,
     config: DecoderConfig,
-    /// The surfaces registered for opaque output. Declared after nothing
-    /// that uses them: `Drop` destroys the decoder first, then the fields
-    /// drop.
-    #[cfg(windows)]
-    registered: Vec<crate::cuda::interop::VideoArray>,
 }
 
 // SAFETY: the decoder handle is not tied to a thread; it needs its CUDA
@@ -150,8 +122,8 @@ impl Decoder {
         if !(8..=16).contains(&config.bit_depth) {
             return Err(Error::InvalidArgument("bit depth"));
         }
-        let area = match (config.output, config.display_area) {
-            (SurfaceFormat::Nv12, Some(area)) if area.is_set() => {
+        let area = match config.display_area {
+            Some(area) if area.is_set() => {
                 let edge = |value: i32| {
                     i16::try_from(value).map_err(|_| Error::InvalidArgument("display area"))
                 };
@@ -173,7 +145,7 @@ impl Decoder {
             ulCreationFlags: config.engine.raw(),
             bitDepthMinus8: config.bit_depth - 8,
             display_area: area,
-            OutputFormat: config.output.raw(),
+            OutputFormat: sys::cudaVideoSurfaceFormat_NV12,
             DeinterlaceMode: config.deinterlace.raw(),
             ulTargetWidth: config.target_width,
             ulTargetHeight: config.target_height,
@@ -193,8 +165,6 @@ impl Decoder {
             context: context.clone(),
             raw,
             config: *config,
-            #[cfg(windows)]
-            registered: Vec::new(),
         })
     }
 
@@ -217,12 +187,7 @@ impl Decoder {
 
     /// Maps a decoded picture: its NV12 planes in device memory, after the
     /// output stage. The picture is unmapped when the value is dropped.
-    ///
-    /// Only for [`SurfaceFormat::Nv12`] output.
     pub fn map(&mut self, info: &DisplayInfo) -> Result<MappedFrame<'_>> {
-        if self.config.output != SurfaceFormat::Nv12 {
-            return Err(Error::InvalidArgument("opaque output is not mapped"));
-        }
         if u32::try_from(info.picture_index).is_ok_and(|index| index >= self.config.decode_surfaces)
             || info.picture_index < 0
         {
@@ -257,65 +222,6 @@ impl Decoder {
             device,
             pitch,
         })
-    }
-
-    /// Registers the surfaces opaque output writes into, and takes them
-    /// over: they are released after the decoder.
-    #[cfg(windows)]
-    pub(crate) fn register_surfaces(
-        &mut self,
-        surfaces: Vec<crate::cuda::interop::VideoArray>,
-    ) -> Result<()> {
-        let Some(register) = self.cuvid.fns().register_decode_surfaces else {
-            return Err(Error::Unsupported(
-                "the driver has no opaque decode output".into(),
-            ));
-        };
-        let mut arrays: Vec<_> = surfaces.iter().map(|surface| surface.raw()).collect();
-        let mut info = sys::CUVIDREGISTERDECODESURFACESINFO {
-            ulNumDecodeSurfaces: u32::try_from(arrays.len())
-                .map_err(|_| Error::InvalidArgument("too many surfaces"))?,
-            pDecodeSurfaces: arrays.as_mut_ptr(),
-            ..Default::default()
-        };
-        let _bound = self.context.bind()?;
-        // SAFETY: the decoder is live, the context is current, and `info`
-        // names `arrays.len()` live arrays of this context, which `self`
-        // keeps alive from here on.
-        let code = unsafe { register(self.raw.as_ptr(), &mut info) };
-        self.cuvid.check("cuvidRegisterDecodeSurfaces", code)?;
-        self.registered = surfaces;
-        Ok(())
-    }
-
-    /// The registered surface a picture index names.
-    #[cfg(windows)]
-    pub(crate) fn registered_surface(
-        &self,
-        picture_index: i32,
-    ) -> Option<&crate::cuda::interop::VideoArray> {
-        self.registered.get(usize::try_from(picture_index).ok()?)
-    }
-
-    /// Queues the decoding of one picture on `stream`, into its registered
-    /// surface.
-    #[cfg(windows)]
-    pub(crate) fn decode_async(
-        &mut self,
-        picture: &mut PictureParams<'_>,
-        stream: &crate::cuda::interop::Stream,
-    ) -> Result<()> {
-        let Some(decode) = self.cuvid.fns().decode_picture_async else {
-            return Err(Error::Unsupported(
-                "the driver has no opaque decode output".into(),
-            ));
-        };
-        let _bound = self.context.bind()?;
-        // SAFETY: the decoder is live with registered surfaces, the context
-        // is current, the parameters come from the parser, and the stream
-        // belongs to the same context.
-        let code = unsafe { decode(self.raw.as_ptr(), picture.as_raw(), stream.raw()) };
-        self.cuvid.check("cuvidDecodePictureAsync", code)
     }
 }
 
@@ -378,10 +284,48 @@ impl MappedFrame<'_> {
         self.height().div_ceil(2) as usize
     }
 
-    /// The address of the luma plane in device memory.
+    /// The address of the chroma plane in device memory. It follows the
+    /// luma plane, which occupies an even number of rows.
+    fn chroma_address(&self) -> u64 {
+        self.device + u64::from(self.pitch) * ((u64::from(self.height()) + 1) & !1)
+    }
+
+    /// Copies the picture into two textures of its size, on the GPU, and
+    /// waits until they are complete.
+    ///
+    /// This is the one copy of the Direct3D 12 path.
     #[cfg(windows)]
-    pub(crate) fn device_address(&self) -> u64 {
-        self.device
+    pub(crate) fn copy_to_textures(
+        &self,
+        stream: &crate::cuda::interop::Stream,
+        luma: &crate::cuda::interop::ImportedTexture,
+        chroma: &crate::cuda::interop::ImportedTexture,
+    ) -> Result<()> {
+        let pitch = self.pitch as usize;
+        // SAFETY: the mapping holds the two planes at these addresses, and
+        // the textures were made for the size of the picture. Everything
+        // outlives the copies: the stream is waited for below, whatever
+        // became of the second copy.
+        let queued = unsafe {
+            stream
+                .copy_to_texture(
+                    self.device,
+                    pitch,
+                    luma,
+                    self.width() as usize,
+                    self.height() as usize,
+                )
+                .and_then(|()| {
+                    stream.copy_to_texture(
+                        self.chroma_address(),
+                        pitch,
+                        chroma,
+                        self.chroma_row_bytes(),
+                        self.chroma_rows(),
+                    )
+                })
+        };
+        queued.and(stream.synchronize())
     }
 
     /// Copies the picture to host memory, without padding: `luma` receives
@@ -398,14 +342,11 @@ impl MappedFrame<'_> {
         // SAFETY: the mapping holds `height` luma rows at `pitch` bytes
         // each; the copy checks that a row fits the pitch.
         unsafe { context.copy_device_to_host(self.device, pitch, luma, width, height) }?;
-        // The chroma plane follows the luma plane, which occupies an even
-        // number of rows.
-        let chroma_offset = (pitch as u64) * ((self.height() as u64 + 1) & !1);
-        // SAFETY: the mapping holds the chroma plane at that offset, half
+        // SAFETY: the mapping holds the chroma plane at that address, half
         // as many rows at the same pitch.
         unsafe {
             context.copy_device_to_host(
-                self.device + chroma_offset,
+                self.chroma_address(),
                 pitch,
                 chroma,
                 self.chroma_row_bytes(),

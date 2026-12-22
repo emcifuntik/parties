@@ -22,12 +22,14 @@ use windows::core::Interface;
 
 use super::com::{self, MfRuntime, failure};
 use super::{aperture_from_blob, nv12_output_layout, unpack_pair, visible_size};
+use crate::backends::card::CardPool;
+use crate::backends::d3d11;
 use crate::codec::{Backend, Codec, CodecSet};
 use crate::config::DecoderConfig;
 use crate::convert::nv12_len;
 use crate::decoder::{DecoderInfo, VideoDecoder};
 use crate::error::{BackendFailure, CreateError, DecodeError};
-use crate::frame::{EncodedFrame, FrameError, GpuFrame, Nv12Frame, Nv12Pool};
+use crate::frame::{EncodedFrame, FrameError, GpuFrame, Nv12Frame, Nv12Pool, Surface};
 use crate::limits::{
     MAX_ENCODED_FRAME_BYTES, MAX_FRAME_DIMENSION, MAX_PENDING_FRAMES, NV12_POOL_BUFFERS,
 };
@@ -67,6 +69,9 @@ pub struct MftDecoder {
     pool: Nv12Pool,
     /// The read-back of the Direct3D path.
     readback: Option<Readback>,
+    /// The textures the pictures stay on the card in, when the device is on
+    /// the card that draws and until they cannot be made.
+    cards: Option<CardPool>,
     /// The device manager the transform decodes through, on the Direct3D
     /// path ([`MftDecoder::with_d3d11`]); released after the transform.
     _manager: Option<IMFDXGIDeviceManager>,
@@ -94,7 +99,9 @@ impl MftDecoder {
     /// device manager on `device`: the transform decodes on that device's
     /// adapter (DXVA), into textures of its own pool, and each picture is
     /// read back into a buffer of the decoder's pool. AV1 is taken here
-    /// too, when the system has its transform.
+    /// too, when the system has its transform. When the device is on the
+    /// card that draws ([`DecoderConfig::card`]) the pictures stay there
+    /// instead (`Surface::Card`).
     ///
     /// # Errors
     ///
@@ -102,6 +109,23 @@ impl MftDecoder {
     /// transform does not take a Direct3D 11 device.
     pub fn with_d3d11(config: &DecoderConfig, device: &ID3D11Device) -> Result<Self, CreateError> {
         Self::make(config, Some(device))
+    }
+
+    /// The decoder the registry makes: on the card that draws when there is
+    /// one that takes NV12 and the transform decodes there, else
+    /// [`new`](Self::new).
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn for_config(config: &DecoderConfig) -> Result<Self, CreateError> {
+        if let Some(card) = config.card.filter(|card| card.nv12)
+            && let Ok(device) = d3d11::video_device_on(card.adapter)
+            && let Ok(decoder) = Self::with_d3d11(config, &device)
+        {
+            return Ok(decoder);
+        }
+        Self::new(config)
     }
 
     fn make(config: &DecoderConfig, device: Option<&ID3D11Device>) -> Result<Self, CreateError> {
@@ -179,6 +203,7 @@ impl MftDecoder {
                 })?),
                 None => None,
             },
+            cards: device.and_then(|device| CardPool::new(device, config.card)),
             _manager: manager,
             _runtime: runtime,
         };
@@ -311,11 +336,50 @@ impl MftDecoder {
         Ok(())
     }
 
+    /// Hands one picture out: on the card in a shared texture when there are
+    /// `cards`, in memory otherwise and once that failed.
+    fn take_picture(&mut self, sample: &IMFSample) -> Result<(), DecodeError> {
+        let (width, height) = self.format.visible;
+        if let Some(cards) = &mut self.cards {
+            let copied = match decoded_texture(sample) {
+                Ok(Some((texture, subresource, _))) => {
+                    cards.copy(&texture, subresource, width, height).ok()
+                }
+                Ok(None) | Err(_) => None,
+            };
+            match copied {
+                Some(Some(picture)) => {
+                    // SAFETY: a plain getter on a live sample.
+                    #[allow(unsafe_code)]
+                    let timestamp = unsafe { sample.GetSampleTime() }.unwrap_or(0);
+                    self.queue(GpuFrame {
+                        timestamp,
+                        width,
+                        height,
+                        surface: Surface::Card(picture),
+                    });
+                    return Ok(());
+                }
+                // Every texture is out: the picture is not shown.
+                Some(None) => return Ok(()),
+                None => self.cards = None,
+            }
+        }
+        self.read_picture(sample)
+    }
+
+    fn queue(&mut self, picture: GpuFrame) {
+        if self.pictures.len() >= MAX_PENDING_FRAMES {
+            self.pictures.pop_front();
+        }
+        self.pictures.push_back(picture);
+    }
+
     /// Copies the visible part of one NV12 picture out, as it is, into a
     /// buffer of the pool. A picture for which every buffer is out is
     /// dropped and counted ([`Nv12Pool::exhausted`]); it is not an error of
     /// the stream.
-    fn take_picture(&mut self, sample: &IMFSample) -> Result<(), DecodeError> {
+    fn read_picture(&mut self, sample: &IMFSample) -> Result<(), DecodeError> {
         let format = self.format;
         if format.coded.0 > MAX_FRAME_DIMENSION || format.coded.1 > MAX_FRAME_DIMENSION {
             return Err(DecodeError::UnsupportedFormat {
@@ -357,11 +421,7 @@ impl MftDecoder {
                 }));
             }
         };
-        if self.pictures.len() >= MAX_PENDING_FRAMES {
-            self.pictures.pop_front();
-        }
-        self.pictures
-            .push_back(GpuFrame::from_nv12(picture, timestamp));
+        self.queue(GpuFrame::from_nv12(picture, timestamp));
         Ok(())
     }
 
@@ -447,29 +507,9 @@ impl Readback {
         sample: &IMFSample,
         body: impl FnOnce(&[u8], usize, usize) -> T,
     ) -> windows::core::Result<Option<T>> {
-        // SAFETY: plain calls on a live sample and its buffer.
-        #[allow(unsafe_code)]
-        let (texture, subresource) = unsafe {
-            let buffer = sample.GetBufferByIndex(0)?;
-            let Ok(dxgi) = buffer.cast::<IMFDXGIBuffer>() else {
-                return Ok(None);
-            };
-            let mut raw = core::ptr::null_mut();
-            dxgi.GetResource(&ID3D11Texture2D::IID, &raw mut raw)?;
-            // The call returned a counted reference of the asked interface,
-            // which `from_raw` takes over.
-            let texture = ID3D11Texture2D::from_raw(raw);
-            (texture, dxgi.GetSubresourceIndex()?)
-        };
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        // SAFETY: a live texture and a valid out pointer.
-        #[allow(unsafe_code)]
-        unsafe {
-            texture.GetDesc(&raw mut desc);
-        }
-        if desc.Format != DXGI_FORMAT_NV12 {
+        let Some((texture, subresource, desc)) = decoded_texture(sample)? else {
             return Ok(None);
-        }
+        };
         let wanted = D3D11_TEXTURE2D_DESC {
             MipLevels: 1,
             ArraySize: 1,
@@ -531,6 +571,35 @@ impl Readback {
         }
         Ok(result)
     }
+}
+
+/// The NV12 texture that holds a sample's picture, its subresource and its
+/// description. `None` when the sample holds none (the transform gave system
+/// memory after all).
+fn decoded_texture(
+    sample: &IMFSample,
+) -> windows::core::Result<Option<(ID3D11Texture2D, u32, D3D11_TEXTURE2D_DESC)>> {
+    // SAFETY: plain calls on a live sample and its buffer.
+    #[allow(unsafe_code)]
+    let (texture, subresource) = unsafe {
+        let buffer = sample.GetBufferByIndex(0)?;
+        let Ok(dxgi) = buffer.cast::<IMFDXGIBuffer>() else {
+            return Ok(None);
+        };
+        let mut raw = core::ptr::null_mut();
+        dxgi.GetResource(&ID3D11Texture2D::IID, &raw mut raw)?;
+        // The call returned a counted reference of the asked interface,
+        // which `from_raw` takes over.
+        let texture = ID3D11Texture2D::from_raw(raw);
+        (texture, dxgi.GetSubresourceIndex()?)
+    };
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    // SAFETY: a live texture and a valid out pointer.
+    #[allow(unsafe_code)]
+    unsafe {
+        texture.GetDesc(&raw mut desc);
+    }
+    Ok((desc.Format == DXGI_FORMAT_NV12).then_some((texture, subresource, desc)))
 }
 
 /// Gives `transform` a DXGI device manager on `device`, so that it decodes
@@ -696,6 +765,6 @@ impl DecoderFactory for MediaFoundationDecoderFactory {
     }
 
     fn create(&self, config: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CreateError> {
-        Ok(Box::new(MftDecoder::new(config)?))
+        Ok(Box::new(MftDecoder::for_config(config)?))
     }
 }

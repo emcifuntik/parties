@@ -1107,6 +1107,8 @@ impl Shell {
                     }
                 })
             }),
+            #[cfg(windows)]
+            card: parties_ui::live::video::CardOpener::new(crate::os::windows::win32::card_frames),
             ..LiveOptions::default()
         };
         let core = LiveCore::start(engine, platform, options)

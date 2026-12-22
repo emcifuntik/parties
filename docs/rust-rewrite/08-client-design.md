@@ -940,10 +940,9 @@ Three things did not, and they decide what comes next for video:
   a device was never the obstacle, since NVDEC, AMF and Media
   Foundation all have a path to system memory that needs none. With the
   default `--video system` a viewer now takes NVDEC, then AMF, then
-  Media Foundation, before the software decoders. Their pictures come
-  as NV12 from a bounded pool of the decoder, are copied once off the
-  graphics card (the exception recorded in section 6.4) and once more
-  into the window's image. A decoder that cannot be made, or fails three
+  Media Foundation, before the software decoders. (Their pictures were
+  copied off the graphics card then; since 2026-12-22 they stay there,
+  section 6.4.) A decoder that cannot be made, or fails three
   times without a picture between, is left out for that stream and the
   next one takes over at a keyframe. The log names the decoder each
   stream got, and the stream's diagnostics card shows it next to the
@@ -957,8 +956,7 @@ Three things did not, and they decide what comes next for video:
   AV1 did not run: its test makes the stream with the AMF encoder on
   the first adapter, which is the NVIDIA card here. Since then
   `VideoHost::system()` announces H.265 where a hardware decoder of it
-  can be made (section 5.3). Still open: the copies go away only once
-  the window can draw the decoder's textures (section 6.4).
+  can be made (section 5.3).
 - **The sharer sees no preview** of a real capture: its frames are
   textures of another device than the window draws with (section 6.1).
   The tile is empty and a notice says so. Since then the screen source
@@ -975,7 +973,7 @@ Three things did not, and they decide what comes next for video:
   follows the rate the send pipeline starts its source with and every
   change of it: `GpuPreview::set_fps`.) The capture thread never waits for the
   graphics card, and a share nobody previews reads nothing back. This is
-  the third exception recorded in [02](02-target-architecture.md) section
+  the second exception recorded in [02](02-target-architecture.md) section
   10. A reader that cannot be made or fails gives the preview up for the
   share, which goes on; the tile is then empty with its notice, as
   before. The reader's test passes on WARP and on the RTX 5090, and on
@@ -1389,9 +1387,10 @@ Rules for the two wrappers:
 3. **Errors are values.** SDK status codes become typed errors; a device loss
    is an error the pipeline handles, never a panic.
 4. **Surfaces are shared, not copied.** NVENC takes D3D textures as
-   registered input; NVDEC output is mapped into a D3D12 texture as it is
-   today; AMF takes and returns DX11 or DX12 surfaces. The wrappers expose
-   those paths first and a system-memory path only as a fallback.
+   registered input; NVDEC output is copied on the card into textures a
+   D3D12 device shares; AMF takes and returns DX11 or DX12 surfaces. The
+   wrappers expose those paths first and a system-memory path only as a
+   fallback.
 
 One protection of the C++ does not port: its NVDEC decoder wraps the parser
 call in a structured exception handler, so that a driver that faults after a
@@ -1401,8 +1400,7 @@ device reset costs a decoder and not the process. Rust has no such handler;
 One thing the wrapper's tests measured concerns the pipeline around it: fed a
 BGRA texture at 1280 × 720, NVENC converts to YUV with the BT.709 matrix
 (54 dB against a BT.709 reference, 30 dB against BT.601, for all three
-codecs), while the conversion kernel of the decoder's fallback path, taken
-over from the C++, converts back with BT.601. Whatever turns a decoded frame
+codecs). Whatever turns a decoded frame
 into RGB has to use the matrix the encoder used. That matrix depended on the
 size while the stream named none (BT.601 below 854 × 480); the encoder now
 names BT.709 in the studio range and uses it at every size (section 5.2.2).
@@ -1671,8 +1669,8 @@ most of them in lurq itself:
 
 | Gap | Why it matters | Work |
 |---|---|---|
-| Showing a GPU texture the app already owns | The documented video path (`StreamingImage`) takes pixels in memory and uploads them on every change. Since 0.61 it takes NV12 and converts the colours in its shader, which the window uses for the pictures that are in memory (section 6.4): one copy into a reused buffer and one upload per picture. A picture that is already a texture can only go that way by being read back, against the rules in [02](02-target-architecture.md) section 10, so the window does not show such pictures yet, and the hardware decoders hand out NV12 in memory instead (section 6.4); the user's own preview of a captured screen is read back small, at most 1280 x 720 and 15 pictures a second (section 5.2.1) | 0.61 has two starts, not used yet: on the wgpu renderer (the one `parties-ui` uses) a `WgpuExternalImageSlot` samples a texture view made on lurq's own device, which a `WgpuFrameExtension` receives, but only RGBA; on the DX12 renderer a `Dx12VideoSurfaceAllocator` makes or opens shared NV12 textures (as one NV12 resource or as R8 and R8G8 planes) on the renderer's device and gives its adapter's LUID. Neither takes a fence: nothing says when the decoder has finished writing a texture or when the renderer has finished sampling it. Still needed: NV12 on the wgpu side, a producer fence with its value per picture and a release signal (section 6.4) |
-| One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the device that owns it | Let the application supply the device and queue, or hand out the renderer's |
+| Showing a GPU texture the app already owns | A picture that is already a texture could only be read back, against the rules in [02](02-target-architecture.md) section 10 | Done in lurq (`images::CardFrames`, used since 0.85): a few shared textures by handle, NV12 or two planes, a crop, a lease that ends when the card has finished with a frame, and word of how it draws them, on both renderers. On Windows the window draws the hardware decoders' textures with it (section 6.4); the user's own preview of a captured screen is still read back small (section 5.2.1). Open: the same on Metal |
+| One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the card that owns it | Done for the card: `card_frames_adapter` names the adapter that draws, and the decoder is made on it. The devices stay apart; textures cross by shared handle |
 | iOS | Only desktop shells are documented; nothing on touch, safe areas or the software keyboard | lurq allows custom shells that drive the tree themselves: a UIKit and Metal shell with touch input, safe-area insets and keyboard handling |
 | Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | Map that tree to UI Automation on Windows and to the Apple accessibility interfaces |
 | Tray icon, global hotkeys, native menus on Windows | Not part of the toolkit | Stay in the platform shell |
@@ -1718,7 +1716,8 @@ hidden pointer for a stream that fills the screen
 ([issue 133](https://github.com/ivanzaida/lurq/issues/133)); and, for the
 first row of the table above, NV12 on the wgpu slot, a fence from the
 producer, a release signal and a choice of adapter
-([issue 134](https://github.com/ivanzaida/lurq/issues/134)). The snap
+([issue 134](https://github.com/ivanzaida/lurq/issues/134), answered by
+`CardFrames`). The snap
 layouts of the maximise button are
 [issue 128](https://github.com/ivanzaida/lurq/issues/128).
 
@@ -1938,14 +1937,14 @@ frame of copying each text into the draw list (a public type owns a `String`);
 shaping of newly visible text on the UI thread; and the native DX12 renderer
 uploading the whole glyph atlas on every change.
 
-Until texture import exists, video runs through `StreamingImage`, which
-the window does for pictures in memory (section 6.4). For pictures on the
-GPU it is not a shipping path: they would have to be read back.
+Pictures on the graphics card are drawn through `CardFrames`, pictures in
+memory through `StreamingImage` (section 6.4).
 
 Readiness checklist, to pass before the video phase ends:
 
-1. 1080p60 hardware-decoded video in a tile with no copy between decoder and
-   screen, on DX12 and on Metal, on a device shared with the UI.
+1. 1080p60 hardware-decoded video in a tile with no copy through system
+   memory between decoder and screen, on DX12 and on Metal. Met on DX12
+   (2026-12-22, 2160p60, section 6.4); Metal is open.
 2. A chat list of 10,000 messages: virtualised, smooth, with Markdown, emoji,
    selection and copy.
 3. The room view at the performance and memory budgets in section 9.
@@ -2370,20 +2369,17 @@ has four parts, three of them pure:
   whose sound goes out follows from what is shared (everything the
   computer plays for a screen, its application for a window), so the
   dialog says which and offers no choice.
-- **Pictures.** A task of the driver copies the pictures of the streams
+- **Pictures.** A task of the driver takes the pictures of the streams
   on show (the watched one, or else the user's own shares on their tiles,
-  which are what was captured) from the picture slots of the engine into
-  pictures of the toolkit: lurq's `StreamingImage` in NV12, drawn by its
-  `Video` node, with the colours converted in the shader. It is one copy
-  a picture, from the I420 planes of a software decoder or the NV12
+  which are what was captured) from the picture slots of the engine to
+  pictures of the toolkit, drawn by its `Video` node with the colours
+  converted in the shader. A picture a hardware decoder left on the
+  graphics card is handed over as it is ("Pictures on the graphics card"
+  below). One in memory is copied into lurq's `StreamingImage` in NV12:
+  one copy, from the I420 planes of a software decoder or the NV12
   planes of a hardware decoder (whole planes when the strides match)
   into a buffer the toolkit hands back, on a thread of the runtime, and
-  it is counted. A hardware decoder's NV12 picture was copied off the
-  graphics card once before that, into a buffer of a bounded pool of the
-  decoder that goes back when the picture is dropped (no allocation per
-  picture), and the receive statistics count it (`host_copies`). These
-  two copies are the recorded exception to [02](02-target-architecture.md)
-  section 10 until lurq can draw the decoder's texture (section 6.1). The view model hears of
+  it is counted. The view model hears of
   a surface when a stream comes on show, leaves or changes its size, and
   never of a frame: no turn runs for one and nothing is projected.
   The window draws one frame for a picture that was copied, and none for
@@ -2405,17 +2401,77 @@ has four parts, three of them pure:
   Nothing is copied while the room is not in view. The slots of the
   engine do not say when a picture arrives, so the task looks at them
   every 4 ms while a stream is on show and not at all otherwise.
-  **Open:** a picture that lives on the graphics card is not drawn: lurq
-  cannot take a texture of another device (section 6.1). Such a stream
-  is shown without a picture, and the window says so once. The user's
-  own preview of a captured screen or window, a Direct3D 11 texture, no
-  longer is one: the engine reads it back small, as NV12 in memory, at
-  most 1280 x 720, at the frame rate of the share (section 5.2.1); only a
-  preview whose reader failed still reaches the window as a texture.
-  Every decoder hands out pictures in memory as long
-  as the engine gives it no render device, and so do the cameras; once
-  decoders output textures, watched streams are in the same place. And a
-  picture slot that could be waited on would remove the looking.
+  The user's own preview of a captured screen or window is a small copy
+  the engine reads back, as NV12 in memory, at most 1280 x 720, at the
+  frame rate of the share (section 5.2.1); only a preview whose reader
+  failed reaches the window as the capture's texture, which is not drawn,
+  and the window says so once. A picture slot that could be waited on
+  would remove the looking.
+- **Pictures on the graphics card** (Windows, since 2026-12-22). The way of
+  a picture, with everything that is copied:
+
+  ```text
+  decoder's surface ── one copy on the card ──▶ one of six shared textures
+                                                    │ number and lease
+                                                    ▼
+                       lurq samples it, in every window that shows it
+  ```
+
+  The decoder is told which card draws when it is made
+  (`DecoderConfig::card`; the window's renderer names it, and the engine
+  asks for it through `VideoHost::with_drawing_card`). The decoder of
+  that card's vendor goes first then, and NVDEC, AMF and Media Foundation
+  (with a Direct3D 11 device) each leave their pictures in textures they
+  share (`parties_encdec::card`). The copy is waited for on the decoder's
+  thread, so a picture is complete when it is handed out and no fence is
+  needed. The pool is six textures for one picture size (75 MB at 2160
+  lines). Each picture carries a lease, which lurq drops when the card has
+  finished drawing it; a texture with a lease is never written, and while
+  all six are leased a picture is decoded and not shown. The textures
+  live as long as anyone holds a picture of them, so a stream may end or
+  change its size with frames in flight. A new size is a new set of
+  textures and a new picture of the toolkit. A popped-out stream and the
+  main window draw the same set.
+
+  lurq takes raw handles by an `unsafe` function, and `parties-ui`
+  forbids `unsafe`. The one call is in the desktop shell's module of
+  Win32 calls (`card_frames` in `win32.rs`, the only module of the shell
+  that may be `unsafe`), given to the window as
+  `LiveOptions::card`: it duplicates the handles, since lurq closes those
+  it is given.
+
+  **The way back to memory.** A decoder whose card is not the one that
+  draws, and one that cannot make the textures, hands out NV12 in memory.
+  When lurq finds that it cannot draw the textures at all, the picture
+  leaves the window, so that the stream's place says it waits and is not
+  black, a keyframe is asked for, and the decoder is made anew at it for
+  memory, for the rest of the stream. When lurq has to copy them through
+  memory itself, because another card draws by now, they stay on show and
+  the decoder is asked for once more, on that card, in the same way
+  (`LatestFrame::ask_anew`). A lost device ends the decoder as before
+  (section 5.3).
+
+  The diagnostics card says "shown from": "graphics card", or "memory"
+  when a copy through memory was made anywhere on the way, lurq's own
+  included.
+
+  Measured with a release build, H.265 and AV1 at 3840 x 2160 and 60
+  pictures a second for ten seconds, NVDEC on an RTX 5090, drawn by lurq's
+  Direct3D 12 renderer into a hidden window of 1280 x 720. All 600
+  pictures were shown in every run:
+
+  | | H.265 before | H.265 now | AV1 before | AV1 now |
+  |---|---|---|---|---|
+  | Processor time a picture, whole process | 3.5 ms | 0.8 ms | 3.3 ms | 0.6 ms |
+  | Copied through system memory a picture | 49.8 MB | 0 | 49.8 MB | 0 |
+
+  What lurq draws of the textures equals, sample by sample, what it draws
+  of the same pictures from memory, in two windows at once and across a
+  change of size.
+
+  Not seen: a laptop with two cards (there an Intel card draws and NVDEC,
+  first in the chain, decodes through memory), and a window on a real
+  screen.
 - **A stream this device cannot decode says so.** When no decoder of a
   watched stream's codec can be made (`WatchedStream::cannot_be_shown`:
   an H.265 stream after the hardware decoder was lost), the stream view
@@ -2691,7 +2747,7 @@ has four parts, three of them pure:
   on the whole screen the first Escape goes back into the window and the
   second back to the tiles.
 - **No source yet.** What the window shows that nothing can give yet
-  (pictures on the graphics card, the still of a stream in a room the
+  (the still of a stream in a room the
   user is not in, the key of another member, the pictures
   of images beyond the bounds) is listed in one table
   in the documentation of the
@@ -3303,10 +3359,12 @@ H.264, 235 MB AV1 at 2160p), and gives all of it back; but reading the
 picture back costs more than NVDEC's copy: 2.0 ms per 1080p picture
 against 1.2 to 1.5 ms, 6.2 ms against 3.4 ms at 2160p. On the Radeon, AMF
 and Media Foundation with a device cost the same (about 130 MB for 1080p
-AV1, mostly shared memory, 5.5 to 6.3 ms). Proposed, not done: once the
-window draws the decoder's textures (no read-back), make Media Foundation
-with a device on the render adapter the first decoder on Windows, ahead
-of NVDEC; until then NVDEC stays first, being faster.
+AV1, mostly shared memory, 5.5 to 6.3 ms). Since 2026-12-22 Media
+Foundation is given that device when it is the decoder's turn and a card
+draws (section 6.4). Proposed, not done: now that the window draws the
+decoder's textures and nothing is read back, make it the first decoder on
+Windows, ahead of NVDEC, for its smaller memory; it was not measured
+against NVDEC on that path.
 
 The client measured again after the decoder's cuts (the same day, the
 same build flags, working set and the system's GPU counter, one share

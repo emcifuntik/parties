@@ -90,6 +90,7 @@ pub fn stream_card() -> StreamCard {
                     ("size", "size", "2560 \u{d7} 1440"),
                     ("codec", "codec", "AV1"),
                     ("decoder", "decoder", "NVDEC, hardware"),
+                    ("source", "shown from", "graphics card"),
                     ("received", "received", "21604"),
                     ("decoded", "decoded", "21598"),
                     ("shown", "shown", "21571"),

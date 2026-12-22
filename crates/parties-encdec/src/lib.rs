@@ -24,20 +24,20 @@
 //! | [`probe`] | The adapter checks of `factory.cpp`'s callers | The display adapters and their vendors, listed through DXGI without a device |
 //! | [`bitstream`] | Helpers inside `mft_encoder.cpp`, `VideoDecoderIOS.mm`, `video_encoder_macos.mm` | Annex B and OBU helpers |
 //! | [`convert`] | The pixel loops of `openh264_encoder.cpp` and `mft_decoder.cpp` | BGRA to I420, NV12 to and from I420, padding |
-//! | [`backends`] | `encdec/src/*/` | OpenH264, Media Foundation, NVENC and NVDEC, AMF, the software AV1 decoder, what the vendor backends share (`vendor`), the Direct3D 12 frame contract (`d3d12`), and the seams and policies of the backends still to come |
+//! | [`backends`] | `encdec/src/*/` | OpenH264, Media Foundation, NVENC and NVDEC, AMF, the software AV1 decoder, what the vendor backends share (`vendor`), and the seams and policies of the backends still to come |
+//! | `card` (Windows) | The `native_*` fields of `DecodedFrame` | A decoded picture that stays on the graphics card: the shared textures and their lease |
 //! | [`limits`] | | The named bounds |
 //!
 //! # Shape
 //!
 //! - **Frames are values with a tagged surface.** A [`GpuFrame`] says where
-//!   its pixels live (a Direct3D 11 texture, a Direct3D 12 resource, a
-//!   CoreVideo pixel buffer, planes in memory). Native objects travel as
+//!   its pixels live (a Direct3D 11 texture, a shared texture on the card
+//!   that draws, a CoreVideo pixel buffer, planes in memory). Native objects travel as
 //!   [`NativeHandle`]s, so this crate names no `windows` or `objc2` type
 //!   in its interface and frames are shared, not copied. On Windows a
 //!   handle holds the `windows` crate's interface type (`ID3D11Device`,
-//!   `ID3D11Texture2D`; see `backends::d3d11`), an `ID3D12Device` as a
-//!   decoder's render device, or a decoded picture's `D3d12Payload` (see
-//!   `backends::d3d12`).
+//!   `ID3D11Texture2D`; see `backends::d3d11`). A decoded picture on the
+//!   card travels by the NT handles its textures are shared by (`card`).
 //! - **Results, not callbacks.** `encode` returns the access unit and
 //!   `decode` returns the picture, where the C++ fires `on_encoded` and
 //!   `on_decoded`.
@@ -69,11 +69,12 @@
 //! - `backends::openh264`, around OpenH264's table of function pointers;
 //! - `backends::d3d11` (the staging texture of OpenH264's texture input, and
 //!   the texture creation, copies and device checks of the vendor
-//!   encoders), `backends::media_foundation` (its `com`, `encoder` and
-//!   `decoder` modules), `backends::nvidia::decoder` and
-//!   `backends::amf::decoder` (the render adapter's LUID, and the AMF
-//!   decoder's own Direct3D 11 device) and `probe`: calls into Direct3D 11,
-//!   Direct3D 12, DXGI and Media Foundation, all of it Windows only. The
+//!   encoders, and the device of the AMF and Media Foundation decoders),
+//!   `backends::card` (the shared textures of those two),
+//!   `backends::media_foundation` (its `com`, `encoder` and `decoder`
+//!   modules), `backends::amf::decoder` (its look for the AMD adapter) and
+//!   `probe`: calls into Direct3D 11, DXGI and Media Foundation, all of it
+//!   Windows only. The
 //!   NVENC, NVDEC and AMF calls themselves are behind the safe interfaces
 //!   of `parties-nvcodec` and `parties-amf`. COM objects are owned by the
 //!   `windows` crate's reference-counted interface types; Media Foundation
@@ -99,6 +100,7 @@
 //! | `vendor_backends.rs` | What the NVIDIA and AMD backends share: input registration, the owed keyframe, the input checks, the meaning of a vendor failure, the decoder's state machine |
 //! | `nvidia.rs` | The NVENC settings against the C++, the reading of `parties-nvcodec` errors, the factory without a device (run without a GPU), and NVENC and NVDEC themselves (ignored) |
 //! | `amd.rs` | The AMF settings and re-create rule, the decoder's adapter, the reading of `parties-amf` errors, the factory without a device (run without a GPU), and the AMF encoder and decoder themselves (ignored) |
+//! | `card.rs` | Pictures left on the graphics card by NVDEC, AMF and Media Foundation: byte for byte those of the memory path, not written while they are held, no handle left behind (Windows; ignored) |
 //!
 //! `tests/gpu_common/` holds what the GPU tests of `nvidia.rs` and
 //! `amd.rs` share (devices, pictures, PSNR); it is not a test target.
@@ -155,6 +157,8 @@
 
 pub mod backends;
 pub mod bitstream;
+#[cfg(windows)]
+pub mod card;
 pub mod codec;
 pub mod config;
 pub mod convert;
@@ -169,15 +173,15 @@ pub mod registry;
 pub mod selection;
 
 pub use codec::{Backend, BackendKind, Codec, CodecSet, UnknownCodec};
-pub use config::{DecoderConfig, EncoderConfig, HardwareDecode};
+pub use config::{DecoderConfig, DrawingCard, EncoderConfig, HardwareDecode};
 pub use decoder::{DecoderInfo, StopToken, VideoDecoder};
 pub use encoder::{EncoderInfo, VideoEncoder};
 pub use error::{
     BackendFailure, ConfigError, CreateError, DecodeError, DecodeRecovery, EncodeError,
 };
 pub use frame::{
-    D3d11Texture, D3d12Texture, EncodedFrame, FrameError, GpuFrame, I420Frame, NativeHandle,
-    Nv12Frame, Nv12Pool, PixelBuffer, PixelFormat, Surface, SurfaceKind, SurfaceLayout,
+    D3d11Texture, EncodedFrame, FrameError, GpuFrame, I420Frame, NativeHandle, Nv12Frame, Nv12Pool,
+    PixelBuffer, PixelFormat, Surface, SurfaceKind, SurfaceLayout,
 };
 pub use rate_control::{StreamRateControl, make_stream_cbr_rate_control};
 pub use registry::{
@@ -185,4 +189,5 @@ pub use registry::{
 };
 pub use selection::{
     Candidate, Direction, Machine, Plan, Platform, SkipReason, Skipped, decoder_plan, encoder_plan,
+    prefer_vendor,
 };

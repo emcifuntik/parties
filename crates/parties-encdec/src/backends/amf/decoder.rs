@@ -7,27 +7,19 @@ use parties_amf::{
     AmfResult, Context, DecodeError as AmfDecodeError, DecodeOutcome, DxVersion, MemoryType,
     PlaneType, Runtime,
 };
-use windows::Win32::Foundation::HMODULE;
-use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
-    D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
-};
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
-    D3D11CreateDevice, ID3D11Device,
-};
+use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1};
 
 use super::encoder::{amf_codec, classify};
 use super::{decoder_adapter, decoder_codecs};
+use crate::backends::card::CardPool;
 use crate::backends::d3d11;
-use crate::backends::d3d12;
 use crate::backends::vendor::{DecodeSession, Failure};
 use crate::codec::{Backend, Codec, CodecSet};
 use crate::config::DecoderConfig;
 use crate::decoder::{DecoderInfo, VideoDecoder};
 use crate::error::{CreateError, DecodeError};
-use crate::frame::{EncodedFrame, GpuFrame, Nv12Frame, Nv12Pool};
+use crate::frame::{EncodedFrame, GpuFrame, Nv12Frame, Nv12Pool, Surface};
 use crate::limits::{MAX_ENCODED_FRAME_BYTES, NV12_POOL_BUFFERS};
 use crate::probe::{Adapter, MAX_ADAPTERS};
 use crate::registry::DecoderFactory;
@@ -39,15 +31,9 @@ const BACKEND: Backend = Backend::Amf;
 /// is a broken stream.
 const MAX_REOPENS_PER_PACKET: u32 = 1;
 
-/// A LUID as one number.
-const fn luid_value(low: u32, high: i32) -> u64 {
-    ((high.cast_unsigned() as u64) << 32) | low as u64
-}
-
 /// Makes the decoder's Direct3D 11 device on the AMD adapter
-/// ([`decoder_adapter`]), with video and BGRA support and the feature
-/// levels of the C++, 11.1 down to 10.0.
-fn amd_device(render_luid: Option<u64>) -> Result<ID3D11Device, Failure> {
+/// ([`decoder_adapter`]).
+fn amd_device(drawing: Option<u64>) -> Result<ID3D11Device, Failure> {
     let failed = |operation: &'static str, error: &windows::core::Error| Failure::Failed {
         operation,
         code: i64::from(error.code().0),
@@ -69,7 +55,7 @@ fn amd_device(render_luid: Option<u64>) -> Result<ID3D11Device, Failure> {
         let Ok(description) = (unsafe { adapter.GetDesc1() }) else {
             continue;
         };
-        let luid = luid_value(
+        let luid = d3d11::luid_value(
             description.AdapterLuid.LowPart,
             description.AdapterLuid.HighPart,
         );
@@ -79,45 +65,10 @@ fn amd_device(render_luid: Option<u64>) -> Result<ID3D11Device, Failure> {
         .iter()
         .map(|(_, description)| *description)
         .collect();
-    let index = decoder_adapter(&described, render_luid)
+    let index = decoder_adapter(&described, drawing)
         .ok_or(Failure::Unavailable("there is no AMD adapter"))?;
     let (adapter, _) = &adapters[index];
-    let levels = [
-        D3D_FEATURE_LEVEL_11_1,
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0,
-    ];
-    let mut device = None;
-    // SAFETY: a live adapter, a valid list of feature levels and a valid out
-    // pointer; with an adapter the driver type must be UNKNOWN.
-    #[allow(unsafe_code)]
-    unsafe {
-        D3D11CreateDevice(
-            adapter,
-            D3D_DRIVER_TYPE_UNKNOWN,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            Some(&levels),
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            None,
-        )
-    }
-    .map_err(|e| failed("D3D11CreateDevice", &e))?;
-    device.ok_or(Failure::Failed {
-        operation: "D3D11CreateDevice",
-        code: -1,
-    })
-}
-
-/// The render device's LUID as one number.
-fn render_luid(device: &d3d12::ID3D12Device) -> u64 {
-    // SAFETY: a plain getter on a live device.
-    #[allow(unsafe_code)]
-    let luid = unsafe { device.GetAdapterLuid() };
-    luid_value(luid.LowPart, luid.HighPart)
+    d3d11::video_device(adapter).map_err(|e| failed("D3D11CreateDevice", &e))
 }
 
 /// An AMF decoder. See the [parent module](super).
@@ -125,6 +76,9 @@ pub struct AmfDecoder {
     decoder: parties_amf::Decoder,
     context: Context,
     device: ID3D11Device,
+    /// The textures the pictures stay on the card in, when the card is the
+    /// one that draws and until they cannot be made.
+    cards: Option<CardPool>,
     session: DecodeSession<GpuFrame>,
     codec: Codec,
     size_hint: (u32, u32),
@@ -147,9 +101,8 @@ impl AmfDecoder {
     pub fn new(config: &DecoderConfig) -> Result<Self, CreateError> {
         let codec = config.codec;
         let error = |failure: Failure| failure.create_error(BACKEND, codec);
-        let render = d3d12::device_of(config.device.as_ref());
         let runtime = Runtime::load().map_err(|e| error(classify(&e)))?;
-        let device = amd_device(render.as_ref().map(render_luid)).map_err(error)?;
+        let device = amd_device(config.card.map(|card| card.adapter)).map_err(error)?;
         let on_device = |failure: Failure| {
             if d3d11::is_removed(&device) {
                 CreateError::DeviceLost { backend: BACKEND }
@@ -168,6 +121,7 @@ impl AmfDecoder {
         Ok(Self {
             decoder,
             context,
+            cards: CardPool::new(&device, config.card),
             device,
             session: DecodeSession::new(BACKEND),
             codec,
@@ -178,15 +132,15 @@ impl AmfDecoder {
         })
     }
 
-    /// How many decoded pictures were copied to system memory: every one,
-    /// until the Direct3D 12 interop is ported.
+    /// How many decoded pictures were copied to system memory: none while
+    /// they stay on the card.
     #[must_use]
     pub const fn host_copies(&self) -> u64 {
         self.host_copies
     }
 
     /// Pictures dropped because more than the crate's bound were waiting,
-    /// plus those that could not be read back.
+    /// plus those that could not be read back or found no free texture.
     #[must_use]
     pub const fn dropped(&self) -> u64 {
         self.session.dropped().saturating_add(self.unconvertible)
@@ -223,14 +177,12 @@ impl AmfDecoder {
             let host_copies = &mut self.host_copies;
             let unconvertible = &mut self.unconvertible;
             let pool = &self.pool;
+            let cards = &mut self.cards;
             let outcome = self
                 .decoder
                 .decode(&frame.data, frame.timestamp, |surface| {
-                    match host_frame(surface, pool) {
-                        Some(picture) => {
-                            *host_copies = host_copies.saturating_add(1);
-                            session.picture(picture);
-                        }
+                    match picture_of(surface, cards, pool, host_copies) {
+                        Some(picture) => session.picture(picture),
                         None => *unconvertible = unconvertible.saturating_add(1),
                     }
                 });
@@ -287,6 +239,47 @@ fn open(
         context,
         &parties_amf::DecoderConfig::low_latency(amf_codec(codec), width, height),
     )
+}
+
+/// A decoded surface as a frame: copied on the card into a shared texture
+/// while there are `cards`, through system memory otherwise and once that
+/// failed. `None` when it could not be read or every texture or buffer is
+/// out.
+fn picture_of(
+    surface: parties_amf::Surface,
+    cards: &mut Option<CardPool>,
+    pool: &Nv12Pool,
+    host_copies: &mut u64,
+) -> Option<GpuFrame> {
+    if let Some(shared) = cards {
+        match card_frame(&surface, shared) {
+            Some(Ok(picture)) => return picture,
+            Some(Err(_)) | None => *cards = None,
+        }
+    }
+    let picture = host_frame(surface, pool)?;
+    *host_copies = host_copies.saturating_add(1);
+    Some(picture)
+}
+
+/// The surface's picture in a texture of `shared`; `Ok(None)` when every
+/// texture is out, `None` when the surface is no Direct3D 11 texture.
+fn card_frame(
+    surface: &parties_amf::Surface,
+    shared: &mut CardPool,
+) -> Option<windows::core::Result<Option<GpuFrame>>> {
+    let (texture, subresource) = surface.dx11_texture()?;
+    let luma = surface.plane(PlaneType::Y)?;
+    let (width, height) = (luma.width(), luma.height());
+    let copied = shared.copy(&texture, subresource, width, height);
+    Some(copied.map(|picture| {
+        picture.map(|picture| GpuFrame {
+            timestamp: surface.pts(),
+            width,
+            height,
+            surface: Surface::Card(picture),
+        })
+    }))
 }
 
 /// A decoded surface as a frame in system memory: converted to host memory
@@ -351,15 +344,14 @@ impl VideoDecoder for AmfDecoder {
         let host_copies = &mut self.host_copies;
         let unconvertible = &mut self.unconvertible;
         let pool = &self.pool;
-        let polled = self
-            .decoder
-            .poll(|surface| match host_frame(surface, pool) {
-                Some(picture) => {
-                    *host_copies = host_copies.saturating_add(1);
-                    session.picture(picture);
-                }
-                None => *unconvertible = unconvertible.saturating_add(1),
-            });
+        let cards = &mut self.cards;
+        let polled =
+            self.decoder.poll(
+                |surface| match picture_of(surface, cards, pool, host_copies) {
+                    Some(picture) => session.picture(picture),
+                    None => *unconvertible = unconvertible.saturating_add(1),
+                },
+            );
         let result = match polled {
             Ok(_) => Ok(()),
             Err(_) if d3d11::is_removed(&self.device) => Err(Failure::DeviceLost),

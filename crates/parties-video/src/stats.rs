@@ -380,9 +380,9 @@ pub struct ReceiveStats {
     /// [`crate::receive`]).
     pub payload_copies: u64,
     /// Pictures a hardware decoder handed out in system memory: each was
-    /// copied off the graphics card once, the recorded exception of
-    /// `docs/rust-rewrite/02-target-architecture.md` section 10 while the
-    /// window cannot draw the decoder's textures.
+    /// copied off the graphics card once
+    /// (`docs/rust-rewrite/02-target-architecture.md` section 10). The rest
+    /// of a hardware decoder's pictures stayed on the card.
     pub host_copies: u64,
     /// Decode errors since the start, a lost device not counted (that one
     /// shows as [`hardware_disabled`](Self::hardware_disabled)).

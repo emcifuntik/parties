@@ -25,10 +25,8 @@ pub mod sequence;
 use std::sync::Arc;
 
 #[cfg(windows)]
-pub use d3d12::{
-    D3d12Decoder, D3d12Frame, D3d12Options, D3d12Planes, MAX_PRESENTATION_SURFACES, OutputPath,
-};
-pub use decoder::{Decoder, DecoderConfig, Deinterlace, MappedFrame, OutputEngine, SurfaceFormat};
+pub use d3d12::{D3d12Decoder, D3d12Frame, MAX_PRESENTATION_SURFACES};
+pub use decoder::{Decoder, DecoderConfig, Deinterlace, MappedFrame, OutputEngine};
 pub use host::{DecodeStats, HostDecoder, HostFrame, HostOptions};
 pub use parser::{
     DisplayInfo, PacketFlags, Parser, ParserEvents, ParserOptions, PictureParams, VideoFormat,
@@ -41,8 +39,7 @@ use crate::library::{CUVID_LIBRARY, FnOf, Library, fn_table};
 use crate::sys::cuvid as sys;
 
 fn_table! {
-    /// The entry points of the decoder library. The last two belong to the
-    /// opaque-output path, which only newer drivers have.
+    /// The entry points of the decoder library.
     pub(crate) struct CuvidFns {
         get_decoder_caps: FnOf<sys::PFN_cuvidGetDecoderCaps> = c"cuvidGetDecoderCaps",
         create_decoder: FnOf<sys::PFN_cuvidCreateDecoder> = c"cuvidCreateDecoder",
@@ -53,8 +50,6 @@ fn_table! {
         create_video_parser: FnOf<sys::PFN_cuvidCreateVideoParser> = c"cuvidCreateVideoParser",
         parse_video_data: FnOf<sys::PFN_cuvidParseVideoData> = c"cuvidParseVideoData",
         destroy_video_parser: FnOf<sys::PFN_cuvidDestroyVideoParser> = c"cuvidDestroyVideoParser",
-        ? register_decode_surfaces: FnOf<sys::PFN_cuvidRegisterDecodeSurfaces> = c"cuvidRegisterDecodeSurfaces",
-        ? decode_picture_async: FnOf<sys::PFN_cuvidDecodePictureAsync> = c"cuvidDecodePictureAsync",
     }
 }
 
@@ -76,9 +71,7 @@ pub struct Cuvid {
 
 impl core::fmt::Debug for Cuvid {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Cuvid")
-            .field("opaque_output", &self.has_opaque_output())
-            .finish_non_exhaustive()
+        f.debug_struct("Cuvid").finish_non_exhaustive()
     }
 }
 
@@ -153,15 +146,6 @@ pub struct DecodeCapabilities {
     pub decoder_engines: u32,
 }
 
-impl DecodeCapabilities {
-    /// Whether the decoder can write into surfaces the application
-    /// registers (the opaque NV12 output the Direct3D 12 path uses).
-    #[must_use]
-    pub fn opaque_nv12_output(&self) -> bool {
-        self.output_format_mask & (1 << sys::cudaVideoSurfaceFormat_NV12_Opaque) != 0
-    }
-}
-
 impl Cuvid {
     /// Loads `nvcuvid.dll`.
     ///
@@ -187,15 +171,6 @@ impl Cuvid {
     #[must_use]
     pub fn cuda(&self) -> &Cuda {
         &self.cuda
-    }
-
-    /// Whether the library has the entry points of the opaque-output path.
-    /// Whether the GPU supports that output for a codec is a capability
-    /// ([`DecodeCapabilities::opaque_nv12_output`]).
-    #[must_use]
-    pub fn has_opaque_output(&self) -> bool {
-        self.lib.fns.register_decode_surfaces.is_some()
-            && self.lib.fns.decode_picture_async.is_some()
     }
 
     pub(crate) fn fns(&self) -> &CuvidFns {

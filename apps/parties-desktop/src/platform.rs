@@ -152,10 +152,11 @@ impl VideoChoice {
 }
 
 /// The video of the machine: Windows Graphics Capture, the cameras of
-/// Media Foundation and the built-in codecs, hardware first.
+/// Media Foundation and the built-in codecs, hardware first, whose decoders
+/// leave their pictures on the card the window draws with.
 #[cfg(windows)]
 fn system_video() -> VideoHost {
-    VideoHost::system()
+    VideoHost::system().with_drawing_card(parties_ui::live::video::drawing_card)
 }
 
 /// The video of the machine, where this shell has no capture yet: test

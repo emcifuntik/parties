@@ -7,7 +7,7 @@
 //! path that keeps it there). [`DecodeStats::host_copies`] counts those
 //! copies, so a test can assert on them.
 
-use super::decoder::{Decoder, DecoderConfig, Deinterlace, OutputEngine, SurfaceFormat};
+use super::decoder::{Decoder, DecoderConfig, Deinterlace, OutputEngine};
 use super::parser::{
     DisplayInfo, PacketFlags, Parser, ParserEvents, ParserOptions, PictureParams, VideoFormat,
 };
@@ -44,7 +44,7 @@ impl HostOptions {
     /// What the C++ decoder (and this one, until it was measured) made a
     /// session with: four surfaces of headroom and two output surfaces.
     pub const CPP: Self = Self {
-        surface_headroom: super::sequence::MAPPED_SURFACE_HEADROOM,
+        surface_headroom: 4,
         output_surfaces: 2,
         max_width: 0,
         max_height: 0,
@@ -336,7 +336,6 @@ impl ParserEvents for Handler<'_> {
             chroma: ChromaFormat::Yuv420,
             bit_depth: 8,
             decode_surfaces: surfaces,
-            output: SurfaceFormat::Nv12,
             display_area: Some(format.display_area),
             target_width: sequence.width,
             target_height: sequence.height,

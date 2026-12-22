@@ -10,7 +10,7 @@ use core::sync::atomic::Ordering;
 
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Resource};
-use windows::core::Interface as _;
+use windows::core::{GUID, Interface as _};
 
 use crate::context::Context;
 use crate::data::Surface;
@@ -18,6 +18,10 @@ use crate::error::{Error, check};
 use crate::ffi;
 use crate::interface::Owned;
 use crate::types::{DxVersion, MemoryType};
+
+/// `AMFTextureArrayIndexGUID`: where AMF writes which slice of a texture
+/// array a surface is.
+const TEXTURE_ARRAY_INDEX: GUID = GUID::from_u128(0x28115527_e7c3_4b66_99d3_4f2ae6b47faf);
 
 /// Clones a COM interface out of a pointer AMF returned without adding a
 /// reference.
@@ -234,12 +238,31 @@ impl Surface {
     /// The texture is the decoder's own. Keep the surface alive for as long
     /// as the texture is read: once the surface is dropped the decoder may
     /// write the next picture into it.
+    ///
+    /// A decoder may keep its pictures in one texture array. The second
+    /// value is the slice that holds this one, which is also its subresource
+    /// index: AMF leaves it in private data on the texture
+    /// (`AMFTextureArrayIndexGUID` of `core/D3D11AMF.h`) and sets it anew
+    /// for every surface, so both are read together.
     #[must_use]
-    pub fn dx11_texture(&self) -> Option<ID3D11Texture2D> {
+    pub fn dx11_texture(&self) -> Option<(ID3D11Texture2D, u32)> {
         let native = self.native_object(MemoryType::Dx11)?;
         // SAFETY: the native object of a plane of a Direct3D 11 surface is
         // its `ID3D11Texture2D`, returned without an added reference.
-        unsafe { clone_borrowed(native.as_ptr()) }
+        let texture: ID3D11Texture2D = unsafe { clone_borrowed(native.as_ptr()) }?;
+        let mut slice = 0_u32;
+        let mut size = size_of::<u32>() as u32;
+        // SAFETY: a live texture; `size` is the length of the buffer
+        // `slice`, which the call writes at most that much of. Without the
+        // data the call fails and the texture holds the one picture.
+        let found = unsafe {
+            texture.GetPrivateData(
+                &TEXTURE_ARRAY_INDEX,
+                &raw mut size,
+                Some((&raw mut slice).cast()),
+            )
+        };
+        Some((texture, if found.is_ok() { slice } else { 0 }))
     }
 
     /// The Direct3D 12 resource behind the surface, when the surface lives

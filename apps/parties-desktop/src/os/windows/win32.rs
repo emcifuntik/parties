@@ -29,6 +29,9 @@
 //!   one in front that answers the system's question about the new size
 //!   ([`shaped`], with the arithmetic of `parties_ui`).
 //!
+//! - **The textures of a video decoder** as the toolkit takes them: by raw
+//!   handles it is to close ([`card_frames`]).
+//!
 //! - **Passkeys and security keys**: `webauthn.dll`, in the module
 //!   [`webauthn`] below this one, which has its own account of what it
 //!   relies on.
@@ -50,10 +53,12 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32};
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use core::time::Duration;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, IntoRawHandle, OwnedHandle};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
+use parties_core::video::{CardTexture, CardTextures};
+use parties_ui::live::video::{CardFrames, CardSurface};
 use parties_ui::model::{Edge, PopOutPlace, Proportions};
 use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -229,6 +234,50 @@ pub fn point_on_monitor(x: i32, y: i32) -> bool {
     // ("null when no monitor contains the point").
     let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
     !monitor.is_null()
+}
+
+/// The textures of a video decoder as the toolkit takes them, for
+/// [`LiveOptions::card`](parties_ui::live::LiveOptions::card). The toolkit
+/// closes the handles it is given, so it gets duplicates: the decoder's set
+/// and the toolkit's frames end each in its own time, in any order.
+///
+/// `None` when a handle cannot be duplicated: the process has no room for
+/// more, and the stream is shown from memory.
+#[must_use]
+pub fn card_frames(textures: &CardTextures) -> Option<CardFrames> {
+    // Owned until every one is there: what was duplicated is closed when a
+    // later one fails.
+    let copies = textures
+        .as_slice()
+        .iter()
+        .map(|texture| {
+            Ok(match texture {
+                CardTexture::Nv12(handle) => CardTexture::Nv12(handle.try_clone()?),
+                CardTexture::Planes { luma, chroma } => CardTexture::Planes {
+                    luma: luma.try_clone()?,
+                    chroma: chroma.try_clone()?,
+                },
+            })
+        })
+        .collect::<std::io::Result<Vec<_>>>()
+        .ok()?;
+    let given = |handle: OwnedHandle| handle.into_raw_handle() as isize;
+    let surfaces = copies
+        .into_iter()
+        .map(|texture| match texture {
+            CardTexture::Nv12(handle) => CardSurface::Nv12(given(handle)),
+            CardTexture::Planes { luma, chroma } => CardSurface::Planes {
+                gray: given(luma),
+                color: given(chroma),
+            },
+        })
+        .collect();
+    // SAFETY: a set of a decoder of `parties-encdec` holds NT handles of
+    // shared textures of the kind each entry says, all of one kind and one
+    // size (`parties_encdec::card`). The duplicates belong to nobody else,
+    // and the frames close them. A handle of anything else would be refused
+    // when the toolkit opens it.
+    Some(unsafe { CardFrames::new(surfaces) })
 }
 
 /// The private working set of this process, in bytes: the pages that are
@@ -1118,6 +1167,7 @@ pub fn pipe_server_is_this_user(pipe: &impl AsRawHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use core::ptr;
+    use std::os::windows::io::AsRawHandle;
     use std::sync::Mutex;
 
     use parties_ui::model::{Edge, PopOutPlace, Proportions};
@@ -1128,7 +1178,7 @@ mod tests {
     };
 
     use super::{
-        SHAPE, Shape, edge_of, focus_guarded, guard_focus, pipe_server_is_this_user,
+        SHAPE, Shape, card_frames, edge_of, focus_guarded, guard_focus, pipe_server_is_this_user,
         private_working_set, release_focus, settle_stream_window, shape_window, shaped,
     };
 
@@ -1448,5 +1498,65 @@ mod tests {
     fn what_is_not_a_pipe_is_not_served_by_this_user() {
         let file = tempfile::tempfile().expect("a file");
         assert!(!pipe_server_is_this_user(&file));
+    }
+
+    /// Whether both handles are open in this process, and of one object.
+    fn same_object(one: isize, other: isize) -> bool {
+        // SAFETY: only compares: a value that is no open handle is refused.
+        unsafe { windows_sys::Win32::Foundation::CompareObjectHandles(one as _, other as _) != 0 }
+    }
+
+    #[test]
+    fn the_toolkit_gets_duplicates_of_a_decoders_handles() {
+        use parties_core::video::{CardTexture, CardTextures};
+        use parties_ui::live::video::CardSurface;
+
+        // A file stands for each texture: only the handles are looked at.
+        let handle = || std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let textures = CardTextures::new(
+            (0..3)
+                .map(|_| CardTexture::Planes {
+                    luma: handle().into(),
+                    chroma: handle().into(),
+                })
+                .collect(),
+        );
+        let own: Vec<_> = textures
+            .as_slice()
+            .iter()
+            .flat_map(|texture| match texture {
+                CardTexture::Nv12(one) => vec![one.as_raw_handle() as isize],
+                CardTexture::Planes { luma, chroma } => {
+                    vec![
+                        luma.as_raw_handle() as isize,
+                        chroma.as_raw_handle() as isize,
+                    ]
+                }
+            })
+            .collect();
+        let frames = card_frames(&textures).expect("the handles are duplicated");
+        let given: Vec<_> = frames
+            .surfaces()
+            .iter()
+            .flat_map(|surface| match surface {
+                CardSurface::Planes { gray, color } => [*gray, *color],
+                other => panic!("two planes were given: {other:?}"),
+            })
+            .collect();
+        assert_eq!(given.len(), own.len());
+        for (given, own) in given.iter().zip(&own) {
+            assert_ne!(given, own);
+            assert!(same_object(*given, *own));
+        }
+        // Either side ends first.
+        drop(textures);
+        assert!(given.iter().all(|given| same_object(*given, *given)));
+        let again = CardTextures::new(vec![CardTexture::Nv12(handle().into())]);
+        drop(card_frames(&again).expect("duplicated"));
+        let CardTexture::Nv12(kept) = &again.as_slice()[0] else {
+            unreachable!("one texture was made");
+        };
+        let kept = kept.as_raw_handle() as isize;
+        assert!(same_object(kept, kept));
     }
 }

@@ -1153,3 +1153,140 @@ async fn the_shell_is_told_when_the_stream_fills_the_screen_and_when_it_leaves_i
     jonas.core.stop().await;
     server.shutdown().await;
 }
+
+/// A decoder that leaves its pictures on the graphics card as long as it is
+/// told of one, on a machine whose window cannot draw them there.
+#[cfg(windows)]
+mod left_on_the_card {
+    use std::fs::File;
+    use std::sync::{Arc, Mutex};
+
+    use parties_encdec::backends::openh264::OpenH264DecoderFactory;
+    use parties_encdec::card::{CardPicture, CardTexture, CardTextures};
+    use parties_encdec::{
+        Backend, Codec, CodecSet, CreateError, DecodeError, DecoderConfig, DecoderFactory,
+        DecoderInfo, EncodedFrame, GpuFrame, PixelFormat, Surface, SurfaceLayout, VideoDecoder,
+    };
+
+    /// OpenH264 under the name of NVDEC. `told` is what each decoder was
+    /// told: whether to leave its pictures on a card.
+    pub struct Factory {
+        pub told: Arc<Mutex<Vec<bool>>>,
+    }
+
+    impl DecoderFactory for Factory {
+        fn backend(&self) -> Backend {
+            Backend::Nvdec
+        }
+
+        fn codecs(&self) -> Option<CodecSet> {
+            Some(CodecSet::of(Codec::H264))
+        }
+
+        fn create(&self, config: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CreateError> {
+            self.told.lock().unwrap().push(config.card.is_some());
+            // No texture: nothing opens the handle in this test.
+            let textures = config.card.map(|_| {
+                let file = File::open(std::env::current_exe().unwrap()).unwrap();
+                CardTextures::new(vec![CardTexture::Nv12(file.into())])
+            });
+            Ok(Box::new(Decoder {
+                inner: OpenH264DecoderFactory.create(config)?,
+                textures,
+            }))
+        }
+    }
+
+    struct Decoder {
+        inner: Box<dyn VideoDecoder>,
+        textures: Option<CardTextures>,
+    }
+
+    impl VideoDecoder for Decoder {
+        fn decode(&mut self, frame: &EncodedFrame) -> Result<Option<GpuFrame>, DecodeError> {
+            let mut picture = self.inner.decode(frame)?;
+            if let (Some(picture), Some(textures)) = (&mut picture, &self.textures) {
+                let layout =
+                    SurfaceLayout::uncropped(picture.width, picture.height, PixelFormat::Nv12);
+                picture.surface =
+                    Surface::Card(CardPicture::new(textures.clone(), 0, layout, Arc::new(())));
+            }
+            Ok(picture)
+        }
+
+        fn info(&self) -> DecoderInfo {
+            DecoderInfo {
+                backend: Backend::Nvdec,
+                ..self.inner.info()
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn textures_the_window_cannot_take_give_way_to_pictures_in_memory() {
+    use parties_core::video::DrawingCard;
+    use parties_encdec::{Platform, Registry, backends::openh264::OpenH264EncoderFactory};
+    use parties_ui::live::video::CardOpener;
+
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut registry = Registry::new(Platform::Windows);
+    registry
+        .register_decoder(Box::new(left_on_the_card::Factory {
+            told: Arc::clone(&told),
+        }))
+        .unwrap();
+    registry
+        .register_encoder(Box::new(OpenH264EncoderFactory))
+        .unwrap();
+    let registry = Arc::new(registry);
+    let video = VideoHost::new(
+        Codecs::new(Arc::clone(&registry), registry),
+        CodecSet::of(Codec::H264),
+        SmallPatterns,
+    )
+    .with_drawing_card(|| Some(DrawingCard::new((1, 0), true)));
+    let tried = Arc::new(AtomicUsize::new(0));
+    let opener = Arc::clone(&tried);
+    let jonas = Live::with(Setup {
+        identity: Some(232),
+        name: "Jonas",
+        video: Some(video),
+        options: LiveOptions {
+            card: CardOpener::new(move |_| {
+                opener.fetch_add(1, Ordering::AcqRel);
+                None
+            }),
+            ..LiveOptions::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    let stage = Stage::with(230, client(231, "Mila").await, jonas).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let mila_id = mila.state().me.user;
+    share(mila, StreamSource::Screen).await;
+    jonas
+        .until("the stream of Mila", |state| {
+            stream_of(state, mila_id, StreamSource::Screen).is_some()
+        })
+        .await;
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
+    // The window has no picture until it has one it draws.
+    let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
+    assert_eq!((watched.image.width(), watched.image.height()), SCREEN);
+    assert_moving(&numbers(&watched, 8).await, "the stream, from memory");
+    assert_eq!(*told.lock().unwrap(), [true, false], "one decoder of each");
+    assert_eq!(
+        tried.load(Ordering::Acquire),
+        1,
+        "the textures are tried once"
+    );
+    let counted = jonas.core.picture_counters();
+    assert!(counted.undrawable > 0 && counted.copied >= 8, "{counted:?}");
+    assert_eq!(counted.on_card, 0);
+    // It mended itself: nobody is told of it.
+    assert_eq!(failures(&jonas.state()), Vec::<&str>::new());
+    stage.stop().await;
+}

@@ -8,19 +8,6 @@
 //! decoder for each costs about a quarter of a second, so a repeated header
 //! must be recognised as such.
 
-/// How many surfaces beyond the parser's minimum the mapped-output decoder
-/// is created with.
-pub const MAPPED_SURFACE_HEADROOM: u32 = 4;
-
-/// How many surfaces beyond the parser's minimum the opaque-output decoder
-/// asks for, before [`MAX_REGISTERED_SURFACES`] caps it.
-pub const OPAQUE_SURFACE_HEADROOM: u32 = 16;
-
-/// The most decode surfaces that can be registered with a decoder
-/// (`MAX_NUM_REGISTERED_DECODE_SURFACES` of the SDK).
-pub const MAX_REGISTERED_SURFACES: u32 =
-    crate::sys::cuvid::MAX_NUM_REGISTERED_DECODE_SURFACES as u32;
-
 /// The decoder that exists, as far as the policy cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SequenceState {
@@ -132,26 +119,6 @@ impl SequenceFormat {
         }
         Some(format)
     }
-
-    /// How many surfaces a decoder with mapped output is created with.
-    #[must_use]
-    pub const fn mapped_surfaces(&self) -> u32 {
-        self.minimum_decode_surfaces
-            .saturating_add(MAPPED_SURFACE_HEADROOM)
-    }
-
-    /// How many surfaces a decoder with opaque output registers.
-    #[must_use]
-    pub const fn opaque_surfaces(&self) -> u32 {
-        let wanted = self
-            .minimum_decode_surfaces
-            .saturating_add(OPAQUE_SURFACE_HEADROOM);
-        if wanted > MAX_REGISTERED_SURFACES {
-            MAX_REGISTERED_SURFACES
-        } else {
-            wanted
-        }
-    }
 }
 
 impl SequenceState {
@@ -176,10 +143,7 @@ impl SequenceState {
 /// Whether the decoder that exists can decode the sequence that starts.
 ///
 /// It can when nothing about the picture changed and it has at least the
-/// surfaces the parser needs. "At least" is the point: the decoder is
-/// created with headroom, the headroom can be cut by the registration
-/// limit, and asking for minimum plus headroom here would make a decoder
-/// near that limit fail the test for ever and be rebuilt on every frame.
+/// surfaces the parser needs.
 #[must_use]
 pub const fn can_reuse_decoder(state: &SequenceState, format: &SequenceFormat) -> bool {
     state.decoder_active
@@ -361,32 +325,9 @@ mod tests {
             9,
         )
         .expect("a picture");
-        assert_eq!(format.mapped_surfaces(), 13);
-        assert_eq!(format.opaque_surfaces(), 25);
-        for surfaces in [format.mapped_surfaces(), format.opaque_surfaces()] {
+        for surfaces in [9, 13] {
             let state = SequenceState::created(&format, surfaces);
             assert!(can_reuse_decoder(&state, &format));
         }
-    }
-
-    #[test]
-    fn the_registration_limit_never_blocks_reuse() {
-        // The regression the C++ comment describes: a sequence that needs
-        // 30 surfaces gets 32, not 46, and must still be reused.
-        let format = SequenceFormat {
-            minimum_decode_surfaces: 30,
-            ..REPEATED
-        };
-        assert_eq!(format.opaque_surfaces(), MAX_REGISTERED_SURFACES);
-        let state = SequenceState::created(&format, format.opaque_surfaces());
-        assert!(can_reuse_decoder(&state, &format));
-        // Even a stream that asks for more than can be registered does not
-        // overflow the count.
-        let greedy = SequenceFormat {
-            minimum_decode_surfaces: u32::MAX,
-            ..REPEATED
-        };
-        assert_eq!(greedy.opaque_surfaces(), MAX_REGISTERED_SURFACES);
-        assert_eq!(greedy.mapped_surfaces(), u32::MAX);
     }
 }

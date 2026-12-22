@@ -6,12 +6,13 @@
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use parties_encdec::{Backend, Codec, CodecSet, Platform, Registry};
+use parties_encdec::{Backend, Codec, CodecSet, DrawingCard, Platform, Registry};
 use parties_proto::ids::TrackId;
 use parties_video::receive::DECODE_FAILURES_BEFORE_FALLBACK;
-use parties_video::{Codecs, ReceiveDrop, ReceiveStats};
+use parties_video::{Anew, Codecs, DrawingCardSource, ReceiveDrop, ReceiveStats};
 use support::doubles::{DoubleCounters, RelabelledEncoderFactory, Script, ScriptedDecoderFactory};
 use support::{
     LinkConfig, Session, Shown, codecs_with, collecting_receive, h264_send, software_codecs,
@@ -259,4 +260,59 @@ fn nv12_pictures_of_a_hardware_decoder_are_shown_and_counted() {
         "the pipeline gives the pool's buffers back"
     );
     assert_shown_well(&shown, "NV12");
+}
+
+#[test]
+fn what_draws_has_the_decoder_made_anew_at_a_keyframe() {
+    let (codecs, counters) = with_double(Backend::Nvdec, Script::Nv12);
+    // The card that draws, asked for every decoder.
+    let card = Arc::new(AtomicU32::new(1));
+    let asked = Arc::clone(&card);
+    let mut receive = collecting_receive(TrackId(36));
+    receive.picture_queue = 1;
+    receive.card = Some(DrawingCardSource::new(move || {
+        Some(DrawingCard::new((asked.load(Ordering::Acquire), 0), true))
+    }));
+    let mut session = Session::start(
+        h264_send(TrackId(36), 30, 1_500_000),
+        software_codecs(),
+        receive,
+        codecs,
+        LinkConfig::clean(36, 10_000),
+        SIZE,
+        60,
+    );
+    let on = |low| Some(DrawingCard::new((low, 0), true));
+    let made = |session: &mut Session, count: u64| {
+        let end = Instant::now() + LIMIT;
+        while counters.created() < count && Instant::now() < end {
+            session.run_for(Duration::from_millis(20));
+        }
+        let shown = session.shown().len();
+        assert!(session.run_until(LIMIT, |now| now.len() >= shown + 10));
+    };
+    made(&mut session, 1);
+    // Another card draws now: nothing changes until what draws says so.
+    card.store(2, Ordering::Release);
+    session.run_for(Duration::from_millis(100));
+    assert_eq!(counters.cards(), [on(1)]);
+    let keyframes = session.receive.stats().keyframes_received;
+    session.receive.latest().ask_anew(Anew::OnThisCard);
+    made(&mut session, 2);
+    assert_eq!(counters.cards(), [on(1), on(2)]);
+    assert!(
+        session.receive.stats().keyframes_received > keyframes,
+        "a keyframe was asked for: the stream has none of its own so soon"
+    );
+    // The card's pictures cannot be drawn: in memory from now on, for a
+    // decoder that is made for another reason too.
+    session.receive.latest().ask_anew(Anew::InMemory);
+    made(&mut session, 3);
+    session.set_source_size(256, 144);
+    made(&mut session, 4);
+    let (receive, shown) = finish(session, "made anew");
+    assert_eq!(counters.cards(), [on(1), on(2), None, None]);
+    assert_eq!(receive.decode_failures, 0);
+    assert_eq!(receive.drops.get(ReceiveDrop::NoDecoder), 0);
+    assert_shown_well(&shown, "made anew");
 }

@@ -7,8 +7,8 @@
 //! A share is previewed from its source, before the encoder. A picture in
 //! memory (a camera, a test pattern) goes to the preview as it is. A
 //! screen or a window is captured into a texture of the capture's own
-//! Direct3D 11 device, which the window cannot draw (it draws pictures in
-//! memory only, `08-client-design.md` section 6.1). For those the source
+//! Direct3D 11 device, which the window cannot draw: it is shared with no
+//! other device (`08-client-design.md` section 6.4). For those the source
 //! gives a [`PreviewReaderFactory`] with its device, and [`GpuPreview`]
 //! asks the reader for a picture in memory:
 //!

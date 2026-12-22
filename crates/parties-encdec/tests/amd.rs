@@ -251,15 +251,14 @@ mod gpu_common;
 #[cfg(windows)]
 mod gpu {
     use super::gpu_common::{
-        STEP, bgra, check_round_trip, config, d3d12_device, device, encode_from_pool,
-        encode_textures, frame, i420_of, removable_device, remove, software_decoder,
-        software_h264_stream, try_texture,
+        STEP, bgra, check_round_trip, config, device, encode_from_pool, encode_textures, frame,
+        i420_of, removable_device, remove, software_decoder, software_h264_stream, try_texture,
     };
     use parties_encdec::backends::amf::{AmfDecoder, AmfEncoder};
     use parties_encdec::backends::vendor::MAX_REGISTERED_INPUTS;
     use parties_encdec::{
         Backend, Codec, CodecSet, DecodeError, DecoderConfig, EncodeError, EncodedFrame,
-        EncoderConfig, GpuFrame, NativeHandle, Registry, Surface, VideoDecoder, VideoEncoder,
+        EncoderConfig, GpuFrame, Registry, VideoDecoder, VideoEncoder,
     };
 
     fn round_trip(codec: Codec) {
@@ -457,23 +456,6 @@ mod gpu {
         let checked = check_round_trip(&mut decoder, &units, (640, 360), 30.0);
         assert!(checked >= 20);
         assert_eq!(decoder.host_copies(), checked as u64);
-    }
-
-    #[test]
-    #[ignore = "needs a GPU"]
-    fn amf_decoder_takes_the_render_adapter() {
-        let config = DecoderConfig {
-            device: Some(NativeHandle::new(d3d12_device())),
-            ..DecoderConfig::new(Codec::H264)
-        };
-        let mut decoder = AmfDecoder::new(&config).expect("AMF");
-        let picture = software_h264_stream(320, 240, 5)
-            .iter()
-            .find_map(|unit| decoder.decode(unit).expect("decodes"))
-            .expect("a picture");
-        // The Direct3D 12 interop of the C++ is not ported: memory output,
-        // NV12 from the decoder's pool.
-        assert!(matches!(picture.surface, Surface::Nv12(_)));
     }
 
     #[test]

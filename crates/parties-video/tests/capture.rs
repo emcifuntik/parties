@@ -15,14 +15,15 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use parties_encdec::{Backend, BackendKind, Codec, HardwareDecode, NativeHandle, Surface};
+use parties_encdec::{Backend, BackendKind, Codec, DrawingCard, HardwareDecode, Surface};
 use parties_proto::ids::TrackId;
 use parties_video::source::targets::ScreenTarget;
 use parties_video::source::windows::camera::CameraSource;
 use parties_video::source::windows::enumerate;
 use parties_video::source::windows::screen::{CaptureTarget, ScreenSource};
 use parties_video::{
-    CapturedFrame, Codecs, ReceiveConfig, SendPipeline, SourceRequest, VideoSource,
+    CapturedFrame, Codecs, DrawingCardSource, ReceiveConfig, SendPipeline, SourceRequest,
+    VideoSource,
 };
 use support::{LinkConfig, Session, collecting_receive, h264_send, software_codecs};
 
@@ -171,26 +172,21 @@ fn gpu_zero_copy_send_path() {
     assert!(!shown.is_empty(), "the far end decoded the share");
 }
 
-/// A Direct3D 12 device on the default adapter, for the decoders that
-/// hand out GPU surfaces.
-fn d3d12_device() -> NativeHandle {
-    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
-    use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device};
-    let mut device: Option<ID3D12Device> = None;
-    // SAFETY: no adapter (the default one) and a valid output.
-    #[allow(unsafe_code)]
-    unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }
-        .expect("a Direct3D 12 device");
-    NativeHandle::new(device.expect("a device"))
-}
-
 #[test]
 #[ignore = "needs the screen, a camera or a GPU: run on purpose"]
 fn decoded_gpu_surface() {
     let track = TrackId(2);
     let mut receive = ReceiveConfig::new(track);
     receive.picture_queue = 256;
-    receive.device = Some(d3d12_device());
+    // The adapter the capture's device is on draws.
+    let device = parties_video::source::windows::create_d3d11_device().expect("a device");
+    let adapter = parties_encdec::backends::d3d11::adapter_of(&device).expect("its adapter");
+    receive.card = Some(DrawingCardSource::new(move || {
+        Some(DrawingCard {
+            adapter,
+            nv12: true,
+        })
+    }));
     receive.hardware = HardwareDecode::Allowed;
     let mut session = Session::start(
         h264_send(track, 30, 2_000_000),
@@ -210,7 +206,7 @@ fn decoded_gpu_surface() {
     assert_ne!(decoder.backend, Backend::OpenH264, "a hardware decoder");
     let frame = frame.expect("a picture");
     assert!(
-        matches!(frame.picture.surface, Surface::D3d12(_)),
+        frame.picture.as_card().is_some(),
         "the picture stays on the GPU: {:?}",
         frame.picture.surface.kind()
     );

@@ -417,6 +417,17 @@ async fn kept(client: &Client, files: usize) -> CacheUsage {
     .await
 }
 
+/// Waits until `files` files are left in the folder: the count of a client
+/// goes down before it has deleted what it gave up.
+async fn files_left(dir: &Path, files: usize) {
+    soon(async {
+        while files_in(dir).len() != files {
+            tokio::time::sleep(LOOK).await;
+        }
+    })
+    .await;
+}
+
 /// Waits until the cache on disk of a client has written `stored` files
 /// in this run.
 async fn stored(client: &Client, stored: u64) {
@@ -855,7 +866,7 @@ async fn a_client_starts_within_the_limit_its_database_holds() {
         })
         .await
         .expect("stored");
-    assert_eq!(files_in(dir.path()).len(), 8);
+    files_left(dir.path(), 8).await;
     drop(client);
 
     // A folder that grew behind the client's back is cut by the next
@@ -868,7 +879,7 @@ async fn a_client_starts_within_the_limit_its_database_holds() {
     let client = keeping(10, dir.path());
     let usage = kept(&client, 32).await;
     assert_eq!((usage.bytes, usage.limit), (256 * MIB, 256 * MIB));
-    assert_eq!(files_in(dir.path()).len(), 32);
+    files_left(dir.path(), 32).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

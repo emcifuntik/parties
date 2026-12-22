@@ -144,7 +144,6 @@ impl core::fmt::Debug for ScalerFactory {
 pub const fn layout_of(frame: &GpuFrame) -> Option<SurfaceLayout> {
     match &frame.surface {
         Surface::D3d11(texture) => Some(texture.layout),
-        Surface::D3d12(texture) => Some(texture.layout),
         Surface::PixelBuffer(buffer) => Some(buffer.layout),
         _ => None,
     }

@@ -49,14 +49,12 @@ fn reports_what_the_gpu_encodes_and_decodes() {
     let (cuda, context, nvenc, cuvid) = gpu();
     let device = cuda.device(0).expect("a device");
     println!(
-        "device: {} ({} MiB), CUDA driver {}, NVENC API {} (crate built for {}), \
-         opaque decode entry points: {}",
+        "device: {} ({} MiB), CUDA driver {}, NVENC API {} (crate built for {})",
         device.name().expect("a name"),
         device.total_memory().expect("memory") >> 20,
         cuda.driver_version().expect("a version"),
         nvenc.driver_api_version(),
         parties_nvcodec::nvenc::API_VERSION,
-        cuvid.has_opaque_output(),
     );
     assert!(device.adapter_luid().expect("a LUID query").is_some() || !cfg!(windows));
 
@@ -102,7 +100,7 @@ fn reports_what_the_gpu_encodes_and_decodes() {
         .expect("decode capabilities");
     for caps in &decode {
         println!(
-            "decode {} {:?} {}-bit: {}x{} to {}x{}, {} MB, output mask {:#06x} (opaque NV12 {}), \
+            "decode {} {:?} {}-bit: {}x{} to {}x{}, {} MB, output mask {:#06x}, \
              engines {}",
             caps.codec,
             caps.chroma,
@@ -113,7 +111,6 @@ fn reports_what_the_gpu_encodes_and_decodes() {
             caps.max_height,
             caps.max_macroblocks,
             caps.output_format_mask,
-            caps.opaque_nv12_output(),
             caps.decoder_engines,
         );
     }
@@ -411,7 +408,7 @@ struct Failing {
 
 impl ParserEvents for Failing {
     fn sequence(&mut self, format: &VideoFormat) -> Result<u32> {
-        use parties_nvcodec::nvdec::{DecoderConfig, Deinterlace, OutputEngine, SurfaceFormat};
+        use parties_nvcodec::nvdec::{DecoderConfig, Deinterlace, OutputEngine};
         let surfaces = format.min_decode_surfaces + 4;
         self.decoder = None;
         self.decoder = Some(parties_nvcodec::nvdec::Decoder::new(
@@ -424,7 +421,6 @@ impl ParserEvents for Failing {
                 chroma: format.chroma.expect("a chroma format"),
                 bit_depth: format.bit_depth_luma,
                 decode_surfaces: surfaces,
-                output: SurfaceFormat::Nv12,
                 display_area: Some(format.display_area),
                 target_width: format.coded_width,
                 target_height: format.coded_height,

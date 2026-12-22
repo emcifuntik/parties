@@ -10,14 +10,14 @@
 //! | Variant | Pixels | Produced by | Consumed by |
 //! |---|---|---|---|
 //! | [`Surface::D3d11`] | An `ID3D11Texture2D` | Windows capture and scaling | NVENC, AMF and Media Foundation encoders |
-//! | [`Surface::D3d12`] | An `ID3D12Resource`, with the fence to wait for | NVDEC and AMF decoders | The renderer |
+//! | `Surface::Card` (Windows) | A texture on the graphics card, shared by handle, of a bounded set (the module `card`) | The hardware decoders (NVDEC, AMF, Media Foundation) on the card that draws | The renderer |
 //! | [`Surface::PixelBuffer`] | A `CVPixelBuffer` | Apple capture, VideoToolbox decoders | VideoToolbox encoders, the renderer |
 //! | [`Surface::I420`] | Three planes in system memory | Software decoders | The renderer (upload), software encoders |
 //! | [`Surface::Nv12`] | Two planes in system memory, in a buffer of a bounded pool | The system-memory paths of the hardware decoders (NVDEC, AMF, Media Foundation) | The renderer (upload) |
 //!
 //! ## Pictures of the hardware decoders in system memory
 //!
-//! A hardware decoder that is given no render device copies each picture
+//! A hardware decoder that is not on the card that draws copies each picture
 //! from the graphics card into memory once (the copy is the driver's, into
 //! a buffer of the decoder) and then once more on the CPU into an
 //! [`Nv12Frame`]: the layout it decoded in, cropped to the visible size,
@@ -28,19 +28,16 @@
 //! running stream allocates nothing per picture.
 //!
 //! It replaces two C++ shapes: the `ID3D11Texture2D*` argument of
-//! `Encoder::encode` and the `DecodedFrame` struct of `decoder.h`, whose
-//! `native_*` fields are now the fields of [`D3d12Texture`].
+//! `Encoder::encode` and the `DecodedFrame` struct of `decoder.h`.
 //!
 //! ## Native handles
 //!
 //! This crate does not name `windows` or `objc2` types in its interface.
 //! A native object travels as a [`NativeHandle`]: a reference-counted,
 //! type-erased owner. The backend that makes the frame puts its own struct
-//! inside (the COM pointers, the fence, the lease on a decoder slot); the
-//! consumer that knows that backend takes it out again with
-//! [`NativeHandle::downcast_ref`]. Dropping the last clone releases the
-//! object, which is what `DecodedFrame::native_owner` did in C++: a decoder
-//! slot is free again when the renderer lets go of the frame.
+//! inside (the COM pointers); the consumer that knows that backend takes it
+//! out again with [`NativeHandle::downcast_ref`]. Dropping the last clone
+//! releases the object.
 //!
 //! What goes inside each handle is the contract of the backend module that
 //! produces it; those modules arrive in later passes (see
@@ -114,13 +111,11 @@ impl fmt::Debug for NativeHandle {
 pub enum PixelFormat {
     /// Packed BGRA, 8 bits per channel: what capture delivers.
     Bgra8,
-    /// Packed RGBA, 8 bits per channel (`native_rgba` in C++).
-    Rgba8,
     /// NV12 in one two-plane surface.
     Nv12,
     /// NV12 as two surfaces: an 8-bit luma surface and a two-channel 8-bit
-    /// chroma surface (`native_d3d12_chroma_resource` in C++), for decoders
-    /// whose own NV12 layout cannot be shared as one two-plane resource.
+    /// chroma surface, for decoders whose own NV12 layout cannot be shared
+    /// as one two-plane texture.
     Nv12Planes,
 }
 
@@ -166,26 +161,6 @@ pub struct D3d11Texture {
     pub texture: NativeHandle,
     /// Size, crop and format.
     pub layout: SurfaceLayout,
-}
-
-/// A Direct3D 12 resource a decoder produced, with what the consumer needs
-/// to sample it safely.
-#[derive(Clone, Debug)]
-pub struct D3d12Texture {
-    /// Owns the `ID3D12Resource` (two of them for
-    /// [`PixelFormat::Nv12Planes`]), the producer's fence and whatever
-    /// vendor state must outlive the consumer's use of the pixels.
-    pub texture: NativeHandle,
-    /// Size, crop and format.
-    pub layout: SurfaceLayout,
-    /// The value of the producer's fence the consumer waits for before it
-    /// samples the resource (`native_fence_value`). 0 when there is no
-    /// fence to wait for.
-    pub fence_value: u64,
-    /// The `D3D12_RESOURCE_STATES` the producer left the resource in; the
-    /// consumer restores it before it releases the frame
-    /// (`native_d3d12_state`).
-    pub resource_state: u32,
 }
 
 /// A CoreVideo pixel buffer.
@@ -703,14 +678,15 @@ impl fmt::Debug for Nv12Frame {
 pub enum Surface {
     /// A Direct3D 11 texture.
     D3d11(D3d11Texture),
-    /// A Direct3D 12 resource.
-    D3d12(D3d12Texture),
+    /// A shared texture on the graphics card that draws.
+    #[cfg(windows)]
+    Card(crate::card::CardPicture),
     /// A CoreVideo pixel buffer.
     PixelBuffer(PixelBuffer),
     /// Three planes in system memory.
     I420(I420Frame),
     /// Two planes in system memory, in a buffer of a pool: what the
-    /// hardware decoders hand out when they have no render device.
+    /// hardware decoders hand out when they cannot leave it on the card.
     Nv12(Nv12Frame),
 }
 
@@ -719,8 +695,8 @@ pub enum Surface {
 pub enum SurfaceKind {
     /// [`Surface::D3d11`].
     D3d11,
-    /// [`Surface::D3d12`].
-    D3d12,
+    /// `Surface::Card`.
+    Card,
     /// [`Surface::PixelBuffer`].
     PixelBuffer,
     /// [`Surface::I420`].
@@ -744,7 +720,8 @@ impl Surface {
     pub const fn kind(&self) -> SurfaceKind {
         match self {
             Self::D3d11(_) => SurfaceKind::D3d11,
-            Self::D3d12(_) => SurfaceKind::D3d12,
+            #[cfg(windows)]
+            Self::Card(_) => SurfaceKind::Card,
             Self::PixelBuffer(_) => SurfaceKind::PixelBuffer,
             Self::I420(_) => SurfaceKind::I420,
             Self::Nv12(_) => SurfaceKind::Nv12,
@@ -756,7 +733,7 @@ impl fmt::Display for SurfaceKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::D3d11 => "Direct3D 11 texture",
-            Self::D3d12 => "Direct3D 12 resource",
+            Self::Card => "shared texture on the graphics card",
             Self::PixelBuffer => "CoreVideo pixel buffer",
             Self::I420 => "I420 frame in memory",
             Self::Nv12 => "NV12 frame in memory",
@@ -808,6 +785,16 @@ impl GpuFrame {
             width: frame.width(),
             height: frame.height(),
             surface: Surface::Nv12(frame),
+        }
+    }
+
+    /// The picture, when it stayed on the graphics card.
+    #[cfg(windows)]
+    #[must_use]
+    pub const fn as_card(&self) -> Option<&crate::card::CardPicture> {
+        match &self.surface {
+            Surface::Card(picture) => Some(picture),
+            _ => None,
         }
     }
 

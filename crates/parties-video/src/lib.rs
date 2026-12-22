@@ -98,7 +98,7 @@ pub mod transport;
 
 pub use codecs::Codecs;
 pub use delivery::{DeliveryMeter, DeliveryStats};
-pub use display::{DisplayFrame, LatestFrame, PictureQueue};
+pub use display::{Anew, DisplayFrame, LatestFrame, PictureQueue};
 pub use encoder_probe::{
     GraphicsAdapter, ProbedEncoder, adapter_of, graphics_adapters, probe_encoder,
 };
@@ -106,7 +106,7 @@ pub use freeze::{Freeze, FreezeCause, FreezeLog};
 pub use keyframe::KeyframeDecision;
 pub use preview::{GpuPreview, PreviewError, PreviewReader, PreviewReaderFactory, PreviewStats};
 pub use receive::sound_sync::{SoundClock, SoundReading};
-pub use receive::{ReceiveConfig, ReceiveInput, ReceivePipeline};
+pub use receive::{DrawingCardSource, ReceiveConfig, ReceiveInput, ReceivePipeline};
 pub use scale::{GpuScaler, ScaleError, ScalerFactory};
 pub use send::{SendConfig, SendHandle, SendPipeline, StartError};
 pub use source::{CapturedFrame, FrameDetail, SourceError, SourceKind, SourceRequest, VideoSource};

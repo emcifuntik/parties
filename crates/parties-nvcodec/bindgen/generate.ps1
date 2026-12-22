@@ -152,7 +152,7 @@ Invoke-Bindgen 'cuvid.h' $cuvid @(
     '--allowlist-file', '.*nvcuvid.h',
     '--allowlist-file', '.*cuvid.h',
     '--blocklist-type', 'CUresult|CUcontext|CUstream|CUarray|CUdeviceptr',
-    '--raw-line', 'use super::cuda::{CUarray, CUdeviceptr, CUresult, CUstream};',
+    '--raw-line', 'use super::cuda::{CUarray, CUdeviceptr, CUstream};',
     # As above, for the blocked CUstream.
     '--with-derive-custom-struct', '_CUVIDPROCPARAMS=Clone,Copy'
 ) (Get-Banner 'cuviddec.h and nvcuvid.h')

@@ -59,6 +59,7 @@ fn the_card_of_a_watched_stream_lies_on_its_picture_with_every_group() {
             ("picture-size", "2560 \u{d7} 1440"),
             ("picture-codec", "AV1"),
             ("picture-decoder", "NVDEC, hardware"),
+            ("picture-source", "graphics card"),
             ("picture-received", "21604"),
             ("picture-decoded", "21598"),
             ("picture-shown", "21571"),

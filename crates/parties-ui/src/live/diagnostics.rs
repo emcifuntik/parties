@@ -25,6 +25,7 @@ use parties_core::{
 };
 use parties_proto::v2;
 
+use super::video::PictureSource;
 use crate::model::GRAPH_SAMPLES;
 
 /// What one session says at the moment of a sample.
@@ -41,9 +42,18 @@ pub struct SessionSample {
     /// The server's view of the connection, when the overlay asked for it
     /// and the server answered.
     pub report: Option<v2::LinkReportResult>,
-    /// How many pictures of each stream on show the window has drawn so
+    /// What the window did with the pictures of each stream on show so
     /// far, by track.
-    pub shown: BTreeMap<u32, u64>,
+    pub shown: BTreeMap<u32, ShownPictures>,
+}
+
+/// The pictures of one stream the window has drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShownPictures {
+    /// How many, since the stream came on show.
+    pub drawn: u64,
+    /// Where they come from; `None` before the toolkit drew the first.
+    pub from: Option<PictureSource>,
 }
 
 /// Everything the engine says at one moment.
@@ -259,7 +269,7 @@ impl DiagnosticsBook {
                 let earlier = before.and_then(|before| {
                     Some((
                         before.video.watched(watched.track_id)?,
-                        before.shown.get(&watched.track_id).copied(),
+                        before.shown.get(&watched.track_id).map(|shown| shown.drawn),
                     ))
                 });
                 // A pipeline that started over counts from 0 again.
@@ -282,7 +292,10 @@ impl DiagnosticsBook {
                     Series::Frozen,
                     if froze || stats.frozen { 1.0 } else { 0.0 },
                 );
-                let drawn = session.shown.get(&watched.track_id).copied();
+                let drawn = session
+                    .shown
+                    .get(&watched.track_id)
+                    .map(|shown| shown.drawn);
                 if let Some(((_, Some(earlier)), (drawn, seconds))) =
                     earlier.zip(drawn.zip(seconds))
                 {
@@ -374,7 +387,13 @@ mod tests {
                         .collect(),
                     ..VideoDiagnostics::default()
                 }),
-                shown: BTreeMap::from([(TRACK, second * 58)]),
+                shown: BTreeMap::from([(
+                    TRACK,
+                    ShownPictures {
+                        drawn: second * 58,
+                        from: None,
+                    },
+                )]),
                 ..SessionSample::default()
             }],
             ..Sample::default()

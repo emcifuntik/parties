@@ -7,7 +7,7 @@
 // Copyright (c) 2010-2024 NVIDIA Corporation, which that header licenses under
 // the MIT terms reproduced in LICENSE-NVIDIA at the root of this crate. Names,
 // values and layouts are the header's; its comments are not reproduced.
-use super::cuda::{CUarray, CUdeviceptr, CUresult, CUstream};
+use super::cuda::{CUarray, CUdeviceptr, CUstream};
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -7864,17 +7864,4 @@ pub type PFN_cuvidParseVideoData = ::core::option::Option<
 >;
 pub type PFN_cuvidDestroyVideoParser = ::core::option::Option<
     unsafe extern "C" fn(arg1: *mut super::ctypes::c_void) -> super::ctypes::c_int,
->;
-pub type PFN_cuvidRegisterDecodeSurfaces = ::core::option::Option<
-    unsafe extern "C" fn(
-        arg1: CUvideodecoder,
-        arg2: *mut CUVIDREGISTERDECODESURFACESINFO,
-    ) -> CUresult,
->;
-pub type PFN_cuvidDecodePictureAsync = ::core::option::Option<
-    unsafe extern "C" fn(
-        arg1: CUvideodecoder,
-        arg2: *mut CUVIDPICPARAMS,
-        arg3: CUstream,
-    ) -> CUresult,
 >;

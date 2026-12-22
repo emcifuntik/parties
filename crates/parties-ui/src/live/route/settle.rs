@@ -822,11 +822,9 @@ pub fn settle(
         Outcome::Undrawable { own } => {
             view.failed(
                 if own {
-                    "Your share runs, but its picture is on the graphics card, which this \
-                     version cannot show yet."
+                    "Your share runs, but its picture cannot be shown here."
                 } else {
-                    "This stream arrives as pictures on the graphics card, which this version \
-                     cannot show yet."
+                    "This stream arrives, but its pictures cannot be shown."
                 },
                 now_ms,
             );

@@ -41,16 +41,17 @@
 //!
 //! # The decoder ([`NvdecDecoder`], Windows)
 //!
-//! [`nvdec_output`] picks the path, and the C++ order is kept: Direct3D 12
-//! interop when the configuration has a render device, the system-memory
-//! path otherwise or when the interop cannot be made.
+//! The pictures stay on the card when the configuration names the card that
+//! draws ([`DecoderConfig::card`](crate::config::DecoderConfig::card)), it
+//! is an NVIDIA one and its driver shares textures; they go through system
+//! memory otherwise, also when the textures of a stream cannot be made.
 //!
 //! | Path | Output | Copies of a decoded picture |
 //! |---|---|---|
-//! | Direct3D 12 | [`Surface::D3d12`](crate::frame::Surface::D3d12): the textures of a [`D3d12Payload`](super::d3d12::D3d12Payload), with the fence value to wait for | One, on the GPU, from the decoder's surface into a texture Direct3D 12 can sample (`DecodeStats::gpu_copies`; the exception R-04 of `docs/rust-rewrite/02-target-architecture.md` section 10). None to host memory |
+//! | On the card | `Surface::Card`: two planes in shared textures, complete when handed out | One, on the GPU, from the decoder's output surface into the textures (`DecodeStats::gpu_copies`; the exception R-04 of `docs/rust-rewrite/02-target-architecture.md` section 10). None to host memory |
 //! | System memory | [`Surface::Nv12`](crate::frame::Surface::Nv12) | One from the GPU into pinned host memory (`DecodeStats::host_copies`), then one on the CPU into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool) (no allocation per picture; a picture is dropped and counted when every buffer is out) |
 //!
-//! **Memory.** The system-memory path decodes in one CUDA context per
+//! **Memory.** Both paths decode in one CUDA context per
 //! adapter, shared by every decoder of the process and destroyed with the
 //! last of them (`Cuda::shared_context`), made without the stack the driver
 //! reserves for every GPU thread (`ContextOptions::DECODER`), and the
@@ -60,7 +61,7 @@
 //! second one 45 MB more; `tests/decoder_memory.rs` measures each part and
 //! keeps the bound.
 //!
-//! [`NVDEC_PRESENTATION_SURFACES`] textures exist on the Direct3D 12 path;
+//! [`CARD_TEXTURES`](crate::limits) textures exist on the path on the card;
 //! a frame holds one until the renderer drops it. When the renderer holds
 //! all of them the decoder decodes and does not deliver (the frame is
 //! counted as skipped), as the C++ does.
@@ -96,8 +97,9 @@
 //!
 //! `parties-nvcodec` holds the bindings, the run-time loader, the session
 //! types, the parser callbacks with the sequence policy of
-//! `nvdec_sequence_policy.h`, the Direct3D 12 interop with its conversion
-//! kernel (`nv12_to_rgba.cu`), and the pinned-memory path.
+//! `nvdec_sequence_policy.h`, the Direct3D 12 interop, and the
+//! pinned-memory path. The C++ conversion to RGBA on the card is not
+//! ported: the renderer takes the planes.
 //! `nvdec_surface_wait.h` is not ported anywhere: the C++ decoder no longer
 //! calls it.
 
@@ -117,11 +119,6 @@ use crate::probe::{Adapter, GpuVendor, has_vendor};
 use crate::rate_control::make_stream_cbr_rate_control;
 
 use super::vendor::{Failure, ProfileLevel};
-
-/// How many textures the Direct3D 12 path of the decoder renders into, which
-/// is how many decoded frames the renderer can hold at once (the
-/// `presentation_surfaces` of the C++ decoder).
-pub const NVDEC_PRESENTATION_SURFACES: u32 = 4;
 
 /// The NVENC preset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -279,26 +276,15 @@ pub fn decoder_codecs(adapters: &[Adapter]) -> Option<CodecSet> {
 /// Where the NVDEC decoder puts its pictures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NvdecOutput {
-    /// Into Direct3D 12 textures of the render device: no copy to host
+    /// Into shared textures of the card that draws: no copy to host
     /// memory.
-    D3d12,
+    Card,
     /// Into system memory, as NV12.
     Host,
 }
 
-/// The path the decoder tries first: Direct3D 12 when the configuration
-/// has a render device, as in C++.
-#[must_use]
-pub const fn nvdec_output(has_render_device: bool) -> NvdecOutput {
-    if has_render_device {
-        NvdecOutput::D3d12
-    } else {
-        NvdecOutput::Host
-    }
-}
-
-/// Whether the decoder falls back to system memory after the Direct3D 12
-/// path could not be made: for any reason but a lost device (the C++
+/// Whether the decoder falls back to system memory after the path on the
+/// card could not be made: for any reason but a lost device (the C++
 /// pinned-host fallback). A lost device fails the creation, so that the
 /// selection moves on.
 #[must_use]

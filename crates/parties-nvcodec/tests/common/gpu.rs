@@ -1,6 +1,8 @@
 //! Direct3D devices on the NVIDIA adapter, texture readback, and the
 //! process counters the leak test watches.
 
+use std::os::windows::io::{AsRawHandle, BorrowedHandle};
+
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
@@ -45,6 +47,18 @@ pub fn nvidia_adapter() -> IDXGIAdapter1 {
         }
     }
     panic!("no NVIDIA adapter");
+}
+
+/// The identifier of that adapter, low part first.
+pub fn nvidia_luid() -> [u8; 8] {
+    // SAFETY: a plain getter on a live adapter.
+    let luid = unsafe { nvidia_adapter().GetDesc1() }
+        .expect("an adapter description")
+        .AdapterLuid;
+    let mut bytes = [0; 8];
+    bytes[..4].copy_from_slice(&luid.LowPart.to_le_bytes());
+    bytes[4..].copy_from_slice(&luid.HighPart.to_le_bytes());
+    bytes
 }
 
 /// A Direct3D 11 device on the NVIDIA adapter, with its immediate context.
@@ -107,7 +121,7 @@ pub fn d3d12_device() -> ID3D12Device {
 }
 
 /// Blocks until `fence` reaches `value`.
-pub fn wait_for_fence(fence: &ID3D12Fence, value: u64) {
+fn wait_for_fence(fence: &ID3D12Fence, value: u64) {
     // SAFETY: plain fence and event calls; the event is closed below.
     unsafe {
         if fence.GetCompletedValue() >= value {
@@ -154,13 +168,18 @@ impl Readback {
         }
     }
 
-    /// Copies `texture` to a buffer once `ready` has reached `ready_value`,
-    /// and returns its bytes.
-    pub fn read(&self, texture: &ID3D12Resource, ready: &ID3D12Fence, ready_value: u64) -> Pixels {
+    /// Opens the shared texture behind `handle`, copies it to a buffer and
+    /// returns its bytes.
+    pub fn read(&self, handle: BorrowedHandle<'_>) -> Pixels {
         // SAFETY: Direct3D 12 calls on live objects of one device; every
         // pointer handed over outlives the call it is handed to, and the
         // copy has completed (the fence wait) before the buffer is mapped.
         unsafe {
+            let mut texture: Option<ID3D12Resource> = None;
+            self.device
+                .OpenSharedHandle(HANDLE(handle.as_raw_handle()), &mut texture)
+                .expect("OpenSharedHandle");
+            let texture = texture.expect("a texture");
             let description = texture.GetDesc();
             let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
             let mut rows = 0u32;
@@ -216,7 +235,7 @@ impl Readback {
                 .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)
                 .expect("a command list");
             let source = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: core::mem::transmute_copy(texture),
+                pResource: core::mem::transmute_copy(&texture),
                 Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
                 Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
                     SubresourceIndex: 0,
@@ -232,9 +251,6 @@ impl Readback {
             list.CopyTextureRegion(&destination, 0, 0, 0, &source, None);
             list.Close().expect("Close");
 
-            // The copy waits on the GPU for the decoder's fence, as a
-            // renderer would.
-            self.queue.Wait(ready, ready_value).expect("Wait");
             let list: ID3D12CommandList = list.cast().expect("a command list");
             self.queue.ExecuteCommandLists(&[Some(list)]);
             let done: ID3D12Fence = self

@@ -403,6 +403,13 @@ impl Registry {
     ) -> Result<Created<dyn VideoDecoder>, SelectionError> {
         config.validate()?;
         let mut plan = decoder_plan(&self.machine(), config.codec, config.hardware);
+        #[cfg(windows)]
+        if let Some(vendor) = config
+            .card
+            .and_then(|card| crate::probe::vendor_of(card.adapter))
+        {
+            crate::selection::prefer_vendor(&mut plan, vendor);
+        }
         if !excluded.is_empty() {
             exclude(&mut plan, excluded);
         }

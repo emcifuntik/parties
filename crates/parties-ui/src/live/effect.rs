@@ -810,8 +810,8 @@ pub enum Outcome {
         /// The shares that ended with the room.
         shares: Vec<VideoKind>,
     },
-    /// A stream on show delivers pictures the window cannot draw: they
-    /// live on the graphics card.
+    /// A stream on show delivers pictures the window cannot draw: the
+    /// capture's own texture, or a size no window draws.
     Undrawable { own: bool },
     /// A watched stream has had no decoder on this machine for longer than
     /// a switch of its codec takes.

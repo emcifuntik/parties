@@ -61,6 +61,29 @@ pub fn has_vendor(adapters: &[Adapter], vendor: GpuVendor) -> bool {
         .any(|adapter| !adapter.software && adapter.vendor == vendor)
 }
 
+/// The vendor of the adapter with this `LUID` (the high part above the
+/// low), or `None` when there is no such adapter.
+#[cfg(windows)]
+#[must_use]
+pub fn vendor_of(adapter: u64) -> Option<GpuVendor> {
+    use windows::Win32::Foundation::LUID;
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
+
+    let luid = LUID {
+        LowPart: adapter as u32,
+        HighPart: ((adapter >> 32) as u32).cast_signed(),
+    };
+    // SAFETY: no precondition on the factory; an unknown adapter is an
+    // error, and the description is a plain value.
+    #[allow(unsafe_code)]
+    let description = unsafe {
+        CreateDXGIFactory1::<IDXGIFactory4>()
+            .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter1>(luid))
+            .and_then(|adapter| adapter.GetDesc1())
+    };
+    Some(GpuVendor::from_pci_id(description.ok()?.VendorId))
+}
+
 /// Whether one of `adapters` is hardware at all.
 #[must_use]
 pub fn has_hardware(adapters: &[Adapter]) -> bool {

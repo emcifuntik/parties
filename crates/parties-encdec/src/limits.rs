@@ -41,6 +41,16 @@ pub const MAX_PENDING_FRAMES: usize = 4;
 /// allocated past the bound.
 pub const NV12_POOL_BUFFERS: usize = MAX_PENDING_FRAMES + 3;
 
+/// How many shared textures a decoder that leaves its pictures on the
+/// graphics card has for one picture size ([`crate::card`]): the one it
+/// writes, the one that waits to be shown, the one that is shown, and what
+/// the frames in flight of the windows that draw it still read (two each,
+/// for the main window; a stream in a window of its own shares most of
+/// them). While all of them are out a picture is decoded and not handed
+/// out. At 2160 lines they are 75 MB of graphics memory.
+#[cfg(windows)]
+pub const CARD_TEXTURES: usize = 6;
+
 /// How many `(backend, codec)` pairs a selection can hold: every backend
 /// with every codec.
 pub const MAX_CANDIDATES: usize = crate::codec::Backend::COUNT * crate::codec::Codec::ALL.len();

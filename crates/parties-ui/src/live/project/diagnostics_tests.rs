@@ -19,9 +19,10 @@ use parties_proto::ids::TrackId;
 use parties_proto::v2;
 use parties_transport::ConnectionStats;
 
-use super::super::diagnostics::{DiagnosticsBook, Sample, SessionSample};
+use super::super::diagnostics::{DiagnosticsBook, Sample, SessionSample, ShownPictures};
 use super::super::source::Sources;
 use super::super::testing::{JONAS, ME, NOW, data, in_lobby, one_party, share, stream};
+use super::super::video::PictureSource;
 use super::super::view::{StreamOnShow, ViewState};
 use super::project;
 use crate::model::{
@@ -291,7 +292,13 @@ fn sample(second: u64) -> Sample {
                 video_frames_dropped: 3,
                 video_streams_reset: 1,
             }),
-            shown: BTreeMap::from([(SCREEN, second * 58)]),
+            shown: BTreeMap::from([(
+                SCREEN,
+                ShownPictures {
+                    drawn: second * 58,
+                    from: Some(PictureSource::GraphicsCard),
+                },
+            )]),
         }],
         playout: Playout {
             sources: vec![
@@ -376,6 +383,7 @@ fn the_card_of_a_watched_stream_shows_every_value_of_its_sample() {
             ("size", "size", "2560 \u{d7} 1440"),
             ("codec", "codec", "AV1"),
             ("decoder", "decoder", "NVDEC, hardware"),
+            ("source", "shown from", "graphics card"),
             ("received", "received", "660"),
             ("decoded", "decoded", "654"),
             ("shown", "shown", "638"),

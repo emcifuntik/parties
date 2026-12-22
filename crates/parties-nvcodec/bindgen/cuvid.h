@@ -28,14 +28,3 @@ NVCODEC_FN(cuvidUnmapVideoFrame64);
 NVCODEC_FN(cuvidCreateVideoParser);
 NVCODEC_FN(cuvidParseVideoData);
 NVCODEC_FN(cuvidDestroyVideoParser);
-
-/*
- * The two entry points of the opaque-output path. The header in the tree
- * carries their structure (CUVIDREGISTERDECODESURFACESINFO) but not their
- * declarations; the signatures are the ones `encdec/src/nvidia/nvidia_loader.h`
- * uses.
- */
-typedef CUresult(CUDAAPI *PFN_cuvidRegisterDecodeSurfaces)(
-    CUvideodecoder, CUVIDREGISTERDECODESURFACESINFO *);
-typedef CUresult(CUDAAPI *PFN_cuvidDecodePictureAsync)(
-    CUvideodecoder, CUVIDPICPARAMS *, CUstream);

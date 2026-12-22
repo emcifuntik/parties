@@ -54,12 +54,18 @@
 //!
 //! The decoder comes from [`Codecs`]: with the built-in registry the
 //! hardware decoders are tried first (NVDEC, AMF, Media Foundation), then
-//! the software ones. Without a render device in the configuration (the
-//! engine gives none today) a hardware decoder copies each picture into
-//! system memory once and hands it out as NV12
-//! ([`Surface::Nv12`](parties_encdec::Surface::Nv12)), the exception the
-//! window needs until it can draw a texture of the decoder
-//! (`docs/rust-rewrite/02-target-architecture.md` section 10).
+//! the software ones. Which graphics card draws is asked when a decoder is
+//! made ([`ReceiveConfig::card`]): a hardware decoder on that card leaves
+//! its pictures there. On another card, or when nothing draws from a card,
+//! it copies each picture into system memory once and hands it out as NV12
+//! ([`Surface::Nv12`](parties_encdec::Surface::Nv12);
+//! `docs/rust-rewrite/02-target-architecture.md` section 10).
+//!
+//! What draws may find that it cannot take the pictures where they are, or
+//! only through memory because the card that draws is another one by now.
+//! It says so on the slot it reads ([`LatestFrame::ask_anew`]): a keyframe
+//! is asked for, and the decoder is made anew at it, for memory or for the
+//! card that draws then. The old one goes on until the keyframe comes.
 //!
 //! A backend that fails for a stream is not made again for it: one that
 //! could not be made while a later one could, and one whose decoders
@@ -106,8 +112,8 @@ use std::thread::JoinHandle;
 
 use bytes::Bytes;
 use parties_encdec::{
-    Backend, BackendKind, Codec, DecodeRecovery, DecoderConfig, DecoderInfo, EncodedFrame,
-    HardwareDecode, NativeHandle, SelectionError, VideoDecoder,
+    Backend, BackendKind, Codec, DecodeRecovery, DecoderConfig, DecoderInfo, DrawingCard,
+    EncodedFrame, HardwareDecode, SelectionError, VideoDecoder,
 };
 use parties_media::{
     VideoPlayoutClock, VideoReceiveRouter, VideoReceiveRouterConfig, VideoReceiveSink,
@@ -117,7 +123,7 @@ use parties_proto::media::{KeyframeReason, KeyframeRequest, VideoFrameHeader};
 
 use crate::clock::{now_us, sleep_until_us, wire_ms};
 use crate::codecs::Codecs;
-use crate::display::{DisplayFrame, LatestFrame, PictureQueue};
+use crate::display::{Anew, DisplayFrame, LatestFrame, PictureQueue};
 use crate::freeze::{Freeze, FreezeClassifier};
 use crate::limits::{
     DECODE_BACKLOG_WARNING_FRAMES, DECODE_QUEUE_MAX_FRAMES, FREEZE_US, MAX_FPS,
@@ -144,6 +150,30 @@ use sound_sync::{Placed, SoundClock, SoundSync};
 /// left on the device, a format the driver refuses).
 pub const DECODE_FAILURES_BEFORE_FALLBACK: u32 = 3;
 
+/// Says which graphics card draws the pictures, when it is asked: a window
+/// knows its card once it has drawn, and may get another one. `None` while
+/// nothing draws from a card.
+#[derive(Clone)]
+pub struct DrawingCardSource(Arc<dyn Fn() -> Option<DrawingCard> + Send + Sync>);
+
+impl DrawingCardSource {
+    /// A source that asks `card`, on the decode thread of each stream.
+    #[must_use]
+    pub fn new(card: impl Fn() -> Option<DrawingCard> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(card))
+    }
+
+    fn card(&self) -> Option<DrawingCard> {
+        (self.0)()
+    }
+}
+
+impl core::fmt::Debug for DrawingCardSource {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("DrawingCardSource(..)")
+    }
+}
+
 /// How a receive pipeline starts.
 #[derive(Clone, Debug)]
 pub struct ReceiveConfig {
@@ -156,9 +186,9 @@ pub struct ReceiveConfig {
     /// none (the display reads [`ReceivePipeline::latest`]). Clamped to
     /// [`MAX_PICTURE_QUEUE`](crate::limits::MAX_PICTURE_QUEUE).
     pub picture_queue: usize,
-    /// The device the renderer draws with, for decoders that hand out GPU
-    /// surfaces (an `ID3D12Device` on Windows).
-    pub device: Option<NativeHandle>,
+    /// Which graphics card draws the pictures, for decoders that leave them
+    /// there. `None`: pictures in memory.
+    pub card: Option<DrawingCardSource>,
     /// Whether the vendor GPU decoders may be used to begin with.
     pub hardware: HardwareDecode,
     /// Which moment of the stream its sound plays, when the stream has
@@ -178,7 +208,7 @@ impl ReceiveConfig {
             track,
             router: VideoReceiveRouterConfig::default(),
             picture_queue: 0,
-            device: None,
+            card: None,
             hardware: HardwareDecode::Allowed,
             sound: None,
         }
@@ -931,7 +961,11 @@ struct ActiveDecoder {
 struct DecodeCore {
     track: TrackId,
     codecs: Codecs,
-    device: Option<NativeHandle>,
+    /// Asked for every decoder; `None` too once what draws asked for
+    /// pictures in memory.
+    card: Option<DrawingCardSource>,
+    /// What draws asked for a new decoder: it is made at the next keyframe.
+    anew: bool,
     hardware: HardwareDecode,
     decoder: Option<ActiveDecoder>,
     /// The decoder produced a picture since it was made: it is warm.
@@ -974,7 +1008,8 @@ impl DecodeCore {
         Self {
             track: config.track,
             codecs,
-            device: config.device.clone(),
+            card: config.card.clone(),
+            anew: false,
             hardware: config.hardware,
             decoder: None,
             decoded_since_init: false,
@@ -1034,6 +1069,25 @@ impl DecodeCore {
             state.stale.on_stale_flush(now_us())
         };
         if request {
+            shared.decoder_wants_keyframe.store(true, Ordering::Release);
+        }
+    }
+
+    /// Takes what the reader of the slot asked for. Until the keyframe
+    /// comes the wish is repeated, which the router paces.
+    fn take_anew(&mut self, shared: &ReceiveShared) {
+        if let Some(anew) = shared.latest.take_anew() {
+            tracing::info!(
+                track = self.track.0,
+                ?anew,
+                "a new video decoder is asked for"
+            );
+            if anew == Anew::InMemory {
+                self.card = None;
+            }
+            self.anew = self.decoder.is_some();
+        }
+        if self.anew {
             shared.decoder_wants_keyframe.store(true, Ordering::Release);
         }
     }
@@ -1141,12 +1195,16 @@ impl DecodeCore {
             return false;
         };
         if self.decoder.as_ref().is_some_and(|active| {
-            active.codec == codec && active.width == header.width && active.height == header.height
+            active.codec == codec
+                && active.width == header.width
+                && active.height == header.height
+                && !(self.anew && header.is_keyframe())
         }) {
             return true;
         }
         self.decoder = None;
         self.decoded_since_init = false;
+        self.anew = false;
         let mut config = DecoderConfig::new(codec);
         config.width = u32::from(header.width);
         config.height = u32::from(header.height);
@@ -1155,7 +1213,7 @@ impl DecodeCore {
             config.height = 0;
         }
         config.hardware = self.hardware;
-        config.device = self.device.clone();
+        config.card = self.card.as_ref().and_then(DrawingCardSource::card);
         match self
             .codecs
             .create_decoder_excluding(&config, &self.excluded)
@@ -1277,7 +1335,7 @@ impl DecodeCore {
                     self.failing = None;
                     self.pictures_decoded = self.pictures_decoded.saturating_add(1);
                     // A hardware decoder's picture in memory was copied off
-                    // the graphics card: the recorded exception.
+                    // the graphics card.
                     if active.info.backend.kind() != BackendKind::Software
                         && picture.surface.kind().in_memory()
                     {
@@ -1453,6 +1511,7 @@ fn decode_loop(shared: &ReceiveShared, mut core: DecodeCore) {
             }
             core::mem::take(&mut state.queue)
         };
+        core.take_anew(shared);
         if !batch.is_empty() {
             core.run_batch(shared, batch);
         }

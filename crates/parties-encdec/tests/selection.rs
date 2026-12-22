@@ -4,9 +4,10 @@
 //! The C++ factory has no tests (it cannot run without the devices). These
 //! are written from its behaviour: each test names the C++ it mirrors.
 
+use parties_encdec::probe::GpuVendor;
 use parties_encdec::selection::{
     Candidate, Direction, Machine, Plan, Platform, SkipReason, Skipped, codec_order, decoder_order,
-    decoder_plan, encoder_order, encoder_plan, handled_codecs,
+    decoder_plan, encoder_order, encoder_plan, handled_codecs, prefer_vendor,
 };
 use parties_encdec::{Backend, Codec, CodecSet, HardwareDecode};
 
@@ -661,4 +662,25 @@ fn every_plan_is_sound_and_complete() {
             }
         }
     }
+}
+
+#[test]
+fn the_decoder_of_the_card_that_draws_goes_first() {
+    let order = |vendor, codec| {
+        let mut plan = decoder_plan(&full_windows(), codec, HardwareDecode::Allowed);
+        prefer_vendor(&mut plan, vendor);
+        plan.candidates
+            .iter()
+            .map(|candidate| candidate.backend)
+            .collect::<Vec<_>>()
+    };
+    let usual = [Backend::Nvdec, Backend::Amf, Backend::MediaFoundation];
+    assert_eq!(order(GpuVendor::Nvidia, Codec::H265), usual);
+    // Media Foundation may decode on the processor: a card without a
+    // decoder of its own here does not put it before the other card's.
+    assert_eq!(order(GpuVendor::Intel, Codec::H265), usual);
+    assert_eq!(
+        order(GpuVendor::Amd, Codec::H265),
+        [Backend::Amf, Backend::Nvdec, Backend::MediaFoundation]
+    );
 }

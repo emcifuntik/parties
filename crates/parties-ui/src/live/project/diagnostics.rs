@@ -17,6 +17,7 @@ use super::super::diagnostics::{DiagnosticsData, Scope, Series, SessionSample};
 use super::super::route::diagnostics_in_view;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
+use super::super::video::PictureSource;
 use super::super::view::ViewState;
 use super::share_limit::{self, ASKED_WINDOW, Facts};
 use super::video::stream_source;
@@ -447,10 +448,10 @@ fn watched_card(
     // What the window drew is counted at the moment of the sample, what
     // the decoder made when the pipeline last said so, up to half a second
     // before: no more pictures are shown than were made.
-    let drawn = sample
-        .and_then(|sample| sample.shown.get(&stream.track_id).copied())
+    let shown = sample.and_then(|sample| sample.shown.get(&stream.track_id));
+    let drawn = shown
         .zip(stats)
-        .map(|(drawn, stats)| drawn.min(stats.pictures_decoded));
+        .map(|(shown, stats)| shown.drawn.min(stats.pictures_decoded));
 
     let mut picture = ReadingGroup::new("picture", "Picture")
         .with(Reading::maybe(
@@ -473,6 +474,18 @@ fn watched_card(
                 (Some(decoder), _) => Some(codec_words(decoder.backend.name(), hardware)),
                 (None, Some(_)) => Some("none on this device".to_owned()),
                 (None, None) => None,
+            },
+        ))
+        .with(known(
+            "source",
+            "shown from",
+            shown.and_then(|shown| shown.from),
+            |from| {
+                match from {
+                    PictureSource::GraphicsCard => "graphics card",
+                    PictureSource::Memory => "memory",
+                }
+                .to_owned()
             },
         ))
         // The two threads of the pipeline publish their numbers each on

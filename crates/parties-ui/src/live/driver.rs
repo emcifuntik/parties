@@ -148,7 +148,7 @@ use tokio::task::JoinHandle;
 use super::authenticator::{
     Answer as KeyAnswer, AskCredential, Attachment, AuthenticatorError, NewCredential,
 };
-use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample};
+use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
     Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Looked,
     Lookup, Outcome, Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey, WantedPreview,
@@ -176,7 +176,7 @@ use super::source::{
 };
 use super::target::server_ref;
 use super::text;
-use super::video::{FreezeBook, Look, PictureCounters, Surface, UndecodableBook};
+use super::video::{FreezeBook, Look, PictureCounters, PictureSource, Surface, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
@@ -628,9 +628,9 @@ pub(super) struct Shared {
     /// started: it stands still while none is on show.
     diagnostics_samples: AtomicU64,
     /// How many pictures of each stream on show the window has drawn
-    /// since the stream came on show: at most as many rows as streams are
-    /// drawn at once.
-    shown_counts: Mutex<BTreeMap<StreamKey, u64>>,
+    /// since the stream came on show, and where they come from: at most as
+    /// many rows as streams are drawn at once.
+    shown_counts: Mutex<BTreeMap<StreamKey, ShownPictures>>,
     /// When the freezes of the watched streams were counted.
     freezes: Mutex<FreezeBook>,
     /// What the notes of each session's shares were last made from (a
@@ -652,9 +652,10 @@ pub(super) struct Shared {
     /// thread has not been given yet: `Some(None)` takes the picture
     /// away.
     preview_surface: Mutex<Option<Option<ImageData>>>,
-    /// Pictures copied into a surface, and pictures that could not be
-    /// drawn.
+    /// Pictures copied into a surface, pictures handed over as a texture,
+    /// and pictures that could not be drawn.
     pictures_copied: AtomicU64,
+    pictures_on_card: AtomicU64,
     pictures_undrawable: AtomicU64,
     /// The party the join dialog asks about: the one its address field
     /// names. The latest wish wins.
@@ -744,6 +745,7 @@ impl Shared {
             surfaces: Mutex::new(None),
             preview_surface: Mutex::new(None),
             pictures_copied: AtomicU64::new(0),
+            pictures_on_card: AtomicU64::new(0),
             pictures_undrawable: AtomicU64::new(0),
             lookup_wanted: watch::Sender::new(None),
             address_changed: Notify::new(),
@@ -1420,10 +1422,21 @@ impl Shared {
         lock(&self.diagnostics).record(sample)
     }
 
+    /// Counts a picture `surface` has just drawn.
+    fn count_picture(&self, surface: &Surface) {
+        let counter = if surface.on_card() {
+            &self.pictures_on_card
+        } else {
+            &self.pictures_copied
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// What became of the pictures of the streams on show so far.
     pub(super) fn picture_counters(&self) -> PictureCounters {
         PictureCounters {
             copied: self.pictures_copied.load(Ordering::Relaxed),
+            on_card: self.pictures_on_card.load(Ordering::Relaxed),
             undrawable: self.pictures_undrawable.load(Ordering::Relaxed),
         }
     }
@@ -4144,11 +4157,13 @@ struct Drawn {
     /// share of the user, which is not asked for.
     round: u64,
     surface: Surface,
+    /// Where its pictures come from, as the diagnostics were told last.
+    from: Option<PictureSource>,
     /// Looks in a row that found no new picture.
     quiet: u32,
 }
 
-/// Copies the pictures of the streams on show from the picture slots of the
+/// Takes the pictures of the streams on show from the picture slots of the
 /// engine to the pictures the window draws. No turn, no projection: a frame
 /// is not state.
 ///
@@ -4214,7 +4229,8 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
                 drawn.push(Drawn {
                     stream: *stream,
                     round,
-                    surface: Surface::new(frames),
+                    surface: Surface::new(frames, &shared.options.card),
+                    from: None,
                     quiet: 0,
                 });
             }
@@ -4223,27 +4239,25 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
         for (index, entry) in drawn.iter_mut().enumerate() {
             match entry.surface.look() {
                 Look::Nothing => entry.quiet += 1,
-                Look::Drawn => {
+                look @ (Look::Drawn | Look::Remade) => {
                     entry.quiet = 0;
-                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
-                    *lock(&shared.shown_counts)
+                    changed |= look == Look::Remade;
+                    shared.count_picture(&entry.surface);
+                    lock(&shared.shown_counts)
                         .entry(entry.stream.stream)
-                        .or_default() += 1;
+                        .or_default()
+                        .drawn += 1;
                 }
-                Look::Remade => {
+                Look::Left => {
                     entry.quiet = 0;
                     changed = true;
-                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
-                    *lock(&shared.shown_counts)
-                        .entry(entry.stream.stream)
-                        .or_default() += 1;
                 }
-                Look::Undrawable { first } => {
+                Look::Undrawable { news } => {
                     entry.quiet = 0;
                     shared.pictures_undrawable.fetch_add(1, Ordering::Relaxed);
                     // Said once for a stream, however often it comes on
                     // show.
-                    if first && !undrawn.contains(&entry.stream.stream) {
+                    if news && !undrawn.contains(&entry.stream.stream) {
                         undrawn.push_back(entry.stream.stream);
                         if undrawn.len() > MAX_UNDRAWN_REMEMBERED {
                             undrawn.pop_front();
@@ -4257,6 +4271,15 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
                     }
                 }
             }
+            // The toolkit says how it draws a picture after it was given
+            // one: with the last picture of a stream that stands still too.
+            let from = entry.surface.source();
+            if from != entry.from {
+                entry.from = from;
+                if let Some(shown) = lock(&shared.shown_counts).get_mut(&entry.stream.stream) {
+                    shown.from = from;
+                }
+            }
             // A stream that has been quiet for a while may have another
             // slot by now (it was given back and asked for again), or
             // none: the engine is asked.
@@ -4265,7 +4288,7 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
                 match shared.frames_of(entry.stream.stream) {
                     Some(frames) if entry.surface.reads(&frames) => {}
                     Some(frames) => {
-                        entry.surface = Surface::new(frames);
+                        entry.surface = Surface::new(frames, &shared.options.card);
                         changed = true;
                     }
                     None => gone.push(index),
@@ -4364,7 +4387,7 @@ pub(super) async fn keep_camera_preview(shared: Arc<Shared>, model: ShellModel) 
                 _ => false,
             };
             if !same {
-                surface = frames.map(Surface::new);
+                surface = frames.map(|frames| Surface::new(frames, &shared.options.card));
                 if shown {
                     shown = false;
                     shared.show_preview(&model, None);
@@ -4376,15 +4399,13 @@ pub(super) async fn keep_camera_preview(shared: Arc<Shared>, model: ShellModel) 
             match surface.look() {
                 Look::Remade => {
                     shown = true;
-                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
+                    shared.count_picture(surface);
                     shared.show_preview(&model, surface.image());
                 }
-                Look::Drawn => {
-                    shared.pictures_copied.fetch_add(1, Ordering::Relaxed);
-                }
+                Look::Drawn => shared.count_picture(surface),
                 // A camera's pictures are in memory; one that cannot be
                 // drawn is skipped, and the next one is looked at.
-                Look::Nothing | Look::Undrawable { .. } => {}
+                Look::Nothing | Look::Undrawable { .. } | Look::Left => {}
             }
         }
         tokio::select! {

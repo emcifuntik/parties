@@ -82,8 +82,9 @@
 > pictures and the ownership claim, and video: the streams of the room,
 > the share dialog, one watched stream with live pictures and the own
 > preview, all of it seen in a real window with a real server on
-> 2026-11-15 and 2026-11-16; a picture that stays on the graphics card is
-> still not drawn without a copy; the camera menu, the camera in a corner
+> 2026-11-15 and 2026-11-16; on Windows the pictures of a hardware decoder
+> stay on the graphics card and are drawn there, measured in a hidden
+> window; the camera menu, the camera in a corner
 > of a watched screen and the window of a popped-out stream are built and
 > tested without a window, and were not seen in one). A client
 > engine joins a real server process in the server's tests.
@@ -155,7 +156,7 @@ the work, then the topic documents as needed.
 | Trust | Server identity keys pinned through join codes, which name the key; no silent trust on first use |
 | Permissions | Discord's model plus numeric role limits; one authorization gate that every request must pass |
 | Management | Same connection, same permission gate; client UI and a CLI over the same requests |
-| Client | Headless core, thin UI built with lurq (decided); zero-copy video display, an iOS shell and accessibility are work items in lurq |
+| Client | Headless core, thin UI built with lurq (decided); zero-copy video display on Metal, an iOS shell and accessibility are work items in lurq |
 | Codecs | Rust wrappers for AMF and NVIDIA's codec SDK, and a full port of `encdec` on top of them (decided); no C++ bridge |
 | Performance | A requirement (decided): zero-copy media paths, no leaks, memory ceilings, all checked in CI |
 | Access | Single-use join codes admit a new identity; access is bound to the member's public key (D-34) |

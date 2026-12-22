@@ -44,24 +44,21 @@
 //! # The decoder ([`AmfDecoder`], Windows)
 //!
 //! A Direct3D 11 device of its own on the AMD adapter (the one of the
-//! render device when the configuration has one, as in C++), an AMF context
+//! card that draws when that is an AMD one, as in C++), an AMF context
 //! on it, the decoder component of the codec in low-latency mode, and the
 //! device-health check before every access unit.
 //!
 //! | Path | Output | Copies of a decoded picture |
 //! |---|---|---|
-//! | Always | [`Surface::Nv12`](crate::frame::Surface::Nv12) | One from the GPU into system memory (`AMFData::Convert`, counted in `AmfDecoder::host_copies`), then one on the CPU into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool) (no allocation per picture; a picture is dropped and counted when every buffer is out) |
+//! | On the card that draws | `Surface::Card`: NV12 in a shared texture, complete when handed out | One, on the GPU, from the decoder's texture into the shared one |
+//! | Otherwise | [`Surface::Nv12`](crate::frame::Surface::Nv12) | One from the GPU into system memory (`AMFData::Convert`, counted in `AmfDecoder::host_copies`), then one on the CPU into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool) (no allocation per picture; a picture is dropped and counted when every buffer is out) |
 //!
 //! # What differs from the C++, on purpose
 //!
-//! - **No Direct3D 12 interop yet.** The C++ decoder converts each picture
-//!   with the Direct3D 11 video processor into one of four RGBA textures
-//!   shared with the renderer's Direct3D 12 device (keyed mutex, shared
-//!   fence), and falls back to system memory when that cannot be set up.
-//!   This port has only the fallback: every frame is copied to system
-//!   memory, which does not meet the "no copy from decoder to screen" rule
-//!   of `docs/rust-rewrite/02-target-architecture.md` section 10. The
-//!   counter is there for the test that will hold the interop to it.
+//! - **The planes, not RGBA.** The C++ decoder converts each picture with
+//!   the Direct3D 11 video processor into one of four RGBA textures shared
+//!   with the renderer. Here the renderer takes NV12, so the picture is
+//!   copied as it is and the conversion is the renderer's.
 //! - **A changed resolution reopens the decoder** on the same context and
 //!   feeds it the packet again, as the wrapper documents. The C++ marks the
 //!   context lost, which makes the pipeline drop the hardware decoder.
@@ -240,12 +237,12 @@ pub fn decoder_codecs(adapters: &[Adapter]) -> Option<CodecSet> {
 
 /// The adapter the decoder makes its Direct3D 11 device on, among adapters
 /// given as `(PCI vendor id, LUID)`: the AMD adapter whose LUID is the
-/// render device's when there is one, else the first AMD adapter (the C++
+/// card's that draws when there is one, else the first AMD adapter (the C++
 /// `create_device`). `None` without an AMD adapter.
 #[must_use]
-pub fn decoder_adapter(adapters: &[(u32, u64)], render_luid: Option<u64>) -> Option<usize> {
+pub fn decoder_adapter(adapters: &[(u32, u64)], drawing: Option<u64>) -> Option<usize> {
     let is_amd = |index: &usize| adapters[*index].0 == AMD_VENDOR_ID;
-    render_luid
+    drawing
         .and_then(|wanted| {
             (0..adapters.len())
                 .filter(is_amd)

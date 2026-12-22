@@ -1580,6 +1580,7 @@ impl SessionTask {
                 // While the sound of the stream is heard, a picture is
                 // shown when the sound captured with it plays.
                 sound: Some(clock),
+                card: host.drawing_card.clone(),
                 ..ReceiveConfig::new(TrackId(track_id))
             },
             host.codecs.clone(),

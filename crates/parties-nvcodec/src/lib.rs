@@ -128,18 +128,13 @@
 //!   its own.
 //! - That copy of `cuviddec.h` has been extended by hand, in the Parties
 //!   repository, with the structure and constants of the opaque decode
-//!   output of a newer SDK; the two entry points of that path
-//!   (`cuvidRegisterDecodeSurfaces`, `cuvidDecodePictureAsync`) are declared
-//!   in `bindgen/cuvid.h` of this crate, after
-//!   `encdec/src/nvidia/nvidia_loader.h`.
+//!   output of a newer SDK, which this crate does not use.
 //! - [`sys::cuda`] is written by hand after
 //!   `encdec/src/nvidia/cuda_drvapi.h`, itself a hand-written subset of the
 //!   CUDA driver interface, plus the signatures of four more functions of
 //!   that interface (`cuDriverGetVersion`, `cuDeviceGetName`,
 //!   `cuDeviceTotalMem`, `cuMemGetInfo`). No file of the CUDA Toolkit was
 //!   used or is needed.
-//! - `src/nvdec/kernel/nv12_to_rgba.ptx` is the output of NVIDIA's compiler
-//!   for `nv12_to_rgba.cu` next to it, which is Parties' own code.
 //!
 //! `bindgen/generate.ps1` regenerates the two generated modules; building
 //! the crate needs neither libclang nor the headers.

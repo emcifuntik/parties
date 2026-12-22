@@ -101,10 +101,3 @@ features = [
 # none touches a GPU. Without its assembly, binaries and threading it builds
 # with cargo alone.
 rav1e = { version = "0.8", default-features = false }
-
-# The ignored GPU tests (`tests/capture.rs`) make a Direct3D 12 device for the
-# decoders that hand out GPU surfaces: the same crate and version as above.
-[target.'cfg(windows)'.dev-dependencies.windows]
-version = "0.62"
-default-features = false
-features = ["std", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12"]

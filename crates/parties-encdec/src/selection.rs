@@ -56,6 +56,10 @@
 //! not ported: in 2.0 a publisher does not send H.265 to a viewer that
 //! cannot decode it in hardware (section 5.3 of the same document).
 //!
+//! On a machine with cards of two vendors the decoder of the card that
+//! draws goes before the other's ([`prefer_vendor`]): its pictures need not
+//! leave the card.
+//!
 //! With [`HardwareDecode::Disabled`] the vendor GPU decoders (NVDEC, AMF)
 //! are skipped: this is `create_software_decoder`, used after a device
 //! loss so that the decoder that just failed is not made again. The
@@ -65,6 +69,7 @@
 use crate::codec::{Backend, BackendKind, Codec, CodecSet};
 use crate::config::HardwareDecode;
 use crate::limits::MAX_CANDIDATES;
+use crate::probe::GpuVendor;
 
 /// The operating system a selection is made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -358,4 +363,17 @@ pub fn decoder_plan(machine: &Machine, codec: Codec, hardware: HardwareDecode) -
         plan.consider(backend, codec, verdict);
     }
     plan
+}
+
+/// Moves the decoder of `vendor`'s cards (NVDEC, AMF) to the front of the
+/// candidates of a [`decoder_plan`]. The order of the rest stays, and a
+/// vendor without a decoder of its own changes nothing.
+pub fn prefer_vendor(plan: &mut Plan, vendor: GpuVendor) {
+    let own = match vendor {
+        GpuVendor::Nvidia => Backend::Nvdec,
+        GpuVendor::Amd => Backend::Amf,
+        GpuVendor::Intel | GpuVendor::Other(_) => return,
+    };
+    plan.candidates
+        .sort_by_key(|candidate| candidate.backend != own);
 }

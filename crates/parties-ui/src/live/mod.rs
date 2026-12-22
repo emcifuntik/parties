@@ -380,7 +380,8 @@
 //! - **A frame is not state.** A task of the driver copies the pictures of
 //!   the streams on show (the stream that is watched, or else the user's
 //!   own shares on their tiles) from the picture slots of the engine into
-//!   pictures of the toolkit, one copy a picture ([`video`]). The view
+//!   pictures of the toolkit: one copy for a picture in memory, none for
+//!   one a hardware decoder left on the graphics card ([`video`]). The view
 //!   model hears of a surface when a stream comes on show, leaves, or
 //!   changes its size ([`ShellModel::set_stream_surfaces`]), and never of
 //!   a frame: no turn runs for one, nothing is projected, nothing is
@@ -669,7 +670,7 @@
 //! |---|---|---|
 //! | `PartyCard::link` of a saved party without a pin (its key was accepted for one session only), and of a party beyond the 64 the engine asks | `Offline`: it is not asked, since nothing it answered could be verified | Nothing, for the first; a list that asks what is scrolled into view, for the second |
 //! | `PartyCard::name` of a party that is not connected, when it answered with another name | The name on record: a connect brings the new one | The engine writing the name of a verified answer to the record |
-//! | Pictures that live on the graphics card. Today: the user's own preview of a captured screen or window when the engine's small copy of it failed (it normally arrives in memory), a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn: a test pattern, a camera, and what every decoder hands out as long as the engine gives it no render device | lurq taking a texture of another device (`08-client-design.md` section 6.1), or the codec library reading a picture back |
+//! | A captured texture: the user's own preview of a captured screen or window when the engine's small copy of it failed (it normally arrives in memory), a Direct3D 11 texture | Not drawn: the stream is shown without a picture, and a notice says so once for the stream. Pictures in memory are drawn, and so are the textures a decoder shares | Nothing: the texture belongs to the capture, and the small copy is what the tile shows (`08-client-design.md` section 6.1) |
 //! | The small picture of a source of the share dialog that is a minimised window, a window that keeps its content out of captures, or one that does not answer | The picture it had while the dialog was open, else the icon of its application; `ShareSource::preview` itself is a fixture's field and stays `None`: the pictures come through `ShellModel::share_thumbnail` | Nothing: such a window draws nothing to take a picture of |
 //! | `RoomStream::preview` of a stream in another room than the user's | `None`: its tile is in no room the window draws, and the party hands the preview of a stream only to who may watch it | Nothing |
 //! | The live pictures of several streams of others at once | One: the stream that was opened, and with a screen the camera of the same member in its corner. The tiles of the others show a still: the preview picture their owner sends once a minute | A stage that asks for the streams it shows (the engine watches up to sixteen) |
@@ -845,6 +846,11 @@ pub struct LiveOptions {
     /// or on a hardware key, and the dialog that is asked for one says
     /// that this build has no way to.
     pub authenticator: Option<Arc<dyn authenticator::Authenticator>>,
+    /// Hands the toolkit the textures of a hardware decoder that leaves
+    /// its pictures on the graphics card ([`video`]). It takes raw
+    /// handles, so it belongs to a host that may be `unsafe`. The default
+    /// has watched streams come in memory.
+    pub card: video::CardOpener,
 }
 
 impl core::fmt::Debug for LiveOptions {
@@ -857,6 +863,7 @@ impl core::fmt::Debug for LiveOptions {
             .field("files", &self.files.is_some())
             .field("full_screen", &self.full_screen.is_some())
             .field("authenticator", &self.authenticator.is_some())
+            .field("card", &self.card)
             .finish()
     }
 }
@@ -1110,7 +1117,8 @@ impl LiveCore {
 
     /// What became of the pictures of the streams on show, counted from
     /// the start of the core: how many were copied into a surface of the
-    /// window, which is one copy each, and how many could not be drawn.
+    /// window, which is one copy each, how many were handed over as a
+    /// texture of the graphics card, and how many could not be drawn.
     /// For a test and for a diagnostics view: a picture that is not on
     /// show is neither.
     #[must_use]

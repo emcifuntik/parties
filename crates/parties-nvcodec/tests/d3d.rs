@@ -13,14 +13,11 @@ use std::time::{Duration, Instant};
 
 use common::gpu::{self, Pixels, Readback};
 use common::{
-    MovingPicture, Quality, bgra_to_yuv_601, bgra_to_yuv_709, encode_stream, psnr, squared_error,
-    yuv_to_rgb_601,
+    MovingPicture, Quality, bgra_to_yuv_601, bgra_to_yuv_709, encode_stream, squared_error,
 };
 use parties_nvcodec::Codec;
 use parties_nvcodec::cuda::Cuda;
-use parties_nvcodec::nvdec::{
-    Cuvid, D3d12Decoder, D3d12Frame, D3d12Options, D3d12Planes, HostDecoder, OutputPath,
-};
+use parties_nvcodec::nvdec::{Cuvid, D3d12Decoder, D3d12Frame, HostDecoder};
 use parties_nvcodec::nvenc::{
     BufferFormat, ConstantBitrate, EncoderConfig, FrameRate, Input, Nvenc, Picture,
 };
@@ -233,28 +230,6 @@ fn encodes_from_a_direct3d_11_texture_without_a_copy() {
     }
 }
 
-/// The part of a texture that is the visible picture, compared with a
-/// reference plane.
-fn plane_error(
-    pixels: &Pixels,
-    crop_x: usize,
-    crop_y: usize,
-    reference: &[u8],
-    reference_stride: usize,
-    row_bytes: usize,
-    rows: usize,
-) -> u64 {
-    let start = crop_y * pixels.row_bytes + crop_x;
-    squared_error(
-        &pixels.bytes[start..],
-        pixels.row_bytes,
-        reference,
-        reference_stride,
-        row_bytes,
-        rows,
-    )
-}
-
 struct Reference {
     luma: Vec<u8>,
     chroma: Vec<u8>,
@@ -280,14 +255,15 @@ fn host_reference(cuvid: &Cuvid, cuda: &Cuda, codec: Codec, stream: &[Vec<u8>]) 
     frames
 }
 
-fn decode_to_textures(options: D3d12Options, expected_path: OutputPath) {
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn decodes_into_direct3d_12_textures() {
     const WIDTH: u32 = 1920;
     const HEIGHT: u32 = 1080;
     const FRAMES: usize = 24;
     let (w, h) = (WIDTH as usize, HEIGHT as usize);
 
-    let device = gpu::d3d12_device();
-    let readback = Readback::new(&device);
+    let readback = Readback::new(&gpu::d3d12_device());
     let cuda = Cuda::load().expect("the CUDA driver");
     let nvenc = Nvenc::load().expect("NVENC");
     let cuvid = Cuvid::load(&cuda).expect("cuvid");
@@ -309,11 +285,8 @@ fn decode_to_textures(options: D3d12Options, expected_path: OutputPath) {
         let reference = host_reference(&cuvid, &cuda, codec, &stream);
         assert_eq!(reference.len(), FRAMES);
 
-        let mut decoder = D3d12Decoder::new(&cuvid, &device, codec, options).expect("a decoder");
-        let mut luma_error = 0u64;
-        let mut chroma_error = 0u64;
-        let mut worst_channel = 0u8;
-        let mut texture_size = (0, 0);
+        let mut decoder =
+            D3d12Decoder::new(&cuvid, gpu::nvidia_luid(), codec, 4).expect("a decoder");
         let mut input = MovingPicture::new(w, h);
         let mut against_input = Quality::default();
         let mut decode_time = Duration::ZERO;
@@ -328,88 +301,33 @@ fn decode_to_textures(options: D3d12Options, expected_path: OutputPath) {
             let frame = frames.pop().expect("a frame");
             assert_eq!((frame.width, frame.height), (WIDTH, HEIGHT));
             assert_eq!(frame.timestamp, index as i64);
-            assert_eq!(frame.fence_value, index as u64 + 1);
-            texture_size = (frame.texture_width, frame.texture_height);
-            let (crop_x, crop_y) = (frame.crop_x as usize, frame.crop_y as usize);
+            assert_eq!(frame.texture_set(), 1);
+            let (luma, chroma) = planes(&readback, &frame);
+            assert_eq!((luma.width, luma.height), (w, h));
+            assert_eq!((chroma.row_bytes, chroma.height), (w, h / 2));
+            // The same decoder output, copied on the GPU: identical.
             let expected = &reference[index];
-            match frame.planes() {
-                D3d12Planes::Nv12 { luma, chroma } => {
-                    let luma = readback.read(luma, frame.fence(), frame.fence_value);
-                    let chroma = readback.read(chroma, frame.fence(), frame.fence_value);
-                    assert_eq!(luma.width, frame.texture_width as usize);
-                    assert_eq!(luma.height, frame.texture_height as usize);
-                    assert_eq!(
-                        chroma.row_bytes,
-                        frame.texture_width.div_ceil(2) as usize * 2
-                    );
-                    luma_error += plane_error(&luma, crop_x, crop_y, &expected.luma, w, w, h);
-                    chroma_error += plane_error(
-                        &chroma,
-                        crop_x & !1,
-                        crop_y / 2,
-                        &expected.chroma,
-                        w,
-                        w,
-                        h / 2,
-                    );
-                    input.draw(index);
-                    against_input.add(
-                        plane_error(&luma, crop_x, crop_y, &input.luma, w, w, h),
-                        (w * h) as u64,
-                        plane_error(&chroma, crop_x & !1, crop_y / 2, &input.chroma, w, w, h / 2),
-                        (w * h / 2) as u64,
-                    );
-                }
-                D3d12Planes::Rgba(texture) => {
-                    let rgba = readback.read(texture, frame.fence(), frame.fence_value);
-                    assert_eq!((rgba.width, rgba.height), (w, h));
-                    for y in 0..h {
-                        let row = &rgba.bytes[y * rgba.row_bytes..][..w * 4];
-                        let luma = &expected.luma[y * w..][..w];
-                        let chroma = &expected.chroma[(y / 2) * w..][..w];
-                        for x in 0..w {
-                            let (r, g, b) =
-                                yuv_to_rgb_601(luma[x], chroma[x & !1], chroma[(x & !1) + 1]);
-                            let pixel = &row[x * 4..][..4];
-                            let difference = pixel[0]
-                                .abs_diff(r)
-                                .max(pixel[1].abs_diff(g))
-                                .max(pixel[2].abs_diff(b))
-                                .max(pixel[3].abs_diff(255));
-                            worst_channel = worst_channel.max(difference);
-                        }
-                    }
-                }
-            }
+            assert!(luma.bytes == expected.luma, "{codec} frame {index}: luma");
+            assert!(
+                chroma.bytes == expected.chroma,
+                "{codec} frame {index}: chroma"
+            );
+            input.draw(index);
+            against_input.add(
+                squared_error(&luma.bytes, w, &input.luma, w, w, h),
+                (w * h) as u64,
+                squared_error(&chroma.bytes, w, &input.chroma, w, w, h / 2),
+                (w * h / 2) as u64,
+            );
         }
-        let path = decoder.output_path().expect("a path");
         let stats = decoder.stats();
-        let detail = match path {
-            OutputPath::OpaqueNv12 => format!(
-                "against the system-memory decode PSNR Y {:.2} dB, UV {:.2} dB; against the \
-                 input PSNR Y {:.2} dB, UV {:.2} dB",
-                psnr(luma_error, (w * h * FRAMES) as u64),
-                psnr(chroma_error, (w * h / 2 * FRAMES) as u64),
-                against_input.luma(),
-                against_input.chroma(),
-            ),
-            OutputPath::Rgba => format!(
-                "largest difference of a channel from the BT.601 conversion of the \
-                 system-memory decode: {worst_channel}"
-            ),
-        };
         println!(
-            "{codec} {WIDTH}x{HEIGHT} into Direct3D 12, path {path:?}, textures {}x{}: {detail}; \
-             {} frames, {} skipped, decoder created {}; {:.2} ms per frame; opaque refusal: {:?}",
-            texture_size.0,
-            texture_size.1,
-            stats.frames,
-            stats.frames_skipped,
-            stats.decoder_creations,
+            "{codec} {WIDTH}x{HEIGHT} into Direct3D 12: against the input PSNR Y {:.2} dB, UV \
+             {:.2} dB; {:.2} ms per frame",
+            against_input.luma(),
+            against_input.chroma(),
             decode_time.as_secs_f64() * 1000.0 / FRAMES as f64,
-            decoder.opaque_refusal().map(ToString::to_string),
         );
-        assert_eq!(path, expected_path, "{codec}");
         assert_eq!(stats.frames, FRAMES as u64, "{codec}");
         assert_eq!(
             stats.host_copies, 0,
@@ -420,52 +338,46 @@ fn decode_to_textures(options: D3d12Options, expected_path: OutputPath) {
             "{codec}: one copy on the GPU for every frame"
         );
         assert_eq!(stats.decoder_creations, 1, "{codec}");
-        match path {
-            // The same decoder output, copied on the GPU: identical.
-            OutputPath::OpaqueNv12 => {
-                assert_eq!((luma_error, chroma_error), (0, 0), "{codec}")
-            }
-            OutputPath::Rgba => assert!(worst_channel <= 1, "{codec}: {worst_channel}"),
-        }
     }
 }
 
-#[test]
-#[ignore = "needs an NVIDIA GPU"]
-fn decodes_into_direct3d_12_textures_through_the_opaque_path() {
-    decode_to_textures(D3d12Options::default(), OutputPath::OpaqueNv12);
+/// The luma and the chroma texture of a frame, opened by their handles as a
+/// renderer does, and read back.
+fn planes(readback: &Readback, frame: &D3d12Frame) -> (Pixels, Pixels) {
+    let (luma, chroma) = frame.textures().nth(frame.index()).expect("a texture pair");
+    (readback.read(luma), readback.read(chroma))
 }
 
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
-fn decodes_into_direct3d_12_textures_through_the_conversion_path() {
-    let options = D3d12Options {
-        allow_opaque: false,
-        ..D3d12Options::default()
-    };
-    decode_to_textures(options, OutputPath::Rgba);
-}
-
-fn held_frames(options: D3d12Options) {
+fn frames_that_are_held_do_not_stall_decoding() {
     const FRAMES: usize = 40;
-    let device = gpu::d3d12_device();
-    let readback = Readback::new(&device);
+    const SURFACES: u32 = 3;
+    let readback = Readback::new(&gpu::d3d12_device());
     let cuda = Cuda::load().expect("the CUDA driver");
     let nvenc = Nvenc::load().expect("NVENC");
     let cuvid = Cuvid::load(&cuda).expect("cuvid");
-    let stream = {
+    let (stream, smaller) = {
         let context = cuda
             .create_context(&cuda.device(0).expect("a device"))
             .expect("a context");
-        encode_stream(&nvenc, &context, Codec::H264, 1280, 720, FRAMES, 4_000_000)
+        let encode = |width, height, frames| {
+            encode_stream(
+                &nvenc,
+                &context,
+                Codec::H264,
+                width,
+                height,
+                frames,
+                4_000_000,
+            )
             .expect("a stream")
-    };
-    let first_plane = |frame: &D3d12Frame| match frame.planes() {
-        D3d12Planes::Nv12 { luma, .. } => readback.read(luma, frame.fence(), frame.fence_value),
-        D3d12Planes::Rgba(texture) => readback.read(texture, frame.fence(), frame.fence_value),
+        };
+        (encode(1280, 720, FRAMES), encode(640, 360, 2))
     };
 
-    let mut decoder = D3d12Decoder::new(&cuvid, &device, Codec::H264, options).expect("a decoder");
+    let mut decoder =
+        D3d12Decoder::new(&cuvid, gpu::nvidia_luid(), Codec::H264, SURFACES).expect("a decoder");
     // A renderer that stopped: it keeps every frame it was given.
     let mut held: Vec<D3d12Frame> = Vec::new();
     let mut snapshot = None;
@@ -477,10 +389,10 @@ fn held_frames(options: D3d12Options) {
             .expect("decodes");
         slowest = slowest.max(started.elapsed());
         if index == 0 {
-            snapshot = Some(first_plane(&held[0]).bytes);
+            snapshot = Some(planes(&readback, &held[0]).0.bytes);
         }
     }
-    let surfaces = options.presentation_surfaces as usize;
+    let surfaces = SURFACES as usize;
     assert_eq!(
         held.len(),
         surfaces,
@@ -491,13 +403,13 @@ fn held_frames(options: D3d12Options) {
     // Decoding went on meanwhile, and wrote nothing into a held texture.
     assert_eq!(decoder.stats().pictures, (FRAMES / 2) as u64);
     assert_eq!(
-        Some(first_plane(&held[0]).bytes),
+        Some(planes(&readback, &held[0]).0.bytes),
         snapshot,
         "a held texture was overwritten"
     );
 
     // The renderer comes back: frames flow again, without a keyframe.
-    held.clear();
+    held.truncate(1);
     let mut resumed = 0;
     for (index, access_unit) in stream[FRAMES / 2..].iter().enumerate() {
         let started = Instant::now();
@@ -515,36 +427,27 @@ fn held_frames(options: D3d12Options) {
         "a decode call took {slowest:?}"
     );
 
-    // A frame outlives the decoder that made it, and stays readable.
-    let mut last = None;
+    // A new size has textures of its own, and a frame outlives them and the
+    // decoder, and stays readable.
     decoder
-        .decode(&stream[0], 1000, |frame| last = Some(frame))
+        .decode(&smaller[0], 1000, |frame| {
+            assert_eq!((frame.width, frame.height), (640, 360));
+            assert_eq!(frame.texture_set(), 2);
+        })
         .expect("decodes");
-    let last = last.expect("a frame");
-    let path = decoder.output_path();
     drop(decoder);
-    let pixels = first_plane(&last);
-    assert!(
-        pixels.bytes.iter().any(|&byte| byte != 0),
-        "the texture is empty"
+    assert_eq!(held[0].texture_set(), 1);
+    assert_eq!(
+        Some(planes(&readback, &held[0]).0.bytes),
+        snapshot,
+        "a frame did not outlive its decoder"
     );
-    drop(last);
     println!(
-        "path {path:?}: {surfaces} textures held for {} access units, {skipped} frames skipped, \
-         decoding continued (slowest call {:.2} ms), {resumed} frames after release",
+        "{surfaces} textures held for {} access units, {skipped} frames skipped, decoding \
+         continued (slowest call {:.2} ms), {resumed} frames after release",
         FRAMES / 2,
         slowest.as_secs_f64() * 1000.0
     );
-}
-
-#[test]
-#[ignore = "needs an NVIDIA GPU"]
-fn frames_that_are_held_do_not_stall_decoding() {
-    held_frames(D3d12Options::default());
-    held_frames(D3d12Options {
-        allow_opaque: false,
-        presentation_surfaces: 2,
-    });
 }
 
 /// The three libraries, loaded once: what an application keeps for as long
@@ -569,7 +472,6 @@ fn one_round(
     libraries: &Libraries,
     d3d11: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
     texture: &windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
-    d3d12: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
     codec: Codec,
 ) {
     let Libraries { cuda, nvenc, cuvid } = libraries;
@@ -613,25 +515,17 @@ fn one_round(
         assert!(!bitstream.is_empty());
     }
 
-    // Textures out, through both paths; the frames outlive the decoder.
-    for allow_opaque in [true, false] {
-        let options = D3d12Options {
-            allow_opaque,
-            ..D3d12Options::default()
-        };
-        let mut decoder = D3d12Decoder::new(cuvid, d3d12, codec, options).expect("a decoder");
-        let mut held = Vec::new();
-        for (index, access_unit) in stream.iter().enumerate() {
-            decoder
-                .decode(access_unit, index as i64, |frame| held.push(frame))
-                .expect("decodes");
-        }
-        assert_eq!(held.len(), stream.len());
-        drop(decoder);
-        for frame in &held {
-            gpu::wait_for_fence(frame.fence(), frame.fence_value);
-        }
+    // Textures out; the frames outlive the decoder.
+    let mut decoder = D3d12Decoder::new(cuvid, gpu::nvidia_luid(), codec, 4).expect("a decoder");
+    let mut held = Vec::new();
+    for (index, access_unit) in stream.iter().enumerate() {
+        decoder
+            .decode(access_unit, index as i64, |frame| held.push(frame))
+            .expect("decodes");
     }
+    assert_eq!(held.len(), stream.len());
+    drop(decoder);
+    drop(held);
 
     // An error path: a session that is refused its configuration.
     let refused = nvenc
@@ -665,13 +559,14 @@ fn creating_and_dropping_everything_in_a_loop_leaks_nothing() {
     let adapter = gpu::nvidia_adapter();
     let (d3d11, _d3d11_context) = gpu::d3d11_device();
     let texture = gpu::d3d11_texture(&d3d11, 1280, 720, DXGI_FORMAT_B8G8R8A8_UNORM);
-    let d3d12 = gpu::d3d12_device();
+    // Held, as the renderer's is: the decoder's rounds find it.
+    let _d3d12 = gpu::d3d12_device();
     let libraries = Libraries::load();
 
     let mut rounds = 0;
     let mut block = || {
         for _ in 0..ROUNDS_PER_BLOCK {
-            one_round(&libraries, &d3d11, &texture, &d3d12, Codec::ALL[rounds % 3]);
+            one_round(&libraries, &d3d11, &texture, Codec::ALL[rounds % 3]);
             rounds += 1;
         }
         gpu::process_counters(&adapter)

@@ -213,21 +213,6 @@ pub fn bgra_to_yuv_709(b: u8, g: u8, r: u8) -> (u8, u8, u8) {
     )
 }
 
-/// The conversion of the CUDA kernel of the RGBA output path: BT.601
-/// limited range to RGB, in its fixed point.
-pub fn yuv_to_rgb_601(y: u8, u: u8, v: u8) -> (u8, u8, u8) {
-    let c = (i32::from(y) - 16).max(0);
-    let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
-    let r = (298 * c + 409 * v + 128) >> 8;
-    let g = (298 * c - 100 * u - 208 * v + 128) >> 8;
-    let b = (298 * c + 516 * u + 128) >> 8;
-    (
-        r.clamp(0, 255) as u8,
-        g.clamp(0, 255) as u8,
-        b.clamp(0, 255) as u8,
-    )
-}
-
 /// The frame rate the helper streams are encoded at.
 pub const STREAM_FPS: u32 = 60;
 

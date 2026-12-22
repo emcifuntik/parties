@@ -24,15 +24,15 @@ use std::time::Instant;
 use tokio::sync::watch;
 
 use parties_encdec::limits::MAX_FRAME_DIMENSION;
-use parties_encdec::{Codec, CodecSet, NativeHandle};
+use parties_encdec::{Codec, CodecSet, DrawingCard, NativeHandle};
 use parties_proto::limits::TRACK_PREVIEW_INTERVAL;
 use parties_video::limits::{MAX_FPS, MIN_ENCODE_DIMENSION, MIN_FPS};
 use parties_video::source::synthetic::{self, SyntheticSource};
 use parties_video::source::thumbnail::{thumbnail_from_i420, thumbnail_size};
 use parties_video::stream_audio::StreamAudioProvider;
 use parties_video::{
-    Codecs, PreviewReaderFactory, ProbedEncoder, ScalerFactory, SourceError, VideoSource,
-    graphics_adapters, probe_encoder,
+    Codecs, DrawingCardSource, PreviewReaderFactory, ProbedEncoder, ScalerFactory, SourceError,
+    VideoSource, graphics_adapters, probe_encoder,
 };
 
 use super::camera::{Camera, cameras_of};
@@ -416,6 +416,8 @@ pub struct VideoHost {
     pub(crate) preview_interval: Duration,
     /// `None`: the encoders are looked for in `codecs`.
     pub(crate) encoder_probe: Option<EncoderProbe>,
+    /// `None`: watched streams are shown from memory.
+    pub(crate) drawing_card: Option<DrawingCardSource>,
 }
 
 impl core::fmt::Debug for VideoHost {
@@ -442,6 +444,7 @@ impl VideoHost {
             stream_audio: None,
             preview_interval: TRACK_PREVIEW_INTERVAL,
             encoder_probe: None,
+            drawing_card: None,
         }
     }
 
@@ -565,6 +568,19 @@ impl VideoHost {
     #[must_use]
     pub fn with_stream_audio(mut self, provider: Arc<dyn StreamAudioProvider>) -> Self {
         self.stream_audio = Some(provider);
+        self
+    }
+
+    /// The same host, whose hardware decoders leave the pictures of the
+    /// watched streams on the graphics card `card` names, which draws
+    /// them. It is asked when a decoder is made, on the decoder's thread:
+    /// a window knows its card only once it has drawn.
+    #[must_use]
+    pub fn with_drawing_card(
+        mut self,
+        card: impl Fn() -> Option<DrawingCard> + Send + Sync + 'static,
+    ) -> Self {
+        self.drawing_card = Some(DrawingCardSource::new(card));
         self
     }
 

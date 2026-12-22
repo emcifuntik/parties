@@ -144,16 +144,37 @@ pub struct DecoderConfig {
     pub height: u32,
     /// Whether the vendor GPU decoders may be used.
     pub hardware: HardwareDecode,
-    /// The device the renderer draws with: the owner of an `ID3D12Device`
-    /// on Windows (`render_device` in C++), so that a decoder can hand
-    /// out frames the renderer samples without a copy. Without it the
-    /// hardware decoders fall back to copying through system memory.
-    pub device: Option<NativeHandle>,
+    /// The graphics card that draws the pictures, when it takes them where
+    /// they are: a decoder on the same card then leaves them there
+    /// (`Surface::Card`). Without it, and on another card, the hardware
+    /// decoders copy them into system memory.
+    pub card: Option<DrawingCard>,
+}
+
+/// The graphics card a renderer draws with, and what it draws from there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DrawingCard {
+    /// The adapter's `LUID` as one number: the high part above the low.
+    pub adapter: u64,
+    /// Whether one NV12 texture is drawn where it is. Luma and chroma in a
+    /// texture each always are.
+    pub nv12: bool,
+}
+
+impl DrawingCard {
+    /// The card with this `LUID`, given as its low and its high part.
+    #[must_use]
+    pub const fn new((low, high): (u32, i32), nv12: bool) -> Self {
+        Self {
+            adapter: ((high.cast_unsigned() as u64) << 32) | low as u64,
+            nv12,
+        }
+    }
 }
 
 impl DecoderConfig {
     /// A configuration for `codec` with the defaults of the C++
-    /// `create_decoder`: unknown size, hardware allowed, no render device.
+    /// `create_decoder`: unknown size, hardware allowed, pictures in memory.
     #[must_use]
     pub const fn new(codec: Codec) -> Self {
         Self {
@@ -161,7 +182,7 @@ impl DecoderConfig {
             width: 0,
             height: 0,
             hardware: HardwareDecode::Allowed,
-            device: None,
+            card: None,
         }
     }
 

@@ -147,7 +147,7 @@ policy (see [11](11-quality-and-release.md)).
 | Screen capture | WGC / ScreenCaptureKit | `windows` crate / `objc2-screen-capture-kit` | |
 | Camera | Media Foundation | `windows` crate / `objc2-av-foundation` | |
 | Video encode/decode | The C++ `encdec` library: NVENC, NVDEC, AMF, MFT, VideoToolbox, dav1d, libhevc, OpenH264 | `parties-encdec` on top of two new wrappers, `parties-amf` and `parties-nvcodec`, plus MFT, VideoToolbox and a software AV1 decoder | D-12: a full port, no C++ bridge |
-| GPU and video display | DX12, Metal, custom converters | lurq's renderer (`wgpu`, or DX12 on Windows) showing textures the decoders produced | Needs texture import in lurq; see [08](08-client-design.md) section 6.1. Until then the window shows the pictures that are in memory through lurq's NV12 streaming image, and none that are on the GPU |
+| GPU and video display | DX12, Metal, custom converters | lurq's renderer (`wgpu`, or DX12 on Windows) showing textures the decoders produced | On Windows lurq draws the textures the hardware decoders share (since 2026-12-22; [08](08-client-design.md) section 6.4). Pictures in memory go through lurq's NV12 streaming image |
 | UI | RmlUi (RML/RCSS) | lurq | D-04 |
 | Tray, menus, hotkeys | Win32, AppKit | `tray-icon` with `muda`; shortcuts by polling the state of the keys | A registered hotkey (`global-hotkey`) gives neither a bare key nor its release; see [08](08-client-design.md) section 7 |
 | File dialogs | `GetOpenFileNameA` | `rfd` | Fixes the Apple attachment gap |
@@ -274,7 +274,7 @@ the gates in [11](11-quality-and-release.md) section 9.
 | Captured frame to encoder | None. The capture texture, or a GPU-scaled version of it, is the encoder's input surface |
 | Encoder output to the network | One, into the buffer the QUIC stream takes ownership of |
 | Network to decoder | None beyond the receive buffer; the decoder reads the reassembled frame in place |
-| Decoder output to the screen | None. The decoder's GPU surface is sampled by the UI renderer; colour conversion happens in the shader |
+| Decoder output to the screen | None through system memory. One on the graphics card, from the decoder's surface into a texture the renderer samples (the first exception below); colour conversion happens in the shader |
 | Voice datagram through the server | None. One reference-counted buffer is shared by all recipients |
 | Video frame through the server | One receive buffer, shared by all viewers |
 | Audio capture to encoder, decoder to playback | Fixed-size ring buffers; no allocation per frame |
@@ -282,34 +282,43 @@ the gates in [11](11-quality-and-release.md) section 9.
 A path that cannot meet its row documents why, next to the code, and has a
 counter that tests can assert on.
 
-One exception is recorded (risk R-04 in [10](10-migration-plan.md)): NVDEC
-decodes into surfaces whose layout is private to the driver, so
-`parties-nvcodec` copies each decoded frame once, on the GPU, into textures
-Direct3D 12 can sample (`DecodeStats::gpu_copies`). It never copies to host
-memory on that path (`DecodeStats::host_copies` stays zero).
+One exception is recorded (risk R-04 in [10](10-migration-plan.md)): a
+hardware decoder's own surfaces cannot be given away. NVDEC maps its picture
+in CUDA memory for as long as a map is held; AMF and Media Foundation hand out
+textures of a pool the decoder writes again. So each back end copies a
+picture once, on the graphics card, into one of six textures it shares with
+the renderer by handle (`parties_encdec::card`, `CARD_TEXTURES`), and the
+renderer samples that texture where it is. The copies that remain, all on
+Windows:
 
-A second one is the window's, until lurq takes textures
-([08](08-client-design.md) sections 6.1 and 6.4). A picture in memory is
-copied once on its way to the upload, from I420 or NV12 planes into the
-NV12 buffer the toolkit takes (`parties_ui::live::video`; the copies are
-counted in `LiveCore::picture_counters`). A picture on the GPU is not shown
-at all rather than read back. For the same reason the hardware decoders
-(NVDEC, AMF, Media Foundation) take their path to host memory while the
-receive pipeline gives them no render device: each picture is copied off the
-graphics card once, as NV12 into a buffer of a bounded pool of the decoder
-(`parties_encdec::Nv12Pool`, no allocation per picture), and counted
-(`ReceiveStats::host_copies`; NVDEC's `DecodeStats::host_copies`). Both copies end
-when the window samples the decoder's texture.
+| Decoder | When the decoder is on the card that draws | Otherwise |
+|---|---|---|
+| NVDEC | One on the card: two plane copies by CUDA into an `R8` and an `R8G8` texture (`DecodeStats::gpu_copies`) | Off the card into page-locked memory, and from there into the decoder's NV12 pool |
+| AMF | One on the card: `CopySubresourceRegion` into an NV12 texture | Off the card by the SDK, and from there into the decoder's NV12 pool |
+| Media Foundation | The same as AMF, decoding on that card (DXVA) | It decodes on the processor, and its picture is copied into the decoder's NV12 pool |
+| Software (`rav1d`, OpenH264) | The picture is made in memory | The same |
 
-A third one is the user's own preview of a capture on the GPU (a screen or
-a window), for the same reason. It is not the stream: the capture's device
+A picture that ends in memory is copied twice more on its way to the screen:
+into the NV12 buffer the toolkit takes (`parties_ui::live::video`; counted in
+`LiveCore::picture_counters`), and by the toolkit into its upload buffer. A
+hardware decoder's pictures in memory are counted
+(`ReceiveStats::host_copies`; NVDEC's `DecodeStats::host_copies`): zero says
+that all of them stayed on the card. Memory is the way of software decoders,
+of a hardware decoder on another card than the one that draws, and of a
+stream whose textures could not be made or opened; nothing else uses it.
+
+A second one is the user's own preview of a capture on the GPU (a screen or
+a window): the capture's texture belongs to the capture and is shared with no
+other device. It is not the stream: the capture's device
 scales the frame into a box of 1280 x 720 and converts it to NV12 in a
 shader, and the two planes are read back, at the frame rate of the share
 and only while the user's own tile is on show, into a bounded pool
 (`parties_video::preview`). The capture thread maps a ring of four staging
 pairs without waiting for the GPU. The pictures read back, those skipped
 and whether the preview was given up are counted (`PreviewStats`, in
-`VideoDiagnostics::previews` of `parties-core`). It ends with the second.
+`VideoDiagnostics::previews` of `parties-core`). It is 1.4 MB a picture at
+most and stays: shared textures for it would need a pool and its leases in the
+capture for one small tile.
 
 ### Memory
 

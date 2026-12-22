@@ -12,6 +12,7 @@
 //! engine: picture slot (latest picture wins)
 //!    │  Surface::look: is there a newer one? one comparison
 //!    ▼
+//! texture of a hardware decoder on the card that draws ─ no copy ──▶ lurq draws that texture
 //! I420 planes of a software decoder, or of the capture ── one copy ──▶ NV12 buffer, reused
 //! NV12 of a hardware decoder, in memory ──────────────── one copy ──▶ (the same)
 //!                                                                  │ lurq uploads it; the shader converts
@@ -19,12 +20,27 @@
 //!                                                          the picture in the window
 //! ```
 //!
-//! - **One copy on this side**, counted ([`PictureCounters::copied`]).
+//! - **None for a picture on the graphics card** (Windows), counted apart
+//!   ([`PictureCounters::on_card`]). The decoder hands out a texture it
+//!   shares (`parties_encdec::card`); the toolkit is given the handles of
+//!   its set once ([`CardOpener`]), and after that the number of the
+//!   texture each picture is in, with the lease that keeps the decoder
+//!   from writing it: the toolkit lets go of the lease when the card has
+//!   finished drawing. The main window and a stream in a window of its own
+//!   draw the same picture of the toolkit, each with its own hold.
+//! - **What the toolkit found is heeded** (`CardFrames::way`). It cannot
+//!   draw the textures at all: the picture leaves the window, so that the
+//!   place of the stream says it waits and is not black, and the engine is
+//!   asked for the stream in memory ([`Look::Left`]). It copies them
+//!   through memory because another card draws by now: they are shown, and
+//!   the engine is asked once for a decoder on that card.
+//! - **One copy on this side for a picture in memory**, counted
+//!   ([`PictureCounters::copied`]).
 //!   The toolkit takes NV12 (`lurq::images::StreamingImage`) and converts
 //!   the colours in its shader, with the BT.709 limited-range matrix the
 //!   decoders of Parties output. The planes of a software decoder are
 //!   I420: the copy interleaves the two chroma planes on its way. A
-//!   hardware decoder without the renderer's device hands out NV12 in
+//!   hardware decoder that is not on the card that draws hands out NV12 in
 //!   memory (`parties_encdec::Surface::Nv12`): the copy is a plain one,
 //!   row by row only where its rows are padded. Either goes into a buffer
 //!   the toolkit hands back once it has uploaded it: no picture-sized
@@ -41,14 +57,12 @@
 //!   that stands still has it draw nothing. The copy wakes the window from
 //!   the thread it runs on; no turn and no render of a component runs for
 //!   it.
-//! - **Pictures on the graphics card are not drawn yet.** This window
-//!   does not hand the toolkit a texture. The engine keeps such pictures
-//!   away from it: decoders get no render device, so their pictures
-//!   arrive in memory, and the user's own preview of a captured screen
-//!   is a small copy the capture's device reads back for it
+//! - **A captured texture is not drawn.** The user's own preview of a
+//!   captured screen is a small copy the capture's device reads back for it
 //!   (`parties_core::video::preview`, at most 1280 x 720, at the frame
-//!   rate of the share, only while this surface reads it). A texture reaches this
-//!   surface only when that preview was given up; it is counted
+//!   rate of the share, only while this surface reads it). The capture's
+//!   own texture reaches this surface only when that preview was given up:
+//!   it belongs to the capture and is shared with no other device. It is counted
 //!   ([`Look::Undrawable`], [`PictureCounters::undrawable`]) and the
 //!   stream is shown without a picture.
 //! - **An odd size loses a line.** The toolkit's NV12 has even sides; a
@@ -58,8 +72,12 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+#[cfg(windows)]
+use lurq::images::{CardCrop, CardFrame, CardFramesWay, NativeImageData};
 use lurq::images::{ImageData, StreamingImage};
 use parties_core::video::Codec;
+#[cfg(windows)]
+use parties_core::video::{Anew, CardPicture, CardTextures, DrawingCard};
 use parties_core::{VideoDiagnostics, VideoFrames};
 
 use super::limits::{
@@ -178,14 +196,79 @@ pub fn nv12_from_nv12(
     ))
 }
 
+/// The toolkit's side of the shared textures of a decoder, for the host
+/// that makes one of the other: it takes raw handles, which this crate,
+/// having no `unsafe`, cannot vouch for.
+#[cfg(windows)]
+pub use lurq::images::{CardFrames, CardSurface};
+
+/// The graphics card the windows draw with, once one has drawn; `None`
+/// before that, and with a renderer that draws nothing from a card. It is
+/// what [`VideoHost::with_drawing_card`](parties_core::video::VideoHost::with_drawing_card)
+/// asks for.
+#[cfg(windows)]
+#[must_use]
+pub fn drawing_card() -> Option<DrawingCard> {
+    lurq::images::card_frames_adapter()
+        .map(|luid| DrawingCard::new(luid, lurq::images::card_frames_nv12()))
+}
+
+/// Makes the toolkit's frames of the textures a decoder shares, once for
+/// each set of them. The host of the window gives it
+/// ([`LiveOptions::card`](super::LiveOptions::card)); the default makes
+/// none, and streams are shown from memory then.
+#[derive(Clone, Default)]
+pub struct CardOpener {
+    #[cfg(windows)]
+    open: Option<Arc<OpenTextures>>,
+}
+
+/// The function of a [`CardOpener`]. `None` when the frames cannot be made.
+#[cfg(windows)]
+type OpenTextures = dyn Fn(&CardTextures) -> Option<CardFrames> + Send + Sync;
+
+#[cfg(windows)]
+impl CardOpener {
+    /// An opener that calls `open`.
+    #[must_use]
+    pub fn new(open: impl Fn(&CardTextures) -> Option<CardFrames> + Send + Sync + 'static) -> Self {
+        Self {
+            open: Some(Arc::new(open)),
+        }
+    }
+
+    fn open(&self, textures: &CardTextures) -> Option<CardFrames> {
+        self.open.as_ref().and_then(|open| open(textures))
+    }
+}
+
+impl core::fmt::Debug for CardOpener {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("CardOpener(..)")
+    }
+}
+
+/// Where the pictures of a stream come to the screen from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureSource {
+    /// Each is drawn from the texture its decoder left it in.
+    GraphicsCard,
+    /// Each passes through system memory: copied by the decoder or by the
+    /// toolkit, or decoded there.
+    Memory,
+}
+
 /// What became of the pictures of the streams on show, counted from the
 /// start of the core ([`LiveCore::picture_counters`](super::LiveCore::picture_counters)).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PictureCounters {
     /// Pictures copied into a surface of the window: one copy each.
     pub copied: u64,
-    /// Pictures that were not drawn: their pixels are on the graphics
-    /// card, or they have no size the window draws.
+    /// Pictures handed to the toolkit as a texture of the graphics card:
+    /// no copy on this side.
+    pub on_card: u64,
+    /// Pictures that were not drawn: a texture the toolkit does not take,
+    /// or a size the window does not draw.
     pub undrawable: u64,
 }
 
@@ -200,10 +283,28 @@ pub enum Look {
     /// first one of the stream, or the first of another size. The window
     /// has to be given [`Surface::image`] again.
     Remade,
-    /// A new picture could not be drawn: its pixels are on the graphics
-    /// card, or it has no size the window draws. `first` for the first
-    /// such picture of the surface.
-    Undrawable { first: bool },
+    /// A new picture could not be drawn: it is a texture the toolkit does
+    /// not take, or has no size the window draws. `news` for the first
+    /// such picture of a surface that does not expect it.
+    Undrawable { news: bool },
+    /// The toolkit cannot draw the textures the stream's pictures are in.
+    /// The surface has no picture any more, which the window has to be
+    /// told; the pictures come in memory from the next keyframe on, which
+    /// was asked for.
+    Left,
+}
+
+/// The picture of the toolkit a surface owns.
+enum Shown {
+    /// Pixels in memory, replaced in place.
+    Memory(StreamingImage),
+    /// The textures of a decoder.
+    #[cfg(windows)]
+    Card {
+        textures: CardTextures,
+        frames: CardFrames,
+        image: NativeImageData,
+    },
 }
 
 /// Where the pictures of one stream on show are drawn.
@@ -212,8 +313,20 @@ pub struct Surface {
     /// The generation of the slot that was looked at last.
     seen: u64,
     /// The picture of the toolkit, with its size. Made with the first
-    /// picture of the stream, and again when the size changes.
-    image: Option<(StreamingImage, (u32, u32))>,
+    /// picture of the stream, and again when the size changes, or the
+    /// textures.
+    image: Option<(Shown, (u32, u32))>,
+    /// Makes the toolkit's frames of a decoder's textures.
+    #[cfg(windows)]
+    opener: CardOpener,
+    /// The toolkit does not draw the textures of this stream: they are not
+    /// given to it again.
+    #[cfg(windows)]
+    refused: bool,
+    /// A decoder on the card that draws was asked for: once is enough,
+    /// for one that is on it already would be asked for again and again.
+    #[cfg(windows)]
+    followed: bool,
     /// A buffer that was filled and then not taken: kept for the next
     /// picture.
     spare: Vec<u8>,
@@ -233,9 +346,17 @@ impl core::fmt::Debug for Surface {
 
 impl Surface {
     /// A surface for the pictures of `frames`. Nothing is drawn until the
-    /// first look finds a picture.
-    pub fn new(frames: VideoFrames) -> Self {
+    /// first look finds a picture. `opener` hands the toolkit the textures
+    /// of a decoder that leaves its pictures on the graphics card.
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    pub fn new(frames: VideoFrames, opener: &CardOpener) -> Self {
         Self {
+            #[cfg(windows)]
+            opener: opener.clone(),
+            #[cfg(windows)]
+            refused: false,
+            #[cfg(windows)]
+            followed: false,
             frames,
             seen: 0,
             image: None,
@@ -247,7 +368,31 @@ impl Surface {
 
     /// The picture the window draws, once the stream has had one.
     pub fn image(&self) -> Option<ImageData> {
-        self.image.as_ref().map(|(image, _)| image.image_data())
+        self.image.as_ref().map(|(shown, _)| match shown {
+            Shown::Memory(image) => image.image_data(),
+            #[cfg(windows)]
+            Shown::Card { image, .. } => image.image_data(),
+        })
+    }
+
+    /// Where the pictures come to the screen from, as the toolkit found
+    /// it; `None` while there is no picture, or nothing drew it yet.
+    pub fn source(&self) -> Option<PictureSource> {
+        match &self.image.as_ref()?.0 {
+            Shown::Memory(_) => Some(PictureSource::Memory),
+            #[cfg(windows)]
+            Shown::Card { frames, .. } => match frames.way()? {
+                CardFramesWay::Card => Some(PictureSource::GraphicsCard),
+                CardFramesWay::Memory => Some(PictureSource::Memory),
+                CardFramesWay::Nowhere => None,
+            },
+        }
+    }
+
+    /// Whether the picture drawn last was handed to the toolkit as a
+    /// texture.
+    pub fn on_card(&self) -> bool {
+        !matches!(self.image, None | Some((Shown::Memory(_), _)))
     }
 
     /// How many pictures were drawn.
@@ -271,17 +416,31 @@ impl Surface {
     /// Looks for a picture that is newer than the one drawn, and draws it.
     /// Never waits: the slot hands out a pointer.
     pub fn look(&mut self) -> Look {
+        // Also without a new picture: the toolkit finds out how it draws
+        // the textures after it was given the first one.
+        #[cfg(windows)]
+        if self.heed_the_way() {
+            return Look::Left;
+        }
         let Some((generation, picture)) = self.frames.newer_than(self.seen) else {
             return Look::Nothing;
         };
         self.seen = generation;
         let frame = picture.picture();
+        #[cfg(windows)]
+        if let Some(card) = frame.as_card() {
+            return self.look_at_card(card, (frame.width, frame.height));
+        }
         let size = if frame.as_i420().is_some() || frame.as_nv12().is_some() {
             // The buffer the toolkit is done with, or the one kept here.
             let mut buffer = self
                 .image
                 .as_ref()
-                .and_then(|(image, _)| image.take_nv12_buffer())
+                .and_then(|(shown, _)| match shown {
+                    Shown::Memory(image) => image.take_nv12_buffer(),
+                    #[cfg(windows)]
+                    Shown::Card { .. } => None,
+                })
                 .unwrap_or_else(|| core::mem::take(&mut self.spare));
             let size = match (frame.as_i420(), frame.as_nv12()) {
                 (Some(planes), _) => nv12_from_i420(
@@ -307,13 +466,13 @@ impl Surface {
         let Some(size) = size else {
             self.undrawable += 1;
             return Look::Undrawable {
-                first: self.undrawable == 1,
+                news: self.undrawable == 1,
             };
         };
         let pixels = core::mem::take(&mut self.spare);
         self.drawn += 1;
         match &self.image {
-            Some((image, current)) if *current == size => {
+            Some((Shown::Memory(image), current)) if *current == size => {
                 image.set_nv12(pixels);
                 Look::Drawn
             }
@@ -321,10 +480,97 @@ impl Surface {
                 // Drawn when a picture was copied, and not at the rate
                 // of the display: see the module documentation.
                 let image = StreamingImage::new_nv12(pixels, size.0, size.1);
-                self.image = Some((image, size));
+                self.image = Some((Shown::Memory(image), size));
                 Look::Remade
             }
         }
+    }
+
+    /// Acts on what the toolkit found when it opened the textures. Returns
+    /// whether the picture was taken away because it cannot draw them.
+    #[cfg(windows)]
+    fn heed_the_way(&mut self) -> bool {
+        let Some((Shown::Card { frames, .. }, _)) = &self.image else {
+            return false;
+        };
+        match frames.way() {
+            Some(CardFramesWay::Nowhere) => {
+                self.image = None;
+                self.refuse_card();
+                true
+            }
+            Some(CardFramesWay::Memory) if !self.followed => {
+                self.followed = true;
+                self.ask_anew(Anew::OnThisCard);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// No textures from now on.
+    #[cfg(windows)]
+    fn refuse_card(&mut self) {
+        self.refused = true;
+        self.ask_anew(Anew::InMemory);
+    }
+
+    #[cfg(windows)]
+    fn ask_anew(&self, anew: Anew) {
+        if let Some(slot) = self.frames.received() {
+            slot.ask_anew(anew);
+        }
+    }
+
+    /// Draws a picture that is on the graphics card.
+    #[cfg(windows)]
+    fn look_at_card(&mut self, card: &CardPicture, size: (u32, u32)) -> Look {
+        let layout = card.layout();
+        let frame = CardFrame::of(card.index())
+            .crop(CardCrop {
+                left: layout.crop_x,
+                top: layout.crop_y,
+                width: size.0,
+                height: size.1,
+            })
+            .lease(card.lease());
+        if let Some((
+            Shown::Card {
+                textures, frames, ..
+            },
+            current,
+        )) = &self.image
+            && *current == size
+            && textures.same(card.textures())
+        {
+            frames.show(frame);
+            self.drawn += 1;
+            return Look::Drawn;
+        }
+        let opened = if self.refused {
+            None
+        } else {
+            self.opener.open(card.textures())
+        };
+        let Some(frames) = opened else {
+            if !self.refused {
+                self.refuse_card();
+            }
+            // The pictures of the old decoder until the keyframe comes.
+            self.undrawable += 1;
+            return Look::Undrawable { news: false };
+        };
+        frames.show(frame);
+        self.drawn += 1;
+        self.image = Some((
+            Shown::Card {
+                textures: card.textures().clone(),
+                image: NativeImageData::from_card_frames(size.0, size.1, frames.clone()),
+                frames,
+            },
+            size,
+        ));
+        Look::Remade
     }
 }
 

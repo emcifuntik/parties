@@ -7,7 +7,7 @@ use parties_encdec::limits::{
     MAX_PENDING_FRAMES,
 };
 use parties_encdec::{
-    Backend, BackendFailure, BackendKind, Codec, CodecSet, ConfigError, CreateError, D3d12Texture,
+    Backend, BackendFailure, BackendKind, Codec, CodecSet, ConfigError, CreateError, D3d11Texture,
     DecodeError, DecodeRecovery, DecoderConfig, EncodeError, EncodedFrame, EncoderConfig,
     FrameError, GpuFrame, HardwareDecode, I420Frame, NativeHandle, PixelFormat, Surface,
     SurfaceKind, SurfaceLayout, UnknownCodec, VideoDecoder, VideoEncoder,
@@ -259,24 +259,22 @@ fn native_handle_owns_its_payload_until_the_last_clone_is_dropped() {
         timestamp: 7,
         width: 1920,
         height: 1080,
-        surface: Surface::D3d12(D3d12Texture {
+        surface: Surface::D3d11(D3d11Texture {
             texture: handle.clone(),
             layout: SurfaceLayout {
                 surface_width: 1920,
                 surface_height: 1088,
                 crop_x: 0,
                 crop_y: 0,
-                format: PixelFormat::Nv12Planes,
+                format: PixelFormat::Nv12,
             },
-            fence_value: 42,
-            resource_state: 0,
         }),
     };
-    assert_eq!(frame.surface.kind(), SurfaceKind::D3d12);
+    assert_eq!(frame.surface.kind(), SurfaceKind::D3d11);
     assert!(frame.as_i420().is_none());
 
-    let Surface::D3d12(texture) = &frame.surface else {
-        panic!("a D3D12 frame")
+    let Surface::D3d11(texture) = &frame.surface else {
+        panic!("a D3D11 frame")
     };
     assert!(texture.texture.ptr_eq(&handle));
     assert!(!texture.texture.ptr_eq(&NativeHandle::new(0_u8)));
@@ -421,7 +419,7 @@ fn decoder_config_defaults_and_validation() {
     assert_eq!((config.width, config.height), (0, 0));
     assert_eq!(config.hardware, HardwareDecode::Allowed);
     assert_eq!(HardwareDecode::default(), HardwareDecode::Allowed);
-    assert!(config.device.is_none());
+    assert!(config.card.is_none());
     assert_eq!(config.validate(), Ok(()));
 
     let sized = |width, height| DecoderConfig {

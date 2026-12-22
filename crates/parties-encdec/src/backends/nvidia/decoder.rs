@@ -2,37 +2,29 @@
 //! output paths and where it differs from the C++.
 
 use core::fmt;
+use std::sync::Arc;
 
 use parties_nvcodec::cuda::{ContextOptions, Cuda};
 use parties_nvcodec::nvdec::{
-    Cuvid, D3d12Decoder, D3d12Frame, D3d12Options, D3d12Planes, DecodeStats, HostDecoder,
-    HostFrame, OutputPath,
+    Cuvid, D3d12Decoder, D3d12Frame, DecodeStats, HostDecoder, HostFrame,
 };
-use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 
 use super::encoder::classify;
-use super::{
-    NVDEC_PRESENTATION_SURFACES, NvdecOutput, decoder_codecs, falls_back_to_host, nvdec_output,
-};
-use crate::backends::d3d12::{self, D3d12Payload, D3d12Resources};
+use super::{NvdecOutput, decoder_codecs, falls_back_to_host};
 use crate::backends::vendor::{DecodeSession, Failure};
+use crate::card::{CardPicture, CardTexture, CardTextures};
 use crate::codec::{Backend, Codec, CodecSet};
-use crate::config::DecoderConfig;
+use crate::config::{DecoderConfig, DrawingCard};
 use crate::decoder::{DecoderInfo, StopToken, VideoDecoder};
 use crate::error::{CreateError, DecodeError};
 use crate::frame::{
-    D3d12Texture, EncodedFrame, GpuFrame, NativeHandle, Nv12Frame, Nv12Pool, PixelFormat, Surface,
-    SurfaceLayout,
+    EncodedFrame, GpuFrame, Nv12Frame, Nv12Pool, PixelFormat, Surface, SurfaceLayout,
 };
-use crate::limits::{MAX_ENCODED_FRAME_BYTES, NV12_POOL_BUFFERS};
+use crate::limits::{CARD_TEXTURES, MAX_ENCODED_FRAME_BYTES, NV12_POOL_BUFFERS};
 use crate::probe::Adapter;
 use crate::registry::DecoderFactory;
 
 const BACKEND: Backend = Backend::Nvdec;
-
-/// `D3D12_RESOURCE_STATE_COMMON`: the state the wrapper leaves its output
-/// textures in.
-const RESOURCE_STATE_COMMON: u32 = 0;
 
 /// The codec of `parties-nvcodec` for a codec of this crate.
 const fn nv_codec(codec: Codec) -> parties_nvcodec::Codec {
@@ -45,40 +37,35 @@ const fn nv_codec(codec: Codec) -> parties_nvcodec::Codec {
 
 /// The decoder of one of the two paths.
 enum Engine {
-    D3d12(D3d12Decoder),
+    Card(D3d12Decoder),
     Host(HostDecoder),
 }
 
 /// An NVDEC decoder. See the [parent module](super).
 pub struct NvdecDecoder {
     engine: Engine,
+    cuvid: Cuvid,
+    /// The card that draws.
+    card: Option<DrawingCard>,
+    /// The textures of the last picture that stayed on the card, with the
+    /// wrapper's number of the set.
+    card_textures: Option<(u64, CardTextures)>,
     session: DecodeSession<GpuFrame>,
     codec: Codec,
     stop: Option<StopToken>,
     flushed: bool,
-    /// Pictures of the system-memory path that could not be copied into a
-    /// frame (a size outside the crate's bounds, or every buffer of the
-    /// pool out).
+    /// Pictures that could not be made into a frame (in system memory: a
+    /// size outside the crate's bounds, or every buffer of the pool out).
     unconvertible: u64,
     /// The buffers of the system-memory path's pictures.
     pool: Nv12Pool,
 }
 
-/// The renderer's LUID as `parties-nvcodec` takes it.
-fn adapter_luid(device: &ID3D12Device) -> [u8; 8] {
-    // SAFETY: a plain getter on a live device.
-    #[allow(unsafe_code)]
-    let luid = unsafe { device.GetAdapterLuid() };
-    let mut adapter = [0u8; 8];
-    adapter[..4].copy_from_slice(&luid.LowPart.to_le_bytes());
-    adapter[4..].copy_from_slice(&luid.HighPart.to_le_bytes());
-    adapter
-}
-
 impl NvdecDecoder {
-    /// Makes a decoder for `config.codec` (`NvdecDecoder::init`): the
-    /// Direct3D 12 path when the configuration has a render device and the
-    /// driver can share with it, the system-memory path otherwise.
+    /// Makes a decoder for `config.codec` (`NvdecDecoder::init`): one that
+    /// leaves its pictures on the card when the card that draws
+    /// ([`DecoderConfig::card`]) is an NVIDIA one and its driver shares
+    /// textures, one that hands them out in system memory otherwise.
     ///
     /// # Errors
     ///
@@ -91,49 +78,29 @@ impl NvdecDecoder {
         let error = |error: &parties_nvcodec::Error| classify(error).create_error(BACKEND, codec);
         let cuda = Cuda::load().map_err(|e| error(&e))?;
         let cuvid = Cuvid::load(&cuda).map_err(|e| error(&e))?;
-        let render = d3d12::device_of(config.device.as_ref());
 
         let mut engine = None;
-        if let (NvdecOutput::D3d12, Some(device)) = (nvdec_output(render.is_some()), &render) {
-            let options = D3d12Options {
-                presentation_surfaces: NVDEC_PRESENTATION_SURFACES,
-                allow_opaque: true,
-            };
-            match D3d12Decoder::new(&cuvid, device, nv_codec(codec), options) {
-                Ok(decoder) => engine = Some(Engine::D3d12(decoder)),
+        if let Some(card) = config.card {
+            match D3d12Decoder::new(
+                &cuvid,
+                card.adapter.to_le_bytes(),
+                nv_codec(codec),
+                CARD_TEXTURES as u32,
+            ) {
+                Ok(decoder) => engine = Some(Engine::Card(decoder)),
                 Err(e) if !falls_back_to_host(classify(&e)) => return Err(error(&e)),
-                // The C++ falls back to pinned host memory.
                 Err(_) => {}
             }
         }
         let engine = match engine {
             Some(engine) => engine,
-            None => {
-                // The render device's adapter when there is one, as the C++
-                // matches the LUID; the first CUDA device otherwise.
-                let device = match &render {
-                    Some(render) => match cuda
-                        .device_for_adapter(adapter_luid(render))
-                        .map_err(|e| error(&e))?
-                    {
-                        Some(device) => device,
-                        None => cuda.device(0).map_err(|e| error(&e))?,
-                    },
-                    None => cuda.device(0).map_err(|e| error(&e))?,
-                };
-                // One context for every decoder of the process, made without
-                // a reserved stack and gone with the last decoder: see the
-                // parent module.
-                let context = cuda
-                    .shared_context(&device, ContextOptions::DECODER)
-                    .map_err(|e| error(&e))?;
-                Engine::Host(
-                    HostDecoder::new(&cuvid, &context, nv_codec(codec)).map_err(|e| error(&e))?,
-                )
-            }
+            None => host_engine(&cuvid, codec, config.card).map_err(|e| error(&e))?,
         };
         Ok(Self {
             engine,
+            cuvid,
+            card: config.card,
+            card_textures: None,
             session: DecodeSession::new(BACKEND),
             codec,
             stop: None,
@@ -150,23 +117,12 @@ impl NvdecDecoder {
         self.stop = Some(token);
     }
 
-    /// The output path: Direct3D 12 or system memory.
+    /// Where the pictures go: the card, or system memory.
     #[must_use]
     pub const fn output(&self) -> NvdecOutput {
         match self.engine {
-            Engine::D3d12(_) => NvdecOutput::D3d12,
+            Engine::Card(_) => NvdecOutput::Card,
             Engine::Host(_) => NvdecOutput::Host,
-        }
-    }
-
-    /// On the Direct3D 12 path, how the textures are filled (opaque NV12
-    /// planes or converted RGBA); `None` before the first sequence and on
-    /// the system-memory path.
-    #[must_use]
-    pub fn d3d12_path(&self) -> Option<OutputPath> {
-        match &self.engine {
-            Engine::D3d12(decoder) => decoder.output_path(),
-            Engine::Host(_) => None,
         }
     }
 
@@ -175,13 +131,13 @@ impl NvdecDecoder {
     #[must_use]
     pub fn stats(&self) -> DecodeStats {
         match &self.engine {
-            Engine::D3d12(decoder) => decoder.stats(),
+            Engine::Card(decoder) => decoder.stats(),
             Engine::Host(decoder) => decoder.stats(),
         }
     }
 
     /// Pictures dropped because more than the crate's bound were waiting,
-    /// plus those of the system-memory path that could not be copied.
+    /// plus those that could not be made into a frame.
     #[must_use]
     pub const fn dropped(&self) -> u64 {
         self.session.dropped().saturating_add(self.unconvertible)
@@ -199,11 +155,16 @@ impl NvdecDecoder {
         let session = &mut self.session;
         let unconvertible = &mut self.unconvertible;
         let pool = &self.pool;
+        let card_textures = &mut self.card_textures;
         let result = match &mut self.engine {
-            Engine::D3d12(decoder) => {
+            Engine::Card(decoder) => {
                 let mut sink = |frame: D3d12Frame| {
-                    if !stopped() {
-                        session.picture(d3d12_frame(frame));
+                    if stopped() {
+                        return;
+                    }
+                    match card_frame(frame, card_textures) {
+                        Some(frame) => session.picture(frame),
+                        None => *unconvertible = unconvertible.saturating_add(1),
                     }
                 };
                 match access_unit {
@@ -231,45 +192,68 @@ impl NvdecDecoder {
     }
 }
 
-/// A frame of the Direct3D 12 path: the wrapper's frame goes into the
-/// payload, where it keeps its texture leased until the renderer drops the
-/// last clone of the handle.
-fn d3d12_frame(frame: D3d12Frame) -> GpuFrame {
-    let (resources, format) = match frame.planes() {
-        D3d12Planes::Nv12 { luma, chroma } => (
-            D3d12Resources::Nv12 {
-                luma: luma.clone(),
-                chroma: chroma.clone(),
-            },
-            PixelFormat::Nv12Planes,
-        ),
-        D3d12Planes::Rgba(texture) => (D3d12Resources::Single(texture.clone()), PixelFormat::Rgba8),
+/// The engine of the system-memory path, on the card that draws when it is
+/// an NVIDIA one, else on the first CUDA device.
+fn host_engine(
+    cuvid: &Cuvid,
+    codec: Codec,
+    card: Option<DrawingCard>,
+) -> parties_nvcodec::Result<Engine> {
+    let cuda = cuvid.cuda();
+    let own = match card {
+        Some(card) => cuda.device_for_adapter(card.adapter.to_le_bytes())?,
+        None => None,
     };
-    let layout = SurfaceLayout {
-        surface_width: frame.texture_width,
-        surface_height: frame.texture_height,
-        crop_x: frame.crop_x,
-        crop_y: frame.crop_y,
-        format,
+    let device = match own {
+        Some(device) => device,
+        None => cuda.device(0)?,
     };
-    let fence = Some(frame.fence().clone());
-    let (timestamp, width, height, fence_value) = (
-        frame.timestamp,
-        frame.width,
-        frame.height,
-        frame.fence_value,
-    );
-    GpuFrame {
+    // One context for every decoder of the process, made without a reserved
+    // stack and gone with the last decoder: see the parent module.
+    let context = cuda.shared_context(&device, ContextOptions::DECODER)?;
+    Ok(Engine::Host(HostDecoder::new(
+        cuvid,
+        &context,
+        nv_codec(codec),
+    )?))
+}
+
+/// A frame that stays on the card. The wrapper's frame is the lease of the
+/// picture: it holds the textures until the renderer lets go of it. `known`
+/// keeps the handles of the current set, duplicated once per set. `None`
+/// when they cannot be duplicated.
+fn card_frame(frame: D3d12Frame, known: &mut Option<(u64, CardTextures)>) -> Option<GpuFrame> {
+    let set = frame.texture_set();
+    let textures = match known {
+        Some((known_set, textures)) if *known_set == set => textures.clone(),
+        _ => {
+            let textures = frame
+                .textures()
+                .map(|(luma, chroma)| {
+                    Ok(CardTexture::Planes {
+                        luma: luma.try_clone_to_owned()?,
+                        chroma: chroma.try_clone_to_owned()?,
+                    })
+                })
+                .collect::<std::io::Result<Vec<_>>>()
+                .ok()?;
+            let textures = CardTextures::new(textures);
+            *known = Some((set, textures.clone()));
+            textures
+        }
+    };
+    let (timestamp, width, height) = (frame.timestamp, frame.width, frame.height);
+    Some(GpuFrame {
         timestamp,
         width,
         height,
-        surface: Surface::D3d12(D3d12Texture {
-            texture: NativeHandle::new(D3d12Payload::new(resources, fence, Box::new(frame))),
-            layout,
-            fence_value,
-            resource_state: RESOURCE_STATE_COMMON,
-        }),
-    }
+        surface: Surface::Card(CardPicture::new(
+            textures,
+            frame.index(),
+            SurfaceLayout::uncropped(width, height, PixelFormat::Nv12Planes),
+            Arc::new(frame),
+        )),
+    })
 }
 
 /// A frame of the system-memory path: the NV12 picture of the pinned
@@ -319,7 +303,23 @@ impl VideoDecoder for NvdecDecoder {
             return Ok(None);
         }
         self.flushed = false;
-        let result = self.run(Some((&frame.data, frame.timestamp)));
+        let mut result = self.run(Some((&frame.data, frame.timestamp)));
+        // The stream decodes but its textures cannot be made (no graphics
+        // memory left, a driver that does not share them): from this access
+        // unit on, which starts a sequence, the pictures go through memory.
+        if let (Err(failure), Engine::Card(decoder)) = (&result, &self.engine)
+            && decoder.textures_failed()
+            && falls_back_to_host(*failure)
+        {
+            result = match host_engine(&self.cuvid, self.codec, self.card) {
+                Ok(engine) => {
+                    self.engine = engine;
+                    self.card_textures = None;
+                    self.run(Some((&frame.data, frame.timestamp)))
+                }
+                Err(error) => Err(classify(&error)),
+            };
+        }
         self.session.finish(result)
     }
 

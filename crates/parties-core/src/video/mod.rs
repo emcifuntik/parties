@@ -122,13 +122,15 @@ use parties_proto::v2::VideoCodec;
 use thiserror::Error;
 use tokio::sync::oneshot;
 
-pub use parties_encdec::{Backend, BackendKind, Codec, GpuFrame};
+#[cfg(windows)]
+pub use parties_encdec::card::{CardPicture, CardTexture, CardTextures};
+pub use parties_encdec::{Backend, BackendKind, Codec, DrawingCard, GpuFrame};
 pub use parties_perm::LimitKind;
 pub use parties_video::sizing::Scale;
 pub use parties_video::source::camera_format::{CameraMode, CameraPixelFormat};
 pub use parties_video::source::targets::{CameraTarget, ScreenTarget, WindowTarget};
 pub use parties_video::{
-    CapturedFrame, DeliveryStats, DisplayFrame, Freeze, FreezeCause, FreezeLog, LatestFrame,
+    Anew, CapturedFrame, DeliveryStats, DisplayFrame, Freeze, FreezeCause, FreezeLog, LatestFrame,
     PreviewStats, ProbedEncoder, ReceiveDrop, ReceiveStats, SendDrop, SendStats, SourceError,
 };
 

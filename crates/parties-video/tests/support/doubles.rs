@@ -12,15 +12,16 @@
 //!   `rav1e` dev-dependency, since `parties-encdec` registers none.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use parties_encdec::backends::openh264::{OpenH264DecoderFactory, OpenH264EncoderFactory};
 use parties_encdec::limits::NV12_POOL_BUFFERS;
 use parties_encdec::{
     Backend, BackendFailure, Codec, CodecSet, CreateError, DecodeError, DecoderConfig,
-    DecoderFactory, DecoderInfo, EncodeError, EncodedFrame, EncoderConfig, EncoderFactory,
-    EncoderInfo, FrameError, GpuFrame, Nv12Frame, Nv12Pool, VideoDecoder, VideoEncoder,
+    DecoderFactory, DecoderInfo, DrawingCard, EncodeError, EncodedFrame, EncoderConfig,
+    EncoderFactory, EncoderInfo, FrameError, GpuFrame, Nv12Frame, Nv12Pool, VideoDecoder,
+    VideoEncoder,
 };
 use rav1e::prelude::{
     ChromaSampling, Config, Context, EncoderStatus, FrameParameters, FrameType, FrameTypeOverride,
@@ -46,6 +47,8 @@ pub struct DoubleCounters {
     pub failures: AtomicU64,
     /// Pictures dropped because every buffer of the pool was out.
     pub exhausted: AtomicU64,
+    /// The card each decoder was told to leave its pictures on.
+    pub cards: Mutex<Vec<Option<DrawingCard>>>,
 }
 
 impl DoubleCounters {
@@ -54,6 +57,9 @@ impl DoubleCounters {
     }
     pub fn failures(&self) -> u64 {
         self.failures.load(Ordering::Acquire)
+    }
+    pub fn cards(&self) -> Vec<Option<DrawingCard>> {
+        self.cards.lock().unwrap().clone()
     }
     pub fn attempts(&self) -> u64 {
         self.attempts.load(Ordering::Acquire)
@@ -305,6 +311,7 @@ impl DecoderFactory for ScriptedDecoderFactory {
         }
         let inner = OpenH264DecoderFactory.create(config)?;
         self.counters.created.fetch_add(1, Ordering::AcqRel);
+        self.counters.cards.lock().unwrap().push(config.card);
         Ok(Box::new(ScriptedDecoder {
             inner,
             backend: self.backend,

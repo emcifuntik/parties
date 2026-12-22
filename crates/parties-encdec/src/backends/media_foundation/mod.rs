@@ -46,7 +46,7 @@
 //! # The decoder (`MftDecoder`)
 //!
 //! A synchronous transform (`MFT_ENUM_FLAG_SYNCMFT`) for H.264 or H.265 in
-//! low-latency mode, without a Direct3D device: its NV12 output is in
+//! low-latency mode. Without a Direct3D device its NV12 output is in
 //! system memory and is copied out as [`Surface::Nv12`](crate::frame::Surface::Nv12)
 //! into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool)
 //! ([`Nv12Frame::copy_surface`](crate::frame::Nv12Frame::copy_surface);
@@ -63,8 +63,14 @@
 //! each picture is copied into a staging texture and read back (one copy
 //! on the GPU, one to memory). Media Foundation's own read-back
 //! (`ConvertToContiguousBuffer` of a texture) cost about 8 ms per 1080p
-//! picture there, the staging copy 1.3 ms. The registry does not make it
-//! yet: see `docs/rust-rewrite/08-client-design.md` section 9.1.
+//! picture there, the staging copy 1.3 ms.
+//!
+//! The registry makes the decoder that way when the configuration names the
+//! card that draws ([`DecoderConfig::card`](crate::config::DecoderConfig::card))
+//! and the transform decodes on it. A picture then stays on the card: it is
+//! copied once, on the GPU, from the transform's texture into a shared one
+//! (`Surface::Card`). Without a card, and when the textures cannot be made,
+//! the pictures go through memory as above.
 //!
 //! # What differs from the C++, on purpose
 //!

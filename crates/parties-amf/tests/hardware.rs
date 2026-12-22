@@ -339,7 +339,7 @@ fn measure(
     if report.first_output_memory.is_none() {
         report.first_output_memory = Some(surface.memory_type());
         report.first_output_format = Some(surface.format());
-        report.first_texture = surface.dx11_texture().map(|texture| {
+        report.first_texture = surface.dx11_texture().map(|(texture, _)| {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             // SAFETY: the texture is live and `desc` is a valid output.
             unsafe { texture.GetDesc(&mut desc) };
@@ -955,7 +955,7 @@ fn a_wrapped_texture_is_referenced_not_copied() {
     let during = unsafe { com_ref_count(texture.as_raw()) };
     assert_eq!(surface.memory_type(), MemoryType::Dx11);
     assert_eq!(surface.format(), SurfaceFormat::Bgra);
-    let back = surface.dx11_texture().expect("the texture of the surface");
+    let (back, _) = surface.dx11_texture().expect("the texture of the surface");
     assert_eq!(
         back.as_raw(),
         texture.as_raw(),

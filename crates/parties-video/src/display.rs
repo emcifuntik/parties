@@ -2,13 +2,13 @@
 //!
 //! A [`DisplayFrame`] is one decoded picture with its place in the stream.
 //! Its pixels are whatever the decoder produced, never copied
-//! (`02-target-architecture.md` section 10, "Decoder output to the screen:
-//! none"): planes in system memory from the software decoders, a Direct3D
-//! 12 resource with its fence from the vendor decoders, a pixel buffer on
-//! Apple platforms ([`parties_encdec::Surface`]). The frame is shared as an
-//! [`Arc`]: the renderer keeps the picture it draws alive as long as it
-//! draws it, which is also what returns a decoder's surface to its pool
-//! ([`parties_encdec::NativeHandle`]).
+//! (`02-target-architecture.md` section 10, "Decoder output to the
+//! screen"): planes in system memory from the software decoders, a shared
+//! texture on the graphics card from the hardware decoders on the card that
+//! draws, a pixel buffer on Apple platforms ([`parties_encdec::Surface`]).
+//! The frame is shared as an [`Arc`]: the renderer keeps the picture it
+//! draws, or its lease, for as long as the card reads it, and the texture
+//! goes back to the decoder then.
 //!
 //! Two ways out of a pipeline:
 //!
@@ -17,6 +17,8 @@
 //!   pipeline holds for a pointer swap. Once the slot has a reader, a
 //!   picture replaced before it was read is counted
 //!   ([`ReceiveDrop::PictureSuperseded`]); before that, nothing watches it.
+//!   A reader that cannot draw the pictures where they are says so there
+//!   ([`LatestFrame::ask_anew`]).
 //! - [`PictureQueue`]: every picture, in order, for a consumer that wants
 //!   all of them (tests, a recorder); bounded, oldest out first.
 //!
@@ -27,7 +29,7 @@
 //! section 5.4); whatever turns a picture into RGB uses that matrix.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use parties_encdec::{GpuFrame, I420Frame, Surface};
@@ -92,12 +94,25 @@ impl DisplayFrame {
     }
 }
 
+/// What a reader of [`LatestFrame`] asks a new decoder for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anew {
+    /// Pictures on the card that draws now: those of the present decoder
+    /// are on another one.
+    OnThisCard = 1,
+    /// Pictures in memory, for the rest of the stream: those on the card
+    /// are not drawn at all.
+    InMemory = 2,
+}
+
 /// The latest picture of one stream. See the [module documentation](self).
 #[derive(Debug, Default)]
 pub struct LatestFrame {
     slot: Mutex<Latest>,
     /// Pictures published, the first included.
     generation: AtomicU64,
+    /// The [`Anew`] that was asked for and not seen yet; 0 for none.
+    anew: AtomicU8,
 }
 
 #[derive(Debug, Default)]
@@ -145,6 +160,22 @@ impl LatestFrame {
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
+    }
+
+    /// Asks the pipeline for a new decoder. The present one goes on until a
+    /// keyframe comes, which is asked for.
+    pub fn ask_anew(&self, anew: Anew) {
+        // Memory is the stronger wish: it is never taken back by the other.
+        self.anew.fetch_max(anew as u8, Ordering::AcqRel);
+    }
+
+    /// What was asked for since the last call.
+    pub(crate) fn take_anew(&self) -> Option<Anew> {
+        match self.anew.swap(0, Ordering::AcqRel) {
+            0 => None,
+            1 => Some(Anew::OnThisCard),
+            _ => Some(Anew::InMemory),
+        }
     }
 
     /// Publishes a picture. Returns whether the one it replaced was never
@@ -259,6 +290,11 @@ mod tests {
         // Shared, not copied: the renderer's handle is the slot's picture.
         let again = latest.latest().unwrap();
         assert!(Arc::ptr_eq(&newest, &again));
+        assert_eq!(latest.take_anew(), None);
+        latest.ask_anew(Anew::InMemory);
+        latest.ask_anew(Anew::OnThisCard);
+        assert_eq!(latest.take_anew(), Some(Anew::InMemory));
+        assert_eq!(latest.take_anew(), None);
         latest.clear();
         assert!(latest.latest().is_none());
         assert_eq!(shown.frame_seq, 2, "a reader's picture outlives the slot");

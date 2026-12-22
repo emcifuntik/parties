@@ -224,7 +224,8 @@ a Rust toolkit with typed component builders, reactive signals and
 document today; they are work items, listed in
 [08](08-client-design.md) section 6.1: importing GPU textures the app already
 owns (zero-copy video), a shell for iOS, an accessibility tree, and a shared
-GPU device between the UI and the video pipeline. Tray, global hotkeys and
+GPU device between the UI and the video pipeline. (The first and the last are
+answered on Windows since 2026-12-22 by lurq's `CardFrames`; section 6.4 there.) Tray, global hotkeys and
 native menus on Windows stay outside the toolkit.
 **First evidence (2026-11-12):** the chat window of the Glass design was built
 on lurq 0.60 in `crates/parties-ui`. It matches the design picture closely
@@ -570,10 +571,9 @@ blocks that wgpu reserves and a user interface never fills
 ([lurq issue 131](https://github.com/ivanzaida/lurq/issues/131)).
 **What it leaves open:** the captures of the room, a share, a watched
 stream and the menus looked the same on both, but resizing, minimising
-and the settings pages were not looked at on this renderer, and the plan
-for showing a decoder's texture without a copy was written for the device
-of wgpu (section 6.1 of [08](08-client-design.md); lurq's Direct3D 12
-renderer has a start of its own for that, `Dx12VideoSurfaceAllocator`).
+and the settings pages were not looked at on this renderer. (A decoder's
+textures are drawn by it since 2026-12-22, [08](08-client-design.md)
+section 6.4.)
 A fault that shows only on this renderer is a reason to go back.
 
 ### D-34 — Join codes carry the address; the first code makes the owner; access is bound to the public key
@@ -789,7 +789,7 @@ host that much upload per viewer: that is why it takes a role.
 |---|---|---|
 | Q1 | Are there deployments today that must be migrated, or may 2.0 simply replace 1.x? | Answered 2026-12-16 (D-37): 2.0 simply replaces 1.x; nothing is migrated, so there is no importer and no transition release |
 | Q2 | How many people will work on this, and with how much Rust experience? | Turns phase sizes into dates and decides which phases run in parallel |
-| Q3 | Answered 2026-11-10: the UI is built with lurq (D-04). Open in its place: who adds zero-copy texture import, the iOS shell and accessibility to lurq, and when? | These sit on the critical path of video, iOS and a public launch |
+| Q3 | Answered 2026-11-10: the UI is built with lurq (D-04). Open in its place: who adds texture import on Metal (done for Windows), the iOS shell and accessibility to lurq, and when? | These sit on the critical path of video, iOS and a public launch |
 | Q4 | Are optional project-run services acceptable (push relay, server directory, join-link landing page)? | Without a relay there is no mobile push |
 | Q5 | Are Android, a Linux desktop client and a web client on the roadmap? | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
 | Q6 | Is end-to-end media encryption required at launch? | D-11; a large scope change |

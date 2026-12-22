@@ -1,8 +1,9 @@
 //! What travels in the [`NativeHandle`]s of the Windows encoders, the one
 //! Direct3D 11 operation that the software encoder needs (reading a texture
-//! back to system memory), and the few the vendor encoders need (making a
-//! BGRA texture, copying into it, telling textures and devices apart,
-//! asking whether a device was removed).
+//! back to system memory), and the few the hardware backends need (making a
+//! decoder's device, making a BGRA texture, copying into it, telling
+//! textures, devices and adapters apart, asking whether a device was
+//! removed).
 //!
 //! # The contract of the handles
 //!
@@ -28,13 +29,22 @@
 //! ([`create_bgra_texture`], [`copy_texture`]): see the copies tables of
 //! `backends::nvidia` and `backends::amf`.
 
+use windows::Win32::Foundation::{HMODULE, LUID};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
+    D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+};
 pub use windows::Win32::Graphics::Direct3D11::ID3D11DeviceContext;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11CreateDevice,
 };
 pub use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory4,
+};
 
 use crate::frame::NativeHandle;
 
@@ -48,6 +58,77 @@ pub fn device_of(handle: Option<&NativeHandle>) -> Option<ID3D11Device> {
 #[must_use]
 pub fn texture_of(handle: &NativeHandle) -> Option<ID3D11Texture2D> {
     handle.downcast_ref::<ID3D11Texture2D>().cloned()
+}
+
+/// Makes a decoder's device on `adapter`, with video and BGRA support and
+/// the feature levels of the C++, 11.1 down to 10.0.
+///
+/// # Errors
+///
+/// The `HRESULT` of the failed call.
+pub fn video_device(adapter: &IDXGIAdapter1) -> windows::core::Result<ID3D11Device> {
+    let levels = [
+        D3D_FEATURE_LEVEL_11_1,
+        D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1,
+        D3D_FEATURE_LEVEL_10_0,
+    ];
+    let mut device = None;
+    // SAFETY: a live adapter, a valid list of feature levels and a valid out
+    // pointer; with an adapter the driver type must be UNKNOWN.
+    #[allow(unsafe_code)]
+    unsafe {
+        D3D11CreateDevice(
+            adapter,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&levels),
+            D3D11_SDK_VERSION,
+            Some(&raw mut device),
+            None,
+            None,
+        )
+    }?;
+    device.ok_or_else(windows::core::Error::empty)
+}
+
+/// [`video_device`] on the adapter with this `LUID` (the high part above
+/// the low).
+///
+/// # Errors
+///
+/// The `HRESULT` of the failed call; an unknown adapter is one.
+pub fn video_device_on(adapter: u64) -> windows::core::Result<ID3D11Device> {
+    let luid = LUID {
+        LowPart: adapter as u32,
+        HighPart: ((adapter >> 32) as u32).cast_signed(),
+    };
+    // SAFETY: no precondition on the factory; it is live for the lookup.
+    #[allow(unsafe_code)]
+    let adapter: IDXGIAdapter1 =
+        unsafe { CreateDXGIFactory1::<IDXGIFactory4>()?.EnumAdapterByLuid(luid) }?;
+    video_device(&adapter)
+}
+
+/// The `LUID` of the adapter `device` is on, as one number: the high part
+/// above the low.
+///
+/// # Errors
+///
+/// The `HRESULT` of the failed call.
+pub fn adapter_of(device: &ID3D11Device) -> windows::core::Result<u64> {
+    use windows::core::Interface as _;
+    // SAFETY: plain getters on a live device and its adapter.
+    #[allow(unsafe_code)]
+    let luid = unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? }.AdapterLuid;
+    Ok(luid_value(luid.LowPart, luid.HighPart))
+}
+
+/// A `LUID` as one number.
+#[must_use]
+pub const fn luid_value(low: u32, high: i32) -> u64 {
+    crate::config::DrawingCard::new((low, high), true).adapter
 }
 
 /// Makes a BGRA texture of `width` by `height` on `device` that the GPU

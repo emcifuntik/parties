@@ -498,6 +498,7 @@ async fn the_cards_and_the_overlay_show_what_the_engine_measures() {
     // The software codecs: no graphics card is opened by a test.
     let decoder = card.value("picture", "decoder");
     assert!(decoder.ends_with("software"), "{decoder}");
+    assert_eq!(card.value("picture", "source"), "memory");
     let received = read(&card, "picture", "received").expect("frames arrived");
     let decoded = read(&card, "picture", "decoded").expect("pictures were made");
     let shown = read(&card, "picture", "shown").expect("pictures were drawn");

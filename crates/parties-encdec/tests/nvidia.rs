@@ -9,9 +9,8 @@
 //! `cargo test -p parties-encdec --test nvidia -- --ignored`.
 
 use parties_encdec::backends::nvidia::{
-    NVDEC_PRESENTATION_SURFACES, NvdecOutput, NvencMultiPass, NvencPreset, NvencTuning,
-    decoder_codecs, encoder_codecs, falls_back_to_host, frame_timestamp, nvdec_output,
-    nvenc_parameters, nvenc_rate, nvenc_timestamp,
+    NvencMultiPass, NvencPreset, NvencTuning, decoder_codecs, encoder_codecs, falls_back_to_host,
+    frame_timestamp, nvenc_parameters, nvenc_rate, nvenc_timestamp,
 };
 use parties_encdec::backends::vendor::{Failure, ProfileLevel};
 use parties_encdec::probe::{Adapter, GpuVendor};
@@ -98,10 +97,7 @@ fn nvidia_is_reported_only_with_an_nvidia_adapter() {
 }
 
 #[test]
-fn the_decoder_renders_into_d3d12_when_it_can_and_falls_back_to_memory() {
-    assert_eq!(nvdec_output(true), NvdecOutput::D3d12);
-    assert_eq!(nvdec_output(false), NvdecOutput::Host);
-    assert_eq!(NVDEC_PRESENTATION_SURFACES, 4);
+fn the_decoder_falls_back_to_memory_unless_the_device_is_lost() {
     assert!(falls_back_to_host(Failure::Unavailable("no interop")));
     assert!(falls_back_to_host(Failure::UnsupportedFormat("no RGBA")));
     assert!(falls_back_to_host(Failure::Failed {
@@ -274,17 +270,14 @@ mod gpu_common;
 #[cfg(windows)]
 mod gpu {
     use super::gpu_common::{
-        STEP, bgra, check_round_trip, config, d3d12_device, device, encode_from_pool,
-        encode_textures, frame, i420_of, removable_device, remove, software_decoder,
-        software_h264_stream, try_texture,
+        STEP, bgra, check_round_trip, config, device, encode_from_pool, encode_textures, frame,
+        i420_of, removable_device, remove, software_decoder, software_h264_stream, try_texture,
     };
-    use parties_encdec::backends::d3d12::payload_of;
     use parties_encdec::backends::nvidia::{NvdecDecoder, NvdecOutput, NvencEncoder};
     use parties_encdec::backends::vendor::MAX_REGISTERED_INPUTS;
     use parties_encdec::{
         Backend, Codec, CodecSet, DecodeError, DecoderConfig, EncodeError, EncodedFrame,
-        EncoderConfig, GpuFrame, NativeHandle, PixelFormat, Registry, StopToken, Surface,
-        VideoDecoder, VideoEncoder,
+        EncoderConfig, GpuFrame, Registry, StopToken, VideoDecoder, VideoEncoder,
     };
 
     fn host_decoder(codec: Codec) -> NvdecDecoder {
@@ -485,37 +478,6 @@ mod gpu {
         let mut decoder = host_decoder(Codec::H264);
         assert!(check_round_trip(&mut decoder, &units, (640, 360), 30.0) >= 20);
         assert_eq!(decoder.dropped(), 0);
-    }
-
-    #[test]
-    #[ignore = "needs a GPU"]
-    fn nvdec_decodes_into_d3d12_textures_without_a_host_copy() {
-        let render = d3d12_device();
-        let config = DecoderConfig {
-            device: Some(NativeHandle::new(render)),
-            ..DecoderConfig::new(Codec::H264)
-        };
-        let mut decoder = NvdecDecoder::new(&config).expect("NVDEC");
-        assert_eq!(decoder.output(), NvdecOutput::D3d12);
-        assert!(decoder.d3d12_path().is_some());
-        let mut pictures = 0;
-        for unit in software_h264_stream(640, 360, 20) {
-            let Some(picture) = decoder.decode(&unit).expect("decodes") else {
-                continue;
-            };
-            assert_eq!((picture.width, picture.height), (640, 360));
-            let Surface::D3d12(texture) = picture.surface else {
-                panic!("a Direct3D 12 picture");
-            };
-            assert!(matches!(
-                texture.layout.format,
-                PixelFormat::Nv12Planes | PixelFormat::Rgba8
-            ));
-            let payload = payload_of(&texture.texture).expect("the payload of the contract");
-            assert!(payload.fence.is_some() || texture.fence_value == 0);
-            pictures += 1;
-        }
-        assert!(pictures >= 15);
     }
 
     #[test]
