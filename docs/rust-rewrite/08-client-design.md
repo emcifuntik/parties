@@ -1992,8 +1992,20 @@ generic family until their shells are built.
 
 - **Accessibility:** keyboard navigation everywhere, screen-reader labels,
   contrast checked against the tokens, reduced-motion setting.
-- **Localisation:** all strings in resource files from day one (Fluent), even
-  if English is the only language at launch.
+- **Localisation:** every text is a message in `l10n/` (Fluent), with English
+  as the only language so far ([16](16-translation.md) is for translators,
+  D-40 has the reasons). `parties-l10n` reads the messages, and
+  `parties-l10n-build` makes a function of each when a program is built, so
+  a wrong id or a missing argument does not compile. A text without
+  arguments is formatted once per language and handed out as a constant; one
+  with arguments is formatted where the state of the window is made or a
+  view is rendered, never in an unchanged frame. Measured on the chat window
+  (1440 x 900, release, 12 runs each): an unchanged frame takes 95.7 µs in
+  the median against 95.2 before, one in which every view is rendered again
+  1037 µs against 1030. The client grew by 1.0 MB (2 %), the installer by
+  0.3 MB to 0.8 MB. The language changes while the program runs: the next
+  pass renders every view again; a notice already on the screen stays as it
+  was written, and a dialog that asks for something closes.
 - **Onboarding:** identity creation that explains the recovery phrase, and
   joining with a join code or link as the primary path.
 
@@ -3045,6 +3057,7 @@ rule that replaced each:
 | The diagnostics overlay takes no input and so cannot scroll | In a low window it drops whole parts, the least important first: freezes, then streams, then voices |
 | A layer was positioned by a number of the design (`absolute(0, top, FILL, FILL)` reached 40 px past the chat) | A layer is laid out inside what it covers |
 | The name of the party in the title bar had no limit | 220 px, then an ellipsis |
+| Another language says the same with more words (`tests/translated.rs` draws every screen in a made-up one, 40 % longer) | A dialog grows with its sentences (`Height::AtLeast`), a hint wraps, a button and a list have a least width instead of a fixed one. Where only one line fits (the tiles of a room in the smallest window, the numbers of the diagnostics, a row of the voice block) the text ends in an ellipsis: the list `TIGHT` in that test names every such place |
 
 The full text of a name that ended in an ellipsis is one click away
 everywhere (the card of a member, the settings of a party, the list of
@@ -3182,7 +3195,7 @@ implementations. What the table leaves open and the shell settles:
 | In-app share picker on macOS | Where ScreenCaptureKit permits, Phase 3 |
 | iOS publishing (screen, camera) | Camera in Phase 6; screen through ReplayKit after launch |
 | CallKit and notifications on iOS | Phase 6 |
-| Localisation | Infrastructure in Phase 2 |
+| Localisation | Done for every platform the window runs on (section 6.3); a macOS or iOS shell takes its own texts from `l10n/` in the same way |
 
 New in the redesigned client, specified in
 [13](13-profiles-access-and-hardware-keys.md): a member list that shows who

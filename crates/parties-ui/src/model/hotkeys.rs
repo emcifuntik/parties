@@ -1,5 +1,7 @@
 //! Hotkeys: the shortcuts of the things the user does mid-conversation.
 
+use crate::msg;
+
 /// What the Hotkeys page shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hotkeys {
@@ -89,28 +91,28 @@ impl HotkeyAction {
         Self::PushToMute,
     ];
 
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
-            Self::PushToTalk => "Push to talk",
-            Self::ToggleMute => "Toggle mute",
-            Self::ToggleDeafen => "Toggle deafen",
-            Self::ToggleScreenShare => "Start or stop screen share",
-            Self::ToggleCamera => "Toggle camera",
-            Self::DiagnosticsOverlay => "Show diagnostics overlay",
-            Self::PushToMute => "Push to mute",
+            Self::PushToTalk => msg::hotkey_push_to_talk(),
+            Self::ToggleMute => msg::hotkey_toggle_mute(),
+            Self::ToggleDeafen => msg::hotkey_toggle_deafen(),
+            Self::ToggleScreenShare => msg::hotkey_toggle_share(),
+            Self::ToggleCamera => msg::hotkey_toggle_camera(),
+            Self::DiagnosticsOverlay => msg::hotkey_diagnostics(),
+            Self::PushToMute => msg::hotkey_push_to_mute(),
         }
     }
 
     /// The line under the name.
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::PushToTalk => "Hold to talk when the input mode is push to talk.",
-            Self::ToggleMute => "Mute or restore your microphone.",
-            Self::ToggleDeafen => "Silence everything you hear, and your microphone.",
-            Self::ToggleScreenShare => "Opens the share picker, or ends your share.",
-            Self::ToggleCamera => "Turn your camera on or off.",
-            Self::DiagnosticsOverlay => "Traffic, packet loss and freezes on top of Parties.",
-            Self::PushToMute => "Hold to mute when the input mode is voice activity.",
+            Self::PushToTalk => msg::hotkey_push_to_talk_hint(),
+            Self::ToggleMute => msg::hotkey_toggle_mute_hint(),
+            Self::ToggleDeafen => msg::hotkey_toggle_deafen_hint(),
+            Self::ToggleScreenShare => msg::hotkey_toggle_share_hint(),
+            Self::ToggleCamera => msg::hotkey_toggle_camera_hint(),
+            Self::DiagnosticsOverlay => msg::hotkey_diagnostics_hint(),
+            Self::PushToMute => msg::hotkey_push_to_mute_hint(),
         }
     }
 
@@ -128,15 +130,106 @@ impl HotkeyAction {
     }
 
     /// The shortcut a new installation starts with.
-    pub const fn default_keys(self) -> Option<&'static str> {
-        match self {
-            Self::PushToTalk => Some("Mouse 4"),
-            Self::ToggleMute => Some("Ctrl + Shift + M"),
-            Self::ToggleDeafen => Some("Ctrl + Shift + D"),
-            Self::ToggleScreenShare => Some("Ctrl + Shift + S"),
-            Self::DiagnosticsOverlay => Some("Ctrl + Shift + F3"),
-            Self::ToggleCamera | Self::PushToMute => None,
-        }
+    pub fn default_keys(self) -> Option<String> {
+        let key = match self {
+            Self::PushToTalk => return Some(KeyName::Mouse(4).label()),
+            Self::ToggleMute => KeyName::Printed('M'),
+            Self::ToggleDeafen => KeyName::Printed('D'),
+            Self::ToggleScreenShare => KeyName::Printed('S'),
+            Self::DiagnosticsOverlay => KeyName::Function(3),
+            Self::ToggleCamera | Self::PushToMute => return None,
+        };
+        Some(KeyName::chord(&[KeyName::Ctrl, KeyName::Shift, key]))
+    }
+}
+
+/// A key or a button of the mouse, by the name the Hotkeys page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyName {
+    // The modifiers.
+    Ctrl,
+    Shift,
+    Alt,
+    Meta,
+    /// A button of the mouse by its number: "Mouse 4".
+    Mouse(u8),
+    LeftClick,
+    RightClick,
+    MiddleClick,
+    /// A key that is called by what is printed on it: "M", ";".
+    Printed(char),
+    /// A key of the function row by its number: "F3".
+    Function(u32),
+    /// A key of the number pad by what is printed on it: "Num 5".
+    Pad(char),
+    /// A key without a name, by the code of the system.
+    Code(u32),
+    Backspace,
+    Tab,
+    Enter,
+    Pause,
+    CapsLock,
+    Escape,
+    Space,
+    PageUp,
+    PageDown,
+    End,
+    Home,
+    Left,
+    Up,
+    Right,
+    Down,
+    PrintScreen,
+    Insert,
+    Delete,
+    NumLock,
+    ScrollLock,
+}
+
+impl KeyName {
+    pub fn label(self) -> String {
+        let named = match self {
+            Self::Mouse(button) => return msg::key_mouse(button),
+            // What is printed on a key is the same in every language.
+            Self::Printed(sign) => return sign.to_string(),
+            Self::Function(number) => return format!("F{number}"),
+            Self::Pad(sign) => return msg::key_pad(&sign.to_string()),
+            Self::Code(code) => return msg::key_code(code),
+            Self::Ctrl => msg::key_ctrl(),
+            Self::Shift => msg::key_shift(),
+            Self::Alt => msg::key_alt(),
+            Self::Meta => msg::key_meta(),
+            Self::LeftClick => msg::key_left_click(),
+            Self::RightClick => msg::key_right_click(),
+            Self::MiddleClick => msg::key_middle_click(),
+            Self::Backspace => msg::key_backspace(),
+            Self::Tab => msg::key_tab(),
+            Self::Enter => msg::key_enter(),
+            Self::Pause => msg::key_pause(),
+            Self::CapsLock => msg::key_caps_lock(),
+            Self::Escape => msg::key_escape(),
+            Self::Space => msg::key_space(),
+            Self::PageUp => msg::key_page_up(),
+            Self::PageDown => msg::key_page_down(),
+            Self::End => msg::key_end(),
+            Self::Home => msg::key_home(),
+            Self::Left => msg::key_left(),
+            Self::Up => msg::key_up(),
+            Self::Right => msg::key_right(),
+            Self::Down => msg::key_down(),
+            Self::PrintScreen => msg::key_print_screen(),
+            Self::Insert => msg::key_insert(),
+            Self::Delete => msg::key_delete(),
+            Self::NumLock => msg::key_num_lock(),
+            Self::ScrollLock => msg::key_scroll_lock(),
+        };
+        named.to_owned()
+    }
+
+    /// Keys that are pressed together: "Ctrl + Shift + M".
+    pub fn chord(keys: &[Self]) -> String {
+        let names: Vec<String> = keys.iter().map(|key| key.label()).collect();
+        names.join(" + ")
     }
 }
 
@@ -148,7 +241,7 @@ impl Hotkeys {
                 .into_iter()
                 .map(|action| Shortcut {
                     action,
-                    keys: action.default_keys().map(str::to_owned),
+                    keys: action.default_keys(),
                     conflict: false,
                 })
                 .collect(),
@@ -168,9 +261,16 @@ mod tests {
         assert_eq!(hotkeys.shortcuts.len(), HotkeyAction::ALL.len());
         for action in HotkeyAction::ALL {
             let shortcut = hotkeys.shortcut(action).expect("every action has an entry");
-            assert_eq!(shortcut.keys.as_deref(), action.default_keys());
+            assert_eq!(shortcut.keys, action.default_keys());
             assert!(!shortcut.conflict);
         }
+        let keys = |action: HotkeyAction| action.default_keys();
+        assert_eq!(keys(HotkeyAction::PushToTalk).as_deref(), Some("Mouse 4"));
+        assert_eq!(
+            keys(HotkeyAction::DiagnosticsOverlay).as_deref(),
+            Some("Ctrl + Shift + F3")
+        );
+        assert_eq!(keys(HotkeyAction::PushToMute), None);
     }
 
     #[test]

@@ -31,6 +31,7 @@ use crate::live::source::Sources;
 use crate::live::text;
 use crate::live::view::{CameraList, ViewState};
 use crate::model::{ListField, SettingsPage, View};
+use crate::msg;
 
 /// Whether the Video and sharing page is in view: its cameras are listed
 /// and its preview may run only then.
@@ -129,10 +130,7 @@ pub(super) fn set_camera_preview(
         return Vec::new();
     }
     if camera_shared(sources) {
-        view.failed(
-            "Your camera is on in a room. Turn it off there to preview it here.",
-            now_ms,
-        );
+        view.failed(msg::camera_in_use_in_room(), now_ms);
         return Vec::new();
     }
     match &view.cameras {
@@ -148,7 +146,7 @@ pub(super) fn set_camera_preview(
                 vec![start]
             }
             None => {
-                view.failed("No camera was found.", now_ms);
+                view.failed(msg::camera_not_found(), now_ms);
                 Vec::new()
             }
         },
@@ -198,7 +196,7 @@ pub(super) fn cameras_listed(
         Some(start) => vec![start],
         None => {
             view.camera_preview = false;
-            view.failed("No camera was found.", now_ms);
+            view.failed(msg::camera_not_found(), now_ms);
             Vec::new()
         }
     }

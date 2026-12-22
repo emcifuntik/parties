@@ -16,6 +16,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{Presence, StreamSource, Streams},
+    msg,
     theme::{Animated, TextRole, Tokens, metrics::SIDE_BLOCK_WIDTH, typography::text},
     view_model::ShellModel,
 };
@@ -67,7 +68,7 @@ pub(crate) fn stream_menu(tokens: &Tokens, model: &ShellModel, streams: Streams)
         .spacing(STREAM_ROW_GAP);
     for source in StreamSource::ALL {
         let live = streams.is_live(source);
-        let id = format!("stream-{}", source.label().to_lowercase());
+        let id = format!("stream-{}", source.slug());
         let mut row = menu_row(tokens, id)
             .on_click(model.command(Command::ChooseShare(source)))
             .child(icon(
@@ -83,7 +84,7 @@ pub(crate) fn stream_menu(tokens: &Tokens, model: &ShellModel, streams: Streams)
         if live {
             row = surfaced!(row, tokens.menu_row_live)
                 .class("live")
-                .child(text(TextRole::Control, tokens.accent, "Live"));
+                .child(text(TextRole::Control, tokens.accent, msg::common_live()));
         }
         rows = rows.child(row);
     }
@@ -116,10 +117,7 @@ fn presence_mark(tokens: &Tokens, presence: Presence) -> Row {
 pub(crate) fn presence_menu(tokens: &Tokens, model: &ShellModel, current: Presence) -> Stack {
     let mut rows = Column::new().width(FILL).padding(PADDING);
     for presence in [Presence::Online, Presence::Idle, Presence::DoNotDisturb] {
-        let id = format!(
-            "presence-{}",
-            presence.label().to_lowercase().replace(' ', "-")
-        );
+        let id = format!("presence-{}", presence.slug());
         let mut row = menu_row(tokens, id)
             .on_click(model.command(Command::SetPresence(presence)))
             .child(presence_mark(tokens, presence))
@@ -144,7 +142,7 @@ pub(crate) fn presence_menu(tokens: &Tokens, model: &ShellModel, current: Presen
             menu_row(tokens, "presence-change-picture".to_owned())
                 .on_click(model.command(Command::ChangePicture))
                 .child(icon(Icon::Image, MARK, tokens.text_secondary))
-                .child(text(TextRole::Label, tokens.text, "Change picture").flex(1.0)),
+                .child(text(TextRole::Label, tokens.text, msg::profile_change_picture()).flex(1.0)),
         );
     // Three presences, the hairline with its padding, "Change picture".
     let height = PADDING * 2.0 + 4.0 * ROW + HAIRLINE_PADDING * 2.0 + 1.0;

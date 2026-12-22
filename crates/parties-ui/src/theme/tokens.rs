@@ -6,6 +6,7 @@
 //! design source has (`0x99` is 60%).
 
 use lurq::node::color::Color;
+use parties_l10n::Language;
 
 use super::{
     color::{Rgb, over, rgba},
@@ -173,6 +174,9 @@ pub struct Tokens {
     /// How much room the window gives: it travels with the colours for
     /// the same reason.
     pub fit: Fit,
+    /// The language of the texts: a view reads them when it is rendered,
+    /// so a new language has to render every view, as a new light does.
+    pub language: Language,
     pub backdrop: Backdrop,
 
     // Accent.
@@ -312,6 +316,7 @@ impl Tokens {
             light,
             motion: Motion::Full,
             fit: Fit::DESIGN,
+            language: Language::ENGLISH,
             backdrop: Backdrop {
                 base: colors.base.opaque(),
                 wash_top_left: Wash {
@@ -463,6 +468,12 @@ impl Tokens {
     /// These tokens for a window that gives the room `fit` says.
     pub const fn with_fit(mut self, fit: Fit) -> Self {
         self.fit = fit;
+        self
+    }
+
+    /// These tokens for a window with texts in `language`.
+    pub const fn with_language(mut self, language: Language) -> Self {
+        self.language = language;
         self
     }
 

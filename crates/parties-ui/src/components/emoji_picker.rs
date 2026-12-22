@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     model::{EmojiChoice, EmojiGroup, EmojiPicker},
+    msg,
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
@@ -137,7 +138,7 @@ impl Component for EmojiPickerView {
             )
             .id("emoji-search-input")
             .controller(self.search.clone())
-            .placeholder("Search emoji")
+            .placeholder(msg::emoji_search_placeholder())
             .caret_color(tokens.accent)
             .selection_color(tokens.accent_line)
             .flex(1.0),
@@ -188,9 +189,9 @@ impl Component for EmojiPickerView {
                         TextRole::Caption,
                         tokens.text_muted,
                         if searching {
-                            "Try another name."
+                            msg::emoji_try_another()
                         } else {
-                            "The emoji you use will be here."
+                            msg::emoji_recent_empty()
                         },
                     )
                     .id("emoji-empty"),

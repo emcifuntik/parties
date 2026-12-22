@@ -518,7 +518,7 @@ pub enum ChatDone {
     /// fetched.
     Opened(Result<(), ChatError>),
     /// A call was refused: "load older messages", and why.
-    Refused { doing: String, error: ChatError },
+    Refused { failed: String, error: ChatError },
     /// A message was not taken: nothing was queued, and no row was made.
     /// What the composer held goes back to it.
     NotSent {
@@ -557,9 +557,8 @@ pub struct Ask {
     pub session: SessionKey,
     pub party: u64,
     pub request: PartyRequest,
-    /// What the user was doing, for the notice of a refusal: "create the
-    /// channel".
-    pub doing: String,
+    /// What a refusal says first: "Could not create the channel."
+    pub failed: String,
     pub then: Then,
 }
 
@@ -708,7 +707,7 @@ pub enum Outcome {
     /// A request was answered.
     Request {
         party: u64,
-        doing: String,
+        failed: String,
         then: Then,
         result: Result<Answer, RequestError>,
     },
@@ -719,7 +718,7 @@ pub enum Outcome {
         result: Result<Rows, RequestError>,
     },
     /// A voice request (join, leave, mute, deafen) was refused.
-    VoiceRefused { doing: String, error: RequestError },
+    VoiceRefused { failed: String, error: RequestError },
     /// The identity was made; these are the words of its recovery phrase.
     IdentityCreated { words: Vec<String> },
     /// The words of `phrase` were read: the fingerprint of the key they
@@ -791,7 +790,7 @@ pub enum Outcome {
     /// The engine did not start the camera preview: nothing was opened.
     CameraPreviewRefused(SourceError),
     /// Something about video was refused: "share your screen", and why.
-    VideoRefused { doing: String, error: VideoError },
+    VideoRefused { failed: String, error: VideoError },
     /// The stream the window wanted to watch could not be watched.
     WatchRefused {
         stream: StreamKey,

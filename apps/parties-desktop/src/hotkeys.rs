@@ -42,7 +42,7 @@
 //!
 //! A [`Key::Code`] is the code of the system that captured it
 //! (`parties_store::settings`): a virtual-key code on Windows. The names
-//! in [`key_label`] and the chords of a new installation
+//! in [`key_name`] and the chords of a new installation
 //! ([`default_chord`]) are for those codes; a shell for another system
 //! brings its own table.
 
@@ -55,6 +55,7 @@ use parties_store::limits::MAX_CHORD_KEYS;
 use parties_store::settings::{
     Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, Key, Modifiers,
 };
+use parties_ui::model::KeyName;
 
 /// How often the keys are read while a shortcut is registered or a chord
 /// is being captured: the cadence of the C++ client's message loop.
@@ -196,62 +197,57 @@ pub fn toggle_down(keys_down: bool, modifiers: Modifiers, chord: &Chord) -> bool
 
 /// The name of a key, as the Hotkeys page shows it.
 #[must_use]
-pub fn key_label(key: Key) -> String {
+pub fn key_name(key: Key) -> KeyName {
     let code = match key {
-        Key::Mouse(1) => return "Left click".to_owned(),
-        Key::Mouse(2) => return "Right click".to_owned(),
-        Key::Mouse(3) => return "Middle click".to_owned(),
-        Key::Mouse(button) => return format!("Mouse {button}"),
+        Key::Mouse(1) => return KeyName::LeftClick,
+        Key::Mouse(2) => return KeyName::RightClick,
+        Key::Mouse(3) => return KeyName::MiddleClick,
+        Key::Mouse(button) => return KeyName::Mouse(button),
         Key::Code(code) => code,
     };
-    let named = match code {
-        0x08 => "Backspace",
-        0x09 => "Tab",
-        0x0D => "Enter",
-        0x13 => "Pause",
-        0x14 => "Caps Lock",
-        0x1B => "Esc",
-        0x20 => "Space",
-        0x21 => "Page Up",
-        0x22 => "Page Down",
-        0x23 => "End",
-        0x24 => "Home",
-        0x25 => "Left",
-        0x26 => "Up",
-        0x27 => "Right",
-        0x28 => "Down",
-        0x2C => "Print Screen",
-        0x2D => "Insert",
-        0x2E => "Delete",
-        0x6A => "Num *",
-        0x6B => "Num +",
-        0x6D => "Num -",
-        0x6E => "Num .",
-        0x6F => "Num /",
-        0x90 => "Num Lock",
-        0x91 => "Scroll Lock",
-        0xBA => ";",
-        0xBB => "=",
-        0xBC => ",",
-        0xBD => "-",
-        0xBE => ".",
-        0xBF => "/",
-        0xC0 => "`",
-        0xDB => "[",
-        0xDC => "\\",
-        0xDD => "]",
-        0xDE => "'",
-        _ => "",
-    };
-    if !named.is_empty() {
-        return named.to_owned();
-    }
+    let sign = |code: u32| char::from_u32(code).unwrap_or_default();
     match code {
+        0x08 => KeyName::Backspace,
+        0x09 => KeyName::Tab,
+        0x0D => KeyName::Enter,
+        0x13 => KeyName::Pause,
+        0x14 => KeyName::CapsLock,
+        0x1B => KeyName::Escape,
+        0x20 => KeyName::Space,
+        0x21 => KeyName::PageUp,
+        0x22 => KeyName::PageDown,
+        0x23 => KeyName::End,
+        0x24 => KeyName::Home,
+        0x25 => KeyName::Left,
+        0x26 => KeyName::Up,
+        0x27 => KeyName::Right,
+        0x28 => KeyName::Down,
+        0x2C => KeyName::PrintScreen,
+        0x2D => KeyName::Insert,
+        0x2E => KeyName::Delete,
+        0x6A => KeyName::Pad('*'),
+        0x6B => KeyName::Pad('+'),
+        0x6D => KeyName::Pad('-'),
+        0x6E => KeyName::Pad('.'),
+        0x6F => KeyName::Pad('/'),
+        0x90 => KeyName::NumLock,
+        0x91 => KeyName::ScrollLock,
+        0xBA => KeyName::Printed(';'),
+        0xBB => KeyName::Printed('='),
+        0xBC => KeyName::Printed(','),
+        0xBD => KeyName::Printed('-'),
+        0xBE => KeyName::Printed('.'),
+        0xBF => KeyName::Printed('/'),
+        0xC0 => KeyName::Printed('`'),
+        0xDB => KeyName::Printed('['),
+        0xDC => KeyName::Printed('\\'),
+        0xDD => KeyName::Printed(']'),
+        0xDE => KeyName::Printed('\''),
         // Digits and letters have the code of their character.
-        0x30..=0x39 | 0x41..=0x5A => char::from_u32(code).map_or_else(String::new, String::from),
-        0x60..=0x69 => format!("Num {}", code - 0x60),
-        0x70..=0x87 => format!("F{}", code - vk::F1 + 1),
-        _ => format!("Key {code}"),
+        0x30..=0x39 | 0x41..=0x5A => KeyName::Printed(sign(code)),
+        0x60..=0x69 => KeyName::Pad(sign(code - 0x60 + 0x30)),
+        0x70..=0x87 => KeyName::Function(code - vk::F1 + 1),
+        _ => KeyName::Code(code),
     }
 }
 
@@ -259,19 +255,18 @@ pub fn key_label(key: Key) -> String {
 #[must_use]
 pub fn label(chord: &Chord) -> String {
     let modifiers = chord.modifiers();
-    let names = [
-        (Modifiers::CTRL, "Ctrl"),
-        (Modifiers::SHIFT, "Shift"),
-        (Modifiers::ALT, "Alt"),
-        (Modifiers::META, "Win"),
-    ];
-    let mut parts: Vec<String> = names
-        .into_iter()
-        .filter(|(modifier, _)| modifiers.contains(*modifier))
-        .map(|(_, name)| name.to_owned())
-        .collect();
-    parts.extend(chord.keys().iter().copied().map(key_label));
-    parts.join(" + ")
+    let mut names: Vec<KeyName> = [
+        (Modifiers::CTRL, KeyName::Ctrl),
+        (Modifiers::SHIFT, KeyName::Shift),
+        (Modifiers::ALT, KeyName::Alt),
+        (Modifiers::META, KeyName::Meta),
+    ]
+    .into_iter()
+    .filter(|(modifier, _)| modifiers.contains(*modifier))
+    .map(|(_, name)| name)
+    .collect();
+    names.extend(chord.keys().iter().copied().map(key_name));
+    KeyName::chord(&names)
 }
 
 /// What the shortcuts say happened.
@@ -732,7 +727,7 @@ mod tests {
         for (stored, shown) in pairs {
             assert_eq!(
                 default_chord(stored).as_ref().map(label).as_deref(),
-                shown.default_keys(),
+                shown.default_keys().as_deref(),
                 "{stored:?}"
             );
         }
@@ -740,15 +735,15 @@ mod tests {
 
     #[test]
     fn keys_have_names() {
-        assert_eq!(key_label(Key::Code(0x41)), "A");
-        assert_eq!(key_label(Key::Code(0x39)), "9");
-        assert_eq!(key_label(Key::Code(0x70)), "F1");
-        assert_eq!(key_label(Key::Code(0x87)), "F24");
-        assert_eq!(key_label(Key::Code(0x20)), "Space");
-        assert_eq!(key_label(Key::Code(0x65)), "Num 5");
-        assert_eq!(key_label(Key::Code(0xE7)), "Key 231");
-        assert_eq!(key_label(Key::Mouse(3)), "Middle click");
-        assert_eq!(key_label(Key::Mouse(5)), "Mouse 5");
+        assert_eq!(key_name(Key::Code(0x41)).label(), "A");
+        assert_eq!(key_name(Key::Code(0x39)).label(), "9");
+        assert_eq!(key_name(Key::Code(0x70)).label(), "F1");
+        assert_eq!(key_name(Key::Code(0x87)).label(), "F24");
+        assert_eq!(key_name(Key::Code(0x20)).label(), "Space");
+        assert_eq!(key_name(Key::Code(0x65)).label(), "Num 5");
+        assert_eq!(key_name(Key::Code(0xE7)).label(), "Key 231");
+        assert_eq!(key_name(Key::Mouse(3)).label(), "Middle click");
+        assert_eq!(key_name(Key::Mouse(5)).label(), "Mouse 5");
         assert_eq!(
             label(&chord(
                 Modifiers::ALT.with(Modifiers::META),

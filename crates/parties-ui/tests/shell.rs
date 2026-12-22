@@ -1001,7 +1001,7 @@ fn without_a_microphone_the_voice_page_says_so_and_dims_what_needs_one() {
     // show that the page draws none of it.
     let mut state = fixtures::glass_settings(&Pictures::none(), SettingsPage::VoiceAndAudio);
     state.voice.no_microphone = true;
-    state.voice.input_device = VoiceSettings::NO_MICROPHONE.to_owned();
+    state.voice.input_device = VoiceSettings::no_microphone().to_owned();
     assert!(state.voice.voice_detected());
     let mut shell = Harness::with(state);
 
@@ -2125,7 +2125,7 @@ fn the_dialog_says_what_its_text_holds_and_is_as_high_as_that() {
     // code would hold: nothing was sent, and nothing can be.
     let mut shell = with(
         JoinHolds::Invalid {
-            reason: JoinHolds::TYPING_MISTAKE.to_owned(),
+            reason: JoinHolds::typing_mistake().to_owned(),
         },
         JoinServer::Unknown,
     );

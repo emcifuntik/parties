@@ -25,7 +25,9 @@ use parties_core::{Share, ShareCeiling, ShareKind as VideoKind};
 use parties_perm::RoleLimits;
 
 use super::super::text;
+use crate::l10n::{decimal, number, row};
 use crate::model::Health;
+use crate::msg;
 
 /// A rate under this part of what it should be is short of it.
 pub(super) const SHORT: f64 = 0.9;
@@ -69,12 +71,12 @@ pub(in crate::live) fn bitrate_words(bits_per_second: u32) -> String {
     if bits_per_second >= 1_000_000 {
         let tenths = (u64::from(bits_per_second) + 50_000) / 100_000;
         if tenths.is_multiple_of(10) {
-            format!("{} Mbps", tenths / 10)
+            msg::common_mbps(tenths / 10)
         } else {
-            format!("{}.{} Mbps", tenths / 10, tenths % 10)
+            msg::common_mbps(number(&format!("{}.{}", tenths / 10, tenths % 10)))
         }
     } else {
-        format!("{} kbps", (bits_per_second + 500) / 1000)
+        msg::common_kbps((bits_per_second + 500) / 1000)
     }
 }
 
@@ -98,26 +100,22 @@ pub(in crate::live) fn role_limit_words(
     });
     let fps = (limits.max_video_fps < share.settings.fps).then(|| {
         (
-            format!("{} fps", limits.max_video_fps),
-            format!("{} fps", share.settings.fps),
+            msg::common_fps(limits.max_video_fps),
+            msg::common_fps(share.settings.fps),
         )
     });
     // The height the roles left of the share: never the bound of what a
     // frame can announce, which is no height anybody set.
     let height = height_held.zip(share.applied.height_limit());
     match (bitrate, fps, height) {
-        (Some((allowed, asked)), None, _) => {
-            Some(format!("Your roles allow {allowed}; you asked for {asked}"))
+        (Some((allowed, asked)), None, _) => Some(msg::share_limit_roles(&allowed, &asked)),
+        (None, Some((allowed, asked)), _) => Some(msg::share_limit_roles(&allowed, &asked)),
+        (Some((bitrate, asked_bitrate)), Some((fps, asked_fps)), _) => Some(
+            msg::share_limit_roles_both(&bitrate, &fps, &asked_bitrate, &asked_fps),
+        ),
+        (None, None, Some((captured, allowed))) => {
+            Some(msg::share_limit_roles_height(allowed, captured))
         }
-        (None, Some((allowed, asked)), _) => {
-            Some(format!("Your roles allow {allowed}; you asked for {asked}"))
-        }
-        (Some((bitrate, asked_bitrate)), Some((fps, asked_fps)), _) => Some(format!(
-            "Your roles allow {bitrate} and {fps}; you asked for {asked_bitrate} and {asked_fps}"
-        )),
-        (None, None, Some((captured, allowed))) => Some(format!(
-            "Your roles allow {allowed}p; what you share is {captured}p"
-        )),
         (None, None, None) => None,
     }
 }
@@ -130,7 +128,7 @@ pub(in crate::live) fn role_limit_words(
 pub(super) fn role_limits_words(limits: &RoleLimits) -> String {
     let mut parts = Vec::new();
     if limits.max_video_fps != u32::MAX {
-        parts.push(format!("{} fps", limits.max_video_fps));
+        parts.push(msg::common_fps(limits.max_video_fps));
     }
     if limits.max_video_bitrate != u32::MAX {
         parts.push(text::bitrate(f64::from(limits.max_video_bitrate) * 1000.0));
@@ -139,9 +137,9 @@ pub(super) fn role_limits_words(limits: &RoleLimits) -> String {
         parts.push(format!("{}p", limits.max_video_height));
     }
     if parts.is_empty() {
-        "no limit".to_owned()
+        msg::share_no_limit().to_owned()
     } else {
-        parts.join(", ")
+        row(&parts)
     }
 }
 
@@ -149,13 +147,10 @@ pub(super) fn role_limits_words(limits: &RoleLimits) -> String {
 /// [module documentation](self).
 pub(super) fn what_limits(facts: &Facts<'_>) -> (Health, String) {
     let Some(stats) = facts.stats else {
-        return (Health::Good, "No numbers yet".to_owned());
+        return (Health::Good, msg::reading_none_yet().to_owned());
     };
     if stats.holding {
-        return (
-            Health::Fair,
-            "On hold: the server refused its frames".to_owned(),
-        );
+        return (Health::Fair, msg::share_limit_on_hold().to_owned());
     }
     let target = f64::from(stats.target_fps.max(1));
     let short = |rate: f64| rate < target * SHORT;
@@ -169,44 +164,39 @@ pub(super) fn what_limits(facts: &Facts<'_>) -> (Health, String) {
     if stats.frames_delivered > 0 && (short(stats.fps_delivered) || short(stats.fps_captured)) {
         let still_part = ((1.0 - stats.moving_share) * 100.0).round();
         if screen && stats.moving_share < STILL {
-            return (
-                Health::Good,
-                "What you share stands still: there is nothing new to send".to_owned(),
-            );
+            return (Health::Good, msg::share_limit_still().to_owned());
         }
         if screen && stats.moving_share < SHORT && !short(stats.fps_moving) {
             return (
                 Health::Good,
-                format!(
-                    "What you share stood still for {still_part:.0} % of the last second: {:.0} fps while it moves",
-                    stats.fps_moving
-                ),
+                msg::share_limit_part_still(decimal(still_part, 0), decimal(stats.fps_moving, 0)),
             );
         }
         if short(stats.fps_delivered) {
             return if screen {
                 (
                     Health::Good,
-                    format!(
-                        "The source: what you share changes only {:.0} times a second; you asked for {} fps",
-                        stats.fps_delivered, stats.target_fps
+                    msg::share_limit_source_screen(
+                        decimal(stats.fps_delivered, 0),
+                        stats.target_fps,
                     ),
                 )
             } else {
                 (
                     Health::Fair,
-                    format!(
-                        "The source: your camera gives only {:.0} pictures a second; you asked for {} fps",
-                        stats.fps_delivered, stats.target_fps
+                    msg::share_limit_source_camera(
+                        decimal(stats.fps_delivered, 0),
+                        stats.target_fps,
                     ),
                 )
             };
         }
         return (
             Health::Fair,
-            format!(
-                "The pacer: the source gives {:.0} pictures a second in bursts, and {:.0} of {} fps can go on",
-                stats.fps_delivered, stats.fps_captured, stats.target_fps
+            msg::share_limit_pacer(
+                decimal(stats.fps_delivered, 0),
+                decimal(stats.fps_captured, 0),
+                stats.target_fps,
             ),
         );
     }
@@ -215,19 +205,15 @@ pub(super) fn what_limits(facts: &Facts<'_>) -> (Health, String) {
     // admission) is not the encoder's doing.
     let connection_holds = stats.controller.bitrate_bps < stats.target_bitrate_bps;
     if stats.encoder.is_none() && stats.frames_paced > 0 {
-        return (
-            Health::Fair,
-            "The encoder: none could be made on this device".to_owned(),
-        );
+        return (Health::Fair, msg::share_limit_no_encoder().to_owned());
     }
     let interval_us = 1_000_000 / i64::from(stats.target_fps.max(1));
     if stats.encode_mean_us > interval_us {
         return (
             Health::Fair,
-            format!(
-                "The encoder: {:.1} ms a picture is too slow for {} fps",
-                stats.encode_mean_us as f64 / 1000.0,
-                stats.target_fps
+            msg::share_limit_encoder_slow(
+                decimal(stats.encode_mean_us as f64 / 1000.0, 1),
+                stats.target_fps,
             ),
         );
     }
@@ -235,9 +221,9 @@ pub(super) fn what_limits(facts: &Facts<'_>) -> (Health, String) {
     if sent_short && !connection_holds {
         return (
             Health::Fair,
-            format!(
-                "The encoder: {:.0} of the {:.0} fps it is given come out",
-                stats.fps_sent, stats.fps_captured
+            msg::share_limit_encoder_drops(
+                decimal(stats.fps_sent, 0),
+                decimal(stats.fps_captured, 0),
             ),
         );
     }
@@ -258,17 +244,9 @@ pub(super) fn what_limits(facts: &Facts<'_>) -> (Health, String) {
         return (
             Health::Fair,
             match (bitrate, fps) {
-                (true, true) => format!(
-                    "The server refused more: sent at up to {sent} and {} fps",
-                    ceiling.fps
-                ),
-                (true, false) => {
-                    format!("The server refused a higher bitrate: sent at up to {sent}")
-                }
-                (false, _) => format!(
-                    "The server refused a higher frame rate: sent at up to {} fps",
-                    ceiling.fps
-                ),
+                (true, true) => msg::share_limit_server_both(&sent, ceiling.fps),
+                (true, false) => msg::share_limit_server_bitrate(&sent),
+                (false, _) => msg::share_limit_server_fps(ceiling.fps),
             },
         );
     }
@@ -277,10 +255,9 @@ pub(super) fn what_limits(facts: &Facts<'_>) -> (Health, String) {
     if connection_holds {
         return (
             Health::Fair,
-            format!(
-                "The connection: the encoder is held at {} of {}",
-                bitrate_words(stats.controller.bitrate_bps),
-                bitrate_words(stats.target_bitrate_bps)
+            msg::share_limit_connection(
+                &bitrate_words(stats.controller.bitrate_bps),
+                &bitrate_words(stats.target_bitrate_bps),
             ),
         );
     }
@@ -289,13 +266,10 @@ pub(super) fn what_limits(facts: &Facts<'_>) -> (Health, String) {
     if facts.asked_lately >= ASKED_OFTEN {
         return (
             Health::Fair,
-            format!(
-                "A viewer keeps asking for whole pictures: {} times in the last {ASKED_WINDOW} s",
-                facts.asked_lately
-            ),
+            msg::share_limit_viewer(facts.asked_lately, ASKED_WINDOW),
         );
     }
-    (Health::Good, "Nothing holds this share back".to_owned())
+    (Health::Good, msg::share_limit_none().to_owned())
 }
 
 #[cfg(test)]

@@ -48,13 +48,13 @@ pub use self::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
         RoomPreview, TrustDialog, TrustKind,
     },
-    hotkeys::{HotkeyAction, HotkeyClash, Hotkeys, Shortcut},
+    hotkeys::{HotkeyAction, HotkeyClash, Hotkeys, KeyName, Shortcut},
     inset::{CameraInset, Corner, InsetFrame, InsetMargins},
     key_dialog::{
         HardwareKeyName, KEY_INTERFACE_NEEDED, KeyDialog, KeyFault, KeyLinkState, KeyPin,
         KeyProblem, KeyTask, KeyWait, PartyLinkLine,
     },
-    layer::{Dialog, Layer, Popup, SHOWN_ONCE, WayOut},
+    layer::{Dialog, Layer, Popup, WayOut, shown_once},
     list::{ListField, ListOption, OpenList},
     music::{MusicChoice, MusicHeard, MusicMenu},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
@@ -64,10 +64,10 @@ pub use self::{
     },
     party_admin::{
         Access, AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog,
-        AuditPart, Ban, ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck,
-        JoinCodeRow, JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey, MemberRow,
-        NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage, PartyStats, Role,
-        RoleColor, RoleHolder, RoleId, RoleKind, Roles,
+        AuditPart, Ban, ChannelOverride, ChannelSettings, CodeEnds, CodeFilter, CodeStatus,
+        EffectiveCheck, JoinCodeRow, JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey,
+        MemberRow, NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage,
+        PartyStats, Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles,
     },
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
@@ -83,6 +83,9 @@ pub use self::{
     },
     share::{ShareKind, SharePicker, ShareSource},
 };
+use parties_l10n::Language;
+
+use crate::msg;
 use crate::theme::LightId;
 
 macro_rules! id_type {
@@ -129,6 +132,9 @@ pub struct ShellState {
     /// page): what would slide or grow fades or is there at once. The
     /// window reduces its motion without this while the system asks for it.
     pub reduce_motion: bool,
+    /// The language of every text of the window, those in this state too
+    /// ([`l10n`](crate::l10n)).
+    pub language: Language,
     pub switcher: Switcher,
     /// The first run, while the user has no identity. It takes the place
     /// of every view, and the title bar has no switcher.
@@ -493,13 +499,23 @@ pub enum Presence {
 }
 
 impl Presence {
-    /// The name the presence menu and the profile line show.
-    pub const fn label(self) -> &'static str {
+    /// A short name for element ids.
+    pub const fn slug(self) -> &'static str {
         match self {
-            Self::Online => "Online",
-            Self::Idle => "Idle",
-            Self::DoNotDisturb => "Do not disturb",
-            Self::Offline => "Offline",
+            Self::Online => "online",
+            Self::Idle => "idle",
+            Self::DoNotDisturb => "do-not-disturb",
+            Self::Offline => "offline",
+        }
+    }
+
+    /// The name the presence menu and the profile line show.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Online => msg::presence_online(),
+            Self::Idle => msg::presence_idle(),
+            Self::DoNotDisturb => msg::presence_do_not_disturb(),
+            Self::Offline => msg::presence_offline(),
         }
     }
 }
@@ -544,8 +560,8 @@ impl SelfState {
                 name,
                 party: Some(party),
                 ..
-            }) => format!("In {name} \u{b7} {party}"),
-            Some(room) => format!("In {}", room.name),
+            }) => msg::voice_in_room_of_party(name, party),
+            Some(room) => msg::voice_in_room(&room.name),
             None => self.presence.label().to_owned(),
         }
     }
@@ -554,9 +570,9 @@ impl SelfState {
     /// microphone or the sound off.
     pub fn held_by_moderator(&self) -> Option<&'static str> {
         match (self.server_muted, self.server_deafened) {
-            (true, true) => Some("A moderator muted and deafened you."),
-            (true, false) => Some("A moderator muted you."),
-            (false, true) => Some("A moderator deafened you."),
+            (true, true) => Some(msg::voice_held_both()),
+            (true, false) => Some(msg::voice_held_mute()),
+            (false, true) => Some(msg::voice_held_deafen()),
             (false, false) => None,
         }
     }
@@ -614,11 +630,20 @@ pub enum StreamSource {
 impl StreamSource {
     pub const ALL: [StreamSource; 3] = [Self::Screen, Self::Camera, Self::Music];
 
-    pub const fn label(self) -> &'static str {
+    /// A short name for element ids.
+    pub const fn slug(self) -> &'static str {
         match self {
-            Self::Screen => "Screen",
-            Self::Camera => "Camera",
-            Self::Music => "Music",
+            Self::Screen => "screen",
+            Self::Camera => "camera",
+            Self::Music => "music",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Screen => msg::stream_screen(),
+            Self::Camera => msg::stream_camera(),
+            Self::Music => msg::stream_music(),
         }
     }
 }

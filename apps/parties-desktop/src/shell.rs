@@ -58,6 +58,7 @@ use std::time::{Duration, Instant};
 use parties_core::{
     AudioControl, Engine, EngineConfig, EngineError, PlatformServices, StateReader,
 };
+use parties_l10n::Language;
 use parties_store::settings::{
     Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, UpdateChannel,
 };
@@ -73,6 +74,7 @@ use zeroize::Zeroizing;
 use crate::facts::{self, Facts, NotifyFor};
 use crate::hotkeys::{self, HotkeyEvent, HotkeyService, HotkeySignal};
 use crate::instance::{Answer, Handover};
+use crate::l10n::msg;
 use crate::paths::DataDir;
 use crate::platform::{AudioChoice, DesktopPlatform, KeystoreChoice, VideoChoice};
 use crate::policy::{self, AutostartStep, Close, Start};
@@ -296,6 +298,8 @@ struct Inner {
     window_gone: AtomicBool,
     /// The updater, in a client that has one.
     updater: OnceLock<Arc<Updater>>,
+    /// The language the shell last showed anything in.
+    language: Mutex<Language>,
     follower: Mutex<Option<JoinHandle<()>>>,
     /// The task that tells `live` whether somebody looks at the window.
     attention: Mutex<Option<JoinHandle<()>>>,
@@ -408,7 +412,7 @@ impl Inner {
         self.runtime.spawn_blocking(move || {
             if let Err(error) = inner.files.open_folder(&inner.data.logs()) {
                 tracing::warn!(%error, "the logs folder could not be opened");
-                inner.notice(true, "The logs folder could not be opened.");
+                inner.notice(true, msg::logs_not_opened());
             }
         });
     }
@@ -437,13 +441,10 @@ impl Inner {
             text.push_str(&phrase);
             text.push('\n');
             match std::fs::write(&path, text.as_bytes()) {
-                Ok(()) => inner.notice(
-                    false,
-                    "Recovery phrase saved. Keep the file somewhere safe.",
-                ),
+                Ok(()) => inner.notice(false, msg::phrase_saved()),
                 Err(error) => {
                     tracing::warn!(%error, "the recovery phrase could not be saved");
-                    inner.notice(true, "The recovery phrase could not be saved there.");
+                    inner.notice(true, msg::phrase_not_saved());
                 }
             }
         });
@@ -468,10 +469,7 @@ impl Inner {
                         }
                     });
                 }
-                None => inner.notice(
-                    true,
-                    "That file does not hold a recovery phrase. Other key files cannot be read yet.",
-                ),
+                None => inner.notice(true, msg::key_file_unknown()),
             }
         });
     }
@@ -479,10 +477,7 @@ impl Inner {
     fn set_autostart(self: &Arc<Self>, on: bool) {
         if !self.may_register {
             if on {
-                self.notice(
-                    true,
-                    "This client has its own data directory, so it does not start with the system.",
-                );
+                self.notice(true, msg::autostart_own_data());
             }
             return;
         }
@@ -490,10 +485,7 @@ impl Inner {
         self.runtime.spawn_blocking(move || {
             if let Err(error) = inner.autostart.set_enabled(on) {
                 tracing::warn!(%error, "the autostart entry could not be changed");
-                inner.notice(
-                    true,
-                    "The system did not let Parties change whether it starts at sign-in.",
-                );
+                inner.notice(true, msg::autostart_refused());
             }
         });
     }
@@ -547,7 +539,7 @@ impl Inner {
                 .await;
             if let Some(Err(error)) = saved {
                 tracing::warn!(%error, "the shortcuts could not be saved");
-                inner.notice(true, "The shortcuts could not be saved.");
+                inner.notice(true, msg::shortcuts_not_saved());
             }
         });
     }
@@ -570,7 +562,7 @@ impl Inner {
             // Nothing reads the keys in this run: the page must not wait
             // for them.
             self.send(Command::CancelHotkeyCapture);
-            self.notice(true, "Shortcuts are turned off for this run.");
+            self.notice(true, msg::shortcuts_off());
         }
     }
 
@@ -590,6 +582,13 @@ impl Inner {
             self.showing_hotkeys.store(true, Ordering::Release);
             model.dispatch(Command::SetHotkey(shown(action), keys));
             self.showing_hotkeys.store(false, Ordering::Release);
+        }
+    }
+
+    /// Shows every shortcut. On the window's thread.
+    fn show_hotkeys(&self) {
+        for action in HotkeyAction::ALL {
+            self.show_hotkey(*action);
         }
     }
 
@@ -794,6 +793,16 @@ impl Inner {
     /// waits, a job for the window's thread looks whether the first run is
     /// over, from a task of its own.
     fn turn_ended(self: &Arc<Self>) {
+        let language = parties_l10n::language();
+        if core::mem::replace(&mut *lock(&self.language), language) != language {
+            // The names of the keys are the shell's. The job wakes the
+            // window's thread, where the tray's menu follows too.
+            let inner = Arc::clone(self);
+            self.runtime.spawn(async move {
+                let ui = Arc::clone(&inner);
+                inner.ui.post(move || ui.show_hotkeys());
+            });
+        }
         if !self.link_waits.load(Ordering::Acquire) {
             return;
         }
@@ -1057,6 +1066,7 @@ impl Shell {
             time_zone,
             window,
             installer,
+            languages,
             authenticator,
         } = services;
         let inner = Arc::new(Inner {
@@ -1102,6 +1112,7 @@ impl Shell {
             stopping: AtomicBool::new(false),
             window_gone: AtomicBool::new(false),
             updater: OnceLock::new(),
+            language: Mutex::new(parties_l10n::language()),
             follower: Mutex::new(None),
             attention: Mutex::new(None),
         });
@@ -1112,6 +1123,7 @@ impl Shell {
         })));
 
         let options = LiveOptions {
+            languages,
             // The dialogs of the system for a passkey or a hardware key
             // belong to the main window.
             authenticator,
@@ -1190,9 +1202,7 @@ impl Shell {
             *lock(&inner.hotkeys) = Some(service);
             inner.register();
         }
-        for action in HotkeyAction::ALL {
-            inner.show_hotkey(*action);
-        }
+        inner.show_hotkeys();
 
         // The autostart entry and the link handler.
         {

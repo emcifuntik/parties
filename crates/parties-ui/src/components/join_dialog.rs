@@ -26,11 +26,12 @@ use lurq::{
 
 use super::{
     icon::{Icon, icon},
-    surface::{FILL, surfaced},
+    surface::{FILL, sentence, surfaced},
 };
 use crate::{
     commands::Command,
     model::{JoinDialog, JoinHolds, JoinServer},
+    msg,
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
@@ -86,21 +87,6 @@ const ALWAYS: f32 = PADDING
     + 20.0
     + BUTTON
     + PADDING;
-
-/// What the field says while it is empty: what belongs there. A join code
-/// is one piece of letters, digits, `-` and `_` with nothing to it that a
-/// pattern could show.
-const PLACEHOLDER: &str = "Paste a join code";
-
-/// What stands under an empty field.
-const NOTHING_YET: &str = "A join code is about fifty characters long. Capitals matter.";
-
-/// The line of a party that answers at the address of the code, when no
-/// key the client trusts signed the answer.
-const ANSWERS: &str = "A server answers at this address. Its key is checked when you join.";
-
-/// What stands under a text that is shorter than a join code.
-const UNFINISHED: &str = "This is not a whole join code yet.";
 
 /// The size of the dialog for `dialog`: as high as the lines it shows.
 pub(crate) fn size(dialog: &JoinDialog) -> (f32, f32) {
@@ -185,11 +171,16 @@ fn field(
 /// One line of what the code holds: a glyph and a sentence.
 fn holds_line(tokens: &Tokens, id: &'static str, glyph: Icon, content: &str) -> Row {
     Row::new()
-        .height(HOLDS_LINE)
+        .width(FILL)
+        .min_height(HOLDS_LINE)
         .spacing(8.0)
         .align_items(Alignment::Center)
         .child(icon(glyph, 13.0, tokens.text_muted))
-        .child(text(TextRole::Caption, tokens.text_secondary, content).id(id))
+        .child(
+            paragraph(TextRole::Caption, tokens.text_secondary, content)
+                .id(id)
+                .flex(1.0),
+        )
 }
 
 /// What the text in the field holds, read from the text alone: shown
@@ -198,24 +189,20 @@ fn holds(tokens: &Tokens, holds: &JoinHolds) -> Column {
     let column = Column::new()
         .id("join-holds")
         .width(FILL)
-        .height(holds_height(holds));
+        .min_height(holds_height(holds));
     match holds {
-        JoinHolds::Nothing => column.child(
-            Row::new()
-                .height(HOLDS_LINE)
-                .align_items(Alignment::Center)
-                .child(text(TextRole::Caption, tokens.text_muted, NOTHING_YET).id("join-hint")),
-        ),
-        JoinHolds::Unfinished => column.child(
-            Row::new()
-                .height(HOLDS_LINE)
-                .align_items(Alignment::Center)
-                .child(text(TextRole::Caption, tokens.text_muted, UNFINISHED).id("join-hint")),
-        ),
+        JoinHolds::Nothing => column.child(sentence(
+            HOLDS_LINE,
+            paragraph(TextRole::Caption, tokens.text_muted, msg::join_code_hint()).id("join-hint"),
+        )),
+        JoinHolds::Unfinished => column.child(sentence(
+            HOLDS_LINE,
+            paragraph(TextRole::Caption, tokens.text_muted, msg::join_unfinished()).id("join-hint"),
+        )),
         JoinHolds::Invalid { reason } => column.child(
             Row::new()
                 .width(FILL)
-                .height(HOLDS_PARAGRAPH)
+                .min_height(HOLDS_PARAGRAPH)
                 .spacing(7.0)
                 .child(
                     Row::new()
@@ -235,13 +222,13 @@ fn holds(tokens: &Tokens, holds: &JoinHolds) -> Column {
                     tokens,
                     "join-leads",
                     Icon::Globe,
-                    &format!("Leads to the party at {address}"),
+                    &msg::join_leads_to(address),
                 ))
                 .child(holds_line(
                     tokens,
                     "join-key",
                     Icon::ShieldCheck,
-                    JoinHolds::KEY_LINE,
+                    JoinHolds::key_line(),
                 ));
             if *admits {
                 column
@@ -249,7 +236,7 @@ fn holds(tokens: &Tokens, holds: &JoinHolds) -> Column {
                 column.child(
                     Row::new()
                         .width(FILL)
-                        .height(HOLDS_PARAGRAPH)
+                        .min_height(HOLDS_PARAGRAPH)
                         .spacing(8.0)
                         .child(
                             Row::new()
@@ -261,7 +248,7 @@ fn holds(tokens: &Tokens, holds: &JoinHolds) -> Column {
                             paragraph(
                                 TextRole::Caption,
                                 tokens.text_secondary,
-                                JoinHolds::ADDRESS_ONLY_LINE,
+                                JoinHolds::address_only_line(),
                             )
                             .id("join-address-only")
                             .flex(1.0),
@@ -283,15 +270,12 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Option<Row> {
     let (dot, line) = match server {
         // No party is named yet: the line is not there.
         JoinServer::Unknown => return None,
-        JoinServer::NotAsked => (
-            tokens.text_faint,
-            "Nothing was sent to this party yet.".to_owned(),
-        ),
-        JoinServer::Looking => (tokens.idle, "Looking for the party\u{2026}".to_owned()),
+        JoinServer::NotAsked => (tokens.text_faint, msg::join_nothing_sent().to_owned()),
+        JoinServer::Looking => (tokens.idle, msg::join_looking().to_owned()),
         // Nobody vouches for what was answered: none of it is shown. The
         // code names its key by a hash, which the handshake of "Join"
         // checks before anything is sent.
-        JoinServer::Answers => (tokens.idle, ANSWERS.to_owned()),
+        JoinServer::Answers => (tokens.idle, msg::join_answers().to_owned()),
         JoinServer::Found {
             name,
             online,
@@ -300,21 +284,18 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Option<Row> {
             // Only an answer the pinned key of a saved party signed gets
             // here.
             tokens.online,
-            format!(
-                "{name}{}{}",
+            [
+                Some(name.clone()),
                 // A party may keep how many are there to its members.
-                online.map_or_else(String::new, |online| format!(" \u{b7} {online} online")),
-                if *needs_code {
-                    " \u{b7} new people need a join code"
-                } else {
-                    ""
-                }
-            ),
+                online.map(msg::home_online_count),
+                needs_code.then(|| msg::join_needs_code().to_owned()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" \u{b7} "),
         ),
-        JoinServer::Unreachable => (
-            tokens.do_not_disturb,
-            "No party with this key answers at this address.".to_owned(),
-        ),
+        JoinServer::Unreachable => (tokens.do_not_disturb, msg::join_unreachable().to_owned()),
     };
     Some(
         row.child(
@@ -347,7 +328,7 @@ fn refusal(tokens: &Tokens, error: &str) -> Column {
                 .child(text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "Ask the person who invited you for a new one.",
+                    msg::join_ask_for_new(),
                 )),
         )
 }
@@ -364,29 +345,24 @@ pub(crate) fn content(
     let hover = tokens.control_hover.fill;
     let mut column = Column::new()
         .width(FILL)
-        .height(FILL)
         .padding(PADDING)
-        .child(text(TextRole::HeadingPage, tokens.text, "Join a party"))
+        .child(text(TextRole::HeadingPage, tokens.text, msg::join_title()))
         .child(Spacer::new().height(8.0))
         .child(
             Row::new()
                 .height(17.0)
                 .align_items(Alignment::Center)
-                .child(text(
-                    TextRole::Detail,
-                    tokens.text_muted,
-                    "Paste the join code you were given, or its link.",
-                )),
+                .child(text(TextRole::Detail, tokens.text_muted, msg::join_hint())),
         )
         .child(Spacer::new().height(21.0))
-        .child(label(tokens, "Join code"))
+        .child(label(tokens, msg::join_code_label()))
         .child(Spacer::new().height(6.0))
         .child(field(
             tokens,
             ("join-code", "join-code-input", Some(code_input)),
             Some(Icon::Ticket),
             TextRole::CodeBody,
-            PLACEHOLDER,
+            msg::join_placeholder(),
             model.join_code_dialog_signal(),
         ))
         .child(Spacer::new().height(10.0))
@@ -403,14 +379,14 @@ pub(crate) fn content(
     }
     column
         .child(Spacer::new().height(14.0))
-        .child(label(tokens, "Your name in this party"))
+        .child(label(tokens, msg::join_name_label()))
         .child(Spacer::new().height(6.0))
         .child(field(
             tokens,
             ("join-name", "join-name-input", None),
             None,
             TextRole::Body,
-            "Your name",
+            msg::join_name_placeholder(),
             model.join_name_signal(),
         ))
         .child(Spacer::new().height(18.0))
@@ -423,7 +399,7 @@ pub(crate) fn content(
                 .child(text(
                     TextRole::Caption,
                     tokens.text_secondary,
-                    "No code? Ask a member who can create join codes.",
+                    msg::join_no_code(),
                 ))
                 .id("join-no-code"),
         )
@@ -446,7 +422,11 @@ pub(crate) fn content(
                             .on_click(model.command(Command::CancelJoin)),
                         tokens.control
                     )
-                    .child(text(TextRole::LabelStrong, tokens.text, "Cancel")),
+                    .child(text(
+                        TextRole::LabelStrong,
+                        tokens.text,
+                        msg::common_cancel(),
+                    )),
                 )
                 .child(
                     Row::new()
@@ -459,7 +439,11 @@ pub(crate) fn content(
                         .cursor(CursorIcon::Pointer)
                         .pressable()
                         .on_click(model.command(Command::ContinueJoin))
-                        .child(text(TextRole::LabelStrong, tokens.on_accent, "Join")),
+                        .child(text(
+                            TextRole::LabelStrong,
+                            tokens.on_accent,
+                            msg::join_accept(),
+                        )),
                 ),
         )
 }
@@ -473,17 +457,22 @@ mod tests {
     /// what to do and how long a code is, and show no pattern.
     #[test]
     fn the_empty_field_says_what_belongs_there_and_shows_no_pattern() {
-        assert_eq!(PLACEHOLDER, "Paste a join code");
+        assert_eq!(msg::join_placeholder(), "Paste a join code");
         assert_eq!(
-            NOTHING_YET,
+            msg::join_code_hint(),
             "A join code is about fifty characters long. Capitals matter."
         );
-        for text in [PLACEHOLDER, NOTHING_YET, UNFINISHED, ANSWERS] {
+        for text in [
+            msg::join_placeholder(),
+            msg::join_code_hint(),
+            msg::join_unfinished(),
+            msg::join_answers(),
+        ] {
             assert!(!text.contains("XXXX") && !text.contains("starts with"));
             assert!(!text.contains("eighty") && !text.contains("groups"));
         }
         assert_eq!(
-            ANSWERS,
+            msg::join_answers(),
             "A server answers at this address. Its key is checked when you join."
         );
     }

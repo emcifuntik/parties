@@ -548,7 +548,7 @@ fn a_refusal_is_one_notice_in_the_windows_words() {
             &mut view,
             &sources,
             Outcome::VideoRefused {
-                doing: "share your screen".to_owned(),
+                failed: "Could not share your screen.".to_owned(),
                 error,
             },
             NOW,
@@ -3147,7 +3147,7 @@ fn a_second_press_stops_the_music_and_its_end_is_said() {
         &mut view,
         &sources,
         Outcome::VideoRefused {
-            doing: "share music".to_owned(),
+            failed: "Could not share music.".to_owned(),
             error: VideoError::Sound(parties_core::SoundProblem::NoCapture),
         },
         NOW,

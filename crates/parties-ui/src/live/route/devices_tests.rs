@@ -239,7 +239,7 @@ fn the_cameras_are_listed_for_the_page_and_forgotten_with_it() {
     assert!(devices_upkeep(&mut view, &sources).is_empty());
     assert_eq!(
         shown(&view, &sources).video.camera,
-        VideoSettings::LOOKING_FOR_CAMERAS
+        VideoSettings::looking_for_cameras()
     );
     // Nothing to open before the engine has answered.
     turn(
@@ -308,7 +308,7 @@ fn the_cameras_are_listed_for_the_page_and_forgotten_with_it() {
     assert_eq!(view.open_list, None, "nothing left to choose from");
     assert_eq!(
         shown(&view, &sources).video.camera,
-        VideoSettings::NO_CAMERA
+        VideoSettings::no_camera()
     );
     turn(
         &mut view,
@@ -733,7 +733,10 @@ fn the_page_names_the_encoder_a_share_would_get() {
     let mut view = video_page(&mut sources, Vec::new());
     let encoder = |view: &ViewState, sources: &Sources| shown(view, sources).video.encoder;
     // The engine still looks.
-    assert_eq!(encoder(&view, &sources), VideoSettings::LOOKING_FOR_ENCODER);
+    assert_eq!(
+        encoder(&view, &sources),
+        VideoSettings::looking_for_encoder()
+    );
 
     // A machine with a graphics card that encodes AV1 and H.264, and no
     // H.265: a share that prefers H.265 runs on H.264.
@@ -791,7 +794,7 @@ fn the_page_names_the_encoder_a_share_would_get() {
 
     // A machine that encodes nothing.
     sources.encoders = Some(Arc::new(EncoderSurvey::default()));
-    assert_eq!(encoder(&view, &sources), VideoSettings::NO_ENCODER);
+    assert_eq!(encoder(&view, &sources), VideoSettings::no_encoder());
 }
 
 #[test]

@@ -39,6 +39,7 @@ use crate::{
         Avatar, IdentityCard, PartyCard, PartyIcon, PartyId, PartyLink, RoomPreview, SelfState,
         View,
     },
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
@@ -241,12 +242,12 @@ impl Component for Home {
                     .height(HEADING)
                     .padding_left(4.0)
                     .spacing(6.0)
-                    .child(text(TextRole::Display, tokens.text, "Your parties").id("home-title"))
+                    .child(text(TextRole::Display, tokens.text, msg::home_title()).id("home-title"))
                     .child(
                         text(
                             TextRole::Lead,
                             tokens.text_secondary,
-                            &format!("{online} of {} online", parties.len()),
+                            &msg::home_online(online, parties.len()),
                         )
                         .id("home-online"),
                     ),
@@ -298,7 +299,9 @@ const fn party_icon(icon: PartyIcon) -> Icon {
 fn row_button(surface: Surface, label: &str, glyph: Icon, color: Color, label_color: Color) -> Row {
     surfaced!(
         Row::new()
-            .size(ROW_BUTTON.0, ROW_BUTTON.1)
+            .min_width(ROW_BUTTON.0)
+            .height(ROW_BUTTON.1)
+            .padding_horizontal(7.0)
             .spacing(6.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
@@ -372,14 +375,18 @@ fn party_row(
                 .spacing(5.0)
                 .align_items(Alignment::Center)
                 .child(icon(Icon::Lock, 12.0, tokens.text_muted))
-                .child(text(TextRole::Caption, tokens.text_muted, "Private")),
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    msg::home_private(),
+                )),
         );
     }
 
     let button: Element = match party.link {
         PartyLink::Connected { .. } => row_button(
             tokens.control_lit,
-            "Open",
+            msg::home_open(),
             Icon::ArrowRight,
             tokens.accent_text,
             tokens.text,
@@ -391,7 +398,7 @@ fn party_row(
             let hover = tokens.control_hover.fill;
             row_button(
                 tokens.control,
-                "Retry",
+                msg::home_retry(),
                 Icon::Retry,
                 tokens.text_muted,
                 tokens.text,
@@ -408,7 +415,7 @@ fn party_row(
             let hover = tokens.control_hover.fill;
             row_button(
                 tokens.control,
-                "Check",
+                msg::home_check(),
                 Icon::ShieldWarning,
                 tokens.danger_icon,
                 tokens.text,
@@ -513,7 +520,7 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: PartyId) -> Stack {
         .child(menu_row(
             tokens,
             model,
-            ("party-menu-forget", Icon::Trash, "Remove from this device"),
+            ("party-menu-forget", Icon::Trash, msg::home_forget()),
             Command::AskForgetParty(party),
             true,
         ));
@@ -534,9 +541,9 @@ fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
             latency_ms,
         } => (
             tokens.online,
-            format!("{online} of {capacity} online"),
+            msg::home_members_online(online, capacity),
             tokens.text,
-            format!("{latency_ms} ms"),
+            msg::common_milliseconds(latency_ms),
         ),
         // What the party answered to the server query: it may keep its
         // numbers to its members, and it may have no limit.
@@ -547,32 +554,32 @@ fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
         } => (
             tokens.online,
             match (online, capacity) {
-                (Some(online), 0) => format!("{online} online"),
-                (Some(online), capacity) => format!("{online} of {capacity} online"),
-                (None, _) => "Online".to_owned(),
+                (Some(online), 0) => msg::home_online_count(online),
+                (Some(online), capacity) => msg::home_members_online(online, capacity),
+                (None, _) => msg::home_party_online().to_owned(),
             },
             tokens.text,
-            format!("{latency_ms} ms"),
+            msg::common_milliseconds(latency_ms),
         ),
         PartyLink::Offline { last_seen } => (
             tokens.text_faint,
-            "Offline".to_owned(),
+            msg::home_party_offline().to_owned(),
             tokens.text_secondary,
-            format!("Last seen {last_seen}"),
+            msg::home_last_seen(last_seen),
         ),
         // Somebody answers there, and not the party: no count, no time,
         // nothing of what was answered.
         PartyLink::OtherServer => (
             tokens.do_not_disturb,
-            "Different server".to_owned(),
+            msg::home_different_server().to_owned(),
             tokens.danger_label,
-            "Answers with another key".to_owned(),
+            msg::home_another_key().to_owned(),
         ),
         PartyLink::Reconnecting { attempt } => (
             tokens.idle,
-            "Reconnecting".to_owned(),
+            msg::home_reconnecting().to_owned(),
             tokens.text,
-            format!("Attempt {attempt}"),
+            msg::home_attempt(attempt),
         ),
     };
     Row::new()
@@ -601,11 +608,7 @@ fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
 
 /// A voice room of the connected party: name, the people's pictures, count.
 fn room_line(tokens: &Tokens, room: &RoomPreview) -> Row {
-    let people = if room.people == 1 {
-        "1 person".to_owned()
-    } else {
-        format!("{} people", room.people)
-    };
+    let people = msg::home_people(room.people);
     Row::new()
         .width(FILL)
         .height(ROOM_LINE)
@@ -705,7 +708,7 @@ fn identity_card(
         .child(text(
             TextRole::Caption,
             tokens.text_muted,
-            "Key fingerprint",
+            msg::home_key_fingerprint(),
         ))
         .child(Spacer::new().height(8.0))
         .child(
@@ -778,26 +781,27 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     let content = Column::new()
         .width(FILL)
         .padding(CARD_PADDING)
-        .child(text(TextRole::HeadingPage, tokens.text, "Add a party"))
+        .child(text(
+            TextRole::HeadingPage,
+            tokens.text,
+            msg::home_add_party(),
+        ))
         .child(Spacer::new().height(4.0))
         .child(
             paragraph(
                 TextRole::Detail,
                 tokens.text_muted,
-                "A join code names the party's address and key. Ask a member to create one for you.",
+                msg::home_add_party_hint(),
             )
             .width(FILL),
         )
         .child(Spacer::new().height(ADD_PARTY_GAP))
         .child(
-            Row::new()
-                .width(FILL)
-                .spacing(8.0)
-                .child(
-                    card_button(tokens.send, "Join with a code", tokens.on_accent)
-                        .id("home-join")
-                        .on_click(model.command(Command::JoinWithCode)),
-                ),
+            Row::new().width(FILL).spacing(8.0).child(
+                card_button(tokens.send, msg::home_join_with_code(), tokens.on_accent)
+                    .id("home-join")
+                    .on_click(model.command(Command::JoinWithCode)),
+            ),
         );
     glass(&tokens.panel, content)
         .id("home-add")

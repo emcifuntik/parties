@@ -185,6 +185,7 @@ use crate::model::{
     UserId,
 };
 use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
+use crate::{l10n, msg};
 use lurq::images::ImageData;
 
 mod thumbnails;
@@ -201,10 +202,7 @@ fn set_display_name(store: &mut Store, name: String) -> Result<(), String> {
     store
         .set_account_settings(&account)
         .map_err(|error| match error {
-            StoreError::Text { .. } => {
-                "That name cannot be used: it is too long or has a character that is not allowed."
-                    .to_owned()
-            }
+            StoreError::Text { .. } => msg::name_not_usable().to_owned(),
             other => saved(other),
         })
 }
@@ -219,7 +217,7 @@ fn add_derived_key(
     answer: &KeyAnswer,
 ) -> Result<parties_store::KeyId, String> {
     let (phrase, _) = passkey::unlock(answer.prf.expose(), None)
-        .map_err(|_| "The key could not be derived.".to_owned())?;
+        .map_err(|_| msg::key_not_derived().to_owned())?;
     let secret = IdentitySecret::from_phrase(phrase);
     let label = text::key_label(kind);
     let new = match kind {
@@ -237,10 +235,10 @@ fn add_derived_key(
     store
         .add_key(platform.keystore(), new, platform.now())
         .map_err(|error| match error {
-            StoreError::KeyExists => "This key is already one of your keys.".to_owned(),
+            StoreError::KeyExists => msg::key_already_added().to_owned(),
             StoreError::Value {
                 field: "credential id",
-            } => "The credential has an id this app cannot keep.".to_owned(),
+            } => msg::key_bad_credential().to_owned(),
             other => text::store_error_text(&other),
         })
 }
@@ -1131,6 +1129,7 @@ impl Shared {
         if apply == Apply::Later {
             self.unapplied.store(true, Ordering::Release);
         } else {
+            self.speak(core);
             let state = project(&core.sources, &core.view, now_ms);
             // Where the turn left a signal of the toolkit as `base` had it,
             // the signal is not written and may hold something newer: the
@@ -1150,6 +1149,19 @@ impl Shared {
         self.timer.notify_one();
         if let Some(wake) = &self.options.wake {
             wake();
+        }
+    }
+
+    /// Puts the language of the settings into use, if it is another than the
+    /// one that is: the state this turn ends with is made in it.
+    fn speak(&self, core: &mut Core) {
+        let language = l10n::choose(
+            core.sources.client.settings.app.language.as_deref(),
+            &self.options.languages,
+        );
+        if language != parties_l10n::language() {
+            parties_l10n::set_language(language);
+            core.view.language_changed();
         }
     }
 
@@ -1671,9 +1683,9 @@ impl Shared {
         let ChatAsk { chat, call } = ask;
         let channel = chat.channel;
         let done = |done: ChatDone| Some(Outcome::Chat { chat, done });
-        let refused = |doing: &str, error: ChatError| {
+        let refused = |failed: &str, error: ChatError| {
             done(ChatDone::Refused {
-                doing: doing.to_owned(),
+                failed: failed.to_owned(),
                 error,
             })
         };
@@ -1720,7 +1732,7 @@ impl Shared {
                 .load_older(channel)
                 .await
                 .err()
-                .and_then(|error| refused("load older messages", error)),
+                .and_then(|error| refused(msg::failed_load_older(), error)),
             ChatCall::JumpTo(message) => done(ChatDone::Jumped {
                 message,
                 result: session.jump_to_message(channel, message).await,
@@ -1729,7 +1741,7 @@ impl Shared {
                 .jump_to_latest(channel)
                 .await
                 .err()
-                .and_then(|error| refused("go to the newest messages", error)),
+                .and_then(|error| refused(msg::failed_go_newest(), error)),
             ChatCall::MarkRead(message) => {
                 session.mark_read(channel, message).await;
                 None
@@ -1784,15 +1796,15 @@ impl Shared {
                     .retry_message(channel, key)
                     .await
                     .err()
-                    .and_then(|error| refused("send the message again", error)),
-                None => refused("send the message again", ChatError::NoSuchMessage),
+                    .and_then(|error| refused(msg::failed_send_again(), error)),
+                None => refused(msg::failed_send_again(), ChatError::NoSuchMessage),
             },
             ChatCall::Discard(number) => match key_of(number) {
                 Some(key) => session
                     .discard_message(channel, key)
                     .await
                     .err()
-                    .and_then(|error| refused("delete the message", error)),
+                    .and_then(|error| refused(msg::failed_delete_message(), error)),
                 // It is gone already.
                 None => None,
             },
@@ -1800,7 +1812,7 @@ impl Shared {
                 .delete_message(message)
                 .await
                 .err()
-                .and_then(|error| refused("delete the message", error)),
+                .and_then(|error| refused(msg::failed_delete_message(), error)),
             ChatCall::React {
                 message,
                 emoji,
@@ -1813,15 +1825,15 @@ impl Shared {
                 };
                 result
                     .err()
-                    .and_then(|error| refused("react to the message", error))
+                    .and_then(|error| refused(msg::failed_react(), error))
             }
             ChatCall::Pin { message, pinned } => match session.set_pinned(message, pinned).await {
                 Ok(()) => done(ChatDone::PinSet { pinned }),
                 Err(error) => refused(
                     if pinned {
-                        "pin the message"
+                        msg::failed_pin()
                     } else {
-                        "unpin the message"
+                        msg::failed_unpin()
                     },
                     error,
                 ),
@@ -2185,7 +2197,7 @@ impl Shared {
                         platform.keystore(),
                         NewKey::Device {
                             secret: &secret,
-                            label: "This device",
+                            label: msg::key_label_device(),
                         },
                         platform.now(),
                     )
@@ -2194,7 +2206,7 @@ impl Shared {
             })
             .await;
         let Some((result, seq, rows)) = stored else {
-            return Outcome::IdentityFailed("The client is closing.".to_owned());
+            return Outcome::IdentityFailed(msg::connect_closing().to_owned());
         };
         if let Ok(rows) = rows {
             self.background(
@@ -2224,20 +2236,18 @@ impl Shared {
                 let key = store
                     .identity()
                     .map_err(|error| text::store_error_text(&error))?
-                    .ok_or_else(|| "There is no identity on this device.".to_owned())?
+                    .ok_or_else(|| msg::no_identity_here().to_owned())?
                     .primary;
                 store
                     .restore_secret(platform.keystore(), key.id, &secret)
                     .map_err(|error| match error {
-                        StoreError::KeyMismatch => {
-                            "This phrase is of another key, not of your identity. Check the words, or use another identity.".to_owned()
-                        }
+                        StoreError::KeyMismatch => msg::phrase_of_another_key().to_owned(),
                         other => text::store_error_text(&other),
                     })
             })
             .await;
         let Some((result, seq, rows)) = stored else {
-            return Outcome::IdentityFailed("The client is closing.".to_owned());
+            return Outcome::IdentityFailed(msg::connect_closing().to_owned());
         };
         if let Ok(rows) = rows {
             self.background(
@@ -2410,7 +2420,7 @@ impl Shared {
             })
             .await;
         let Some((result, seq, rows)) = stored else {
-            return failed(KeyFailure::NotKept("The client is closing.".to_owned()));
+            return failed(KeyFailure::NotKept(msg::connect_closing().to_owned()));
         };
         self.rows_changed(model, seq, rows, true);
         match result {
@@ -2442,7 +2452,7 @@ impl Shared {
             })
             .await;
         let Some((result, seq, rows)) = stored else {
-            return failed(KeyFailure::NotKept("The client is closing.".to_owned()));
+            return failed(KeyFailure::NotKept(msg::connect_closing().to_owned()));
         };
         self.rows_changed(model, seq, rows, false);
         match result {
@@ -2461,7 +2471,7 @@ impl Shared {
             task: KeyTask::Unlock,
             failure,
         };
-        let closing = || KeyFailure::NotKept("The client is closing.".to_owned());
+        let closing = || KeyFailure::NotKept(msg::connect_closing().to_owned());
         let Some(engine) = self.engine() else {
             return failed(closing());
         };
@@ -2471,9 +2481,7 @@ impl Shared {
         let primary = match record {
             Ok(Some(identity)) => identity.primary,
             Ok(None) => {
-                return failed(KeyFailure::NotKept(
-                    "There is no identity on this device.".to_owned(),
-                ));
+                return failed(KeyFailure::NotKept(msg::no_identity_here().to_owned()));
             }
             Err(error) => return failed(KeyFailure::NotKept(text::store_error_text(&error))),
         };
@@ -2553,7 +2561,7 @@ impl Shared {
             task: KeyTask::Add,
             failure,
         };
-        let closing = || KeyFailure::NotKept("The client is closing.".to_owned());
+        let closing = || KeyFailure::NotKept(msg::connect_closing().to_owned());
         let Some(engine) = self.engine() else {
             return failed(closing());
         };
@@ -2742,7 +2750,7 @@ impl Shared {
     /// is not connected keeps the key from being removed: the client
     /// could never tell that party afterwards.
     async fn remove_key(self: &Arc<Self>, model: &ShellModel, key: u32) -> Result<(), String> {
-        let closing = || "The client is closing.".to_owned();
+        let closing = || msg::connect_closing().to_owned();
         let engine = self.engine().ok_or_else(closing)?;
         type Held = (
             parties_store::IdentityKey,
@@ -2793,9 +2801,7 @@ impl Shared {
         // Nothing is unlinked anywhere unless it can be unlinked
         // everywhere.
         if let Some((_, name)) = links.iter().find(|(party, _)| session_of(*party).is_none()) {
-            return Err(format!(
-                "Connect to {name} first: it takes this key, and has to be told to stop."
-            ));
+            return Err(msg::remove_key_connect_first(name));
         }
         for (party, name) in &links {
             let Some(session) = session_of(*party) else {
@@ -2812,10 +2818,7 @@ impl Shared {
                 Ok(()) | Err(RequestError::NotFound { .. }) => {}
                 Err(error) => {
                     self.reload_rows(model, false).await;
-                    return Err(text::refused(
-                        &format!("remove the key from {name}"),
-                        &error,
-                    ));
+                    return Err(text::refused(&msg::failed_remove_key(name), &error));
                 }
             }
             let party = *party;
@@ -2905,10 +2908,7 @@ impl Shared {
                 let pending = lock(&self.trust).take();
                 let Some(PendingTrust { prompt, party }) = pending else {
                     return accept.then(|| Outcome::Join {
-                        result: Connected::Failed(
-                            "The party is not waiting for an answer any more. Try again."
-                                .to_owned(),
-                        ),
+                        result: Connected::Failed(msg::trust_too_late().to_owned()),
                     });
                 };
                 if !accept {
@@ -2955,7 +2955,7 @@ impl Shared {
                 let result = Self::request(&engine, &ask).await;
                 Some(Outcome::Request {
                     party: ask.party,
-                    doing: ask.doing,
+                    failed: ask.failed,
                     then: ask.then,
                     result,
                 })
@@ -2986,7 +2986,7 @@ impl Shared {
                 match engine.session(id)?.join_voice(channel, &codecs).await {
                     Ok(()) => None,
                     Err(error) => Some(Outcome::VoiceRefused {
-                        doing: "join the room".to_owned(),
+                        failed: msg::failed_join_room().to_owned(),
                         error,
                     }),
                 }
@@ -2996,7 +2996,7 @@ impl Shared {
                 match engine.session(id)?.leave_voice().await {
                     Ok(()) => None,
                     Err(error) => Some(Outcome::VoiceRefused {
-                        doing: "leave the room".to_owned(),
+                        failed: msg::failed_leave_room().to_owned(),
                         error,
                     }),
                 }
@@ -3005,7 +3005,12 @@ impl Shared {
                 let id = Self::session_id(&engine, session)?;
                 let result = engine.session(id)?.set_muted(muted).await;
                 result.err().map(|error| Outcome::VoiceRefused {
-                    doing: if muted { "mute you" } else { "unmute you" }.to_owned(),
+                    failed: if muted {
+                        msg::failed_mute_you()
+                    } else {
+                        msg::failed_unmute_you()
+                    }
+                    .to_owned(),
                     error,
                 })
             }
@@ -3015,10 +3020,10 @@ impl Shared {
                 let id = Self::session_id(&engine, session)?;
                 let result = engine.session(id)?.set_deafened(deafened).await;
                 result.err().map(|error| Outcome::VoiceRefused {
-                    doing: if deafened {
-                        "deafen you"
+                    failed: if deafened {
+                        msg::failed_deafen_you()
                     } else {
-                        "undeafen you"
+                        msg::failed_undeafen_you()
                     }
                     .to_owned(),
                     error,
@@ -3089,11 +3094,7 @@ impl Shared {
                     .audio()
                     .set_user_volume(id, user, volume)
                     .err()
-                    .map(|_| {
-                        Outcome::NotSaved(
-                            "The volume of this member could not be changed.".to_owned(),
-                        )
-                    })
+                    .map(|_| Outcome::NotSaved(msg::volume_member_failed().to_owned()))
             }
             Effect::SetUserMuted {
                 session,
@@ -3105,9 +3106,7 @@ impl Shared {
                     .audio()
                     .set_user_muted(id, user, muted)
                     .err()
-                    .map(|_| {
-                        Outcome::NotSaved("This member could not be muted for you.".to_owned())
-                    })
+                    .map(|_| Outcome::NotSaved(msg::mute_member_failed().to_owned()))
             }
             Effect::SetStreamVolume {
                 session,
@@ -3119,11 +3118,7 @@ impl Shared {
                     .audio()
                     .set_stream_volume(id, user, volume)
                     .err()
-                    .map(|_| {
-                        Outcome::NotSaved(
-                            "The volume of this stream could not be changed.".to_owned(),
-                        )
-                    })
+                    .map(|_| Outcome::NotSaved(msg::volume_stream_failed().to_owned()))
             }
             Effect::SetStreamMuted {
                 session,
@@ -3135,9 +3130,7 @@ impl Shared {
                     .audio()
                     .set_stream_muted(id, user, muted)
                     .err()
-                    .map(|_| {
-                        Outcome::NotSaved("This stream could not be muted for you.".to_owned())
-                    })
+                    .map(|_| Outcome::NotSaved(msg::mute_stream_failed().to_owned()))
             }
             Effect::SetMusicVolume {
                 session,
@@ -3149,11 +3142,7 @@ impl Shared {
                     .audio()
                     .set_music_volume(id, user, volume)
                     .err()
-                    .map(|_| {
-                        Outcome::NotSaved(
-                            "The volume of this music could not be changed.".to_owned(),
-                        )
-                    })
+                    .map(|_| Outcome::NotSaved(msg::volume_music_failed().to_owned()))
             }
             Effect::SetMusicMuted {
                 session,
@@ -3165,7 +3154,7 @@ impl Shared {
                     .audio()
                     .set_music_muted(id, user, muted)
                     .err()
-                    .map(|_| Outcome::NotSaved("This music could not be muted for you.".to_owned()))
+                    .map(|_| Outcome::NotSaved(msg::mute_music_failed().to_owned()))
             }
             Effect::SaveNickname { party, nickname } => {
                 let id = self.stored_party(party).await?;
@@ -3266,7 +3255,7 @@ impl Shared {
                 self.rows_changed(model, seq, rows, false);
                 Some(match result {
                     Ok(()) => Outcome::Copied {
-                        said: "Hardware key added".to_owned(),
+                        said: msg::key_hardware_added().to_owned(),
                     },
                     Err(error) => Outcome::NotSaved(text::store_error_text(&error)),
                 })
@@ -3445,16 +3434,16 @@ impl Shared {
                 source,
                 settings,
             } => {
-                let doing = match source.kind() {
-                    VideoKind::Screen => "share your screen",
-                    VideoKind::Camera => "turn on your camera",
+                let failed = match source.kind() {
+                    VideoKind::Screen => msg::failed_share_screen(),
+                    VideoKind::Camera => msg::failed_turn_on_camera(),
                 };
                 let id = Self::session_id(&engine, session)?;
                 // Returns once the source is open, which may take seconds,
                 // or with the reason nothing is shared.
                 let shared = engine.video().share(id, source, settings).await;
                 shared.err().map(|error| Outcome::VideoRefused {
-                    doing: doing.to_owned(),
+                    failed: failed.to_owned(),
                     error,
                 })
             }
@@ -3479,7 +3468,7 @@ impl Shared {
                 // track, or with the reason nothing is shared.
                 let shared = engine.video().share_music(id, source).await;
                 shared.err().map(|error| Outcome::VideoRefused {
-                    doing: "share music".to_owned(),
+                    failed: msg::failed_share_music().to_owned(),
                     error,
                 })
             }
@@ -3487,7 +3476,7 @@ impl Shared {
                 let id = Self::session_id(&engine, session)?;
                 let stopped = engine.video().stop_music(id).await;
                 stopped.err().map(|error| Outcome::VideoRefused {
-                    doing: "stop the music".to_owned(),
+                    failed: msg::failed_stop_music().to_owned(),
                     error,
                 })
             }
@@ -3495,9 +3484,9 @@ impl Shared {
                 let id = Self::session_id(&engine, session)?;
                 let stopped = engine.video().stop_share(id, kind).await;
                 stopped.err().map(|error| Outcome::VideoRefused {
-                    doing: match kind {
-                        VideoKind::Screen => "stop sharing your screen",
-                        VideoKind::Camera => "turn off your camera",
+                    failed: match kind {
+                        VideoKind::Screen => msg::failed_stop_screen(),
+                        VideoKind::Camera => msg::failed_turn_off_camera(),
                     }
                     .to_owned(),
                     error,

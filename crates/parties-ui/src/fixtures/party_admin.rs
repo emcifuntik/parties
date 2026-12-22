@@ -5,11 +5,12 @@ use parties_perm::{Permissions, defaults};
 use super::{FIXTURE_PARTY_ADDRESS, Pictures, ROOM_GENERAL};
 use crate::model::{
     AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Avatar,
-    Ban, ChannelOverride, ChannelSettings, CodeFilter, CodeStatus, EffectiveCheck, JoinCodeRow,
-    JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey, MemberRow, NewJoinCode,
-    PartyAdmin, PartyMembers, PartyStats, Presence, Role, RoleColor, RoleHolder, RoleId, RoleKind,
-    Roles, UserId,
+    Ban, ChannelOverride, ChannelSettings, CodeEnds, CodeFilter, CodeStatus, EffectiveCheck,
+    JoinCodeRow, JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey, MemberRow,
+    NewJoinCode, PartyAdmin, PartyMembers, PartyStats, Presence, Role, RoleColor, RoleHolder,
+    RoleId, RoleKind, Roles, UserId,
 };
+use crate::msg;
 
 pub const ROLE_OWNER: RoleId = RoleId(1);
 pub const ROLE_ADMIN: RoleId = RoleId(2);
@@ -97,9 +98,12 @@ pub(crate) fn new_join_code(id: u32, role: RoleId, secret: &str) -> NewJoinCode 
             "parties://{FIXTURE_PARTY_ADDRESS}/j/{first}-{second}#h={FIXTURE_PARTY_KEY_HASH}"
         ),
         role,
-        expires: "24 hours".to_owned(),
+        expires: msg::span_hours(24),
         note: "For Nadia".to_owned(),
-        validity: NewJoinCode::validity_text(1, "until 11 Nov 2026 21:40"),
+        validity: NewJoinCode::validity_text(
+            1,
+            CodeEnds::Until(&msg::date_time(&msg::date(11, 11, 2026), "21:40")),
+        ),
     }
 }
 
@@ -116,7 +120,7 @@ fn roles(pictures: &Pictures) -> Vec<Role> {
     vec![
         Role {
             id: ROLE_OWNER,
-            name: "Owner".to_owned(),
+            name: msg::role_owner().to_owned(),
             color: RoleColor::Amber,
             kind: RoleKind::Owner,
             member_count: 1,
@@ -239,7 +243,9 @@ fn members(pictures: &Pictures) -> PartyMembers {
             fingerprint,
         )
     };
-    let code_from = |date: &str, who: &str| format!("{date}, join code from {who}");
+    let joined =
+        |[day, month, year]: [u32; 3], how: &str| format!("{}, {how}", msg::date(day, month, year));
+    let code_from = |date, who: &str| joined(date, &format!("join code from {who}"));
     PartyMembers {
         rows: vec![
             row(
@@ -247,8 +253,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "tuxick",
                 Online,
                 ROLE_OWNER,
-                "14 Mar 2026, claimed ownership",
-                "Online now",
+                &joined([14, 3, 2026], "claimed ownership"),
+                msg::seen_online(),
                 Hardware,
                 "3F:A2:9C:11:D4:7E:08:B5",
             ),
@@ -257,8 +263,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "IceTroll",
                 Online,
                 ROLE_MODERATOR,
-                &code_from("14 Mar 2026", "tuxick"),
-                "Online now",
+                &code_from([14, 3, 2026], "tuxick"),
+                msg::seen_online(),
                 Hardware,
                 "A8:14:6D:F0:52:C7:9B:23",
             ),
@@ -267,8 +273,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "Sara",
                 Online,
                 ROLE_MODERATOR,
-                &code_from("21 Mar 2026", "tuxick"),
-                "Online now",
+                &code_from([21, 3, 2026], "tuxick"),
+                msg::seen_online(),
                 Software,
                 "0C:E9:41:7A:B6:38:D2:5F",
             ),
@@ -277,8 +283,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "ivan",
                 Online,
                 ROLE_MEMBER,
-                &code_from("2 Apr 2026", "IceTroll"),
-                "Online now",
+                &code_from([2, 4, 2026], "IceTroll"),
+                msg::seen_online(),
                 Software,
                 "D1:5B:83:2E:97:60:4C:AA",
             ),
@@ -287,8 +293,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "Maks",
                 Online,
                 ROLE_MEMBER,
-                &code_from("19 May 2026", "Sara"),
-                "Online now",
+                &code_from([19, 5, 2026], "Sara"),
+                msg::seen_online(),
                 Hardware,
                 "66:F3:1A:C8:0D:B9:E4:72",
             ),
@@ -297,8 +303,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "Maya",
                 Online,
                 ROLE_MEMBER,
-                &code_from("7 Jul 2026", "ivan"),
-                "Online now",
+                &code_from([7, 7, 2026], "ivan"),
+                msg::seen_online(),
                 Software,
                 "92:0E:D7:45:6B:1C:A3:F8",
             ),
@@ -307,7 +313,7 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "Liam",
                 Idle,
                 ROLE_MEMBER,
-                &code_from("30 Aug 2026", "Sara"),
+                &code_from([30, 8, 2026], "Sara"),
                 "Idle, 12 min",
                 Software,
                 "4D:B0:27:9F:E1:83:56:0C",
@@ -317,8 +323,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "Nadia",
                 Offline,
                 ROLE_MEMBER,
-                &code_from("10 Nov 2026", "Sara"),
-                "2 hours ago",
+                &code_from([10, 11, 2026], "Sara"),
+                &msg::ago_hours(2),
                 Software,
                 "E7:39:C2:14:8A:D5:6F:B1",
             ),
@@ -327,8 +333,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "Oleg",
                 Offline,
                 ROLE_MEMBER,
-                &code_from("2 Nov 2026", "Sara"),
-                "Yesterday",
+                &code_from([2, 11, 2026], "Sara"),
+                msg::day_yesterday(),
                 Hardware,
                 "1B:C6:50:E8:3D:72:9A:04",
             ),
@@ -337,8 +343,8 @@ fn members(pictures: &Pictures) -> PartyMembers {
                 "Kai",
                 Offline,
                 ROLE_MEMBER,
-                &code_from("12 Oct 2026", "IceTroll"),
-                "3 days ago",
+                &code_from([12, 10, 2026], "IceTroll"),
+                &msg::ago_days(3),
                 Software,
                 "7A:2D:F4:06:B3:C9:18:E5",
             ),
@@ -391,7 +397,7 @@ fn join_codes(pictures: &Pictures) -> JoinCodes {
                 "K7QMD",
                 "tuxick",
                 ROLE_MEMBER,
-                "in 24 hours",
+                &msg::in_hours(24),
                 Unused,
                 "For Nadia, just now",
             ),
@@ -400,7 +406,7 @@ fn join_codes(pictures: &Pictures) -> JoinCodes {
                 "9WTRB",
                 "Sara",
                 ROLE_MEMBER,
-                "in 23 hours",
+                &msg::in_hours(23),
                 Unused,
                 "For Dana",
             ),
@@ -409,7 +415,7 @@ fn join_codes(pictures: &Pictures) -> JoinCodes {
                 "H3KXV",
                 "tuxick",
                 ROLE_MODERATOR,
-                "in 6 days",
+                &msg::in_days(6),
                 Unused,
                 "For Alex",
             ),
@@ -438,7 +444,7 @@ fn join_codes(pictures: &Pictures) -> JoinCodes {
                 ROLE_MEMBER,
                 "5 Nov",
                 Expired,
-                "Never used",
+                msg::code_never_used(),
             ),
             row(
                 1,
@@ -452,7 +458,7 @@ fn join_codes(pictures: &Pictures) -> JoinCodes {
         ],
         filter: CodeFilter::All,
         created: None,
-        unused_per_member: "5 codes".to_owned(),
+        unused_per_member: msg::codes_count(5),
     }
 }
 
@@ -479,19 +485,19 @@ fn audit(pictures: &Pictures) -> AuditLog {
                 Some("Sara"),
                 "created a join code for role Member",
                 JoinCodes,
-                "1 hour ago",
+                &msg::ago_hours(1),
             ),
             entry(
                 Some("IceTroll"),
                 "muted Maks in General",
                 Members,
-                "2 hours ago",
+                &msg::ago_hours(2),
             ),
             entry(
                 Some("Nadia"),
                 "joined with a join code from Sara",
                 Members,
-                "2 hours ago",
+                &msg::ago_hours(2),
             ),
             entry(
                 Some("tuxick"),
@@ -539,21 +545,21 @@ fn bans() -> Vec<Ban> {
             None,
             "5C:21:9F:D0:3B:77:A1:64",
             "10 failed logins in one minute",
-            "Server, 9 Nov 2026",
+            &msg::ban_by_when(msg::audit_server(), &msg::date(9, 11, 2026)),
         ),
         ban(
             2,
             Some("Rook"),
             "9D:4E:02:AA:7C:15:E8:30",
             "Spam links in #general",
-            "IceTroll, 6 Nov 2026",
+            &msg::ban_by_when("IceTroll", &msg::date(6, 11, 2026)),
         ),
         ban(
             1,
             Some("vex_"),
             "E2:60:1B:C9:58:0D:F4:12",
-            "Harassment in voice, until 21 Nov 2026",
-            "Sara, 21 Oct 2026",
+            &msg::ban_reason_until("Harassment in voice", &msg::date(21, 11, 2026)),
+            &msg::ban_by_when("Sara", &msg::date(21, 10, 2026)),
         ),
     ]
 }
@@ -565,7 +571,7 @@ fn channels(pictures: &Pictures) -> ChannelSettings {
         selected: AdminChannel::Voice(ROOM_GENERAL),
         name: "General".to_owned(),
         topic: "Hang out, no agenda. Streams welcome.".to_owned(),
-        user_limit: "No limit".to_owned(),
+        user_limit: msg::room_no_limit().to_owned(),
         people_now: 5,
         overrides: vec![
             ChannelOverride {
@@ -594,8 +600,8 @@ pub(crate) fn effective_check(avatar: Avatar) -> EffectiveCheck {
     EffectiveCheck {
         member: "Maks".to_owned(),
         avatar,
-        permission: "Speak".to_owned(),
+        permission: msg::permission_speak().to_owned(),
         allowed: true,
-        reason: "Decided by the everyone override in this channel".to_owned(),
+        reason: msg::decided_by_everyone_override().to_owned(),
     }
 }

@@ -8,6 +8,7 @@
 //! that is not known shows [`UNKNOWN`], never a zero.
 
 use super::{StreamSource, UserId};
+use crate::msg;
 
 /// What a reading shows when its value is not known: a dash.
 pub const UNKNOWN: &str = "\u{2014}";
@@ -136,12 +137,12 @@ pub enum FreezeKind {
 
 impl FreezeKind {
     /// The word the window writes for it.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Sender => "sender",
-            Self::Network => "network",
-            Self::Lost => "lost frames",
-            Self::Decode => "decode",
+            Self::Sender => msg::diagnostics_freeze_sender(),
+            Self::Network => msg::diagnostics_freeze_network(),
+            Self::Lost => msg::diagnostics_freeze_lost(),
+            Self::Decode => msg::diagnostics_freeze_decode(),
         }
     }
 }

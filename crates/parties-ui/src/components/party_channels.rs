@@ -30,6 +30,7 @@ use crate::{
             channel_entries,
         },
     },
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
@@ -155,7 +156,11 @@ fn list_card(
                 .padding_horizontal(TEXT_INSET - ROW_INSET)
                 .spacing(10.0)
                 .align_items(Alignment::Center)
-                .child(text(TextRole::HeadingPage, tokens.text, "Channels"))
+                .child(text(
+                    TextRole::HeadingPage,
+                    tokens.text,
+                    msg::admin_channels(),
+                ))
                 .child(
                     text(
                         TextRole::Detail,
@@ -167,7 +172,10 @@ fn list_card(
             20.0,
         )
         .gap(12.0)
-        .push(group_head(tokens, model, "Voice rooms", true), 24.0);
+        .push(
+            group_head(tokens, model, msg::admin_voice_rooms(), true),
+            24.0,
+        );
     for room in rooms {
         let channel = AdminChannel::Voice(room.id);
         list = list.gap(2.0).push(
@@ -181,9 +189,10 @@ fn list_card(
             ROW,
         );
     }
-    list = list
-        .gap(12.0)
-        .push(group_head(tokens, model, "Text channels", false), 24.0);
+    list = list.gap(12.0).push(
+        group_head(tokens, model, msg::admin_text_channels(), false),
+        24.0,
+    );
     for entry in channels {
         let channel = AdminChannel::Text(entry.id);
         list = list.gap(2.0).push(
@@ -217,7 +226,7 @@ fn list_card(
                 tokens.control
             )
             .child(icon(Icon::Plus, 14.0, tokens.text))
-            .child(text(TextRole::Label, tokens.text, "New channel")),
+            .child(text(TextRole::Label, tokens.text, msg::admin_new_channel())),
             ROW,
         )
         .gap(20.0)
@@ -230,7 +239,7 @@ fn list_card(
                     paragraph(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "A channel moves up and down from its menu in the channel list.",
+                        msg::admin_channels_hint(),
                     )
                     .width(FILL),
                 ),
@@ -293,9 +302,9 @@ fn labelled(tokens: &Tokens, label: &str, control: impl Into<Element>) -> Column
 fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) -> Stack {
     let voice = matches!(settings.selected, AdminChannel::Voice(_));
     let (glyph, kind) = if voice {
-        (Icon::Speaker, "Voice room")
+        (Icon::Speaker, msg::admin_voice_room())
     } else {
-        (Icon::Hash, "Text channel")
+        (Icon::Hash, msg::admin_text_channel())
     };
     let texts = model.admin_texts();
 
@@ -322,11 +331,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
         )
         .child(Spacer::new().flex(1.0));
     if voice {
-        let people = if settings.people_now == 1 {
-            "1 person in the room now".to_owned()
-        } else {
-            format!("{} people in the room now", settings.people_now)
-        };
+        let people = msg::admin_people_now(settings.people_now);
         head = head
             .child(icon(Icon::Members, 14.0, tokens.text_muted))
             .child(text(TextRole::Caption, tokens.text_muted, &people));
@@ -338,13 +343,13 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
         .child(
             labelled(
                 tokens,
-                "Name",
+                msg::admin_channel_name(),
                 field(
                     tokens,
                     model,
                     "admin-channel-name",
                     texts.channel_name.clone(),
-                    "The name of the channel",
+                    msg::admin_channel_name_placeholder(),
                 ),
             )
             .width(180.0),
@@ -352,13 +357,13 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
         .child(
             labelled(
                 tokens,
-                "Topic",
+                msg::admin_channel_topic(),
                 field(
                     tokens,
                     model,
                     "admin-channel-topic",
                     texts.channel_topic.clone(),
-                    "One line about the channel",
+                    msg::admin_channel_topic_placeholder(),
                 ),
             )
             .flex(1.0),
@@ -367,7 +372,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
         fields = fields.child(
             labelled(
                 tokens,
-                "User limit",
+                msg::admin_channel_limit(),
                 opens_list(
                     model,
                     ListField::ChannelUserLimit,
@@ -566,9 +571,17 @@ fn legend(tokens: &Tokens, state: OverrideState) -> Row {
 /// What one member may do in the channel, and which rule decided it.
 fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -> Row {
     let (surface, color, verdict) = if check.allowed {
-        (tokens.chip_mine, tokens.accent_text, "Allowed")
+        (
+            tokens.chip_mine,
+            tokens.accent_text,
+            msg::effective_allowed(),
+        )
     } else {
-        (tokens.control_danger, tokens.danger_label, "Denied")
+        (
+            tokens.control_danger,
+            tokens.danger_label,
+            msg::effective_denied(),
+        )
     };
     surfaced!(
         Row::new()
@@ -583,7 +596,7 @@ fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -
         tokens.card
     )
     .child(icon(Icon::Effective, 15.0, tokens.text_secondary))
-    .child(fixed(TextRole::Label, tokens.text, "Effective for"))
+    .child(fixed(TextRole::Label, tokens.text, msg::effective_for()))
     .child(
         surfaced!(
             Row::new()
@@ -694,18 +707,18 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
                 }
             )
             .child(icon(Icon::Plus, 13.0, tokens.text))
-            .child(text(TextRole::Label, tokens.text, "Add")),
+            .child(text(TextRole::Label, tokens.text, msg::overrides_add())),
         );
     }
     chips = chips.child(Spacer::new().flex(1.0)).child(
         fixed(
             TextRole::Caption,
             tokens.text_muted,
-            &format!(
-                "{} of {} overridden for {}",
-                current.overridden(shown_mask),
-                shown.len(),
-                target.map_or("this role", |role| role.name.as_str()),
+            &target.map_or_else(
+                || msg::overrides_count_this_role(current.overridden(shown_mask), shown.len()),
+                |role| {
+                    msg::overrides_count(current.overridden(shown_mask), shown.len(), &role.name)
+                },
             ),
         )
         .id("override-count"),
@@ -725,7 +738,7 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
         .child(fixed(
             TextRole::Caption,
             tokens.text_muted,
-            "Inherit uses the role's permission.",
+            msg::overrides_inherit_hint(),
         ));
     let head = Row::new()
         .width(FILL)
@@ -736,7 +749,7 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
         .child(fixed(
             TextRole::HeadingPage,
             tokens.text,
-            "Permission overrides",
+            msg::overrides_title(),
         ))
         .child(Spacer::new().flex(1.0))
         .child(marks);

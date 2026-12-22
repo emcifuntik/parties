@@ -68,10 +68,12 @@ use super::super::text;
 use super::super::view::{ChatSeen, Drawer, MentionAsk, Picked, ViewState};
 use super::{confirm, copy, front};
 use crate::commands::Command;
+use crate::l10n::sentences;
 use crate::model::{
     CenterView, Chat, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId,
     PartyId, RoleId, UserId, View,
 };
+use crate::msg;
 
 /// The chat the window shows: the text channel selected in the party in
 /// front. It is the one chat the engine has open.
@@ -218,9 +220,9 @@ pub fn chat_changed(view: &mut ViewState, before: &[SessionSource], after: &Sour
                 .is_some_and(|old| matches!(old.delivery, Delivery::Failed(_)));
             if !failed_before {
                 view.failed(
-                    format!(
-                        "Your message was not sent. {}",
-                        why_not_sent(&session.data, chat.channel_id, error, now_ms)
+                    sentences(
+                        msg::message_not_sent(),
+                        &why_not_sent(&session.data, chat.channel_id, error, now_ms),
                     ),
                     now_ms,
                 );
@@ -237,18 +239,17 @@ pub fn chat_changed(view: &mut ViewState, before: &[SessionSource], after: &Sour
         let upload = matches!(transfer.kind, TransferKind::Upload { .. });
         match &transfer.status {
             TransferStatus::Failed(error) => view.failed(
-                format!(
-                    "{} {}",
+                sentences(
                     if upload {
-                        "A file was not uploaded."
+                        msg::file_not_uploaded()
                     } else {
-                        "A file was not saved."
+                        msg::file_not_saved()
                     },
-                    text::transfer_error_text(error)
+                    &text::transfer_error_text(error),
                 ),
                 now_ms,
             ),
-            TransferStatus::Done if !upload => view.done("File saved", now_ms),
+            TransferStatus::Done if !upload => view.done(msg::file_saved(), now_ms),
             _ => {}
         }
     }
@@ -412,10 +413,7 @@ fn mention(view: &mut ViewState, chat: ChatKey, data: &PartyData, command: Comma
             match held {
                 Some(place) => view.picked[place].notify = true,
                 None if view.picked.len() >= MAX_PICKED_MENTIONS => {
-                    view.failed(
-                        "A message mentions fifty members and roles at most.",
-                        now_ms,
-                    );
+                    view.failed(msg::chat_error_mentions(), now_ms);
                     return;
                 }
                 None => view.picked.push(pick),
@@ -739,7 +737,7 @@ pub(super) fn route(
             view.message_menu = None;
             window
                 .message(message)
-                .map(|row| copy(shown_text(&row.text, data), "Message copied"))
+                .map(|row| copy(shown_text(&row.text, data), msg::message_copied()))
                 .unwrap_or_default()
         }
         // The user's own, or any where they may delete those of others.
@@ -751,9 +749,9 @@ pub(super) fn route(
             }) {
                 view.prompt = Some(confirm(
                     ConfirmAction::DeleteMessage(MessageId(message)),
-                    "Delete this message?".to_owned(),
-                    "It is deleted for everyone in the channel. This cannot be undone.",
-                    "Delete",
+                    msg::delete_message_title().to_owned(),
+                    msg::delete_message_body(),
+                    msg::common_delete(),
                 ));
             }
             Vec::new()
@@ -778,7 +776,7 @@ pub(super) fn route(
         Command::AttachFile => {
             let room = Chat::MAX_UPLOADS.saturating_sub(window.uploads.len());
             if room == 0 {
-                view.failed("A message takes ten files at most.", now_ms);
+                view.failed(msg::chat_error_attachments(), now_ms);
                 Vec::new()
             } else {
                 vec![call(chat, ChatCall::Attach { room })]
@@ -911,11 +909,14 @@ pub(super) fn settle(
         ))) => {}
         ChatDone::Opened(Err(error)) => {
             if on_show {
-                view.failed(text::chat_refused("load the messages", &error), now_ms);
+                view.failed(
+                    text::chat_refused(msg::failed_load_messages(), &error),
+                    now_ms,
+                );
             }
         }
-        ChatDone::Refused { doing, error } => {
-            view.failed(text::chat_refused(&doing, &error), now_ms);
+        ChatDone::Refused { failed, error } => {
+            view.failed(text::chat_refused(&failed, &error), now_ms);
         }
         ChatDone::NotSent {
             draft,
@@ -930,7 +931,7 @@ pub(super) fn settle(
                     || text::chat_error_text(&error),
                     |session| why_not_sent(&session.data, chat.channel, &error, now_ms),
                 );
-            view.failed(format!("Your message was not sent. {why}"), now_ms);
+            view.failed(sentences(msg::message_not_sent(), &why), now_ms);
             // What was written is not lost: it goes back to the composer,
             // unless the user has written something else meanwhile.
             if idle {
@@ -949,7 +950,10 @@ pub(super) fn settle(
             draft,
             error,
         } => {
-            view.failed(text::chat_refused("change the message", &error), now_ms);
+            view.failed(
+                text::chat_refused(msg::failed_change_message(), &error),
+                now_ms,
+            );
             if idle {
                 view.draft = draft.text;
                 view.picked = draft.picked;
@@ -963,14 +967,17 @@ pub(super) fn settle(
                     view.highlighted = Some(message);
                 }
             }
-            Err(error) => view.failed(text::chat_refused("go to the message", &error), now_ms),
+            Err(error) => view.failed(
+                text::chat_refused(msg::failed_go_to_message(), &error),
+                now_ms,
+            ),
         },
         ChatDone::Pins(result) => {
             if on_show && view.chat_drawer == Some(Drawer::Pinned) {
                 match result {
                     Ok(pins) => view.chat_pins = Some(pins),
                     Err(error) => view.failed(
-                        text::chat_refused("list the pinned messages", &error),
+                        text::chat_refused(msg::failed_list_pinned(), &error),
                         now_ms,
                     ),
                 }
@@ -988,12 +995,15 @@ pub(super) fn settle(
                             // The party matches whole words: "hel" does
                             // not find "hello". The empty list alone would
                             // not say so.
-                            view.done("Nothing found. The search looks for whole words.", now_ms);
+                            view.done(msg::chat_found_nothing(), now_ms);
                         }
                         view.chat_found = Some(found);
                     }
                     Err(error) => {
-                        view.failed(text::chat_refused("search the channel", &error), now_ms);
+                        view.failed(
+                            text::chat_refused(msg::failed_search_channel(), &error),
+                            now_ms,
+                        );
                     }
                 }
             }
@@ -1001,9 +1011,9 @@ pub(super) fn settle(
         ChatDone::PinSet { pinned } => {
             view.done(
                 if pinned {
-                    "Message pinned"
+                    msg::message_pinned()
                 } else {
-                    "Message unpinned"
+                    msg::message_unpinned()
                 },
                 now_ms,
             );
@@ -1013,14 +1023,13 @@ pub(super) fn settle(
             }
         }
         ChatDone::FileRefused { upload, error } => view.failed(
-            format!(
-                "{} {}",
+            sentences(
                 if upload {
-                    "The file was not attached."
+                    msg::the_file_not_attached()
                 } else {
-                    "The file was not saved."
+                    msg::the_file_not_saved()
                 },
-                text::transfer_error_text(&error)
+                &text::transfer_error_text(&error),
             ),
             now_ms,
         ),

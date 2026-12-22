@@ -49,11 +49,11 @@ fn the_page_says_what_is_kept() {
     );
     // Nothing kept: nothing to clear.
     let empty = page(&keeping(0, 0));
-    assert_eq!(empty.pictures_kept, StorageSettings::NOTHING_KEPT);
+    assert_eq!(empty.pictures_kept, StorageSettings::nothing_kept());
     assert!(!empty.can_clear && empty.keeps_pictures);
     // An engine without a folder keeps none, and the page says so.
     let none = page(&sources(vec![]));
-    assert_eq!(none.pictures_kept, StorageSettings::NOT_KEPT);
+    assert_eq!(none.pictures_kept, StorageSettings::not_kept());
     assert!(!none.can_clear && !none.keeps_pictures);
     // The limit is the row of the database, whatever the engine says.
     let mut sources = keeping(0, 0);

@@ -14,11 +14,12 @@ use super::{
     icon::{Icon, icon},
     icon_button, menu_below,
     party_settings::{Tall, filter_chip, role_badge},
-    surface::{FILL, glass, surfaced},
+    surface::{FILL, glass, glass_fitted, surfaced},
 };
 use crate::{
     commands::AdminCommand,
     model::{MemberFilter, MemberKey, MemberRow, PartyAdmin, PartyMembers, Presence, Roles},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CHIP,
@@ -98,7 +99,7 @@ pub(crate) fn page(
                         .child(text(
                             TextRole::Detail,
                             tokens.text_muted,
-                            "Nobody the page has loaded matches.",
+                            msg::admin_members_none_match(),
                         )),
                 ),
             ROW,
@@ -164,9 +165,9 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
         )
         .id("members-search-input")
         .placeholder(if keys_known(members) {
-            "Search by name or fingerprint"
+            msg::admin_members_search_key()
         } else {
-            "Search by name"
+            msg::admin_members_search()
         })
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -229,7 +230,7 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
     .child(text(
         TextRole::Label,
         tokens.text,
-        role.map_or("Any role", |role| role.name.as_str()),
+        role.map_or(msg::admin_members_any_role(), |role| role.name.as_str()),
     ))
     .child(icon(Icon::CaretDown, 12.0, tokens.text_muted));
     let chip = if lit {
@@ -246,7 +247,7 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
             .child(fixed(
                 TextRole::Control,
                 tokens.text_secondary,
-                "Sorted by role",
+                msg::admin_members_sorted(),
             )),
     )
 }
@@ -261,24 +262,52 @@ fn header(tokens: &Tokens, keys: bool) -> Row {
         .height(16.0)
         .align_items(Alignment::Center);
     if tokens.fit.narrow {
-        let seen = if keys { "Last seen, key" } else { "Last seen" };
+        let seen = if keys {
+            msg::admin_members_column_seen_key()
+        } else {
+            msg::admin_members_column_seen()
+        };
         return row
-            .child(Row::new().flex(1.0).child(head("Member, joined")))
-            .child(Row::new().width(ROLE_WIDTH).child(head("Role")))
+            .child(
+                Row::new()
+                    .flex(1.0)
+                    .child(head(msg::admin_members_column_member_joined())),
+            )
+            .child(
+                Row::new()
+                    .width(ROLE_WIDTH)
+                    .child(head(msg::admin_members_column_role())),
+            )
             .child(Row::new().width(SEEN_WIDTH).child(head(seen)))
             .child(Spacer::new().width(MORE));
     }
     let mut row = row
-        .child(Row::new().flex(MEMBER_FLEX).child(head("Member")))
-        .child(Row::new().width(ROLE_WIDTH).child(head("Role")))
-        .child(Row::new().flex(JOINED_FLEX).child(head("Joined")))
-        .child(Row::new().width(SEEN_WIDTH).child(head("Last seen")));
+        .child(
+            Row::new()
+                .flex(MEMBER_FLEX)
+                .child(head(msg::admin_members_column_member())),
+        )
+        .child(
+            Row::new()
+                .width(ROLE_WIDTH)
+                .child(head(msg::admin_members_column_role())),
+        )
+        .child(
+            Row::new()
+                .flex(JOINED_FLEX)
+                .child(head(msg::admin_members_column_joined())),
+        )
+        .child(
+            Row::new()
+                .width(SEEN_WIDTH)
+                .child(head(msg::admin_members_column_seen())),
+        );
     if keys {
         row = row.child(
             Row::new()
                 .id("members-head-key")
                 .width(KEY_WIDTH)
-                .child(head("Key")),
+                .child(head(msg::admin_members_column_key())),
         );
     }
     row.child(Spacer::new().width(MORE))
@@ -309,7 +338,11 @@ fn member_row(
         .align_items(Alignment::Center)
         .child(text(TextRole::Label, name_color, &row.name).id(format!("member-row-{id}-name")));
     if row.is_self {
-        name = name.child(fixed(TextRole::Caption, tokens.text_muted, "you"));
+        name = name.child(fixed(
+            TextRole::Caption,
+            tokens.text_muted,
+            msg::common_you(),
+        ));
     }
     if row.server_muted {
         name = name.child(Row::new().id(format!("member-row-{id}-muted")).child(icon(
@@ -429,9 +462,9 @@ fn member_row(
 fn footer(tokens: &Tokens, model: &ShellModel, members: &PartyMembers, visible: usize) -> Row {
     let loaded = members.rows.len();
     let summary = if members.narrowed() {
-        format!("{visible} of the {loaded} loaded members match")
+        msg::admin_members_match(visible, loaded)
     } else {
-        format!("Showing {loaded} of {} members", members.total)
+        msg::admin_members_showing(loaded, members.total)
     };
     let mut row = Row::new()
         .width(FILL)
@@ -462,7 +495,7 @@ fn footer(tokens: &Tokens, model: &ShellModel, members: &PartyMembers, visible: 
             .child(text(
                 TextRole::Control,
                 tokens.text,
-                &format!("Show {more} more"),
+                &msg::members_show_more(more),
             ))
             .child(icon(Icon::CaretDown, 12.0, tokens.text_muted)),
         );
@@ -481,7 +514,6 @@ fn menu_row(tokens: &Tokens, id: String, glyph: Icon, label: &str, danger: bool)
     };
     Row::new()
         .id(id)
-        .width(FILL)
         .height(MENU_ROW)
         .padding_horizontal(10.0)
         .spacing(10.0)
@@ -499,7 +531,11 @@ fn menu_row(tokens: &Tokens, id: String, glyph: Icon, label: &str, danger: bool)
 fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
     let user = row.user;
     let actions = row.actions;
-    let mut rows = Column::new().width(FILL).padding(MENU_PADDING);
+    let mut rows = Column::new()
+        .min_width(MENU_WIDTH)
+        .height(FILL)
+        .padding(MENU_PADDING)
+        .align_items(Alignment::Stretch);
     let mut height = MENU_PADDING * 2.0;
     if actions.roles {
         rows = rows.child(
@@ -507,7 +543,7 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
                 tokens,
                 "member-menu-roles".to_owned(),
                 Icon::PartyShield,
-                "Change roles",
+                msg::member_menu_roles(),
                 false,
             )
             .on_click(model.admin(AdminCommand::ChangeMemberRoles(user))),
@@ -520,7 +556,7 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
                 tokens,
                 "member-menu-nickname".to_owned(),
                 Icon::Edit,
-                "Change nickname",
+                msg::member_menu_nickname(),
                 false,
             )
             .on_click(model.admin(AdminCommand::ChangeMemberNickname(user))),
@@ -529,9 +565,9 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
     }
     if actions.mute {
         let (label, mute) = if row.server_muted {
-            ("Remove server mute", false)
+            (msg::member_menu_server_unmute(), false)
         } else {
-            ("Server mute", true)
+            (msg::member_menu_server_mute(), true)
         };
         rows = rows.child(
             menu_row(
@@ -550,11 +586,11 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
         // is a rest.
         if actions.roles || actions.nickname || actions.mute {
             rows = rows.child(
-                Row::new()
-                    .width(FILL)
+                Column::new()
                     .height(MENU_RULE)
                     .padding_custom(Padding::new().top(4.0).right(4.0).left(4.0))
-                    .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
+                    .align_items(Alignment::Stretch)
+                    .child(Column::new().height(1.0).background(tokens.hairline)),
             );
             height += MENU_RULE;
         }
@@ -564,7 +600,7 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
                     tokens,
                     "member-menu-kick".to_owned(),
                     Icon::Kick,
-                    "Kick",
+                    msg::member_menu_kick(),
                     false,
                 )
                 .on_click(model.admin(AdminCommand::KickMember(user))),
@@ -573,15 +609,22 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
         }
         if actions.ban {
             rows = rows.child(
-                menu_row(tokens, "member-menu-ban".to_owned(), Icon::Ban, "Ban", true)
-                    .on_click(model.admin(AdminCommand::BanMember(user))),
+                menu_row(
+                    tokens,
+                    "member-menu-ban".to_owned(),
+                    Icon::Ban,
+                    msg::member_menu_ban(),
+                    true,
+                )
+                .on_click(model.admin(AdminCommand::BanMember(user))),
             );
             height += MENU_ROW;
         }
-    } // A popup is measured without a height limit, so the glass needs its
+    }
+    // A popup is measured without a height limit, so the glass needs its
     // height spelled out.
-    glass(&tokens.menu, rows)
+    glass_fitted(&tokens.menu, rows)
         .id("member-menu")
-        .width(MENU_WIDTH)
+        .min_width(MENU_WIDTH)
         .height(height)
 }

@@ -34,37 +34,19 @@ use crate::model::{
     AdminChannel, CodecChoice, JoinPolicy, ListField, NewJoinCode, OpenList, Prompt, Role,
     RoleKind, StorageSettings,
 };
+use crate::{l10n, msg};
 
 /// How many people a voice room can be limited to, as the lists offer it.
 /// The first entry is no limit.
-const USER_LIMITS: [(&str, u32); 6] = [
-    ("No limit", 0),
-    ("2", 2),
-    ("5", 5),
-    ("10", 10),
-    ("25", 25),
-    ("50", 50),
-];
+const USER_LIMITS: [u32; 6] = [0, 2, 5, 10, 25, 50];
 
-/// How long a new join code can live, as the lists offer it, with the
-/// lifetime in seconds, up to the longest the party allows
-/// ([`code_lifetimes`]).
-const CODE_LIFETIMES: [(&str, u32); 4] = [
-    ("1 hour", 3600),
-    ("24 hours", 86_400),
-    ("7 days", 7 * 86_400),
-    ("30 days", 30 * 86_400),
-];
+/// How long a new join code can live, in seconds, as the lists offer it, up
+/// to the longest the party allows ([`code_lifetimes`]).
+const CODE_LIFETIMES: [u32; 4] = [3600, 86_400, 7 * 86_400, 30 * 86_400];
 
 /// How many unused join codes one member may hold, as the list offers it.
 /// 0 on the wire is no limit.
-const CODES_PER_MEMBER: [(&str, u32); 5] = [
-    ("1 code", 1),
-    ("3 codes", 3),
-    ("5 codes", 5),
-    ("10 codes", 10),
-    ("No limit", 0),
-];
+const CODES_PER_MEMBER: [u32; 5] = [1, 3, 5, 10, 0];
 
 const JOIN_POLICIES: [(JoinPolicy, v2::JoinPolicy); 4] = [
     (JoinPolicy::Open, v2::JoinPolicy::Open),
@@ -73,20 +55,20 @@ const JOIN_POLICIES: [(JoinPolicy, v2::JoinPolicy); 4] = [
     (JoinPolicy::Approval, v2::JoinPolicy::Approval),
 ];
 
-/// The sounds of the cues, as the database and the list name them: the
-/// one set the client has, and none.
-pub const SOUNDS: [(&str, &str); 2] = [
-    (stored::defaults::NOTIFICATION_SOUND, "Soft chime"),
-    (stored::defaults::NO_SOUND, "Off"),
+/// The sounds of the cues, as the database names them: the one set the
+/// client has, and none.
+const SOUNDS: [&str; 2] = [
+    stored::defaults::NOTIFICATION_SOUND,
+    stored::defaults::NO_SOUND,
 ];
 
 /// The label of a sound the database names; a name this version does not
 /// know is the sound there is.
 pub fn sound_label(name: &str) -> &'static str {
-    SOUNDS
-        .iter()
-        .find(|(known, _)| *known == name)
-        .map_or(SOUNDS[0].1, |(_, label)| *label)
+    match name {
+        stored::defaults::NO_SOUND => msg::app_sound_off(),
+        _ => msg::app_sound_chime(),
+    }
 }
 
 /// "1280 \u{d7} 720 (720p)".
@@ -97,21 +79,19 @@ pub fn camera_resolution_label(resolution: stored::CameraResolution) -> String {
         stored::CameraResolution::P720 => 1280,
         stored::CameraResolution::P1080 => 1920,
     };
-    format!("{width} \u{d7} {height} ({height}p)")
+    msg::video_camera_size(width, height)
 }
 
 /// "30 fps".
 pub fn frame_rate_label(rate: stored::FrameRate) -> String {
-    format!("{} fps", rate.fps())
+    msg::common_fps(rate.fps())
 }
 
 /// A frame rate as its list offers it: marked when the limits of the
 /// user's roles (`limits`) hold the video below it, since more is not sent.
 pub fn frame_rate_choice(rate: stored::FrameRate, limits: Option<&RoleLimits>) -> String {
     match limits.map(|limits| limits.max_video_fps) {
-        Some(allowed) if rate.fps() > allowed => {
-            format!("{} fps (your roles allow {allowed})", rate.fps())
-        }
+        Some(allowed) if rate.fps() > allowed => msg::video_fps_limited(rate.fps(), allowed),
         _ => frame_rate_label(rate),
     }
 }
@@ -129,17 +109,17 @@ pub fn video_limits<'a>(view: &ViewState, sources: &'a Sources) -> Option<&'a Ro
 /// How large a screen share starts, next to what is shared.
 pub fn share_scale_label(scale: stored::ShareScale) -> &'static str {
     match scale {
-        stored::ShareScale::Source => "Source",
-        stored::ShareScale::ThreeQuarters => "Three quarters",
-        stored::ShareScale::Half => "Half",
-        stored::ShareScale::Quarter => "Quarter",
+        stored::ShareScale::Source => msg::share_scale_source(),
+        stored::ShareScale::ThreeQuarters => msg::share_scale_three_quarters(),
+        stored::ShareScale::Half => msg::share_scale_half(),
+        stored::ShareScale::Quarter => msg::share_scale_quarter(),
     }
 }
 
 /// How many people fit a voice room: "No limit", or the number.
 pub fn user_limit_label(limit: u32) -> String {
     match limit {
-        0 => "No limit".to_owned(),
+        0 => msg::room_no_limit().to_owned(),
         limit => limit.to_string(),
     }
 }
@@ -147,9 +127,8 @@ pub fn user_limit_label(limit: u32) -> String {
 /// How many unused join codes one member may hold.
 pub fn codes_per_member_label(codes: u32) -> String {
     match codes {
-        0 => "No limit".to_owned(),
-        1 => "1 code".to_owned(),
-        codes => format!("{codes} codes"),
+        0 => msg::codes_no_limit().to_owned(),
+        codes => msg::codes_count(codes),
     }
 }
 
@@ -161,7 +140,20 @@ pub fn lifetime_label(left: Duration) -> String {
 }
 
 /// What stands for following the system's default device.
-pub const SYSTEM_DEFAULT: &str = "System default";
+pub fn system_default() -> &'static str {
+    msg::voice_system_default()
+}
+
+/// What the field of the language shows for a chosen `tag`, `None` for the
+/// one that follows the system.
+pub fn language_label(tag: Option<&str>) -> String {
+    tag.and_then(|tag| {
+        l10n::languages()
+            .into_iter()
+            .find(|language| l10n::tag(*language) == tag)
+    })
+    .map_or_else(|| msg::app_language_system().to_owned(), l10n::name)
+}
 
 /// What the field of a device shows: the device the user chose, by its
 /// name, or that the system's default is followed.
@@ -170,7 +162,7 @@ pub fn device_label(state: &DeviceState) -> String {
         DeviceChoice::Default => match &state.wanted_name {
             // The device the database names has not been found yet.
             Some(name) => name.clone(),
-            None => SYSTEM_DEFAULT.to_owned(),
+            None => system_default().to_owned(),
         },
         DeviceChoice::Specific(id) => state
             .devices
@@ -189,7 +181,7 @@ fn devices(state: &DeviceState) -> Option<Listed> {
         return None;
     }
     Some(of(
-        core::iter::once(SYSTEM_DEFAULT.to_owned())
+        core::iter::once(system_default().to_owned())
             .chain(state.devices.iter().map(|device| device.name.clone())),
         device_label(state),
     ))
@@ -234,17 +226,15 @@ fn code_roles(data: &PartyData) -> Vec<Role> {
 /// those of the list the party allows, and the longest it allows when that
 /// is none of them. A party that does not say allows the list.
 pub fn code_lifetimes(data: &PartyData) -> Vec<(String, u32)> {
+    let lifetime = |seconds: u32| super::text::span(Duration::from_secs(seconds.into()));
     let longest = data.settings.max_join_code_lifetime_seconds;
     let mut offered: Vec<(String, u32)> = CODE_LIFETIMES
         .iter()
-        .filter(|(_, seconds)| longest == 0 || *seconds <= longest)
-        .map(|(label, seconds)| ((*label).to_owned(), *seconds))
+        .filter(|seconds| longest == 0 || **seconds <= longest)
+        .map(|seconds| (lifetime(*seconds), *seconds))
         .collect();
     if longest != 0 && offered.last().is_none_or(|(_, seconds)| *seconds < longest) {
-        offered.push((
-            super::text::span(Duration::from_secs(longest.into())),
-            longest,
-        ));
+        offered.push((lifetime(longest), longest));
     }
     offered
 }
@@ -400,8 +390,18 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
             )
         }
         ListField::NotificationSound => of(
-            SOUNDS.iter().map(|(_, label)| *label),
+            SOUNDS.iter().map(|name| sound_label(name)),
             sound_label(&settings.app.notification_sound),
+        ),
+        ListField::Language => of(
+            core::iter::once(None)
+                .chain(
+                    l10n::languages()
+                        .into_iter()
+                        .map(|own| Some(l10n::tag(own))),
+                )
+                .map(language_label),
+            language_label(settings.app.language.as_deref()),
         ),
         // A client that keeps no pictures on disk has no limit to choose.
         ListField::PictureCacheLimit => {
@@ -439,11 +439,13 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
             )
         }
         ListField::ChannelUserLimit => of(
-            USER_LIMITS.iter().map(|(label, _)| *label),
+            USER_LIMITS.iter().map(|limit| user_limit_label(*limit)),
             user_limit_label(edited_room(party?, view)?.user_limit),
         ),
         ListField::CodesPerMember => of(
-            CODES_PER_MEMBER.iter().map(|(label, _)| *label),
+            CODES_PER_MEMBER
+                .iter()
+                .map(|codes| codes_per_member_label(*codes)),
             codes_per_member_label(party?.settings.max_unused_join_codes_per_member),
         ),
         ListField::NewCodeRole | ListField::PromptCodeRole => {
@@ -465,7 +467,7 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
         }
         ListField::NewRoomUserLimit => match &view.prompt {
             Some(Prompt::CreateChannel(create)) if create.voice => of(
-                USER_LIMITS.iter().map(|(label, _)| *label),
+                USER_LIMITS.iter().map(|limit| user_limit_label(*limit)),
                 create.user_limit.clone(),
             ),
             _ => return None,
@@ -481,12 +483,10 @@ pub fn open_list(sources: &Sources, view: &ViewState) -> Option<OpenList> {
     Some(OpenList::new(field, listed.options, &listed.current))
 }
 
-/// The user limit a label of the lists stands for.
+/// The user limit a label of the lists stands for: its number, or 0 for the
+/// one that has none, "No limit".
 pub fn user_limit_of(label: &str) -> u32 {
-    USER_LIMITS
-        .iter()
-        .find(|(known, _)| *known == label)
-        .map_or(0, |(_, limit)| *limit)
+    label.parse().unwrap_or(0)
 }
 
 /// The lifetime in seconds a label of the lists stands for in `data`; 0,
@@ -509,7 +509,7 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
     else {
         return Vec::new();
     };
-    let update = |doing: &str, change: &dyn Fn(&mut v2::UpdateServerSettings)| {
+    let update = |failed: &str, change: &dyn Fn(&mut v2::UpdateServerSettings)| {
         let Some((party, session)) = front(view, sources) else {
             return Vec::new();
         };
@@ -522,7 +522,7 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             party,
             session,
             PartyRequest::UpdateServerSettings(Box::new(update)),
-            doing,
+            failed,
             Then::Nothing,
         )]
     };
@@ -597,7 +597,7 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             }
         }),
         ListField::JoinPolicy => match JOIN_POLICIES.get(index) {
-            Some((_, wire)) => update("change who can join", &|update| {
+            Some((_, wire)) => update(msg::failed_change_join_policy(), &|update| {
                 update.join_policy = Some(*wire as i32);
             }),
             None => Vec::new(),
@@ -611,14 +611,14 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
                     .map(|channel| channel.id)
             });
             match room {
-                Some(room) => update("change where the party says who joined", &|update| {
+                Some(room) => update(msg::failed_change_join_channel(), &|update| {
                     update.default_channel_id = Some(room);
                 }),
                 None => Vec::new(),
             }
         }
         ListField::CodesPerMember => match CODES_PER_MEMBER.get(index) {
-            Some((_, codes)) => update("change how many codes a member may hold", &|update| {
+            Some(codes) => update(msg::failed_change_codes_per_member(), &|update| {
                 update.max_unused_join_codes_per_member = Some(*codes);
             }),
             None => Vec::new(),
@@ -643,7 +643,7 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
                     user_limit: Some(limit),
                     ..v2::UpdateChannel::default()
                 }),
-                "change how many people fit the room",
+                msg::failed_change_room_limit(),
                 Then::Nothing,
             )]
         }
@@ -693,9 +693,17 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
             Vec::new()
         }
         ListField::NotificationSound => save(sources, |settings| {
-            if let Some((name, _)) = SOUNDS.get(index) {
+            if let Some(name) = SOUNDS.get(index) {
                 (*name).clone_into(&mut settings.app.notification_sound);
             }
+        }),
+        // The first row is that of the system; the turn that writes this
+        // puts the language into use.
+        ListField::Language => save(sources, |settings| {
+            settings.app.language = index
+                .checked_sub(1)
+                .and_then(|index| l10n::languages().get(index).copied())
+                .map(|language| l10n::tag(language).to_owned());
         }),
         // No list of it opens, so there is no choice to take.
         ListField::PickerAudioScope => Vec::new(),

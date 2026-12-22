@@ -21,6 +21,7 @@ use crate::model::{
     RoomStream, ShareKind, SharePicker, ShareSource, StreamSource, StreamStats, StreamView,
     Streams, UserId, VideoSettings,
 };
+use crate::msg;
 
 /// What stands where a number does not apply: the decode time of the
 /// user's own stream, which nothing decodes.
@@ -64,7 +65,7 @@ fn track_quality(track: &v2::Track) -> String {
 /// until then. The wire announces no frame rate.
 fn stream_quality(stream: &VideoStream) -> String {
     match (stream.live, stream.codec) {
-        (false, _) => "Starting".to_owned(),
+        (false, _) => msg::stream_starting().to_owned(),
         (true, Some(codec)) => format!("{}p, {}", stream.height, text::codec_name(codec)),
         (true, None) => format!("{}p", stream.height),
     }
@@ -94,17 +95,9 @@ pub(in crate::live) fn share_note(data: &PartyData, kind: VideoKind) -> String {
         let fps = ceiling.fps < ceiling.configured.fps;
         let sent = text::bitrate(f64::from(ceiling.bitrate_bps));
         return match (bitrate, fps) {
-            (true, true) => format!(
-                "Sent at up to {sent} and {} fps: the server refused more",
-                ceiling.fps
-            ),
-            (true, false) => {
-                format!("Sent at up to {sent}: the server refused a higher bitrate")
-            }
-            (false, _) => format!(
-                "Sent at up to {} fps: the server refused a higher frame rate",
-                ceiling.fps
-            ),
+            (true, true) => msg::share_note_both(&sent, ceiling.fps),
+            (true, false) => msg::share_note_bitrate(&sent),
+            (false, _) => msg::share_note_fps(ceiling.fps),
         };
     }
     // A share that was to have sound and has none says so, for as long as
@@ -119,19 +112,17 @@ pub(in crate::live) fn share_note(data: &PartyData, kind: VideoKind) -> String {
         .zip(diagnostics.sent(kind))
         .and_then(|(share, sent)| share.height_held_by_roles(sent));
     match held {
-        Some(height) => format!("Sent at {height}p: the limit of your roles"),
+        Some(height) => msg::share_note_height(height),
         None => String::new(),
     }
 }
 
 /// Why a share goes without its sound, in the window's words.
-const fn sound_note(problem: &SoundProblem) -> &'static str {
+fn sound_note(problem: &SoundProblem) -> &'static str {
     match problem {
-        SoundProblem::NoCapture => "Shared without sound: it cannot be captured here",
-        SoundProblem::Capture(_) | SoundProblem::Encoder(_) => {
-            "Shared without sound: its capture did not start"
-        }
-        SoundProblem::Refused => "Shared without sound: the party did not take it",
+        SoundProblem::NoCapture => msg::share_note_no_capture(),
+        SoundProblem::Capture(_) | SoundProblem::Encoder(_) => msg::share_note_capture_failed(),
+        SoundProblem::Refused => msg::share_note_refused(),
     }
 }
 
@@ -259,15 +250,14 @@ pub(super) fn own_streams(data: &PartyData) -> Streams {
 fn freezes_text(freezes: u32) -> String {
     match freezes {
         0 => String::new(),
-        1 => "1 freeze in the last 5 min".to_owned(),
-        freezes => format!("{freezes} freezes in the last 5 min"),
+        freezes => msg::freezes_last_minutes(freezes),
     }
 }
 
 /// The round-trip time of the session's connection.
 fn round_trip(data: &PartyData) -> String {
     data.latency_ms()
-        .map_or_else(|| NOT_APPLICABLE.to_owned(), |ms| format!("{ms} ms"))
+        .map_or_else(|| NOT_APPLICABLE.to_owned(), msg::common_milliseconds)
 }
 
 /// The numbers of the diagnostics card for a stream of the room.
@@ -334,7 +324,7 @@ fn stream_stats(data: &PartyData, stream: &VideoStream) -> StreamStats {
         // Only while the pictures are timed by the sound: how long after
         // it they come ("+"), or before it ("-").
         sync: if stats.sound.following {
-            format!("{:+} ms", (stats.sound.offset_us as f64 / 1000.0).round())
+            text::signed_millis(stats.sound.offset_us)
         } else {
             String::new()
         },
@@ -461,8 +451,8 @@ pub(super) fn share_picker(data: &PartyData, room: &str, view: &ViewState) -> Op
         // There is nothing to choose, so the line says which and is no
         // list.
         audio_scope: match pick.tab {
-            ShareKind::Screen => "Everything on this PC",
-            ShareKind::Window => "This window only",
+            ShareKind::Screen => msg::share_sound_everything(),
+            ShareKind::Window => msg::share_sound_window(),
         }
         .to_owned(),
         audio_scope_fixed: true,
@@ -470,11 +460,15 @@ pub(super) fn share_picker(data: &PartyData, room: &str, view: &ViewState) -> Op
 }
 
 /// What the music menu calls everything the computer plays.
-pub(in crate::live) const MUSIC_OF_THE_SYSTEM: &str = "Everything this PC plays";
+pub(in crate::live) fn music_of_the_system() -> &'static str {
+    msg::music_everything()
+}
 
 /// What the music menu calls an application whose name the system did
 /// not give.
-const MUSIC_UNNAMED: &str = "An application";
+fn music_unnamed() -> String {
+    msg::music_unnamed().to_owned()
+}
 
 /// The music menu, while it is open and the user is in a room for the
 /// music to go into.
@@ -493,9 +487,9 @@ pub(super) fn music_menu(data: &PartyData, room: &str, view: &ViewState) -> Opti
                 MusicChoice {
                     id: target.id,
                     name: if system {
-                        MUSIC_OF_THE_SYSTEM.to_owned()
+                        music_of_the_system().to_owned()
                     } else if target.name.is_empty() {
-                        MUSIC_UNNAMED.to_owned()
+                        music_unnamed()
                     } else {
                         target.name.clone()
                     },
@@ -600,7 +594,7 @@ pub(super) fn encoder(sources: &Sources) -> String {
         return running;
     }
     let Some(survey) = &sources.encoders else {
-        return VideoSettings::LOOKING_FOR_ENCODER.to_owned();
+        return VideoSettings::looking_for_encoder().to_owned();
     };
     let choice = codec_choice(sources.client.settings.video.codec);
     // "Automatic" asks for the best codec there is, as a share does.
@@ -610,7 +604,7 @@ pub(super) fn encoder(sources: &Sources) -> String {
         CodecChoice::H264 => Codec::H264,
     };
     survey.preferring(wanted).map_or_else(
-        || VideoSettings::NO_ENCODER.to_owned(),
+        || VideoSettings::no_encoder().to_owned(),
         |probed| text::probed_encoder(choice == CodecChoice::Automatic, probed),
     )
 }
@@ -814,7 +808,7 @@ mod tests {
         assert!(state.voice_rooms[0].streams.is_empty());
         assert_eq!(
             state.video.encoder,
-            VideoSettings::LOOKING_FOR_ENCODER,
+            VideoSettings::looking_for_encoder(),
             "not the encoder of a share before it is live"
         );
     }
@@ -1080,7 +1074,7 @@ mod tests {
         );
         // Statistics without an encoder name none: the page says what
         // the machine has, once the engine has looked.
-        assert_eq!(state.video.encoder, VideoSettings::LOOKING_FOR_ENCODER);
+        assert_eq!(state.video.encoder, VideoSettings::looking_for_encoder());
         // Nothing holds the share: its tile says what it is.
         assert_eq!(state.voice_rooms[0].streams[0].note, "");
     }

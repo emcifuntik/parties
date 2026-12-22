@@ -17,6 +17,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{Member, MemberGroup, Presence, name_matches},
+    msg,
     theme::{
         Animated, Exit, TextRole, Tokens,
         metrics::PANEL_PADDING,
@@ -122,7 +123,7 @@ fn search_field(tokens: &Tokens, model: &ShellModel) -> Row {
             model.member_search_signal(),
         )
         .id("member-search-input")
-        .placeholder("Search members")
+        .placeholder(msg::members_search())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0),
@@ -211,7 +212,7 @@ fn show_more(tokens: &Tokens, hidden: u32) -> Row {
         .child(text(
             TextRole::Control,
             tokens.text_secondary,
-            &format!("Show {hidden} more"),
+            &msg::members_show_more(hidden),
         ))
         .child(icon(Icon::CaretDown, 11.0, tokens.text_muted))
 }

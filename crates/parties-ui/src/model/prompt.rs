@@ -2,6 +2,7 @@
 //! question before something that cannot be taken back.
 
 use super::{AdminChannel, KeyKind, MessageId, NewJoinCode, PartyId, Picker, UserId};
+use crate::msg;
 
 /// A small dialog over the window. One is open at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,7 +69,7 @@ impl CreateChannel {
         Self {
             voice,
             name: String::new(),
-            user_limit: "No limit".to_owned(),
+            user_limit: msg::room_no_limit().to_owned(),
             private: false,
         }
     }
@@ -114,16 +115,16 @@ pub struct Nickname {
 impl Nickname {
     pub fn title(&self) -> String {
         match &self.of {
-            NicknameOf::Member { current, .. } => format!("Nickname of {current}"),
-            NicknameOf::Own { party_name, .. } => format!("Your name in {party_name}"),
+            NicknameOf::Member { current, .. } => msg::nickname_title(current),
+            NicknameOf::Own { party_name, .. } => msg::nickname_title_own(party_name),
         }
     }
 
     /// The line under the field: what an empty field means.
     pub fn hint(&self) -> &'static str {
         match self.of {
-            NicknameOf::Member { .. } => "Only this party sees it. Empty keeps the name they have.",
-            NicknameOf::Own { .. } => "Only this party sees it. Empty uses your display name.",
+            NicknameOf::Member { .. } => msg::nickname_hint(),
+            NicknameOf::Own { .. } => msg::nickname_hint_own(),
         }
     }
 }
@@ -146,12 +147,9 @@ impl Confirm {
     pub fn leave(party: &str) -> Self {
         Self {
             action: ConfirmAction::LeaveParty,
-            title: format!("Leave {party}?"),
-            body: format!(
-                "{party} ends your membership: your roles go, and you need a new join code \
-                 to come back. Your messages stay."
-            ),
-            accept: "Leave".to_owned(),
+            title: msg::confirm_leave_title(party),
+            body: msg::confirm_leave_body(party),
+            accept: msg::confirm_leave().to_owned(),
         }
     }
 
@@ -160,12 +158,9 @@ impl Confirm {
     pub fn leave_unreachable(id: PartyId, party: &str) -> Self {
         Self {
             action: ConfirmAction::ForgetParty(id),
-            title: format!("Leave {party}?"),
-            body: format!(
-                "{party} cannot be reached, so you stay a member there. The party is only \
-                 removed from this device."
-            ),
-            accept: "Remove from this device".to_owned(),
+            title: msg::confirm_leave_title(party),
+            body: msg::confirm_leave_unreachable_body(party),
+            accept: msg::confirm_leave_unreachable().to_owned(),
         }
     }
 
@@ -173,12 +168,9 @@ impl Confirm {
     pub fn forget(id: PartyId, party: &str) -> Self {
         Self {
             action: ConfirmAction::ForgetParty(id),
-            title: format!("Remove {party} from this device?"),
-            body: format!(
-                "You stay a member of {party}: only this device forgets it. A join code \
-                 brings it back."
-            ),
-            accept: "Remove".to_owned(),
+            title: msg::confirm_forget_title(party),
+            body: msg::confirm_forget_body(party),
+            accept: msg::common_remove().to_owned(),
         }
     }
 }
@@ -187,15 +179,15 @@ impl Confirm {
     /// "Remove" of a key of "Your keys": the parties stop taking the key,
     /// and this device forgets it.
     pub fn remove_key(key: u32, name: &str, kind: KeyKind) -> Self {
-        let left = match kind {
-            KeyKind::Passkey => "The passkey itself stays with its provider: delete it there too.",
-            KeyKind::HardwareKey => "The hardware key itself keeps what is on it.",
+        let body = match kind {
+            KeyKind::Passkey => msg::confirm_remove_passkey_body(),
+            KeyKind::HardwareKey => msg::confirm_remove_hardware_key_body(),
         };
         Self {
             action: ConfirmAction::RemoveKey(key),
-            title: format!("Remove {name}?"),
-            body: format!("Your parties stop taking this key, and this device forgets it. {left}"),
-            accept: "Remove".to_owned(),
+            title: msg::confirm_remove_key_title(name),
+            body: body.to_owned(),
+            accept: msg::common_remove().to_owned(),
         }
     }
 
@@ -204,11 +196,9 @@ impl Confirm {
     pub fn use_another_identity() -> Self {
         Self {
             action: ConfirmAction::RemoveIdentity,
-            title: "Use another identity?".to_owned(),
-            body: "Your key is removed from this device. Unless you keep its recovery \
-                   phrase, it is lost, and with it your membership of every party."
-                .to_owned(),
-            accept: "Remove my key".to_owned(),
+            title: msg::confirm_identity_title().to_owned(),
+            body: msg::confirm_identity_body().to_owned(),
+            accept: msg::confirm_identity().to_owned(),
         }
     }
 
@@ -217,12 +207,9 @@ impl Confirm {
     pub fn restart_in_a_call(version: &str) -> Self {
         Self {
             action: ConfirmAction::RestartToUpdate,
-            title: "Leave the call and update?".to_owned(),
-            body: format!(
-                "Parties closes to install version {version} and opens again. You leave the \
-                 voice room you are in."
-            ),
-            accept: "Leave and restart".to_owned(),
+            title: msg::confirm_update_title().to_owned(),
+            body: msg::confirm_update_body(version),
+            accept: msg::confirm_update().to_owned(),
         }
     }
 }

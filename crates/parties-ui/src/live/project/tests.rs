@@ -892,7 +892,7 @@ fn what_has_no_source_is_neutral() {
     assert_eq!(state.me.streams, Streams::default());
     assert_eq!(state.voice.input_level, 0.0);
     // The engine has not said yet which encoders the machine has.
-    assert_eq!(state.video.encoder, VideoSettings::LOOKING_FOR_ENCODER);
+    assert_eq!(state.video.encoder, VideoSettings::looking_for_encoder());
     assert_eq!(state.profile.picture, None);
     assert!(state.me.avatar.picture.is_none());
 }

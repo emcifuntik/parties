@@ -16,6 +16,7 @@ use crate::model::{
     AdminChannel, ChannelOverride, ConfirmAction, JoinQr, Nickname, NicknameOf, PartyAdmin, Prompt,
     Role, RoleId, RoleKind, Roles, UserId,
 };
+use crate::msg;
 
 /// The name of a member: of the directory, or of a page the user loaded.
 pub(super) fn name_of(view: &ViewState, data: &PartyData, party: u64, user: u64) -> String {
@@ -27,7 +28,7 @@ pub(super) fn name_of(view: &ViewState, data: &PartyData, party: u64, user: u64)
             .get(&party)
             .and_then(|pages| pages.members.get(&user))
             .map(|member| PartyData::name_of(member).to_owned())
-            .unwrap_or_else(|| "this member".to_owned()),
+            .unwrap_or_else(|| msg::member_unnamed().to_owned()),
     }
 }
 
@@ -94,7 +95,7 @@ pub(super) fn delete_role(
         party,
         session,
         PartyRequest::DeleteRole(v2::DeleteRole { role_id: role.id.0 }),
-        format!("delete the role {}", role.name),
+        msg::failed_delete_role(&role.name),
         Then::Nothing,
     )]
 }
@@ -120,19 +121,14 @@ fn ask_delete_role(view: &mut ViewState, data: &PartyData) {
         .cloned()
         .collect();
     let body = match (role.member_count, lowest_role(&others)) {
-        (0, _) | (_, None) => {
-            "Nobody holds it. Channels lose the overrides they have for it.".to_owned()
-        }
-        (holders, Some(fallback)) => format!(
-            "Its {holders} holders keep {}. Channels lose the overrides they have for it.",
-            fallback.name
-        ),
+        (0, _) | (_, None) => msg::delete_role_nobody().to_owned(),
+        (holders, Some(fallback)) => msg::delete_role_holders(holders, &fallback.name),
     };
     view.prompt = Some(confirm(
         ConfirmAction::DeleteRole,
-        format!("Delete {}?", role.name),
+        msg::delete_role_title(&role.name),
         &body,
-        "Delete",
+        msg::common_delete(),
     ));
 }
 
@@ -149,17 +145,16 @@ fn ask_remove(view: &mut ViewState, data: &PartyData, party: u64, user: u64, ban
     view.prompt = Some(if ban {
         confirm(
             ConfirmAction::Ban(crate::model::UserId(user)),
-            format!("Ban {name}?"),
-            "They leave the party now, and their key cannot join again, even with a valid \
-             join code.",
-            "Ban",
+            msg::ban_title(&name),
+            msg::ban_body(),
+            msg::ban_accept(),
         )
     } else {
         confirm(
             ConfirmAction::Kick(crate::model::UserId(user)),
-            format!("Kick {name}?"),
-            "They leave the party now. They can come back with a new join code.",
-            "Kick",
+            msg::kick_title(&name),
+            msg::kick_body(),
+            msg::kick_accept(),
         )
     });
 }
@@ -199,7 +194,7 @@ fn save_role(
         && update.permissions.is_none()
         && update.hoisted.is_none()
         && update.mentionable.is_none();
-    let doing = format!("save the role {}", saved.name);
+    let failed = msg::failed_save_role(&saved.name);
     // The draft stays as edited: it reads as saved once the party says the
     // role is what the draft is.
     set_draft(view, Some(role));
@@ -210,7 +205,7 @@ fn save_role(
         party,
         session,
         PartyRequest::UpdateRole(update),
-        doing,
+        failed,
         Then::Nothing,
     )]
 }
@@ -270,7 +265,7 @@ fn commit_profile(
         party,
         session,
         PartyRequest::UpdateServerSettings(Box::new(update)),
-        "change the party's profile",
+        msg::failed_save_party_profile(),
         Then::Nothing,
     )]
 }
@@ -307,7 +302,7 @@ fn commit_channel(
         party,
         session,
         PartyRequest::UpdateChannel(update),
-        "save the channel",
+        msg::failed_save_channel(),
         Then::Nothing,
     )]
 }
@@ -366,7 +361,7 @@ fn set_override(
         party,
         session,
         request,
-        "change the overrides of the channel",
+        msg::failed_save_overrides(),
         Then::Nothing,
     )]
 }
@@ -402,7 +397,7 @@ fn move_role(
                 .map(|role| role.id.0)
                 .collect(),
         }),
-        format!("move the role {name}"),
+        msg::failed_move_role(&name),
         Then::Nothing,
     )]
 }
@@ -493,17 +488,17 @@ pub(super) fn route(
             Vec::new()
         }
         AdminCommand::MoveRole { up } => move_role(view, data, party, session, up),
-        AdminCommand::CopyPartyAddress => copy(data.address.to_string(), "Address copied"),
+        AdminCommand::CopyPartyAddress => copy(data.address.to_string(), msg::copied_address()),
         // The fingerprint as the page shows it: what two people compare.
         AdminCommand::CopyPartyKey => copy(
             text::short_fingerprint(&data.server_key.fingerprint()),
-            "Key fingerprint copied",
+            msg::copied_party_fingerprint(),
         ),
         AdminCommand::CopyNewJoinCode => new_code(view)
-            .map(|code| copy(code.code.clone(), "Join code copied"))
+            .map(|code| copy(code.code.clone(), msg::copied_join_code()))
             .unwrap_or_default(),
         AdminCommand::CopyJoinLink => new_code(view)
-            .map(|code| copy(code.link.clone(), "Join link copied"))
+            .map(|code| copy(code.link.clone(), msg::copied_join_link()))
             .unwrap_or_default(),
 
         AdminCommand::SelectRole(role) => {
@@ -560,10 +555,10 @@ pub(super) fn route(
             party,
             session,
             PartyRequest::CreateRole(v2::CreateRole {
-                name: "New role".to_owned(),
+                name: msg::role_new_name().to_owned(),
                 ..v2::CreateRole::default()
             }),
-            "create a role",
+            msg::failed_create_role(),
             Then::EditNewRole,
         )],
         AdminCommand::DeleteRole => {
@@ -584,11 +579,7 @@ pub(super) fn route(
                     user_id: user.0,
                     role_id: role.id.0,
                 }),
-                format!(
-                    "take the role {} from {}",
-                    role.name,
-                    name_of(view, data, party, user.0)
-                ),
+                msg::failed_take_role(&role.name, &name_of(view, data, party, user.0)),
                 Then::Nothing,
             )]
         }
@@ -621,9 +612,9 @@ pub(super) fn route(
                     muted: on,
                 }),
                 if on {
-                    format!("mute {name}")
+                    msg::failed_mute_member(&name)
                 } else {
-                    format!("unmute {name}")
+                    msg::failed_unmute_member(&name)
                 },
                 Then::Nothing,
             )]
@@ -694,7 +685,7 @@ pub(super) fn route(
                 party,
                 session,
                 PartyRequest::RevokeJoinCode(v2::RevokeJoinCode { join_code_id: id }),
-                "revoke the join code",
+                msg::failed_revoke_code(),
                 Then::Refetch(PageKind::JoinCodes),
             )]
         }
@@ -728,7 +719,7 @@ pub(super) fn route(
                 party,
                 session,
                 PartyRequest::UnbanMember(v2::UnbanMember { ban_id: id }),
-                "lift the ban",
+                msg::failed_unban(),
                 Then::Refetch(PageKind::Bans),
             )]
         }

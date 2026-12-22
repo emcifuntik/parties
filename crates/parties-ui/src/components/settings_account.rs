@@ -28,6 +28,7 @@ use crate::{
     model::{
         IdentityCard, KeyEntry, KeyKind, KeyStorage, Keys, PartyIcon, PartyName, Profile, SelfState,
     },
+    msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
@@ -118,13 +119,13 @@ fn picture_card(tokens: &Tokens, model: &ShellModel, me: &SelfState, profile: &P
     let mut about = Column::new().flex(1.0).spacing(4.0).child(text(
         TextRole::HeadingPage,
         tokens.text,
-        "Picture",
+        msg::profile_picture(),
     ));
     // "Remove" is there only while there is a picture. It stands before
     // the other button and fades as it comes and goes: the button that
     // stays keeps its place at the edge of the card.
     let mut buttons = Row::new().spacing(8.0).keeps_leaving();
-    let change = icon_text_button(tokens, Icon::Image, "Change picture")
+    let change = icon_text_button(tokens, Icon::Image, msg::profile_change_picture())
         .id("profile-change-picture")
         .key("change")
         .height(BUTTON)
@@ -136,13 +137,13 @@ fn picture_card(tokens: &Tokens, model: &ShellModel, me: &SelfState, profile: &P
                     paragraph(
                         TextRole::Detail,
                         tokens.text_muted,
-                        "Stored on this device. A party asks for it only when it has changed.",
+                        msg::profile_picture_hint(),
                     )
                     .width(FILL),
                 )
                 .child(text(TextRole::Code, tokens.text_muted, file).id("profile-picture-file"));
             buttons = buttons.child(
-                button(tokens, "Remove")
+                button(tokens, msg::common_remove())
                     .id("profile-remove-picture")
                     .key("remove")
                     .entering(tokens.motion, Enter::Fade)
@@ -155,7 +156,7 @@ fn picture_card(tokens: &Tokens, model: &ShellModel, me: &SelfState, profile: &P
                 paragraph(
                     TextRole::Detail,
                     tokens.text_muted,
-                    "No picture. Parties show your initials.",
+                    msg::profile_no_picture(),
                 )
                 .id("profile-no-picture")
                 .width(FILL),
@@ -197,8 +198,8 @@ fn party_name_row(tokens: &Tokens, model: &ShellModel, profile: &Profile, name: 
         (tokens.card, tokens.text_secondary)
     };
     let (kind, value) = match &name.nickname {
-        Some(nickname) => ("Nickname", nickname.as_str()),
-        None => ("Display name", profile.display_name.as_str()),
+        Some(nickname) => (msg::profile_nickname(), nickname.as_str()),
+        None => (msg::profile_display_name(), profile.display_name.as_str()),
     };
     Row::new()
         .id(format!("profile-party-{}", name.party.0))
@@ -265,14 +266,14 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
             model.display_name_signal(),
         )
         .id("profile-display-name-input")
-        .placeholder("Your name")
+        .placeholder(msg::profile_name_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0),
         move || commit.dispatch(Command::CommitDisplayName),
     ));
     let display_name = Column::new()
-        .child(field_label(tokens, "Display name"))
+        .child(field_label(tokens, msg::profile_display_name()))
         .child(Spacer::new().height(LABEL_GAP))
         .child(input)
         .child(Spacer::new().height(8.0))
@@ -280,7 +281,7 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
             paragraph(
                 TextRole::Caption,
                 tokens.text_muted,
-                "Tip: double-click your own name anywhere in the app to rename yourself.",
+                msg::profile_rename_tip(),
             )
             .width(FILL)
             .min_height(LABEL),
@@ -293,7 +294,7 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
         .collect();
     let list_height = boxed_list_height(rows.len(), NAME_ROW);
     let names = Column::new()
-        .child(field_label(tokens, "Names in your parties"))
+        .child(field_label(tokens, msg::profile_party_names()))
         .child(Spacer::new().height(LABEL_GAP))
         .child(boxed_list(tokens, "profile-party-names", rows));
 
@@ -301,7 +302,7 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
     card(
         tokens,
         "settings-name",
-        "Name",
+        msg::profile_name(),
         None,
         None,
         body,
@@ -331,7 +332,7 @@ const fn storage_icon(storage: KeyStorage) -> Icon {
 fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -> Stack {
     let hover = tokens.control_hover.fill;
     let fingerprint = Column::new()
-        .child(field_label(tokens, "Fingerprint"))
+        .child(field_label(tokens, msg::keys_fingerprint()))
         .child(Spacer::new().height(LABEL_GAP))
         .child(
             Row::new()
@@ -366,7 +367,7 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
                 )),
         );
     let storage = Column::new()
-        .child(field_label(tokens, "Storage"))
+        .child(field_label(tokens, msg::keys_storage()))
         .child(Spacer::new().height(LABEL_GAP))
         .child(
             Row::new()
@@ -381,7 +382,7 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
                         .flex(1.0),
                 )
                 .child(
-                    button(tokens, "Show recovery phrase")
+                    button(tokens, msg::keys_show_phrase())
                         .id("keys-show-recovery-phrase")
                         .on_click(model.command(Command::ShowRecoveryPhrase)),
                 ),
@@ -389,12 +390,10 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
     card(
         tokens,
         "settings-identity",
-        "Your identity",
+        msg::keys_identity(),
+        Some(msg::keys_identity_hint()),
         Some(
-            "Each party knows you by your key. This is its fingerprint: compare it with a friend to check it is really you.",
-        ),
-        Some(
-            button(tokens, "Use another identity")
+            button(tokens, msg::keys_use_another())
                 .id("keys-use-another-identity")
                 .on_click(model.command(Command::UseAnotherIdentity))
                 .into(),
@@ -439,7 +438,7 @@ fn key_row(tokens: &Tokens, model: &ShellModel, key: &KeyEntry) -> Row {
                 .child(paragraph(TextRole::Caption, tokens.text_muted, &key.detail).width(FILL)),
         )
         .child(
-            button(tokens, "Remove")
+            button(tokens, msg::common_remove())
                 .id(format!("key-{}-remove", key.id))
                 .on_click(model.command(Command::RemoveKey(key.id))),
         )
@@ -466,11 +465,11 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
                 .child(text(
                     TextRole::LabelStrong,
                     tokens.on_accent,
-                    "Add a passkey",
+                    msg::keys_add_passkey(),
                 )),
         )
         .child(
-            icon_text_button(tokens, Icon::Plus, "Add a hardware key")
+            icon_text_button(tokens, Icon::Plus, msg::keys_add_hardware())
                 .id("keys-add-hardware-key")
                 .height(HEAD_BUTTON)
                 .on_click(model.command(Command::AddHardwareKey)),
@@ -499,7 +498,7 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
             paragraph(
                 TextRole::Caption,
                 tokens.text_secondary,
-                "Keep at least two keys or a recovery phrase. Losing your only key locks you out.",
+                msg::keys_keep_two(),
             )
             .flex(1.0),
         ),
@@ -508,10 +507,8 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
     card(
         tokens,
         "settings-keys",
-        "Your keys",
-        Some(
-            "Any of these keys signs you in. A new key is linked to each party the next time you connect.",
-        ),
+        msg::keys_title(),
+        Some(msg::keys_hint()),
         Some(add),
         list_height.max(NOTICE),
         split(

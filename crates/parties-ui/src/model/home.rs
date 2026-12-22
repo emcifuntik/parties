@@ -2,6 +2,7 @@
 //! "Add a party" card.
 
 use super::{Avatar, PartyIcon, PartyId, Picture};
+use crate::msg;
 
 /// What the Home view shows besides the user's own profile, which is
 /// [`SelfState`](super::SelfState).
@@ -100,11 +101,11 @@ pub enum KeyStorage {
 
 impl KeyStorage {
     /// The line under the fingerprint.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Device => "Key kept on this device",
-            Self::HardwareKey => "Signed in with a hardware key",
-            Self::Passkey => "Key kept in a passkey",
+            Self::Device => msg::home_key_device(),
+            Self::HardwareKey => msg::home_key_hardware(),
+            Self::Passkey => msg::home_key_passkey(),
         }
     }
 }
@@ -153,16 +154,20 @@ pub enum JoinHolds {
 impl JoinHolds {
     /// What the dialog says about a code that is none, when the check of
     /// its symbols failed.
-    pub const TYPING_MISTAKE: &'static str =
-        "This code has a typing mistake. Compare it with the one you were given.";
+    pub fn typing_mistake() -> &'static str {
+        msg::join_typing_mistake()
+    }
 
     /// The line about the key: the same for every whole code, since a code
     /// always names the party's key, by a hash of it.
-    pub const KEY_LINE: &'static str =
-        "The code names the party's key: a server with another key is refused.";
+    pub fn key_line() -> &'static str {
+        msg::join_key_line()
+    }
 
     /// The line under the key line of a code without a secret.
-    pub const ADDRESS_ONLY_LINE: &'static str = "This code only says where the party is. It lets you in if you are a member already, or if anyone may join the party.";
+    pub fn address_only_line() -> &'static str {
+        msg::join_address_only()
+    }
 
     /// Whether the text is a whole join code.
     pub const fn is_party(&self) -> bool {

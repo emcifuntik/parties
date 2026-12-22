@@ -20,15 +20,16 @@ use super::{
     list_popup::opens_list,
     party_settings::{list_field, plain_button, primary_button},
     settings_voice::field_label,
-    surface::{FILL, scrollbar, surfaced},
+    surface::{FILL, scrollbar, sentence, surfaced},
 };
 use crate::{
     commands::Command,
     model::{CameraChoice, CameraMenu, ListField},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::text,
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -154,7 +155,7 @@ fn cameras(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) -> Element {
                 text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "Connect one, then look again.",
+                    msg::camera_connect_one(),
                 )
                 .id("camera-empty-hint"),
             );
@@ -213,13 +214,13 @@ fn formats(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) -> Row {
         .width(FILL)
         .spacing(12.0)
         .child(field(
-            "Resolution",
+            msg::share_resolution(),
             "camera-resolution",
             ListField::MenuCameraResolution,
             &menu.resolution,
         ))
         .child(field(
-            "Frame rate",
+            msg::share_frame_rate(),
             "camera-frame-rate",
             ListField::MenuCameraFrameRate,
             &menu.frame_rate,
@@ -230,7 +231,6 @@ fn formats(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) -> Row {
 pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) -> Column {
     let mut column = Column::new()
         .width(FILL)
-        .height(FILL)
         .padding(PADDING)
         .child(
             Row::new()
@@ -238,7 +238,7 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) ->
                 .height(24.0)
                 .align_items(Alignment::Center)
                 .child(
-                    text(TextRole::HeadingPage, tokens.text, "Turn on your camera")
+                    text(TextRole::HeadingPage, tokens.text, msg::camera_title())
                         .id("camera-title"),
                 )
                 .child(Spacer::new().flex(1.0))
@@ -256,33 +256,25 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) ->
                 ),
         )
         .child(Spacer::new().height(6.0))
-        .child(
-            Row::new()
-                .height(20.0)
-                .align_items(Alignment::Center)
-                .child(
-                    text(
-                        TextRole::Body,
-                        tokens.text_secondary,
-                        &format!("Everyone in {} will see it.", menu.room),
-                    )
-                    .id("camera-room"),
-                ),
-        )
+        .child(sentence(
+            20.0,
+            paragraph(
+                TextRole::Body,
+                tokens.text_secondary,
+                &msg::camera_everyone_sees(&menu.room),
+            )
+            .id("camera-room"),
+        ))
         .child(Spacer::new().height(4.0))
-        .child(
-            Row::new()
-                .height(18.0)
-                .align_items(Alignment::Center)
-                .child(
-                    text(
-                        TextRole::Caption,
-                        tokens.text_muted,
-                        &super::share_picker::still_line(&menu.room),
-                    )
-                    .id("camera-still"),
-                ),
-        )
+        .child(sentence(
+            18.0,
+            paragraph(
+                TextRole::Caption,
+                tokens.text_muted,
+                &super::share_picker::still_line(&menu.room),
+            )
+            .id("camera-still"),
+        ))
         .child(Spacer::new().height(16.0))
         .child(cameras(tokens, model, menu));
     // Without a camera there is nothing to start, and no format to choose.
@@ -302,9 +294,9 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) ->
                 tokens,
                 "camera-cancel",
                 if menu.cameras.is_empty() {
-                    "Close"
+                    msg::common_close()
                 } else {
-                    "Cancel"
+                    msg::common_cancel()
                 },
             )
             .height(FIELD)
@@ -312,9 +304,14 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) ->
         );
     if can_start {
         buttons = buttons.child(
-            primary_button(tokens, "camera-start", Some(Icon::Camera), "Start camera")
-                .height(FIELD)
-                .on_click(model.command(Command::StartCamera)),
+            primary_button(
+                tokens,
+                "camera-start",
+                Some(Icon::Camera),
+                msg::camera_start(),
+            )
+            .height(FIELD)
+            .on_click(model.command(Command::StartCamera)),
         );
     }
     column.child(Spacer::new().height(20.0)).child(buttons)

@@ -57,6 +57,7 @@ use crate::model::{
     Prompt, RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage,
     TrustDialog, TrustKind, UpdateChannel, UpdateState, View, VoiceBlockMenu,
 };
+use crate::msg;
 
 /// The first step of the first run. The key lives on this device until
 /// the user chooses another home for it.
@@ -103,14 +104,14 @@ pub(super) fn ask(
     party: u64,
     session: &SessionSource,
     request: PartyRequest,
-    doing: impl Into<String>,
+    failed: impl Into<String>,
     then: Then,
 ) -> Effect {
     Effect::Request(Box::new(Ask {
         session: session.key,
         party,
         request,
-        doing: doing.into(),
+        failed: failed.into(),
         then,
     }))
 }
@@ -354,23 +355,41 @@ pub fn meter_effect(was: bool, view: &ViewState) -> Option<Effect> {
 /// What a change of the engine's audio makes the window say: a device the
 /// user chose that is not there any more, a direction that does not open.
 pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData, now_ms: i64) {
-    for (what, before, after) in [
-        ("microphone", &before.input, &after.input),
-        ("speakers", &before.output, &after.output),
+    for (microphone, before, after) in [
+        (true, &before.input, &after.input),
+        (false, &before.output, &after.output),
     ] {
         if after.problem == before.problem {
             continue;
         }
         match &after.problem {
             Some(DeviceProblem::FellBack { wanted, .. }) => view.failed(
-                format!("{wanted} is not there. The default {what} is used instead."),
+                if microphone {
+                    msg::microphone_fell_back(wanted)
+                } else {
+                    msg::speakers_fell_back(wanted)
+                },
                 now_ms,
             ),
             Some(DeviceProblem::Unavailable(_) | DeviceProblem::UnsupportedRate(_)) => {
-                view.failed(format!("The {what} cannot be used."), now_ms);
+                view.failed(
+                    if microphone {
+                        msg::microphone_unusable()
+                    } else {
+                        msg::speakers_unusable()
+                    },
+                    now_ms,
+                );
             }
             Some(DeviceProblem::ListFailed(_)) => {
-                view.failed(format!("The {what} could not be listed."), now_ms);
+                view.failed(
+                    if microphone {
+                        msg::microphone_not_listed()
+                    } else {
+                        msg::speakers_not_listed()
+                    },
+                    now_ms,
+                );
             }
             None => {}
         }
@@ -557,7 +576,7 @@ fn set_nickname(view: &ViewState, sources: &Sources, nickname: Nickname) -> Vec<
                         user_id: session.data.user_id,
                         nickname: wanted.clone().unwrap_or_default(),
                     }),
-                    format!("change your name in {party_name}"),
+                    msg::failed_change_own_name(&party_name),
                     Then::KeepNickname(wanted),
                 )],
                 // Nobody to tell: the record keeps it for the next sign-in
@@ -584,7 +603,7 @@ fn set_nickname(view: &ViewState, sources: &Sources, nickname: Nickname) -> Vec<
                     user_id: user.0,
                     nickname: typed.clone(),
                 }),
-                format!("change the nickname of {current}"),
+                msg::failed_change_nickname(&current),
                 if own {
                     Then::KeepNickname(Some(typed))
                 } else {
@@ -653,9 +672,9 @@ fn move_channel(
             channel_ids,
         }),
         if kind == ChannelKind::Voice {
-            "move the room"
+            msg::failed_move_room()
         } else {
-            "move the channel"
+            msg::failed_move_channel()
         },
         Then::Nothing,
     )]
@@ -703,10 +722,10 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                 view.prompt = Some(Prompt::CreateChannel(create));
                 return Vec::new();
             }
-            let (kind, doing) = if create.voice {
-                (ChannelKind::Voice, "create the room")
+            let (kind, failed) = if create.voice {
+                (ChannelKind::Voice, msg::failed_create_room())
             } else {
-                (ChannelKind::Text, "create the channel")
+                (ChannelKind::Text, msg::failed_create_channel())
             };
             // A private channel is hidden from `everyone` in the request that
             // makes it: no member sees it for a moment. The party lets the
@@ -735,7 +754,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                     overwrites,
                     ..v2::CreateChannel::default()
                 }),
-                doing,
+                failed,
                 Then::NewChannel,
             )]
         }
@@ -757,9 +776,9 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                         ..v2::UpdateChannel::default()
                     }),
                     if voice {
-                        "rename the room"
+                        msg::failed_rename_room()
                     } else {
-                        "rename the channel"
+                        msg::failed_rename_channel()
                     },
                     Then::Nothing,
                 )],
@@ -790,7 +809,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                 party,
                 session,
                 PartyRequest::KickMember(v2::KickMember { user_id: user.0 }),
-                format!("kick {}", admin::name_of(view, data, party, user.0)),
+                msg::failed_kick(&admin::name_of(view, data, party, user.0)),
                 Then::Nothing,
             )],
             ConfirmAction::Ban(user) => vec![ask(
@@ -800,7 +819,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                     user_id: user.0,
                     ..v2::BanMember::default()
                 }),
-                format!("ban {}", admin::name_of(view, data, party, user.0)),
+                msg::failed_ban(&admin::name_of(view, data, party, user.0)),
                 Then::Refetch(super::effect::PageKind::Bans),
             )],
             ConfirmAction::DeleteRole => admin::delete_role(view, data, party, session),
@@ -810,9 +829,9 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
                     session,
                     PartyRequest::DeleteChannel(v2::DeleteChannel { channel_id: row.id }),
                     if matches!(channel, AdminChannel::Voice(_)) {
-                        "delete the room"
+                        msg::failed_delete_room()
                     } else {
-                        "delete the channel"
+                        msg::failed_delete_channel()
                     },
                     Then::Nothing,
                 )],
@@ -854,21 +873,16 @@ fn ask_prompt(view: &mut ViewState, sources: &Sources, command: &Command) -> Vec
         }),
         Command::AskDeleteChannel(channel) => name_of(*channel).map(|name| {
             let (title, body) = match channel {
-                AdminChannel::Voice(_) => (
-                    format!("Delete {name}?"),
-                    "Everyone in the room is disconnected from it. Its settings and its \
-                     overrides are gone for good.",
-                ),
-                AdminChannel::Text(_) => (
-                    format!("Delete #{name}?"),
-                    "Its messages and files are deleted for everyone. This cannot be undone.",
-                ),
+                AdminChannel::Voice(_) => (msg::delete_room_title(&name), msg::delete_room_body()),
+                AdminChannel::Text(_) => {
+                    (msg::delete_channel_title(&name), msg::delete_channel_body())
+                }
             };
             confirm(
                 ConfirmAction::DeleteChannel(*channel),
                 title,
                 body,
-                "Delete",
+                msg::common_delete(),
             )
         }),
         // An owner cannot leave a party. A party that cannot be reached
@@ -917,7 +931,7 @@ pub(super) fn make_code(
                 .collect(),
             ..v2::CreateJoinCode::default()
         }),
-        "create a join code",
+        msg::failed_create_code(),
         then,
     )
 }
@@ -961,7 +975,7 @@ fn page_fetches(
                 party,
                 session,
                 PartyRequest::FetchServerStats(v2::FetchServerStats {}),
-                "load the statistics",
+                msg::failed_load_statistics(),
                 Then::KeepStats,
             )]
         }
@@ -1022,7 +1036,7 @@ fn show_party_settings(
 
 /// A request for every session that is connected: what the user is, not
 /// what they are in one party.
-fn everywhere(sources: &Sources, doing: &str, request: impl Fn() -> PartyRequest) -> Vec<Effect> {
+fn everywhere(sources: &Sources, failed: &str, request: impl Fn() -> PartyRequest) -> Vec<Effect> {
     sources
         .sessions
         .iter()
@@ -1032,7 +1046,7 @@ fn everywhere(sources: &Sources, doing: &str, request: impl Fn() -> PartyRequest
                 session.party?,
                 session,
                 request(),
-                doing,
+                failed,
                 Then::Nothing,
             ))
         })
@@ -1230,7 +1244,7 @@ fn restore_identity(view: &mut ViewState) -> Vec<Effect> {
         RestoreMethod::KeyFile => return Vec::new(),
     }
     if restore.words().len() < PHRASE_WORDS {
-        restore.error = Some(format!("A recovery phrase has {PHRASE_WORDS} words."));
+        restore.error = Some(msg::phrase_word_count().to_owned());
         return Vec::new();
     }
     restore.error = None;
@@ -1530,10 +1544,10 @@ pub fn route(
         }
         Command::CopyRecoveryPhrase => match (&view.onboarding, &view.key_dialog) {
             (Some(Onboarding::Backup(backup)), _) => {
-                copy(backup.words.join(" "), "Recovery phrase copied")
+                copy(backup.words.join(" "), msg::copied_phrase())
             }
             (_, Some(KeyDialog::RecoveryPhrase(words))) => {
-                copy(words.join(" "), "Recovery phrase copied")
+                copy(words.join(" "), msg::copied_phrase())
             }
             _ => Vec::new(),
         },
@@ -1565,7 +1579,7 @@ pub fn route(
                     user_id: session.data.user_id,
                     nickname: nickname.clone().unwrap_or_default(),
                 }),
-                "change your name here",
+                msg::failed_change_name_here(),
                 Then::KeepNickname(nickname),
             )]
         }
@@ -1603,7 +1617,7 @@ pub fn route(
             let mut effects = save(sources, |settings| {
                 settings.app.do_not_disturb = presence == Presence::DoNotDisturb;
             });
-            effects.extend(everywhere(sources, "change your status", || {
+            effects.extend(everywhere(sources, msg::failed_change_status(), || {
                 PartyRequest::SetPresence(v2::SetPresence {
                     presence: wire_presence(presence) as i32,
                 })
@@ -1769,7 +1783,7 @@ pub fn route(
                 settings.account.display_name.clone_from(&name);
             });
             if !effects.is_empty() {
-                effects.extend(everywhere(sources, "change your name", || {
+                effects.extend(everywhere(sources, msg::failed_change_name(), || {
                     PartyRequest::UpdateProfile(v2::UpdateProfile {
                         display_name: Some(name.clone()),
                         picture_sha512: None,
@@ -1975,18 +1989,18 @@ pub fn route(
             .identity
             .as_ref()
             .and_then(|identity| identity.fingerprint.as_ref())
-            .map(|fingerprint| copy(fingerprint.to_string(), "Fingerprint copied"))
+            .map(|fingerprint| copy(fingerprint.to_string(), msg::copied_fingerprint()))
             .unwrap_or_default(),
         Command::CopyPartyKey => match &view.trust {
             Some(TrustDialog {
                 kind: TrustKind::FirstContact { fingerprint, .. },
                 ..
-            }) => copy(fingerprint.clone(), "Party key copied"),
+            }) => copy(fingerprint.clone(), msg::copied_party_key()),
             Some(TrustDialog {
                 kind:
                     TrustKind::KeyChanged { presented, .. } | TrustKind::NewKeyInCode { named: presented, .. },
                 ..
-            }) => copy(presented.clone(), "Party key copied"),
+            }) => copy(presented.clone(), msg::copied_party_key()),
             None => Vec::new(),
         },
         Command::ShowPartySettings(page) => show_party_settings(view, sources, page),

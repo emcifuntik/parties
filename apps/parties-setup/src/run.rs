@@ -11,6 +11,7 @@ use parties_update::desktop::{CLIENT_EXE, Record, START_WITH_SYSTEM_OPTION};
 use crate::args::Args;
 use crate::install::{InstallError, Installed, install};
 use crate::system::{StillRuns, System};
+use crate::texts::msg;
 use crate::uninstall::{UninstallError, uninstall};
 
 /// How long a client is waited for by somebody who looks at the screen.
@@ -95,11 +96,10 @@ const fn patience(args: &Args) -> Duration {
 }
 
 fn put(system: &System<'_>, talk: &dyn Talk, args: &Args, package: &[u8]) -> Exit {
-    const TITLE: &str = "Parties was not installed";
     let failed = |error: &InstallError| {
-        (system.log)(&error.to_string());
+        (system.log)(&format!("{error:?}"));
         if !args.silent {
-            talk.tell(TITLE, &error.to_string());
+            talk.tell(msg::install_failed_title(), &error.to_string());
         }
         match error {
             InstallError::Newer(_) => Exit::Newer,
@@ -141,8 +141,8 @@ fn put(system: &System<'_>, talk: &dyn Talk, args: &Args, package: &[u8]) -> Exi
     };
     if !args.silent && !installed.warnings.is_empty() {
         talk.tell(
-            "Parties is installed",
-            &format!("It works, but:\n{}", installed.warnings.join("\n")),
+            msg::installed_title(),
+            &msg::installed_with_warnings(&installed.warnings.join("\n")),
         );
     }
     let option: &[&str] = if start_with_system {
@@ -171,19 +171,15 @@ fn remove(system: &System<'_>, talk: &dyn Talk, args: &Args) -> Exit {
             Ok(left) => {
                 if !args.silent {
                     let mut text = if remove_data {
-                        "Your data was removed from this computer too.".to_owned()
+                        msg::removed_with_data().to_owned()
                     } else {
-                        "Your identity, your parties and your settings are still on this \
-                         computer: installing Parties again brings them back."
-                            .to_owned()
+                        msg::removed_data_stays().to_owned()
                     };
                     if !left.is_empty() {
-                        text.push_str(&format!(
-                            "\n\nThis could not be removed:\n{}",
-                            left.join("\n")
-                        ));
+                        text.push_str("\n\n");
+                        text.push_str(&msg::removed_but_left(&left.join("\n")));
                     }
-                    talk.tell("Parties was removed", &text);
+                    talk.tell(msg::removed_title(), &text);
                 }
                 return Exit::Done;
             }
@@ -193,9 +189,9 @@ fn remove(system: &System<'_>, talk: &dyn Talk, args: &Args) -> Exit {
                 }
             }
             Err(error) => {
-                (system.log)(&error.to_string());
+                (system.log)(&format!("{error:?}"));
                 if !args.silent {
-                    talk.tell("Parties was not removed", &error.to_string());
+                    talk.tell(msg::remove_failed_title(), &error.to_string());
                 }
                 return match error {
                     UninstallError::Running(_) => Exit::Running,

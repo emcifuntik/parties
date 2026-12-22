@@ -9,6 +9,7 @@ use lurq::{
 use qrcode::{Color as Module, EcLevel, QrCode};
 
 use super::surface::FILL;
+use crate::msg;
 use crate::theme::{TextRole, Tokens, typography::text};
 
 /// The modules of a QR code: `side` of them in each direction, row by
@@ -83,7 +84,7 @@ pub(crate) fn qr_code(tokens: &Tokens, data: &str, size: f32) -> Stack {
                 .child(text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "Too long for a QR code",
+                    msg::qr_too_long(),
                 )),
         );
     };

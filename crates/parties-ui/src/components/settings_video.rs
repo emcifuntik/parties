@@ -28,6 +28,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{CodecChoice, ListField, VideoSettings},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CONTROL},
@@ -67,23 +68,16 @@ pub(crate) fn bitrate_hint(video: &VideoSettings) -> String {
     let height = video.share_height_limit;
     match (video.share_bitrate_limit_mbps, height) {
         (Some(limit), _) if video.share_bitrate_mbps > limit => {
-            let allowed = match height {
-                Some(height) => format!("{limit} Mbps and {height}p"),
-                None => format!("{limit} Mbps"),
-            };
-            format!(
-                "Your roles allow {allowed}; you asked for {} Mbps.",
-                video.share_bitrate_mbps
-            )
+            let asked = video.share_bitrate_mbps;
+            match height {
+                Some(height) => msg::video_bitrate_over_height(limit, height, asked),
+                None => msg::video_bitrate_over(limit, asked),
+            }
         }
-        (Some(limit), Some(height)) => {
-            format!("Average. Your roles allow up to {limit} Mbps and {height}p.")
-        }
-        (Some(limit), None) => format!("Average. Your roles allow up to {limit} Mbps."),
-        (None, Some(height)) => {
-            format!("Average. Your roles allow pictures up to {height}p.")
-        }
-        (None, None) => "Average. Lowered automatically on a weak connection.".to_owned(),
+        (Some(limit), Some(height)) => msg::video_bitrate_limit_height(limit, height),
+        (Some(limit), None) => msg::video_bitrate_limit(limit),
+        (None, Some(height)) => msg::video_height_limit(height),
+        (None, None) => msg::video_bitrate_average().to_owned(),
     }
 }
 
@@ -93,9 +87,9 @@ pub(crate) fn bitrate_hint(video: &VideoSettings) -> String {
 pub(crate) fn bitrate_value(video: &VideoSettings) -> String {
     match video.share_bitrate_limit_mbps {
         Some(limit) if video.share_bitrate_mbps > limit => {
-            format!("{} Mbps set, {limit} Mbps sent", video.share_bitrate_mbps)
+            msg::video_bitrate_set(video.share_bitrate_mbps, limit)
         }
-        _ => format!("{} Mbps", video.share_bitrate_mbps),
+        _ => msg::common_mbps(video.share_bitrate_mbps),
     }
 }
 
@@ -151,7 +145,9 @@ fn labelled_field(tokens: &Tokens, label: &str, field: Row) -> Column {
 
 /// What the preview box says while the preview is on and its camera has
 /// delivered no picture yet.
-pub(crate) const PREVIEW_STARTING: &str = "Starting the camera";
+pub(crate) fn preview_starting() -> &'static str {
+    msg::video_preview_starting()
+}
 
 /// The preview box of the camera card: the picture of the camera with
 /// "Stop preview" over its lower edge while the camera delivers one, else
@@ -191,7 +187,7 @@ fn camera_preview(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) ->
                     .height(FILL)
                     .align_items(Alignment::Center)
                     .child(Spacer::new().flex(1.0))
-                    .child(toggle("Stop preview"))
+                    .child(toggle(msg::video_stop_preview()))
                     .child(Spacer::new().height(12.0)),
             )
             .into();
@@ -200,15 +196,15 @@ fn camera_preview(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) ->
         (
             Icon::Camera,
             tokens.accent,
-            PREVIEW_STARTING,
-            "Stop preview",
+            preview_starting(),
+            msg::video_stop_preview(),
         )
     } else {
         (
             Icon::CameraOff,
             tokens.text_muted,
-            "Preview is off",
-            "Start preview",
+            msg::video_preview_off(),
+            msg::video_start_preview(),
         )
     };
     let preview = surfaced!(
@@ -242,7 +238,7 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
     let device = Column::new()
         .child(labelled_field(
             tokens,
-            "Camera",
+            msg::video_camera(),
             opens_list(
                 model,
                 ListField::Camera,
@@ -259,7 +255,7 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
         .child(Spacer::new().height(FIELD_GAP))
         .child(labelled_field(
             tokens,
-            "Resolution",
+            msg::share_resolution(),
             opens_list(
                 model,
                 ListField::CameraResolution,
@@ -276,7 +272,7 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
         .child(Spacer::new().height(FIELD_GAP))
         .child(labelled_field(
             tokens,
-            "Frame rate",
+            msg::share_frame_rate(),
             opens_list(
                 model,
                 ListField::CameraFrameRate,
@@ -291,15 +287,12 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
             ),
         ))
         .child(Spacer::new().height(FIELD_GAP))
-        .child(note(
-            tokens.text_muted,
-            "Your camera is sent to the room only while it is on. Changes apply right away, even mid-call.",
-        ));
+        .child(note(tokens.text_muted, msg::video_camera_hint()));
 
     card(
         tokens,
         "settings-camera",
-        "Camera",
+        msg::video_camera(),
         None,
         None,
         PREVIEW_HEIGHT,
@@ -346,7 +339,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
         codecs = codecs.child(codec_choice(tokens, model, codec, codec == video.codec));
     }
     let codec_and_encoder = Column::new()
-        .child(field_label(tokens, "Preferred codec"))
+        .child(field_label(tokens, msg::video_codec()))
         .child(Spacer::new().height(LABEL_GAP))
         .child(codecs)
         .child(Spacer::new().height(HINT_GAP))
@@ -354,7 +347,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
         .child(Spacer::new().height(24.0))
         .child(labelled_field(
             tokens,
-            "Encoder",
+            msg::video_encoder(),
             field(
                 tokens,
                 "video-encoder",
@@ -365,10 +358,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
             ),
         ))
         .child(Spacer::new().height(HINT_GAP))
-        .child(note(
-            tokens.text_muted,
-            "Detected on this PC. Falls back to software when busy.",
-        ));
+        .child(note(tokens.text_muted, msg::video_encoder_hint()));
 
     let bitrate: Element = text(TextRole::Caption, tokens.text_muted, &bitrate_value(video))
         .id("video-bitrate-value")
@@ -381,7 +371,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
                 .child(
                     labelled_field(
                         tokens,
-                        "Resolution",
+                        msg::share_resolution(),
                         opens_list(
                             model,
                             ListField::ShareResolution,
@@ -400,7 +390,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
                 .child(
                     labelled_field(
                         tokens,
-                        "Frame rate",
+                        msg::share_frame_rate(),
                         opens_list(
                             model,
                             ListField::ShareFrameRate,
@@ -418,7 +408,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
                 ),
         )
         .child(Spacer::new().height(24.0))
-        .child(labelled(tokens, "Bitrate", bitrate))
+        .child(labelled(tokens, msg::video_bitrate(), bitrate))
         .child(Spacer::new().height(11.0))
         .child(slider(
             tokens,
@@ -433,10 +423,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
             tokens,
             model,
             "video-share-audio",
-            (
-                "Share audio by default",
-                "Send the sound of the shared window or screen.",
-            ),
+            (msg::video_share_audio(), msg::video_share_audio_hint()),
             video.share_audio,
             Command::SetShareAudio(!video.share_audio),
         ));
@@ -444,7 +431,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
     card(
         tokens,
         "settings-sharing",
-        "Screen sharing defaults",
+        msg::video_sharing_title(),
         None,
         None,
         SHARING_BODY,

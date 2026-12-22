@@ -3,6 +3,8 @@
 //! page, and its switch for the images of a chat, are fields of
 //! [`ShellState`](super::ShellState).
 
+use crate::msg;
+
 /// The pages of Settings, in the order of its navigation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SettingsPage {
@@ -27,10 +29,10 @@ pub enum SettingsGroup {
 impl SettingsGroup {
     pub const ALL: [SettingsGroup; 2] = [Self::You, Self::App];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::You => "You",
-            Self::App => "App",
+            Self::You => msg::settings_group_you(),
+            Self::App => msg::settings_group_app(),
         }
     }
 }
@@ -48,16 +50,16 @@ impl SettingsPage {
     ];
 
     /// The name in the navigation and the title of the page.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Profile => "Profile",
-            Self::Keys => "Keys",
-            Self::VoiceAndAudio => "Voice and audio",
-            Self::VideoAndSharing => "Video and sharing",
-            Self::Hotkeys => "Hotkeys",
-            Self::AppAndNotifications => "App and notifications",
-            Self::Appearance => "Appearance",
-            Self::Storage => "Storage",
+            Self::Profile => msg::settings_page_profile(),
+            Self::Keys => msg::settings_page_keys(),
+            Self::VoiceAndAudio => msg::settings_page_voice(),
+            Self::VideoAndSharing => msg::settings_page_video(),
+            Self::Hotkeys => msg::settings_page_hotkeys(),
+            Self::AppAndNotifications => msg::settings_page_app(),
+            Self::Appearance => msg::settings_page_appearance(),
+            Self::Storage => msg::settings_page_storage(),
         }
     }
 
@@ -92,7 +94,7 @@ impl SettingsPage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoiceSettings {
     /// The name of the microphone in use;
-    /// [`VoiceSettings::NO_MICROPHONE`] where there is none.
+    /// [`VoiceSettings::no_microphone`] where there is none.
     pub input_device: String,
     /// There is no microphone: the system has none to list and none
     /// opens. The field of the device says so and opens no list, and what
@@ -126,7 +128,9 @@ impl VoiceSettings {
 
     /// What the field of the input device says where there is no
     /// microphone ([`VoiceSettings::no_microphone`]).
-    pub const NO_MICROPHONE: &'static str = "No microphone";
+    pub fn no_microphone() -> &'static str {
+        msg::voice_no_microphone()
+    }
 
     /// The microphone level in dB.
     #[cfg(test)]
@@ -158,18 +162,18 @@ pub enum InputMode {
 impl InputMode {
     pub const ALL: [InputMode; 2] = [Self::VoiceActivity, Self::PushToTalk];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::VoiceActivity => "Voice activity",
-            Self::PushToTalk => "Push to talk",
+            Self::VoiceActivity => msg::voice_activity(),
+            Self::PushToTalk => msg::voice_push_to_talk(),
         }
     }
 
     /// The line under the name.
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::VoiceActivity => "Transmits when you speak.",
-            Self::PushToTalk => "Transmits while you hold a key.",
+            Self::VoiceActivity => msg::voice_activity_hint(),
+            Self::PushToTalk => msg::voice_push_to_talk_hint(),
         }
     }
 }
@@ -179,7 +183,7 @@ impl InputMode {
 pub struct VideoSettings {
     /// The name of the camera in use, and its format, ready to show:
     /// "1280 \u{d7} 720 (720p)", "30 fps". Where there is no camera the
-    /// name says so ([`VideoSettings::NO_CAMERA`]).
+    /// name says so ([`VideoSettings::no_camera`]).
     pub camera: String,
     pub camera_resolution: String,
     pub camera_frame_rate: String,
@@ -191,7 +195,7 @@ pub struct VideoSettings {
     pub codec: CodecChoice,
     /// The encoder a share with that codec gets on this machine:
     /// "NVENC (GeForce RTX 5090), hardware". While the machine is
-    /// still asked it says so ([`VideoSettings::LOOKING_FOR_ENCODER`]).
+    /// still asked it says so ([`VideoSettings::looking_for_encoder`]).
     pub encoder: String,
     /// The format a screen share starts with, ready to show.
     pub share_resolution: String,
@@ -211,17 +215,25 @@ pub struct VideoSettings {
 
 impl VideoSettings {
     /// What the field of the camera says where there is none.
-    pub const NO_CAMERA: &'static str = "No camera";
+    pub fn no_camera() -> &'static str {
+        msg::video_no_camera()
+    }
 
     /// What the field of the camera says until the cameras were listed.
-    pub const LOOKING_FOR_CAMERAS: &'static str = "Looking for cameras";
+    pub fn looking_for_cameras() -> &'static str {
+        msg::camera_looking()
+    }
 
     /// What the encoder read-out says until the encoders of the machine
     /// were found.
-    pub const LOOKING_FOR_ENCODER: &'static str = "Checking this PC";
+    pub fn looking_for_encoder() -> &'static str {
+        msg::video_looking_for_encoder()
+    }
 
     /// What it says on a machine that encodes nothing.
-    pub const NO_ENCODER: &'static str = "No encoder was found";
+    pub fn no_encoder() -> &'static str {
+        msg::video_no_encoder()
+    }
 }
 
 /// The codec a screen share asks for.
@@ -237,9 +249,9 @@ pub enum CodecChoice {
 impl CodecChoice {
     pub const ALL: [CodecChoice; 4] = [Self::Automatic, Self::Av1, Self::H265, Self::H264];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Automatic => "Automatic",
+            Self::Automatic => msg::video_codec_automatic(),
             Self::Av1 => "AV1",
             Self::H265 => "H.265",
             Self::H264 => "H.264",
@@ -247,12 +259,10 @@ impl CodecChoice {
     }
 
     /// The line under the choices.
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::Automatic => "Automatic picks the best one everyone can decode.",
-            Self::Av1 | Self::H265 | Self::H264 => {
-                "Used when everyone in the room can decode it; H.264 otherwise."
-            }
+            Self::Automatic => msg::video_codec_automatic_hint(),
+            Self::Av1 | Self::H265 | Self::H264 => msg::video_codec_chosen_hint(),
         }
     }
 
@@ -272,6 +282,9 @@ impl CodecChoice {
 pub struct AppSettings {
     /// The switches of the page that are on.
     pub switches: Vec<AppSwitch>,
+    /// The name of the language the user chose, or that it follows the
+    /// system. `None` in a program with one language: nothing to choose.
+    pub language: Option<String>,
     /// The name of the sound played with notifications and the other cues,
     /// or "Off".
     pub notification_sound: String,
@@ -312,10 +325,10 @@ pub enum UpdateChannel {
 impl UpdateChannel {
     pub const ALL: [UpdateChannel; 2] = [Self::Stable, Self::Beta];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Stable => "Stable",
-            Self::Beta => "Beta",
+            Self::Stable => msg::app_channel_stable(),
+            Self::Beta => msg::app_channel_beta(),
         }
     }
 
@@ -357,17 +370,12 @@ impl UpdateState {
     /// What the Updates card says of it.
     pub fn sentence(&self) -> String {
         match self {
-            Self::Checking => "Looking for updates.".to_owned(),
-            Self::UpToDate => "This is the newest version.".to_owned(),
-            Self::HeldBack(version) => format!(
-                "Version {version} is being released in steps and has not reached this \
-                 computer yet."
-            ),
-            Self::Downloading(version) => format!("Downloading version {version}."),
-            Self::Ready(version) => {
-                format!("Version {version} is ready. Parties restarts to install it.")
-            }
-            Self::Failed => "Updates could not be checked. Parties tries again later.".to_owned(),
+            Self::Checking => msg::update_checking().to_owned(),
+            Self::UpToDate => msg::update_none().to_owned(),
+            Self::HeldBack(version) => msg::update_held_back(version),
+            Self::Downloading(version) => msg::update_downloading(version),
+            Self::Ready(version) => msg::update_installs(version),
+            Self::Failed => msg::update_failed().to_owned(),
         }
     }
 }
@@ -393,7 +401,7 @@ pub struct StorageSettings {
     /// The most room the pictures may take, ready to show: "256 MB".
     pub picture_limit: String,
     /// How much is kept right now, ready to show: "38.2 MB in 412
-    /// pictures", or [`StorageSettings::NOTHING_KEPT`].
+    /// pictures", or [`StorageSettings::nothing_kept`].
     pub pictures_kept: String,
     /// There is something to clear.
     pub can_clear: bool,
@@ -405,10 +413,14 @@ pub struct StorageSettings {
 
 impl StorageSettings {
     /// What the page says is kept while nothing is.
-    pub const NOTHING_KEPT: &'static str = "Nothing kept right now";
+    pub fn nothing_kept() -> &'static str {
+        msg::storage_nothing_kept()
+    }
 
     /// What it says of a client that keeps no pictures on this computer.
-    pub const NOT_KEPT: &'static str = "Pictures are not kept on this computer";
+    pub fn not_kept() -> &'static str {
+        msg::storage_not_kept()
+    }
 
     /// The limits the list offers, in mebibytes, smallest first: from the
     /// floor of the setting to its ceiling.
@@ -417,9 +429,9 @@ impl StorageSettings {
     /// A limit as the list and its field show it: "256 MB", "1 GB".
     pub fn limit_label(mebibytes: u32) -> String {
         if mebibytes >= 1024 && mebibytes.is_multiple_of(1024) {
-            format!("{} GB", mebibytes / 1024)
+            msg::common_gigabytes(mebibytes / 1024)
         } else {
-            format!("{mebibytes} MB")
+            msg::common_megabytes(mebibytes)
         }
     }
 }
@@ -438,28 +450,28 @@ pub enum AppSwitch {
 
 impl AppSwitch {
     /// The name of the setting.
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
-            Self::NotifyMentions => "Mentions",
-            Self::NotifyRoomJoins => "Someone joins your room",
-            Self::NotifyStreams => "A stream started",
-            Self::StartWithSystem => "Start with the system",
-            Self::StartMinimised => "Start minimised",
-            Self::CloseToTray => "Close to tray",
-            Self::DiagnosticsOverlay => "Show overlay",
+            Self::NotifyMentions => msg::app_notify_mentions(),
+            Self::NotifyRoomJoins => msg::app_notify_joins(),
+            Self::NotifyStreams => msg::app_notify_streams(),
+            Self::StartWithSystem => msg::app_start_with_system(),
+            Self::StartMinimised => msg::app_start_minimised(),
+            Self::CloseToTray => msg::app_close_to_tray(),
+            Self::DiagnosticsOverlay => msg::app_overlay(),
         }
     }
 
     /// The line under the name.
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::NotifyMentions => "When someone @mentions you.",
-            Self::NotifyRoomJoins => "A sound in voice, a notice in the background.",
-            Self::NotifyStreams => "A sound in voice, a notice in the background.",
-            Self::StartWithSystem => "Open Parties when you sign in.",
-            Self::StartMinimised => "Open straight to the tray.",
-            Self::CloseToTray => "Closing the window keeps you in voice.",
-            Self::DiagnosticsOverlay => "Traffic, packet loss and freezes, live.",
+            Self::NotifyMentions => msg::app_notify_mentions_hint(),
+            Self::NotifyRoomJoins => msg::app_notify_joins_hint(),
+            Self::NotifyStreams => msg::app_notify_streams_hint(),
+            Self::StartWithSystem => msg::app_start_with_system_hint(),
+            Self::StartMinimised => msg::app_start_minimised_hint(),
+            Self::CloseToTray => msg::app_close_to_tray_hint(),
+            Self::DiagnosticsOverlay => msg::app_overlay_hint(),
         }
     }
 
@@ -485,6 +497,7 @@ mod tests {
     fn an_app_switch_is_on_once_or_not_at_all() {
         let mut app = AppSettings {
             switches: vec![AppSwitch::CloseToTray],
+            language: None,
             notification_sound: String::new(),
             sounds: true,
             sound_volume: 100,

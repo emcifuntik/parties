@@ -1,4 +1,5 @@
-//! Puts the package of a release into the installer, and the manifest every
+//! Makes the functions of the module `texts` from the Fluent files, puts
+//! the package of a release into the installer, and the manifest every
 //! Windows program with a task dialog needs.
 //!
 //! `PARTIES_SETUP_PACKAGE` names the file of the package
@@ -12,6 +13,7 @@ use std::{env, fs};
 const PACKAGE: &str = "PARTIES_SETUP_PACKAGE";
 
 fn main() {
+    parties_l10n_build::generate("setup");
     println!("cargo:rerun-if-env-changed={PACKAGE}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=res/setup.manifest");

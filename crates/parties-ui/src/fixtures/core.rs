@@ -23,6 +23,7 @@ use crate::{
         StorageSettings, StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog,
         TrustKind, UpdateState, UserId, View, VoiceBlockMenu,
     },
+    msg,
 };
 
 /// Remembers the chats of the channels that are not in view.
@@ -207,7 +208,7 @@ impl FixtureCore {
             }
             Command::CopyMemberFingerprint => {
                 if state.profile_card.is_some() {
-                    toast(state, ToastKind::Done, "Fingerprint copied");
+                    toast(state, ToastKind::Done, msg::copied_fingerprint());
                 }
             }
             Command::SetKeyHome(home) => {
@@ -250,7 +251,7 @@ impl FixtureCore {
                 if matches!(state.onboarding, Some(Onboarding::Backup(_)))
                     || matches!(state.key_dialog, Some(KeyDialog::RecoveryPhrase(_)))
                 {
-                    toast(state, ToastKind::Done, "Recovery phrase copied");
+                    toast(state, ToastKind::Done, msg::copied_phrase());
                 }
             }
             // The file dialogs belong to the shell.
@@ -414,7 +415,7 @@ impl FixtureCore {
             }
             Command::ShowSettingsPage(page) => state.settings_page = page,
             Command::ClearPictureCache => {
-                StorageSettings::NOTHING_KEPT.clone_into(&mut state.storage.pictures_kept);
+                StorageSettings::nothing_kept().clone_into(&mut state.storage.pictures_kept);
                 state.storage.can_clear = false;
             }
             Command::RemovePicture => {
@@ -588,8 +589,8 @@ impl FixtureCore {
             }
             // The clipboard belongs to the shell; the notice is what a
             // person sees of it.
-            Command::CopyFingerprint => toast(state, ToastKind::Done, "Fingerprint copied"),
-            Command::CopyPartyKey => toast(state, ToastKind::Done, "Party key copied"),
+            Command::CopyFingerprint => toast(state, ToastKind::Done, msg::copied_fingerprint()),
+            Command::CopyPartyKey => toast(state, ToastKind::Done, msg::copied_party_key()),
             Command::ShowPartySettings(page) => {
                 // The settings belong to the party in view.
                 if matches!(state.switcher.view, View::Party(_)) {
@@ -743,10 +744,9 @@ fn restore_identity(state: &mut ShellState) {
     }
     let words = restore.words();
     if words.len() < PHRASE_WORDS {
-        restore.error = Some(format!("A recovery phrase has {PHRASE_WORDS} words."));
+        restore.error = Some(msg::phrase_word_count().to_owned());
     } else if words != FIXTURE_PHRASE {
-        restore.error =
-            Some("These words do not make a key. Check their order and spelling.".to_owned());
+        restore.error = Some(msg::phrase_checksum().to_owned());
     } else if restore.found().is_none() && restore.missing.is_none() {
         // The key of the words is shown first, as the live core does.
         restore.checked = Some(CheckedPhrase {
@@ -943,7 +943,7 @@ fn sync_own_activity(state: &mut ShellState) {
 
 fn set_own_status(state: &mut ShellState) {
     let status = match &state.me.room {
-        Some(room) => format!("In {}", room.name),
+        Some(room) => msg::voice_in_room(&room.name),
         None => state.me.presence.label().to_owned(),
     };
     let (user, presence) = (state.me.user, state.me.presence);
@@ -1047,7 +1047,7 @@ fn save_crop(state: &mut ShellState) {
     };
     if crop.for_party {
         admin::set_party_picture(state, Some(crop.source));
-        toast(state, ToastKind::Done, "Party picture saved");
+        toast(state, ToastKind::Done, msg::party_picture_saved());
         return;
     }
     let avatar = Avatar {
@@ -1059,7 +1059,7 @@ fn save_crop(state: &mut ShellState) {
         "{side} \u{d7} {side}, PNG",
         side = PictureCrop::SAVED_SIDE
     ));
-    toast(state, ToastKind::Done, "Picture saved");
+    toast(state, ToastKind::Done, msg::picture_saved());
 }
 
 fn set_own_avatar(state: &mut ShellState, avatar: Avatar) {
@@ -1290,14 +1290,14 @@ pub(super) fn holds(text: &str) -> JoinHolds {
         !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
     }) {
         return JoinHolds::Invalid {
-            reason: format!("Character {} cannot be part of a join code.", wrong + 1),
+            reason: msg::code_character(wrong + 1),
         };
     }
     if characters.clone().count() < MIN_CODE_LEN {
         JoinHolds::Unfinished
     } else if !text.starts_with(['E', 'F']) {
         JoinHolds::Invalid {
-            reason: JoinHolds::TYPING_MISTAKE.to_owned(),
+            reason: JoinHolds::typing_mistake().to_owned(),
         }
     } else {
         party
@@ -1326,9 +1326,9 @@ fn continue_join(state: &mut ShellState) {
     };
     dialog.holds = holds(&dialog.code);
     if !dialog.holds.is_party() {
-        dialog.error = Some("Paste a whole join code first.".to_owned());
+        dialog.error = Some(msg::code_paste_whole().to_owned());
     } else if dialog.code.trim() == REFUSED_JOIN_CODE {
-        dialog.error = Some("This code was already used or has expired.".to_owned());
+        dialog.error = Some(msg::join_code_spent().to_owned());
     } else {
         state.join = None;
         if let Some(party) = state.switcher.connected {

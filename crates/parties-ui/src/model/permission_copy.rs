@@ -10,19 +10,24 @@
 
 use parties_perm::{PermissionScope, Permissions};
 
+use crate::msg;
+
+/// A message without arguments, in the language of the moment.
+type Message = fn() -> &'static str;
+
 /// One permission as a page names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct PermissionCopy {
     pub flag: Permissions,
     /// The name and the line under it in the role editor.
-    pub label: &'static str,
-    pub hint: &'static str,
+    pub label: Message,
+    pub hint: Message,
     /// The same two in the overrides of one channel, where they differ.
-    pub in_channel: Option<(&'static str, &'static str)>,
+    pub in_channel: Option<(Message, Message)>,
 }
 
 impl PermissionCopy {
-    const fn new(flag: Permissions, label: &'static str, hint: &'static str) -> Self {
+    const fn new(flag: Permissions, label: Message, hint: Message) -> Self {
         Self {
             flag,
             label,
@@ -31,17 +36,15 @@ impl PermissionCopy {
         }
     }
 
-    const fn in_channel(mut self, label: &'static str, hint: &'static str) -> Self {
+    const fn in_channel(mut self, label: Message, hint: Message) -> Self {
         self.in_channel = Some((label, hint));
         self
     }
 
     /// The name and the line under it in the overrides of a channel.
-    pub const fn channel_copy(&self) -> (&'static str, &'static str) {
-        match self.in_channel {
-            Some(copy) => copy,
-            None => (self.label, self.hint),
-        }
+    pub fn channel_copy(&self) -> (&'static str, &'static str) {
+        let (label, hint) = self.in_channel.unwrap_or((self.label, self.hint));
+        (label(), hint())
     }
 
     /// Whether a channel can allow or deny the permission.
@@ -58,7 +61,7 @@ impl PermissionCopy {
 }
 
 /// A heading of the role editor and the permissions under it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct PermissionSection {
     pub kind: SectionKind,
     pub entries: &'static [PermissionCopy],
@@ -75,14 +78,14 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
-            Self::General => "General",
-            Self::Membership => "Membership",
-            Self::Text => "Text",
-            Self::Voice => "Voice",
-            Self::Streaming => "Streaming",
-            Self::Administration => "Administration",
+            Self::General => msg::permissions_general(),
+            Self::Membership => msg::permissions_membership(),
+            Self::Text => msg::permissions_text(),
+            Self::Voice => msg::permissions_voice(),
+            Self::Streaming => msg::permissions_streaming(),
+            Self::Administration => msg::permissions_administration(),
         }
     }
 }
@@ -90,175 +93,216 @@ impl SectionKind {
 const GENERAL: &[PermissionCopy] = &[
     PermissionCopy::new(
         Permissions::VIEW_CHANNEL,
-        "View channels",
-        "See channels, their members and activity",
+        msg::permission_view_channel,
+        msg::permission_view_channel_hint,
     )
-    .in_channel("View channel", "See the channel, its members and activity"),
+    .in_channel(
+        msg::permission_view_channel_in_channel,
+        msg::permission_view_channel_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::MANAGE_CHANNELS,
-        "Manage channels",
-        "Create, edit, reorder and delete channels",
+        msg::permission_manage_channels,
+        msg::permission_manage_channels_hint,
     )
-    .in_channel("Manage channel", "Rename, change settings or delete it"),
+    .in_channel(
+        msg::permission_manage_channels_in_channel,
+        msg::permission_manage_channels_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::MANAGE_ROLES,
-        "Manage roles",
-        "Create and edit roles below their own",
+        msg::permission_manage_roles,
+        msg::permission_manage_roles_hint,
     )
-    .in_channel("Manage permissions", "Edit the overrides of this channel"),
+    .in_channel(
+        msg::permission_manage_roles_in_channel,
+        msg::permission_manage_roles_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::MANAGE_SERVER,
-        "Manage party",
-        "Edit the settings of the party",
+        msg::permission_manage_server,
+        msg::permission_manage_server_hint,
     ),
     PermissionCopy::new(
         Permissions::VIEW_AUDIT_LOG,
-        "View audit log",
-        "Read what changed and who changed it",
+        msg::permission_view_audit_log,
+        msg::permission_view_audit_log_hint,
     ),
 ];
 
 const MEMBERSHIP: &[PermissionCopy] = &[
     PermissionCopy::new(
         Permissions::KICK_MEMBERS,
-        "Kick members",
-        "Remove a member from the party",
+        msg::permission_kick_members,
+        msg::permission_kick_members_hint,
     ),
     PermissionCopy::new(
         Permissions::BAN_MEMBERS,
-        "Ban members",
-        "Ban and unban people and keys",
+        msg::permission_ban_members,
+        msg::permission_ban_members_hint,
     ),
     PermissionCopy::new(
         Permissions::TIMEOUT_MEMBERS,
-        "Time out members",
-        "Silence a member for a while",
+        msg::permission_timeout_members,
+        msg::permission_timeout_members_hint,
     ),
     PermissionCopy::new(
         Permissions::CREATE_JOIN_CODES,
-        "Create join codes",
-        "Create single-use codes for new people",
+        msg::permission_create_join_codes,
+        msg::permission_create_join_codes_hint,
     )
-    .in_channel("Create join codes", "Create codes that land people here"),
+    .in_channel(
+        msg::permission_create_join_codes_in_channel,
+        msg::permission_create_join_codes_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::MANAGE_JOIN_CODES,
-        "Manage join codes",
-        "List and revoke codes made by others",
+        msg::permission_manage_join_codes,
+        msg::permission_manage_join_codes_hint,
     ),
     PermissionCopy::new(
         Permissions::CHANGE_NICKNAME,
-        "Change own nickname",
-        "Go by another name in this party",
+        msg::permission_change_nickname,
+        msg::permission_change_nickname_hint,
     ),
     PermissionCopy::new(
         Permissions::MANAGE_NICKNAMES,
-        "Manage nicknames",
-        "Change the nicknames of others",
+        msg::permission_manage_nicknames,
+        msg::permission_manage_nicknames_hint,
     ),
 ];
 
 const TEXT: &[PermissionCopy] = &[
     PermissionCopy::new(
         Permissions::SEND_MESSAGES,
-        "Send messages",
-        "Post in text channels",
+        msg::permission_send_messages,
+        msg::permission_send_messages_hint,
     )
-    .in_channel("Send messages", "Post in this channel"),
+    .in_channel(
+        msg::permission_send_messages_in_channel,
+        msg::permission_send_messages_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::READ_MESSAGE_HISTORY,
-        "Read message history",
-        "Read earlier messages, search and download files",
+        msg::permission_read_message_history,
+        msg::permission_read_message_history_hint,
     ),
-    PermissionCopy::new(Permissions::ATTACH_FILES, "Attach files", "Upload files"),
+    PermissionCopy::new(
+        Permissions::ATTACH_FILES,
+        msg::permission_attach_files,
+        msg::permission_attach_files_hint,
+    ),
     PermissionCopy::new(
         Permissions::ADD_REACTIONS,
-        "Add reactions",
-        "Add new reactions to messages",
+        msg::permission_add_reactions,
+        msg::permission_add_reactions_hint,
     ),
     PermissionCopy::new(
         Permissions::MENTION_EVERYONE,
-        "Mention everyone",
-        "Notify everyone or a whole role",
+        msg::permission_mention_everyone,
+        msg::permission_mention_everyone_hint,
     ),
     PermissionCopy::new(
         Permissions::MANAGE_MESSAGES,
-        "Manage messages",
-        "Delete others' messages and remove reactions",
+        msg::permission_manage_messages,
+        msg::permission_manage_messages_hint,
     ),
     PermissionCopy::new(
         Permissions::PIN_MESSAGES,
-        "Pin messages",
-        "Pin and unpin messages",
+        msg::permission_pin_messages,
+        msg::permission_pin_messages_hint,
     ),
     PermissionCopy::new(
         Permissions::BYPASS_SLOW_MODE,
-        "Bypass slow mode",
-        "Post without waiting in a slowed channel",
+        msg::permission_bypass_slow_mode,
+        msg::permission_bypass_slow_mode_hint,
     ),
 ];
 
 const VOICE: &[PermissionCopy] = &[
-    PermissionCopy::new(Permissions::CONNECT, "Connect", "Join voice rooms")
-        .in_channel("Connect", "Join this voice room"),
+    PermissionCopy::new(
+        Permissions::CONNECT,
+        msg::permission_connect,
+        msg::permission_connect_hint,
+    )
+    .in_channel(
+        msg::permission_connect_in_channel,
+        msg::permission_connect_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::SPEAK,
-        "Speak",
-        "Have their voice forwarded to the room",
+        msg::permission_speak,
+        msg::permission_speak_hint,
     ),
     PermissionCopy::new(
         Permissions::MUTE_MEMBERS,
-        "Mute members",
-        "Server-mute others in voice",
+        msg::permission_mute_members,
+        msg::permission_mute_members_hint,
     )
-    .in_channel("Mute members", "Server-mute others in this room"),
+    .in_channel(
+        msg::permission_mute_members_in_channel,
+        msg::permission_mute_members_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::DEAFEN_MEMBERS,
-        "Deafen members",
-        "Server-deafen others in voice",
+        msg::permission_deafen_members,
+        msg::permission_deafen_members_hint,
     )
-    .in_channel("Deafen members", "Server-deafen others in this room"),
+    .in_channel(
+        msg::permission_deafen_members_in_channel,
+        msg::permission_deafen_members_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::MOVE_MEMBERS,
-        "Move members",
-        "Move others between voice rooms",
+        msg::permission_move_members,
+        msg::permission_move_members_hint,
     )
-    .in_channel("Move members", "Move others out of this room"),
+    .in_channel(
+        msg::permission_move_members_in_channel,
+        msg::permission_move_members_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::DISCONNECT_MEMBERS,
-        "Disconnect members",
-        "Remove others from voice",
+        msg::permission_disconnect_members,
+        msg::permission_disconnect_members_hint,
     )
-    .in_channel("Disconnect members", "Remove others from this room"),
+    .in_channel(
+        msg::permission_disconnect_members_in_channel,
+        msg::permission_disconnect_members_in_channel_hint,
+    ),
     PermissionCopy::new(
         Permissions::BYPASS_USER_LIMIT,
-        "Bypass user limit",
-        "Join a room that is full",
+        msg::permission_bypass_user_limit,
+        msg::permission_bypass_user_limit_hint,
     )
-    .in_channel("Bypass user limit", "Join this room when it is full"),
+    .in_channel(
+        msg::permission_bypass_user_limit_in_channel,
+        msg::permission_bypass_user_limit_in_channel_hint,
+    ),
 ];
 
 const STREAMING: &[PermissionCopy] = &[
     PermissionCopy::new(
         Permissions::STREAM_SCREEN,
-        "Share screen",
-        "Publish a screen share and its audio",
+        msg::permission_stream_screen,
+        msg::permission_stream_screen_hint,
     ),
     PermissionCopy::new(
         Permissions::STREAM_CAMERA,
-        "Share camera",
-        "Publish a camera",
+        msg::permission_stream_camera,
+        msg::permission_stream_camera_hint,
     ),
     PermissionCopy::new(
         Permissions::USE_AUX_AUDIO,
-        "Use soundboard and music",
-        "Soundboard, music and application audio",
+        msg::permission_use_aux_audio,
+        msg::permission_use_aux_audio_hint,
     ),
 ];
 
 const ADMINISTRATION: &[PermissionCopy] = &[PermissionCopy::new(
     Permissions::ADMINISTRATOR,
-    "Administrator",
-    "Every permission, in every channel",
+    msg::permission_administrator,
+    msg::permission_administrator_hint,
 )];
 
 pub const SECTION_GENERAL: PermissionSection = PermissionSection {

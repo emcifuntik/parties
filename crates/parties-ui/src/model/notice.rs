@@ -2,6 +2,7 @@
 //! short notices of things that just happened.
 
 use super::Avatar;
+use crate::msg;
 
 /// The client lost a party and is trying to get back to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,14 +20,14 @@ pub struct Reconnecting {
 impl Reconnecting {
     /// "Reconnecting to Night Shift, attempt 2".
     pub fn title(&self) -> String {
-        format!("Reconnecting to {}, attempt {}", self.party, self.attempt)
+        msg::reconnect_title(&self.party, self.attempt)
     }
 
     /// "Next try in 4 s. You will rejoin General."
     pub fn detail(&self) -> String {
         match &self.rejoin {
-            Some(room) => format!("Next try {}. You will rejoin {room}.", self.next_try),
-            None => format!("Next try {}.", self.next_try),
+            Some(room) => msg::reconnect_detail_rejoin(&self.next_try, room),
+            None => msg::reconnect_detail(&self.next_try),
         }
     }
 }

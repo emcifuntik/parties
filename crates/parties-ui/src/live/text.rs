@@ -25,8 +25,10 @@ use parties_proto::text::TextError;
 use parties_store::StoreError;
 use parties_transport::Refusal;
 
+use crate::l10n::{decimal, number, sentences};
 use crate::model::permission_copy::copy_of;
 use crate::model::{KeyKind, KeyStorage, KeyTask};
+use crate::msg;
 
 /// Milliseconds in a second, a minute, an hour and a day.
 const SECOND: i64 = 1000;
@@ -40,76 +42,66 @@ pub fn request_error_text(error: &RequestError) -> String {
         RequestError::PermissionDenied { missing, rule, .. } => {
             let named = missing
                 .iter()
-                .find_map(|flag| copy_of(flag).map(|copy| copy.label));
+                .find_map(|flag| copy_of(flag).map(|copy| (copy.label)()));
             match (named, rule) {
-                (Some(label), _) => format!("You need the permission \"{label}\" for that."),
-                (None, Some(_)) => "Your roles do not rank high enough for that.".to_owned(),
-                (None, None) => "You are not allowed to do that.".to_owned(),
+                (Some(label), _) => msg::error_permission(label),
+                (None, Some(_)) => msg::error_rank().to_owned(),
+                (None, None) => msg::error_not_allowed().to_owned(),
             }
         }
-        RequestError::NotFound { .. } => "It is not there any more.".to_owned(),
+        RequestError::NotFound { .. } => msg::error_gone().to_owned(),
         RequestError::RateLimited { retry_after, .. } => {
-            format!("Too many requests. Try again {}.", in_span(*retry_after))
+            msg::error_rate_limited(&in_span(*retry_after))
         }
-        RequestError::Invalid { .. } => "The party did not accept that value.".to_owned(),
-        RequestError::Conflict { .. } => {
-            "It was changed in the meantime. Look again and retry.".to_owned()
-        }
-        RequestError::LimitExceeded { .. } => "A limit of the party would be exceeded.".to_owned(),
-        RequestError::FailedPrecondition { .. } => "That is not possible right now.".to_owned(),
-        RequestError::Unsupported => "This party cannot do that yet.".to_owned(),
-        RequestError::Internal { .. } => "The party had a problem. Nothing was changed.".to_owned(),
+        RequestError::Invalid { .. } => msg::error_value().to_owned(),
+        RequestError::Conflict { .. } => msg::error_conflict().to_owned(),
+        RequestError::LimitExceeded { .. } => msg::error_limit().to_owned(),
+        RequestError::FailedPrecondition { .. } => msg::error_precondition().to_owned(),
+        RequestError::Unsupported => msg::error_unsupported().to_owned(),
+        RequestError::Internal { .. } => msg::error_internal().to_owned(),
         RequestError::UnknownStatus { .. } | RequestError::MalformedResponse => {
-            "The party answered with something this version cannot read.".to_owned()
+            msg::error_unreadable_answer().to_owned()
         }
         RequestError::NotConnected | RequestError::NoSuchSession => {
-            "You are not connected to the party.".to_owned()
+            msg::error_not_connected().to_owned()
         }
-        RequestError::Disconnected => {
-            "The connection was lost before the party answered.".to_owned()
-        }
-        RequestError::TimedOut => "The party did not answer in time.".to_owned(),
-        RequestError::Busy => "Too many requests are waiting. Try again in a moment.".to_owned(),
-        RequestError::TooLarge => "That is too long to send.".to_owned(),
-        RequestError::BadRequest => "That asks for more than one request may.".to_owned(),
-        RequestError::Aborted { .. } => "The party stopped answering the request.".to_owned(),
+        RequestError::Disconnected => msg::error_connection_lost().to_owned(),
+        RequestError::TimedOut => msg::error_timed_out().to_owned(),
+        RequestError::Busy => msg::error_busy().to_owned(),
+        RequestError::TooLarge => msg::error_too_long().to_owned(),
+        RequestError::BadRequest => msg::error_too_much_asked().to_owned(),
+        RequestError::Aborted { .. } => msg::error_aborted().to_owned(),
     }
 }
 
 /// What the window says when a party refuses to make a join code because
 /// its host configured no public address: a join code holds the address,
 /// so a party that was not told its own makes none.
-pub const NO_JOIN_CODES: &str = "This party cannot make join codes yet: its host has not set the public address that a join code holds (`address` under `[public]` in server.toml).";
+pub fn no_join_codes() -> &'static str {
+    msg::error_no_join_codes()
+}
 
-/// "Could not create the channel. You are not allowed to do that."
-pub fn refused(doing: &str, error: &RequestError) -> String {
-    format!("Could not {doing}. {}", request_error_text(error))
+/// What failed, and why: "Could not create the channel. You are not
+/// allowed to do that." `failed` is the first of the two sentences.
+pub fn refused(failed: &str, error: &RequestError) -> String {
+    sentences(failed, &request_error_text(error))
 }
 
 /// The sentence for a sign-in a server refused.
 pub fn refusal_text(refusal: Refusal) -> String {
     match refusal {
-        Refusal::BadSignature => "The party did not accept your key.".to_owned(),
-        Refusal::JoinRequired => "This party needs a join code.".to_owned(),
-        Refusal::PendingApproval => {
-            "A moderator of the party has to let you in. Try again later.".to_owned()
+        Refusal::BadSignature => msg::refusal_key().to_owned(),
+        Refusal::JoinRequired => msg::refusal_needs_code().to_owned(),
+        Refusal::PendingApproval => msg::refusal_approval().to_owned(),
+        Refusal::Banned { expires_at_ms: 0 } => msg::refusal_banned().to_owned(),
+        Refusal::Banned { expires_at_ms } => {
+            msg::refusal_banned_until(&date(i64::try_from(expires_at_ms).unwrap_or(i64::MAX)))
         }
-        Refusal::Banned { expires_at_ms: 0 } => "You are banned from this party.".to_owned(),
-        Refusal::Banned { expires_at_ms } => format!(
-            "You are banned from this party until {}.",
-            date(i64::try_from(expires_at_ms).unwrap_or(i64::MAX))
-        ),
-        Refusal::ServerFull => "The party is full.".to_owned(),
-        Refusal::SessionLimit => {
-            "You are connected to this party from too many devices.".to_owned()
-        }
-        Refusal::IdentityLevelTooLow => {
-            "This party asks for a stronger identity than yours.".to_owned()
-        }
-        Refusal::UnsupportedVersion => {
-            "This party runs a version this client cannot talk to.".to_owned()
-        }
-        Refusal::Unknown(_) => "The party refused the sign-in.".to_owned(),
+        Refusal::ServerFull => msg::refusal_full().to_owned(),
+        Refusal::SessionLimit => msg::refusal_sessions().to_owned(),
+        Refusal::IdentityLevelTooLow => msg::refusal_identity().to_owned(),
+        Refusal::UnsupportedVersion => msg::refusal_version().to_owned(),
+        Refusal::Unknown(_) => msg::refusal_other().to_owned(),
     }
 }
 
@@ -117,55 +109,44 @@ pub fn refusal_text(refusal: Refusal) -> String {
 /// shows. A changed key is not a sentence: it has its own dialog.
 pub fn connect_error_text(error: &ConnectError) -> String {
     match error {
-        ConnectError::UnknownParty => "This party is not in your list any more.".to_owned(),
-        ConnectError::NoIdentity => "You have no identity to sign in with yet.".to_owned(),
+        ConnectError::UnknownParty => msg::connect_unknown_party().to_owned(),
+        ConnectError::NoIdentity => msg::connect_no_identity().to_owned(),
         // The hardware key gives the key to one run of the client.
-        ConnectError::Identity(StoreError::KeyLocked) => {
-            "Your hardware key has not been asked since Parties started. Restart Parties and unlock it.".to_owned()
-        }
-        ConnectError::Identity(_) => {
-            "Your key could not be read from this device's keystore.".to_owned()
-        }
-        ConnectError::Store(_) => "The list of your parties could not be written.".to_owned(),
-        ConnectError::Address => "The address in this join code does not lead anywhere.".to_owned(),
-        ConnectError::Endpoint(_) => "This device could not open a connection.".to_owned(),
-        ConnectError::Unreachable(_) => "Nothing answers at the address of this party.".to_owned(),
-        ConnectError::KeyChanged(_) => {
-            "The party presented another key than the one you trust.".to_owned()
-        }
-        ConnectError::LinkContradictsPin { .. } => {
-            "This join code names another key than the one you trust for the party at this address."
-                .to_owned()
-        }
+        ConnectError::Identity(StoreError::KeyLocked) => msg::connect_key_locked().to_owned(),
+        ConnectError::Identity(_) => msg::connect_key_unreadable().to_owned(),
+        ConnectError::Store(_) => msg::connect_list_not_written().to_owned(),
+        ConnectError::Address => msg::connect_address().to_owned(),
+        ConnectError::Endpoint(_) => msg::connect_no_socket().to_owned(),
+        ConnectError::Unreachable(_) => msg::connect_unreachable().to_owned(),
+        ConnectError::KeyChanged(_) => msg::connect_key_changed().to_owned(),
+        ConnectError::LinkContradictsPin { .. } => msg::connect_code_contradicts().to_owned(),
         ConnectError::Refused { refusal, .. } => refusal_text(*refusal),
-        ConnectError::Handshake(_) => "The party did not complete the sign-in.".to_owned(),
+        ConnectError::Handshake(_) => msg::connect_handshake().to_owned(),
         ConnectError::PasswordParameters(_) | ConnectError::Password(_) => {
-            "The party's password check could not be done.".to_owned()
+            msg::connect_password_check().to_owned()
         }
-        ConnectError::TooManySessions => {
-            "You are connected to as many parties as this client holds at once.".to_owned()
-        }
-        ConnectError::AlreadyConnected(_) => "You are already connected to this party.".to_owned(),
-        ConnectError::ShuttingDown => "The client is closing.".to_owned(),
+        ConnectError::TooManySessions => msg::connect_too_many().to_owned(),
+        ConnectError::AlreadyConnected(_) => msg::connect_already().to_owned(),
+        ConnectError::ShuttingDown => msg::connect_closing().to_owned(),
     }
 }
 
 /// The sentence for a session that will not come back by itself.
 pub fn disconnect_text(party: &str, reason: &DisconnectReason) -> String {
     match reason {
-        DisconnectReason::Local => format!("Disconnected from {party}."),
+        DisconnectReason::Local => msg::disconnect_local(party),
         DisconnectReason::Removed(removal) => {
             let said = match removal.kind {
-                RemovalKind::Kicked => format!("You were removed from {party}."),
+                RemovalKind::Kicked => msg::disconnect_kicked(party),
                 RemovalKind::Banned if removal.ban_expires_at_ms == 0 => {
-                    format!("You were banned from {party}.")
+                    msg::disconnect_banned(party)
                 }
-                RemovalKind::Banned => format!(
-                    "You were banned from {party} until {}.",
-                    date(i64::try_from(removal.ban_expires_at_ms).unwrap_or(i64::MAX))
+                RemovalKind::Banned => msg::disconnect_banned_until(
+                    party,
+                    &date(i64::try_from(removal.ban_expires_at_ms).unwrap_or(i64::MAX)),
                 ),
-                RemovalKind::Left => return format!("You left {party}."),
-                RemovalKind::Other => format!("{party} ended your membership."),
+                RemovalKind::Left => return msg::disconnect_left(party),
+                RemovalKind::Other => msg::disconnect_other(party),
             };
             // The moderator's reason; the server checked that it is one
             // line of plain text.
@@ -173,95 +154,75 @@ pub fn disconnect_text(party: &str, reason: &DisconnectReason) -> String {
             if reason.is_empty() {
                 said
             } else {
-                format!("{said} Reason: {reason}")
+                sentences(&said, &msg::disconnect_reason(reason))
             }
         }
         DisconnectReason::Closed(code) => match code {
-            CloseCode::Kicked => format!("You were removed from {party}."),
-            CloseCode::Banned => format!("You were banned from {party}."),
-            CloseCode::SessionReplaced => {
-                format!("{party} was opened on another device with this session.")
-            }
-            CloseCode::ServerShutdown => format!("{party} shut down."),
-            _ => format!("{party} closed the connection."),
+            CloseCode::Kicked => msg::disconnect_kicked(party),
+            CloseCode::Banned => msg::disconnect_banned(party),
+            CloseCode::SessionReplaced => msg::disconnect_replaced(party),
+            CloseCode::ServerShutdown => msg::disconnect_shutdown(party),
+            _ => msg::disconnect_closed(party),
         },
-        DisconnectReason::UnknownClose(_) => format!("{party} closed the connection."),
+        DisconnectReason::UnknownClose(_) => msg::disconnect_closed(party),
         DisconnectReason::Refused(refusal) => {
-            format!("Could not get back to {party}. {}", refusal_text(*refusal))
+            sentences(&msg::disconnect_refused(party), &refusal_text(*refusal))
         }
-        DisconnectReason::KeyChanged { .. } => {
-            format!("{party} presented another key than the one you trust.")
-        }
+        DisconnectReason::KeyChanged { .. } => msg::disconnect_key_changed(party),
         DisconnectReason::ServerFault | DisconnectReason::Incompatible => {
-            format!("{party} speaks a protocol this client cannot follow.")
+            msg::disconnect_protocol(party)
         }
-        DisconnectReason::Flapping => {
-            format!("The connection to {party} keeps dropping. Try again later.")
-        }
-        DisconnectReason::Identity => {
-            "Your key could not be read from this device's keystore.".to_owned()
-        }
-        DisconnectReason::Internal => format!("The connection to {party} failed."),
+        DisconnectReason::Flapping => msg::disconnect_flapping(party),
+        DisconnectReason::Identity => msg::connect_key_unreadable().to_owned(),
+        DisconnectReason::Internal => msg::disconnect_failed(party),
     }
 }
 
 /// The sentence for a recovery phrase that is not one.
 pub fn phrase_error_text(error: PhraseError) -> String {
     match error {
-        PhraseError::WordCount { .. } => "A recovery phrase has 12 words.".to_owned(),
-        PhraseError::UnknownWord { position } => {
-            format!("Word {position} is not a word of a recovery phrase. Check its spelling.")
-        }
+        PhraseError::WordCount { .. } => msg::phrase_word_count().to_owned(),
+        PhraseError::UnknownWord { position } => msg::phrase_unknown_word(position),
         PhraseError::Checksum | PhraseError::EntropyLength { .. } => {
-            "These words do not make a key. Check their order and spelling.".to_owned()
+            msg::phrase_checksum().to_owned()
         }
     }
 }
 
 /// The notice for a request to a passkey or a hardware key that the user
 /// ended in the dialog of the system: what was not done for it.
-pub const fn key_cancelled(task: KeyTask) -> &'static str {
+pub fn key_cancelled(task: KeyTask) -> &'static str {
     match task {
-        KeyTask::Create => "Cancelled. No identity was made.",
-        KeyTask::Restore => "Cancelled. Nothing was restored.",
-        KeyTask::Unlock => "Cancelled. Your key is still locked.",
-        KeyTask::Add => "Cancelled. No key was added.",
-        KeyTask::Reveal => "Cancelled. The recovery phrase was not shown.",
+        KeyTask::Create => msg::key_cancelled_create(),
+        KeyTask::Restore => msg::key_cancelled_restore(),
+        KeyTask::Unlock => msg::key_cancelled_unlock(),
+        KeyTask::Add => msg::key_cancelled_add(),
+        KeyTask::Reveal => msg::key_cancelled_reveal(),
     }
 }
 
 /// The label a key is stored under until the user gives it another.
-pub const fn key_label(kind: KeyKind) -> &'static str {
+pub fn key_label(kind: KeyKind) -> &'static str {
     match kind {
-        KeyKind::Passkey => "Passkey",
-        KeyKind::HardwareKey => "Hardware key",
+        KeyKind::Passkey => msg::key_label_passkey(),
+        KeyKind::HardwareKey => msg::key_label_hardware(),
     }
 }
 
 /// The sentence for a recovery phrase that cannot be shown.
-pub const fn no_phrase_text(storage: KeyStorage) -> &'static str {
+pub fn no_phrase_text(storage: KeyStorage) -> &'static str {
     match storage {
-        KeyStorage::Device | KeyStorage::Passkey => {
-            "There is no recovery phrase on this device for your key."
-        }
-        KeyStorage::HardwareKey => {
-            "A key on a hardware key has no recovery phrase. Add a second key as a spare."
-        }
+        KeyStorage::Device | KeyStorage::Passkey => msg::no_phrase_device(),
+        KeyStorage::HardwareKey => msg::no_phrase_hardware(),
     }
 }
 
 /// The sentence for a key of the identity that cannot be removed.
 pub fn remove_key_error_text(error: &StoreError) -> String {
     match error {
-        StoreError::LastKey => {
-            "This is your only key: it cannot be removed. \"Use another identity\" removes the identity."
-                .to_owned()
-        }
-        StoreError::PrimaryKey => {
-            "This is the key you sign in with on this device: it cannot be removed here."
-                .to_owned()
-        }
-        StoreError::UnknownKey => "This key is not one of your keys any more.".to_owned(),
+        StoreError::LastKey => msg::remove_key_last().to_owned(),
+        StoreError::PrimaryKey => msg::remove_key_primary().to_owned(),
+        StoreError::UnknownKey => msg::remove_key_unknown().to_owned(),
         other => store_error_text(other),
     }
 }
@@ -269,23 +230,21 @@ pub fn remove_key_error_text(error: &StoreError) -> String {
 /// The sentence for a write to the client database that failed.
 pub fn store_error_text(error: &StoreError) -> String {
     match error {
-        StoreError::Text { .. } => "That text cannot be kept: it is empty, too long or has a character that is not allowed.".to_owned(),
-        StoreError::Keystore(_) => "This device's keystore refused.".to_owned(),
-        StoreError::KeyExists => "This key is already your identity on this device.".to_owned(),
-        _ => "It could not be saved on this device.".to_owned(),
+        StoreError::Text { .. } => msg::store_text().to_owned(),
+        StoreError::Keystore(_) => msg::store_keystore().to_owned(),
+        StoreError::KeyExists => msg::store_key_exists().to_owned(),
+        _ => msg::store_failed().to_owned(),
     }
 }
 
 /// The sentence for a text the protocol does not take, such as a message.
 pub fn text_error_text(error: &TextError) -> String {
     match error {
-        TextError::Empty => "There is nothing to send.".to_owned(),
-        TextError::TooLong { chars, max } => {
-            format!("That is {chars} characters; this party takes {max} at most.")
-        }
-        TextError::Forbidden { .. } => "It has a character that is not allowed.".to_owned(),
-        TextError::NotAnEmoji => "That is not an emoji.".to_owned(),
-        TextError::NotAMediaType => "The kind of the file is not one a party knows.".to_owned(),
+        TextError::Empty => msg::text_empty().to_owned(),
+        TextError::TooLong { chars, max } => msg::text_too_long(chars, max),
+        TextError::Forbidden { .. } => msg::text_forbidden().to_owned(),
+        TextError::NotAnEmoji => msg::text_not_an_emoji().to_owned(),
+        TextError::NotAMediaType => msg::text_not_a_media_type().to_owned(),
     }
 }
 
@@ -294,30 +253,18 @@ pub fn text_error_text(error: &TextError) -> String {
 pub fn chat_error_text(error: &ChatError) -> String {
     match error {
         ChatError::Text(error) => text_error_text(error),
-        ChatError::TooManyAttachments => "A message takes ten files at most.".to_owned(),
-        ChatError::TooManyMentions => {
-            "A message mentions fifty members and roles at most.".to_owned()
-        }
-        ChatError::NoSuchChannel => "This channel has no chat.".to_owned(),
-        ChatError::NotOpen => "The chat is not open any more.".to_owned(),
-        ChatError::NoSuchMessage => "The message is not there any more.".to_owned(),
-        ChatError::NoSuchUpload => "One of its files is not there any more.".to_owned(),
+        ChatError::TooManyAttachments => msg::chat_error_attachments().to_owned(),
+        ChatError::TooManyMentions => msg::chat_error_mentions().to_owned(),
+        ChatError::NoSuchChannel => msg::chat_error_no_chat().to_owned(),
+        ChatError::NotOpen => msg::chat_error_not_open().to_owned(),
+        ChatError::NoSuchMessage => msg::chat_error_no_message().to_owned(),
+        ChatError::NoSuchUpload => msg::chat_error_no_upload().to_owned(),
         ChatError::Upload(error) => {
-            format!(
-                "One of its files was not uploaded. {}",
-                transfer_error_text(error)
-            )
+            sentences(msg::chat_error_upload(), &transfer_error_text(error))
         }
-        ChatError::SlowMode { retry_after } => format!(
-            "This channel is in slow mode. You can write again {}.",
-            in_span(*retry_after)
-        ),
-        ChatError::TooManyUnsent => {
-            "Too many of your messages here were not delivered. Send them again or delete them \
-             first."
-                .to_owned()
-        }
-        ChatError::Busy => "The chat is still loading. Try again in a moment.".to_owned(),
+        ChatError::SlowMode { retry_after } => msg::chat_error_slow_mode(&in_span(*retry_after)),
+        ChatError::TooManyUnsent => msg::chat_error_unsent().to_owned(),
+        ChatError::Busy => msg::chat_error_busy().to_owned(),
         ChatError::Request(error) => request_error_text(error),
     }
 }
@@ -330,12 +277,11 @@ pub fn chat_error_text(error: &ChatError) -> String {
 /// missing permission during a timeout is the timeout.
 pub fn not_sent_text(error: &ChatError, slow_mode: bool, timed_out: bool) -> String {
     match error {
-        ChatError::SlowMode { retry_after } if !slow_mode => format!(
-            "You are writing too fast. You can write again {}.",
-            in_span(*retry_after)
-        ),
+        ChatError::SlowMode { retry_after } if !slow_mode => {
+            msg::chat_error_too_fast(&in_span(*retry_after))
+        }
         ChatError::Request(RequestError::PermissionDenied { .. }) if timed_out => {
-            "You are in a timeout and cannot write until it ends.".to_owned()
+            msg::chat_error_timeout().to_owned()
         }
         // A refusal that names neither a permission nor a rule of rank
         // says at least what was refused; one that names a permission is
@@ -343,49 +289,43 @@ pub fn not_sent_text(error: &ChatError, slow_mode: bool, timed_out: bool) -> Str
         ChatError::Request(RequestError::PermissionDenied { missing, rule, .. })
             if rule.is_none() && !missing.iter().any(|flag| copy_of(flag).is_some()) =>
         {
-            "You are not allowed to write in this channel.".to_owned()
+            msg::chat_error_channel().to_owned()
         }
         ChatError::Request(RequestError::TooLarge)
-        | ChatError::Request(RequestError::Invalid { .. }) => {
-            "The message is too long, or holds something the party does not accept.".to_owned()
-        }
+        | ChatError::Request(RequestError::Invalid { .. }) => msg::chat_error_message().to_owned(),
         error => chat_error_text(error),
     }
 }
 
 /// "Could not load older messages. The party did not answer in time."
-pub fn chat_refused(doing: &str, error: &ChatError) -> String {
-    format!("Could not {doing}. {}", chat_error_text(error))
+pub fn chat_refused(failed: &str, error: &ChatError) -> String {
+    sentences(failed, &chat_error_text(error))
 }
 
 /// The sentence for a file that did not get to the party, or from it.
 pub fn transfer_error_text(error: &TransferError) -> String {
     match error {
-        TransferError::NotOpen => "The chat is not open any more.".to_owned(),
-        TransferError::NoSuchTransfer => "It is not there any more.".to_owned(),
-        TransferError::TooMany => "Too many files are on their way already.".to_owned(),
-        TransferError::Name(_) => "The name of the file cannot be used.".to_owned(),
-        TransferError::MediaType(_) => "The kind of the file is not one a party knows.".to_owned(),
-        TransferError::TooLarge { size: has, max } => format!(
-            "The file has {}; you may upload {} at most here.",
-            size(*has),
-            size(*max)
-        ),
-        TransferError::Io(_) => "The file could not be read or written on this device.".to_owned(),
-        TransferError::SourceChanged => "The file changed while it was uploaded.".to_owned(),
-        TransferError::PathInUse => {
-            "Another file is being saved to that place right now.".to_owned()
+        TransferError::NotOpen => msg::chat_error_not_open().to_owned(),
+        TransferError::NoSuchTransfer => msg::error_gone().to_owned(),
+        TransferError::TooMany => msg::transfer_too_many().to_owned(),
+        TransferError::Name(_) => msg::transfer_name().to_owned(),
+        TransferError::MediaType(_) => msg::text_not_a_media_type().to_owned(),
+        TransferError::TooLarge { size: has, max } => {
+            msg::transfer_too_large(&size(*has), &size(*max))
         }
-        TransferError::BadAttachment => "This file cannot be downloaded.".to_owned(),
+        TransferError::Io(_) => msg::transfer_io().to_owned(),
+        TransferError::SourceChanged => msg::transfer_changed().to_owned(),
+        TransferError::PathInUse => msg::transfer_path_in_use().to_owned(),
+        TransferError::BadAttachment => msg::transfer_bad().to_owned(),
         TransferError::HashMismatch | TransferError::Overrun | TransferError::Malformed => {
-            "What the party sent is not the file. Nothing was kept.".to_owned()
+            msg::transfer_not_the_file().to_owned()
         }
         TransferError::Truncated | TransferError::Reset { .. } => {
-            "The party ended the transfer before the file was whole.".to_owned()
+            msg::transfer_cut_short().to_owned()
         }
         TransferError::Refused(error) => request_error_text(error),
-        TransferError::TimedOut => "Nothing moved for too long.".to_owned(),
-        TransferError::Disconnected => "The connection to the party ended.".to_owned(),
+        TransferError::TimedOut => msg::transfer_stalled().to_owned(),
+        TransferError::Disconnected => msg::transfer_disconnected().to_owned(),
     }
 }
 
@@ -393,10 +333,10 @@ pub fn transfer_error_text(error: &TransferError) -> String {
 pub fn picture_error_text(error: &PictureError) -> String {
     match error {
         PictureError::Empty | PictureError::Format | PictureError::Dimensions { .. } => {
-            "The picture could not be made into a profile picture.".to_owned()
+            msg::picture_not_made().to_owned()
         }
-        PictureError::TooLarge { .. } => "The picture is too large to be kept.".to_owned(),
-        PictureError::Store => "It could not be saved on this device.".to_owned(),
+        PictureError::TooLarge { .. } => msg::picture_too_large().to_owned(),
+        PictureError::Store => msg::store_failed().to_owned(),
         PictureError::Request(error) => request_error_text(error),
         PictureError::Upload(error) => transfer_error_text(error),
     }
@@ -408,12 +348,12 @@ fn limit_text(limit: LimitKind) -> &'static str {
         // Said for a limit so low that nothing can be shared under it, and
         // for a picture that is higher than the limit and cannot be made
         // smaller: both are a picture that does not fit.
-        LimitKind::MaxVideoHeight => "The picture does not fit the size your roles allow.",
-        LimitKind::MaxVideoBitrate => "Your roles allow too low a bitrate to share anything.",
-        LimitKind::MaxVideoFps => "Your roles allow no frame rate to share with.",
-        LimitKind::MaxPublishedVideoTracks => "Your roles do not allow another stream.",
-        LimitKind::MaxAuxAudioBitrate => "Your roles allow too low a bitrate for music.",
-        _ => "A limit of your roles leaves nothing to share.",
+        LimitKind::MaxVideoHeight => msg::limit_height(),
+        LimitKind::MaxVideoBitrate => msg::limit_bitrate(),
+        LimitKind::MaxVideoFps => msg::limit_frame_rate(),
+        LimitKind::MaxPublishedVideoTracks => msg::limit_streams(),
+        LimitKind::MaxAuxAudioBitrate => msg::limit_music(),
+        _ => msg::limit_other(),
     }
 }
 
@@ -421,12 +361,12 @@ fn limit_text(limit: LimitKind) -> &'static str {
 /// status code, the name of a call) is for a log, not for the user.
 fn source_error_text(error: &SourceError) -> &'static str {
     match error {
-        SourceError::Closed(_) => "What was shared is not there any more.",
-        SourceError::DeviceLost => "The capture device was lost.",
-        SourceError::Unavailable(_) => "It cannot be captured on this device.",
-        SourceError::Platform { .. } => "The system did not start the capture.",
+        SourceError::Closed(_) => msg::capture_closed(),
+        SourceError::DeviceLost => msg::capture_device_lost(),
+        SourceError::Unavailable(_) => msg::capture_unavailable(),
+        SourceError::Platform { .. } => msg::capture_refused(),
         // A reason a later version of the capture names.
-        _ => "It could not be captured.",
+        _ => msg::capture_failed(),
     }
 }
 
@@ -434,10 +374,8 @@ fn source_error_text(error: &SourceError) -> &'static str {
 /// camera did not open, or broke while it ran.
 pub fn camera_preview_failed(error: &SourceError) -> &'static str {
     match error {
-        SourceError::Closed(_) | SourceError::DeviceLost => {
-            "The camera is not there any more. The preview has stopped."
-        }
-        _ => "The camera could not be opened. Another app may be using it.",
+        SourceError::Closed(_) | SourceError::DeviceLost => msg::camera_preview_gone(),
+        _ => msg::camera_preview_failed(),
     }
 }
 
@@ -446,46 +384,44 @@ pub fn camera_preview_failed(error: &SourceError) -> &'static str {
 pub fn video_error_text(error: &VideoError) -> String {
     match error {
         VideoError::NoSuchSession | VideoError::NotConnected => {
-            "You are not connected to the party.".to_owned()
+            msg::error_not_connected().to_owned()
         }
-        VideoError::NotInRoom => "Join a voice room first.".to_owned(),
-        VideoError::Busy => "It is still starting or stopping. Try again in a moment.".to_owned(),
-        VideoError::NotSharing => "It is not shared any more.".to_owned(),
+        VideoError::NotInRoom => msg::video_error_no_room().to_owned(),
+        VideoError::Busy => msg::video_error_busy().to_owned(),
+        VideoError::NotSharing => msg::video_error_not_sharing().to_owned(),
         VideoError::Limit(limit) => limit_text(*limit).to_owned(),
         // The party counts the streams of a member; this is the one limit
         // it refuses a share or a subscription with.
         VideoError::Request(RequestError::LimitExceeded { .. }) => {
-            "Your roles in this party do not allow one more.".to_owned()
+            msg::video_error_one_more().to_owned()
         }
         VideoError::Request(error) => request_error_text(error),
         VideoError::Source(error) => source_error_text(error).to_owned(),
-        VideoError::Pipeline(_) => "The video could not be started on this device.".to_owned(),
-        VideoError::Stopped => "It ended before it had started.".to_owned(),
-        VideoError::NoSuchStream => "The stream has ended.".to_owned(),
-        VideoError::OwnStream => "That is your own stream.".to_owned(),
-        VideoError::TooManyWatched => {
-            "You watch as many streams as this client shows at once.".to_owned()
-        }
+        VideoError::Pipeline(_) => msg::video_error_pipeline().to_owned(),
+        VideoError::Stopped => msg::video_error_stopped().to_owned(),
+        VideoError::NoSuchStream => msg::video_error_stream_ended().to_owned(),
+        VideoError::OwnStream => msg::video_error_own_stream().to_owned(),
+        VideoError::TooManyWatched => msg::video_error_too_many().to_owned(),
         VideoError::Sound(problem) => sound_problem_text(problem).to_owned(),
     }
 }
 
 /// Why the sound of an application or of the computer could not be
 /// shared. What the system said about it is for a log, not for the user.
-const fn sound_problem_text(problem: &SoundProblem) -> &'static str {
+fn sound_problem_text(problem: &SoundProblem) -> &'static str {
     match problem {
         SoundProblem::NoCapture | SoundProblem::Capture(StreamAudioError::Unsupported) => {
-            "This device cannot capture what it plays."
+            msg::sound_error_no_capture()
         }
-        SoundProblem::Capture(_) => "The system did not start the capture of the sound.",
-        SoundProblem::Refused => "The party did not take it.",
-        SoundProblem::Encoder(_) => "The sound could not be encoded on this device.",
+        SoundProblem::Capture(_) => msg::sound_error_capture(),
+        SoundProblem::Refused => msg::sound_error_refused(),
+        SoundProblem::Encoder(_) => msg::sound_error_encoder(),
     }
 }
 
 /// "Could not share your screen. Join a voice room first."
-pub fn video_refused(doing: &str, error: &VideoError) -> String {
-    format!("Could not {doing}. {}", video_error_text(error))
+pub fn video_refused(failed: &str, error: &VideoError) -> String {
+    sentences(failed, &video_error_text(error))
 }
 
 /// A codec as the window names it.
@@ -519,10 +455,11 @@ pub fn encoder(backend: Backend, device: Option<&str>, hardware: bool) -> String
             device.strip_prefix(maker).unwrap_or(device).trim()
         })
         .filter(|device| !device.is_empty());
-    let kind = if hardware { "hardware" } else { "software" };
-    match device {
-        Some(device) => format!("{name} ({device}), {kind}"),
-        None => format!("{name}, {kind}"),
+    match (device, hardware) {
+        (Some(device), true) => msg::encoder_hardware_on(name, device),
+        (Some(device), false) => msg::encoder_software_on(name, device),
+        (None, true) => msg::encoder_hardware(name),
+        (None, false) => msg::encoder_software(name),
     }
 }
 
@@ -536,7 +473,7 @@ pub fn encoder(backend: Backend, device: Option<&str>, hardware: bool) -> String
 pub fn probed_encoder(automatic: bool, probed: &ProbedEncoder) -> String {
     let encoder = encoder(probed.backend, probed.device.as_deref(), probed.hardware());
     if automatic || probed.codec != probed.preferred {
-        format!("{} with {encoder}", codec_name(probed.codec))
+        msg::encoder_of_codec(codec_name(probed.codec), &encoder)
     } else {
         encoder
     }
@@ -546,28 +483,21 @@ pub fn probed_encoder(automatic: bool, probed: &ProbedEncoder) -> String {
 /// be made for on this machine. The engine has told the room by then, and
 /// the one who shares switches to a codec this client decodes.
 pub fn cannot_decode(codec: Codec) -> String {
-    format!(
-        "This device cannot decode {} right now. The stream will switch.",
-        codec_name(codec)
-    )
+    msg::cannot_decode(codec_name(codec))
 }
 
 /// The notice for a stream that stayed without a decoder for longer than
 /// a switch takes
 /// ([`UNDECODABLE_NOTICE_AFTER`](super::limits::UNDECODABLE_NOTICE_AFTER)).
 pub fn still_cannot_decode(codec: Codec) -> String {
-    format!(
-        "This device still cannot decode {}, and the stream has not switched yet. It shows \
-         again when it does.",
-        codec_name(codec)
-    )
+    msg::still_cannot_decode(codec_name(codec))
 }
 
 /// What ended of a share, as the first sentence of its notice.
-const fn share_ended(kind: VideoKind) -> &'static str {
+fn share_ended(kind: VideoKind) -> &'static str {
     match kind {
-        VideoKind::Screen => "Your screen share ended.",
-        VideoKind::Camera => "Your camera was turned off.",
+        VideoKind::Screen => msg::share_ended_screen(),
+        VideoKind::Camera => msg::share_ended_camera(),
     }
 }
 
@@ -579,12 +509,12 @@ pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> Option<String> {
     let what = share_ended(kind);
     let why = match reason {
         ShareEnd::LeftRoom(_) => return None,
-        ShareEnd::Disconnected => "The connection to the party was lost.",
-        ShareEnd::Unpublished => "The party ended it.",
+        ShareEnd::Disconnected => msg::ended_disconnected(),
+        ShareEnd::Unpublished => msg::ended_by_party(),
         ShareEnd::Source(error) => source_error_text(error),
         ShareEnd::Limit(limit) => limit_text(*limit),
     };
-    Some(format!("{what} {why}"))
+    Some(sentences(what, why))
 }
 
 /// The sentences for music that ended without the user stopping it.
@@ -594,12 +524,12 @@ pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> Option<String> {
 pub fn music_ended_text(reason: &MusicEnd) -> Option<String> {
     let why = match reason {
         MusicEnd::LeftRoom => return None,
-        MusicEnd::Disconnected => "The connection to the party was lost.",
-        MusicEnd::Unpublished => "The party ended it.",
-        MusicEnd::SourceEnded => "What played it was closed.",
+        MusicEnd::Disconnected => msg::ended_disconnected(),
+        MusicEnd::Unpublished => msg::ended_by_party(),
+        MusicEnd::SourceEnded => msg::ended_source_closed(),
         MusicEnd::Limit(limit) => limit_text(*limit),
     };
-    Some(format!("Your music stopped. {why}"))
+    Some(sentences(msg::music_ended(), why))
 }
 
 /// The notice for a leave of the user's voice room they did not make in
@@ -613,29 +543,25 @@ pub fn left_room_text(
     to: Option<&str>,
     shares: &[VideoKind],
 ) -> Option<String> {
-    let room = if room.is_empty() { "the room" } else { room };
-    let mut said = match cause {
+    let left = match cause {
         LeaveCause::User => return None,
         LeaveCause::OtherParty if shares.is_empty() => return None,
-        LeaveCause::OtherParty => String::new(),
+        LeaveCause::OtherParty => None,
         LeaveCause::Moved => match to.filter(|to| !to.is_empty()) {
-            Some(to) => format!("You were moved to {to}."),
-            None => "You were moved to another room.".to_owned(),
+            Some(to) => Some(msg::left_moved_to(to)),
+            None => Some(msg::left_moved().to_owned()),
         },
-        LeaveCause::Removed => format!("You were taken out of {room}."),
-        LeaveCause::Deleted if room == "the room" => "The room was deleted.".to_owned(),
-        LeaveCause::Deleted => format!("{room} was deleted."),
+        LeaveCause::Removed if room.is_empty() => Some(msg::left_removed().to_owned()),
+        LeaveCause::Removed => Some(msg::left_removed_from(room)),
+        LeaveCause::Deleted if room.is_empty() => Some(msg::left_deleted().to_owned()),
+        LeaveCause::Deleted => Some(msg::left_deleted_room(room)),
     };
-    for kind in shares {
-        if !said.is_empty() {
-            said.push(' ');
-        }
-        said.push_str(share_ended(*kind));
-    }
-    if cause == LeaveCause::OtherParty {
-        said.push_str(" You joined a room in another party.");
-    }
-    Some(said)
+    let ended = shares.iter().map(|kind| share_ended(*kind).to_owned());
+    let other = (cause == LeaveCause::OtherParty).then(|| msg::left_other_party().to_owned());
+    left.into_iter()
+        .chain(ended)
+        .chain(other)
+        .reduce(|said, next| sentences(&said, &next))
 }
 
 /// A bitrate: "8.2 Mbps", "640 kbps".
@@ -646,21 +572,27 @@ pub fn bitrate(bits_per_second: f64) -> String {
         0.0
     };
     if bits >= 1_000_000.0 {
-        format!("{:.1} Mbps", bits / 1_000_000.0)
+        msg::common_mbps(decimal(bits / 1_000_000.0, 1))
     } else {
-        format!("{:.0} kbps", bits / 1000.0)
+        msg::common_kbps(decimal(bits / 1000.0, 0))
     }
 }
 
 /// A short time from microseconds, in milliseconds with one digit behind
 /// the point: "2.1 ms".
 pub fn fine_millis(micros: i64) -> String {
-    format!("{:.1} ms", micros.max(0) as f64 / 1000.0)
+    msg::common_milliseconds(decimal(micros.max(0) as f64 / 1000.0, 1))
+}
+
+/// How far one thing is from another, in whole milliseconds: "+12 ms",
+/// "-40 ms", "+0 ms".
+pub fn signed_millis(micros: i64) -> String {
+    msg::common_milliseconds(number(&format!("{:+}", (micros as f64 / 1000.0).round())))
 }
 
 /// A time from microseconds, in whole milliseconds: "24 ms".
 pub fn whole_millis(micros: i64) -> String {
-    format!("{} ms", (micros.max(0) + 500) / 1000)
+    msg::common_milliseconds((micros.max(0) + 500) / 1000)
 }
 
 /// A share of a whole, between 0 and 1, in percent with one digit behind
@@ -671,31 +603,39 @@ pub fn percent(share: f64) -> String {
     } else {
         0.0
     };
-    format!("{:.1} %", share * 100.0)
+    msg::common_percent_spaced(decimal(share * 100.0, 1))
 }
 
 /// The size of a file: "812 B", "4.2 KB", "1.4 MB", "2.0 GB". A thousand
 /// and twenty-four bytes to the kilobyte, one digit behind the point.
 pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    let units = [
+        msg::common_kilobytes,
+        msg::common_megabytes,
+        msg::common_gigabytes,
+        msg::common_terabytes,
+    ];
     if bytes < 1024 {
-        return format!("{bytes} B");
+        return msg::common_bytes(bytes);
     }
     // Tenths of the unit, rounded down: a file is never shown larger than
     // it is.
     let mut tenths = u128::from(bytes) * 10 / 1024;
     let mut unit = 0;
-    while tenths >= 10_240 && unit + 1 < UNITS.len() {
+    while tenths >= 10_240 && unit + 1 < units.len() {
         tenths /= 1024;
         unit += 1;
     }
-    format!("{}.{} {}", tenths / 10, tenths % 10, UNITS[unit])
+    units[unit](number(&format!("{}.{}", tenths / 10, tenths % 10)))
 }
 
 /// The time of day of an instant: "18:41", in the user's time zone.
 pub fn clock(unix_ms: i64) -> String {
     let in_day = local(unix_ms).rem_euclid(DAY);
-    format!("{:02}:{:02}", in_day / HOUR, in_day % HOUR / MINUTE)
+    msg::time_clock(
+        &format!("{:02}", in_day / HOUR),
+        &format!("{:02}", in_day % HOUR / MINUTE),
+    )
 }
 
 /// The day an instant is in, counted from 1970-01-01, in the user's time
@@ -708,8 +648,8 @@ pub fn day_of(unix_ms: i64) -> i64 {
 /// says it: "Today", "Yesterday", or the date.
 pub fn day_label(now_ms: i64, unix_ms: i64) -> String {
     match day_of(now_ms) - day_of(unix_ms) {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
+        0 => msg::day_today().to_owned(),
+        1 => msg::day_yesterday().to_owned(),
         _ => date(unix_ms),
     }
 }
@@ -752,17 +692,6 @@ fn civil(days: i64) -> (i64, u32, u32) {
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year, month as u32, day as u32)
-}
-
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
-fn month_name(month: u32) -> &'static str {
-    MONTHS
-        .get(month.saturating_sub(1) as usize)
-        .copied()
-        .unwrap_or("")
 }
 
 /// How far the user's clock is ahead of UTC at an instant: from
@@ -808,18 +737,12 @@ pub fn year_month(unix_ms: i64) -> (i64, u32) {
 /// "14 Mar 2026".
 pub fn date(unix_ms: i64) -> String {
     let (year, month, day) = civil(local(unix_ms).div_euclid(DAY));
-    format!("{day} {} {year}", month_name(month))
+    msg::date(day, month, year)
 }
 
 /// "11 Nov 2026 21:40".
 pub fn date_time(unix_ms: i64) -> String {
-    let in_day = local(unix_ms).rem_euclid(DAY);
-    format!(
-        "{} {:02}:{:02}",
-        date(unix_ms),
-        in_day / HOUR,
-        in_day % HOUR / MINUTE
-    )
+    msg::date_time(&date(unix_ms), &clock(unix_ms))
 }
 
 /// How long ago `then` was: "just now", "5 min ago", "3 hours ago",
@@ -827,40 +750,49 @@ pub fn date_time(unix_ms: i64) -> String {
 pub fn ago(now_ms: i64, then_ms: i64) -> String {
     let passed = now_ms.saturating_sub(then_ms);
     if passed < MINUTE {
-        "just now".to_owned()
+        msg::ago_now().to_owned()
     } else if passed < HOUR {
-        format!("{} min ago", passed / MINUTE)
+        msg::ago_minutes(passed / MINUTE)
     } else if passed < DAY {
-        plural(passed / HOUR, "hour", "hours") + " ago"
+        msg::ago_hours(passed / HOUR)
     } else if passed < 2 * DAY {
-        "yesterday".to_owned()
+        msg::ago_yesterday().to_owned()
     } else if passed < 30 * DAY {
-        format!("{} days ago", passed / DAY)
+        msg::ago_days(passed / DAY)
     } else {
         date(then_ms)
     }
 }
 
-/// "1 hour", "3 hours".
-fn plural(count: i64, one: &str, many: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
+/// A number of whole units of time.
+#[derive(Clone, Copy)]
+enum Units {
+    Days(u64),
+    Hours(u64),
+    Minutes(u64),
+    Seconds(u64),
+}
+
+/// `seconds` in the largest unit it fills.
+const fn units(seconds: u64) -> Units {
+    if seconds >= 2 * 86_400 {
+        Units::Days(seconds / 86_400)
+    } else if seconds >= 3600 {
+        Units::Hours(seconds / 3600)
+    } else if seconds >= 60 {
+        Units::Minutes(seconds / 60)
     } else {
-        format!("{count} {many}")
+        Units::Seconds(seconds)
     }
 }
 
 /// A span in its largest whole unit: "7 days", "24 hours", "5 min", "40 s".
 pub fn span(span: Duration) -> String {
-    let seconds = i64::try_from(span.as_secs()).unwrap_or(i64::MAX);
-    if seconds >= 2 * 86_400 {
-        format!("{} days", seconds / 86_400)
-    } else if seconds >= 3600 {
-        plural(seconds / 3600, "hour", "hours")
-    } else if seconds >= 60 {
-        format!("{} min", seconds / 60)
-    } else {
-        format!("{seconds} s")
+    match units(span.as_secs()) {
+        Units::Days(days) => msg::span_days(days),
+        Units::Hours(hours) => msg::span_hours(hours),
+        Units::Minutes(minutes) => msg::span_minutes(minutes),
+        Units::Seconds(seconds) => msg::span_seconds(seconds),
     }
 }
 
@@ -868,10 +800,14 @@ pub fn span(span: Duration) -> String {
 /// counts as a whole one, so "in 0 s" is never shown.
 pub fn in_span(wait: Duration) -> String {
     if wait.is_zero() {
-        return "now".to_owned();
+        return msg::in_no_time().to_owned();
     }
-    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-    format!("in {}", span(Duration::from_secs(seconds)))
+    match units(wait.as_secs() + u64::from(wait.subsec_nanos() > 0)) {
+        Units::Days(days) => msg::in_days(days),
+        Units::Hours(hours) => msg::in_hours(hours),
+        Units::Minutes(minutes) => msg::in_minutes(minutes),
+        Units::Seconds(seconds) => msg::in_seconds(seconds),
+    }
 }
 
 /// When an instant in the future comes, as a join code shows it: "in 24
@@ -989,7 +925,7 @@ mod tests {
         );
         assert_eq!(
             chat_refused(
-                "load older messages",
+                msg::failed_load_older(),
                 &ChatError::Request(RequestError::TimedOut)
             ),
             "Could not load older messages. The party did not answer in time."
@@ -1072,7 +1008,7 @@ mod tests {
             rule: None,
             message: "<script>".to_owned(),
         };
-        let text = refused("kick Maks", &error);
+        let text = refused(&msg::failed_kick("Maks"), &error);
         assert!(text.starts_with("Could not kick Maks. You need the permission"));
         assert!(!text.contains("script"));
 
@@ -1128,7 +1064,7 @@ mod tests {
             operation: "CreateForMonitor",
             code: 0x8007_0005,
         });
-        let text = video_refused("share your screen", &source);
+        let text = video_refused(msg::failed_share_screen(), &source);
         assert_eq!(
             text,
             "Could not share your screen. The system did not start the capture."

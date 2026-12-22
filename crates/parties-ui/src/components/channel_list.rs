@@ -26,6 +26,7 @@ use crate::{
         AdminChannel, CenterView, PartyHeader, PartyIcon, RoomActivity, RoomId, RoomMember,
         TextChannel, UserId, VoiceRoom,
     },
+    msg,
     theme::{
         Animated, Exit, TextRole, Tokens,
         motion::ListRow,
@@ -86,7 +87,7 @@ impl Component for ChannelList {
         let mut list = Column::new().width(FILL).spacing(2.0).child(group_header(
             &tokens,
             &model,
-            ("Voice rooms", true, manage),
+            (msg::channels_voice_rooms(), true, manage),
             8.0,
         ));
 
@@ -113,7 +114,7 @@ impl Component for ChannelList {
         list = list.child(group_header(
             &tokens,
             &model,
-            ("Text channels", false, manage),
+            (msg::channels_text_channels(), false, manage),
             14.0,
         ));
         for channel in model.text_channels() {
@@ -225,7 +226,7 @@ fn party_header(
                 .child(text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    &format!("{} of {} online", party.online, party.capacity),
+                    &msg::channels_online(party.online, party.capacity),
                 )),
         )
         .child(
@@ -289,7 +290,11 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack
         rows = rows.child(menu_row(
             tokens,
             model,
-            ("party-menu-code", Icon::Ticket, "Create a join code"),
+            (
+                "party-menu-code",
+                Icon::Ticket,
+                msg::party_menu_create_join_code(),
+            ),
             Command::CreatePartyJoinCode,
             false,
         ));
@@ -299,7 +304,11 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack
         rows = rows.child(menu_row(
             tokens,
             model,
-            ("party-menu-settings", Icon::Settings, "Party settings"),
+            (
+                "party-menu-settings",
+                Icon::Settings,
+                msg::party_menu_settings(),
+            ),
             Command::ShowPartySettings(*page),
             false,
         ));
@@ -308,7 +317,11 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack
     rows = rows.child(menu_row(
         tokens,
         model,
-        ("party-menu-address", Icon::Copy, "Copy address"),
+        (
+            "party-menu-address",
+            Icon::Copy,
+            msg::party_menu_copy_address(),
+        ),
         Command::Admin(AdminCommand::CopyPartyAddress),
         false,
     ));
@@ -325,7 +338,7 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack
             .child(menu_row(
                 tokens,
                 model,
-                ("party-menu-leave", Icon::Leave, "Leave party"),
+                ("party-menu-leave", Icon::Leave, msg::party_menu_leave()),
                 Command::AskLeaveParty,
                 true,
             ));
@@ -389,15 +402,27 @@ fn channel_menu(
 ) -> Stack {
     let go = match channel {
         AdminChannel::Voice(room) if own_room == Some(room) => (
-            ("channel-menu-go", Icon::ArrowRight, "Show room"),
+            (
+                "channel-menu-go",
+                Icon::ArrowRight,
+                msg::channel_menu_show_room(),
+            ),
             Command::ShowRoom,
         ),
         AdminChannel::Voice(room) => (
-            ("channel-menu-go", Icon::ArrowRight, "Join"),
+            (
+                "channel-menu-go",
+                Icon::ArrowRight,
+                msg::channel_menu_join(),
+            ),
             Command::JoinRoom(room),
         ),
         AdminChannel::Text(text) => (
-            ("channel-menu-go", Icon::ArrowRight, "Open"),
+            (
+                "channel-menu-go",
+                Icon::ArrowRight,
+                msg::channel_menu_open(),
+            ),
             Command::SelectChannel(text),
         ),
     };
@@ -415,14 +440,22 @@ fn channel_menu(
         .child(menu_row(
             tokens,
             model,
-            ("channel-menu-rename", Icon::Edit, "Rename"),
+            (
+                "channel-menu-rename",
+                Icon::Edit,
+                msg::channel_menu_rename(),
+            ),
             Command::AskRenameChannel(channel),
             false,
         ))
         .child(menu_row(
             tokens,
             model,
-            ("channel-menu-settings", Icon::Settings, "Channel settings"),
+            (
+                "channel-menu-settings",
+                Icon::Settings,
+                msg::channel_menu_settings(),
+            ),
             Command::ShowChannelSettings(channel),
             false,
         ))
@@ -438,7 +471,11 @@ fn channel_menu(
         .child(menu_row(
             tokens,
             model,
-            ("channel-menu-delete", Icon::Trash, "Delete channel"),
+            (
+                "channel-menu-delete",
+                Icon::Trash,
+                msg::channel_menu_delete(),
+            ),
             Command::AskDeleteChannel(channel),
             true,
         ));
@@ -468,9 +505,13 @@ fn move_row(tokens: &Tokens, model: &ShellModel, channel: AdminChannel, up: bool
     };
     let can_move = place.is_some_and(|at| if up { at > 0 } else { at + 1 < count });
     let labels = if up {
-        ("channel-menu-up", Icon::ArrowUp, "Move up")
+        ("channel-menu-up", Icon::ArrowUp, msg::channel_menu_up())
     } else {
-        ("channel-menu-down", Icon::ArrowDown, "Move down")
+        (
+            "channel-menu-down",
+            Icon::ArrowDown,
+            msg::channel_menu_down(),
+        )
     };
     if can_move {
         menu_row(
@@ -669,7 +710,7 @@ fn rename_row(
                 .child(text(
                     TextRole::Micro,
                     tokens.text_muted,
-                    "Enter to save, Esc to cancel",
+                    msg::channels_rename_hint(),
                 )),
         )
 }
@@ -698,7 +739,11 @@ fn room_member(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self
         row = row
             .id("own-room-row")
             .on_dblclick(model.command(Command::StartRename))
-            .child(fixed(TextRole::Caption, tokens.text_muted, "you"));
+            .child(fixed(
+                TextRole::Caption,
+                tokens.text_muted,
+                msg::common_you(),
+            ));
     }
     row = row.child(Spacer::new().flex(1.0));
     if let Some((glyph, color)) = activity_mark(tokens, member.activity) {

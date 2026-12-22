@@ -27,6 +27,7 @@ use parties_ui::window::NativeWindow;
 use parties_ui::window::{HoldShape, Host};
 
 use crate::cues::{CueDevices, CueOutput};
+use crate::l10n::msg;
 use crate::services::{
     Autostart, Clipboard, CueSink, FileDialogs, FileManager, Installer, LinkHandler, Notification,
     Notifier, ServiceError, Services, TimeZone, WindowControl, suggested_file_name,
@@ -57,37 +58,40 @@ pub struct SystemDialogs;
 impl FileDialogs for SystemDialogs {
     fn open_key_file(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("Choose a key file")
-            .add_filter("Text files", &["txt"])
-            .add_filter("All files", &["*"])
+            .set_title(msg::dialog_key_file())
+            .add_filter(msg::files_text(), &["txt"])
+            .add_filter(msg::files_all(), &["*"])
             .pick_file()
     }
 
     fn save_recovery_phrase(&self, suggested: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("Save your recovery phrase")
+            .set_title(msg::dialog_save_phrase())
             .set_file_name(suggested)
-            .add_filter("Text files", &["txt"])
+            .add_filter(msg::files_text(), &["txt"])
             .save_file()
     }
 
     fn open_picture(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("Choose a picture")
-            .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "gif"])
+            .set_title(msg::dialog_picture())
+            .add_filter(
+                msg::files_pictures(),
+                &["png", "jpg", "jpeg", "webp", "gif"],
+            )
             .pick_file()
     }
 
     fn open_attachments(&self) -> Vec<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("Attach files")
+            .set_title(msg::dialog_attach())
             .pick_files()
             .unwrap_or_default()
     }
 
     fn save_download(&self, suggested: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title("Save file")
+            .set_title(msg::dialog_save_file())
             // The name is another member's text: cleaned, never a path.
             .set_file_name(suggested_file_name(suggested))
             .save_file()
@@ -328,6 +332,14 @@ pub struct SystemOptions {
     pub executable: Option<PathBuf>,
 }
 
+/// The languages the user set in the system, as tags, best first.
+fn languages() -> Vec<String> {
+    #[cfg(windows)]
+    return windows::win32::preferred_languages();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
 /// The services of the system, and the main window among them for `main`
 /// to attach the real one to.
 #[must_use]
@@ -404,6 +416,7 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         time_zone: Arc::new(SystemZone),
         window: Arc::clone(&window) as Arc<dyn WindowControl>,
         installer,
+        languages: languages(),
         authenticator,
     };
     (services, window)

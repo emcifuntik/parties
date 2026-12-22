@@ -46,6 +46,7 @@ use crate::model::{
     Updates, UserId, VideoSettings, View, VoiceSettings,
 };
 use crate::theme::LightId;
+use crate::{l10n, msg};
 
 /// Everything the main window shows, at `now_ms` (milliseconds since the
 /// Unix epoch).
@@ -62,6 +63,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         backdrop_blur: settings.appearance.backdrop_blur,
         show_chat_images: settings.appearance.show_chat_images,
         reduce_motion: settings.appearance.reduce_motion,
+        language: parties_l10n::language(),
         switcher: Switcher {
             view: shown,
             parties: sources
@@ -554,7 +556,7 @@ fn voice_settings(sources: &Sources, view: &ViewState) -> VoiceSettings {
     let no_microphone = no_microphone(&audio.input);
     VoiceSettings {
         input_device: if no_microphone {
-            VoiceSettings::NO_MICROPHONE.to_owned()
+            VoiceSettings::no_microphone().to_owned()
         } else {
             lists::device_label(&audio.input)
         },
@@ -589,13 +591,13 @@ fn video_settings(sources: &Sources, view: &ViewState) -> VideoSettings {
     let chosen = route::chosen_camera(view, &sources.client.settings);
     let camera = match &view.cameras {
         Some(list) if list.listed => chosen.map_or_else(
-            || VideoSettings::NO_CAMERA.to_owned(),
+            || VideoSettings::no_camera().to_owned(),
             |camera| camera.name.clone(),
         ),
         _ => video
             .camera_device
             .clone()
-            .unwrap_or_else(|| VideoSettings::LOOKING_FOR_CAMERAS.to_owned()),
+            .unwrap_or_else(|| VideoSettings::looking_for_cameras().to_owned()),
     };
     // What that camera gives for the size and the rate that were wished
     // for: the page shows what a preview and a share run at.
@@ -635,18 +637,9 @@ fn storage_settings(
     StorageSettings {
         picture_limit: StorageSettings::limit_label(storage.picture_cache_mib),
         pictures_kept: match kept {
-            None => StorageSettings::NOT_KEPT.to_owned(),
-            Some(kept) if kept.files == 0 => StorageSettings::NOTHING_KEPT.to_owned(),
-            Some(kept) => format!(
-                "{} in {} {}",
-                text::size(kept.bytes),
-                kept.files,
-                if kept.files == 1 {
-                    "picture"
-                } else {
-                    "pictures"
-                }
-            ),
+            None => StorageSettings::not_kept().to_owned(),
+            Some(kept) if kept.files == 0 => StorageSettings::nothing_kept().to_owned(),
+            Some(kept) => msg::storage_pictures_kept(kept.files, &text::size(kept.bytes)),
         },
         can_clear: kept.is_some_and(|kept| kept.files > 0),
         keeps_pictures: kept.is_some(),
@@ -670,6 +663,8 @@ fn app_settings(app: &stored::AppSettings, view: &ViewState) -> AppSettings {
             .filter(|(_, on)| *on)
             .map(|(switch, _)| switch)
             .collect(),
+        language: (l10n::languages().len() > 1)
+            .then(|| lists::language_label(app.language.as_deref())),
         notification_sound: lists::sound_label(&app.notification_sound).to_owned(),
         sounds: app.notification_sound != stored::defaults::NO_SOUND,
         sound_volume: i32::from(app.notification_volume),

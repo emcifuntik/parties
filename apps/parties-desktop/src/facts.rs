@@ -58,7 +58,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use parties_audio::sounds::Cue;
 use parties_core::SessionState;
 use parties_proto::v2::TrackKind;
+use parties_ui::l10n::APP;
 
+use crate::l10n::msg;
 use crate::services::Notification;
 
 /// The most characters of a name a notification shows.
@@ -359,29 +361,23 @@ pub struct NotifyFor {
     pub do_not_disturb: bool,
 }
 
-/// "Mila", "Mila and Juno", "Mila and 2 others".
-fn people(names: &[String]) -> String {
+/// The sentence about `names`: `one` of them, `two`, or the first and how
+/// many `more`. `nobody` stands for a name that is not known.
+fn about(
+    names: &[String],
+    nobody: fn() -> &'static str,
+    one: impl FnOnce(&str) -> String,
+    two: impl FnOnce(&str, &str) -> String,
+    more: impl FnOnce(&str, usize) -> String,
+) -> String {
     let name = |index: usize| match names.get(index) {
-        Some(name) if !name.is_empty() => name.clone(),
-        _ => "Someone".to_owned(),
+        Some(name) if !name.is_empty() => name.as_str(),
+        _ => nobody(),
     };
     match names.len() {
-        0 | 1 => name(0),
-        2 => format!("{} and {}", name(0), name(1)),
-        more => format!("{} and {} others", name(0), more - 1),
-    }
-}
-
-/// "general", "general and clips", "general and 2 other channels".
-fn places(names: &[String]) -> String {
-    let name = |index: usize| match names.get(index) {
-        Some(name) if !name.is_empty() => name.clone(),
-        _ => "a channel".to_owned(),
-    };
-    match names.len() {
-        0 | 1 => name(0),
-        2 => format!("{} and {}", name(0), name(1)),
-        more => format!("{} and {} other channels", name(0), more - 1),
+        0 | 1 => one(name(0)),
+        2 => two(name(0), name(1)),
+        all => more(name(0), all - 1),
     }
 }
 
@@ -397,20 +393,41 @@ pub fn notification(
         return None;
     }
     let (party, body) = match happening {
-        Happening::OthersJoined { party, room, names } if wanted.room_joins => {
-            (party, format!("{} joined {room}", people(names)))
-        }
-        Happening::StreamsStarted { party, room, names } if wanted.streams => {
-            (party, format!("{} went live in {room}", people(names)))
-        }
-        Happening::Mentioned { party, channels } if wanted.mentions => {
-            (party, format!("You were mentioned in {}", places(channels)))
-        }
+        Happening::OthersJoined { party, room, names } if wanted.room_joins => (
+            party,
+            about(
+                names,
+                msg::notify_someone,
+                |name| msg::notify_joined_one(name, room),
+                |first, second| msg::notify_joined_two(first, second, room),
+                |name, others| msg::notify_joined_more(name, others, room),
+            ),
+        ),
+        Happening::StreamsStarted { party, room, names } if wanted.streams => (
+            party,
+            about(
+                names,
+                msg::notify_someone,
+                |name| msg::notify_live_one(name, room),
+                |first, second| msg::notify_live_two(first, second, room),
+                |name, others| msg::notify_live_more(name, others, room),
+            ),
+        ),
+        Happening::Mentioned { party, channels } if wanted.mentions => (
+            party,
+            about(
+                channels,
+                msg::notify_a_channel,
+                msg::notify_mentioned_one,
+                msg::notify_mentioned_two,
+                msg::notify_mentioned_more,
+            ),
+        ),
         _ => return None,
     };
     Some(Notification {
         title: if party.is_empty() {
-            "Parties".to_owned()
+            APP.to_owned()
         } else {
             party.clone()
         },
@@ -750,30 +767,67 @@ mod tests {
         assert_eq!(notification(&one_channel, others, false), None);
         // Several channels are named, then counted; one without a name is
         // "a channel".
-        let names = |names: &[&str]| -> Vec<String> {
-            names.iter().map(|name| (*name).to_owned()).collect()
+        let mentioned = |channels: &[&str]| {
+            said(&Happening::Mentioned {
+                party: String::new(),
+                channels: owned(channels),
+            })
         };
-        assert_eq!(places(&names(&["general", "clips"])), "general and clips");
         assert_eq!(
-            places(&names(&["general", "clips", "links"])),
-            "general and 2 other channels"
+            mentioned(&["general", "clips"]),
+            "You were mentioned in general and clips"
         );
-        assert_eq!(places(&names(&[""])), "a channel");
+        assert_eq!(
+            mentioned(&["general", "clips", "links"]),
+            "You were mentioned in general and 2 other channels"
+        );
+        assert_eq!(mentioned(&[""]), "You were mentioned in a channel");
     }
 
     #[test]
     fn people_are_named_or_counted() {
-        let names = |names: &[&str]| -> Vec<String> {
-            names.iter().map(|name| (*name).to_owned()).collect()
+        let joined = |names: &[&str]| {
+            said(&Happening::OthersJoined {
+                party: String::new(),
+                room: "Lobby".to_owned(),
+                names: owned(names),
+            })
         };
-        assert_eq!(people(&names(&["Mila"])), "Mila");
-        assert_eq!(people(&names(&["Mila", "Juno"])), "Mila and Juno");
-        assert_eq!(
-            people(&names(&["Mila", "Juno", "Sol"])),
-            "Mila and 2 others"
-        );
-        assert_eq!(people(&names(&[""])), "Someone");
-        assert_eq!(people(&[]), "Someone");
+        let live = |names: &[&str]| {
+            said(&Happening::StreamsStarted {
+                party: String::new(),
+                room: "Lobby".to_owned(),
+                names: owned(names),
+            })
+        };
+        for (names, who) in [
+            (&["Mila"][..], "Mila"),
+            (&["Mila", "Juno"], "Mila and Juno"),
+            (&["Mila", "Juno", "Sol"], "Mila and 2 others"),
+            (&[""], "Someone"),
+            (&[], "Someone"),
+        ] {
+            assert_eq!(joined(names), format!("{who} joined Lobby"));
+            assert_eq!(live(names), format!("{who} went live in Lobby"));
+        }
+    }
+
+    /// The text of the notification about `happening`, with every kind
+    /// wanted.
+    fn said(happening: &Happening) -> String {
+        let wanted = NotifyFor {
+            mentions: true,
+            room_joins: true,
+            streams: true,
+            ..NotifyFor::default()
+        };
+        notification(happening, wanted, false)
+            .expect("a notification")
+            .body
+    }
+
+    fn owned(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
     }
 
     #[test]

@@ -25,10 +25,11 @@ use super::{
 use crate::{
     commands::Command,
     model::{ListField, ShareKind, SharePicker, ShareSource},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::text,
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -271,7 +272,7 @@ fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker, dialog: f32) 
                 .child(text(
                     TextRole::Detail,
                     tokens.text_muted,
-                    "Nothing of this kind to share.",
+                    msg::share_nothing_of_kind(),
                 )),
         );
     }
@@ -350,7 +351,7 @@ fn audio_scope(
 /// The line that says who sees a still of the stream: the members who may
 /// join the room see one before they open the stream.
 pub(crate) fn still_line(room: &str) -> String {
-    format!("Members who can join {room} see a still of it until they open it.")
+    msg::share_still(room)
 }
 
 /// What the dialog holds, in a dialog `height` high ([`size`]).
@@ -392,9 +393,14 @@ pub(crate) fn content(
                 .child(audio_scope(tokens, model, picker, &closed)),
         );
     let can_start = picker.chosen().is_some();
-    let start = primary_button(tokens, "share-start", Some(Icon::Sharing), "Start sharing")
-        .height(FIELD)
-        .opacity(if can_start { 1.0 } else { 0.45 });
+    let start = primary_button(
+        tokens,
+        "share-start",
+        Some(Icon::Sharing),
+        msg::share_start(),
+    )
+    .height(FIELD)
+    .opacity(if can_start { 1.0 } else { 0.45 });
     let start = if can_start {
         start.on_click(model.command(Command::StartSharing))
     } else {
@@ -410,7 +416,7 @@ pub(crate) fn content(
                 .height(24.0)
                 .align_items(Alignment::Center)
                 .child(
-                    text(TextRole::HeadingPage, tokens.text, "Share your screen").id("share-title"),
+                    text(TextRole::HeadingPage, tokens.text, msg::share_title()).id("share-title"),
                 ),
         )
         .child(Spacer::new().height(6.0))
@@ -421,10 +427,7 @@ pub(crate) fn content(
                 .child(text(
                     TextRole::Body,
                     tokens.text_secondary,
-                    &format!(
-                        "Pick what everyone in {} will see. Only what you select is shared.",
-                        picker.room
-                    ),
+                    &msg::share_everyone_sees(&picker.room),
                 )),
         )
         .child(Spacer::new().height(14.0))
@@ -462,7 +465,7 @@ pub(crate) fn content(
                 .spacing(GAP)
                 .child(labelled(
                     tokens,
-                    "Resolution",
+                    msg::share_resolution(),
                     108.0,
                     list(
                         "share-resolution",
@@ -472,7 +475,7 @@ pub(crate) fn content(
                 ))
                 .child(labelled(
                     tokens,
-                    "Frame rate",
+                    msg::share_frame_rate(),
                     108.0,
                     list(
                         "share-frame-rate",
@@ -482,14 +485,14 @@ pub(crate) fn content(
                 ))
                 .child(labelled(
                     tokens,
-                    "Codec",
+                    msg::share_codec(),
                     172.0,
                     list("share-codec", ListField::PickerCodec, &picker.codec),
                 ))
                 .child(
                     Column::new()
                         .flex(1.0)
-                        .child(field_label(tokens, "Share audio"))
+                        .child(field_label(tokens, msg::share_audio()))
                         .child(Spacer::new().height(8.0))
                         .child(audio),
                 ),
@@ -502,7 +505,7 @@ pub(crate) fn content(
                 .spacing(11.0)
                 .align_items(Alignment::Center)
                 .child(
-                    text(
+                    paragraph(
                         TextRole::Caption,
                         tokens.text_muted,
                         &still_line(&picker.room),
@@ -512,7 +515,7 @@ pub(crate) fn content(
                 )
                 .child(Spacer::new().flex(1.0))
                 .child(
-                    plain_button(tokens, "share-cancel", "Cancel")
+                    plain_button(tokens, "share-cancel", msg::common_cancel())
                         .height(FIELD)
                         .on_click(model.command(Command::CancelShare)),
                 )

@@ -66,6 +66,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{MentionPicker, MentionQuery, MentionRow, Transfer, Upload},
+    msg,
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
@@ -231,7 +232,7 @@ impl Component for Composer {
         .id("composer-input")
         .rows(1, MAX_LINES)
         .controller(self.input.clone())
-        .placeholder("Write a message")
+        .placeholder(msg::chat_write_message())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0)
@@ -382,7 +383,7 @@ impl Component for Composer {
                     &tokens,
                     &model,
                     Icon::Reply,
-                    (&format!("Replying to {}", reply.author), &reply.excerpt),
+                    (&msg::chat_replying_to(&reply.author), &reply.excerpt),
                     Command::CancelReply,
                 ))
                 .child(field),
@@ -391,7 +392,7 @@ impl Component for Composer {
                     &tokens,
                     &model,
                     Icon::Edit,
-                    ("Editing your message", ""),
+                    (msg::chat_editing(), ""),
                     Command::CancelEdit,
                 ))
                 .child(field),
@@ -562,8 +563,8 @@ fn upload_sign(tokens: &Tokens, upload: &Upload) -> Row {
 fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
     let detail = match upload.state {
         Transfer::Idle | Transfer::Done => upload.size.clone(),
-        Transfer::Running(percent) => format!("{percent}%"),
-        Transfer::Failed => "not sent".to_owned(),
+        Transfer::Running(percent) => msg::common_percent(percent),
+        Transfer::Failed => msg::chat_file_not_sent().to_owned(),
     };
     let detail_color = if upload.state == Transfer::Failed {
         tokens.danger_label

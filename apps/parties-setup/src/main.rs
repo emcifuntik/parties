@@ -23,15 +23,17 @@ fn main() -> ExitCode {
     use parties_setup::args;
     use parties_setup::run::{Exit, Talk as _, run};
     use parties_setup::system::System;
+    use parties_setup::texts;
     use parties_setup::windows::{
-        ClientPrograms, ShellShortcuts, UserRegistry, folders, load_from_the_system_only,
+        ClientPrograms, ShellShortcuts, UserRegistry, folders, languages, load_from_the_system_only,
     };
 
     load_from_the_system_only();
+    texts::speak(&languages());
     let silent = std::env::args_os().any(|arg| arg == "--silent" || arg == "--update");
     let fail = |text: &str, exit: Exit| {
         if !silent {
-            dialog::Dialogs.tell("The installer of Parties could not start", text);
+            dialog::Dialogs.tell(texts::could_not_start(), text);
         }
         ExitCode::from(exit as u8)
     };

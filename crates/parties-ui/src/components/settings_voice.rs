@@ -34,6 +34,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{InputMode, ListField, VoiceSettings},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
@@ -287,7 +288,7 @@ fn mode_card(tokens: &Tokens, model: &ShellModel, mode: InputMode, current: bool
         Row::new()
             .id(slug)
             .flex(1.0)
-            .height(MODE_CARD)
+            .min_height(MODE_CARD)
             .padding(16.0)
             .spacing(10.0)
             .cursor(CursorIcon::Pointer)
@@ -301,7 +302,7 @@ fn mode_card(tokens: &Tokens, model: &ShellModel, mode: InputMode, current: bool
             .flex(1.0)
             .spacing(3.0)
             .child(text(TextRole::Label, tokens.text, mode.label()))
-            .child(text(TextRole::Caption, tokens.text_muted, mode.hint())),
+            .child(paragraph(TextRole::Caption, tokens.text_muted, mode.hint()).width(FILL)),
     );
     if current { card.class("current") } else { card }
 }
@@ -372,7 +373,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             .child(text(
                 TextRole::Control,
                 tokens.accent_text,
-                "Voice detected",
+                msg::voice_detected(),
             ))
             .into()
     } else {
@@ -381,7 +382,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     let sensitivity = text(
         TextRole::Caption,
         tokens.text_muted,
-        &format!("{} dB", voice.sensitivity_db),
+        &msg::common_decibels(voice.sensitivity_db),
     )
     .id("voice-sensitivity-value");
 
@@ -404,7 +405,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     let level = Column::new()
         .id("voice-level")
         .width(FILL)
-        .child(labelled(tokens, "Input level", detected))
+        .child(labelled(tokens, msg::voice_input_level(), detected))
         .child(Spacer::new().height(8.0))
         .child(meter(tokens, voice))
         .child(Spacer::new().height(8.0))
@@ -414,14 +415,14 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
                 .justify(Justify::SpaceBetween)
                 .child(caption(
                     tokens.text_muted,
-                    &format!("{} dB", VoiceSettings::METER_FLOOR_DB),
+                    &msg::common_decibels(VoiceSettings::METER_FLOOR_DB),
                 ))
-                .child(caption(tokens.text_muted, "0 dB")),
+                .child(caption(tokens.text_muted, &msg::common_decibels(0))),
         );
     let gate = Column::new()
         .id("voice-gate")
         .width(FILL)
-        .child(labelled(tokens, "Sensitivity", sensitivity))
+        .child(labelled(tokens, msg::voice_sensitivity(), sensitivity))
         .child(Spacer::new().height(11.0))
         .child(slider(
             tokens,
@@ -430,17 +431,14 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             (VoiceSettings::METER_FLOOR_DB, 0),
         ))
         .child(Spacer::new().height(10.0))
-        .child(note(
-            tokens.text_muted,
-            "Anything quieter than this is not sent.",
-        ));
+        .child(note(tokens.text_muted, msg::voice_sensitivity_hint()));
     let (level, gate) = if voice.no_microphone {
         (unavailable(level), unavailable(gate))
     } else {
         (level, gate)
     };
     let device_and_level = Column::new()
-        .child(field_label(tokens, "Input device"))
+        .child(field_label(tokens, msg::voice_input_device()))
         .child(Spacer::new().height(LABEL_GAP))
         .child(device)
         .child(Spacer::new().height(46.0))
@@ -453,7 +451,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         modes = modes.child(mode_card(tokens, model, mode, mode == voice.input_mode));
     }
     let mode_and_cleanup = Column::new()
-        .child(field_label(tokens, "Input mode"))
+        .child(field_label(tokens, msg::voice_input_mode()))
         .child(Spacer::new().height(LABEL_GAP))
         .child(modes)
         .child(Spacer::new().height(36.0))
@@ -462,8 +460,8 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             model,
             "voice-noise-suppression",
             (
-                "Noise suppression",
-                "Removes keyboard, fan and background noise.",
+                msg::voice_noise_suppression(),
+                msg::voice_noise_suppression_hint(),
             ),
             voice.noise_suppression,
             Command::SetNoiseSuppression(!voice.noise_suppression),
@@ -474,8 +472,8 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             model,
             "voice-echo-cancellation",
             (
-                "Echo cancellation",
-                "Keeps your speakers from leaking back into the microphone.",
+                msg::voice_echo_cancellation(),
+                msg::voice_echo_cancellation_hint(),
             ),
             voice.echo_cancellation,
             Command::SetEchoCancellation(!voice.echo_cancellation),
@@ -486,8 +484,8 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             model,
             "voice-automatic-gain",
             (
-                "Automatic gain",
-                "Evens out the volume of quiet and loud speech.",
+                msg::voice_automatic_gain(),
+                msg::voice_automatic_gain_hint(),
             ),
             voice.automatic_gain,
             Command::SetAutomaticGain(!voice.automatic_gain),
@@ -498,8 +496,8 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     let test = test_button(
         tokens,
         voice.microphone_test,
-        (Icon::Play, "Test microphone"),
-        (Icon::Mic, "Stop test"),
+        (Icon::Play, msg::voice_test_microphone()),
+        (Icon::Mic, msg::voice_stop_test()),
     )
     .id("voice-test-microphone");
     let test = if voice.no_microphone {
@@ -518,7 +516,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             text(
                 TextRole::Caption,
                 tokens.text_muted,
-                "You hear your microphone. Use headphones.",
+                msg::voice_test_headphones(),
             )
             .id("voice-test-hint"),
         );
@@ -527,7 +525,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     card(
         tokens,
         "settings-input",
-        "Input",
+        msg::voice_input(),
         None,
         Some(action.into()),
         INPUT_BODY,
@@ -546,14 +544,14 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
     card(
         tokens,
         "settings-output",
-        "Output",
+        msg::voice_output(),
         None,
         Some(
             test_button(
                 tokens,
                 voice.output_test,
-                (Icon::Play, "Test output"),
-                (Icon::Speaker, "Playing"),
+                (Icon::Play, msg::voice_test_output()),
+                (Icon::Speaker, msg::voice_test_playing()),
             )
             .id("voice-test-output")
             .on_click(model.command(Command::TestOutput))
@@ -565,7 +563,7 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
             COLUMN_GAP,
             [
                 Column::new()
-                    .child(field_label(tokens, "Output device"))
+                    .child(field_label(tokens, msg::voice_output_device()))
                     .child(Spacer::new().height(LABEL_GAP))
                     .child(opens_list(
                         model,
@@ -578,7 +576,7 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
                         ),
                     )),
                 Column::new()
-                    .child(labelled(tokens, "Output volume", volume))
+                    .child(labelled(tokens, msg::voice_output_volume(), volume))
                     // The slider is level with the middle of the device field.
                     .child(Spacer::new().height(LABEL_GAP + (FIELD - SLIDER) / 2.0))
                     .child(slider(

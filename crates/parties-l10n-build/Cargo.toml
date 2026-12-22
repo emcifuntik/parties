@@ -1,0 +1,16 @@
+[package]
+name = "parties-l10n-build"
+description = "Turns the Fluent files of l10n/ into typed functions, in the build script of the program that shows them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The parser and the serialiser of Fluent files (Apache-2.0 OR MIT), the
+# ones `fluent-bundle` reads the same files with when the program runs.
+fluent-syntax = "0.12"

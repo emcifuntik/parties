@@ -14,35 +14,42 @@ use parties_store::PartyAddress;
 
 use super::effect::{JoinTarget, Lookup};
 use crate::model::JoinHolds;
+use crate::msg;
 
 /// What the dialog says about a text that does not start as a join code
 /// does.
-pub const OTHER_START: &str = "This does not start as a join code does. It was mistyped, or made by a newer version of Parties.";
+pub fn other_start() -> &'static str {
+    msg::code_other_start()
+}
 
 /// What the dialog says about an address typed where a code belongs.
-pub const AN_ADDRESS: &str = "This looks like an address. A party is added with a join code, which holds its address: ask a member for one.";
+pub fn an_address() -> &'static str {
+    msg::code_an_address()
+}
 
 /// What the dialog says about a code whose content makes no sense although
 /// its check fits.
-pub const DAMAGED: &str = "This join code is damaged. Ask for a new one.";
+pub fn damaged() -> &'static str {
+    msg::code_damaged()
+}
 
 /// What the dialog says about a text that starts as a link and is none.
-pub const NO_LINK: &str = "This is not a complete join link.";
+pub fn no_link() -> &'static str {
+    msg::code_no_link()
+}
 
 /// The sentence for a text that is no join code.
 fn code_problem(text: &str, error: CodeError) -> JoinHolds {
     let reason = match error {
         // Shorter than a code: still being typed.
         CodeError::TooShort => return JoinHolds::Unfinished,
-        CodeError::TooLong => "This is longer than a join code.".to_owned(),
+        CodeError::TooLong => msg::code_too_long().to_owned(),
         // An address has dots and colons, a join code has neither.
-        CodeError::Character { .. } if text.contains(['.', ':']) => AN_ADDRESS.to_owned(),
-        CodeError::Character { position } => {
-            format!("Character {position} cannot be part of a join code.")
-        }
-        CodeError::Version => OTHER_START.to_owned(),
-        CodeError::Check => JoinHolds::TYPING_MISTAKE.to_owned(),
-        CodeError::Format | CodeError::Host | CodeError::Port => DAMAGED.to_owned(),
+        CodeError::Character { .. } if text.contains(['.', ':']) => an_address().to_owned(),
+        CodeError::Character { position } => msg::code_character(position),
+        CodeError::Version => other_start().to_owned(),
+        CodeError::Check => JoinHolds::typing_mistake().to_owned(),
+        CodeError::Format | CodeError::Host | CodeError::Port => damaged().to_owned(),
     };
     JoinHolds::Invalid { reason }
 }
@@ -61,7 +68,7 @@ pub fn holds(text: &str) -> JoinHolds {
         },
         Err(ReadError::Code(error)) => code_problem(text, error),
         Err(ReadError::Link(_)) => JoinHolds::Invalid {
-            reason: NO_LINK.to_owned(),
+            reason: no_link().to_owned(),
         },
     }
 }
@@ -91,9 +98,9 @@ pub fn lookup(text: &str) -> Option<Lookup> {
 pub fn server_ref(target: &JoinTarget) -> Result<ServerRef, String> {
     let code = JoinLink::read(&target.code).map_err(|_| match holds(&target.code) {
         JoinHolds::Invalid { reason } => reason,
-        _ => "Paste a whole join code first.".to_owned(),
+        _ => msg::code_paste_whole().to_owned(),
     })?;
-    let mut server = ServerRef::link(&code).map_err(|_| DAMAGED.to_owned())?;
+    let mut server = ServerRef::link(&code).map_err(|_| damaged().to_owned())?;
     if let Some(name) = &target.name {
         server = server.with_display_name(name.clone());
     }
@@ -188,20 +195,20 @@ mod tests {
         let mut mistyped = whole.as_bytes().to_vec();
         mistyped[9] = if mistyped[9] == b'A' { b'B' } else { b'A' };
         let mistyped = String::from_utf8(mistyped).expect("ASCII");
-        assert_eq!(reason(&mistyped), JoinHolds::TYPING_MISTAKE);
+        assert_eq!(reason(&mistyped), JoinHolds::typing_mistake());
         assert_eq!(lookup(&mistyped), None, "and nobody is asked about it");
         assert_eq!(
             server_ref(&target(&mistyped)).err().as_deref(),
-            Some(JoinHolds::TYPING_MISTAKE)
+            Some(JoinHolds::typing_mistake())
         );
         // A first character that is not the version.
         let other_version = format!("Q{}", &whole[1..]);
-        assert_eq!(reason(&other_version), OTHER_START);
-        assert!(OTHER_START.contains("newer version of Parties"));
+        assert_eq!(reason(&other_version), other_start());
+        assert!(other_start().contains("newer version of Parties"));
         // An address, typed where a code belongs.
-        assert_eq!(reason("night.example.org"), AN_ADDRESS);
-        assert_eq!(reason("192.0.2.7:7800"), AN_ADDRESS);
-        assert_eq!(reason("[2001:db8::1]:7800"), AN_ADDRESS);
+        assert_eq!(reason("night.example.org"), an_address());
+        assert_eq!(reason("192.0.2.7:7800"), an_address());
+        assert_eq!(reason("[2001:db8::1]:7800"), an_address());
         // Other texts.
         assert_eq!(
             reason("night shift!"),
@@ -212,10 +219,10 @@ mod tests {
             reason(&format!("{}A", whole.as_str())),
             "This is longer than a join code."
         );
-        assert_eq!(reason("parties://night.example.org"), NO_LINK);
+        assert_eq!(reason("parties://night.example.org"), no_link());
         assert_eq!(
             reason("parties://night.example.org:7800/j/7KQ2M-9X01T"),
-            NO_LINK,
+            no_link(),
             "a link without the party's key is none"
         );
         // No sentence repeats the text.
@@ -306,9 +313,9 @@ mod tests {
         for (bad, said) in [
             ("", "Paste a whole join code first."),
             ("F", "Paste a whole join code first."),
-            ("night.example.org", AN_ADDRESS),
+            ("night.example.org", an_address()),
             ("7KQ2M-9X01T", "Paste a whole join code first."),
-            ("parties://night.example.org", NO_LINK),
+            ("parties://night.example.org", no_link()),
         ] {
             assert_eq!(server_ref(&target(bad)).err().as_deref(), Some(said));
         }

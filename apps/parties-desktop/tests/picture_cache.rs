@@ -70,7 +70,7 @@ async fn the_pictures_live_in_the_data_directory_and_the_window_empties_them() {
     assert_eq!(page.picture_limit, "256 MB");
     assert!(page.can_clear && page.keeps_pictures);
     assert!(kept.iter().all(|file| file.exists()));
-    let page = storage_says(&second, StorageSettings::NOTHING_KEPT).await;
+    let page = storage_says(&second, StorageSettings::nothing_kept()).await;
     assert!(page.keeps_pictures && !page.can_clear);
     // A start that kept nothing made no folder for it.
     assert!(!trial.path().join("cache").exists());
@@ -84,7 +84,7 @@ async fn the_pictures_live_in_the_data_directory_and_the_window_empties_them() {
     // cache's: the database and the logs beside it stay.
     first.model().dispatch(Command::ShowView(View::Settings));
     first.model().dispatch(Command::ClearPictureCache);
-    storage_says(&first, StorageSettings::NOTHING_KEPT).await;
+    storage_says(&first, StorageSettings::nothing_kept()).await;
     settled(&first).await;
     assert!(kept.iter().all(|file| !file.exists()));
     let data = DataDir::custom(installed.path().to_owned());

@@ -1,6 +1,7 @@
 //! The chat panel's data: messages, attachments, reactions, system lines.
 
 use super::{Avatar, ChannelId, MessageId, Picture, RoleId, UserId};
+use crate::msg;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chat {
@@ -80,9 +81,9 @@ impl Chat {
     pub fn typing_line(&self) -> Option<String> {
         match self.typing.as_slice() {
             [] => None,
-            [one] => Some(format!("{one} is typing\u{2026}")),
-            [one, other] => Some(format!("{one} and {other} are typing\u{2026}")),
-            _ => Some("Several people are typing\u{2026}".to_owned()),
+            [one] => Some(msg::chat_typing_one(one)),
+            [one, other] => Some(msg::chat_typing_two(one, other)),
+            _ => Some(msg::chat_typing_many().to_owned()),
         }
     }
 

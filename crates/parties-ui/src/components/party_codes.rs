@@ -26,6 +26,7 @@ use crate::{
     model::{
         CodeFilter, CodeStatus, JoinCodeRow, JoinCodes, ListField, NewJoinCode, PartyAdmin, Roles,
     },
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
@@ -198,7 +199,7 @@ fn code_row(
                     ..tokens.control
                 }
             )
-            .child(text(TextRole::Control, tokens.text, "Revoke")),
+            .child(text(TextRole::Control, tokens.text, msg::codes_revoke())),
         );
     }
     Column::new()
@@ -237,8 +238,13 @@ fn codes_card(
         );
     }
     toolbar = toolbar.child(Spacer::new().flex(1.0)).child(
-        primary_button(tokens, "codes-create", Some(Icon::Plus), "Create join code")
-            .on_click(model.admin(AdminCommand::CreateJoinCode)),
+        primary_button(
+            tokens,
+            "codes-create",
+            Some(Icon::Plus),
+            msg::codes_create(),
+        )
+        .on_click(model.admin(AdminCommand::CreateJoinCode)),
     );
 
     let head = |title: &str| text(TextRole::Control, tokens.text_muted, title);
@@ -247,16 +253,36 @@ fn codes_card(
         .height(16.0)
         .align_items(Alignment::Center);
     let header = if compact {
-        header.child(Row::new().width(CODE_WIDTH).child(head("Code, created by")))
+        header.child(
+            Row::new()
+                .width(CODE_WIDTH)
+                .child(head(msg::codes_column_code_by())),
+        )
     } else {
         header
-            .child(Row::new().width(CODE_WIDTH).child(head("Code")))
-            .child(Row::new().width(CREATOR_WIDTH).child(head("Created by")))
+            .child(
+                Row::new()
+                    .width(CODE_WIDTH)
+                    .child(head(msg::codes_column_code())),
+            )
+            .child(
+                Row::new()
+                    .width(CREATOR_WIDTH)
+                    .child(head(msg::codes_column_by())),
+            )
     };
     let header = header
-        .child(Row::new().width(ROLE_WIDTH).child(head("Grants role")))
-        .child(Row::new().width(EXPIRES_WIDTH).child(head("Expires")))
-        .child(Row::new().flex(1.0).child(head("Status")));
+        .child(
+            Row::new()
+                .width(ROLE_WIDTH)
+                .child(head(msg::codes_column_role())),
+        )
+        .child(
+            Row::new()
+                .width(EXPIRES_WIDTH)
+                .child(head(msg::codes_column_expires())),
+        )
+        .child(Row::new().flex(1.0).child(head(msg::codes_column_status())));
 
     let visible = codes.visible();
     let mut table = Tall::new()
@@ -280,7 +306,11 @@ fn codes_card(
                         .flex(1.0)
                         .align_items(Alignment::Center)
                         .justify(Justify::Center)
-                        .child(text(TextRole::Detail, tokens.text_muted, "No such codes.")),
+                        .child(text(
+                            TextRole::Detail,
+                            tokens.text_muted,
+                            msg::codes_none_such(),
+                        )),
                 ),
             ROW,
         );
@@ -299,7 +329,7 @@ fn codes_card(
                     paragraph(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "Codes are stored hashed. The full code is shown once, when it is created.",
+                        msg::codes_stored_hashed(),
                     )
                     .flex(1.0),
                 ),
@@ -323,16 +353,13 @@ fn defaults_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes) -> Stac
     card(
         tokens,
         "codes-defaults",
-        "Limits",
+        msg::codes_limits(),
         None,
         None,
         SETTING,
         Column::new().width(FILL).child(setting(
             tokens,
-            (
-                "Unused codes per member",
-                "Keeps one person from handing out too many at once",
-            ),
+            (msg::codes_per_member(), msg::codes_per_member_hint()),
             list(
                 "codes-per-member",
                 ListField::CodesPerMember,
@@ -437,8 +464,16 @@ fn new_code_panel(
         .width(FILL)
         .height(16.0)
         .spacing(10.0)
-        .child(Row::new().flex(1.0).child(field_label(tokens, "Role")))
-        .child(Row::new().flex(1.0).child(field_label(tokens, "Expires")));
+        .child(
+            Row::new()
+                .flex(1.0)
+                .child(field_label(tokens, msg::codes_role())),
+        )
+        .child(
+            Row::new()
+                .flex(1.0)
+                .child(field_label(tokens, msg::codes_column_expires())),
+        );
     let note_box = surfaced!(
         Row::new()
             .id("new-code-note")
@@ -454,7 +489,7 @@ fn new_code_panel(
         .spacing(9.0)
         .align_items(Alignment::Center)
         .child(icon(Icon::CheckCircle, 17.0, tokens.accent))
-        .child(text(TextRole::HeadingPage, tokens.text, "New join code"))
+        .child(text(TextRole::HeadingPage, tokens.text, msg::codes_new()))
         .child(Spacer::new().flex(1.0))
         .child(
             icon_button(
@@ -479,7 +514,7 @@ fn new_code_panel(
                 paragraph(
                     TextRole::Caption,
                     tokens.text_secondary,
-                    "Choose who it is for. It is made when you press Create code.",
+                    msg::codes_new_hint(),
                 )
                 .id("new-code-hint")
                 .width(FILL)
@@ -491,7 +526,7 @@ fn new_code_panel(
             .gap(9.0)
             .push(fields, FIELD)
             .gap(12.0)
-            .push(field_label(tokens, "Note"), 16.0)
+            .push(field_label(tokens, msg::codes_note()), 16.0)
             .gap(9.0)
             .push(
                 note_box.child(
@@ -501,7 +536,7 @@ fn new_code_panel(
                         tokens.text_muted,
                         model.admin_texts().code_note.clone(),
                     )
-                    .placeholder("Who this code is for")
+                    .placeholder(msg::codes_note_placeholder())
                     .caret_color(tokens.accent)
                     .selection_color(tokens.accent_line)
                     .flex(1.0),
@@ -510,7 +545,7 @@ fn new_code_panel(
             )
             .gap(20.0)
             .push(
-                primary_button(tokens, "new-code-make", None, "Create code")
+                primary_button(tokens, "new-code-make", None, msg::codes_make())
                     .width(FILL)
                     .on_click(model.admin(AdminCommand::MakeJoinCode)),
                 40.0,
@@ -526,7 +561,7 @@ fn new_code_panel(
             paragraph(
                 TextRole::Caption,
                 tokens.text_secondary,
-                "Send it to the person privately. It names the party's address and key, and is shown only once.",
+                msg::codes_send_privately(),
             )
             .id("new-code-hint")
             .width(FILL)
@@ -555,7 +590,11 @@ fn new_code_panel(
                 .pressable()
                 .on_click(model.admin(AdminCommand::CopyNewJoinCode))
                 .child(icon(Icon::Copy, 14.0, tokens.on_accent))
-                .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),
+                .child(text(
+                    TextRole::LabelStrong,
+                    tokens.on_accent,
+                    msg::codes_copy(),
+                )),
             40.0,
         )
         .gap(8.0)
@@ -567,13 +606,9 @@ fn new_code_panel(
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .child(
-                    paragraph(
-                        TextRole::Caption,
-                        tokens.text_muted,
-                        "Or show it as a QR code to scan.",
-                    )
-                    .id("new-code-qr-hint")
-                    .flex(1.0),
+                    paragraph(TextRole::Caption, tokens.text_muted, msg::codes_show_qr())
+                        .id("new-code-qr-hint")
+                        .flex(1.0),
                 )
                 .child(surfaced!(
                     icon_button(
@@ -597,7 +632,11 @@ fn new_code_panel(
             Row::new()
                 .height(16.0)
                 .align_items(Alignment::Center)
-                .child(text(TextRole::Control, tokens.text_muted, "Settings used")),
+                .child(text(
+                    TextRole::Control,
+                    tokens.text_muted,
+                    msg::codes_settings_used(),
+                )),
             16.0,
         )
         .gap(12.0)
@@ -605,12 +644,12 @@ fn new_code_panel(
         .gap(9.0)
         .push(fields, FIELD)
         .gap(12.0)
-        .push(field_label(tokens, "Note"), 16.0)
+        .push(field_label(tokens, msg::codes_note()), 16.0)
         .gap(9.0)
         // The note it was made with: a code cannot be changed.
         .push(
             note_box.child(if created.note.is_empty() {
-                text(TextRole::Body, tokens.text_muted, "No note")
+                text(TextRole::Body, tokens.text_muted, msg::codes_no_note())
             } else {
                 text(TextRole::Body, tokens.text, &created.note)
             }),
@@ -620,13 +659,14 @@ fn new_code_panel(
         .push(
             Row::new()
                 .width(FILL)
-                .height(16.0)
+                .min_height(16.0)
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .child(icon(Icon::Clock, 13.0, tokens.text_muted))
                 .child(
-                    text(TextRole::Caption, tokens.text_muted, &created.validity)
-                        .id("new-code-validity"),
+                    paragraph(TextRole::Caption, tokens.text_muted, &created.validity)
+                        .id("new-code-validity")
+                        .flex(1.0),
                 ),
             16.0,
         );

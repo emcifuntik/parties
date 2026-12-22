@@ -20,11 +20,13 @@ use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{JoinLine, PartyPages, ViewState};
 use super::{ask, chat, devices, lookup, show_party, stream_on_show, video};
+use crate::l10n::sentences;
 use crate::model::{
-    AdminChannel, ChannelId, CheckedPhrase, HardwareKeyName, JoinDialog, JoinHolds, JoinServer,
-    KeyDialog, KeyFault, KeyKind, KeyProblem, NewJoinCode, Onboarding, PartyId, Prompt, Role,
-    RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
+    AdminChannel, ChannelId, CheckedPhrase, CodeEnds, HardwareKeyName, JoinDialog, JoinHolds,
+    JoinServer, KeyDialog, KeyFault, KeyKind, KeyProblem, NewJoinCode, Onboarding, PartyId, Prompt,
+    Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
 };
+use crate::msg;
 
 /// Closes the dialog that waits for the system's dialog, when it is the
 /// one that is open: the request it waited for has ended.
@@ -60,6 +62,7 @@ fn new_code(
         .ok()
         .filter(|code| code.key_hash().matches(&data.server_key) && code.join_code().is_some())?;
     let expires_ms = i64::try_from(record.expires_at_ms).unwrap_or(i64::MAX);
+    let ends = text::date_time(expires_ms);
     Some(NewJoinCode {
         id: pages.handles.of(record.id),
         code: whole.to_code().as_str().to_owned(),
@@ -80,10 +83,10 @@ fn new_code(
         note: record.label.clone(),
         validity: NewJoinCode::validity_text(
             record.max_uses,
-            &if record.expires_at_ms == 0 {
-                String::new()
+            if record.expires_at_ms == 0 {
+                CodeEnds::Never
             } else {
-                format!("until {}", text::date_time(expires_ms))
+                CodeEnds::Until(&ends)
             },
         ),
     })
@@ -275,12 +278,15 @@ fn enter(view: &mut ViewState, party: Option<u64>) {
 
 /// What the join dialog says when the server at the address of a join code
 /// presents another key than the code names. Nothing was sent to it.
-pub const OTHER_KEY: &str =
-    "The server at this address has another key than this join code names. Nothing was sent to it.";
+pub fn other_key() -> &'static str {
+    msg::join_other_key()
+}
 
 /// What the join dialog says when a server asks the user to trust a key,
 /// which a join code never leaves open.
-const NO_KEY_TO_CHECK: &str = "This party could not be checked against the key of the join code.";
+fn no_key_to_check() -> &'static str {
+    msg::join_no_key_to_check()
+}
 
 /// A connect of the join dialog ended.
 fn joined(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Effect> {
@@ -314,7 +320,7 @@ fn joined(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Eff
         // asked to trust one: the engine has no such question for a code.
         // Should one come all the same, the key is turned down.
         Connected::TrustNeeded { .. } => {
-            failed(view, NO_KEY_TO_CHECK.to_owned());
+            failed(view, no_key_to_check().to_owned());
             return vec![Effect::AnswerTrust {
                 accept: false,
                 remember: false,
@@ -324,7 +330,7 @@ fn joined(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Eff
         // address: the user is told that it is the key, and that nothing
         // was sent. No dialog offers to trust the other key.
         Connected::KeyChanged(change) if change.came_with_the_code() => {
-            failed(view, OTHER_KEY.to_owned());
+            failed(view, other_key().to_owned());
         }
         // The party is one of the list, the code names the key the client
         // has pinned for it, and the server presents another: the key of
@@ -383,9 +389,9 @@ fn joined(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Eff
             });
             dialog.error = Some(if admits {
                 // A wrong, a used and an expired code are one refusal.
-                "This code was already used or has expired.".to_owned()
+                msg::join_code_spent().to_owned()
             } else {
-                "This party needs a join code that admits you.".to_owned()
+                msg::join_code_does_not_admit().to_owned()
             });
             view.trust = None;
             view.join = Some(dialog);
@@ -440,21 +446,15 @@ fn connected(view: &mut ViewState, sources: &Sources, party: u64, result: Connec
         // connect that failed.
         Connected::CodeNamesNewKey { .. } => {
             view.unreachable.insert(party);
-            view.failed(
-                format!("Could not connect to {name}. Its key is not the one this device trusts."),
-                now_ms,
-            );
+            view.failed(msg::connect_failed_other_key(&name), now_ms);
         }
         Connected::JoinRequired { .. } => {
             view.unreachable.insert(party);
-            view.failed(
-                format!("Could not connect to {name}. This party needs a join code."),
-                now_ms,
-            );
+            view.failed(msg::connect_failed_needs_code(&name), now_ms);
         }
         Connected::Failed(text) => {
             view.unreachable.insert(party);
-            view.failed(format!("Could not connect to {name}. {text}"), now_ms);
+            view.failed(sentences(&msg::connect_failed(&name), &text), now_ms);
         }
     }
 }
@@ -475,7 +475,7 @@ pub fn settle(
         Outcome::Join { result } => joined(view, sources, result),
         Outcome::Request {
             party,
-            doing,
+            failed,
             then,
             result,
         } => match result {
@@ -489,11 +489,11 @@ pub fn settle(
             Err(RequestError::FailedPrecondition { .. })
                 if matches!(then, Then::ShowCodeInPrompt | Then::ShowCodeOnPage) =>
             {
-                view.failed(text::NO_JOIN_CODES.to_owned(), now_ms);
+                view.failed(text::no_join_codes().to_owned(), now_ms);
                 Vec::new()
             }
             Err(error) => {
-                view.failed(text::refused(&doing, &error), now_ms);
+                view.failed(text::refused(&failed, &error), now_ms);
                 Vec::new()
             }
         },
@@ -519,19 +519,19 @@ pub fn settle(
                     (*loaded, *refused) = (true, true);
                 }
                 Err(error) => {
-                    let list = match kind {
-                        PageKind::Members => "the members",
-                        PageKind::JoinCodes => "the join codes",
-                        PageKind::Bans => "the bans",
-                        PageKind::Audit => "the audit log",
+                    let failed = match kind {
+                        PageKind::Members => msg::failed_load_members(),
+                        PageKind::JoinCodes => msg::failed_load_codes(),
+                        PageKind::Bans => msg::failed_load_bans(),
+                        PageKind::Audit => msg::failed_load_audit(),
                     };
-                    view.failed(text::refused(&format!("load {list}"), &error), now_ms);
+                    view.failed(text::refused(failed, &error), now_ms);
                 }
             }
             Vec::new()
         }
-        Outcome::VoiceRefused { doing, error } => {
-            view.failed(text::refused(&doing, &error), now_ms);
+        Outcome::VoiceRefused { failed, error } => {
+            view.failed(text::refused(&failed, &error), now_ms);
             Vec::new()
         }
         Outcome::IdentityCreated { words } => {
@@ -613,7 +613,7 @@ pub fn settle(
         }
         Outcome::KeyRemoved(removed) => {
             match removed {
-                Ok(()) => view.done("Key removed", now_ms),
+                Ok(()) => view.done(msg::key_removed(), now_ms),
                 Err(text) => view.failed(text, now_ms),
             }
             Vec::new()
@@ -674,8 +674,8 @@ pub fn settle(
             Vec::new()
         }
         Outcome::LeaveRefused { party, error } => {
-            let doing = format!("leave {}", sources.party_name(party));
-            view.failed(text::refused(&doing, &error), now_ms);
+            let failed = msg::failed_leave_party(&sources.party_name(party));
+            view.failed(text::refused(&failed, &error), now_ms);
             Vec::new()
         }
         Outcome::Copied { said } => {
@@ -708,47 +708,33 @@ pub fn settle(
         }
         Outcome::PictureSaved(saved) => {
             match saved {
-                Ok(0) => view.done("Picture saved", now_ms),
-                Ok(1) => view.failed(
-                    "Picture saved. One party did not take it; it gets it when you next \
-                     connect.",
-                    now_ms,
-                ),
-                Ok(parties) => view.failed(
-                    format!(
-                        "Picture saved. {parties} parties did not take it; they get it when \
-                         you next connect."
-                    ),
-                    now_ms,
-                ),
-                Err(text) => view.failed(format!("The picture was not saved. {text}"), now_ms),
+                Ok(0) => view.done(msg::picture_saved(), now_ms),
+                Ok(1) => view.failed(msg::picture_saved_but_one(), now_ms),
+                Ok(parties) => view.failed(msg::picture_saved_but(parties), now_ms),
+                Err(text) => view.failed(sentences(msg::picture_not_saved(), &text), now_ms),
             }
             Vec::new()
         }
         Outcome::PictureRemoved(removed) => {
             match removed {
-                Ok(()) => view.done("Picture removed", now_ms),
-                Err(text) => view.failed(format!("The picture was not removed. {text}"), now_ms),
+                Ok(()) => view.done(msg::picture_removed(), now_ms),
+                Err(text) => view.failed(sentences(msg::picture_not_removed(), &text), now_ms),
             }
             Vec::new()
         }
         Outcome::PartyPictureSaved(saved) => {
             match saved {
-                Ok(()) => view.done("Party picture saved", now_ms),
-                Err(text) => view.failed(
-                    format!("The party's picture was not changed. {text}"),
-                    now_ms,
-                ),
+                Ok(()) => view.done(msg::party_picture_saved(), now_ms),
+                Err(text) => view.failed(sentences(msg::party_picture_not_saved(), &text), now_ms),
             }
             Vec::new()
         }
         Outcome::PartyPictureRemoved(removed) => {
             match removed {
-                Ok(()) => view.done("Party picture removed", now_ms),
-                Err(text) => view.failed(
-                    format!("The party's picture was not removed. {text}"),
-                    now_ms,
-                ),
+                Ok(()) => view.done(msg::party_picture_removed(), now_ms),
+                Err(text) => {
+                    view.failed(sentences(msg::party_picture_not_removed(), &text), now_ms)
+                }
             }
             Vec::new()
         }
@@ -765,12 +751,12 @@ pub fn settle(
             }
             Vec::new()
         }
-        Outcome::VideoRefused { doing, error } => {
+        Outcome::VideoRefused { failed, error } => {
             match error {
                 // The user took it back, or it had ended already: there is
                 // nothing to tell them.
                 VideoError::Stopped | VideoError::NotSharing => {}
-                error => view.failed(text::video_refused(&doing, &error), now_ms),
+                error => view.failed(text::video_refused(&failed, &error), now_ms),
             }
             Vec::new()
         }
@@ -785,7 +771,7 @@ pub fn settle(
                     // The stream ended, or the room did: its tile is gone.
                     VideoError::Stopped | VideoError::NoSuchStream => {}
                     error => {
-                        view.failed(text::video_refused("watch the stream", &error), now_ms);
+                        view.failed(text::video_refused(msg::failed_watch(), &error), now_ms);
                     }
                 }
             }
@@ -822,9 +808,9 @@ pub fn settle(
         Outcome::Undrawable { own } => {
             view.failed(
                 if own {
-                    "Your share runs, but its picture cannot be shown here."
+                    msg::stream_own_not_drawn()
                 } else {
-                    "This stream arrives, but its pictures cannot be shown."
+                    msg::stream_not_drawn()
                 },
                 now_ms,
             );
@@ -839,7 +825,7 @@ pub fn settle(
             Vec::new()
         }
         Outcome::Busy => {
-            view.failed("Too much is going on. Try again in a moment.", now_ms);
+            view.failed(msg::too_busy(), now_ms);
             Vec::new()
         }
         Outcome::Tick => {
@@ -889,7 +875,7 @@ pub fn sessions_changed(
                     PartyRequest::SetPresence(v2::SetPresence {
                         presence: v2::Presence::DoNotDisturb as i32,
                     }),
-                    "change your status",
+                    msg::failed_change_status(),
                     Then::Nothing,
                 ));
             }

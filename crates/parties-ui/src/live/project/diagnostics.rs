@@ -21,10 +21,12 @@ use super::super::video::PictureSource;
 use super::super::view::ViewState;
 use super::share_limit::{self, ASKED_WINDOW, Facts};
 use super::video::stream_source;
+use crate::l10n::decimal;
 use crate::model::{
     Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, Graph, Health, Overlay, Reading, ReadingGroup,
     ShareCard, SpeakerRow, StreamCard, StreamLine, UNKNOWN, UserId,
 };
+use crate::msg;
 
 /// How far back the freezes of a card and of the overlay go: a minute, as
 /// the graphs do.
@@ -91,17 +93,22 @@ fn size(width: u32, height: u32) -> Option<String> {
 }
 
 fn on_off(on: bool) -> String {
-    if on { "on" } else { "off" }.to_owned()
+    if on {
+        msg::reading_on()
+    } else {
+        msg::reading_off()
+    }
+    .to_owned()
 }
 
 /// Bytes in whole kilobytes: "148 KB".
 fn kilobytes(bytes: u64) -> String {
-    format!("{} KB", bytes.div_ceil(1024))
+    msg::common_kilobytes(bytes.div_ceil(1024))
 }
 
 /// Bytes in whole megabytes: "182 MB".
 fn megabytes(bytes: u64) -> String {
-    format!("{} MB", (bytes + 512 * 1024) / (1024 * 1024))
+    msg::common_megabytes((bytes + 512 * 1024) / (1024 * 1024))
 }
 
 /// How a codec is named with where it runs: "NVDEC, hardware",
@@ -109,11 +116,11 @@ fn megabytes(bytes: u64) -> String {
 /// and is "software".
 fn codec_words(backend: &str, hardware: bool) -> String {
     if backend.eq_ignore_ascii_case("software") {
-        "software".to_owned()
+        msg::reading_software().to_owned()
     } else if hardware {
-        format!("{backend}, hardware")
+        msg::encoder_hardware(backend)
     } else {
-        format!("{backend}, software")
+        msg::encoder_software(backend)
     }
 }
 
@@ -121,7 +128,7 @@ fn codec_words(backend: &str, hardware: bool) -> String {
 /// one that has none.
 fn backend_word(backend: &'static str) -> &'static str {
     if backend.eq_ignore_ascii_case("software") {
-        "software"
+        msg::reading_software()
     } else {
         backend
     }
@@ -185,17 +192,17 @@ impl Unit {
         match self {
             Self::Fps => format!("{}", value.round().max(0.0) as u32),
             Self::Bits => text::bitrate(f64::from(value)),
-            Self::Millis => format!("{} ms", value.round().max(0.0) as u32),
+            Self::Millis => msg::common_milliseconds(value.round().max(0.0) as u32),
             Self::Share => text::percent(f64::from(value)),
         }
     }
 
     fn top(self, value: f32) -> String {
         match self {
-            Self::Fps => format!("{} fps", value.round() as u32),
+            Self::Fps => msg::common_fps(value.round() as u32),
             Self::Bits => text::bitrate(f64::from(value)),
-            Self::Millis => format!("{} ms", value.round() as u32),
-            Self::Share => format!("{} %", (value * 100.0).round() as u32),
+            Self::Millis => msg::common_milliseconds(value.round() as u32),
+            Self::Share => msg::common_percent_spaced((value * 100.0).round() as u32),
         }
     }
 }
@@ -255,45 +262,43 @@ const fn freeze_kind(cause: FreezeCause) -> FreezeKind {
 
 /// Why the receive pipeline dropped a frame or a picture, in the window's
 /// words, with the key of its reading.
-const fn receive_drop(reason: ReceiveDrop) -> (&'static str, &'static str) {
+fn receive_drop(reason: ReceiveDrop) -> (&'static str, &'static str) {
     match reason {
-        ReceiveDrop::EventQueueFull => {
-            ("drop-event-queue-full", "\u{b7} arrived faster than taken")
+        ReceiveDrop::EventQueueFull => ("drop-event-queue-full", msg::drop_event_queue_full()),
+        ReceiveDrop::AwaitingKeyframe => ("drop-awaiting-keyframe", msg::drop_awaiting_keyframe()),
+        ReceiveDrop::Discontinuity => ("drop-discontinuity", msg::drop_discontinuity()),
+        ReceiveDrop::BacklogTrimmed => ("drop-backlog-trimmed", msg::drop_backlog_trimmed()),
+        ReceiveDrop::BacklogFlushed => ("drop-backlog-flushed", msg::drop_backlog_flushed()),
+        ReceiveDrop::DecodeQueueFull => ("drop-decode-queue-full", msg::drop_decode_queue_full()),
+        ReceiveDrop::DecodeFailed => ("drop-decode-failed", msg::drop_decode_failed()),
+        ReceiveDrop::NoDecoder => ("drop-no-decoder", msg::drop_no_decoder()),
+        ReceiveDrop::UnknownCodec => ("drop-unknown-codec", msg::drop_unknown_codec()),
+        ReceiveDrop::PictureSuperseded => {
+            ("drop-picture-superseded", msg::drop_picture_superseded())
         }
-        ReceiveDrop::AwaitingKeyframe => {
-            ("drop-awaiting-keyframe", "\u{b7} waiting for a keyframe")
-        }
-        ReceiveDrop::Discontinuity => ("drop-discontinuity", "\u{b7} after a gap"),
-        ReceiveDrop::BacklogTrimmed => ("drop-backlog-trimmed", "\u{b7} skipped to a keyframe"),
-        ReceiveDrop::BacklogFlushed => ("drop-backlog-flushed", "\u{b7} too far behind"),
-        ReceiveDrop::DecodeQueueFull => ("drop-decode-queue-full", "\u{b7} decoder too slow"),
-        ReceiveDrop::DecodeFailed => ("drop-decode-failed", "\u{b7} not decoded"),
-        ReceiveDrop::NoDecoder => ("drop-no-decoder", "\u{b7} no decoder"),
-        ReceiveDrop::UnknownCodec => ("drop-unknown-codec", "\u{b7} unknown codec"),
-        ReceiveDrop::PictureSuperseded => ("drop-picture-superseded", "\u{b7} not drawn in time"),
         ReceiveDrop::PictureQueueFull => {
-            ("drop-picture-queue-full", "\u{b7} pushed out of the queue")
+            ("drop-picture-queue-full", msg::drop_picture_queue_full())
         }
-        ReceiveDrop::LateForSound => ("drop-late-for-sound", "\u{b7} late for its sound"),
+        ReceiveDrop::LateForSound => ("drop-late-for-sound", msg::drop_late_for_sound()),
     }
 }
 
 /// Why the send pipeline dropped a frame, in the window's words, with the
 /// key of its reading.
-const fn send_drop(reason: SendDrop) -> (&'static str, &'static str) {
+fn send_drop(reason: SendDrop) -> (&'static str, &'static str) {
     match reason {
-        SendDrop::Pacing => ("drop-pacing", "\u{b7} over the frame rate"),
-        SendDrop::TooSmall => ("drop-too-small", "\u{b7} too small to encode"),
-        SendDrop::Superseded => ("drop-superseded", "\u{b7} replaced by a newer one"),
-        SendDrop::Admission => ("drop-admission", "\u{b7} held back by the connection"),
-        SendDrop::NoEncoder => ("drop-no-encoder", "\u{b7} no encoder"),
-        SendDrop::Convert => ("drop-convert", "\u{b7} not converted"),
-        SendDrop::EncodeFailed => ("drop-encode-failed", "\u{b7} not encoded"),
-        SendDrop::EncoderSkipped => ("drop-encoder-skipped", "\u{b7} skipped by the encoder"),
-        SendDrop::TooLarge => ("drop-too-large", "\u{b7} too large to send"),
-        SendDrop::SendFailed => ("drop-send-failed", "\u{b7} not sent"),
-        SendDrop::Refused => ("drop-refused", "\u{b7} refused by the server"),
-        SendDrop::LimitHold => ("drop-limit-hold", "\u{b7} on hold after a refusal"),
+        SendDrop::Pacing => ("drop-pacing", msg::drop_pacing()),
+        SendDrop::TooSmall => ("drop-too-small", msg::drop_too_small()),
+        SendDrop::Superseded => ("drop-superseded", msg::drop_superseded()),
+        SendDrop::Admission => ("drop-admission", msg::drop_admission()),
+        SendDrop::NoEncoder => ("drop-no-encoder", msg::drop_no_encoder()),
+        SendDrop::Convert => ("drop-convert", msg::drop_convert()),
+        SendDrop::EncodeFailed => ("drop-encode-failed", msg::drop_encode_failed()),
+        SendDrop::EncoderSkipped => ("drop-encoder-skipped", msg::drop_encoder_skipped()),
+        SendDrop::TooLarge => ("drop-too-large", msg::drop_too_large()),
+        SendDrop::SendFailed => ("drop-send-failed", msg::drop_send_failed()),
+        SendDrop::Refused => ("drop-refused", msg::drop_refused()),
+        SendDrop::LimitHold => ("drop-limit-hold", msg::drop_limit_hold()),
     }
 }
 
@@ -306,19 +311,20 @@ fn freeze_text(
     cause: FreezeCause,
     lost: u32,
 ) -> String {
-    let mut line = format!("{} s ago", age_us.max(0) / 1_000_000);
+    let mut line = msg::freeze_ago(age_us.max(0) / 1_000_000);
     if let Some(whose) = whose {
         line.push_str(" \u{b7} ");
         line.push_str(whose);
     }
+    let what = if cause == FreezeCause::Lost && lost > 0 {
+        msg::freeze_lost_frames(lost)
+    } else {
+        freeze_kind(cause).label().to_owned()
+    };
     line.push_str(&format!(
-        " \u{b7} {} ms \u{b7} {}",
-        (duration_us.max(0) + 500) / 1000,
-        freeze_kind(cause).label()
+        " \u{b7} {} \u{b7} {what}",
+        text::whole_millis(duration_us)
     ));
-    if cause == FreezeCause::Lost && lost > 0 {
-        line.push_str(&format!(" ({lost})"));
-    }
     line
 }
 
@@ -351,17 +357,24 @@ fn sound_group(data: &DiagnosticsData, session: &SessionSource, track: u32) -> R
         .filter(|sample| sample.played == Some(session.key.0))
         .and_then(|sample| sample.playout.source(track))
         .map(|source| source.stats);
-    ReadingGroup::new("sound", "Sound")
-        .with(known("packets", "packets", counted, |track| {
+    ReadingGroup::new("sound", msg::readings_sound())
+        .with(known("packets", msg::reading_packets(), counted, |track| {
             count(track.received)
         }))
-        .with(known("lost", "lost", counted, |track| count(track.lost)))
-        .with(known("concealed", "concealed", played, |stats| {
-            count(stats.concealed)
+        .with(known("lost", msg::reading_lost(), counted, |track| {
+            count(track.lost)
         }))
-        .with(known("late", "late", played, |stats| count(stats.late)))
-        .with(known("buffer", "buffer", played, |stats| {
-            format!("{} ms", stats.buffered_ms())
+        .with(known(
+            "concealed",
+            msg::reading_concealed(),
+            played,
+            |stats| count(stats.concealed),
+        ))
+        .with(known("late", msg::reading_late(), played, |stats| {
+            count(stats.late)
+        }))
+        .with(known("buffer", msg::reading_buffer(), played, |stats| {
+            msg::common_milliseconds(stats.buffered_ms())
         }))
 }
 
@@ -406,21 +419,11 @@ fn recent_freezes(
 /// "No freezes in the last minute", or how many and the longest, and how
 /// long the stream has been frozen when it is.
 fn freeze_summary(stats: &ReceiveStats, recent: usize, longest_us: i64) -> (Health, String) {
-    let mut summary = match recent {
-        0 => "No freezes in the last minute".to_owned(),
-        1 => format!(
-            "1 freeze in the last minute, longest {}",
-            text::whole_millis(longest_us)
-        ),
-        many => format!(
-            "{many} freezes in the last minute, longest {}",
-            text::whole_millis(longest_us)
-        ),
-    };
+    let mut summary = msg::freezes_last_minute(recent, &text::whole_millis(longest_us));
     if stats.frozen_for_us > 0 {
         summary.push_str(&format!(
-            " \u{b7} frozen for {:.1} s",
-            stats.frozen_for_us as f64 / 1e6
+            " \u{b7} {}",
+            msg::freeze_now(decimal(stats.frozen_for_us as f64 / 1e6, 1))
         ));
         return (Health::Bad, summary);
     }
@@ -453,37 +456,37 @@ fn watched_card(
         .zip(stats)
         .map(|(shown, stats)| shown.drawn.min(stats.pictures_decoded));
 
-    let mut picture = ReadingGroup::new("picture", "Picture")
+    let mut picture = ReadingGroup::new("picture", msg::readings_picture())
         .with(Reading::maybe(
             "size",
-            "size",
+            msg::reading_size(),
             stats
                 .and_then(|stats| size(stats.width, stats.height))
                 .or_else(|| size(stream.width, stream.height)),
         ))
         .with(known(
             "codec",
-            "codec",
+            msg::reading_codec(),
             decoder.map(|decoder| decoder.codec).or(stream.codec),
             |codec| text::codec_name(codec).to_owned(),
         ))
         .with(Reading::maybe(
             "decoder",
-            "decoder",
+            msg::reading_decoder(),
             match (decoder, stats.and_then(|stats| stats.undecodable)) {
                 (Some(decoder), _) => Some(codec_words(decoder.backend.name(), hardware)),
-                (None, Some(_)) => Some("none on this device".to_owned()),
+                (None, Some(_)) => Some(msg::reading_no_decoder().to_owned()),
                 (None, None) => None,
             },
         ))
         .with(known(
             "source",
-            "shown from",
+            msg::reading_shown_from(),
             shown.and_then(|shown| shown.from),
             |from| {
                 match from {
-                    PictureSource::GraphicsCard => "graphics card",
-                    PictureSource::Memory => "memory",
+                    PictureSource::GraphicsCard => msg::reading_graphics_card(),
+                    PictureSource::Memory => msg::reading_from_memory(),
                 }
                 .to_owned()
             },
@@ -491,17 +494,17 @@ fn watched_card(
         // The two threads of the pipeline publish their numbers each on
         // its own, up to a quarter of a second apart: a picture that was
         // made is of a frame that arrived, whatever the older number says.
-        .with(known("received", "received", stats, |stats| {
+        .with(known("received", msg::reading_received(), stats, |stats| {
             count(stats.frames_received.max(stats.pictures_decoded))
         }))
-        .with(known("decoded", "decoded", stats, |stats| {
+        .with(known("decoded", msg::reading_decoded(), stats, |stats| {
             count(stats.pictures_decoded)
         }))
-        .with(known("shown", "shown", drawn, count))
-        .with(known("lost", "lost", stats, |stats| {
+        .with(known("shown", msg::reading_shown(), drawn, count))
+        .with(known("lost", msg::reading_lost(), stats, |stats| {
             count(stats.frames_lost)
         }))
-        .with(known("dropped", "dropped", stats, |stats| {
+        .with(known("dropped", msg::reading_dropped(), stats, |stats| {
             count(stats.drops.total())
         }));
     if let Some(stats) = &stats {
@@ -514,49 +517,54 @@ fn watched_card(
         }
     }
     let picture = picture
-        .with(known("keyframes", "keyframes", stats, |stats| {
-            count(stats.keyframes_received)
-        }))
+        .with(known(
+            "keyframes",
+            msg::reading_keyframes(),
+            stats,
+            |stats| count(stats.keyframes_received),
+        ))
         .with(known(
             "requests",
-            "keyframe requests",
+            msg::reading_keyframe_requests(),
             stats,
             |stats| match stats.router.requests_paced {
-                0 => format!("{} sent", stats.router.requests_sent),
-                paced => format!("{} sent, {paced} held back", stats.router.requests_sent),
+                0 => msg::requests_sent(stats.router.requests_sent),
+                paced => msg::requests_sent_held(stats.router.requests_sent, paced),
             },
         ));
 
-    let timing = ReadingGroup::new("timing", "Timing")
-        .with(known("jitter", "jitter", stats, |stats| {
+    let timing = ReadingGroup::new("timing", msg::readings_timing())
+        .with(known("jitter", msg::reading_jitter(), stats, |stats| {
             text::whole_millis(stats.router.jitter_us)
         }))
-        .with(known("delay", "playout delay", stats, |stats| {
-            text::whole_millis(stats.router.playout_delay_us)
-        }))
-        .with(known("decode", "decode", stats, |stats| {
-            format!(
-                "{}, longest {}",
-                text::fine_millis(stats.decode_mean_us),
-                text::fine_millis(stats.decode_max_us)
+        .with(known(
+            "delay",
+            msg::reading_playout_delay(),
+            stats,
+            |stats| text::whole_millis(stats.router.playout_delay_us),
+        ))
+        .with(known("decode", msg::reading_decode(), stats, |stats| {
+            msg::reading_mean_longest(
+                &text::fine_millis(stats.decode_mean_us),
+                &text::fine_millis(stats.decode_max_us),
             )
         }))
         // Only while the pictures are timed by the sound: how long after
         // it they come ("+"), or before it ("-").
         .with(known(
             "sync",
-            "sync",
+            msg::reading_sync(),
             stats.filter(|stats| stats.sound.following),
-            |stats| format!("{:+} ms", (stats.sound.offset_us as f64 / 1000.0).round()),
+            |stats| text::signed_millis(stats.sound.offset_us),
         ));
 
-    let network = ReadingGroup::new("network", "Network")
-        .with(known("bitrate", "bitrate", stats, |stats| {
+    let network = ReadingGroup::new("network", msg::readings_network())
+        .with(known("bitrate", msg::reading_bitrate(), stats, |stats| {
             text::bitrate(stats.bitrate_received_bps)
         }))
         // Of the frames of this stream since it was opened, the share
         // that was missing.
-        .with(known("loss", "loss", stats, |stats| {
+        .with(known("loss", msg::reading_loss(), stats, |stats| {
             let all = stats.frames_received.saturating_add(stats.frames_lost);
             text::percent(if all == 0 {
                 0.0
@@ -564,7 +572,11 @@ fn watched_card(
                 stats.frames_lost as f64 / all as f64
             })
         }))
-        .with(Reading::maybe("rtt", "RTT", round_trip(sample)));
+        .with(Reading::maybe(
+            "rtt",
+            msg::reading_rtt(),
+            round_trip(sample),
+        ));
 
     let mut groups = vec![picture];
     if let Some(track) = stream.audio_track {
@@ -588,14 +600,14 @@ fn watched_card(
                     .collect(),
             )
         }
-        None => (Health::Good, "No numbers yet".to_owned(), Vec::new()),
+        None => (Health::Good, msg::reading_none_yet().to_owned(), Vec::new()),
     };
     StreamCard {
         own: false,
         graphs: vec![
             graph(
                 "fps",
-                "fps",
+                msg::reading_fps(),
                 Unit::Fps,
                 data.history(scope, Series::Fps),
                 0.0,
@@ -603,7 +615,7 @@ fn watched_card(
             ),
             graph(
                 "bitrate",
-                "bitrate",
+                msg::reading_bitrate(),
                 Unit::Bits,
                 data.history(scope, Series::Bitrate),
                 0.0,
@@ -611,7 +623,7 @@ fn watched_card(
             ),
             graph(
                 "delay",
-                "playout delay",
+                msg::reading_playout_delay(),
                 Unit::Millis,
                 data.history(scope, Series::Delay),
                 0.0,
@@ -619,7 +631,7 @@ fn watched_card(
             ),
             graph(
                 "loss",
-                "frames lost",
+                msg::reading_frames_lost(),
                 Unit::Share,
                 data.history(scope, Series::FramesLost),
                 0.0,
@@ -642,10 +654,7 @@ fn watched_card(
 fn encoder_name(sent: &SentStream) -> Option<String> {
     let encoder = sent.stats.encoder?;
     Some(if sent.stats.software_fallback {
-        format!(
-            "{}, software after a hardware fault",
-            encoder.backend.name()
-        )
+        msg::encoder_fell_back(encoder.backend.name())
     } else {
         codec_words(encoder.backend.name(), sent.hardware())
     })
@@ -661,13 +670,13 @@ fn scaling(sent: &SentStream) -> Option<String> {
     }
     Some(
         if stats.scaler_given_up {
-            "given up: sent as captured"
+            msg::scaling_given_up()
         } else if captured == (stats.width, stats.height) {
-            "none"
+            msg::scaling_none()
         } else if stats.gpu_frames_scaled > 0 {
-            "on the graphics card"
+            msg::scaling_graphics_card()
         } else {
-            "in memory"
+            msg::scaling_memory()
         }
         .to_owned(),
     )
@@ -684,67 +693,75 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         .and_then(|sample| sample.video.ceiling(kind))
         .copied();
     let counters = sample.map(|sample| sample.video.counters);
-    let rate = |fps: u32, bitrate_bps: u32| {
-        format!("{fps} fps, {}", text::bitrate(f64::from(bitrate_bps)))
-    };
+    let rate =
+        |fps: u32, bitrate_bps: u32| msg::reading_rate(fps, &text::bitrate(f64::from(bitrate_bps)));
 
-    let encoder = ReadingGroup::new("encoder", "Encoder")
+    let encoder = ReadingGroup::new("encoder", msg::readings_encoder())
         .with(Reading::maybe(
             "size",
-            "size",
+            msg::reading_size(),
             stats.and_then(|stats| size(stats.width, stats.height)),
         ))
         .with(Reading::maybe(
             "captured",
-            "captured",
+            msg::reading_captured(),
             sent.and_then(|sent| sent.captured)
                 .and_then(|(width, height)| size(width, height)),
         ))
         .with(known(
             "codec",
-            "codec",
+            msg::reading_codec(),
             sent.and_then(|sent| sent.codec()),
             |codec| text::codec_name(codec).to_owned(),
         ))
         .with(Reading::maybe(
             "encoder",
-            "encoder",
+            msg::reading_encoder(),
             sent.as_ref().and_then(encoder_name),
         ))
         // What the user set, what the roles leave of it, what the
         // refusals of the server leave of that, and what the encoder is
         // set to now: the connection may hold it below the ceiling. What
         // is sent is the bitrate of the network group.
-        .with(known("target", "asked", share, |share| {
+        .with(known("target", msg::reading_asked(), share, |share| {
             rate(share.settings.fps, share.settings.bitrate_bps)
         }))
         // What the roles allow where the user shares, each value that
         // is a limit: without one the reading says "no limit", never the
         // largest number a limit can hold.
-        .with(known("limit", "role limit", share, |_| {
+        .with(known("limit", msg::reading_role_limit(), share, |_| {
             share_limit::role_limits_words(&party.video_limits)
         }))
-        .with(known("ceiling", "ceiling", ceiling, |ceiling| {
-            rate(ceiling.fps, ceiling.bitrate_bps)
-        }))
-        .with(known("encoder-rate", "encoder set to", stats, |stats| {
-            text::bitrate(f64::from(stats.controller.bitrate_bps))
-        }))
+        .with(known(
+            "ceiling",
+            msg::reading_ceiling(),
+            ceiling,
+            |ceiling| rate(ceiling.fps, ceiling.bitrate_bps),
+        ))
+        .with(known(
+            "encoder-rate",
+            msg::reading_encoder_set_to(),
+            stats,
+            |stats| text::bitrate(f64::from(stats.controller.bitrate_bps)),
+        ))
         .with(Reading::maybe(
             "scaling",
-            "scaling",
+            msg::reading_scaling(),
             sent.as_ref().and_then(scaling),
         ));
 
-    let mut frames = ReadingGroup::new("frames", "Frames")
+    let mut frames = ReadingGroup::new("frames", msg::readings_frames())
         // The rate of the source before the pacer, beside the rate asked
         // for: a source below it is what holds the share back.
-        .with(known("source", "from the source", stats, |stats| {
-            format!("{:.0} of {} fps", stats.fps_delivered, stats.target_fps)
-        }))
+        .with(known(
+            "source",
+            msg::reading_from_the_source(),
+            stats,
+            |stats| msg::reading_fps_of(decimal(stats.fps_delivered, 0), stats.target_fps),
+        ))
         // What the source delivered: what the pacer let through, less the
         // pictures sent again, and what it turned away.
-        .with(known("captured", "captured", stats, |stats| {
+        .with(known("captured", msg::reading_captured(), stats, |stats| {
             count(
                 stats
                     .frames_paced
@@ -753,7 +770,7 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
                     .saturating_add(stats.drops.get(SendDrop::TooSmall)),
             )
         }))
-        .with(known("paced", "paced out", stats, |stats| {
+        .with(known("paced", msg::reading_paced_out(), stats, |stats| {
             count(stats.drops.get(SendDrop::Pacing))
         }))
         // The rhythm of the source, which says why it gives what it
@@ -762,59 +779,62 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         // came right behind another one, how long they waited for the
         // capture, and how many changed next to nothing (a pointer, a
         // caret). A source that does not tell leaves a dash.
-        .with(known("moving", "moving", stats, |stats| {
-            format!(
-                "{:.0} % of the time, {:.0} fps",
-                stats.moving_share.clamp(0.0, 1.0) * 100.0,
-                stats.fps_moving
+        .with(known("moving", msg::reading_moving(), stats, |stats| {
+            msg::reading_moving_part(
+                decimal(stats.moving_share.clamp(0.0, 1.0) * 100.0, 0),
+                decimal(stats.fps_moving, 0),
             )
         }))
         .with(Reading::maybe(
             "rhythm",
-            "between pictures",
+            msg::reading_between_pictures(),
             stats
                 .filter(|stats| stats.delivery.interval_p50_us > 0)
                 .map(|stats| {
-                    format!(
-                        "{}, 95 % within {}",
-                        text::fine_millis(stats.delivery.interval_p50_us),
-                        text::fine_millis(stats.delivery.interval_p95_us)
+                    msg::reading_most_within(
+                        &text::fine_millis(stats.delivery.interval_p50_us),
+                        &text::fine_millis(stats.delivery.interval_p95_us),
                     )
                 }),
         ))
-        .with(known("close", "within 4 ms", stats, |stats| {
+        .with(known("close", msg::reading_within_4_ms(), stats, |stats| {
             count(stats.delivery.close)
         }))
         .with(Reading::maybe(
             "lag",
-            "picked up after",
+            msg::reading_picked_up_after(),
             stats.and_then(|stats| {
                 let delivery = stats.delivery;
-                Some(format!(
-                    "{}, 95 % within {}",
-                    text::fine_millis(delivery.lag_p50_us?),
-                    text::fine_millis(delivery.lag_p95_us?)
+                Some(msg::reading_most_within(
+                    &text::fine_millis(delivery.lag_p50_us?),
+                    &text::fine_millis(delivery.lag_p95_us?),
                 ))
             }),
         ))
         .with(Reading::maybe(
             "small",
-            "small changes",
+            msg::reading_small_changes(),
             stats.and_then(|stats| stats.delivery.small).map(count),
         ))
-        .with(known("held", "sent at the deadline", stats, |stats| {
-            count(stats.frames_held)
-        }))
-        .with(known("submitted", "to the encoder", stats, |stats| {
-            count(stats.frames_submitted)
-        }))
-        .with(known("encoded", "encoded", stats, |stats| {
+        .with(known(
+            "held",
+            msg::reading_sent_at_the_deadline(),
+            stats,
+            |stats| count(stats.frames_held),
+        ))
+        .with(known(
+            "submitted",
+            msg::reading_to_the_encoder(),
+            stats,
+            |stats| count(stats.frames_submitted),
+        ))
+        .with(known("encoded", msg::reading_encoded(), stats, |stats| {
             count(stats.frames_encoded)
         }))
-        .with(known("sent", "sent", stats, |stats| {
+        .with(known("sent", msg::reading_sent(), stats, |stats| {
             count(stats.frames_sent)
         }))
-        .with(known("dropped", "dropped", stats, |stats| {
+        .with(known("dropped", msg::reading_dropped(), stats, |stats| {
             count(stats.drops.total())
         }));
     if let Some(stats) = &stats {
@@ -827,61 +847,68 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         }
     }
     let frames = frames
-        .with(known("keyframes", "keyframes", stats, |stats| {
-            count(stats.keyframes_sent)
-        }))
+        .with(known(
+            "keyframes",
+            msg::reading_keyframes(),
+            stats,
+            |stats| count(stats.keyframes_sent),
+        ))
         .with(known(
             "requests",
-            "keyframe requests",
+            msg::reading_keyframe_requests(),
             stats,
             |stats| match stats.keyframe_requests_coalesced {
                 0 => count(stats.keyframe_requests),
-                held => format!("{}, {held} held back", stats.keyframe_requests),
+                held => msg::requests_held(stats.keyframe_requests, held),
             },
         ))
-        .with(known("encode", "encode", stats, |stats| {
-            format!(
-                "{}, longest {}",
-                text::fine_millis(stats.encode_mean_us),
-                text::fine_millis(stats.encode_max_us)
+        .with(known("encode", msg::reading_encode(), stats, |stats| {
+            msg::reading_mean_longest(
+                &text::fine_millis(stats.encode_mean_us),
+                &text::fine_millis(stats.encode_max_us),
             )
         }));
 
-    let network = ReadingGroup::new("network", "Network")
-        .with(known("bitrate", "bitrate", stats, |stats| {
+    let network = ReadingGroup::new("network", msg::readings_network())
+        .with(known("bitrate", msg::reading_bitrate(), stats, |stats| {
             text::bitrate(stats.bitrate_sent_bps)
         }))
-        .with(known("goodput", "acknowledged", stats, |stats| {
-            text::bitrate(f64::from(stats.controller.goodput_bps))
+        .with(known(
+            "goodput",
+            msg::reading_acknowledged(),
+            stats,
+            |stats| text::bitrate(f64::from(stats.controller.goodput_bps)),
+        ))
+        .with(known("queue", msg::reading_queue(), stats, |stats| {
+            msg::common_milliseconds(stats.controller.queue_delay_ms)
         }))
-        .with(known("queue", "queue", stats, |stats| {
-            format!("{} ms", stats.controller.queue_delay_ms)
-        }))
-        .with(known("flight", "in flight", stats, |stats| {
-            format!(
-                "{}, peak {}",
-                kilobytes(stats.controller.outstanding_bytes.max(0).unsigned_abs()),
-                kilobytes(stats.peak_outstanding_bytes.max(0).unsigned_abs())
+        .with(known("flight", msg::reading_in_flight(), stats, |stats| {
+            msg::reading_peak(
+                &kilobytes(stats.controller.outstanding_bytes.max(0).unsigned_abs()),
+                &kilobytes(stats.peak_outstanding_bytes.max(0).unsigned_abs()),
             )
         }))
-        .with(known("loss", "loss", stats, |stats| {
+        .with(known("loss", msg::reading_loss(), stats, |stats| {
             text::percent(stats.controller.loss_ratio)
         }))
         .with(Reading::maybe(
             "rtt",
-            "RTT",
+            msg::reading_rtt(),
             stats
                 .filter(|stats| stats.controller.rtt_us > 0)
                 .map(|stats| text::whole_millis(i64::from(stats.controller.rtt_us)))
                 .or_else(|| round_trip(sample)),
         ))
-        .with(known("decreases", "decreases", stats, |stats| {
-            count(u64::from(stats.controller.decreases))
-        }))
+        .with(known(
+            "decreases",
+            msg::reading_decreases(),
+            stats,
+            |stats| count(u64::from(stats.controller.decreases)),
+        ))
         // The party tells the one who shares how many watch.
         .with(known(
             "watching",
-            "watching",
+            msg::reading_watching(),
             party
                 .stream(party.user_id, kind)
                 .and_then(|stream| stream.viewers),
@@ -892,22 +919,28 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
     // A camera has no sound.
     if kind == VideoKind::Screen {
         groups.push(
-            ReadingGroup::new("sound", "Sound")
-                .with(known("state", "state", share, |share| {
+            ReadingGroup::new("sound", msg::readings_sound())
+                .with(known("state", msg::reading_state(), share, |share| {
                     match share.sound {
-                        ShareSound::Off => "off",
-                        ShareSound::Starting => "starting",
-                        ShareSound::On => "on",
-                        ShareSound::Unavailable(_) => "unavailable",
+                        ShareSound::Off => msg::reading_off(),
+                        ShareSound::Starting => msg::reading_starting(),
+                        ShareSound::On => msg::reading_on(),
+                        ShareSound::Unavailable(_) => msg::reading_unavailable(),
                     }
                     .to_owned()
                 }))
-                .with(known("packets", "packets sent", counters, |counters| {
-                    count(counters.sound_packets_sent)
-                }))
-                .with(known("unsent", "not sent", counters, |counters| {
-                    count(counters.sound_packets_unsent)
-                })),
+                .with(known(
+                    "packets",
+                    msg::reading_packets_sent(),
+                    counters,
+                    |counters| count(counters.sound_packets_sent),
+                ))
+                .with(known(
+                    "unsent",
+                    msg::reading_not_sent(),
+                    counters,
+                    |counters| count(counters.sound_packets_unsent),
+                )),
         );
     }
 
@@ -939,7 +972,7 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
         graphs: vec![
             graph(
                 "fps",
-                "fps",
+                msg::reading_fps(),
                 Unit::Fps,
                 data.history(scope, Series::SentFps),
                 share.map_or(0.0, |share| share.applied.fps as f32),
@@ -947,7 +980,7 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
             ),
             graph(
                 "bitrate",
-                "bitrate",
+                msg::reading_bitrate(),
                 Unit::Bits,
                 data.history(scope, Series::SentBitrate),
                 0.0,
@@ -955,7 +988,7 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
             ),
             graph(
                 "queue",
-                "queue",
+                msg::reading_queue(),
                 Unit::Millis,
                 data.history(scope, Series::Queue),
                 0.0,
@@ -963,7 +996,7 @@ fn share_card(data: &DiagnosticsData, session: &SessionSource, kind: VideoKind) 
             ),
             graph(
                 "loss",
-                "loss",
+                msg::reading_loss(),
                 Unit::Share,
                 data.history(scope, Series::SentLoss),
                 0.0,
@@ -1001,16 +1034,16 @@ fn overlay_session<'a>(
 /// "ivan · screen": whose stream, and what it is.
 fn stream_name(party: &PartyData, user_id: u64, kind: VideoKind, own: bool) -> String {
     let who = if own {
-        "You"
+        msg::diagnostics_you()
     } else {
         match party.member_name(user_id) {
-            "" => "Somebody",
+            "" => msg::diagnostics_somebody(),
             name => name,
         }
     };
     let what = match kind {
-        VideoKind::Screen => "screen",
-        VideoKind::Camera => "camera",
+        VideoKind::Screen => msg::diagnostics_screen(),
+        VideoKind::Camera => msg::diagnostics_camera(),
     };
     format!("{who} \u{b7} {what}")
 }
@@ -1050,10 +1083,10 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             .map(|bits| text::bitrate(f64::from(bits)))
     };
 
-    let connection = ReadingGroup::new("connection", "Connection")
+    let connection = ReadingGroup::new("connection", msg::readings_connection())
         .with(Reading::maybe(
             "party",
-            "party",
+            msg::reading_party(),
             session
                 .and_then(|session| session.party)
                 .map(|party| sources.party_name(party))
@@ -1061,14 +1094,14 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
         ))
         .with(Reading::new(
             "state",
-            "state",
+            msg::reading_state(),
             match party.map(|party| &party.connection) {
-                Some(ConnectionState::Connected) => "connected",
-                Some(ConnectionState::Reconnecting { .. }) => "reconnecting",
-                Some(ConnectionState::Disconnected(_)) | None => "not connected",
+                Some(ConnectionState::Connected) => msg::reading_connected(),
+                Some(ConnectionState::Reconnecting { .. }) => msg::reading_reconnecting(),
+                Some(ConnectionState::Disconnected(_)) | None => msg::reading_not_connected(),
             },
         ))
-        .with(known("address", "address", link, |link| {
+        .with(known("address", msg::reading_address(), link, |link| {
             if link.remote.is_ipv6() {
                 "IPv6"
             } else {
@@ -1076,60 +1109,73 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             }
             .to_owned()
         }))
-        .with(known("rtt", "RTT", stats, |stats| {
-            format!(
-                "{}, least {}",
-                text::whole_millis(i64::try_from(stats.rtt.as_micros()).unwrap_or(i64::MAX)),
-                text::whole_millis(i64::try_from(stats.min_rtt.as_micros()).unwrap_or(i64::MAX))
+        .with(known("rtt", msg::reading_rtt(), stats, |stats| {
+            msg::reading_least(
+                &text::whole_millis(i64::try_from(stats.rtt.as_micros()).unwrap_or(i64::MAX)),
+                &text::whole_millis(i64::try_from(stats.min_rtt.as_micros()).unwrap_or(i64::MAX)),
             )
         }))
-        .with(Reading::maybe("down", "down", rate(Series::Down)))
-        .with(Reading::maybe("up", "up", rate(Series::Up)))
+        .with(Reading::maybe(
+            "down",
+            msg::reading_down(),
+            rate(Series::Down),
+        ))
+        .with(Reading::maybe("up", msg::reading_up(), rate(Series::Up)))
         .with(known(
             "loss-up",
-            "loss up",
+            msg::reading_loss_up(),
             data.now(scope, Series::LossUp),
             |lost| text::percent(f64::from(lost)),
         ))
-        .with(known("loss-down", "loss down", report, |report| {
-            text::percent(f64::from(report.loss_permille) / 1000.0)
-        }))
-        .with(known("window", "window", stats, |stats| {
+        .with(known(
+            "loss-down",
+            msg::reading_loss_down(),
+            report,
+            |report| text::percent(f64::from(report.loss_permille) / 1000.0),
+        ))
+        .with(known("window", msg::reading_window(), stats, |stats| {
             kilobytes(stats.congestion_window)
         }))
         .with(known(
             "bandwidth",
-            "bandwidth",
+            msg::reading_bandwidth(),
             stats.and_then(|stats| stats.bandwidth_estimate),
             |bytes| text::bitrate(bytes as f64 * 8.0),
         ))
-        .with(known("queued", "queued", link, |link| {
-            match link.datagrams_queued {
-                1 => "1 datagram".to_owned(),
-                queued => format!("{queued} datagrams"),
-            }
+        .with(known("queued", msg::reading_queued(), link, |link| {
+            msg::reading_datagrams(link.datagrams_queued)
         }))
-        .with(known("mtu", "datagram size", stats, |stats| {
-            format!("{} bytes", stats.current_mtu)
+        .with(known("mtu", msg::reading_datagram_size(), stats, |stats| {
+            msg::reading_bytes(stats.current_mtu)
         }));
 
-    let server = ReadingGroup::new("server", "Server's view")
-        .with(known("rtt", "RTT", report, |report| {
+    let server = ReadingGroup::new("server", msg::readings_server_s_view())
+        .with(known("rtt", msg::reading_rtt(), report, |report| {
             text::whole_millis(i64::from(report.srtt_us))
         }))
-        .with(known("queued", "video queued", report, |report| {
-            format!(
-                "{} of {}",
-                kilobytes(report.video_outstanding_bytes),
-                kilobytes(report.video_threshold_bytes)
-            )
-        }))
-        .with(known("dropped", "frames dropped", report, |report| {
-            count(report.video_frames_dropped)
-        }))
-        .with(known("reset", "streams reset", report, |report| {
-            count(report.video_streams_reset)
-        }));
+        .with(known(
+            "queued",
+            msg::reading_video_queued(),
+            report,
+            |report| {
+                msg::reading_amount_of(
+                    &kilobytes(report.video_outstanding_bytes),
+                    &kilobytes(report.video_threshold_bytes),
+                )
+            },
+        ))
+        .with(known(
+            "dropped",
+            msg::reading_frames_dropped(),
+            report,
+            |report| count(report.video_frames_dropped),
+        ))
+        .with(known(
+            "reset",
+            msg::reading_streams_reset(),
+            report,
+            |report| count(report.video_streams_reset),
+        ));
 
     // The microphone is one for all sessions; it runs while the user is
     // in a voice room.
@@ -1140,10 +1186,7 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
         .as_deref()
         .filter(|_| in_room)
         .map(|sample| sample.levels);
-    let packets = |count: u64| match count {
-        1 => "1 packet".to_owned(),
-        count => format!("{count} packets"),
-    };
+    let packets = |count: u64| msg::reading_packet_count(count);
     // What the devices lost: heard as crackle on the speakers, missing
     // from what the microphone sends.
     let dropouts = data
@@ -1153,22 +1196,35 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
         .map(|sample| sample.playout.dropouts);
     let lost = |lost: Dropouts| match lost.count {
         0 => "0".to_owned(),
-        times => format!("{times}, {} ms", lost.lost_ms()),
+        times => msg::reading_dropouts(times, lost.lost_ms()),
     };
-    let microphone = ReadingGroup::new("microphone", "Microphone")
+    let microphone = ReadingGroup::new("microphone", msg::readings_microphone())
         // A position between -60 dB and 0 dB, as the meter of the Voice
         // and audio page has it.
-        .with(known("level", "level", levels, |levels| {
-            format!("{:.0} dB", -60.0 + 60.0 * levels.input.clamp(0.0, 1.0))
+        .with(known("level", msg::reading_level(), levels, |levels| {
+            msg::common_decibels(decimal(
+                f64::from(-60.0 + 60.0 * levels.input.clamp(0.0, 1.0)),
+                0,
+            ))
         }))
-        .with(known("gate", "gate", levels, |levels| {
-            if levels.gate_open { "open" } else { "closed" }.to_owned()
+        .with(known("gate", msg::reading_gate(), levels, |levels| {
+            if levels.gate_open {
+                msg::reading_gate_open()
+            } else {
+                msg::reading_gate_closed()
+            }
+            .to_owned()
         }))
-        .with(known("sent", "sent", voice, |voice| packets(voice.sent)))
-        .with(known("overruns", "overruns", dropouts, |dropouts| {
-            lost(dropouts.capture)
+        .with(known("sent", msg::reading_sent(), voice, |voice| {
+            packets(voice.sent)
         }))
-        .with(known("unsent", "not sent", voice, |voice| {
+        .with(known(
+            "overruns",
+            msg::reading_overruns(),
+            dropouts,
+            |dropouts| lost(dropouts.capture),
+        ))
+        .with(known("unsent", msg::reading_not_sent(), voice, |voice| {
             packets(
                 voice
                     .gate_dropped
@@ -1180,34 +1236,43 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
         }))
         .with(Reading::new(
             "echo",
-            "echo cancellation",
+            msg::reading_echo_cancellation(),
             on_off(sources.audio.settings.echo_cancellation),
         ))
         .with(Reading::new(
             "denoise",
-            "noise suppression",
+            msg::reading_noise_suppression(),
             on_off(sources.audio.settings.noise_suppression),
         ));
-    let voice_group = ReadingGroup::new("voice", "Voice received")
-        .with(known("received", "received", voice, |voice| {
+    let voice_group = ReadingGroup::new("voice", msg::readings_voice_received())
+        .with(known("received", msg::reading_received(), voice, |voice| {
             packets(voice.received)
         }))
-        .with(known("lost", "lost", voice, |voice| count(voice.lost)))
-        .with(known("late", "late", voice, |voice| count(voice.late)))
-        .with(known("dropped", "not played", voice, |voice| {
-            count(
-                voice
-                    .muted
-                    .saturating_add(voice.unplayed)
-                    .saturating_add(voice.overflowed)
-                    .saturating_add(voice.rate_limited)
-                    .saturating_add(voice.unknown_sender)
-                    .saturating_add(voice.malformed),
-            )
+        .with(known("lost", msg::reading_lost(), voice, |voice| {
+            count(voice.lost)
+        }))
+        .with(known("late", msg::reading_late(), voice, |voice| {
+            count(voice.late)
         }))
         .with(known(
+            "dropped",
+            msg::reading_not_played(),
+            voice,
+            |voice| {
+                count(
+                    voice
+                        .muted
+                        .saturating_add(voice.unplayed)
+                        .saturating_add(voice.overflowed)
+                        .saturating_add(voice.rate_limited)
+                        .saturating_add(voice.unknown_sender)
+                        .saturating_add(voice.malformed),
+                )
+            },
+        ))
+        .with(known(
             "dropouts",
-            "speaker dropouts",
+            msg::reading_speaker_dropouts(),
             dropouts,
             |dropouts| lost(dropouts.playback),
         ));
@@ -1237,14 +1302,16 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
                     SpeakerRow {
                         user: UserId(track.user_id),
                         name: match party.member_name(track.user_id) {
-                            "" => "Somebody".to_owned(),
+                            "" => msg::diagnostics_somebody().to_owned(),
                             name => name.to_owned(),
                         },
                         packets: count(track.received),
                         lost: count(track.lost),
                         concealed: or_dash(played.map(|stats| count(stats.concealed))),
                         late: or_dash(played.map(|stats| count(stats.late))),
-                        buffer: or_dash(played.map(|stats| format!("{} ms", stats.buffered_ms()))),
+                        buffer: or_dash(
+                            played.map(|stats| msg::common_milliseconds(stats.buffered_ms())),
+                        ),
                     }
                 })
                 .collect()
@@ -1266,11 +1333,11 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
                 own: true,
                 format: format_words(stats.height, sent.codec(), backend),
                 text: format!(
-                    "{} fps \u{b7} {} \u{b7} queue {} ms \u{b7} {} dropped",
-                    stats.fps_sent.round().max(0.0) as u32,
+                    "{} \u{b7} {} \u{b7} {} \u{b7} {}",
+                    msg::common_fps(stats.fps_sent.round().max(0.0) as u32),
                     text::bitrate(stats.bitrate_sent_bps),
-                    stats.controller.queue_delay_ms,
-                    stats.drops.total(),
+                    msg::stream_line_queue(stats.controller.queue_delay_ms),
+                    msg::stream_line_dropped(stats.drops.total()),
                 ),
                 frozen: false,
             });
@@ -1281,7 +1348,11 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             let whose = party.member_name(watched.user_id);
             let (recent, _, lines) = recent_freezes(
                 stats,
-                Some(if whose.is_empty() { "Somebody" } else { whose }),
+                Some(if whose.is_empty() {
+                    msg::diagnostics_somebody()
+                } else {
+                    whose
+                }),
             );
             freezes.extend(lines);
             let backend = stats
@@ -1292,15 +1363,12 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
                 own: false,
                 format: format_words(stats.height, watched.codec(), backend),
                 text: format!(
-                    "{} fps \u{b7} {} \u{b7} delay {} \u{b7} {} lost \u{b7} {}",
-                    stats.fps_decoded.round().max(0.0) as u32,
+                    "{} \u{b7} {} \u{b7} {} \u{b7} {} \u{b7} {}",
+                    msg::common_fps(stats.fps_decoded.round().max(0.0) as u32),
                     text::bitrate(stats.bitrate_received_bps),
-                    text::whole_millis(stats.router.playout_delay_us),
-                    stats.frames_lost,
-                    match recent {
-                        1 => "1 freeze".to_owned(),
-                        recent => format!("{recent} freezes"),
-                    },
+                    msg::stream_line_delay(&text::whole_millis(stats.router.playout_delay_us)),
+                    msg::stream_line_lost(stats.frames_lost),
+                    msg::stream_line_freezes(recent),
                 ),
                 frozen: stats.frozen,
             });
@@ -1317,11 +1385,11 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
         connection,
         server,
         graphs: vec![
-            graph("down", "down", Unit::Bits, down, traffic, &[]),
-            graph("up", "up", Unit::Bits, up, traffic, &[]),
+            graph("down", msg::reading_down(), Unit::Bits, down, traffic, &[]),
+            graph("up", msg::reading_up(), Unit::Bits, up, traffic, &[]),
             graph(
                 "rtt",
-                "RTT",
+                msg::reading_rtt(),
                 Unit::Millis,
                 data.history(scope, Series::Rtt),
                 0.0,
@@ -1329,7 +1397,7 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             ),
             graph(
                 "loss",
-                "loss up",
+                msg::reading_loss_up(),
                 Unit::Share,
                 data.history(scope, Series::LossUp),
                 0.0,
@@ -1345,9 +1413,9 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
             .take(Overlay::MAX_FREEZES)
             .map(|(_, line)| line)
             .collect(),
-        process: ReadingGroup::new("process", "Process").with(known(
+        process: ReadingGroup::new("process", msg::readings_process()).with(known(
             "memory",
-            "memory",
+            msg::reading_memory(),
             data.latest.as_deref().and_then(|sample| sample.memory),
             megabytes,
         )),

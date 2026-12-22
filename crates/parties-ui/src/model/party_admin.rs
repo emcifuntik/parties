@@ -8,6 +8,7 @@
 use parties_perm::Permissions;
 
 use super::{Avatar, ChannelId, Presence, RoomId, UserId, permission_copy::copy_of};
+use crate::msg;
 
 /// A role of the party in view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -38,38 +39,36 @@ impl PartySettingsPage {
     ];
 
     /// The name in the navigation.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Overview => "Overview",
-            Self::Channels => "Channels",
-            Self::Roles => "Roles",
-            Self::Members => "Members",
-            Self::JoinCodes => "Join codes",
-            Self::Bans => "Bans",
-            Self::AuditLog => "Audit log",
+            Self::Overview => msg::party_page_overview(),
+            Self::Channels => msg::party_page_channels(),
+            Self::Roles => msg::party_page_roles(),
+            Self::Members => msg::party_page_members(),
+            Self::JoinCodes => msg::party_page_codes(),
+            Self::Bans => msg::party_page_bans(),
+            Self::AuditLog => msg::party_page_audit(),
         }
     }
 
     /// The title of the page. The audit log lists the bans under it.
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
-            Self::AuditLog => "Audit log and bans",
+            Self::AuditLog => msg::party_page_audit_title(),
             _ => self.label(),
         }
     }
 
     /// The line under the title.
-    pub const fn summary(self) -> &'static str {
+    pub fn summary(self) -> &'static str {
         match self {
-            Self::Overview => "Name, picture and how people reach this party.",
-            Self::Channels => "Rooms, their settings and who can do what in each.",
-            Self::Roles => "Group permissions into roles and decide who outranks whom.",
-            Self::Members => "Everyone who has joined, with their roles and keys.",
-            Self::JoinCodes => {
-                "A join code lets one new person in, once. After that the party remembers their key."
-            }
-            Self::Bans => "Keys that are kept out, and who banned them.",
-            Self::AuditLog => "What changed, who changed it, and who is kept out.",
+            Self::Overview => msg::party_page_overview_summary(),
+            Self::Channels => msg::party_page_channels_summary(),
+            Self::Roles => msg::party_page_roles_summary(),
+            Self::Members => msg::party_page_members_summary(),
+            Self::JoinCodes => msg::party_page_codes_summary(),
+            Self::Bans => msg::party_page_bans_summary(),
+            Self::AuditLog => msg::party_page_audit_summary(),
         }
     }
 
@@ -150,22 +149,22 @@ pub enum JoinPolicy {
 
 impl JoinPolicy {
     /// The name in the "Who can join" list.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Open => "Anyone",
-            Self::Password => "Password required",
-            Self::JoinCode => "Join code required",
-            Self::Approval => "Approval required",
+            Self::Open => msg::join_policy_open(),
+            Self::Password => msg::join_policy_password(),
+            Self::JoinCode => msg::join_policy_code(),
+            Self::Approval => msg::join_policy_approval(),
         }
     }
 
     /// The line next to the list.
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::Open => "Anyone with the address can join",
-            Self::Password => "New people need the party's password",
-            Self::JoinCode => "New people need a code from a member",
-            Self::Approval => "A moderator lets new people in",
+            Self::Open => msg::join_policy_open_hint(),
+            Self::Password => msg::join_policy_password_hint(),
+            Self::JoinCode => msg::join_policy_code_hint(),
+            Self::Approval => msg::join_policy_approval_hint(),
         }
     }
 }
@@ -217,34 +216,40 @@ impl Roles {
     pub fn change_summary(&self) -> Option<String> {
         let saved = self.saved()?;
         let draft = &self.draft;
-        let switched = |on: bool| if on { "on" } else { "off" };
+        let role = saved.name.as_str();
         let mut changes = Vec::new();
         for flag in self.changed_permissions().iter() {
-            let label = copy_of(flag).map_or("A permission", |copy| copy.label);
-            changes.push(format!(
-                "{label} turned {}",
-                switched(draft.permissions.contains(flag))
-            ));
+            let label =
+                copy_of(flag).map_or_else(msg::roles_change_a_permission, |copy| (copy.label)());
+            changes.push(if draft.permissions.contains(flag) {
+                msg::roles_change_permission_on(label, role)
+            } else {
+                msg::roles_change_permission_off(label, role)
+            });
         }
         if draft.name.trim() != saved.name {
-            changes.push("A new name".to_owned());
+            changes.push(msg::roles_change_name(role));
         }
         if draft.color != saved.color {
-            changes.push("A new colour".to_owned());
+            changes.push(msg::roles_change_colour(role));
         }
         if draft.hoisted != saved.hoisted {
-            changes.push(format!(
-                "Separate listing turned {}",
-                switched(draft.hoisted)
-            ));
+            changes.push(if draft.hoisted {
+                msg::roles_change_hoisted_on(role)
+            } else {
+                msg::roles_change_hoisted_off(role)
+            });
         }
         if draft.mentionable != saved.mentionable {
-            changes.push(format!("Mentions turned {}", switched(draft.mentionable)));
+            changes.push(if draft.mentionable {
+                msg::roles_change_mentionable_on(role)
+            } else {
+                msg::roles_change_mentionable_off(role)
+            });
         }
-        match changes.as_slice() {
-            [] => None,
-            [change] => Some(format!("{change} for {}", saved.name)),
-            changes => Some(format!("{} changes to {}", changes.len(), saved.name)),
+        match changes.len() {
+            0 | 1 => changes.pop(),
+            count => Some(msg::roles_changes(count, role)),
         }
     }
 
@@ -398,11 +403,11 @@ pub enum MemberFilter {
 impl MemberFilter {
     pub const ALL: [MemberFilter; 3] = [Self::All, Self::Online, Self::Offline];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
-            Self::Online => "Online",
-            Self::Offline => "Offline",
+            Self::All => msg::members_filter_all(),
+            Self::Online => msg::members_filter_online(),
+            Self::Offline => msg::members_filter_offline(),
         }
     }
 
@@ -527,10 +532,10 @@ pub enum MemberKey {
 }
 
 impl MemberKey {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Hardware => "Hardware key",
-            Self::Software => "Software key",
+            Self::Hardware => msg::member_key_hardware(),
+            Self::Software => msg::member_key_software(),
         }
     }
 }
@@ -575,12 +580,12 @@ pub enum CodeFilter {
 impl CodeFilter {
     pub const ALL: [CodeFilter; 4] = [Self::All, Self::Unused, Self::Used, Self::Mine];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
-            Self::Unused => "Unused",
-            Self::Used => "Used",
-            Self::Mine => "Created by me",
+            Self::All => msg::codes_filter_all(),
+            Self::Unused => msg::codes_filter_unused(),
+            Self::Used => msg::codes_filter_used(),
+            Self::Mine => msg::codes_filter_mine(),
         }
     }
 
@@ -636,12 +641,12 @@ pub enum CodeStatus {
 }
 
 impl CodeStatus {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Unused => "Unused",
-            Self::Used => "Used",
-            Self::Expired => "Expired",
-            Self::Revoked => "Revoked",
+            Self::Unused => msg::code_unused(),
+            Self::Used => msg::code_used(),
+            Self::Expired => msg::code_expired(),
+            Self::Revoked => msg::code_revoked(),
         }
     }
 }
@@ -716,21 +721,25 @@ impl NewJoinCode {
     }
 
     /// How often a code works and until when, in the words of the views.
-    /// `uses` is how often it can be redeemed (0 counts as once); `ends`
-    /// says when it stops working, as the end of the sentence ("until 11
-    /// Nov 2026 21:40", "within 24 hours"), and is empty for a code that
-    /// does not expire.
-    pub fn validity_text(uses: u32, ends: &str) -> String {
-        let often = match uses {
-            0 | 1 => "Works once".to_owned(),
-            uses => format!("Works {uses} times"),
-        };
-        if ends.is_empty() {
-            format!("{often}.")
-        } else {
-            format!("{often}, {ends}.")
+    /// `uses` is how often it can be redeemed (0 counts as once).
+    pub fn validity_text(uses: u32, ends: CodeEnds<'_>) -> String {
+        let uses = uses.max(1);
+        match ends {
+            CodeEnds::Never => msg::code_works(uses),
+            CodeEnds::Until(date) => msg::code_works_until(uses, date),
+            CodeEnds::Within(time) => msg::code_works_within(uses, time),
         }
     }
+}
+
+/// When a join code stops working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeEnds<'a> {
+    Never,
+    /// The date and the time: "11 Nov 2026 21:40".
+    Until(&'a str),
+    /// How long from now: "24 hours".
+    Within(&'a str),
 }
 
 // --- Audit log and bans ---
@@ -769,9 +778,9 @@ impl AuditFilter {
         Self::Only(AuditCategory::JoinCodes),
     ];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
+            Self::All => msg::audit_filter_all(),
             Self::Only(category) => category.label(),
         }
     }
@@ -804,12 +813,12 @@ pub enum AuditCategory {
 }
 
 impl AuditCategory {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Members => "Members",
-            Self::Roles => "Roles",
-            Self::Channels => "Channels",
-            Self::JoinCodes => "Join codes",
+            Self::Members => msg::audit_filter_members(),
+            Self::Roles => msg::audit_filter_roles(),
+            Self::Channels => msg::audit_filter_channels(),
+            Self::JoinCodes => msg::audit_filter_codes(),
         }
     }
 }
@@ -839,7 +848,7 @@ impl AuditActor {
     pub fn name(&self) -> &str {
         match self {
             Self::Member { name, .. } => name,
-            Self::Server => "Server",
+            Self::Server => msg::audit_server(),
         }
     }
 }
@@ -950,11 +959,11 @@ pub enum OverrideState {
 impl OverrideState {
     pub const ALL: [OverrideState; 3] = [Self::Deny, Self::Inherit, Self::Allow];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Deny => "Deny",
-            Self::Inherit => "Inherit",
-            Self::Allow => "Allow",
+            Self::Deny => msg::override_deny(),
+            Self::Inherit => msg::override_inherit(),
+            Self::Allow => msg::override_allow(),
         }
     }
 
@@ -1066,18 +1075,24 @@ mod tests {
     #[test]
     fn how_often_a_code_works_is_said_in_ordinary_words() {
         assert_eq!(
-            NewJoinCode::validity_text(1, "until 11 Nov 2026 21:40"),
+            NewJoinCode::validity_text(1, CodeEnds::Until("11 Nov 2026 21:40")),
             "Works once, until 11 Nov 2026 21:40."
         );
         assert_eq!(
-            NewJoinCode::validity_text(0, "until 11 Nov 2026 21:40"),
+            NewJoinCode::validity_text(0, CodeEnds::Until("11 Nov 2026 21:40")),
             "Works once, until 11 Nov 2026 21:40."
         );
         assert_eq!(
-            NewJoinCode::validity_text(5, "within 7 days"),
+            NewJoinCode::validity_text(5, CodeEnds::Within("7 days")),
             "Works 5 times, within 7 days."
         );
-        assert_eq!(NewJoinCode::validity_text(1, ""), "Works once.");
-        assert_eq!(NewJoinCode::validity_text(20, ""), "Works 20 times.");
+        assert_eq!(
+            NewJoinCode::validity_text(1, CodeEnds::Never),
+            "Works once."
+        );
+        assert_eq!(
+            NewJoinCode::validity_text(20, CodeEnds::Never),
+            "Works 20 times."
+        );
     }
 }

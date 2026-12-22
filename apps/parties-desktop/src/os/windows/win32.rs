@@ -24,6 +24,9 @@
 //! - **The textures of a video decoder** as the toolkit takes them: by raw
 //!   handles it is to close ([`card_frames`]).
 //!
+//! - **The languages of the user** (`GetUserPreferredUILanguages`), which
+//!   choose the one of the interface ([`preferred_languages`]).
+//!
 //! - **Passkeys and security keys**: `webauthn.dll`, in the module
 //!   [`webauthn`] below this one, which has its own account of what it
 //!   relies on.
@@ -57,6 +60,7 @@ use parties_ui::window::NativeWindow;
 use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
+use windows_sys::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
 use windows_sys::Win32::Security::{
     EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
@@ -87,6 +91,42 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 pub mod authenticode;
 pub mod webauthn;
+
+/// The languages the user set for the interface of Windows, as tags
+/// ("de-AT"), best first. None when the system does not say.
+#[must_use]
+pub fn preferred_languages() -> Vec<String> {
+    let mut count = 0_u32;
+    let mut length = 0_u32;
+    // SAFETY: without a buffer the call writes the two numbers and nothing
+    // else, which is how it is asked for the length.
+    let asked = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, ptr::null_mut(), &mut length)
+    };
+    if asked == 0 {
+        return Vec::new();
+    }
+    let mut names = vec![0_u16; length as usize];
+    // SAFETY: the buffer has the length that is given with it, in
+    // characters, and the call fails when the list no longer fits.
+    let given = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            names.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    if given == 0 {
+        return Vec::new();
+    }
+    // Names that end in a zero each, and one more at the end.
+    names
+        .split(|unit| *unit == 0)
+        .filter(|name| !name.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
 
 /// Whether the key or mouse button with this virtual-key code is down
 /// right now, whichever program has the focus.

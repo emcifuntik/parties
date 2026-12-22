@@ -25,6 +25,7 @@ use crate::{
         Avatar, BackupPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS, RestoreIdentity,
         RestoreMethod,
     },
+    msg,
     theme::{
         Animated, Enter, Surface, TextRole, Tokens,
         metrics::TITLE_BAR_HEIGHT,
@@ -260,7 +261,7 @@ fn welcome(tokens: &Tokens) -> Column {
                         .background(tokens.accent)
                         .child(icon(Icon::Brand, 26.0, tokens.on_accent)),
                 )
-                .child(text(TextRole::HeadingLarge, tokens.text, "Parties")),
+                .child(text(TextRole::HeadingLarge, tokens.text, crate::l10n::APP)),
         )
         .child(Spacer::new().height(30.0))
         .child(
@@ -270,7 +271,7 @@ fn welcome(tokens: &Tokens) -> Column {
                 .child(text(
                     TextRole::Control,
                     tokens.accent_text,
-                    "No sign-up \u{b7} no password",
+                    msg::onboarding_no_sign_up(),
                 )),
         )
         .child(Spacer::new().height(14.0))
@@ -278,40 +279,47 @@ fn welcome(tokens: &Tokens) -> Column {
             // Two lines, broken where the sentence turns.
             Column::new()
                 .width(FILL)
-                .height(96.0)
-                .child(text(TextRole::Hero, tokens.text, "Your identity is a key,").id("welcome-title"))
-                .child(text(TextRole::Hero, tokens.text, "not an account")),
+                .min_height(96.0)
+                .child(
+                    paragraph(TextRole::Hero, tokens.text, msg::onboarding_hero_first())
+                        .width(FILL)
+                        .id("welcome-title"),
+                )
+                .child(
+                    paragraph(TextRole::Hero, tokens.text, msg::onboarding_hero_second())
+                        .width(FILL),
+                ),
         )
         .child(Spacer::new().height(14.0))
         .child(
             paragraph(
                 TextRole::Lead,
                 tokens.text_secondary,
-                "Parties makes a key on your device. It proves who you are to every party you join, and no company holds a copy.",
+                msg::onboarding_lead(),
             )
             .width(FILL)
-            .height(46.0),
+            .min_height(46.0),
         )
         .child(Spacer::new().height(31.0))
         .child(point(
             tokens,
             Icon::Key,
-            "Nothing to register",
-            "No email, no password. Your key signs you in.",
+            msg::onboarding_nothing_title(),
+            msg::onboarding_nothing(),
         ))
         .child(Spacer::new().height(16.0))
         .child(point(
             tokens,
             Icon::ShieldCheck,
-            "Each party remembers your key",
-            "Join once with a code. After that the key is enough.",
+            msg::onboarding_remembers_title(),
+            msg::onboarding_remembers(),
         ))
         .child(Spacer::new().height(16.0))
         .child(point(
             tokens,
             Icon::Lifebuoy,
-            "You hold the backup",
-            "A recovery phrase or a second key brings it back.",
+            msg::onboarding_backup_title(),
+            msg::onboarding_backup(),
         ))
 }
 
@@ -465,14 +473,21 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
                     Row::new()
                         .spacing(8.0)
                         .align_items(Alignment::Center)
-                        .child(text(TextRole::Label, tokens.text, "Profile picture"))
-                        .child(note_chip(tokens, "Optional", false)),
+                        .child(text(
+                            TextRole::Label,
+                            tokens.text,
+                            msg::onboarding_picture(),
+                        ))
+                        .child(note_chip(tokens, msg::onboarding_picture_optional(), false)),
                 )
-                .child(text(
-                    TextRole::Caption,
-                    tokens.text_muted,
-                    "Kept on this device. A party gets it when you join.",
-                )),
+                .child(
+                    paragraph(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        msg::onboarding_picture_hint(),
+                    )
+                    .width(FILL),
+                ),
         );
     let name = surfaced!(
         Row::new()
@@ -491,7 +506,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
             model.onboarding_name_signal(),
         )
         .id("create-name-input")
-        .placeholder("How people will see you")
+        .placeholder(msg::onboarding_name_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0),
@@ -503,7 +518,11 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
             Row::new()
                 .height(16.0)
                 .align_items(Alignment::Center)
-                .child(text(TextRole::Caption, tokens.text_muted, "Step 1 of 2")),
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    msg::onboarding_step(),
+                )),
             16.0,
         )
         .gap(6.0)
@@ -512,8 +531,12 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
                 .height(20.0)
                 .align_items(Alignment::Center)
                 .child(
-                    text(TextRole::HeadingPage, tokens.text, "Create your identity")
-                        .id("onboarding-title"),
+                    text(
+                        TextRole::HeadingPage,
+                        tokens.text,
+                        msg::onboarding_create_title(),
+                    )
+                    .id("onboarding-title"),
                 ),
             20.0,
         )
@@ -525,7 +548,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
                 .child(text(
                     TextRole::Caption,
                     tokens.text_secondary,
-                    "Takes a few seconds. You can change all of this later.",
+                    msg::onboarding_create_hint(),
                 )),
             16.0,
         )
@@ -533,7 +556,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
     let mut content = Tall::new()
         .push(picture_row, 64.0)
         .gap(19.0)
-        .push(field_label(tokens, "Display name"), 16.0)
+        .push(field_label(tokens, msg::onboarding_name_label()), 16.0)
         .gap(7.0)
         .push(name, FIELD)
         .gap(5.0)
@@ -544,12 +567,12 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
                 .child(text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "You can use a different name in each party.",
+                    msg::onboarding_name_hint(),
                 )),
             16.0,
         )
         .gap(20.0)
-        .push(field_label(tokens, "Where your key lives"), 16.0);
+        .push(field_label(tokens, msg::onboarding_key_place()), 16.0);
     for home in KeyHome::ALL {
         content = content.gap(9.0).push(
             choice_card(
@@ -577,7 +600,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
         .child(text(
             TextRole::LabelStrong,
             tokens.on_accent,
-            "Create identity",
+            msg::onboarding_create(),
         ));
     let button = if can_create {
         button
@@ -602,7 +625,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
                     .child(text(
                         TextRole::Label,
                         tokens.accent_text,
-                        "I already have a key",
+                        msg::onboarding_have_key(),
                     )),
             ),
         16.0,
@@ -693,8 +716,9 @@ fn phrase_entry(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
             TextRole::Caption,
             tokens.text_muted,
             &format!(
-                "{} \u{b7} Paste the whole phrase to fill every box",
-                restore.progress()
+                "{} \u{b7} {}",
+                restore.progress(),
+                msg::restore_paste_whole()
             ),
         )
         .id("restore-progress"),
@@ -737,7 +761,11 @@ fn found_key(tokens: &Tokens, fingerprint: &str) -> Column {
     Column::new()
         .id("restore-found")
         .width(FILL)
-        .child(text(TextRole::Control, tokens.text_secondary, "Key of this phrase"))
+        .child(text(
+            TextRole::Control,
+            tokens.text_secondary,
+            msg::restore_key_of_phrase(),
+        ))
         .child(Spacer::new().height(6.0))
         .child(
             surfaced!(
@@ -748,16 +776,14 @@ fn found_key(tokens: &Tokens, fingerprint: &str) -> Column {
                     .align_items(Alignment::Center),
                 tokens.field
             )
-            .child(
-                text(TextRole::CodeBody, tokens.text, fingerprint).id("restore-fingerprint"),
-            ),
+            .child(text(TextRole::CodeBody, tokens.text, fingerprint).id("restore-fingerprint")),
         )
         .child(Spacer::new().height(6.0))
         .child(
             text(
                 TextRole::Caption,
                 tokens.text_muted,
-                "Restore it only if this is your fingerprint. A word out of place makes another key.",
+                msg::restore_check_fingerprint(),
             )
             .id("restore-found-hint"),
         )
@@ -807,7 +833,7 @@ fn restore_card(
         // A key file is chosen from the file system: its card ends with the
         // button for that while it is the choice.
         let trailing: Element = if chosen && method == RestoreMethod::KeyFile {
-            plain_button(tokens, "restore-choose-file", "Choose file")
+            plain_button(tokens, "restore-choose-file", msg::restore_choose_file())
                 .on_click(model.command(Command::ChooseKeyFile))
                 .into()
         } else {
@@ -861,7 +887,11 @@ fn restore_card(
             .pressable()
             .hover_fill(hover)
             .on_click(model.command(Command::UseAnotherIdentity))
-            .child(text(TextRole::Label, tokens.text, "Use another identity"))
+            .child(text(
+                TextRole::Label,
+                tokens.text,
+                msg::restore_another_identity(),
+            ))
     } else {
         Row::new()
             .id("restore-back")
@@ -875,7 +905,7 @@ fn restore_card(
             .hover_fill(hover)
             .on_click(model.command(Command::BackToCreate))
             .child(icon(Icon::Back, 14.0, tokens.text_secondary))
-            .child(text(TextRole::Label, tokens.text, "Back"))
+            .child(text(TextRole::Label, tokens.text, msg::common_back()))
     };
     let accept = restore.accept();
     let foot = Tall::new().gap(21.0).push(
@@ -904,11 +934,11 @@ fn restore_card(
 
 fn advice(tokens: &Tokens, glyph: Icon, line: &str) -> Row {
     Row::new()
-        .height(27.0)
+        .min_height(27.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
         .child(icon(glyph, 15.0, tokens.text_muted))
-        .child(text(TextRole::Detail, tokens.text_secondary, line))
+        .child(paragraph(TextRole::Detail, tokens.text_secondary, line).flex(1.0))
 }
 
 /// "Save your recovery phrase": the words, and what to do with them.
@@ -940,12 +970,9 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
         .pressable()
         .on_click(model.command(Command::SetPhraseWritten(!written)))
         .child(check_mark(tokens, written))
-        .child(text(TextRole::Label, tokens.text, "I wrote it down"));
-    let proceed = primary_button(tokens, "backup-continue", None, "Continue").opacity(if written {
-        1.0
-    } else {
-        0.45
-    });
+        .child(text(TextRole::Label, tokens.text, msg::backup_written()));
+    let proceed = primary_button(tokens, "backup-continue", None, msg::common_continue())
+        .opacity(if written { 1.0 } else { 0.45 });
     let proceed = if written {
         proceed.on_click(model.command(Command::FinishBackup))
     } else {
@@ -954,14 +981,13 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
 
     let head = Tall::new()
         .push(
-            Row::new().height(24.0).align_items(Alignment::Center).child(
-                text(
-                    TextRole::HeadingPage,
-                    tokens.text,
-                    "Save your recovery phrase",
-                )
-                .id("onboarding-title"),
-            ),
+            Row::new()
+                .height(24.0)
+                .align_items(Alignment::Center)
+                .child(
+                    text(TextRole::HeadingPage, tokens.text, msg::backup_title())
+                        .id("onboarding-title"),
+                ),
             24.0,
         )
         .gap(4.0)
@@ -970,13 +996,13 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
                 TextRole::Detail,
                 tokens.text_secondary,
                 if backup.in_passkey {
-                    "Write these 12 words down in order. They bring this identity back if your passkey is ever lost."
+                    msg::backup_in_passkey()
                 } else {
-                    "Write these 12 words down in order. They are the only way to bring this identity back on another device."
+                    msg::backup_only_way()
                 },
             )
             .width(FILL)
-            .height(40.0),
+            .min_height(40.0),
             40.0,
         )
         .gap(14.0);
@@ -989,11 +1015,11 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
                 .height(BUTTON)
                 .spacing(8.0)
                 .child(
-                    small("backup-copy", Icon::Copy, "Copy")
+                    small("backup-copy", Icon::Copy, msg::common_copy())
                         .on_click(model.command(Command::CopyRecoveryPhrase)),
                 )
                 .child(
-                    small("backup-save", Icon::Download, "Save as file")
+                    small("backup-save", Icon::Download, msg::common_save_as_file())
                         .on_click(model.command(Command::SaveRecoveryPhrase)),
                 ),
             BUTTON,
@@ -1014,38 +1040,13 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
                 }
             )
             .child(icon(Icon::Warning, 16.0, tokens.idle))
-            .child(text(
-                TextRole::Label,
-                tokens.text,
-                "Anyone with these words can sign in as you.",
-            )),
+            .child(text(TextRole::Label, tokens.text, msg::backup_anyone())),
             42.0,
         )
         .gap(14.0)
-        .push(
-            advice(
-                tokens,
-                Icon::Edit,
-                "Keep it offline: on paper or in a password manager.",
-            ),
-            27.0,
-        )
-        .push(
-            advice(
-                tokens,
-                Icon::Key,
-                "You can add a passkey or a hardware key later in Settings, under Keys.",
-            ),
-            27.0,
-        )
-        .push(
-            advice(
-                tokens,
-                Icon::Hidden,
-                "Parties never sends these words anywhere.",
-            ),
-            27.0,
-        );
+        .push(advice(tokens, Icon::Edit, msg::backup_offline()), 27.0)
+        .push(advice(tokens, Icon::Key, msg::backup_more_keys()), 27.0)
+        .push(advice(tokens, Icon::Hidden, msg::backup_never_sent()), 27.0);
     let foot = Tall::new().gap(12.0).push(
         Row::new()
             .width(FILL)

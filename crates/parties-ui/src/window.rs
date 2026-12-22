@@ -40,6 +40,7 @@ use lurq::{
         window::WindowHandle,
         winit_shell::WinitWindow,
     },
+    core::{Locale, effect::Effect},
     node::Element,
 };
 
@@ -47,13 +48,11 @@ pub use crate::components::pop_out::{HoldShape, NativeWindow};
 use crate::{
     PopOut, Shell, ShellModel,
     components::pop_out::{self, PopOutProps, native},
+    l10n,
     model::{PopOutPlace, Proportions},
     theme,
     theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
 };
-
-/// The window title the taskbar shows.
-pub const TITLE: &str = "Parties";
 
 /// A lurq app with the Parties fonts and typography roles installed.
 pub fn app() -> App {
@@ -241,7 +240,7 @@ impl lurq::app::wgpu_render::WgpuFrameExtension for GpuMemoryProbe {
 /// shell draws the title bar and asks the system for rounded corners).
 pub fn frameless(window: WinitWindow) -> WinitWindow {
     window
-        .with_title(TITLE)
+        .with_title(l10n::APP)
         .with_size(WINDOW_WIDTH, WINDOW_HEIGHT)
         .with_min_size(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
         .with_decorations(false)
@@ -348,7 +347,7 @@ fn open_pop_out(ctx: &mut Ctx, model: &ShellModel, hold_shape: Option<&HoldShape
     let logical = |physical: u32| (physical as f32 / scale).round().max(1.0) as u32;
     let size = (logical(place.width), logical(place.height));
     ctx.window_opener().open_with(
-        WindowOptions::new(pop_out::TITLE, size.0, size.1)
+        WindowOptions::new(pop_out::title(), size.0, size.1)
             .undecorated()
             .always_on_top()
             .no_activate()
@@ -537,6 +536,8 @@ impl PartialEq for HostedProps {
 struct Hosted {
     /// Kept so that the timer lives as long as the window.
     _wake: Timeout,
+    /// Kept so that the toolkit's own words follow the language.
+    _speaks: Effect,
     /// A window was asked for the stream that is popped out now: it is
     /// asked for once each time a stream is popped out.
     pop_out_open: AtomicBool,
@@ -568,9 +569,17 @@ impl Component for Hosted {
             let timer = timer.clone();
             Arc::new(move || timer.start())
         };
+        // The words the toolkit writes by itself follow the language of the
+        // window.
+        let speaks = {
+            let app = ctx.app_ref().clone();
+            let model = props.model.clone();
+            Effect::new(move || app.set_locale(Locale::for_tag(l10n::tag(model.language()))))
+        };
         *props.host.lock().unwrap_or_else(PoisonError::into_inner) = Some(Host { window, wake });
         Self {
             _wake: timer,
+            _speaks: speaks,
             pop_out_open: AtomicBool::new(false),
         }
     }

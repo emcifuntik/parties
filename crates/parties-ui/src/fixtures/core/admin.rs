@@ -11,10 +11,11 @@ use crate::{
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
     model::{
         AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditPart, Avatar, Ban, ChannelId,
-        ChannelOverride, CodeStatus, JoinCodeRow, JoinQr, NewJoinCode, PartyAdmin, Picture,
-        Presence, ProfileCard, Prompt, Role, RoleColor, RoleId, RoleKind, RoomId, ShellState,
-        TextChannel, ToastKind, UserId, VoiceRoom,
+        ChannelOverride, CodeEnds, CodeStatus, JoinCodeRow, JoinQr, NewJoinCode, PartyAdmin,
+        Picture, Presence, ProfileCard, Prompt, Role, RoleColor, RoleId, RoleKind, RoomId,
+        ShellState, TextChannel, ToastKind, UserId, VoiceRoom,
     },
+    msg,
 };
 
 pub(super) mod picks;
@@ -52,7 +53,7 @@ impl AdminCore {
             AdminCommand::RemovePartyPicture => {
                 if state.party.picture.is_some() {
                     set_party_picture(state, None);
-                    toast(state, ToastKind::Done, "Party picture removed");
+                    toast(state, ToastKind::Done, msg::party_picture_removed());
                 }
             }
             // The link of the code that was just created, as a picture.
@@ -77,10 +78,12 @@ impl AdminCore {
             AdminCommand::PickEffectiveMember => picks::ask_effective_member(state),
             // The clipboard belongs to the shell; the notice is what a
             // person sees of it.
-            AdminCommand::CopyPartyAddress => toast(state, ToastKind::Done, "Address copied"),
-            AdminCommand::CopyPartyKey => toast(state, ToastKind::Done, "Key fingerprint copied"),
-            AdminCommand::CopyNewJoinCode => toast(state, ToastKind::Done, "Join code copied"),
-            AdminCommand::CopyJoinLink => toast(state, ToastKind::Done, "Join link copied"),
+            AdminCommand::CopyPartyAddress => toast(state, ToastKind::Done, msg::copied_address()),
+            AdminCommand::CopyPartyKey => {
+                toast(state, ToastKind::Done, msg::copied_party_fingerprint())
+            }
+            AdminCommand::CopyNewJoinCode => toast(state, ToastKind::Done, msg::copied_join_code()),
+            AdminCommand::CopyJoinLink => toast(state, ToastKind::Done, msg::copied_join_link()),
 
             AdminCommand::SelectRole(role) => select_role(&mut state.party_admin, role),
             AdminCommand::SetRoleColor(color) => {
@@ -265,7 +268,7 @@ impl AdminCore {
         let id = RoleId(1000 + self.next());
         let role = Role {
             id,
-            name: "New role".to_owned(),
+            name: msg::roles_new().to_owned(),
             color: RoleColor::Grey,
             kind: RoleKind::Custom,
             member_count: 0,
@@ -307,7 +310,7 @@ impl AdminCore {
         let mut created = new_join_code(id, role, code);
         created.note.clone_from(&draft.note);
         if created.expires != draft.expires {
-            created.validity = NewJoinCode::validity_text(1, &format!("within {}", draft.expires));
+            created.validity = NewJoinCode::validity_text(1, CodeEnds::Within(&draft.expires));
             created.expires.clone_from(&draft.expires);
         }
         // A row shows the first half of the secret, as the party does.
@@ -756,7 +759,7 @@ fn ban_member(state: &mut ShellState, user: UserId) {
             id,
             name: Some(name.clone()),
             fingerprint,
-            reason: "No reason given".to_owned(),
+            reason: msg::ban_no_reason().to_owned(),
             by: format!("{}, today", state.me.name),
         },
     );
@@ -783,7 +786,7 @@ fn revoke_code(state: &mut ShellState, id: u32) {
     {
         codes.created = None;
     }
-    log(state, "revoked a join code", AuditCategory::JoinCodes);
+    log(state, msg::audit_code_revoked(), AuditCategory::JoinCodes);
 }
 
 /// The entries a fixture has before the ones it starts with.
@@ -875,5 +878,8 @@ fn commit_channel(state: &mut ShellState) {
 /// nobody chooses (the lowest one the party made for itself, else
 /// `everyone`), for 24 hours, without a note.
 pub(in crate::fixtures::core) fn code_draft(state: &ShellState) -> NewJoinCode {
-    NewJoinCode::draft(lowest_role(&state.party_admin.roles.list), "24 hours")
+    NewJoinCode::draft(
+        lowest_role(&state.party_admin.roles.list),
+        msg::span_hours(24),
+    )
 }

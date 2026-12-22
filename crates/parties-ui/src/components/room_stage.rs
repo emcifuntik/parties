@@ -48,6 +48,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{RoomActivity, RoomId, RoomMember, RoomStream, StreamSource, UserId, VoiceRoom},
+    msg,
     theme::{
         Animated, Enter, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT, main_panel},
@@ -98,11 +99,7 @@ pub(crate) fn tile_id(room: &VoiceRoom, stream: &RoomStream) -> String {
     if first {
         format!("stage-stream-{}", stream.owner.0)
     } else {
-        format!(
-            "stage-stream-{}-{}",
-            stream.owner.0,
-            stream.source.label().to_lowercase()
-        )
+        format!("stage-stream-{}-{}", stream.owner.0, stream.source.slug())
     }
 }
 
@@ -353,30 +350,37 @@ fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: b
 fn activity_line(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
     let line = Row::new().spacing(6.0).align_items(Alignment::Center);
     match member.activity {
-        RoomActivity::Speaking => line
-            .child(icon(Icon::Speaking, 14.0, tokens.accent))
-            .child(text(TextRole::Detail, tokens.accent_text, "Speaking")),
+        RoomActivity::Speaking => {
+            line.child(icon(Icon::Speaking, 14.0, tokens.accent))
+                .child(text(
+                    TextRole::Detail,
+                    tokens.accent_text,
+                    msg::room_speaking(),
+                ))
+        }
         RoomActivity::Muted => line
             .child(icon(Icon::MicOff, 14.0, tokens.text_muted))
-            .child(text(TextRole::Detail, tokens.text_muted, "Muted")),
+            .child(text(TextRole::Detail, tokens.text_muted, msg::room_muted())),
         RoomActivity::Deafened => line
             .child(icon(Icon::SpeakerOff, 14.0, tokens.text_muted))
-            .child(text(TextRole::Detail, tokens.text_muted, "Deafened")),
+            .child(text(
+                TextRole::Detail,
+                tokens.text_muted,
+                msg::room_deafened(),
+            )),
         // A sentence: on a narrow tile it takes a second line.
         RoomActivity::Listening | RoomActivity::SharingScreen if is_self => {
             line.width(FILL).justify(Justify::Center).child(
-                paragraph(
-                    TextRole::Detail,
-                    tokens.text_muted,
-                    "Double-click your name to rename",
-                )
-                .text_align(TextAlign::Center)
-                .flex(1.0),
+                paragraph(TextRole::Detail, tokens.text_muted, msg::room_rename_hint())
+                    .text_align(TextAlign::Center)
+                    .flex(1.0),
             )
         }
-        RoomActivity::Listening | RoomActivity::SharingScreen => {
-            line.child(text(TextRole::Detail, tokens.text_muted, "Listening"))
-        }
+        RoomActivity::Listening | RoomActivity::SharingScreen => line.child(text(
+            TextRole::Detail,
+            tokens.text_muted,
+            msg::room_listening(),
+        )),
     }
 }
 
@@ -408,7 +412,11 @@ fn person_tile(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self
         name = name
             .id("stage-own-name")
             .on_dblclick(model.command(Command::StartRename))
-            .child(fixed(TextRole::Caption, tokens.text_muted, "you"));
+            .child(fixed(
+                TextRole::Caption,
+                tokens.text_muted,
+                msg::common_you(),
+            ));
     }
     // The name and the line under it have the width of the tile less
     // this, and end in an ellipsis in it.
@@ -438,20 +446,14 @@ fn person_tile(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self
 
 /// "3 watching", where the number is known ([`RoomStream::watching`]).
 pub(super) fn watching_label(stream: &RoomStream) -> Option<String> {
-    stream.watching.map(|count| {
-        if count == 1 {
-            "1 watching".to_owned()
-        } else {
-            format!("{count} watching")
-        }
-    })
+    stream.watching.map(msg::room_watching)
 }
 
-const fn sharing(source: StreamSource) -> &'static str {
+fn sharing(source: StreamSource) -> &'static str {
     match source {
-        StreamSource::Screen => "Sharing a screen",
-        StreamSource::Camera => "Camera is on",
-        StreamSource::Music => "Sharing music",
+        StreamSource::Screen => msg::room_sharing_screen(),
+        StreamSource::Camera => msg::room_camera_on(),
+        StreamSource::Music => msg::room_sharing_music(),
     }
 }
 
@@ -566,7 +568,11 @@ fn stream_tile(
                     .rounded(3.0)
                     .background(tokens.on_accent),
             )
-            .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live")),
+            .child(text(
+                TextRole::CaptionStrong,
+                tokens.on_accent,
+                msg::common_live(),
+            )),
         ))
         .child(
             Row::new()
@@ -661,7 +667,11 @@ fn stream_tile(
             .pressable()
             .on_click(model.command(watch))
             .child(icon(Icon::Screen, 14.0, tokens.on_accent))
-            .child(fixed(TextRole::LabelStrong, tokens.on_accent, "Watch")),
+            .child(fixed(
+                TextRole::LabelStrong,
+                tokens.on_accent,
+                msg::room_watch(),
+            )),
     );
 
     surfaced!(
@@ -683,32 +693,23 @@ fn live_line(room: &VoiceRoom) -> Option<String> {
     if room.streams.len() < GRID_FROM {
         return None;
     }
-    let count = |source: StreamSource, one: &str, many: &str| {
+    let count = |source: StreamSource, said: fn(usize) -> String| {
         let count = room
             .streams
             .iter()
             .filter(|stream| stream.source == source)
             .count();
-        match count {
-            0 => None,
-            1 => Some(format!("1 {one}")),
-            count => Some(format!("{count} {many}")),
-        }
+        (count > 0).then(|| said(count))
     };
     let parts: Vec<String> = [
-        count(StreamSource::Screen, "screen", "screens"),
-        count(StreamSource::Camera, "camera", "cameras"),
-        count(StreamSource::Music, "music stream", "music streams"),
+        count(StreamSource::Screen, msg::room_live_screens),
+        count(StreamSource::Camera, msg::room_live_cameras),
+        count(StreamSource::Music, msg::room_live_music),
     ]
     .into_iter()
     .flatten()
     .collect();
-    let listed = match parts.as_slice() {
-        [] => return None,
-        [only] => only.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    Some(format!("{listed} live"))
+    (!parts.is_empty()).then(|| msg::room_live(&crate::l10n::list(&parts)))
 }
 
 /// The height of a row of the grid: a picture-shaped tile, or less when
@@ -744,7 +745,11 @@ fn grid_tile(
             tokens.overlay_chip,
             Rect::new(6.0, 6.0).rounded(3.0).background(tokens.accent),
         )
-        .child(text(TextRole::CaptionStrong, tokens.text, "Camera"))
+        .child(text(
+            TextRole::CaptionStrong,
+            tokens.text,
+            msg::room_camera(),
+        ))
     } else {
         badge(
             Surface {
@@ -756,35 +761,35 @@ fn grid_tile(
                 .rounded(3.0)
                 .background(tokens.on_accent),
         )
-        .child(text(TextRole::CaptionStrong, tokens.on_accent, "Live"))
+        .child(text(
+            TextRole::CaptionStrong,
+            tokens.on_accent,
+            msg::common_live(),
+        ))
     };
     // Who sees it, at the top right: the number, with the words around it
     // that a narrow picture drops.
     let audience = if is_self {
-        stream.watching.map(|count| {
-            (
-                Icon::Members,
-                (
-                    "Visible to",
-                    count,
-                    if count == 1 { "person" } else { "people" },
-                ),
-            )
-        })
+        stream
+            .watching
+            .map(|count| (Icon::Members, count, msg::room_visible_to(count)))
     } else {
         // A party tells only the one who shares who watches: no number
         // for a stream of somebody else.
         stream
             .watching
-            .map(|count| (Icon::Watching, ("", count, "watching")))
+            .map(|count| (Icon::Watching, count, msg::room_watching(count)))
     };
     // Who sees it stands at the end of the line of the chips, and is the
     // last of them to give way: it ends in an ellipsis.
     let chips = stream_chips(tokens, id, stream, kind);
     let picture = picture.child(match audience {
-        Some((glyph, (before, count, after))) => {
+        Some((glyph, count, line)) => {
+            // The number stays where the words around it are dropped.
+            let number = count.to_string();
+            let (before, after) = line.split_once(&number).unwrap_or((&line, ""));
             let word = |word: &str| {
-                fixed(TextRole::Caption, tokens.text, word)
+                fixed(TextRole::Caption, tokens.text, word.trim())
                     .flex_shrink(1.0)
                     .shrink_limit(ShrinkLimit::Drop)
             };
@@ -797,9 +802,10 @@ fn grid_tile(
             if !before.is_empty() {
                 said = said.child(word(before));
             }
-            let said = said
-                .child(fixed(TextRole::Caption, tokens.text, &count.to_string()))
-                .child(word(after));
+            said = said.child(fixed(TextRole::Caption, tokens.text, &number));
+            if !after.is_empty() {
+                said = said.child(word(after));
+            }
             chips.child(Spacer::new().flex(1.0)).child(
                 badge(
                     tokens.overlay_chip,
@@ -814,9 +820,9 @@ fn grid_tile(
     });
 
     let (state, state_color, mark) = if speaking {
-        ("Speaking", tokens.accent, Icon::Speaking)
+        (msg::room_speaking(), tokens.accent, Icon::Speaking)
     } else if is_self && stream.source == StreamSource::Camera {
-        ("Your camera", tokens.text_muted, Icon::Camera)
+        (msg::room_your_camera(), tokens.text_muted, Icon::Camera)
     } else if stream.source == StreamSource::Camera {
         (sharing(stream.source), tokens.text_muted, Icon::Camera)
     } else {
@@ -827,7 +833,11 @@ fn grid_tile(
         .align_items(Alignment::Center)
         .child(text(TextRole::Label, tokens.text, &owner.name));
     if is_self {
-        name = name.child(fixed(TextRole::Caption, tokens.text_muted, "you"));
+        name = name.child(fixed(
+            TextRole::Caption,
+            tokens.text_muted,
+            msg::common_you(),
+        ));
     }
     let footer = Row::new()
         .width(FILL)

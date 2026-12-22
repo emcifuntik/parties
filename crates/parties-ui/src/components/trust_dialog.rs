@@ -11,7 +11,7 @@
 use lurq::{
     components::{Column, Row, Spacer},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color},
+    node::{CursorIcon, Element, color::Color, padding::Padding},
 };
 
 use super::{
@@ -22,6 +22,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{TrustDialog, TrustKind},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
@@ -80,7 +81,7 @@ fn header(tokens: &Tokens, tile: Surface, glyph: Icon, color: Color, title: &str
 fn two_lines(tokens: &Tokens, content: &str) -> Element {
     paragraph(TextRole::Detail, tokens.text_secondary, content)
         .width(FILL)
-        .height(PARAGRAPH)
+        .min_height(PARAGRAPH)
         .into()
 }
 
@@ -130,7 +131,19 @@ fn primary(tokens: &Tokens, id: &'static str, label: &str) -> Row {
 
 /// What the dialog holds, for either form.
 pub(crate) fn content(tokens: &Tokens, model: &ShellModel, trust: &TrustDialog) -> Column {
-    let column = Column::new().width(FILL).height(FILL).padding(PADDING);
+    let bottom = match &trust.kind {
+        TrustKind::FirstContact { .. } => PADDING,
+        // The dialog with two keys is a pixel lower than its content with
+        // the whole padding under it.
+        TrustKind::KeyChanged { .. } | TrustKind::NewKeyInCode { .. } => PADDING - 1.0,
+    };
+    let column = Column::new().width(FILL).padding_custom(
+        Padding::new()
+            .top(PADDING)
+            .right(PADDING)
+            .bottom(bottom)
+            .left(PADDING),
+    );
     match &trust.kind {
         TrustKind::FirstContact {
             fingerprint,
@@ -182,20 +195,24 @@ fn first_contact(
         .pressable()
         .on_click(model.command(Command::CopyPartyKey))
         .child(icon(Icon::Copy, 13.0, tokens.accent_text))
-        .child(text(TextRole::Control, tokens.accent_text, "Copy"));
+        .child(text(
+            TextRole::Control,
+            tokens.accent_text,
+            msg::common_copy(),
+        ));
     let (match_surface, match_icon, match_color, match_text) = if matches_link {
         (
             tokens.positive,
             Icon::CheckCircle,
             tokens.online,
-            "Matches the key in your invite link",
+            msg::trust_matches_link(),
         )
     } else {
         (
             tokens.card,
             Icon::Info,
             tokens.text_secondary,
-            "You have no invite link to compare this key with",
+            msg::trust_no_link(),
         )
     };
     let remember_row = Row::new()
@@ -207,7 +224,7 @@ fn first_contact(
         .pressable()
         .on_click(model.command(Command::SetRememberKey(!remember)))
         .child(check_mark(tokens, remember))
-        .child(text(TextRole::Label, tokens.text, "Remember this key"));
+        .child(text(TextRole::Label, tokens.text, msg::trust_remember()));
     let remember_row = if remember {
         remember_row.class("on")
     } else {
@@ -220,18 +237,12 @@ fn first_contact(
             tokens.tile_party,
             Icon::ShieldCheck,
             tokens.accent,
-            &format!("Check the key of {}", trust.party_name),
+            &msg::trust_title(&trust.party_name),
         ))
         .child(Spacer::new().height(15.0))
-        .child(two_lines(
-            tokens,
-            &format!(
-                "This device has not connected to {} before. A party is identified by its key, not by its address.",
-                trust.address
-            ),
-        ))
+        .child(two_lines(tokens, &msg::trust_first_time(&trust.address)))
         .child(Spacer::new().height(16.0))
-        .child(label_line(tokens, "Key fingerprint", copy))
+        .child(label_line(tokens, msg::trust_key_fingerprint(), copy))
         .child(Spacer::new().height(7.0))
         .child(key_box(
             tokens.field,
@@ -258,10 +269,7 @@ fn first_contact(
             .child(text(TextRole::Label, match_color, match_text)),
         )
         .child(Spacer::new().height(16.0))
-        .child(two_lines(
-            tokens,
-            "If someone gave you only an address, compare this key with them over another channel.",
-        ))
+        .child(two_lines(tokens, msg::trust_compare()))
         .child(Spacer::new().height(15.0))
         .child(remember_row)
         .child(Spacer::new().height(19.0))
@@ -283,10 +291,14 @@ fn first_contact(
                             .on_click(model.command(Command::CancelTrust)),
                         tokens.control
                     )
-                    .child(text(TextRole::LabelStrong, tokens.text, "Cancel")),
+                    .child(text(
+                        TextRole::LabelStrong,
+                        tokens.text,
+                        msg::common_cancel(),
+                    )),
                 )
                 .child(
-                    primary(tokens, "trust-join", "Trust and join")
+                    primary(tokens, "trust-join", msg::trust_join())
                         .on_click(model.command(Command::TrustParty)),
                 ),
         )
@@ -307,20 +319,17 @@ fn key_changed(
             tokens.control_danger,
             Icon::ShieldWarning,
             tokens.danger_icon,
-            &format!("The key of {} has changed", trust.party_name),
+            &msg::trust_changed(&trust.party_name),
         ))
         .child(Spacer::new().height(15.0))
         .child(two_lines(
             tokens,
-            &format!(
-                "{} presented a different key than the one this device trusts for {}.",
-                trust.address, trust.party_name
-            ),
+            &msg::trust_changed_body(&trust.address, &trust.party_name),
         ))
         .child(Spacer::new().height(16.0))
         .child(label_line(
             tokens,
-            "Known key",
+            msg::trust_known_key(),
             text(
                 TextRole::Caption,
                 tokens.text_muted,
@@ -329,7 +338,7 @@ fn key_changed(
                 &if trusted_since.is_empty() {
                     String::new()
                 } else {
-                    format!("Trusted since {trusted_since}")
+                    msg::trust_known_since(trusted_since)
                 },
             ),
         ))
@@ -343,8 +352,12 @@ fn key_changed(
         .child(Spacer::new().height(17.0))
         .child(label_line(
             tokens,
-            "Presented now",
-            text(TextRole::Control, tokens.danger_label, "Does not match"),
+            msg::trust_presented_now(),
+            text(
+                TextRole::Control,
+                tokens.danger_label,
+                msg::trust_does_not_match(),
+            ),
         ))
         .child(Spacer::new().height(7.0))
         .child(key_box(
@@ -367,13 +380,9 @@ fn key_changed(
             )
             .child(icon(Icon::Warning, 16.0, tokens.danger_icon))
             .child(
-                paragraph(
-                    TextRole::Detail,
-                    tokens.text,
-                    "This can mean someone is intercepting the connection. To trust a new key, ask the party's owner for a new join code.",
-                )
-                .id("trust-warning-text")
-                .flex(1.0),
+                paragraph(TextRole::Detail, tokens.text, msg::trust_intercepted())
+                    .id("trust-warning-text")
+                    .flex(1.0),
             ),
         )
         .child(Spacer::new().height(20.0))
@@ -383,7 +392,7 @@ fn key_changed(
                 .spacing(8.0)
                 .justify(Justify::End)
                 .child(
-                    primary(tokens, "trust-disconnect", "Disconnect")
+                    primary(tokens, "trust-disconnect", msg::trust_disconnect())
                         .on_click(model.command(Command::CancelTrust)),
                 ),
         )
@@ -407,18 +416,12 @@ fn new_key_in_code(
             tokens.control_danger,
             Icon::ShieldWarning,
             tokens.danger_icon,
-            &format!("Trust a new key for {}?", trust.party_name),
+            &msg::trust_new_title(&trust.party_name),
         ))
         .child(Spacer::new().height(15.0))
-        .child(two_lines(
-            tokens,
-            &format!(
-                "This join code names another key than the one this device trusts for {}. Nothing was sent.",
-                trust.address
-            ),
-        ))
+        .child(two_lines(tokens, &msg::trust_new_body(&trust.address)))
         .child(Spacer::new().height(16.0))
-        .child(label_line(tokens, "Trusted key", Spacer::new()))
+        .child(label_line(tokens, msg::trust_trusted_key(), Spacer::new()))
         .child(Spacer::new().height(7.0))
         .child(key_box(
             tokens.field,
@@ -429,8 +432,12 @@ fn new_key_in_code(
         .child(Spacer::new().height(17.0))
         .child(label_line(
             tokens,
-            "In the join code",
-            text(TextRole::Control, tokens.danger_label, "Does not match"),
+            msg::trust_in_code(),
+            text(
+                TextRole::Control,
+                tokens.danger_label,
+                msg::trust_does_not_match(),
+            ),
         ))
         .child(Spacer::new().height(7.0))
         .child(key_box_in(
@@ -454,13 +461,9 @@ fn new_key_in_code(
             )
             .child(icon(Icon::Warning, 16.0, tokens.danger_icon))
             .child(
-                paragraph(
-                    TextRole::Detail,
-                    tokens.text,
-                    "Trust it only if the party's owner gave you this code. Otherwise someone may be posing as the party.",
-                )
-                .id("trust-warning-text")
-                .flex(1.0),
+                paragraph(TextRole::Detail, tokens.text, msg::trust_new_warning())
+                    .id("trust-warning-text")
+                    .flex(1.0),
             ),
         )
         .child(Spacer::new().height(20.0))
@@ -482,10 +485,14 @@ fn new_key_in_code(
                             .on_click(model.command(Command::CancelTrust)),
                         tokens.control
                     )
-                    .child(text(TextRole::LabelStrong, tokens.text, "Cancel")),
+                    .child(text(
+                        TextRole::LabelStrong,
+                        tokens.text,
+                        msg::common_cancel(),
+                    )),
                 )
                 .child(
-                    primary(tokens, "trust-new-key", "Trust the new key")
+                    primary(tokens, "trust-new-key", msg::trust_new_key())
                         .on_click(model.command(Command::TrustParty)),
                 ),
         )

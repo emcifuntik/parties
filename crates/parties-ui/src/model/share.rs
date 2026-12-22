@@ -3,6 +3,7 @@
 //! ([`CameraMenu`](super::CameraMenu)).
 
 use super::Picture;
+use crate::msg;
 
 /// The "Share your screen" dialog.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,14 +50,9 @@ impl SharePicker {
     /// "6 windows open", "1 screen", "No screens".
     pub fn count_line(&self) -> String {
         let count = self.listed().len();
-        let (one, many, tail) = match self.tab {
-            ShareKind::Screen => ("screen", "screens", ""),
-            ShareKind::Window => ("window", "windows", " open"),
-        };
-        match count {
-            0 => format!("No {many}"),
-            1 => format!("1 {one}{tail}"),
-            count => format!("{count} {many}{tail}"),
+        match self.tab {
+            ShareKind::Screen => msg::share_screens_count(count),
+            ShareKind::Window => msg::share_windows_count(count),
         }
     }
 }
@@ -72,10 +68,10 @@ pub enum ShareKind {
 impl ShareKind {
     pub const ALL: [ShareKind; 2] = [Self::Screen, Self::Window];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Screen => "Screens",
-            Self::Window => "Windows",
+            Self::Screen => msg::share_tab_screens(),
+            Self::Window => msg::share_tab_windows(),
         }
     }
 

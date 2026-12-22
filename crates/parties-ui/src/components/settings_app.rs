@@ -24,6 +24,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{AppSettings, AppSwitch, ListField, UpdateChannel, UpdateState, Updates},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
@@ -54,6 +55,22 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Column {
         .spacing(PANEL_GAP)
         .overflow_visible()
         .child(notifications(tokens, model, &app));
+    // Only a program with more than one language has a choice to offer.
+    if let Some(language) = &app.language {
+        first = first.child(settings_card(
+            tokens,
+            "settings-language",
+            msg::app_language(),
+            vec![list_setting(
+                tokens,
+                model,
+                ("app-language", ListField::Language),
+                (msg::app_language_name(), msg::app_language_hint()),
+                Icon::Globe,
+                language,
+            )],
+        ));
+    }
     if let Some(state) = &app.updates {
         first = first.child(updates(tokens, model, &app, state));
     }
@@ -176,9 +193,6 @@ fn list_setting(
     )
 }
 
-/// What the Notifications card says while "Do not disturb" is on.
-pub(crate) const QUIET: &str = "Do not disturb is on: no sounds or notices of others.";
-
 /// The volume of the sounds, in percent: as loud as voices can be.
 const SOUND_VOLUME_RANGE: (i32, i32) = (0, 200);
 
@@ -186,7 +200,7 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
     let volume = text(
         TextRole::Caption,
         tokens.text_muted,
-        &format!("{}%", app.sound_volume),
+        &msg::common_percent(app.sound_volume),
     )
     .id("app-sound-volume-value");
     let slider = Row::new()
@@ -206,7 +220,10 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
     described_settings_card(
         tokens,
         "settings-notifications",
-        ("Notifications", app.do_not_disturb.then_some(QUIET)),
+        (
+            msg::app_notifications(),
+            app.do_not_disturb.then(msg::app_do_not_disturb),
+        ),
         vec![
             switch_setting(tokens, model, app, AppSwitch::NotifyMentions),
             switch_setting(tokens, model, app, AppSwitch::NotifyRoomJoins),
@@ -215,14 +232,14 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
                 tokens,
                 model,
                 ("app-sound", ListField::NotificationSound),
-                ("Sound", "For calls and notifications."),
+                (msg::app_sound(), msg::app_sound_hint()),
                 Icon::Speaker,
                 &app.notification_sound,
             ),
             (
                 setting(
                     tokens,
-                    ("Sound volume", "How loud the sounds play."),
+                    (msg::app_sound_volume(), msg::app_sound_volume_hint()),
                     TextRole::Caption,
                     slider,
                     ROW,
@@ -285,22 +302,24 @@ fn updates(tokens: &Tokens, model: &ShellModel, app: &AppSettings, updates: &Upd
         ));
     }
     let button = match updates.state {
-        UpdateState::Ready(_) => icon_text_button(tokens, Icon::Update, "Restart to update")
-            .id("app-restart-to-update")
-            .on_click(model.command(Command::RestartToUpdate)),
-        _ => icon_text_button(tokens, Icon::Refresh, "Check now")
+        UpdateState::Ready(_) => {
+            icon_text_button(tokens, Icon::Update, msg::common_restart_to_update())
+                .id("app-restart-to-update")
+                .on_click(model.command(Command::RestartToUpdate))
+        }
+        _ => icon_text_button(tokens, Icon::Refresh, msg::app_check_now())
             .id("app-check-now")
             .on_click(model.command(Command::CheckForUpdates)),
     };
     settings_card(
         tokens,
         "settings-updates",
-        "Updates",
+        msg::app_updates(),
         vec![
             (
                 setting(
                     tokens,
-                    ("Channel", "Beta gets features earlier."),
+                    (msg::app_update_channel(), msg::app_update_channel_hint()),
                     TextRole::Caption,
                     channels,
                     TALL_ROW,
@@ -311,10 +330,7 @@ fn updates(tokens: &Tokens, model: &ShellModel, app: &AppSettings, updates: &Upd
             (
                 setting(
                     tokens,
-                    (
-                        &format!("Version {}", app.version),
-                        &updates.state.sentence(),
-                    ),
+                    (&msg::app_version(&app.version), &updates.state.sentence()),
                     TextRole::Caption,
                     button,
                     ROW,
@@ -331,7 +347,7 @@ fn start_up(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
     settings_card(
         tokens,
         "settings-start-up",
-        "Start-up and window",
+        msg::app_start_up(),
         vec![
             switch_setting(tokens, model, app, AppSwitch::StartWithSystem),
             switch_setting(tokens, model, app, AppSwitch::StartMinimised),
@@ -344,15 +360,15 @@ fn diagnostics(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack 
     settings_card(
         tokens,
         "settings-diagnostics",
-        "Diagnostics",
+        msg::app_diagnostics(),
         vec![
             switch_setting(tokens, model, app, AppSwitch::DiagnosticsOverlay),
             (
                 setting(
                     tokens,
-                    ("Logs", "Attach them to a bug report."),
+                    (msg::app_logs(), msg::app_logs_hint()),
                     TextRole::Caption,
-                    icon_text_button(tokens, Icon::Folder, "Open logs folder")
+                    icon_text_button(tokens, Icon::Folder, msg::app_open_logs())
                         .id("app-open-logs")
                         .on_click(model.command(Command::OpenLogsFolder)),
                     ROW,
@@ -363,7 +379,7 @@ fn diagnostics(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack 
             (
                 setting(
                     tokens,
-                    ("Build", "Include it when you report a problem."),
+                    (msg::app_build(), msg::app_build_hint()),
                     TextRole::Caption,
                     fixed(TextRole::Code, tokens.text_secondary, &app.build).id("app-build"),
                     ROW,

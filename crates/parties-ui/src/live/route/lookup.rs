@@ -43,10 +43,13 @@ use super::super::effect::{Effect, Looked, Lookup};
 use super::super::target;
 use super::super::view::{JoinLine, ViewState};
 use crate::model::{JoinHolds, JoinServer, View};
+use crate::msg;
 
 /// What the line of the dialog calls a party that answered without a name
 /// the window may show.
-const UNNAMED_PARTY: &str = "A party";
+fn unnamed_party() -> String {
+    msg::join_unnamed_party().to_owned()
+}
 
 /// Whether somebody looks at the saved parties: Home is on show, in a
 /// window that is on the screen. The first run has no parties to show.
@@ -167,7 +170,7 @@ pub(super) fn looked(view: &mut ViewState, address: String, found: Looked) {
                 // The name is text of whoever answered: shown as it is.
                 // The engine hands out none that is not a server's name.
                 name: if answer.name.is_empty() {
-                    UNNAMED_PARTY.to_owned()
+                    unnamed_party()
                 } else {
                     answer.name
                 },

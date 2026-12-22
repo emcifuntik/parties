@@ -1291,7 +1291,7 @@ fn older_messages_are_paged_in_and_the_selected_channel_goes_back_to_the_newest(
         &mut view,
         &sources,
         ChatDone::Refused {
-            doing: "load older messages".to_owned(),
+            failed: "Could not load older messages.".to_owned(),
             error: ChatError::Busy,
         },
     );

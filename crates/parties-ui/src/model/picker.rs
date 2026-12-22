@@ -3,6 +3,7 @@
 //! permissions are checked.
 
 use super::{Avatar, RoleColor, RoleId, UserId};
+use crate::msg;
 
 /// What a pick is for. It decides the texts of the dialog and whether one
 /// row is picked or several are ticked.
@@ -59,28 +60,20 @@ impl Picker {
 
     pub fn title(&self) -> String {
         match &self.purpose {
-            PickPurpose::RoleHolder { role_name, .. } => format!("Add a member to {role_name}"),
-            PickPurpose::MemberRoles { name, .. } => format!("Roles of {name}"),
-            PickPurpose::OverrideRole { .. } => "Add a role".to_owned(),
-            PickPurpose::EffectiveMember => "Check a member".to_owned(),
+            PickPurpose::RoleHolder { role_name, .. } => msg::picker_role_title(role_name),
+            PickPurpose::MemberRoles { name, .. } => msg::picker_member_title(name),
+            PickPurpose::OverrideRole { .. } => msg::picker_override_title().to_owned(),
+            PickPurpose::EffectiveMember => msg::picker_effective_title().to_owned(),
         }
     }
 
     /// The line under the title.
     pub fn explanation(&self) -> String {
         match &self.purpose {
-            PickPurpose::RoleHolder { .. } => {
-                "They get what the role allows as soon as you pick them.".to_owned()
-            }
-            PickPurpose::MemberRoles { .. } => {
-                "A member can do what any of their roles allows.".to_owned()
-            }
-            PickPurpose::OverrideRole { channel } => {
-                format!("The role gets its own permissions in {channel}.")
-            }
-            PickPurpose::EffectiveMember => {
-                "See what they may do in this channel, and which rule decides it.".to_owned()
-            }
+            PickPurpose::RoleHolder { .. } => msg::picker_role_hint().to_owned(),
+            PickPurpose::MemberRoles { .. } => msg::picker_member_hint().to_owned(),
+            PickPurpose::OverrideRole { channel } => msg::picker_override_hint(channel),
+            PickPurpose::EffectiveMember => msg::picker_effective_hint().to_owned(),
         }
     }
 

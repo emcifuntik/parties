@@ -24,6 +24,7 @@
 
 use super::{CenterView, KeyDialog, Prompt, ShellState, UserId, View, VoiceBlockMenu};
 use crate::commands::Command;
+use crate::msg;
 
 /// A menu or a list of the toolkit: a popup that follows a signal, which
 /// the toolkit writes itself when a press lands beside it.
@@ -109,7 +110,9 @@ impl Layer {
 
 /// What the dialog of a join code says under the code once it is made,
 /// which is why neither Escape nor a press beside it closes it.
-pub const SHOWN_ONCE: &str = "Shown once. It names the party's address and key.";
+pub fn shown_once() -> &'static str {
+    msg::prompt_code_shown_once()
+}
 
 impl ShellState {
     /// Whether the window is on a party, with its channels, its middle
@@ -266,7 +269,7 @@ impl ShellState {
                 // The code is gone with its dialog, and nothing brings it
                 // back: only the button that says so closes it.
                 Some(Prompt::JoinCode(code)) if code.is_made() => {
-                    return WayOut::Stays { why: SHOWN_ONCE };
+                    return WayOut::Stays { why: shown_once() };
                 }
                 _ => Command::CancelPrompt,
             },

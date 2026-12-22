@@ -137,7 +137,7 @@ fn clear_empties_the_cache_and_then_has_nothing_to_do() {
     assert!(!shell.has_class("storage-clear-pictures", "inert"));
     shell.click("storage-clear-pictures");
     let storage = shell.model.snapshot().storage;
-    assert_eq!(storage.pictures_kept, StorageSettings::NOTHING_KEPT);
+    assert_eq!(storage.pictures_kept, StorageSettings::nothing_kept());
     assert!(!storage.can_clear);
     assert!(
         painted_texts(&shell)
@@ -159,7 +159,7 @@ fn a_client_that_keeps_no_pictures_says_so_and_offers_neither_control() {
     );
     state.storage = StorageSettings {
         picture_limit: "256 MB".to_owned(),
-        pictures_kept: StorageSettings::NOT_KEPT.to_owned(),
+        pictures_kept: StorageSettings::not_kept().to_owned(),
         can_clear: false,
         keeps_pictures: false,
     };

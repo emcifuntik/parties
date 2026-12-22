@@ -20,6 +20,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{ChatDrawer, ChatSearch, MessageSummary},
+    msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
         typography::{excerpt, text, text_input},
@@ -52,16 +53,11 @@ pub(crate) fn drawer_layer(
 ) -> Column {
     let (content, height) = match drawer {
         ChatDrawer::Pinned(pinned) => {
-            let (list, list_height) = summaries(
-                tokens,
-                model,
-                pinned,
-                "Nothing is pinned in this channel yet",
-            );
+            let (list, list_height) = summaries(tokens, model, pinned, msg::chat_nothing_pinned());
             (
                 Column::new()
                     .width(FILL)
-                    .child(title(tokens, "Pinned messages"))
+                    .child(title(tokens, msg::chat_pinned_messages()))
                     .child(Spacer::new().height(8.0))
                     .child(list),
                 TITLE + 8.0 + list_height,
@@ -142,7 +138,7 @@ fn searching(tokens: &Tokens, model: &ShellModel, search: &ChatSearch) -> (Colum
             model.chat_search_signal(),
         )
         .id("chat-search-input")
-        .placeholder("Search this channel")
+        .placeholder(msg::chat_search_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0),
@@ -153,7 +149,7 @@ fn searching(tokens: &Tokens, model: &ShellModel, search: &ChatSearch) -> (Colum
         // Nothing asked yet: the field is all there is.
         None => (column, FIELD),
         Some(found) => {
-            let (list, height) = summaries(tokens, model, found, "No messages found");
+            let (list, height) = summaries(tokens, model, found, msg::chat_search_nothing());
             (
                 column.child(Spacer::new().height(8.0)).child(list),
                 FIELD + 8.0 + height,

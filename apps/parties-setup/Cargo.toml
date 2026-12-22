@@ -39,6 +39,8 @@ test = false
 # The package this installer carries, the record it leaves, and the names,
 # keys and messages it shares with the client.
 parties-update = { path = "../../crates/parties-update" }
+# The texts of the dialogs, in the language of the user.
+parties-l10n = { path = "../../crates/parties-l10n" }
 # Typed errors (MIT OR Apache-2.0).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 
@@ -47,11 +49,12 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 # as in the client.
 windows-registry = "0.6"
 # The shortcut (`IShellLinkW`, a COM interface), the folder of the start
-# menu and the task dialog (MIT OR Apache-2.0, by Microsoft). The version is
+# menu, the task dialog and the languages of the user (MIT OR Apache-2.0, by Microsoft). The version is
 # one the workspace already resolves to.
 windows = { version = "0.62", default-features = false, features = [
     "std",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
@@ -59,6 +62,10 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../../crates/parties-l10n-build" }
 
 [dev-dependencies]
 # A directory per test for the folders of the user.

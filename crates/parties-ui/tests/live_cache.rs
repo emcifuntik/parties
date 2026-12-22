@@ -265,12 +265,12 @@ async fn the_next_run_shows_an_image_without_a_fetch_until_the_cache_is_cleared(
     // The first run of a second member, who keeps pictures on disk: the
     // Storage page says that nothing is kept yet.
     let jonas = client(10, "Jonas", Some(&cache), Vec::new()).await;
-    let page = storage_says(&jonas, StorageSettings::NOTHING_KEPT).await;
+    let page = storage_says(&jonas, StorageSettings::nothing_kept()).await;
     assert_eq!(
         page,
         StorageSettings {
             picture_limit: "256 MB".to_owned(),
-            pictures_kept: StorageSettings::NOTHING_KEPT.to_owned(),
+            pictures_kept: StorageSettings::nothing_kept().to_owned(),
             can_clear: false,
             keeps_pictures: true,
         }
@@ -343,7 +343,7 @@ async fn the_next_run_shows_an_image_without_a_fetch_until_the_cache_is_cleared(
     jonas.dispatch(Command::ClearPictureCache);
     let state = jonas
         .until("an empty cache", |state| {
-            state.storage.pictures_kept == StorageSettings::NOTHING_KEPT
+            state.storage.pictures_kept == StorageSettings::nothing_kept()
         })
         .await;
     assert!(!state.storage.can_clear);
@@ -382,7 +382,7 @@ async fn the_next_run_shows_an_image_without_a_fetch_until_the_cache_is_cleared(
         })
         .await;
     assert!(files_in(&cache).is_empty(), "{:?}", files_in(&cache));
-    let page = storage_says(&jonas, StorageSettings::NOTHING_KEPT).await;
+    let page = storage_says(&jonas, StorageSettings::nothing_kept()).await;
     assert!(!page.can_clear && page.keeps_pictures);
 
     jonas.core.stop().await;
@@ -482,7 +482,7 @@ async fn the_limit_is_chosen_from_a_list_and_a_lower_one_shrinks_the_cache_at_on
     // "Clear" empties it.
     live.dispatch(Command::ClearPictureCache);
     live.until("an empty cache", |state| {
-        state.storage.pictures_kept == StorageSettings::NOTHING_KEPT && !state.storage.can_clear
+        state.storage.pictures_kept == StorageSettings::nothing_kept() && !state.storage.can_clear
     })
     .await;
     live.settled().await;
@@ -494,7 +494,7 @@ async fn the_limit_is_chosen_from_a_list_and_a_lower_one_shrinks_the_cache_at_on
     // The next run starts with the limit the database kept... which, for
     // the client of a test, is in memory: the default again.
     let live = client(10, "Jonas", Some(&cache), Vec::new()).await;
-    let page = storage_says(&live, StorageSettings::NOTHING_KEPT).await;
+    let page = storage_says(&live, StorageSettings::nothing_kept()).await;
     assert_eq!(page.picture_limit, "256 MB");
     live.core.stop().await;
 }
@@ -502,12 +502,12 @@ async fn the_limit_is_chosen_from_a_list_and_a_lower_one_shrinks_the_cache_at_on
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_client_that_keeps_no_pictures_says_so_and_offers_nothing() {
     let live = client(10, "Jonas", None, Vec::new()).await;
-    let page = storage_says(&live, StorageSettings::NOT_KEPT).await;
+    let page = storage_says(&live, StorageSettings::not_kept()).await;
     assert_eq!(
         page,
         StorageSettings {
             picture_limit: "256 MB".to_owned(),
-            pictures_kept: StorageSettings::NOT_KEPT.to_owned(),
+            pictures_kept: StorageSettings::not_kept().to_owned(),
             can_clear: false,
             keeps_pictures: false,
         }

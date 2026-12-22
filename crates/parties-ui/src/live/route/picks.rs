@@ -13,6 +13,7 @@ use super::super::view::ViewState;
 use super::admin::name_of;
 use super::ask;
 use crate::model::{PickMark, PickPurpose, PickRow, Picker, Prompt, RoleId, RoleKind, UserId};
+use crate::msg;
 
 fn show(view: &mut ViewState, purpose: PickPurpose, rows: Vec<PickRow>) {
     view.prompt = Some(Prompt::Pick(Picker {
@@ -115,10 +116,7 @@ pub(super) fn ask_member_roles(view: &mut ViewState, data: &PartyData, party: u6
         .filter(|role| role.kind == RoleKind::Custom)
         .map(|role| PickRow {
             id: role.id.0,
-            detail: match role.member_count {
-                1 => "1 member".to_owned(),
-                count => format!("{count} members"),
-            },
+            detail: msg::picker_role_members(role.member_count),
             mark: PickMark::Role(role.color),
             checked: member.role_ids.contains(&role.id.0),
             locked: rank.is_some_and(|rank| {
@@ -209,10 +207,7 @@ pub(super) fn pick(
                 user_id: id,
                 role_id: role.0,
             }),
-            format!(
-                "give the role {role_name} to {}",
-                name_of(view, data, party, id)
-            ),
+            msg::failed_give_role(&role_name, &name_of(view, data, party, id)),
             Then::Nothing,
         )],
         // The role is listed with nothing overridden; the party hears of it
@@ -281,7 +276,7 @@ pub(super) fn accept(
                         user_id: user.0,
                         role_id: row.id,
                     }),
-                    format!("give the role {} to {name}", row.name),
+                    msg::failed_give_role(&row.name, name),
                     Then::Nothing,
                 ))
             } else if !row.checked && holds {
@@ -292,7 +287,7 @@ pub(super) fn accept(
                         user_id: user.0,
                         role_id: row.id,
                     }),
-                    format!("take the role {} from {name}", row.name),
+                    msg::failed_take_role(&row.name, name),
                     Then::Nothing,
                 ))
             } else {

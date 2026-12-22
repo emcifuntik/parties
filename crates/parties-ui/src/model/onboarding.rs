@@ -2,6 +2,7 @@
 //! the recovery phrase of a key that lives on this device.
 
 use super::{KeyKind, Picture};
+use crate::msg;
 
 /// How many words a recovery phrase has.
 pub const PHRASE_WORDS: usize = 12;
@@ -39,32 +40,30 @@ pub enum KeyHome {
 impl KeyHome {
     pub const ALL: [KeyHome; 3] = [Self::Passkey, Self::Device, Self::HardwareKey];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Passkey => "In a passkey",
-            Self::Device => "On this device",
-            Self::HardwareKey => "On a hardware key",
+            Self::Passkey => msg::key_home_passkey(),
+            Self::Device => msg::key_home_device(),
+            Self::HardwareKey => msg::key_home_hardware(),
         }
     }
 
     /// The line under the label. A passkey is a copy that cannot be lost,
     /// not a stronger lock, and the words say so.
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::Passkey => {
-                "Windows Hello or your password manager keeps it, so you cannot lose it."
-            }
-            Self::Device => "Simple. Back it up with a recovery phrase.",
-            Self::HardwareKey => "Strongest. Needs a YubiKey or another FIDO2 key.",
+            Self::Passkey => msg::key_home_passkey_hint(),
+            Self::Device => msg::key_home_device_hint(),
+            Self::HardwareKey => msg::key_home_hardware_hint(),
         }
     }
 
     /// The word in the chip next to the label, if it has one.
-    pub const fn note(self) -> Option<&'static str> {
+    pub fn note(self) -> Option<&'static str> {
         match self {
-            Self::Passkey => Some("Recommended"),
+            Self::Passkey => Some(msg::key_home_recommended()),
             Self::Device => None,
-            Self::HardwareKey => Some("Optional"),
+            Self::HardwareKey => Some(msg::key_home_optional()),
         }
     }
 
@@ -155,28 +154,22 @@ impl RestoreIdentity {
     }
 
     /// The heading of the step.
-    pub const fn title(&self) -> &'static str {
+    pub fn title(&self) -> &'static str {
         match (&self.missing, self.kept) {
-            (None, _) => "Restore your identity",
-            (Some(_), None) => "Enter your recovery phrase",
-            (Some(_), Some(KeyKind::Passkey)) => "Unlock with your passkey",
-            (Some(_), Some(KeyKind::HardwareKey)) => "Unlock with your hardware key",
+            (None, _) => msg::restore_title(),
+            (Some(_), None) => msg::restore_title_phrase(),
+            (Some(_), Some(KeyKind::Passkey)) => msg::restore_title_passkey(),
+            (Some(_), Some(KeyKind::HardwareKey)) => msg::restore_title_hardware(),
         }
     }
 
     /// The line under the heading.
-    pub const fn line(&self) -> &'static str {
+    pub fn line(&self) -> &'static str {
         match (&self.missing, self.kept) {
-            (None, _) => "Bring back a key you already have. Choose how you kept it.",
-            (Some(_), None) => {
-                "Your key is missing from this device's keystore. Its phrase brings it back."
-            }
-            (Some(_), Some(KeyKind::Passkey)) => {
-                "Your key is kept in a passkey. This PC needs it once."
-            }
-            (Some(_), Some(KeyKind::HardwareKey)) => {
-                "Your key is on a hardware key. Each start of Parties needs it once."
-            }
+            (None, _) => msg::restore_line(),
+            (Some(_), None) => msg::restore_line_phrase(),
+            (Some(_), Some(KeyKind::Passkey)) => msg::restore_line_passkey(),
+            (Some(_), Some(KeyKind::HardwareKey)) => msg::restore_line_hardware(),
         }
     }
 
@@ -200,11 +193,11 @@ impl RestoreIdentity {
             RestoreMethod::Passkey | RestoreMethod::HardwareKey
         );
         if self.missing.is_some() && asks_a_key {
-            "Unlock"
+            msg::restore_unlock()
         } else if self.missing.is_none() && self.found().is_some() {
-            "Restore this key"
+            msg::restore_this_key()
         } else {
-            "Restore"
+            msg::restore_accept()
         }
     }
 
@@ -249,7 +242,7 @@ impl RestoreIdentity {
         } else {
             words
         };
-        format!("{finished} of {PHRASE_WORDS} words")
+        msg::restore_progress(finished, PHRASE_WORDS)
     }
 }
 
@@ -270,21 +263,21 @@ impl RestoreMethod {
         Self::HardwareKey,
     ];
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Passkey => "Passkey",
-            Self::Phrase => "Recovery phrase",
-            Self::KeyFile => "Key file",
-            Self::HardwareKey => "Hardware key",
+            Self::Passkey => msg::restore_with_passkey(),
+            Self::Phrase => msg::restore_with_phrase(),
+            Self::KeyFile => msg::restore_with_key_file(),
+            Self::HardwareKey => msg::restore_with_hardware_key(),
         }
     }
 
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::Passkey => "Windows Hello, iCloud Keychain or your password manager",
-            Self::Phrase => "12 words, in their original order",
-            Self::KeyFile => "A key file exported from another device",
-            Self::HardwareKey => "Plug in or tap your key",
+            Self::Passkey => msg::restore_with_passkey_hint(),
+            Self::Phrase => msg::restore_with_phrase_hint(),
+            Self::KeyFile => msg::restore_with_key_file_hint(),
+            Self::HardwareKey => msg::restore_with_hardware_key_hint(),
         }
     }
 

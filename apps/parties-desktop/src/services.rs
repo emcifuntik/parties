@@ -292,6 +292,9 @@ pub struct Services {
     pub window: Arc<dyn WindowControl>,
     /// The installer of an update.
     pub installer: Arc<dyn Installer>,
+    /// The languages the user set in the system, as tags ("de-AT"), best
+    /// first. Asked once: a client follows a change at its next start.
+    pub languages: Vec<String>,
     /// The passkeys and the security keys of the system; `None` on a
     /// system that has none, where the window says so.
     pub authenticator: Option<Arc<dyn Authenticator>>,
@@ -778,6 +781,7 @@ pub mod fake {
                 time_zone: Arc::new(FixedZone(offset_seconds)),
                 window: self.window.clone(),
                 installer: self.installer.clone(),
+                languages: Vec::new(),
                 authenticator: Some(Arc::new(self.authenticator.clone())),
             }
         }

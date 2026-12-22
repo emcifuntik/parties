@@ -32,6 +32,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{SettingsGroup, SettingsPage},
+    msg,
     theme::{
         Animated, Enter, LightId, Surface, TextRole, Tokens,
         metrics::{PAGE_MOST, PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
@@ -76,9 +77,9 @@ const SWITCH_TRAVEL: f32 = SWITCH.0 - SWITCH_INSET * 2.0 - SWITCH_KNOB;
 /// A card that is one switch: the name of the setting, what it does on
 /// one line, and the gap between the two.
 const SWITCH_ROW: f32 = 37.0;
-/// The lines what it does may take where such cards stand side by side,
-/// and the height of such a card's body: two lines more.
-const SWITCH_ROW_LINES: u32 = 3;
+/// The height of such a card's body where the cards stand side by side:
+/// what it does takes three lines there, and more in a language that says
+/// it with more words.
 const SWITCH_ROW_WRAPPED: f32 = SWITCH_ROW + 2.0 * 17.0;
 /// Between the words of such a card and its switch.
 const SWITCH_ROW_GAP: f32 = 16.0;
@@ -223,26 +224,16 @@ const fn page_icon(page: SettingsPage) -> Icon {
 }
 
 /// The line under a page's title.
-const fn summary(page: SettingsPage) -> &'static str {
+fn summary(page: SettingsPage) -> &'static str {
     match page {
-        SettingsPage::VoiceAndAudio => "Choose your devices and how your voice is picked up.",
-        SettingsPage::Appearance => {
-            "Pick the light behind the glass. It sets the backdrop and the accent everywhere in the app."
-        }
-        SettingsPage::AppAndNotifications => "How Parties behaves on this computer.",
-        SettingsPage::VideoAndSharing => {
-            "Camera and screen share defaults. You can still change them each time you start sharing."
-        }
-        SettingsPage::Hotkeys => {
-            "Shortcuts for the things you do mid-conversation. Click a shortcut to change it."
-        }
-        SettingsPage::Profile => "Your picture and name. They follow you to every party you join.",
-        SettingsPage::Keys => {
-            "Your identity is a key, not a password. Manage the keys that sign you in."
-        }
-        SettingsPage::Storage => {
-            "What Parties keeps on this computer, and how much room it may take."
-        }
+        SettingsPage::VoiceAndAudio => msg::settings_voice_summary(),
+        SettingsPage::Appearance => msg::settings_appearance_summary(),
+        SettingsPage::AppAndNotifications => msg::settings_app_summary(),
+        SettingsPage::VideoAndSharing => msg::settings_video_summary(),
+        SettingsPage::Hotkeys => msg::settings_hotkeys_summary(),
+        SettingsPage::Profile => msg::settings_profile_summary(),
+        SettingsPage::Keys => msg::settings_keys_summary(),
+        SettingsPage::Storage => msg::settings_storage_summary(),
     }
 }
 
@@ -253,7 +244,11 @@ fn navigation(tokens: &Tokens, model: &ShellModel, current: SettingsPage) -> Col
             .height(NAV_TITLE)
             .padding_horizontal(8.0)
             .align_items(Alignment::Center)
-            .child(text(TextRole::HeadingPage, tokens.text, "Settings")),
+            .child(text(
+                TextRole::HeadingPage,
+                tokens.text,
+                msg::settings_title(),
+            )),
     );
     for (index, group) in SettingsGroup::ALL.into_iter().enumerate() {
         list = list.child(
@@ -454,8 +449,8 @@ fn lights_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     card(
         tokens,
         "settings-lights",
-        "Light",
-        Some("Eight to choose from. Night is the one you start with."),
+        msg::settings_light(),
+        Some(msg::settings_light_hint()),
         None,
         grid_height,
         grid,
@@ -484,14 +479,14 @@ fn light_tile(tokens: &Tokens, model: &ShellModel, light: LightId, current: bool
         .spacing(8.0)
         .align_items(Alignment::Center)
         .child(Rect::new(12.0, 12.0).rounded(6.0).background(colors.accent))
-        .child(text(TextRole::Label, tokens.text, light.name()))
+        .child(text(TextRole::Label, tokens.text, light.label()))
         .child(Spacer::new().flex(1.0));
     if current {
         label = label.child(icon(Icon::Selected, 16.0, tokens.accent));
     }
     let mut tile = surfaced!(
         Column::new()
-            .id(format!("light-{}", light.name().to_lowercase()))
+            .id(format!("light-{}", light.name().to_ascii_lowercase()))
             .flex(1.0)
             .height(LIGHT_TILE_HEIGHT)
             // The name's line takes the rest of the tile, down to its edge.
@@ -583,8 +578,8 @@ fn glass_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
         tokens,
         "settings-reduce-transparency",
         (
-            "Reduce transparency",
-            "Solid panels instead of blurred glass. Easier to read and lighter on the graphics card.",
+            msg::settings_reduce_transparency(),
+            msg::settings_reduce_transparency_hint(),
         ),
         reduced,
         beside,
@@ -592,7 +587,7 @@ fn glass_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
     card(
         tokens,
         "settings-glass",
-        "Glass",
+        msg::settings_glass(),
         None,
         None,
         height,
@@ -614,7 +609,6 @@ fn switch_row(
 ) -> (Row, f32) {
     let detail: Element = if beside {
         paragraph(TextRole::Detail, tokens.text_muted, detail)
-            .max_lines(SWITCH_ROW_LINES)
             .width(FILL)
             .into()
     } else {
@@ -654,8 +648,8 @@ fn motion_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
         tokens,
         "settings-reduce-motion",
         (
-            "Reduce motion",
-            "Things fade instead of sliding and growing. On whenever your system asks for it.",
+            msg::settings_reduce_motion(),
+            msg::settings_reduce_motion_hint(),
         ),
         reduced,
         beside,
@@ -663,7 +657,7 @@ fn motion_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
     card(
         tokens,
         "settings-motion",
-        "Motion",
+        msg::settings_motion(),
         None,
         None,
         height,
@@ -678,8 +672,8 @@ fn chat_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
         tokens,
         "settings-show-chat-images",
         (
-            "Show images in chat",
-            "Pictures load and show by themselves. Off, an image stays a file until you ask to see it.",
+            msg::settings_chat_images(),
+            msg::settings_chat_images_hint(),
         ),
         shown,
         beside,
@@ -687,7 +681,7 @@ fn chat_card(tokens: &Tokens, model: &ShellModel, beside: bool) -> Stack {
     card(
         tokens,
         "settings-chat",
-        "Chat",
+        msg::settings_chat(),
         None,
         None,
         height,

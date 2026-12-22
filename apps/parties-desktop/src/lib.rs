@@ -17,6 +17,7 @@
 //! | [`keystore_file`] | A keystore in a folder, for a trial run only |
 //! | [`services`] | What the shell asks of the system, each behind a small trait; the fakes of the tests |
 //! | [`os`] | Those traits on a real system: Windows today |
+//! | `l10n` | The texts outside of the window: the tray, the notifications, the file dialogs |
 //! | [`shell`] | The composition: everything started, wired and stopped. What `main` and the wiring test both run |
 //! | [`hotkeys`] | Global shortcuts: matching, capture, defaults, names of keys, the thread that reads the keys |
 //! | [`facts`] | What the shell follows of the engine, and when that is a cue or a notification |
@@ -73,6 +74,7 @@ pub mod forget;
 pub mod hotkeys;
 pub mod instance;
 pub mod keystore_file;
+mod l10n;
 pub mod links;
 pub mod logging;
 pub mod os;

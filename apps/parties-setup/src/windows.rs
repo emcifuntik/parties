@@ -1,10 +1,10 @@
 //! The system of the installer on Windows.
 //!
 //! Safe wrappers do most of it (`windows-registry`, the standard library).
-//! Three things have none, and are the `unsafe` of this module: writing a
+//! Four things have none, and are the `unsafe` of this module: writing a
 //! shortcut, which is a COM object; asking where the start menu is, which
-//! an organisation may have moved; and telling the loader where to look
-//! for libraries.
+//! an organisation may have moved; telling the loader where to look for
+//! libraries; and asking for the languages of the user.
 
 #![allow(unsafe_code)]
 
@@ -15,6 +15,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use parties_update::desktop::{APP_DIR_NAME, Asked, ask_to_close, pipe_name};
+use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, CoUninitialize, IPersistFile,
@@ -25,10 +26,11 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::UI::Shell::{
     FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
 };
-use windows::core::{HSTRING, Interface as _};
+use windows::core::{HSTRING, Interface as _, PWSTR};
 use windows_registry::CURRENT_USER;
 
 use crate::system::{Folders, Programs, Registry, Shortcuts};
+use crate::texts::msg;
 
 /// How long the client gets to answer. It answers from a task of its own,
 /// whatever its window is doing.
@@ -44,6 +46,42 @@ pub fn load_from_the_system_only() {
     let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
 }
 
+/// The languages the user set for the interface of Windows, as tags
+/// ("de-AT"), best first. None when the system does not say.
+#[must_use]
+pub fn languages() -> Vec<String> {
+    let mut count = 0;
+    let mut length = 0;
+    // SAFETY: without a buffer the call writes the two numbers and nothing
+    // else, which is how it is asked for the length.
+    let asked = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &raw mut count, None, &raw mut length)
+    };
+    if asked.is_err() {
+        return Vec::new();
+    }
+    let mut names = vec![0_u16; length as usize];
+    // SAFETY: the buffer has the length that is given with it, in
+    // characters, and the call fails when the list no longer fits.
+    let given = unsafe {
+        GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &raw mut count,
+            Some(PWSTR(names.as_mut_ptr())),
+            &raw mut length,
+        )
+    };
+    if given.is_err() {
+        return Vec::new();
+    }
+    // Names that end in a zero each, and one more at the end.
+    names
+        .split(|unit| *unit == 0)
+        .filter(|name| !name.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
 /// The folders of the current user.
 ///
 /// # Errors
@@ -55,7 +93,7 @@ pub fn folders() -> io::Result<Folders> {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .ok_or_else(|| io::Error::other("the system names no folder for applications"))?;
+        .ok_or_else(|| io::Error::other(msg::error_no_app_folder()))?;
     Ok(Folders {
         install: local.join("Programs").join(APP_DIR_NAME),
         start_menu: start_menu()?,
@@ -173,7 +211,7 @@ impl Shortcuts for ShellShortcuts {
             scope
                 .spawn(|| write_shortcut(at, target, icon))
                 .join()
-                .unwrap_or_else(|_| Err(io::Error::other("the shortcut could not be written")))
+                .unwrap_or_else(|_| Err(io::Error::other(msg::error_no_shortcut())))
         })
     }
 }
@@ -212,7 +250,7 @@ fn write_shortcut(at: &Path, target: &Path, icon: &Path) -> io::Result<()> {
         link.SetPath(&HSTRING::from(target))?;
         link.SetWorkingDirectory(&HSTRING::from(folder))?;
         link.SetIconLocation(&HSTRING::from(icon), 0)?;
-        link.SetDescription(&HSTRING::from("Voice, chat and screen sharing"))?;
+        link.SetDescription(&HSTRING::from(msg::shortcut_description()))?;
     }
     let file: IPersistFile = link.cast()?;
     // SAFETY: as above.

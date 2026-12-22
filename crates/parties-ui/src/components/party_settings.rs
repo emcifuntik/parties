@@ -33,6 +33,7 @@ use crate::{
         ListField, PartyAdmin, PartyHeader, PartyIcon, PartySettingsPage, PartyStats, Role,
         RoleColor,
     },
+    msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
         metrics::{PAGE_MOST, PANEL_GAP, PANEL_PADDING, SIDE_PANEL_WIDTH},
@@ -433,7 +434,11 @@ fn navigation(
                         .flex(1.0)
                         .spacing(1.0)
                         .child(text(TextRole::Title, tokens.text, &party.name))
-                        .child(text(TextRole::Caption, tokens.text_muted, "Party settings")),
+                        .child(text(
+                            TextRole::Caption,
+                            tokens.text_muted,
+                            msg::party_menu_settings(),
+                        )),
                 ),
         )
         .child(
@@ -450,7 +455,11 @@ fn navigation(
                 .hover_fill(hover)
                 .on_click(model.command(Command::ClosePartySettings))
                 .child(icon(Icon::Back, 16.0, tokens.text_secondary))
-                .child(text(TextRole::Label, tokens.text, "Back to channels")),
+                .child(text(
+                    TextRole::Label,
+                    tokens.text,
+                    msg::party_settings_back(),
+                )),
         )
         .child(
             Column::new()
@@ -475,8 +484,12 @@ fn refused(tokens: &Tokens, page: PartySettingsPage) -> Stack {
             .padding_horizontal(24.0)
             .align_items(Alignment::Center)
             .child(
-                text(TextRole::Body, tokens.text_muted, "You may not see this")
-                    .id(format!("{}-refused-text", page.slug())),
+                text(
+                    TextRole::Body,
+                    tokens.text_muted,
+                    msg::party_settings_hidden(),
+                )
+                .id(format!("{}-refused-text", page.slug())),
             ),
     )
     .id(format!("{}-refused", page.slug()))
@@ -574,7 +587,7 @@ fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Column {
         .child(text(
             TextRole::Caption,
             tokens.text_muted,
-            &format!("of {}", stats.storage_total),
+            &msg::party_stat_storage_total(&stats.storage_total),
         ))
         .child(
             Row::new()
@@ -600,34 +613,34 @@ fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Column {
             tokens,
             "party-stat-members",
             glyph(Icon::Members),
-            "Members",
+            msg::party_stat_members(),
             &stats.members.to_string(),
-            line(format!("{} joined this month", stats.joined_this_month)),
+            line(msg::party_stat_members_new(stats.joined_this_month)),
         ),
         stat_tile(
             tokens,
             "party-stat-online",
             Rect::new(8.0, 8.0).rounded(4.0).background(tokens.online),
-            "Online",
+            msg::party_stat_online(),
             &stats.online.to_string(),
-            line(format!("{} in voice right now", stats.in_voice)),
+            line(msg::party_stat_online_voice(stats.in_voice)),
         ),
         stat_tile(
             tokens,
             "party-stat-rooms",
             glyph(Icon::Speaker),
-            "Voice rooms",
+            msg::channels_voice_rooms(),
             &stats.voice_rooms.to_string(),
-            line(format!(
-                "{} in use \u{b7} {} text channels",
-                stats.voice_rooms_in_use, stats.text_channels
+            line(msg::party_stat_rooms_used(
+                stats.voice_rooms_in_use,
+                stats.text_channels,
             )),
         ),
         stat_tile(
             tokens,
             "party-stat-storage",
             glyph(Icon::Storage),
-            "Storage",
+            msg::party_stat_storage(),
             &stats.storage_used,
             storage,
         ),
@@ -710,12 +723,12 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
             Column::new()
                 .flex(1.0)
                 .spacing(4.0)
-                .child(text(TextRole::Label, tokens.text, "Party picture"))
+                .child(text(TextRole::Label, tokens.text, msg::party_picture()))
                 .child(
                     paragraph(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "Shown to its members on Home, in the title bar and above the channels.",
+                        msg::party_picture_hint(),
                     )
                     .width(FILL),
                 ),
@@ -724,13 +737,13 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
     if party.picture.is_some() {
         picture = picture.child(button(
             "party-remove-picture",
-            "Remove",
+            msg::common_remove(),
             AdminCommand::RemovePartyPicture,
         ));
     }
     let picture = picture.child(button(
         "party-change-picture",
-        "Change",
+        msg::common_change(),
         AdminCommand::ChangePartyPicture,
     ));
     let name = surfaced!(
@@ -749,7 +762,7 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
             tokens.text_muted,
             model.admin_texts().name.clone(),
         )
-        .placeholder("The name of the party")
+        .placeholder(msg::party_name_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0),
@@ -770,7 +783,7 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
             tokens.text_muted,
             model.admin_texts().description.clone(),
         )
-        .placeholder("What this party is for")
+        .placeholder(msg::party_description_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0)
@@ -780,7 +793,7 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
     card(
         tokens,
         "party-profile",
-        "Profile",
+        msg::party_profile(),
         None,
         None,
         OVERVIEW_BODY,
@@ -788,11 +801,11 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
             .width(FILL)
             .child(picture)
             .child(Spacer::new().height(FIELD_GAP))
-            .child(field_label(tokens, "Party name"))
+            .child(field_label(tokens, msg::party_name()))
             .child(Spacer::new().height(9.0))
             .child(name)
             .child(Spacer::new().height(FIELD_GAP))
-            .child(field_label(tokens, "Description"))
+            .child(field_label(tokens, msg::party_description()))
             .child(Spacer::new().height(9.0))
             .child(description)
             .child(Spacer::new().height(9.0))
@@ -800,10 +813,7 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
                 Row::new()
                     .width(FILL)
                     .justify(Justify::SpaceBetween)
-                    .child(caption(
-                        tokens.text_muted,
-                        "People see this before they join.",
-                    ))
+                    .child(caption(tokens.text_muted, msg::party_description_hint()))
                     .child(
                         text(
                             TextRole::Caption,
@@ -839,7 +849,7 @@ pub(crate) fn setting(
             Column::new()
                 .flex(1.0)
                 .spacing(3.0)
-                .child(text(TextRole::Label, tokens.text, title))
+                .child(paragraph(TextRole::Label, tokens.text, title).width(FILL))
                 .child(paragraph(TextRole::Caption, tokens.text_muted, hint).width(FILL)),
         )
         .child(control)
@@ -930,7 +940,7 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
         ListField::JoinPolicy,
         list_field(tokens, "party-join-policy", None, admin.join_policy.label()),
     )
-    .width(LIST_WIDTH);
+    .min_width(LIST_WIDTH);
     let default_channel = opens_list(
         model,
         ListField::DefaultChannel,
@@ -946,7 +956,7 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
     card(
         tokens,
         "party-access",
-        "Access",
+        msg::party_access(),
         None,
         None,
         OVERVIEW_BODY,
@@ -954,17 +964,14 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
             .width(FILL)
             .child(setting(
                 tokens,
-                ("Address", "Read-only. Set on the server host."),
+                (msg::party_address(), msg::party_address_hint()),
                 address,
                 ROW,
             ))
             .child(divider(tokens, DIVIDER_GAP))
             .child(setting(
                 tokens,
-                (
-                    "Party key fingerprint",
-                    "People compare this when they join",
-                ),
+                (msg::party_key(), msg::party_key_hint()),
                 Spacer::new(),
                 ROW,
             ))
@@ -973,17 +980,14 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
             .child(divider(tokens, DIVIDER_GAP))
             .child(setting(
                 tokens,
-                ("Who can join", admin.join_policy.hint()),
+                (msg::party_join_policy(), admin.join_policy.hint()),
                 join_policy,
                 TALL_ROW,
             ))
             .child(divider(tokens, DIVIDER_GAP))
             .child(setting(
                 tokens,
-                (
-                    "Where the party says who joined",
-                    "A text channel; new members are greeted there",
-                ),
+                (msg::party_join_channel(), msg::party_join_channel_hint()),
                 default_channel,
                 TALL_ROW,
             )),

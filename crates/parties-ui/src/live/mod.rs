@@ -762,6 +762,7 @@ pub use self::view::ViewState;
 use crate::Command;
 #[cfg(doc)]
 use crate::ShellState;
+use crate::l10n;
 use crate::model::UpdateState;
 use crate::view_model::ShellModel;
 
@@ -850,6 +851,10 @@ pub struct LiveOptions {
     /// window calls it for no other reason. Without it the button does
     /// nothing, and without an updater there is no button.
     pub restart_to_update: Option<RestartToUpdate>,
+    /// The languages the system asks for, as tags ("de-AT"), best first:
+    /// what the window is shown in until the user chooses another. With
+    /// none it is English.
+    pub languages: Vec<String>,
     /// The passkeys and the security keys of the system
     /// ([`authenticator`]). Without it a key cannot be kept in a passkey
     /// or on a hardware key, and the dialog that is asked for one says
@@ -949,6 +954,11 @@ impl LiveCore {
             .await
             .ok_or(LiveError::ShuttingDown)?
             .map_err(LiveError::Store)?;
+        // Before the first text is made.
+        parties_l10n::set_language(l10n::choose(
+            client.settings.app.language.as_deref(),
+            &options.languages,
+        ));
         let mut view = ViewState::new(
             client.identity.is_some(),
             &client.settings.account.display_name,

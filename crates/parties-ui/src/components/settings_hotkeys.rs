@@ -23,6 +23,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{HotkeyAction, HotkeyClash, Hotkeys, Shortcut},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
@@ -78,10 +79,10 @@ pub(crate) fn hotkeys_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     card(
         tokens,
         "settings-shortcuts",
-        "Shortcuts",
+        msg::hotkeys_title(),
         None,
         Some(
-            icon_text_button(tokens, Icon::Reset, "Reset to defaults")
+            icon_text_button(tokens, Icon::Reset, msg::hotkeys_reset())
                 .id("hotkeys-reset")
                 .on_click(model.command(Command::ResetHotkeys))
                 .into(),
@@ -120,7 +121,14 @@ fn shortcut_field(
         .border_inside(1.5, tokens.accent)
         .class("capturing")
         .child(Rect::new(8.0, 8.0).rounded(4.0).background(tokens.accent))
-        .child(text(TextRole::CodeBody, tokens.accent_text, "Press keys").id(keys_id));
+        .child(
+            text(
+                TextRole::CodeBody,
+                tokens.accent_text,
+                msg::hotkeys_press_keys(),
+            )
+            .id(keys_id),
+        );
     }
     let hover = tokens.control_hover.fill;
     let field = surfaced!(
@@ -133,7 +141,7 @@ fn shortcut_field(
         Some(keys) => field.child(text(TextRole::CodeBody, tokens.text, keys).id(keys_id)),
         None => field
             .child(icon(Icon::Plus, 14.0, tokens.text_secondary))
-            .child(text(TextRole::Label, tokens.text, "Add shortcut").id(keys_id)),
+            .child(text(TextRole::Label, tokens.text, msg::hotkeys_add()).id(keys_id)),
     }
 }
 
@@ -146,9 +154,14 @@ fn shortcut_row(
 ) -> Row {
     let capturing = hotkeys.capturing == Some(shortcut.action);
     let note: Element = if capturing {
-        text(TextRole::Caption, tokens.text_muted, "Esc to cancel").into()
+        text(
+            TextRole::Caption,
+            tokens.text_muted,
+            msg::hotkeys_cancel_hint(),
+        )
+        .into()
     } else if shortcut.keys.is_none() {
-        text(TextRole::Caption, tokens.text_muted, "Not set").into()
+        text(TextRole::Caption, tokens.text_muted, msg::hotkeys_not_set()).into()
     } else if shortcut.conflict {
         icon(Icon::Warning, 16.0, tokens.idle).into()
     } else {
@@ -216,10 +229,7 @@ fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, ke
         paragraph(
             TextRole::Caption,
             tokens.text_secondary,
-            &format!(
-                "{keys} is already taken by another app, so {} may not work in the background.",
-                action.title()
-            ),
+            &msg::hotkeys_taken(keys, action.title()),
         )
         .flex(1.0),
     )
@@ -239,7 +249,11 @@ fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, ke
                 ..tokens.control
             }
         )
-        .child(text(TextRole::CaptionStrong, tokens.text, "Change")),
+        .child(text(
+            TextRole::CaptionStrong,
+            tokens.text,
+            msg::common_change(),
+        )),
     )
 }
 
@@ -282,11 +296,7 @@ fn clash_question(tokens: &Tokens, model: &ShellModel, clash: &HotkeyClash) -> R
         paragraph(
             TextRole::Caption,
             tokens.text_secondary,
-            &format!(
-                "{} is the shortcut of {}. Which keeps it?",
-                clash.keys,
-                clash.holder.title()
-            ),
+            &msg::hotkeys_clash(&clash.keys, clash.holder.title()),
         )
         .id("hotkey-clash-text")
         .flex(1.0),

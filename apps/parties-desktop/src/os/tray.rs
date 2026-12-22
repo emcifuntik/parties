@@ -17,11 +17,15 @@
 //! plain violet disc: the product's icon comes with the packaging of the
 //! executable.
 
+use std::cell::RefCell;
 use std::sync::Arc;
+
+use parties_l10n::Language;
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+use crate::l10n::msg;
 use crate::services::{ServiceError, TrayEvent};
 
 /// The side of the icon, in pixels.
@@ -37,17 +41,28 @@ const QUIT: &str = "parties-quit";
 pub type OnTray = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 
 /// The tray icon. Dropping it removes the icon.
-pub struct Tray {
+struct Tray {
     _icon: TrayIcon,
-    /// The menu keeps its entries; these keep the menu's ids alive for as
-    /// long as the icon is there.
-    _items: [MenuItem; 4],
+    /// The entries of the menu, in the order of [`entries`].
+    items: [MenuItem; 4],
+    /// The language the entries are written in.
+    language: Language,
 }
 
-impl core::fmt::Debug for Tray {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Tray").finish_non_exhaustive()
-    }
+thread_local! {
+    /// The icon of this process, on the thread that made it: the menu of a
+    /// tray belongs to its thread, and so does every change of it.
+    static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+}
+
+/// The entries of the menu: the id of each and its text.
+fn entries() -> [(&'static str, &'static str); 4] {
+    [
+        (OPEN, msg::tray_open()),
+        (MUTE, msg::tray_mute()),
+        (DEAFEN, msg::tray_deafen()),
+        (QUIT, msg::tray_quit()),
+    ]
 }
 
 /// The event of an entry of the menu, by its id.
@@ -83,20 +98,17 @@ pub fn icon_pixels(side: u32) -> Vec<u8> {
 }
 
 /// Puts the icon into the tray. Must be called on the thread that will
-/// run the window's event loop. There is one tray per process: the events
-/// of a second one would go to the first one's `on`.
+/// run the window's event loop, which is also the one that calls
+/// [`follow_language`] and [`remove`]. There is one tray per process: the
+/// events of a second one would go to the first one's `on`.
 ///
 /// # Errors
 ///
 /// What the system reports; the client then runs without a tray, and a
 /// close of its window quits.
-pub fn create(on: OnTray) -> Result<Tray, ServiceError> {
-    let items = [
-        MenuItem::with_id(OPEN, "Open Parties", true, None),
-        MenuItem::with_id(MUTE, "Mute or unmute", true, None),
-        MenuItem::with_id(DEAFEN, "Deafen or undeafen", true, None),
-        MenuItem::with_id(QUIT, "Quit", true, None),
-    ];
+pub fn create(on: OnTray) -> Result<(), ServiceError> {
+    let language = parties_l10n::language();
+    let items = entries().map(|(id, text)| MenuItem::with_id(id, text, true, None));
     let menu = Menu::new();
     let [open, mute, deafen, quit] = &items;
     menu.append(open)
@@ -129,16 +141,37 @@ pub fn create(on: OnTray) -> Result<Tray, ServiceError> {
     let icon = Icon::from_rgba(icon_pixels(ICON_SIDE), ICON_SIDE, ICON_SIDE)
         .map_err(ServiceError::failed)?;
     let tray = TrayIconBuilder::new()
-        .with_tooltip(parties_ui::window::TITLE)
+        .with_tooltip(parties_ui::l10n::APP)
         .with_icon(icon)
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()
         .map_err(ServiceError::failed)?;
-    Ok(Tray {
+    TRAY.set(Some(Tray {
         _icon: tray,
-        _items: items,
-    })
+        items,
+        language,
+    }));
+    Ok(())
+}
+
+/// Writes the menu in the language in use, if it is in another.
+pub fn follow_language() {
+    TRAY.with_borrow_mut(|tray| {
+        let language = parties_l10n::language();
+        let Some(tray) = tray.as_mut().filter(|tray| tray.language != language) else {
+            return;
+        };
+        for (item, (_, text)) in tray.items.iter().zip(entries()) {
+            item.set_text(text);
+        }
+        tray.language = language;
+    });
+}
+
+/// Takes the icon out of the tray.
+pub fn remove() {
+    TRAY.set(None);
 }
 
 #[cfg(test)]
@@ -151,6 +184,9 @@ mod tests {
         assert_eq!(event_of(MUTE), Some(TrayEvent::ToggleMute));
         assert_eq!(event_of(DEAFEN), Some(TrayEvent::ToggleDeafen));
         assert_eq!(event_of(QUIT), Some(TrayEvent::Quit));
+        for (id, text) in entries() {
+            assert!(event_of(id).is_some() && !text.is_empty(), "{id}");
+        }
         assert_eq!(event_of("something-else"), None);
         assert_eq!(event_of(""), None);
     }

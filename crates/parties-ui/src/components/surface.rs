@@ -10,8 +10,8 @@
 //!   rings and two gradient lines ([`glass_border`]).
 
 use lurq::{
-    components::{Column, Grid, Rect, Row, Stack},
-    layout::{grid::GridTrack, layout_kind::Justify, scrollbar::ScrollBarStyle},
+    components::{Column, Grid, Rect, Row, Stack, Text},
+    layout::{Alignment, grid::GridTrack, layout_kind::Justify, scrollbar::ScrollBarStyle},
     node::{BoxShadow, Element, Gradient, HitTestBehavior, color::Color, dimension::Dimension},
 };
 
@@ -144,6 +144,16 @@ fn glass_border(glass: &Glass) -> Column {
                 .child(side()),
         )
         .child(band(glass.border_bottom, -radius))
+}
+
+/// A sentence of a dialog in a row `height` high, which is one line of it.
+/// In a language that says it with more words it wraps and the row grows.
+pub(crate) fn sentence(height: f32, words: Text) -> Row {
+    Row::new()
+        .width(FILL)
+        .min_height(height)
+        .align_items(Alignment::Center)
+        .child(words.flex_shrink(1.0))
 }
 
 /// The scrollbar of every scrolling area: a thin thumb over the content,

@@ -34,6 +34,7 @@ use parties_update::desktop::{
 };
 
 use crate::system::{StillRuns, System, lock_folder};
+use crate::texts::msg;
 
 /// The end of the name of a file that waits for its place.
 const NEW: &str = ".new";
@@ -42,25 +43,25 @@ const NEW: &str = ".new";
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
     /// The package.
-    #[error(transparent)]
+    #[error("{}", package_text(.0))]
     Package(#[from] BundleError),
     /// The package is not one of the client for this system.
-    #[error("this installer does not carry the client: {0}")]
-    Contents(String),
+    #[error("{}", msg::error_contents(&.0.text()))]
+    Contents(Contents),
     /// A newer version is installed.
-    #[error("version {0} is installed, which is newer than this one")]
+    #[error("{}", msg::error_newer(&.0.to_string()))]
     Newer(Version),
     /// Another installer is at work.
-    #[error("another installer of Parties is running")]
+    #[error("{}", msg::error_busy())]
     Busy,
     /// The client did not close.
-    #[error("Parties is still running")]
+    #[error("{}", msg::error_running())]
     Running(StillRuns),
     /// The disk.
-    #[error("{what}: {error}")]
+    #[error("{}", msg::error_because(&what.text(), &error.to_string()))]
     Disk {
         /// What was being done.
-        what: String,
+        what: Work,
         /// What the system says.
         #[source]
         error: io::Error,
@@ -78,8 +79,65 @@ pub struct Installed {
     pub warnings: Vec<String>,
 }
 
-fn disk(what: impl Into<String>) -> impl FnOnce(io::Error) -> InstallError {
-    let what = what.into();
+/// What is wrong with a package, for the user.
+fn package_text(error: &BundleError) -> String {
+    match error {
+        BundleError::Malformed(reason) => msg::error_package(reason),
+        BundleError::Damaged(file) => msg::error_package_file(file),
+        // Only who makes a package is told this.
+        BundleError::Refused(reason) => msg::error_package(reason),
+    }
+}
+
+/// What is wrong with the files of a package.
+#[derive(Debug)]
+pub enum Contents {
+    /// A file the client needs is not there.
+    Missing(String),
+    /// A file is there that belongs to no client.
+    Foreign(String),
+}
+
+impl Contents {
+    fn text(&self) -> String {
+        match self {
+            Self::Missing(file) => msg::contents_missing(file),
+            Self::Foreign(file) => msg::contents_foreign(file),
+        }
+    }
+}
+
+/// What was being done with the disk when it failed.
+#[derive(Debug)]
+pub enum Work {
+    /// Making the folder of the client.
+    MakeFolder,
+    /// Writing into it.
+    OpenFolder,
+    /// Writing a file next to its place.
+    Write(String),
+    /// Giving a file its place.
+    Replace(String),
+    /// Writing what is installed.
+    WriteRecord,
+    /// Looking whether the installed client runs.
+    ReadClient,
+}
+
+impl Work {
+    fn text(&self) -> String {
+        match self {
+            Self::MakeFolder => msg::disk_no_folder().to_owned(),
+            Self::OpenFolder => msg::disk_not_writable().to_owned(),
+            Self::Write(file) => msg::disk_not_written(file),
+            Self::Replace(file) => msg::disk_not_replaced(file),
+            Self::WriteRecord => msg::disk_no_record().to_owned(),
+            Self::ReadClient => msg::disk_client_unreadable().to_owned(),
+        }
+    }
+}
+
+fn disk(what: Work) -> impl FnOnce(io::Error) -> InstallError {
     move |error| InstallError::Disk { what, error }
 }
 
@@ -93,7 +151,7 @@ fn disk(what: impl Into<String>) -> impl FnOnce(io::Error) -> InstallError {
 pub fn check_contents(bundle: &Bundle<'_>) -> Result<(), InstallError> {
     for needed in [CLIENT_EXE, UNINSTALL_EXE, ICON_FILE] {
         if !bundle.names().any(|name| name == needed) {
-            return Err(InstallError::Contents(format!("{needed} is missing")));
+            return Err(InstallError::Contents(Contents::Missing(needed.to_owned())));
         }
     }
     for name in bundle.names() {
@@ -105,7 +163,7 @@ pub fn check_contents(bundle: &Bundle<'_>) -> Result<(), InstallError> {
         let ours = name == CLIENT_EXE || name == UNINSTALL_EXE;
         let kind_is_good = ours || matches!(extension.as_str(), "txt" | "ico");
         if !kind_is_good || name == RECORD_FILE {
-            return Err(InstallError::Contents(format!("{name} does not belong")));
+            return Err(InstallError::Contents(Contents::Foreign(name.to_owned())));
         }
     }
     Ok(())
@@ -126,9 +184,9 @@ pub fn install(
     let log = system.log;
     check_contents(bundle)?;
     let folder = &system.folders.install;
-    fs::create_dir_all(folder).map_err(disk("the folder of the client could not be made"))?;
+    fs::create_dir_all(folder).map_err(disk(Work::MakeFolder))?;
     let lock = lock_folder(folder)
-        .map_err(disk("the folder of the client is not writable"))?
+        .map_err(disk(Work::OpenFolder))?
         .ok_or(InstallError::Busy)?;
     let before = Record::of(folder);
     if let Some(before) = &before
@@ -147,21 +205,15 @@ pub fn install(
     let mut warnings = Vec::new();
     let mut check = |what: &str, done: io::Result<()>| {
         if let Err(error) = done {
-            log(&format!("{what}: {error}"));
-            warnings.push(format!("{what}: {error}"));
+            log(&format!("that failed: {error:?}"));
+            warnings.push(msg::error_because(what, &error.to_string()));
         }
     };
     let client = folder.join(CLIENT_EXE);
     log("registering the link handler");
-    check(
-        "links do not open Parties",
-        register_scheme(system, &client),
-    );
+    check(msg::warning_links(), register_scheme(system, &client));
     log("writing the entry of the installed apps");
-    check(
-        "Parties is not in the list of installed apps",
-        register_uninstall(system, bundle),
-    );
+    check(msg::warning_list(), register_uninstall(system, bundle));
     log("making the shortcut");
     let shortcut = fs::create_dir_all(&system.folders.start_menu).and_then(|()| {
         system.shortcuts.create(
@@ -170,7 +222,7 @@ pub fn install(
             &folder.join(ICON_FILE),
         )
     });
-    check("there is no shortcut in the start menu", shortcut);
+    check(msg::warning_shortcut(), shortcut);
     drop(lock);
     log("installed");
     Ok(Installed {
@@ -218,7 +270,7 @@ fn prepare(
         log(&format!("unpacking {name}"));
         let bytes = bundle.file(name)?;
         write_whole(&new_name(folder, name), &bytes)
-            .map_err(disk(format!("{name} could not be written")))?;
+            .map_err(disk(Work::Write((*name).to_owned())))?;
     }
     Ok(())
 }
@@ -235,7 +287,7 @@ fn write_record(folder: &Path, record: &Record) -> Result<(), InstallError> {
     let new = new_name(folder, RECORD_FILE);
     write_whole(&new, record.text().as_bytes())
         .and_then(|()| fs::rename(&new, folder.join(RECORD_FILE)))
-        .map_err(disk("the record of the installation could not be written"))
+        .map_err(disk(Work::WriteRecord))
 }
 
 /// Gives the files their places.
@@ -249,7 +301,7 @@ fn replace(
     let folder = &system.folders.install;
     system
         .wait_until_free(&folder.join(CLIENT_EXE), limit)
-        .map_err(disk("the installed client could not be looked at"))?
+        .map_err(disk(Work::ReadClient))?
         .map_err(InstallError::Running)?;
 
     let mut files: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
@@ -276,7 +328,7 @@ fn replace(
     for name in client_last {
         (system.log)(&format!("placing {name}"));
         fs::rename(new_name(folder, name), folder.join(name))
-            .map_err(disk(format!("{name} could not be replaced")))?;
+            .map_err(disk(Work::Replace((*name).to_owned())))?;
     }
     for name in old {
         (system.log)(&format!("removing {name}, which this version has not"));
@@ -296,7 +348,7 @@ fn replace(
         },
     );
     if let Err(error) = done {
-        (system.log)(&error.to_string());
+        (system.log)(&format!("{error:?}"));
     }
     Ok(())
 }

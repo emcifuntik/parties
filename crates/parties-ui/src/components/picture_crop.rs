@@ -26,6 +26,7 @@ use super::{
 use crate::{
     commands::Command,
     model::PictureCrop,
+    msg,
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
@@ -91,9 +92,9 @@ pub(crate) fn content(
                         TextRole::HeadingPage,
                         tokens.text,
                         if crop.for_party {
-                            "Adjust the party's picture"
+                            msg::crop_title_party()
                         } else {
-                            "Adjust your picture"
+                            msg::crop_title()
                         },
                     )
                     .id("crop-title"),
@@ -117,16 +118,16 @@ pub(crate) fn content(
                 .height(BUTTON)
                 .spacing(8.0)
                 .child(
-                    plain_button(tokens, "crop-choose-another", "Choose another")
+                    plain_button(tokens, "crop-choose-another", msg::crop_another())
                         .on_click(model.command(Command::ChooseAnotherPicture)),
                 )
                 .child(Spacer::new().flex(1.0))
                 .child(
-                    plain_button(tokens, "crop-cancel", "Cancel")
+                    plain_button(tokens, "crop-cancel", msg::common_cancel())
                         .on_click(model.command(Command::CancelCrop)),
                 )
                 .child(
-                    primary_button(tokens, "crop-save", None, "Save picture")
+                    primary_button(tokens, "crop-save", None, msg::crop_save())
                         .on_click(model.command(Command::SaveCrop)),
                 ),
         )
@@ -298,15 +299,9 @@ fn previews(tokens: &Tokens, crop: &PictureCrop) -> Row {
                     TextRole::Caption,
                     tokens.text_muted,
                     &if crop.for_party {
-                        format!(
-                            "Sent to the party as {side} \u{d7} {side}. Each member downloads \
-                             it once, and again only when it changes."
-                        )
+                        msg::crop_note_party(side)
                     } else {
-                        format!(
-                            "Saved as {side} \u{d7} {side} on this device. Each party \
-                             downloads it once, and again only when it changes."
-                        )
+                        msg::crop_note(side)
                     },
                 )
                 .id("crop-note")

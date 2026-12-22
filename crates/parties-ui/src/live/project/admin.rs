@@ -21,6 +21,7 @@ use crate::model::{
     JoinCodes, JoinPolicy, MemberKey, MemberRow, PartyAdmin, PartyMembers, PartyStats, Presence,
     Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles, RoomId, UserId, permission_copy::copy_of,
 };
+use crate::msg;
 
 /// The row of the role list that stands for the owner. No role of a server
 /// has the id 0.
@@ -269,13 +270,17 @@ fn stats(party: &PartyView<'_>, pages: &PartyPages, now_ms: i64) -> PartyStats {
 
 /// "48 GB", "512 MB", "3 KB".
 fn bytes(bytes: u64) -> String {
-    const UNITS: [(&str, u64); 3] = [("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)];
-    for (unit, size) in UNITS {
+    let units = [
+        (msg::common_gigabytes as fn(u64) -> String, 1 << 30),
+        (msg::common_megabytes, 1 << 20),
+        (msg::common_kilobytes, 1 << 10),
+    ];
+    for (unit, size) in units {
         if bytes >= size {
-            return format!("{} {unit}", (bytes + size / 2) / size);
+            return unit((bytes + size / 2) / size);
         }
     }
-    format!("{bytes} B")
+    msg::common_bytes(bytes)
 }
 
 fn holder(data: &PartyData, member: &v2::Member) -> RoleHolder {
@@ -301,7 +306,7 @@ pub(in crate::live) fn role_list(data: &PartyData) -> Vec<Role> {
     if data.owner_id != 0 {
         list.push(Role {
             id: OWNER_ROW,
-            name: "Owner".to_owned(),
+            name: msg::role_owner().to_owned(),
             color: RoleColor::Amber,
             kind: RoleKind::Owner,
             member_count: 1,
@@ -389,9 +394,9 @@ pub(in crate::live) fn role_draft(list: &[Role], view: &ViewState) -> Role {
 /// "Online now", "Idle", "3 days ago".
 fn last_seen(member: &v2::Member, shown: Presence, now_ms: i64) -> String {
     match shown {
-        Presence::Online => "Online now".to_owned(),
-        Presence::Idle => "Idle".to_owned(),
-        Presence::DoNotDisturb => "Do not disturb".to_owned(),
+        Presence::Online => msg::seen_online().to_owned(),
+        Presence::Idle => msg::presence_idle().to_owned(),
+        Presence::DoNotDisturb => msg::presence_do_not_disturb().to_owned(),
         Presence::Offline if member.last_seen_at_ms != 0 => {
             let ago = text::ago(
                 now_ms,
@@ -403,7 +408,7 @@ fn last_seen(member: &v2::Member, shown: Presence, now_ms: i64) -> String {
                 .map(|first| first.to_uppercase().chain(letters).collect())
                 .unwrap_or_default()
         }
-        Presence::Offline => "Offline".to_owned(),
+        Presence::Offline => msg::presence_offline().to_owned(),
     }
 }
 
@@ -461,7 +466,7 @@ fn member_rows(party: &PartyView<'_>, pages: &PartyPages) -> Vec<MemberRow> {
 /// any more has none.
 fn actor_name(data: &PartyData, user: u64) -> String {
     match data.member_name(user) {
-        "" => "A former member".to_owned(),
+        "" => msg::member_former().to_owned(),
         name => name.to_owned(),
     }
 }
@@ -484,8 +489,8 @@ fn code_rows(data: &PartyData, pages: &PartyPages, now_ms: i64) -> Vec<JoinCodeR
                 code.label.clone()
             } else {
                 match (status, code.redeemed_by.first()) {
-                    (CodeStatus::Used, Some(user)) => format!("by {}", actor_name(data, *user)),
-                    (CodeStatus::Unused, _) => "Never used".to_owned(),
+                    (CodeStatus::Used, Some(user)) => msg::code_used_by(&actor_name(data, *user)),
+                    (CodeStatus::Unused, _) => msg::code_never_used().to_owned(),
                     _ => String::new(),
                 }
             };
@@ -532,18 +537,18 @@ fn ban_rows(data: &PartyData, pages: &PartyPages) -> Vec<Ban> {
         .iter()
         .filter_map(|ban| {
             let mut reason = if ban.reason.is_empty() {
-                "No reason given".to_owned()
+                msg::ban_no_reason().to_owned()
             } else {
                 ban.reason.clone()
             };
             if ban.expires_at_ms != 0 {
-                reason = format!(
-                    "{reason}, until {}",
-                    text::date(i64::try_from(ban.expires_at_ms).unwrap_or(i64::MAX))
+                reason = msg::ban_reason_until(
+                    &reason,
+                    &text::date(i64::try_from(ban.expires_at_ms).unwrap_or(i64::MAX)),
                 );
             }
             let by = if ban.actor_id == 0 {
-                "Server".to_owned()
+                msg::audit_server().to_owned()
             } else {
                 actor_name(data, ban.actor_id)
             };
@@ -555,7 +560,7 @@ fn ban_rows(data: &PartyData, pages: &PartyPages) -> Vec<Ban> {
                 reason,
                 by: match made_at(ban.id) {
                     when if when.is_empty() => by,
-                    when => format!("{by}, {when}"),
+                    when => msg::ban_by_when(&by, &when),
                 },
             })
         })
@@ -567,60 +572,130 @@ fn ban_rows(data: &PartyData, pages: &PartyPages) -> Vec<Ban> {
 fn audit_words(action: Result<AuditAction, ()>, target: &str) -> (String, AuditCategory) {
     use AuditAction as A;
     use AuditCategory as C;
-    let named = |verb: &str, fallback: &str| {
+    let named = |named: fn(&str) -> String, unnamed: fn() -> &'static str| {
         if target.is_empty() {
-            format!("{verb} {fallback}")
+            unnamed().to_owned()
         } else {
-            format!("{verb} {target}")
+            named(target)
         }
     };
     match action {
-        Ok(A::ServerUpdated) => ("changed the party's settings".to_owned(), C::Channels),
-        Ok(A::OwnershipClaimed) => ("claimed the party".to_owned(), C::Members),
-        Ok(A::ChannelCreated) => (named("created channel", "(unnamed)"), C::Channels),
-        Ok(A::ChannelUpdated) => (named("edited channel", "(unnamed)"), C::Channels),
-        Ok(A::ChannelDeleted) => (named("deleted channel", "(unnamed)"), C::Channels),
-        Ok(A::ChannelsReordered) => ("reordered the channels".to_owned(), C::Channels),
-        Ok(A::OverwriteSet) => (named("changed the overrides of", "a channel"), C::Channels),
-        Ok(A::OverwriteDeleted) => (named("removed an override of", "a channel"), C::Channels),
-        Ok(A::ChannelPermissionsSynced) => {
-            (named("synced the permissions of", "a channel"), C::Channels)
-        }
-        Ok(A::RoleCreated) => (named("created role", "(unnamed)"), C::Roles),
-        Ok(A::RoleUpdated) => (named("edited role", "(unnamed)"), C::Roles),
-        Ok(A::RoleDeleted) => (named("deleted role", "(unnamed)"), C::Roles),
-        Ok(A::RolesReordered) => ("reordered the roles".to_owned(), C::Roles),
-        Ok(A::RoleAssigned) => (named("gave a role to", "a member"), C::Roles),
-        Ok(A::RoleRevoked) => (named("took a role from", "a member"), C::Roles),
-        Ok(A::MemberKicked) => (named("kicked", "a member"), C::Members),
-        Ok(A::MemberLeft) => ("left the party".to_owned(), C::Members),
-        Ok(A::MemberBanned) => (named("banned", "a member"), C::Members),
-        Ok(A::MemberUnbanned) => (named("unbanned", "a member"), C::Members),
-        Ok(A::MemberTimedOut) => (named("timed out", "a member"), C::Members),
-        Ok(A::MemberTimeoutEnded) => (named("ended the timeout of", "a member"), C::Members),
-        Ok(A::NicknameChanged) => (named("changed the nickname of", "a member"), C::Members),
-        Ok(A::PictureRemoved) => (named("removed the picture of", "a member"), C::Members),
-        Ok(A::MemberServerMuted) => (named("changed the server mute of", "a member"), C::Members),
+        Ok(A::ServerUpdated) => (msg::audit_settings().to_owned(), C::Channels),
+        Ok(A::OwnershipClaimed) => (msg::audit_claimed().to_owned(), C::Members),
+        Ok(A::ChannelCreated) => (
+            named(
+                msg::audit_channel_created,
+                msg::audit_channel_created_unnamed,
+            ),
+            C::Channels,
+        ),
+        Ok(A::ChannelUpdated) => (
+            named(msg::audit_channel_edited, msg::audit_channel_edited_unnamed),
+            C::Channels,
+        ),
+        Ok(A::ChannelDeleted) => (
+            named(
+                msg::audit_channel_deleted,
+                msg::audit_channel_deleted_unnamed,
+            ),
+            C::Channels,
+        ),
+        Ok(A::ChannelsReordered) => (msg::audit_channels_reordered().to_owned(), C::Channels),
+        Ok(A::OverwriteSet) => (
+            named(
+                msg::audit_overrides_changed,
+                msg::audit_overrides_changed_unnamed,
+            ),
+            C::Channels,
+        ),
+        Ok(A::OverwriteDeleted) => (
+            named(
+                msg::audit_override_removed,
+                msg::audit_override_removed_unnamed,
+            ),
+            C::Channels,
+        ),
+        Ok(A::ChannelPermissionsSynced) => (
+            named(
+                msg::audit_permissions_synced,
+                msg::audit_permissions_synced_unnamed,
+            ),
+            C::Channels,
+        ),
+        Ok(A::RoleCreated) => (
+            named(msg::audit_role_created, msg::audit_role_created_unnamed),
+            C::Roles,
+        ),
+        Ok(A::RoleUpdated) => (
+            named(msg::audit_role_edited, msg::audit_role_edited_unnamed),
+            C::Roles,
+        ),
+        Ok(A::RoleDeleted) => (
+            named(msg::audit_role_deleted, msg::audit_role_deleted_unnamed),
+            C::Roles,
+        ),
+        Ok(A::RolesReordered) => (msg::audit_roles_reordered().to_owned(), C::Roles),
+        Ok(A::RoleAssigned) => (
+            named(msg::audit_role_given, msg::audit_role_given_unnamed),
+            C::Roles,
+        ),
+        Ok(A::RoleRevoked) => (
+            named(msg::audit_role_taken, msg::audit_role_taken_unnamed),
+            C::Roles,
+        ),
+        Ok(A::MemberKicked) => (
+            named(msg::audit_kicked, msg::audit_kicked_unnamed),
+            C::Members,
+        ),
+        Ok(A::MemberLeft) => (msg::audit_left().to_owned(), C::Members),
+        Ok(A::MemberBanned) => (
+            named(msg::audit_banned, msg::audit_banned_unnamed),
+            C::Members,
+        ),
+        Ok(A::MemberUnbanned) => (
+            named(msg::audit_unbanned, msg::audit_unbanned_unnamed),
+            C::Members,
+        ),
+        Ok(A::MemberTimedOut) => (
+            named(msg::audit_timed_out, msg::audit_timed_out_unnamed),
+            C::Members,
+        ),
+        Ok(A::MemberTimeoutEnded) => (
+            named(msg::audit_timeout_ended, msg::audit_timeout_ended_unnamed),
+            C::Members,
+        ),
+        Ok(A::NicknameChanged) => (
+            named(msg::audit_nickname, msg::audit_nickname_unnamed),
+            C::Members,
+        ),
+        Ok(A::PictureRemoved) => (
+            named(msg::audit_picture, msg::audit_picture_unnamed),
+            C::Members,
+        ),
+        Ok(A::MemberServerMuted) => (
+            named(msg::audit_server_mute, msg::audit_server_mute_unnamed),
+            C::Members,
+        ),
         Ok(A::MemberServerDeafened) => (
-            named("changed the server deafen of", "a member"),
+            named(msg::audit_server_deafen, msg::audit_server_deafen_unnamed),
             C::Members,
         ),
-        Ok(A::MemberMoved) => (named("moved", "a member"), C::Members),
-        Ok(A::MemberDisconnected) => (named("disconnected", "a member"), C::Members),
-        Ok(A::MessageDeleted) => ("deleted a message".to_owned(), C::Members),
-        Ok(A::MessagePinned) => ("pinned a message".to_owned(), C::Members),
-        Ok(A::MessageUnpinned) => ("unpinned a message".to_owned(), C::Members),
-        Ok(A::JoinCodeCreated) => ("created a join code".to_owned(), C::JoinCodes),
-        Ok(A::JoinCodeRedeemed) => ("joined with a join code".to_owned(), C::JoinCodes),
-        Ok(A::JoinCodeRevoked) => ("revoked a join code".to_owned(), C::JoinCodes),
-        Ok(A::JoinLockout) => (
-            "locked an address out after wrong join codes".to_owned(),
-            C::JoinCodes,
-        ),
-        Ok(A::Unspecified) | Err(()) => (
-            "did something this version does not know".to_owned(),
+        Ok(A::MemberMoved) => (
+            named(msg::audit_moved, msg::audit_moved_unnamed),
             C::Members,
         ),
+        Ok(A::MemberDisconnected) => (
+            named(msg::audit_disconnected, msg::audit_disconnected_unnamed),
+            C::Members,
+        ),
+        Ok(A::MessageDeleted) => (msg::audit_message_deleted().to_owned(), C::Members),
+        Ok(A::MessagePinned) => (msg::audit_message_pinned().to_owned(), C::Members),
+        Ok(A::MessageUnpinned) => (msg::audit_message_unpinned().to_owned(), C::Members),
+        Ok(A::JoinCodeCreated) => (msg::audit_code_created().to_owned(), C::JoinCodes),
+        Ok(A::JoinCodeRedeemed) => (msg::audit_code_used().to_owned(), C::JoinCodes),
+        Ok(A::JoinCodeRevoked) => (msg::audit_code_revoked().to_owned(), C::JoinCodes),
+        Ok(A::JoinLockout) => (msg::audit_lockout().to_owned(), C::JoinCodes),
+        Ok(A::Unspecified) | Err(()) => (msg::audit_unknown().to_owned(), C::Members),
     }
 }
 
@@ -634,7 +709,7 @@ fn audit_entry(data: &PartyData, entry: &v2::AuditEntry) -> AuditEntry {
         audit_words(AuditAction::try_from(entry.action).map_err(|_| ()), target);
     let mut action = vec![AuditPart::Text(words)];
     if !entry.reason.is_empty() {
-        action.push(AuditPart::Text(format!(": {}", entry.reason)));
+        action.push(AuditPart::Text(msg::audit_reason(&entry.reason)));
     }
     AuditEntry {
         actor: if entry.actor_id == 0 {
@@ -778,7 +853,7 @@ fn channel_settings(party: &PartyView<'_>, view: &ViewState, now_ms: i64) -> Cha
         effective: EffectiveCheck {
             avatar: data.avatar(own.user_id, &name),
             permission: copy_of(permission)
-                .map(|copy| copy.label.to_owned())
+                .map(|copy| (copy.label)().to_owned())
                 .unwrap_or_default(),
             allowed,
             reason: row.map_or_else(String::new, |row| {
@@ -885,7 +960,7 @@ fn explain(
 ) -> String {
     let name = PartyData::name_of(member);
     if data.owner_id != 0 && member.user_id == data.owner_id {
-        return "Decided by owning the party".to_owned();
+        return msg::decided_by_owning().to_owned();
     }
     let held: Vec<&v2::Role> = data
         .roles_by_rank()
@@ -899,13 +974,13 @@ fn explain(
         .iter()
         .find(|role| grants(role, Permissions::ADMINISTRATOR))
     {
-        return format!("Decided by the Administrator permission of {}", role.name);
+        return msg::decided_by_administrator(&role.name);
     }
     if !allowed
         && member.timeout_until_ms != 0
         && u64::try_from(now_ms).unwrap_or(0) < member.timeout_until_ms
     {
-        return format!("Decided by the timeout of {name}");
+        return msg::decided_by_timeout(name);
     }
     // An override decides when it says what the outcome is.
     let says = |overwrite: &v2::Overwrite| {
@@ -924,27 +999,25 @@ fn explain(
             .filter(|overwrite| says(overwrite))
     };
     if of(Target::UserId(member.user_id)).is_some() {
-        return format!("Decided by the override for {name} in this channel");
+        return msg::decided_by_member_override(name);
     }
     for role in &held {
         if role.id != data.everyone_role_id && of(Target::RoleId(role.id)).is_some() {
-            return format!("Decided by the {} override in this channel", role.name);
+            return msg::decided_by_role_override(&role.name);
         }
     }
     if of(Target::RoleId(data.everyone_role_id)).is_some() {
-        return "Decided by the everyone override in this channel".to_owned();
+        return msg::decided_by_everyone_override().to_owned();
     }
     if allowed {
         match held.iter().find(|role| grants(role, permission)) {
-            Some(role) if role.id == data.everyone_role_id => {
-                "Decided by what everyone may do".to_owned()
-            }
-            Some(role) => format!("Decided by the role {}", role.name),
-            None => format!("Decided by the roles of {name}"),
+            Some(role) if role.id == data.everyone_role_id => msg::decided_by_everyone().to_owned(),
+            Some(role) => msg::decided_by_role(&role.name),
+            None => msg::decided_by_roles(name),
         }
     } else if held.iter().any(|role| grants(role, permission)) {
-        format!("Decided by the roles of {name}")
+        msg::decided_by_roles(name)
     } else {
-        format!("No role of {name} grants it")
+        msg::decided_by_none(name)
     }
 }

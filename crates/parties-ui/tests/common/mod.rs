@@ -9,6 +9,9 @@
 
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
 
+pub mod audit;
+pub mod screens;
+
 use std::time::{Duration, Instant};
 
 use lurq::{

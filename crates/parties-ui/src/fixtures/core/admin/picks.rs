@@ -8,6 +8,7 @@ use crate::model::{
     AuditCategory, ChannelOverride, PartyAdmin, PickMark, PickPurpose, PickRow, Picker, Prompt,
     RoleHolder, RoleId, RoleKind, ShellState, UserId,
 };
+use crate::msg;
 
 fn show(state: &mut ShellState, purpose: PickPurpose, rows: Vec<PickRow>) {
     state.prompt = Some(Prompt::Pick(Picker {
@@ -83,10 +84,7 @@ pub(in crate::fixtures::core) fn ask_member_roles(state: &mut ShellState, user: 
         .map(|role| PickRow {
             id: role.id.0,
             name: role.name.clone(),
-            detail: match role.member_count {
-                1 => "1 member".to_owned(),
-                count => format!("{count} members"),
-            },
+            detail: msg::picker_role_members(role.member_count),
             mark: PickMark::Role(role.color),
             checked: holds(admin, role.id, user),
             locked: false,

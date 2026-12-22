@@ -853,6 +853,13 @@ impl ViewState {
         };
     }
 
+    /// The texts are in another language from now on. A dialog that asks for
+    /// something may hold the label of a choice, which is looked up when it
+    /// is answered and would not be found any more: it closes.
+    pub fn language_changed(&mut self) {
+        self.prompt = None;
+    }
+
     /// Takes what the toolkit changed by itself since `seen`: the texts of
     /// the inputs, the values of the sliders, and the menus a press outside
     /// them closed. `seen` is what the toolkit held when the core last

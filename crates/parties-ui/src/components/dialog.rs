@@ -26,7 +26,7 @@ use lurq::{
 use super::{
     camera_menu, join_dialog, key_dialog, layer_host, music_menu, picture_crop, prompts,
     share_picker,
-    surface::{FILL, glass, scrollbar},
+    surface::{FILL, glass, glass_fitted, scrollbar},
     tokens, trust_dialog,
 };
 use crate::{
@@ -107,7 +107,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("join-dialog", join_dialog::size(&dialog)),
+                ("join-dialog", join_dialog::size(&dialog), Height::AtLeast),
                 join_dialog::content(&tokens, &model, &dialog, &field),
             )
         } else if let Some(trust) = model.trust() {
@@ -115,7 +115,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("trust-dialog", trust_dialog::size(&trust)),
+                ("trust-dialog", trust_dialog::size(&trust), Height::AtLeast),
                 trust_dialog::content(&tokens, &model, &trust),
             )
         } else if let Some(dialog) = key {
@@ -123,7 +123,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("key-dialog", key_dialog::size(&dialog)),
+                ("key-dialog", key_dialog::size(&dialog), Height::AtLeast),
                 key_dialog::content(&tokens, &model, &dialog),
             )
         } else if let Some(crop) = model.crop() {
@@ -134,7 +134,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("picture-crop", size),
+                ("picture-crop", size, Height::Given),
                 picture_crop::content(&tokens, &model, &crop, size.1),
             )
         } else if let Some(share) = model.share() {
@@ -144,7 +144,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("share-dialog", size),
+                ("share-dialog", size, Height::Given),
                 share_picker::content(&tokens, &model, &share, size.1),
             )
         } else if let Some(menu) = model.camera_menu() {
@@ -152,7 +152,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("camera-menu", camera_menu::size(&menu)),
+                ("camera-menu", camera_menu::size(&menu), Height::AtLeast),
                 camera_menu::content(&tokens, &model, &menu),
             )
         } else if let Some(menu) = model.music_menu() {
@@ -160,7 +160,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("music-menu", music_menu::size(&menu)),
+                ("music-menu", music_menu::size(&menu), Height::AtLeast),
                 music_menu::content(&tokens, &model, &menu),
             )
         } else if let Some(prompt) = prompt {
@@ -169,7 +169,7 @@ impl Component for DialogLayer {
                 &tokens,
                 &model,
                 window,
-                ("prompt", prompts::size(&prompt)),
+                ("prompt", prompts::size(&prompt), Height::AtLeast),
                 prompts::content(&tokens, &model, &prompt, &roles),
             )
         } else {
@@ -178,6 +178,15 @@ impl Component for DialogLayer {
         };
         layer_host(Some(shown.into()))
     }
+}
+
+/// What the height of a dialog is to its content.
+enum Height {
+    /// The room there is: the content lays itself out in it.
+    Given,
+    /// The height of the content in English, and more where a sentence of
+    /// another language takes another line.
+    AtLeast,
 }
 
 /// Whether the dialog of this name has a text field for the keyboard
@@ -206,21 +215,26 @@ fn room(window: (f32, f32)) -> (f32, f32) {
 /// given that room and lay themselves out in it; any other that would
 /// not fit, whatever it holds, scrolls inside its glass, so that nothing
 /// of it is out of reach.
+///
+/// The others are as high as they are when each of their sentences takes
+/// the lines it takes in English. Where a sentence takes one more, the
+/// dialog grows at its lower edge ([`Height::AtLeast`]).
 fn layer(
     tokens: &Tokens,
     model: &ShellModel,
     window: (f32, f32),
-    (id, size): (&'static str, (f32, f32)),
+    (id, size, high): (&'static str, (f32, f32), Height),
     content: impl Into<Element>,
 ) -> Stack {
     let beside = model.clone();
     let room = room(window);
     let (width, height) = (size.0.min(room.0), size.1.min(room.1));
-    let content: Element = if height < size.1 || width < size.0 {
+    let scrolls = height < size.1 || width < size.0;
+    let content: Element = if scrolls {
         ScrollVertical::new(
             Column::new()
                 .width(size.0.min(room.0))
-                .height(size.1)
+                .min_height(size.1)
                 .child(content),
         )
         .scrollbar(scrollbar(tokens))
@@ -237,6 +251,20 @@ fn layer(
         .round()
         .max(TITLE_BAR_HEIGHT + DIALOG_MARGIN.min((window.1 - TITLE_BAR_HEIGHT - height) / 2.0))
         .max(TITLE_BAR_HEIGHT);
+    let surface = Glass {
+        radius: RADIUS_PANEL,
+        ..tokens.menu
+    };
+    let panel = match high {
+        Height::AtLeast if !scrolls => glass_fitted(&surface, content)
+            .absolute_position(x, y)
+            .width(width)
+            .min_height(height)
+            .max_height(room.1),
+        _ => glass(&surface, content).absolute(x, y, width, height),
+    }
+    .id(id)
+    .key(id);
     let motion = tokens.motion;
     Stack::new()
         .id("dialog-layer")
@@ -265,19 +293,10 @@ fn layer(
                 }),
         )
         .child(
-            glass(
-                &Glass {
-                    radius: RADIUS_PANEL,
-                    ..tokens.menu
-                },
-                content,
-            )
-            .id(id)
-            .key(id)
-            .absolute(x, y, width, height)
-            .entering(motion, Enter::Dialog)
-            .leaving(motion, Exit::Dialog)
-            // A press inside the dialog is not a press on the scrim.
-            .on_click(|event: MouseEvent| event.stop_propagation()),
+            panel
+                .entering(motion, Enter::Dialog)
+                .leaving(motion, Exit::Dialog)
+                // A press inside the dialog is not a press on the scrim.
+                .on_click(|event: MouseEvent| event.stop_propagation()),
         )
 }

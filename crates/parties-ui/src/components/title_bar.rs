@@ -26,6 +26,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{PartyIcon, PartyTab, Switcher, View},
+    msg,
     theme::{
         Animated, Enter, TextRole, Tokens, metrics::TITLE_BAR_HEIGHT, motion, tokens::RADIUS_CHIP,
         typography::text,
@@ -96,14 +97,7 @@ fn update_chip(tokens: &Tokens, model: &ShellModel, version: &str) -> Row {
         tokens.switcher
     )
     .child(icon(Icon::Update, 16.0, tokens.accent))
-    .child(
-        text(
-            TextRole::Label,
-            tokens.text,
-            &format!("Update {version} is ready"),
-        )
-        .id("update-text"),
-    )
+    .child(text(TextRole::Label, tokens.text, &msg::update_ready(version)).id("update-text"))
     .child(
         Row::new()
             .id("update-restart")
@@ -119,7 +113,7 @@ fn update_chip(tokens: &Tokens, model: &ShellModel, version: &str) -> Row {
             .child(text(
                 TextRole::CaptionStrong,
                 tokens.on_accent,
-                "Restart to update",
+                msg::common_restart_to_update(),
             )),
     )
 }
@@ -145,7 +139,7 @@ fn brand(tokens: &Tokens, model: &ShellModel) -> Row {
                 .on_click(model.command(Command::CycleLight))
                 .child(icon(Icon::Brand, 13.0, tokens.on_accent)),
         )
-        .child(text(TextRole::Heading, tokens.text, "Parties"))
+        .child(text(TextRole::Heading, tokens.text, crate::l10n::APP))
 }
 
 const fn party_icon(icon: PartyIcon) -> Icon {
@@ -173,15 +167,20 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
     )
     .backdrop_blur(tokens.switcher_blur)
     .child(
-        view_item(tokens, Icon::Home, "Home", switcher.view == View::Home)
-            .id("switch-home")
-            .on_click(model.command(Command::ShowView(View::Home))),
+        view_item(
+            tokens,
+            Icon::Home,
+            msg::title_home(),
+            switcher.view == View::Home,
+        )
+        .id("switch-home")
+        .on_click(model.command(Command::ShowView(View::Home))),
     )
     .child(
         view_item(
             tokens,
             Icon::Settings,
-            "Settings",
+            msg::title_settings(),
             switcher.view == View::Settings,
         )
         .id("switch-settings")

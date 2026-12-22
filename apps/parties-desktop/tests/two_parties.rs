@@ -36,12 +36,15 @@ async fn let_go(fakes: &Fakes) {
 /// Joins the party of `code` through the join dialog, and returns its id
 /// once it is in front.
 async fn join(model: &parties_ui::ShellModel, code: &str, parties: usize) -> PartyId {
+    let before = model.snapshot().switcher.view;
     model.dispatch(Command::JoinWithCode);
     model.join_code_dialog_signal().set(code.to_owned());
     model.dispatch(Command::ContinueJoin);
     let state = shows(model, "the party in front", |state| {
+        // A party is in the list a moment before it comes to the front.
         state.home.parties.len() == parties
             && matches!(state.switcher.view, View::Party(_))
+            && state.switcher.view != before
             && !state.voice_rooms.is_empty()
     })
     .await;

@@ -15,6 +15,7 @@ pub use self::{
     core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
 };
+use crate::{l10n, msg};
 use crate::{
     model::{
         Access, AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice,
@@ -128,6 +129,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         backdrop_blur: true,
         show_chat_images: true,
         reduce_motion: false,
+        language: parties_l10n::language(),
         switcher: Switcher {
             view: View::Party(NIGHT_SHIFT),
             parties: vec![
@@ -190,7 +192,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     PartyIcon::Shield,
                     "guild.example.org:7800",
                     PartyLink::Offline {
-                        last_seen: "3 days ago".to_owned(),
+                        last_seen: msg::ago_days(3),
                     },
                 ),
                 party_card(
@@ -270,12 +272,15 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         video: VideoSettings {
             camera: "Logitech C920 HD Pro".to_owned(),
             camera_resolution: "1280 \u{d7} 720 (720p)".to_owned(),
-            camera_frame_rate: "30 fps".to_owned(),
+            camera_frame_rate: msg::common_fps(30),
             camera_preview: false,
             codec: CodecChoice::Automatic,
-            encoder: "AV1 with NVENC (GeForce RTX 4070), hardware".to_owned(),
+            encoder: msg::encoder_of_codec(
+                "AV1",
+                &msg::encoder_hardware_on("NVENC", "GeForce RTX 4070"),
+            ),
             share_resolution: "Same as source (2560 \u{d7} 1440)".to_owned(),
-            share_frame_rate: "60 fps".to_owned(),
+            share_frame_rate: msg::common_fps(60),
             share_bitrate_mbps: 8,
             share_bitrate_limit_mbps: None,
             share_height_limit: None,
@@ -289,7 +294,8 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                 AppSwitch::StartWithSystem,
                 AppSwitch::CloseToTray,
             ],
-            notification_sound: "Soft chime".to_owned(),
+            language: (l10n::languages().len() > 1).then(|| l10n::name(parties_l10n::language())),
+            notification_sound: msg::app_sound_chime().to_owned(),
             sounds: true,
             sound_volume: 100,
             do_not_disturb: false,
@@ -299,7 +305,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         },
         storage: StorageSettings {
             picture_limit: StorageSettings::limit_label(256),
-            pictures_kept: "38.2 MB in 412 pictures".to_owned(),
+            pictures_kept: msg::storage_pictures_kept(412, "38.2 MB"),
             can_clear: true,
             keeps_pictures: true,
         },
@@ -369,9 +375,15 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         members: MemberList {
             groups: vec![
                 MemberGroup {
-                    title: "Owner".to_owned(),
+                    title: msg::role_owner().to_owned(),
                     count: None,
-                    members: vec![member(1, "tuxick", &tuxick, Presence::Online, "In General")],
+                    members: vec![member(
+                        1,
+                        "tuxick",
+                        &tuxick,
+                        Presence::Online,
+                        &msg::member_in_room("General"),
+                    )],
                 },
                 MemberGroup {
                     title: "Moderators".to_owned(),
@@ -387,21 +399,45 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                                 "Speaking in General",
                             )
                         },
-                        member(3, "Sara", &sara, Presence::Online, "In General"),
+                        member(
+                            3,
+                            "Sara",
+                            &sara,
+                            Presence::Online,
+                            &msg::member_in_room("General"),
+                        ),
                     ],
                 },
                 MemberGroup {
-                    title: "Online".to_owned(),
+                    title: msg::party_stat_online().to_owned(),
                     count: Some(4),
                     members: vec![
-                        member(4, "ivan", &ivan, Presence::Online, "Sharing a screen"),
-                        member(5, "Maks", &maks, Presence::Online, "In General"),
-                        member(6, "Maya", &maya, Presence::Online, "In Late night"),
+                        member(
+                            4,
+                            "ivan",
+                            &ivan,
+                            Presence::Online,
+                            msg::member_sharing_screen(),
+                        ),
+                        member(
+                            5,
+                            "Maks",
+                            &maks,
+                            Presence::Online,
+                            &msg::member_in_room("General"),
+                        ),
+                        member(
+                            6,
+                            "Maya",
+                            &maya,
+                            Presence::Online,
+                            &msg::member_in_room("Late night"),
+                        ),
                         member(7, "Liam", &liam, Presence::Idle, "Idle, 12 min"),
                     ],
                 },
                 MemberGroup {
-                    title: "Offline".to_owned(),
+                    title: msg::members_filter_offline().to_owned(),
                     count: Some(24),
                     members: vec![
                         member(
@@ -409,10 +445,22 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                             "Nadia",
                             &nadia,
                             Presence::Offline,
-                            "Last seen 2 hours ago",
+                            &msg::member_last_seen(&msg::ago_hours(2)),
                         ),
-                        member(9, "Oleg", &oleg, Presence::Offline, "Last seen yesterday"),
-                        member(10, "Kai", &kai, Presence::Offline, "Last seen 3 days ago"),
+                        member(
+                            9,
+                            "Oleg",
+                            &oleg,
+                            Presence::Offline,
+                            &msg::member_last_seen(msg::ago_yesterday()),
+                        ),
+                        member(
+                            10,
+                            "Kai",
+                            &kai,
+                            Presence::Offline,
+                            &msg::member_last_seen(&msg::ago_days(3)),
+                        ),
                     ],
                 },
             ],
@@ -505,7 +553,7 @@ pub fn glass_home_with(pictures: &Pictures, count: usize) -> ShellState {
                 latency_ms: 20 + u32::try_from(at).unwrap_or(0) * 3 % 80,
             },
             1 => PartyLink::Offline {
-                last_seen: format!("{} days ago", at % 6 + 2),
+                last_seen: msg::ago_days(at % 6 + 2),
             },
             2 => PartyLink::Reachable {
                 online: None,
@@ -765,7 +813,7 @@ pub(crate) const MUSIC_APPLICATIONS: [&str; 3] = ["Spotify", "foobar2000", "Fire
 /// `room`: everything the machine plays is chosen.
 pub(crate) fn music_menu(room: &str) -> MusicMenu {
     let sources: Vec<MusicChoice> = (1..)
-        .zip(std::iter::once("Everything this PC plays").chain(MUSIC_APPLICATIONS))
+        .zip(std::iter::once(msg::music_everything()).chain(MUSIC_APPLICATIONS))
         .map(|(id, name)| MusicChoice {
             id,
             name: name.to_owned(),
@@ -896,7 +944,7 @@ pub(crate) fn passkey_links() -> Vec<PartyLinkLine> {
 pub(crate) fn passkey_wait() -> KeyWait {
     KeyWait {
         kind: KeyKind::Passkey,
-        title: "Unlock with your passkey".to_owned(),
+        title: msg::key_wait_unlock_passkey().to_owned(),
         line: "Windows Hello is asking for your face, fingerprint or PIN".to_owned(),
         note: "Needed once on this PC".to_owned(),
         another_key: true,
@@ -907,7 +955,7 @@ pub(crate) fn passkey_wait() -> KeyWait {
 pub(crate) fn hardware_key_wait() -> KeyWait {
     KeyWait {
         kind: KeyKind::HardwareKey,
-        title: "Touch your security key".to_owned(),
+        title: msg::key_wait_touch().to_owned(),
         line: "YubiKey 5C NFC is blinking".to_owned(),
         note: "Signing in to Night Shift".to_owned(),
         another_key: false,
@@ -1034,10 +1082,10 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
         sources,
         selected,
         resolution: "1440p".to_owned(),
-        frame_rate: "60 fps".to_owned(),
+        frame_rate: msg::common_fps(60),
         codec: "Automatic (AV1)".to_owned(),
         share_audio: true,
-        audio_scope: "This window only".to_owned(),
+        audio_scope: msg::share_sound_window().to_owned(),
         // As in the live window: the sound follows from what is shared, and
         // is no choice.
         audio_scope_fixed: true,
@@ -1060,7 +1108,7 @@ pub fn glass_notices(pictures: &Pictures) -> ShellState {
     state.reconnecting = Some(Reconnecting {
         party: "Night Shift".to_owned(),
         attempt: 2,
-        next_try: "in 4 s".to_owned(),
+        next_try: msg::in_seconds(4),
         rejoin: Some("General".to_owned()),
     });
     let toast = |id, kind, text: &str| Toast {
@@ -1069,7 +1117,7 @@ pub fn glass_notices(pictures: &Pictures) -> ShellState {
         text: text.to_owned(),
     };
     state.toasts = vec![
-        toast(1, ToastKind::Done, "Join code copied"),
+        toast(1, ToastKind::Done, msg::copied_join_code()),
         toast(
             2,
             ToastKind::Member(Avatar::monogram("Nadia")),
@@ -1112,7 +1160,7 @@ pub fn glass_key_changed(pictures: &Pictures) -> ShellState {
         address: FIXTURE_PARTY_ADDRESS.to_owned(),
         kind: TrustKind::KeyChanged {
             known: "71:08:BB:6E:20:91:4F:3A".to_owned(),
-            trusted_since: "14 Mar 2026".to_owned(),
+            trusted_since: msg::date(14, 3, 2026),
             presented: "C4:1D:07:E2:9A:55:B0:6F".to_owned(),
         },
     });
@@ -1210,7 +1258,7 @@ fn clips_chat(
 ) -> Chat {
     let scoreboard = "Final scoreboard from last night. The 1v3 at the end still makes no sense.";
     let items = vec![
-        ChatItem::DayDivider("Today".to_owned()),
+        ChatItem::DayDivider(msg::day_today().to_owned()),
         ChatItem::from(Message {
             pinned: true,
             attachments: vec![Attachment::Image {
@@ -1325,7 +1373,7 @@ fn other_chat(channel: &TextChannel) -> Chat {
             &channel.name,
             topic,
             vec![
-                ChatItem::DayDivider("Today".to_owned()),
+                ChatItem::DayDivider(msg::day_today().to_owned()),
                 ChatItem::from(message(
                     100 + channel.id.0,
                     "Sara",

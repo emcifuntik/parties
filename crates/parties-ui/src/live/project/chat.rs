@@ -49,12 +49,14 @@ use super::super::text;
 use super::super::view::{Drawer, Picked, ViewState};
 use super::admin::resolve;
 use super::party::PartyView;
+use crate::l10n::{Part, split_stressed, stressed};
 use crate::model::{
     Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind,
     MentionPicker, MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction,
     ReplyDraft, ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload, UserId,
     mention_order, name_matches,
 };
+use crate::msg;
 
 /// What a mention of everyone reads in the text of a message. The
 /// protocol gives it no place of its own: the flag of the message is what
@@ -131,8 +133,8 @@ pub(in crate::live) fn chat_permissions(
 /// has, and one the session does not mirror, has no name to show.
 pub(in crate::live) fn author_name(data: &PartyData, user_id: u64) -> String {
     match data.member_name(user_id) {
-        "" if user_id == 0 => "Former member".to_owned(),
-        "" => "Unknown member".to_owned(),
+        "" if user_id == 0 => msg::chat_former_member().to_owned(),
+        "" => msg::chat_unknown_member().to_owned(),
         name => name.to_owned(),
     }
 }
@@ -304,7 +306,7 @@ pub(in crate::live) fn mention_rows(
         rows.push(MentionRow {
             target: MentionTarget::Role(RoleId(role.id)),
             name: role.name.clone(),
-            detail: "Role".to_owned(),
+            detail: msg::mention_role().to_owned(),
             avatar: None,
         });
     }
@@ -314,7 +316,7 @@ pub(in crate::live) fn mention_rows(
         rows.push(MentionRow {
             target: MentionTarget::Everyone,
             name: everyone.to_owned(),
-            detail: "Everyone in this channel".to_owned(),
+            detail: msg::mention_everyone().to_owned(),
             avatar: None,
         });
     }
@@ -490,8 +492,7 @@ fn excerpt(data: &PartyData, message: &ChatMessage) -> String {
     if message.text.is_empty() {
         return match message.attachments.len() {
             0 => String::new(),
-            1 => "1 file".to_owned(),
-            files => format!("{files} files"),
+            files => msg::chat_files(files),
         };
     }
     shown_text(&message.text, data)
@@ -535,19 +536,19 @@ fn system_line(
 ) -> Option<SystemLine> {
     let parts = match notice.kind? {
         system_notice::Kind::MemberJoined(joined) => {
-            let mut parts = vec![SystemPart::Name(author_name(data, joined.user_id))];
-            if joined.join_code_creator_id == 0 {
-                parts.push(SystemPart::Text(" joined".to_owned()));
+            let member = stressed(&author_name(data, joined.user_id));
+            split_stressed(&if joined.join_code_creator_id == 0 {
+                msg::chat_joined(&member)
             } else {
-                parts.push(SystemPart::Text(
-                    " joined with a join code from ".to_owned(),
-                ));
-                parts.push(SystemPart::Name(author_name(
-                    data,
-                    joined.join_code_creator_id,
-                )));
-            }
-            parts
+                let creator = author_name(data, joined.join_code_creator_id);
+                msg::chat_joined_with_code(&member, &stressed(&creator))
+            })
+            .into_iter()
+            .map(|part| match part {
+                Part::Stressed(name) => SystemPart::Name(name),
+                Part::Plain(text) => SystemPart::Text(text),
+            })
+            .collect()
         }
     };
     Some(SystemLine {
@@ -562,7 +563,7 @@ fn reply_reference(data: &PartyData, reply: &v2::ReplyReference) -> ReplyReferen
         return ReplyReference {
             author: String::new(),
             avatar: Avatar::monogram(""),
-            excerpt: "The message was deleted".to_owned(),
+            excerpt: msg::chat_quoted_deleted().to_owned(),
         };
     }
     let author = author_name(data, reply.author_id);
@@ -570,7 +571,7 @@ fn reply_reference(data: &PartyData, reply: &v2::ReplyReference) -> ReplyReferen
         avatar: data.avatar(reply.author_id, &author),
         author,
         excerpt: if reply.excerpt.is_empty() && reply.has_attachments {
-            "A file".to_owned()
+            msg::chat_quoted_file().to_owned()
         } else {
             shown_text(&reply.excerpt, data)
         },

@@ -2,6 +2,8 @@
 //! opens. A camera is a stream of its own, next to a screen the user may
 //! share, and is never chosen in the share dialog.
 
+use crate::msg;
+
 /// The camera menu, while it is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CameraMenu {
@@ -35,8 +37,8 @@ impl CameraMenu {
     pub fn empty_line(&self) -> Option<&'static str> {
         match (self.cameras.is_empty(), self.looking) {
             (false, _) => None,
-            (true, true) => Some("Looking for cameras"),
-            (true, false) => Some("No camera found on this PC"),
+            (true, true) => Some(msg::camera_looking()),
+            (true, false) => Some(msg::camera_none()),
         }
     }
 }

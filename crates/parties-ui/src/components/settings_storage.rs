@@ -11,7 +11,7 @@
 
 use lurq::{
     components::{Row, Stack},
-    node::Element,
+    node::{Element, dimension::Dimension},
 };
 
 use super::{
@@ -23,11 +23,12 @@ use super::{
 use crate::{
     commands::Command,
     model::{ListField, StorageSettings},
+    msg,
     theme::{TextRole, Tokens},
     view_model::ShellModel,
 };
 
-/// Width of the list of limits: a limit is a few characters.
+/// Least width of the list of limits: a limit is a few characters.
 const LIMIT_WIDTH: f32 = 148.0;
 /// Height of the line under the settings of the card.
 const FOOTNOTE: f32 = 16.0;
@@ -54,7 +55,8 @@ fn picture_cache(tokens: &Tokens, model: &ShellModel, storage: &StorageSettings)
         Icon::Storage,
         &storage.picture_limit,
     )
-    .width(LIMIT_WIDTH)
+    .width(Dimension::Auto)
+    .min_width(LIMIT_WIDTH)
     .height(TALL_ROW);
     let limit = if storage.keeps_pictures {
         opens_list(model, ListField::PictureCacheLimit, limit)
@@ -62,36 +64,25 @@ fn picture_cache(tokens: &Tokens, model: &ShellModel, storage: &StorageSettings)
         unavailable(limit)
     };
 
-    let clear = icon_text_button(tokens, Icon::Trash, "Clear").id("storage-clear-pictures");
+    let clear =
+        icon_text_button(tokens, Icon::Trash, msg::storage_clear()).id("storage-clear-pictures");
     let clear = if storage.can_clear {
         clear.on_click(model.command(Command::ClearPictureCache))
     } else {
         unavailable(clear)
     };
 
-    let footnote = note(
-        tokens.text_muted,
-        "Encrypted with a key each party gives when you enter. Without the party they cannot be read.",
-    )
-    .id("storage-pictures-note");
+    let footnote = note(tokens.text_muted, msg::storage_encrypted()).id("storage-pictures-note");
 
     described_settings_card(
         tokens,
         "settings-picture-cache",
-        (
-            "Picture cache",
-            Some(
-                "Profile pictures and chat images you have seen, kept so they show at once next time.",
-            ),
-        ),
+        (msg::storage_pictures(), Some(msg::storage_pictures_hint())),
         vec![
             (
                 setting(
                     tokens,
-                    (
-                        "Keep up to",
-                        "When full, the pictures you have not seen for the longest go first.",
-                    ),
+                    (msg::storage_keep(), msg::storage_keep_hint()),
                     TextRole::Caption,
                     limit,
                     TALL_ROW,
@@ -102,7 +93,7 @@ fn picture_cache(tokens: &Tokens, model: &ShellModel, storage: &StorageSettings)
             (
                 setting(
                     tokens,
-                    ("In use", &storage.pictures_kept),
+                    (msg::storage_in_use(), &storage.pictures_kept),
                     TextRole::Caption,
                     clear,
                     TALL_ROW,

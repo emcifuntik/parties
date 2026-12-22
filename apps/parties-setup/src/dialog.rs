@@ -5,6 +5,7 @@
 
 use parties_setup::run::Talk;
 use parties_setup::system::StillRuns;
+use parties_setup::texts::{self, Question};
 use parties_update::Version;
 use windows::Win32::UI::Controls::{
     TASKDIALOG_BUTTON, TASKDIALOG_COMMON_BUTTON_FLAGS, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON,
@@ -34,6 +35,7 @@ impl Dialog<'_> {
     /// the check box. A dialog that cannot be shown is one that was
     /// cancelled.
     fn show(&self) -> (i32, bool) {
+        // The name of the program, the same in every language.
         let window = HSTRING::from("Parties");
         let title = HSTRING::from(self.title);
         let text = HSTRING::from(self.text);
@@ -83,64 +85,34 @@ impl Dialog<'_> {
 /// The dialogs of the installer.
 pub struct Dialogs;
 
-impl Talk for Dialogs {
-    fn ask_install(&self, version: &Version, before: Option<&Version>) -> Option<bool> {
-        let (title, text, go) = match before {
-            None => (
-                format!("Install Parties {version}?"),
-                "It is installed for you alone. Parties opens when it is done.".to_owned(),
-                "Install",
-            ),
-            Some(before) if before == version => (
-                format!("Repair Parties {version}?"),
-                "This version is installed already. Its files are written anew; your \
-                 parties and settings stay as they are."
-                    .to_owned(),
-                "Repair",
-            ),
-            Some(before) => (
-                format!("Update Parties to {version}?"),
-                format!(
-                    "Version {before} is installed. Parties closes for the update and opens \
-                     again; your parties and settings stay as they are."
-                ),
-                "Update",
-            ),
-        };
-        let (pressed, start_with_system) = Dialog {
-            title: &title,
-            text: &text,
-            go: Some(go),
+impl Dialogs {
+    /// Asks. `Some` is the button that goes ahead, with the check box.
+    fn ask(&self, question: &Question) -> Option<bool> {
+        let (pressed, chosen) = Dialog {
+            title: &question.title,
+            text: &question.text,
+            go: Some(question.go),
             buttons: TDCBF_CANCEL_BUTTON,
-            // An update leaves the setting the user made alone.
-            choice: before.is_none().then_some("Start Parties when I sign in"),
+            choice: question.choice,
         }
         .show();
-        (pressed == GO).then_some(start_with_system)
+        (pressed == GO).then_some(chosen)
+    }
+}
+
+impl Talk for Dialogs {
+    fn ask_install(&self, version: &Version, before: Option<&Version>) -> Option<bool> {
+        self.ask(&texts::ask_install(version, before))
     }
 
     fn ask_uninstall(&self) -> Option<bool> {
-        let (pressed, remove_data) = Dialog {
-            title: "Remove Parties?",
-            text: "Your identity, your parties and your settings stay on this computer unless \
-                   you remove them too. An identity that is removed comes back only with its \
-                   recovery phrase or its key.",
-            go: Some("Remove"),
-            buttons: TDCBF_CANCEL_BUTTON,
-            choice: Some("Remove my identity and all data as well"),
-        }
-        .show();
-        (pressed == GO).then_some(remove_data)
+        self.ask(&texts::ask_uninstall())
     }
 
     fn still_runs(&self, runs: StillRuns) -> bool {
-        let text = if runs.in_call {
-            "You are in a call. Leave it and close Parties, then try again."
-        } else {
-            "Close Parties, then try again. It may be in the notification area next to the clock."
-        };
+        let (title, text) = texts::still_runs(runs);
         let (pressed, _) = Dialog {
-            title: "Parties is still running",
+            title,
             text,
             buttons: TDCBF_RETRY_BUTTON | TDCBF_CANCEL_BUTTON,
             ..Dialog::default()

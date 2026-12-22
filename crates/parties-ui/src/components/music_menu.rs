@@ -27,15 +27,16 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     party_settings::{plain_button, primary_button},
-    surface::{FILL, scrollbar, surfaced},
+    surface::{FILL, scrollbar, sentence, surfaced},
 };
 use crate::{
     commands::Command,
     model::{MusicChoice, MusicHeard, MusicMenu, RoomMember, RoomStream, StreamSource},
+    msg,
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
-        typography::text,
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -153,9 +154,9 @@ fn sources(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> Element {
                     TextRole::Label,
                     tokens.text,
                     if menu.looking {
-                        "Looking for what plays sound"
+                        msg::music_looking()
                     } else {
-                        "Nothing to share was found"
+                        msg::music_nothing_found()
                     },
                 )
                 .id("music-empty-line"),
@@ -199,14 +200,15 @@ fn sources(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> Element {
 pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> Column {
     let column = Column::new()
         .width(FILL)
-        .height(FILL)
         .padding(PADDING)
         .child(
             Row::new()
                 .width(FILL)
                 .height(24.0)
                 .align_items(Alignment::Center)
-                .child(text(TextRole::HeadingPage, tokens.text, "Share music").id("music-title"))
+                .child(
+                    text(TextRole::HeadingPage, tokens.text, msg::music_title()).id("music-title"),
+                )
                 .child(Spacer::new().flex(1.0))
                 .child(
                     icon_button(
@@ -222,33 +224,25 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> 
                 ),
         )
         .child(Spacer::new().height(6.0))
-        .child(
-            Row::new()
-                .height(20.0)
-                .align_items(Alignment::Center)
-                .child(
-                    text(
-                        TextRole::Body,
-                        tokens.text_secondary,
-                        &format!("Everyone in {} will hear it.", menu.room),
-                    )
-                    .id("music-room"),
-                ),
-        )
+        .child(sentence(
+            20.0,
+            paragraph(
+                TextRole::Body,
+                tokens.text_secondary,
+                &msg::music_everyone_hears(&menu.room),
+            )
+            .id("music-room"),
+        ))
         .child(Spacer::new().height(4.0))
-        .child(
-            Row::new()
-                .height(18.0)
-                .align_items(Alignment::Center)
-                .child(
-                    text(
-                        TextRole::Caption,
-                        tokens.text_muted,
-                        "Your microphone and the voices of the room are not part of it.",
-                    )
-                    .id("music-left-out"),
-                ),
-        )
+        .child(sentence(
+            18.0,
+            paragraph(
+                TextRole::Caption,
+                tokens.text_muted,
+                msg::music_without_voices(),
+            )
+            .id("music-left-out"),
+        ))
         .child(Spacer::new().height(16.0))
         .child(sources(tokens, model, menu));
     let mut buttons = Row::new()
@@ -257,14 +251,14 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> 
         .spacing(11.0)
         .justify(Justify::End)
         .child(
-            plain_button(tokens, "music-cancel", "Cancel")
+            plain_button(tokens, "music-cancel", msg::common_cancel())
                 .height(FIELD)
                 .on_click(model.command(Command::CloseMusicMenu)),
         );
     // Without something chosen there is nothing to start.
     if menu.chosen().is_some() {
         buttons = buttons.child(
-            primary_button(tokens, "music-start", Some(Icon::Music), "Share music")
+            primary_button(tokens, "music-start", Some(Icon::Music), msg::music_start())
                 .height(FIELD)
                 .on_click(model.command(Command::StartMusic)),
         );
@@ -321,7 +315,7 @@ fn tile_controls(
         .align_items(Alignment::Start);
     if own {
         return controls.child(
-            plain_button(tokens, format!("{id}-stop"), "Stop")
+            plain_button(tokens, format!("{id}-stop"), msg::music_stop())
                 .height(TILE_BUTTON)
                 .on_click(model.command(Command::ToggleStream(StreamSource::Music))),
         );
@@ -428,7 +422,7 @@ pub(crate) fn tile(
                     .child(text(
                         TextRole::CaptionStrong,
                         tokens.on_accent,
-                        "Live",
+                        msg::common_live(),
                     )),
                 ),
         );
@@ -453,9 +447,9 @@ pub(crate) fn tile(
                         TextRole::Caption,
                         tokens.text_muted,
                         if muted {
-                            "Sharing music, muted for you"
+                            msg::music_sharing_muted()
                         } else {
-                            "Sharing music"
+                            msg::music_sharing()
                         },
                     )
                     .id(format!("{id}-caption"))

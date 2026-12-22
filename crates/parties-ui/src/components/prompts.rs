@@ -20,14 +20,15 @@ use super::{
     qr::qr_code,
     settings::{check_mark, switch},
     settings_voice::field_label,
-    surface::{FILL, scrollbar, surfaced},
+    surface::{FILL, scrollbar, sentence, surfaced},
 };
 use crate::{
     commands::{AdminCommand, Command},
     model::{
         AdminChannel, Confirm, CreateChannel, JoinQr, ListField, NewJoinCode, Nickname, PickMark,
-        PickRow, Picker, Prompt, RenameChannel, Role, SHOWN_ONCE,
+        PickRow, Picker, Prompt, RenameChannel, Role, shown_once,
     },
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
@@ -140,7 +141,7 @@ pub(crate) fn content(
     prompt: &Prompt,
     roles: &[Role],
 ) -> Column {
-    let column = Column::new().width(FILL).height(FILL).padding(PADDING);
+    let column = Column::new().width(FILL).padding(PADDING);
     match prompt {
         Prompt::CreateChannel(create) => create_channel(tokens, model, column, create),
         Prompt::RenameChannel(rename) => rename_channel(tokens, model, column, rename),
@@ -201,7 +202,7 @@ fn buttons(tokens: &Tokens, model: &ShellModel, accept: impl Into<Element>) -> R
         .spacing(8.0)
         .justify(Justify::End)
         .child(
-            plain_button(tokens, "prompt-cancel", "Cancel")
+            plain_button(tokens, "prompt-cancel", msg::common_cancel())
                 .on_click(model.command(Command::CancelPrompt)),
         )
         .child(accept)
@@ -227,12 +228,16 @@ fn create_channel(
     create: &CreateChannel,
 ) -> Column {
     let (heading, glyph, placeholder) = if create.voice {
-        ("Create a voice room", Icon::Speaker, "The name of the room")
+        (
+            msg::prompt_create_room(),
+            Icon::Speaker,
+            msg::prompt_room_placeholder(),
+        )
     } else {
         (
-            "Create a text channel",
+            msg::prompt_create_channel(),
             Icon::Hash,
-            "the-name-of-the-channel",
+            msg::prompt_channel_placeholder(),
         )
     };
     let column = column
@@ -240,14 +245,14 @@ fn create_channel(
         .child(Spacer::new().height(16.0))
         .child(labelled(
             tokens,
-            "Name",
+            msg::prompt_name(),
             name_field(tokens, model, glyph, placeholder),
         ))
         .child(Spacer::new().height(16.0));
     let column = if create.voice {
         column.child(labelled(
             tokens,
-            "User limit",
+            msg::prompt_user_limit(),
             opens_list(
                 model,
                 ListField::NewRoomUserLimit,
@@ -270,11 +275,11 @@ fn create_channel(
                 Column::new()
                     .flex(1.0)
                     .spacing(2.0)
-                    .child(text(TextRole::Label, tokens.text, "Private channel"))
+                    .child(text(TextRole::Label, tokens.text, msg::prompt_private()))
                     .child(text(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "Only chosen roles can read it.",
+                        msg::prompt_private_hint(),
                     )),
             )
             .child(switch(tokens, create.private));
@@ -283,7 +288,7 @@ fn create_channel(
     column.child(Spacer::new().height(20.0)).child(buttons(
         tokens,
         model,
-        accept_button(tokens, model, "Create"),
+        accept_button(tokens, model, msg::prompt_create()),
     ))
 }
 
@@ -298,12 +303,12 @@ fn rename_channel(
         AdminChannel::Text(_) => Icon::Hash,
     };
     column
-        .child(title(tokens, "Rename channel"))
+        .child(title(tokens, msg::prompt_rename()))
         .child(Spacer::new().height(16.0))
         .child(labelled(
             tokens,
-            "Name",
-            name_field(tokens, model, glyph, "The name of the channel"),
+            msg::prompt_name(),
+            name_field(tokens, model, glyph, msg::prompt_rename_placeholder()),
         ))
         .child(Spacer::new().height(6.0))
         .child(
@@ -313,11 +318,15 @@ fn rename_channel(
                 .child(text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "Members see the new name right away.",
+                    msg::prompt_rename_hint(),
                 )),
         )
         .child(Spacer::new().height(20.0))
-        .child(buttons(tokens, model, accept_button(tokens, model, "Save")))
+        .child(buttons(
+            tokens,
+            model,
+            accept_button(tokens, model, msg::common_save()),
+        ))
 }
 
 /// The height of the box that shows a new join code: its lines, however
@@ -339,7 +348,7 @@ fn code_fields(tokens: &Tokens, model: &ShellModel, code: &NewJoinCode, roles: &
         .child(
             labelled(
                 tokens,
-                "Role",
+                msg::prompt_code_role(),
                 opens_list(
                     model,
                     ListField::PromptCodeRole,
@@ -353,7 +362,7 @@ fn code_fields(tokens: &Tokens, model: &ShellModel, code: &NewJoinCode, roles: &
         .child(
             labelled(
                 tokens,
-                "Expires in",
+                msg::prompt_code_expires(),
                 opens_list(
                     model,
                     ListField::PromptCodeExpires,
@@ -376,34 +385,31 @@ fn code_draft(
     roles: &[Role],
 ) -> Column {
     column
-        .child(title(tokens, "New join code"))
+        .child(title(tokens, msg::prompt_code_new()))
         .child(Spacer::new().height(6.0))
-        .child(
-            Row::new()
-                .height(EXPLANATION)
-                .align_items(Alignment::Center)
-                .child(
-                    text(
-                        TextRole::Detail,
-                        tokens.text_muted,
-                        "Choose who it is for. It is made when you press Create code.",
-                    )
-                    .id("prompt-code-hint"),
-                ),
-        )
+        .child(sentence(
+            EXPLANATION,
+            paragraph(TextRole::Detail, tokens.text_muted, msg::prompt_code_hint())
+                .id("prompt-code-hint"),
+        ))
         .child(Spacer::new().height(16.0))
         .child(code_fields(tokens, model, code, roles))
         .child(Spacer::new().height(14.0))
         .child(labelled(
             tokens,
-            "Note",
-            name_field(tokens, model, Icon::Ticket, "Who this code is for"),
+            msg::prompt_code_note(),
+            name_field(
+                tokens,
+                model,
+                Icon::Ticket,
+                msg::prompt_code_note_placeholder(),
+            ),
         ))
         .child(Spacer::new().height(20.0))
         .child(buttons(
             tokens,
             model,
-            accept_button(tokens, model, "Create code"),
+            accept_button(tokens, model, msg::prompt_code_make()),
         ))
 }
 
@@ -436,7 +442,9 @@ fn join_code(
                 .width(FILL)
                 .height(TITLE)
                 .align_items(Alignment::Center)
-                .child(text(TextRole::HeadingPage, tokens.text, "Join code").id("prompt-title"))
+                .child(
+                    text(TextRole::HeadingPage, tokens.text, msg::prompt_code()).id("prompt-title"),
+                )
                 .child(Spacer::new().flex(1.0))
                 .child(
                     icon_button(
@@ -457,7 +465,7 @@ fn join_code(
                 .height(17.0)
                 .align_items(Alignment::Center)
                 .child(
-                    text(TextRole::Detail, tokens.text_muted, SHOWN_ONCE).id("prompt-code-hint"),
+                    text(TextRole::Detail, tokens.text_muted, shown_once()).id("prompt-code-hint"),
                 ),
         )
         .child(Spacer::new().height(13.0))
@@ -489,7 +497,11 @@ fn join_code(
                     .pressable()
                     .on_click(model.admin(AdminCommand::CopyNewJoinCode))
                     .child(icon(Icon::Copy, 14.0, tokens.on_accent))
-                    .child(text(TextRole::LabelStrong, tokens.on_accent, "Copy code")),
+                    .child(text(
+                        TextRole::LabelStrong,
+                        tokens.on_accent,
+                        msg::prompt_code_copy(),
+                    )),
             ),
         )
         .child(Spacer::new().height(14.0))
@@ -533,7 +545,7 @@ fn question(tokens: &Tokens, model: &ShellModel, column: Column, confirm: &Confi
             paragraph(TextRole::Detail, tokens.text_secondary, &confirm.body)
                 .id("prompt-body")
                 .width(FILL)
-                .height(QUESTION),
+                .min_height(QUESTION),
         )
         .child(Spacer::new().height(20.0))
         .child(buttons(tokens, model, accept))
@@ -554,7 +566,7 @@ fn pick(tokens: &Tokens, model: &ShellModel, column: Column, picker: &Picker) ->
             .child(text(
                 TextRole::Detail,
                 tokens.text_muted,
-                "No one by that name",
+                msg::prompt_no_such_name(),
             ))
             .into()
     } else {
@@ -576,28 +588,32 @@ fn pick(tokens: &Tokens, model: &ShellModel, column: Column, picker: &Picker) ->
     let mut column = column
         .child(title(tokens, &picker.title()))
         .child(Spacer::new().height(6.0))
-        .child(
-            Row::new()
-                .width(FILL)
-                .height(EXPLANATION)
-                .align_items(Alignment::Center)
-                .child(
-                    text(
-                        TextRole::Detail,
-                        tokens.text_secondary,
-                        &picker.explanation(),
-                    )
-                    .id("prompt-body"),
-                ),
-        )
+        .child(sentence(
+            EXPLANATION,
+            paragraph(
+                TextRole::Detail,
+                tokens.text_secondary,
+                &picker.explanation(),
+            )
+            .id("prompt-body"),
+        ))
         .child(Spacer::new().height(14.0));
     if picker.searchable() {
         column = column
-            .child(name_field(tokens, model, Icon::Search, "Search members"))
+            .child(name_field(
+                tokens,
+                model,
+                Icon::Search,
+                msg::prompt_search_members(),
+            ))
             .child(Spacer::new().height(10.0));
     }
     let ways_out = if picker.multiple() {
-        buttons(tokens, model, accept_button(tokens, model, "Save"))
+        buttons(
+            tokens,
+            model,
+            accept_button(tokens, model, msg::common_save()),
+        )
     } else {
         // A press on a row is the pick: all that is left is not to.
         Row::new()
@@ -605,7 +621,7 @@ fn pick(tokens: &Tokens, model: &ShellModel, column: Column, picker: &Picker) ->
             .height(BUTTON)
             .justify(Justify::End)
             .child(
-                plain_button(tokens, "prompt-cancel", "Cancel")
+                plain_button(tokens, "prompt-cancel", msg::common_cancel())
                     .on_click(model.command(Command::CancelPrompt)),
             )
     };
@@ -671,8 +687,13 @@ fn name_in_party(
         .child(Spacer::new().height(16.0))
         .child(labelled(
             tokens,
-            "Name in this party",
-            name_field(tokens, model, Icon::Members, "A name"),
+            msg::prompt_nickname(),
+            name_field(
+                tokens,
+                model,
+                Icon::Members,
+                msg::prompt_nickname_placeholder(),
+            ),
         ))
         .child(Spacer::new().height(6.0))
         .child(
@@ -684,7 +705,11 @@ fn name_in_party(
                 ),
         )
         .child(Spacer::new().height(20.0))
-        .child(buttons(tokens, model, accept_button(tokens, model, "Save")))
+        .child(buttons(
+            tokens,
+            model,
+            accept_button(tokens, model, msg::common_save()),
+        ))
 }
 
 /// A join code as a QR code: the picture holds the code in its other
@@ -692,22 +717,17 @@ fn name_in_party(
 /// the address, the party's key and the secret.
 fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> Column {
     column
-        .child(title(tokens, "Scan to join"))
+        .child(title(tokens, msg::prompt_qr_title()))
         .child(Spacer::new().height(6.0))
-        .child(
-            Row::new()
-                .width(FILL)
-                .height(EXPLANATION)
-                .align_items(Alignment::Center)
-                .child(
-                    text(
-                        TextRole::Detail,
-                        tokens.text_secondary,
-                        &format!("Point the camera of a phone at it to join {}.", qr.party),
-                    )
-                    .id("prompt-body"),
-                ),
-        )
+        .child(sentence(
+            EXPLANATION,
+            paragraph(
+                TextRole::Detail,
+                tokens.text_secondary,
+                &msg::prompt_qr_point(&qr.party),
+            )
+            .id("prompt-body"),
+        ))
         .child(Spacer::new().height(16.0))
         .child(
             Row::new()
@@ -718,19 +738,16 @@ fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> 
         )
         .child(Spacer::new().height(12.0))
         .child(
-            Row::new()
-                .width(FILL)
-                .height(18.0)
-                .align_items(Alignment::Center)
-                .justify(Justify::Center)
-                .child(
-                    text(
-                        TextRole::Caption,
-                        tokens.text_muted,
-                        &format!("{} Anyone who scans it can use it.", qr.validity),
-                    )
-                    .id("qr-warning"),
-                ),
+            sentence(
+                18.0,
+                paragraph(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    &msg::prompt_qr_warning(&qr.validity),
+                )
+                .id("qr-warning"),
+            )
+            .justify(Justify::Center),
         )
         .child(Spacer::new().height(20.0))
         .child(
@@ -740,11 +757,11 @@ fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> 
                 .spacing(8.0)
                 .justify(Justify::End)
                 .child(
-                    plain_button(tokens, "qr-copy-link", "Copy link")
+                    plain_button(tokens, "qr-copy-link", msg::prompt_qr_copy_link())
                         .on_click(model.admin(AdminCommand::CopyJoinLink)),
                 )
                 .child(
-                    primary_button(tokens, "prompt-cancel", None, "Done")
+                    primary_button(tokens, "prompt-cancel", None, msg::common_done())
                         .on_click(model.command(Command::CancelPrompt)),
                 ),
         )

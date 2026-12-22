@@ -15,6 +15,7 @@ on:
       - "rustfmt.toml"
       - "apps/**"
       - "crates/**"
+      - "l10n/**"
       - ".github/workflows/rust.yml"
   pull_request:
     branches: [main]
@@ -25,6 +26,7 @@ on:
       - "rustfmt.toml"
       - "apps/**"
       - "crates/**"
+      - "l10n/**"
       - ".github/workflows/rust.yml"
 
 permissions:

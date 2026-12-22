@@ -825,6 +825,30 @@ the party's settings or with `partiesctl role edit`. The server forwards
 what a publisher sends to every viewer, so a stream of 40 Mbit/s costs its
 host that much upload per viewer: that is why it takes a role.
 
+### D-40 — The client's texts are Fluent messages, checked when it is built
+**Decided and built (2026-12-22),** as
+[08](08-client-design.md) had it from the start. Every text a
+person reads in the client and in its installer is a message in `l10n/`,
+in Fluent (`fluent-bundle` 0.16, Apache-2.0 OR MIT), and in the program:
+nothing is read from the disk. English is the only language; how another
+one is added, what checks it and what is not translated is
+[16](16-translation.md).
+
+A build script makes a function of each message, with the arguments that
+the comment above the message names. A wrong id, a missing argument or one
+of the wrong kind therefore does not compile, and a message nobody shows is
+a warning of the compiler, which the checks refuse. Loose ids with a test
+that compares them were the alternative: a test finds only what it runs. A
+macro that reads the files (`i18n-embed-fl`) checks the ids too, but looks
+each one up at every use, and knows nothing of the kind of an argument.
+
+A language follows the system until the user chooses one, and changes
+while the program runs; the setting is drawn once there are two. A test
+draws every screen in a made-up language and finds what came through no
+message and what has no room for a longer text.
+**Costs:** the program grows by the reader of Fluent, and the installer by
+about 0.3 MB ([08](08-client-design.md) section 6.3).
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |

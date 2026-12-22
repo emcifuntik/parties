@@ -235,7 +235,7 @@ fn a_typing_mistake_is_told_and_nobody_is_ever_asked_about_it() {
     assert_eq!(
         holds(&view),
         &JoinHolds::Invalid {
-            reason: JoinHolds::TYPING_MISTAKE.to_owned(),
+            reason: JoinHolds::typing_mistake().to_owned(),
         }
     );
     // "Join" sends nothing either: the mistake stands under the field.

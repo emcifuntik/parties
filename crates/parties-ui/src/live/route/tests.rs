@@ -242,8 +242,8 @@ fn the_join_dialog_takes_one_code_and_joins_with_it_alone() {
     assert!(!view.joining);
     let other_start = format!("Q{}", &night_code()[1..]);
     for (text, said) in [
-        ("night.example.org", target::AN_ADDRESS),
-        (other_start.as_str(), target::OTHER_START),
+        ("night.example.org", target::an_address()),
+        (other_start.as_str(), target::other_start()),
     ] {
         view.join.as_mut().unwrap().code = text.to_owned();
         assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
@@ -381,9 +381,9 @@ fn a_server_with_another_key_than_the_code_names_is_refused_in_words() {
     assert!(effects.is_empty());
     assert_eq!(view.trust, None, "nothing to trust, and nothing to compare");
     let dialog = view.join.as_ref().expect("the join dialog stays");
-    assert_eq!(dialog.error.as_deref(), Some(settle::OTHER_KEY));
-    assert!(settle::OTHER_KEY.contains("another key than this join code names"));
-    assert!(settle::OTHER_KEY.contains("Nothing was sent"));
+    assert_eq!(dialog.error.as_deref(), Some(settle::other_key()));
+    assert!(settle::other_key().contains("another key than this join code names"));
+    assert!(settle::other_key().contains("Nothing was sent"));
     assert_eq!(dialog.server, JoinServer::Unknown);
     assert!(!view.joining);
     assert_eq!(view.view, View::Home);
@@ -879,7 +879,7 @@ fn a_refused_voice_request_becomes_a_notice() {
         &mut view,
         &sources,
         Outcome::VoiceRefused {
-            doing: "join the room".to_owned(),
+            failed: "Could not join the room.".to_owned(),
             error: RequestError::LimitExceeded {
                 message: String::new(),
             },
@@ -1080,7 +1080,7 @@ fn creating_a_channel_asks_for_a_name_and_sends_it_clean() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: ask.doing.clone(),
+            failed: ask.failed.clone(),
             then: ask.then.clone(),
             result: Ok(Answer::Channel(created)),
         },
@@ -1113,7 +1113,7 @@ fn a_voice_room_keeps_its_name_as_typed() {
         }
         other => panic!("a new channel was expected, not {other:?}"),
     }
-    assert_eq!(ask.doing, "create the room");
+    assert_eq!(ask.failed, "Could not create the room.");
     assert_eq!(ask.then, Then::NewChannel);
 }
 
@@ -1126,7 +1126,7 @@ fn a_refused_request_becomes_a_notice_with_what_was_tried() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: "create the channel".to_owned(),
+            failed: "Could not create the channel.".to_owned(),
             then: Then::NewChannel,
             result: Err(denied()),
         },
@@ -1144,7 +1144,7 @@ fn a_refused_request_becomes_a_notice_with_what_was_tried() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: "load the statistics".to_owned(),
+            failed: "Could not load the statistics.".to_owned(),
             then: Then::KeepStats,
             result: Err(denied()),
         },
@@ -1379,7 +1379,7 @@ fn kicking_and_banning_ask_first_and_never_about_oneself() {
         ask.request,
         PartyRequest::KickMember(v2::KickMember { user_id: JONAS })
     );
-    assert_eq!(ask.doing, "kick Jonas");
+    assert_eq!(ask.failed, "Could not kick Jonas.");
 
     admin(&mut view, &sources, AdminCommand::BanMember(UserId(JONAS)));
     let effects = go(&mut view, &sources, Command::AcceptPrompt);
@@ -1410,7 +1410,7 @@ fn the_party_menu_shows_a_new_join_code_once_it_exists() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: ask.doing.clone(),
+            failed: ask.failed.clone(),
             then: ask.then.clone(),
             result: Ok(Answer::JoinCode(v2::CreateJoinCodeResult {
                 join_code: Some(v2::JoinCode {
@@ -1568,7 +1568,7 @@ fn renaming_in_place_sets_a_nickname_or_takes_it_away() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: ask.doing.clone(),
+            failed: ask.failed.clone(),
             then: ask.then.clone(),
             result: Ok(Answer::Done),
         },
@@ -2003,7 +2003,7 @@ fn a_role_is_edited_as_a_draft_and_saved_as_what_changed() {
             requires_hardware_key: None,
         })
     );
-    assert_eq!(ask.doing, "save the role Moderator");
+    assert_eq!(ask.failed, "Could not save the role Moderator.");
     assert_eq!(view.admin.role_draft.as_ref().unwrap().name, "Guardian");
 
     // Dropping the changes puts the role back as the party has it.
@@ -2062,7 +2062,7 @@ fn a_new_role_goes_into_the_editor_and_a_role_is_deleted_after_a_question() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: ask.doing.clone(),
+            failed: ask.failed.clone(),
             then: ask.then.clone(),
             result: Ok(Answer::Role(role(103, "New role", 1, Permissions::EMPTY))),
         },
@@ -2077,7 +2077,7 @@ fn a_new_role_goes_into_the_editor_and_a_role_is_deleted_after_a_question() {
             assert_eq!(confirm.title, "Delete Moderator?");
             assert_eq!(
                 confirm.body,
-                "Its 1 holders keep Regular. Channels lose the overrides they have for it."
+                "Its 1 holder keeps Regular. Channels lose the overrides they have for it."
             );
         }
         other => panic!("a question was expected, not {other:?}"),
@@ -2121,7 +2121,7 @@ fn taking_a_role_from_a_holder_is_a_request() {
             role_id: 101
         })
     );
-    assert_eq!(ask.doing, "take the role Moderator from Jonas");
+    assert_eq!(ask.failed, "Could not take the role Moderator from Jonas.");
     // Someone who does not hold it has nothing taken.
     assert!(
         admin(
@@ -2180,7 +2180,7 @@ fn the_filters_of_the_members_page_are_the_windows() {
             muted: true
         })
     );
-    assert_eq!(ask.doing, "mute Jonas");
+    assert_eq!(ask.failed, "Could not mute Jonas.");
     admin(
         &mut view,
         &sources,
@@ -2330,7 +2330,7 @@ fn a_join_code_is_revoked_by_the_identifier_its_handle_stands_for() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: ask.doing.clone(),
+            failed: ask.failed.clone(),
             then: ask.then.clone(),
             result: Ok(Answer::Done),
         },
@@ -2361,7 +2361,7 @@ fn a_code_made_on_the_page_is_shown_in_its_panel() {
         &sources,
         Outcome::Request {
             party: 1,
-            doing: ask.doing.clone(),
+            failed: ask.failed.clone(),
             then: ask.then.clone(),
             result: Ok(Answer::JoinCode(v2::CreateJoinCodeResult {
                 join_code: Some(v2::JoinCode {
@@ -3236,7 +3236,7 @@ fn adding_a_holder_picks_from_the_members_without_the_role() {
             role_id: 101
         })
     );
-    assert_eq!(ask.doing, "give the role Moderator to Bea");
+    assert_eq!(ask.failed, "Could not give the role Moderator to Bea.");
     assert_eq!(view.prompt, None, "the pick closes the dialog");
 
     // `everyone` has no holders to add.
@@ -3332,7 +3332,7 @@ fn the_roles_of_a_member_are_ticked_and_saved_as_requests() {
             role_id: 102
         })
     );
-    assert_eq!(ask.doing, "give the role Regular to Jonas");
+    assert_eq!(ask.failed, "Could not give the role Regular to Jonas.");
     assert_eq!(view.prompt, None);
 
     // The owner is under no role: nothing is locked, and unticking takes
@@ -3483,7 +3483,7 @@ fn a_members_nickname_is_changed_through_its_dialog() {
             nickname: "Jo".to_owned()
         })
     );
-    assert_eq!(ask.doing, "change the nickname of Jonas");
+    assert_eq!(ask.failed, "Could not change the nickname of Jonas.");
     assert_eq!(ask.then, Then::Nothing);
 
     // Someone the window does not know has no dialog.
@@ -3531,7 +3531,7 @@ fn the_users_name_in_a_party_goes_to_its_session_or_to_its_record() {
         })
     );
     assert_eq!(ask.then, Then::KeepNickname(Some("Night Owl".to_owned())));
-    assert_eq!(ask.doing, "change your name in Night Shift");
+    assert_eq!(ask.failed, "Could not change your name in Night Shift.");
 
     // A party without a session: the record is all there is to change.
     go(&mut view, &sources, Command::EditPartyName(PartyId(2)));
@@ -3603,7 +3603,7 @@ fn a_role_moves_one_place_and_the_party_gets_the_whole_order() {
             role_ids: vec![102, 103, 101]
         })
     );
-    assert_eq!(ask.doing, "move the role Moderator");
+    assert_eq!(ask.failed, "Could not move the role Moderator.");
     let effects = admin(&mut view, &sources, AdminCommand::MoveRole { up: false });
     assert_eq!(
         request(&effects).request,
@@ -3665,7 +3665,7 @@ fn a_channel_moves_among_its_kind_and_the_party_gets_the_order_of_its_parent() {
             channel_ids: vec![52, GENERAL, LOBBY, 53, 54]
         })
     );
-    assert_eq!(ask.doing, "move the room");
+    assert_eq!(ask.failed, "Could not move the room.");
     let effects = go(
         &mut view,
         &sources,
@@ -4100,7 +4100,7 @@ fn with_new_code(sources: &Sources) -> (ViewState, u64) {
         sources,
         Outcome::Request {
             party: 1,
-            doing: ask.doing.clone(),
+            failed: ask.failed.clone(),
             then: ask.then.clone(),
             result: Ok(Answer::JoinCode(v2::CreateJoinCodeResult {
                 join_code: Some(v2::JoinCode {

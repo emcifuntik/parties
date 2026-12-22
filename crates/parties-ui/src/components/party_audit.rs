@@ -16,6 +16,7 @@ use super::{
 use crate::{
     commands::AdminCommand,
     model::{AuditActor, AuditEntry, AuditFilter, AuditLog, AuditPart, Avatar, Ban},
+    msg,
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CHIP,
@@ -125,7 +126,11 @@ pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) 
         .spacing(8.0)
         .wrap()
         .align_items(Alignment::Center)
-        .child(fixed(TextRole::HeadingPage, tokens.text, "Audit log"))
+        .child(fixed(
+            TextRole::HeadingPage,
+            tokens.text,
+            msg::audit_title(),
+        ))
         .child(Spacer::new().flex(1.0));
     for filter in AuditFilter::ALL {
         head = head.child(
@@ -156,7 +161,7 @@ pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) 
                 .child(text(
                     TextRole::Detail,
                     tokens.text_muted,
-                    "Nothing of this kind in the entries that are loaded.",
+                    msg::audit_nothing_of_kind(),
                 )),
             ENTRY,
         );
@@ -184,7 +189,11 @@ pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) 
                             ..tokens.control
                         }
                     )
-                    .child(text(TextRole::Control, tokens.text, "Load older")),
+                    .child(text(
+                        TextRole::Control,
+                        tokens.text,
+                        msg::common_load_older(),
+                    )),
                 ),
             HEAD,
         );
@@ -204,7 +213,10 @@ fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Colum
             avatar(tokens, &Avatar::monogram(name), AvatarLook::plain(ACTOR)).into(),
             name,
         ),
-        None => (glyph_tile(tokens, Icon::Key).into(), "Unknown key"),
+        None => (
+            glyph_tile(tokens, Icon::Key).into(),
+            msg::bans_unknown_key(),
+        ),
     };
     let hover = tokens.control_hover.fill;
     let rule: Element = if first {
@@ -283,7 +295,11 @@ fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Colum
                             ..tokens.control
                         }
                     )
-                    .child(text(TextRole::Control, tokens.text, "Unban")),
+                    .child(text(
+                        TextRole::Control,
+                        tokens.text,
+                        msg::bans_unban(),
+                    )),
                 ),
             ),
         )
@@ -302,7 +318,7 @@ pub(crate) fn bans_card(tokens: &Tokens, model: &ShellModel, bans: &[Ban]) -> St
                 .spacing(10.0)
                 .wrap()
                 .align_items(Alignment::Center)
-                .child(fixed(TextRole::HeadingPage, tokens.text, "Bans"))
+                .child(fixed(TextRole::HeadingPage, tokens.text, msg::bans_title()))
                 .child(
                     fixed(TextRole::Detail, tokens.text_muted, &bans.len().to_string())
                         .id("bans-count"),
@@ -311,7 +327,7 @@ pub(crate) fn bans_card(tokens: &Tokens, model: &ShellModel, bans: &[Ban]) -> St
                 .child(fixed(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "A banned key cannot join, even with a valid join code.",
+                    msg::bans_hint(),
                 )),
             20.0,
         )
@@ -323,11 +339,7 @@ pub(crate) fn bans_card(tokens: &Tokens, model: &ShellModel, bans: &[Ban]) -> St
                 .width(FILL)
                 .height(BAN)
                 .align_items(Alignment::Center)
-                .child(text(
-                    TextRole::Detail,
-                    tokens.text_muted,
-                    "Nobody is banned.",
-                )),
+                .child(text(TextRole::Detail, tokens.text_muted, msg::bans_empty())),
             BAN,
         );
     } else {
@@ -339,18 +351,34 @@ pub(crate) fn bans_card(tokens: &Tokens, model: &ShellModel, bans: &[Ban]) -> St
             headings
                 .spacing(12.0)
                 .child(Spacer::new().width(ACTOR))
-                .child(Row::new().flex(1.0).child(head("Name, fingerprint")))
-                .child(Row::new().flex(1.0).child(head("Reason, banned by")))
+                .child(
+                    Row::new()
+                        .flex(1.0)
+                        .child(head(msg::bans_column_name_fingerprint())),
+                )
+                .child(
+                    Row::new()
+                        .flex(1.0)
+                        .child(head(msg::bans_column_reason_by())),
+                )
         } else {
             headings
-                .child(Row::new().width(NAME_WIDTH).child(head("Name")))
+                .child(
+                    Row::new()
+                        .width(NAME_WIDTH)
+                        .child(head(msg::bans_column_name())),
+                )
                 .child(
                     Row::new()
                         .width(FINGERPRINT_WIDTH)
-                        .child(head("Fingerprint")),
+                        .child(head(msg::bans_column_fingerprint())),
                 )
-                .child(Row::new().flex(1.0).child(head("Reason")))
-                .child(Row::new().width(BY_WIDTH).child(head("Banned by")))
+                .child(Row::new().flex(1.0).child(head(msg::bans_column_reason())))
+                .child(
+                    Row::new()
+                        .width(BY_WIDTH)
+                        .child(head(msg::bans_column_by())),
+                )
         };
         table = table
             .push(headings.child(Spacer::new().width(UNBAN_WIDTH)), 16.0)

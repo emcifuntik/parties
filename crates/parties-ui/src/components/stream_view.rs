@@ -74,6 +74,7 @@ use crate::{
         CameraInset, InsetFrame, InsetMargins, Picture, RoomActivity, RoomMember, RoomStream,
         StreamSource, StreamView, UserId, VoiceRoom,
     },
+    msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
@@ -130,9 +131,6 @@ const SLOT_EDGE: f32 = 4.0;
 const SLOT_CORNER: f32 = BAR + INSET;
 /// The dashed square drawn in that corner.
 const SLOT: f32 = SLOT_CORNER - SLOT_EDGE;
-/// What the slot says, a word to a line.
-const SLOT_LABEL: [&str; 3] = ["Cursor", "parking", "slot"];
-
 /// What the cursor parking slot does when the pointer comes into it and
 /// when it leaves again. Only a stream on the whole screen has the slot.
 pub(crate) struct Parking {
@@ -169,7 +167,7 @@ pub(crate) struct Parking {
 /// pixels the surface holds then. Nothing of the component is built again
 /// for a frame.
 pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<Element> {
-    let slug = stream.source.label().to_lowercase();
+    let slug = stream.source.slug();
     if let Some(live) = model.stream_surface(stream.owner, stream.source) {
         return Some(
             Video::new(live)
@@ -448,7 +446,8 @@ fn parking_slot(tokens: &Tokens, parking: &Parking, marked: bool) -> Stack {
         .border(Border::new(1.0, tokens.parking_line, BorderPlacement::Inside).dashed())
         .entering(tokens.motion, Enter::Fade)
         .leaving(tokens.motion, Exit::Linger);
-    for word in SLOT_LABEL {
+    // A word to a line.
+    for word in msg::stream_parking_slot().split_whitespace() {
         words = words.child(text(TextRole::Micro, tokens.parking_label, word));
     }
     slot.child(words)
@@ -468,22 +467,23 @@ fn in_own_window(tokens: &Tokens, model: &ShellModel) -> Column {
         .child(icon(Icon::PopOut, 28.0, tokens.text_muted))
         .child(Spacer::new().height(6.0))
         .child(
-            text(
-                TextRole::Title,
-                tokens.text,
-                "This stream is in its own window",
-            )
-            .id("stream-popped-out-line"),
+            text(TextRole::Title, tokens.text, msg::stream_own_window())
+                .id("stream-popped-out-line"),
         )
         .child(text(
             TextRole::Detail,
             tokens.text_muted,
-            "It stays on top of your other windows.",
+            msg::stream_own_window_hint(),
         ))
         .child(Spacer::new().height(10.0))
         .child(
-            primary_button(tokens, "stream-return", Some(Icon::PopIn), "Bring it back")
-                .on_click(model.command(Command::ReturnStream)),
+            primary_button(
+                tokens,
+                "stream-return",
+                Some(Icon::PopIn),
+                msg::stream_bring_back(),
+            )
+            .on_click(model.command(Command::ReturnStream)),
         )
 }
 
@@ -648,7 +648,11 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
                     .rounded(3.0)
                     .background(tokens.on_accent),
             )
-            .child(fixed(TextRole::CaptionStrong, tokens.on_accent, "Live")),
+            .child(fixed(
+                TextRole::CaptionStrong,
+                tokens.on_accent,
+                msg::common_live(),
+            )),
     )
     .child(
         fixed(TextRole::Code, tokens.text_secondary, &stream.quality)
@@ -1017,22 +1021,22 @@ fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
     };
     let (status, status_color, mark) = match member.activity {
         RoomActivity::Speaking => (
-            "Speaking",
+            msg::room_speaking(),
             tokens.accent_text,
             Some((Icon::Speaking, tokens.accent)),
         ),
         RoomActivity::Muted => (
-            "Muted",
+            msg::room_muted(),
             tokens.text_muted,
             Some((Icon::MicOff, tokens.text_muted)),
         ),
         RoomActivity::Deafened => (
-            "Deafened",
+            msg::room_deafened(),
             tokens.text_muted,
             Some((Icon::SpeakerOff, tokens.text_muted)),
         ),
         RoomActivity::Listening | RoomActivity::SharingScreen => {
-            ("Listening", tokens.text_muted, None)
+            (msg::room_listening(), tokens.text_muted, None)
         }
     };
     let mut name = Row::new()
@@ -1040,7 +1044,11 @@ fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
         .align_items(Alignment::Center)
         .child(text(TextRole::Title, tokens.text, &member.name));
     if is_self {
-        name = name.child(fixed(TextRole::Caption, tokens.text_muted, "you"));
+        name = name.child(fixed(
+            TextRole::Caption,
+            tokens.text_muted,
+            msg::common_you(),
+        ));
     }
     let mut tile = surfaced!(
         Row::new()

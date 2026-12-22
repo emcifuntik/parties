@@ -97,6 +97,7 @@ use crate::commands::Command;
 use crate::model::{
     CenterView, MusicHeard, PartyId, SettingsPage, ShareKind, StreamSource, UserId, View,
 };
+use crate::msg;
 
 /// The scale of a share as the engine names it.
 const fn scale(scale: stored::ShareScale) -> Scale {
@@ -181,8 +182,11 @@ fn program(name: &str) -> &str {
 /// What the share dialog says under the name of a screen: its size, and
 /// that it is the main one: "3840 \u{d7} 2160, main".
 fn screen_detail(width: u32, height: u32, main: bool) -> String {
-    let main = if main { ", main" } else { "" };
-    format!("{width} \u{d7} {height}{main}")
+    if main {
+        msg::share_screen_main(width, height)
+    } else {
+        format!("{width} \u{d7} {height}")
+    }
 }
 
 /// Puts what the engine listed into the share dialog. A source that was
@@ -250,10 +254,7 @@ fn list_targets(pick: &mut SharePick, targets: ShareTargets) {
         add(
             ShareKind::Screen,
             &target.name,
-            format!(
-                "{} \u{d7} {}, {} fps",
-                pattern.width, pattern.height, pattern.fps
-            ),
+            msg::share_pattern(pattern.width, pattern.height, pattern.fps),
             ShareSource::Synthetic(pattern),
         );
     }
@@ -466,7 +467,7 @@ fn start_music(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Effe
     // open while it started some other way.
     if session.data.music.is_some() {
         view.music = None;
-        view.failed("You are sharing music already.", now_ms);
+        view.failed(msg::already_sharing_music(), now_ms);
         return Vec::new();
     }
     let source = target.source;
@@ -510,7 +511,7 @@ fn start_camera(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Eff
     // open while one started some other way.
     if session.data.shares.contains(VideoKind::Camera) {
         view.camera = None;
-        view.failed("Your camera is on already.", now_ms);
+        view.failed(msg::already_camera_on(), now_ms);
         return Vec::new();
     }
     let source = target.source.clone();
@@ -552,7 +553,7 @@ fn start_sharing(view: &mut ViewState, sources: &Sources, now_ms: i64) -> Vec<Ef
     // already (the dialog was open while one started) is not started a
     // second time.
     if session.data.shares.contains(VideoKind::Screen) {
-        view.failed("You are sharing your screen already.", now_ms);
+        view.failed(msg::already_sharing_screen(), now_ms);
         return Vec::new();
     }
     let settings = share_settings(pick, &sources.client.settings.video);

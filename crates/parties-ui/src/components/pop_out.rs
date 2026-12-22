@@ -48,12 +48,15 @@ use super::{
 use crate::{
     commands::Command,
     model::{Edge, PopOutPlace, Proportions, RoomStream, StreamView},
+    msg,
     theme::{Animated, Enter, Exit, Motion, Surface, Tokens, tokens::RADIUS_CONTROL},
     view_model::ShellModel,
 };
 
 /// The title of the window: what the taskbar shows.
-pub const TITLE: &str = "Parties stream";
+pub fn title() -> &'static str {
+    msg::pop_out_title()
+}
 
 /// How wide the zone along each edge is that changes the size of the
 /// window, in logical pixels; a corner is a square of twice that.
@@ -190,9 +193,11 @@ impl Component for PopOut {
             tokens.without_backdrop_blur()
         };
         // And how much it moves, as in the shell.
-        let tokens = tokens.with_motion(Motion::reduced_if(
-            ctx.reduced_motion() || model.reduce_motion(),
-        ));
+        let tokens = tokens
+            .with_motion(Motion::reduced_if(
+                ctx.reduced_motion() || model.reduce_motion(),
+            ))
+            .with_language(model.language());
         ctx.provide_if_changed(tokens);
         let window = ctx.window();
 

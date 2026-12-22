@@ -8,6 +8,7 @@
 //!   it; the owner of the state writes it with `apply`; controls call
 //!   `dispatch`.
 //! - [`components`]: the views, rooted at [`Shell`].
+//! - [`l10n`]: every text the window shows, from Fluent files.
 //! - [`theme`]: lights, colour tokens and typography roles.
 //! - [`fixtures`]: the design's chat window as data, and an in-memory
 //!   stand-in for the client core.
@@ -27,6 +28,7 @@
 pub mod commands;
 pub mod components;
 pub mod fixtures;
+pub mod l10n;
 #[cfg(feature = "live")]
 pub mod live;
 #[cfg(feature = "mcp")]
@@ -36,6 +38,8 @@ pub mod theme;
 pub mod view_model;
 #[cfg(feature = "window")]
 pub mod window;
+
+pub(crate) use l10n::msg;
 
 pub use commands::Command;
 pub use components::pop_out::PopOut;

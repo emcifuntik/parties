@@ -1,0 +1,26 @@
+[package]
+name = "parties-l10n"
+description = "The texts of the interface at run time: the languages in the program, the one in use, and formatting."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The made-up language of the tests: every letter with an accent, a text
+# about two fifths longer, a mark at each end of every message. Only tests
+# turn it on (as a development dependency); the client refuses to build a
+# release with it (`apps/parties-desktop/src/main.rs`).
+pseudo = []
+
+[dependencies]
+# Fluent (Apache-2.0 OR MIT), by the project that defines it: reads the
+# messages and puts the arguments and the plural forms in.
+fluent-bundle = "0.16"
+# The tag of a language, as `fluent-bundle` wants it (MIT OR Apache-2.0).
+# It is in its tree already.
+unic-langid = { version = "0.9", default-features = false }

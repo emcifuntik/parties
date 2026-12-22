@@ -11,6 +11,12 @@
 #[cfg(all(feature = "mcp", not(debug_assertions)))]
 compile_error!("the feature `mcp` is for tests: it does not go into a release build");
 
+// Nor does it have the made-up language of the tests.
+const _: () = assert!(
+    cfg!(debug_assertions) || !parties_l10n::PSEUDO,
+    "the feature `pseudo` of parties-l10n is for tests: it does not go into a release build"
+);
+
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -233,19 +239,15 @@ fn run(options: Options) -> Result<(), String> {
     });
 
     // The tray icon belongs to this thread, which runs the window.
-    let tray = if options.no_tray {
-        None
-    } else {
+    let tray = !options.no_tray && {
         let shell = shell.clone();
-        match os::tray::create(Arc::new(move |event: TrayEvent| shell.tray_event(event))) {
-            Ok(tray) => Some(tray),
-            Err(error) => {
+        os::tray::create(Arc::new(move |event: TrayEvent| shell.tray_event(event)))
+            .inspect_err(|error| {
                 tracing::warn!(%error, "no tray icon: closing the window quits");
-                None
-            }
-        }
+            })
+            .is_ok()
     };
-    shell.set_tray_available(tray.is_some());
+    shell.set_tray_available(tray);
     if let Some(link) = options.link {
         shell.open_link(link);
     }
@@ -298,7 +300,11 @@ fn run(options: Options) -> Result<(), String> {
         })),
         on_wake: Some(Arc::new({
             let shell = shell.clone();
-            move || shell.run_ui()
+            move || {
+                shell.run_ui();
+                // The shell wakes the window when the language changed.
+                os::tray::follow_language();
+            }
         })),
         on_moved: Some(Box::new({
             let shell = shell.clone();
@@ -346,7 +352,7 @@ fn run(options: Options) -> Result<(), String> {
     if let Some(serving) = serving {
         serving.abort();
     }
-    drop(tray);
+    os::tray::remove();
     runtime.block_on(shell.stop());
     runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
     Ok(())

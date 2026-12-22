@@ -26,6 +26,7 @@ use crate::{
         Role, RoleColor, RoleHolder, RoleKind, Roles,
         permission_copy::{PermissionCopy, PermissionSection, ROLE_COLUMNS},
     },
+    msg,
     theme::{
         Animated, Enter, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
@@ -210,12 +211,12 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                 .height(20.0)
                 .padding_horizontal(TEXT_INSET - ROW_INSET)
                 .align_items(Alignment::Center)
-                .child(text(TextRole::HeadingPage, tokens.text, "Roles"))
+                .child(text(TextRole::HeadingPage, tokens.text, msg::roles_title()))
                 .child(Spacer::new().flex(1.0))
                 .child(text(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "Higher outranks lower",
+                    msg::roles_order(),
                 )),
             20.0,
         )
@@ -251,7 +252,7 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                 tokens.control
             )
             .child(icon(Icon::Plus, 14.0, tokens.text))
-            .child(text(TextRole::Label, tokens.text, "New role")),
+            .child(text(TextRole::Label, tokens.text, msg::roles_new())),
             ROW,
         )
         .gap(21.0)
@@ -268,20 +269,19 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
     // Who holds the role in the editor.
     if draft.kind == RoleKind::Everyone {
         list = list.push(
-            note(tokens, "Every member holds this role").id("role-holders-title"),
+            note(tokens, msg::roles_everyone_holds()).id("role-holders-title"),
             16.0,
         );
     } else {
-        let members = if draft.member_count == 1 {
-            "member"
-        } else {
-            "members"
-        };
         list = list
             .push(
                 note(
                     tokens,
-                    &format!("{} \u{b7} {} {members}", draft.name, draft.member_count),
+                    &format!(
+                        "{} \u{b7} {}",
+                        draft.name,
+                        msg::roles_members(draft.member_count)
+                    ),
                 )
                 .id("role-holders-title"),
                 16.0,
@@ -293,7 +293,10 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
         let listed = draft.holders.len() as u32;
         if draft.member_count > listed {
             list = list.gap(6.0).push(
-                note(tokens, &format!("and {} more", draft.member_count - listed)),
+                note(
+                    tokens,
+                    &msg::roles_more_members(draft.member_count - listed),
+                ),
                 16.0,
             );
         }
@@ -312,7 +315,11 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                 .hover_fill(hover)
                 .on_click(model.admin(AdminCommand::AddRoleHolder))
                 .child(icon(Icon::Plus, 14.0, tokens.text_muted))
-                .child(text(TextRole::Label, tokens.text_secondary, "Add member")),
+                .child(text(
+                    TextRole::Label,
+                    tokens.text_secondary,
+                    msg::roles_add_member(),
+                )),
             ROW,
         );
     }
@@ -322,14 +329,7 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
             .width(FILL)
             .min_height(32.0)
             .padding_horizontal(TEXT_INSET - ROW_INSET)
-            .child(
-                paragraph(
-                    TextRole::Caption,
-                    tokens.text_muted,
-                    "Higher roles win. You can edit roles below your own.",
-                )
-                .width(FILL),
-            ),
+            .child(paragraph(TextRole::Caption, tokens.text_muted, msg::roles_hint()).width(FILL)),
         32.0,
     );
 
@@ -414,7 +414,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
                 tokens.text_muted,
                 model.admin_texts().role_name.clone(),
             )
-            .placeholder("The name of the role")
+            .placeholder(msg::roles_name_placeholder())
             .caret_color(tokens.accent)
             .selection_color(tokens.accent_line)
             .flex(1.0),
@@ -426,7 +426,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
     };
     let name = Column::new()
         .width(240.0)
-        .child(field_label(tokens, "Role name"))
+        .child(field_label(tokens, msg::roles_name()))
         .child(Spacer::new().height(9.0))
         .child(
             surfaced!(
@@ -450,7 +450,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
             swatches = swatches.child(swatch(tokens, model, color, color == draft.color));
         }
         Column::new()
-            .child(field_label(tokens, "Colour"))
+            .child(field_label(tokens, msg::roles_colour()))
             .child(Spacer::new().height(9.0))
             .child(swatches)
             .into()
@@ -461,14 +461,17 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
             .max_width(360.0)
             .child(Spacer::new().height(25.0))
             .child(
-                Row::new().min_height(FIELD).align_items(Alignment::Center).child(
-                    paragraph(
-                        TextRole::Caption,
-                        tokens.text_muted,
-                        "What every member may do. It keeps its name and its place at the end of the order.",
-                    )
-                    .width(FILL),
-                ),
+                Row::new()
+                    .min_height(FIELD)
+                    .align_items(Alignment::Center)
+                    .child(
+                        paragraph(
+                            TextRole::Caption,
+                            tokens.text_muted,
+                            msg::roles_everyone_hint(),
+                        )
+                        .width(FILL),
+                    ),
             )
             .into()
     };
@@ -517,7 +520,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
             .child(half_switch(
                 tokens,
                 "role-hoisted",
-                "Show separately in the member list",
+                msg::roles_hoisted(),
                 draft.hoisted,
                 model.admin(AdminCommand::SetRoleHoisted(!draft.hoisted)),
             ))
@@ -525,7 +528,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
             .child(half_switch(
                 tokens,
                 "role-mentionable",
-                "Allow anyone to mention this role",
+                msg::roles_mentionable(),
                 draft.mentionable,
                 model.admin(AdminCommand::SetRoleMentionable(!draft.mentionable)),
             ))
@@ -539,7 +542,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
                 paragraph(
                     TextRole::Caption,
                     tokens.text_muted,
-                    "A member's other roles add to these permissions.",
+                    msg::roles_permissions_add(),
                 )
                 .flex(1.0),
             )
@@ -650,7 +653,11 @@ fn permission_row(
                     ..tokens.chip_mine
                 }
             )
-            .child(text(TextRole::Micro, tokens.accent_text, "Changed"))
+            .child(text(
+                TextRole::Micro,
+                tokens.accent_text,
+                msg::roles_changed(),
+            ))
             .into(),
         );
     }
@@ -658,7 +665,13 @@ fn permission_row(
     // otherwise take its place among the children of the row, and the
     // switch would be built anew at its end with nothing to slide from.
     controls.push(switch(tokens, on).key("switch").into());
-    permission_line(tokens, (entry.label, entry.hint), first, row, controls)
+    permission_line(
+        tokens,
+        ((entry.label)(), (entry.hint)()),
+        first,
+        row,
+        controls,
+    )
 }
 
 /// The height of a column of sections with `rows` permissions in all.
@@ -699,30 +712,28 @@ fn permissions_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack
     let (right, right_height) = permission_column(tokens, model, roles, ROLE_COLUMNS[1]);
     // The Administrator permission ends the right column; its warning
     // stands under it.
-    let right = right
-        .child(Spacer::new().height(WARNING.0))
+    let right = right.child(Spacer::new().height(WARNING.0)).child(
+        surfaced!(
+            Row::new()
+                .id("role-administrator-note")
+                .width(FILL)
+                .min_height(WARNING.1)
+                .padding_vertical(10.0)
+                .padding_horizontal(13.0)
+                .spacing(12.0)
+                .align_items(Alignment::Center),
+            tokens.card
+        )
+        .child(icon(Icon::Warning, 16.0, tokens.text_secondary))
         .child(
-            surfaced!(
-                Row::new()
-                    .id("role-administrator-note")
-                    .width(FILL)
-                    .min_height(WARNING.1)
-                    .padding_vertical(10.0)
-                    .padding_horizontal(13.0)
-                    .spacing(12.0)
-                    .align_items(Alignment::Center),
-                tokens.card
+            paragraph(
+                TextRole::Caption,
+                tokens.text_secondary,
+                msg::roles_administrator_hint(),
             )
-            .child(icon(Icon::Warning, 16.0, tokens.text_secondary))
-            .child(
-                paragraph(
-                    TextRole::Caption,
-                    tokens.text_secondary,
-                    "Administrators bypass channel overrides. Give this only to people you trust like yourself.",
-                )
-                .flex(1.0),
-            ),
-        );
+            .flex(1.0),
+        ),
+    );
     let right_height = right_height + WARNING.0 + WARNING.1;
     let body = left_height.max(right_height);
 
@@ -744,12 +755,16 @@ fn permissions_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack
                     .spacing(4.0)
                     .wrap()
                     .align_items(Alignment::Center)
-                    .child(fixed(TextRole::HeadingPage, tokens.text, "Permissions"))
+                    .child(fixed(
+                        TextRole::HeadingPage,
+                        tokens.text,
+                        msg::roles_permissions(),
+                    ))
                     .child(Spacer::new().flex(1.0))
                     .child(fixed(
                         TextRole::Caption,
                         tokens.text_muted,
-                        "Applies in every channel unless a channel overrides it",
+                        msg::roles_permissions_hint(),
                     )),
             )
             .child(Spacer::new().height(2.0))
@@ -790,18 +805,22 @@ pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> St
                         .flex(1.0)
                         .spacing(12.0)
                         .align_items(Alignment::Center)
-                        .child(fixed(TextRole::LabelStrong, tokens.text, "Unsaved changes"))
+                        .child(fixed(
+                            TextRole::LabelStrong,
+                            tokens.text,
+                            msg::roles_unsaved(),
+                        ))
                         .child(
                             text(TextRole::Body, tokens.text_secondary, &summary)
                                 .id("roles-unsaved-summary"),
                         ),
                 )
                 .child(
-                    plain_button(tokens, "roles-reset", "Reset")
+                    plain_button(tokens, "roles-reset", msg::common_reset())
                         .on_click(model.admin(AdminCommand::ResetRole)),
                 )
                 .child(
-                    primary_button(tokens, "roles-save", None, "Save changes")
+                    primary_button(tokens, "roles-save", None, msg::common_save_changes())
                         .on_click(model.admin(AdminCommand::SaveRole)),
                 ),
         ),
@@ -818,20 +837,16 @@ pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> St
                     Row::new()
                         .flex(1.0)
                         .align_items(Alignment::Center)
-                        .child(text(
-                            TextRole::Body,
-                            tokens.text_muted,
-                            "No unsaved changes",
-                        )),
+                        .child(text(TextRole::Body, tokens.text_muted, msg::roles_saved())),
                 )
                 .child(
-                    plain_button(tokens, "roles-reset-idle", "Reset")
+                    plain_button(tokens, "roles-reset-idle", msg::common_reset())
                         .opacity(IDLE)
                         .class("inert")
                         .pointer_events_none(),
                 )
                 .child(
-                    primary_button(tokens, "roles-save-idle", None, "Save changes")
+                    primary_button(tokens, "roles-save-idle", None, msg::common_save_changes())
                         .opacity(IDLE)
                         .class("inert")
                         .pointer_events_none(),

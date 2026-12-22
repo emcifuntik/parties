@@ -12,6 +12,7 @@ use crate::{
         AdminChannel, AuditCategory, CenterView, ChannelId, Confirm, ConfirmAction, CreateChannel,
         Nickname, NicknameOf, Prompt, RenameChannel, RoleKind, ShellState, UserId, View,
     },
+    msg,
 };
 
 impl AdminCore {
@@ -27,18 +28,19 @@ impl AdminCore {
                 .map(|name| Prompt::RenameChannel(RenameChannel { channel, name })),
             Command::AskDeleteChannel(channel) => channel_name(state, channel).map(|name| {
                 let (title, body) = match channel {
-                    AdminChannel::Voice(_) => (
-                        format!("Delete {name}?"),
-                        "Everyone in the room is disconnected from it. Its settings and its \
-                         overrides are gone for good.",
-                    ),
-                    AdminChannel::Text(_) => (
-                        format!("Delete #{name}?"),
-                        "Its messages and files are deleted for everyone. This cannot be \
-                         undone.",
-                    ),
+                    AdminChannel::Voice(_) => {
+                        (msg::delete_room_title(&name), msg::delete_room_body())
+                    }
+                    AdminChannel::Text(_) => {
+                        (msg::delete_channel_title(&name), msg::delete_channel_body())
+                    }
                 };
-                confirm(ConfirmAction::DeleteChannel(channel), title, body, "Delete")
+                confirm(
+                    ConfirmAction::DeleteChannel(channel),
+                    title,
+                    body,
+                    msg::common_delete(),
+                )
             }),
             // An owner cannot leave a party. The fixture's party can always
             // be reached.
@@ -369,9 +371,9 @@ pub(super) fn ask_kick(state: &mut ShellState, user: UserId) {
     if let Some(name) = other_member(state, user) {
         state.prompt = Some(confirm(
             ConfirmAction::Kick(user),
-            format!("Kick {name}?"),
-            "They leave the party now. They can come back with a new join code.",
-            "Kick",
+            msg::kick_title(&name),
+            msg::kick_body(),
+            msg::member_menu_kick(),
         ));
     }
 }
@@ -381,10 +383,9 @@ pub(super) fn ask_ban(state: &mut ShellState, user: UserId) {
     if let Some(name) = other_member(state, user) {
         state.prompt = Some(confirm(
             ConfirmAction::Ban(user),
-            format!("Ban {name}?"),
-            "They leave the party now, and their key cannot join again, even with a valid \
-             join code.",
-            "Ban",
+            msg::ban_title(&name),
+            msg::ban_body(),
+            msg::member_menu_ban(),
         ));
     }
 }
@@ -405,18 +406,14 @@ pub(super) fn ask_delete_role(state: &mut ShellState) {
             .collect::<Vec<_>>(),
     );
     let body = if draft.member_count == 0 {
-        "Nobody holds it. Channels lose the overrides they have for it.".to_owned()
+        msg::delete_role_nobody().to_owned()
     } else {
-        format!(
-            "Its {} holders keep {}. Channels lose the overrides they have for it.",
-            draft.member_count,
-            role_name(admin, fallback)
-        )
+        msg::delete_role_holders(draft.member_count, &role_name(admin, fallback))
     };
     state.prompt = Some(confirm(
         ConfirmAction::DeleteRole,
-        format!("Delete {}?", draft.name),
+        msg::delete_role_title(&draft.name),
         &body,
-        "Delete",
+        msg::common_delete(),
     ));
 }

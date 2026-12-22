@@ -5,6 +5,7 @@
 //! it does not depend on the toolkit.
 
 use super::color::Rgb;
+use crate::msg;
 
 /// Which light the window is drawn in. A user setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -24,7 +25,8 @@ pub enum LightId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Light {
     pub id: LightId,
-    /// The name the Appearance page shows.
+    /// The name the settings store, which is never translated: people read
+    /// [`LightId::label`].
     pub name: &'static str,
     /// Window backdrop.
     pub base: Rgb,
@@ -92,6 +94,20 @@ impl LightId {
 
     pub const fn name(self) -> &'static str {
         self.light().name
+    }
+
+    /// The name the Appearance page shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Night => msg::light_night(),
+            Self::Ember => msg::light_ember(),
+            Self::Smoke => msg::light_smoke(),
+            Self::Ocean => msg::light_ocean(),
+            Self::Dusk => msg::light_dusk(),
+            Self::Rose => msg::light_rose(),
+            Self::Honey => msg::light_honey(),
+            Self::Moss => msg::light_moss(),
+        }
     }
 
     /// The light after this one, wrapping around.

@@ -268,7 +268,7 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     assert_eq!(
         state.join.as_ref().map(|dialog| dialog.holds.clone()),
         Some(JoinHolds::Invalid {
-            reason: JoinHolds::TYPING_MISTAKE.to_owned()
+            reason: JoinHolds::typing_mistake().to_owned()
         })
     );
 

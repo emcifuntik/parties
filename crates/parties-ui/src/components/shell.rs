@@ -73,7 +73,8 @@ impl Component for Shell {
         let window = ctx.window();
         let tokens = tokens
             .with_motion(motion)
-            .with_fit(Fit::of_width(window.logical_width()));
+            .with_fit(Fit::of_width(window.logical_width()))
+            .with_language(model.language());
         ctx.provide_if_changed(tokens);
 
         let backdrop = backdrop(

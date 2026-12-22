@@ -27,9 +27,12 @@ use parties_proto::limits::MAX_PICTURE_LEN;
 
 use super::limits::{MAX_DECODE_BYTES, MAX_PICTURE_FILE_BYTES, MAX_PICTURE_FILE_SIDE};
 use crate::model::{Picture, PictureCrop};
+use crate::msg;
 
 /// The sentence for a file that is no picture.
-const NOT_A_PICTURE: &str = "That file is not a picture this client can read.";
+fn not_a_picture() -> String {
+    msg::picture_file_unknown().to_owned()
+}
 
 /// The qualities a JPEG is tried at, best first, until it fits.
 const JPEG_QUALITIES: [u8; 5] = [90, 80, 70, 55, 40];
@@ -45,7 +48,7 @@ fn limits() -> Limits {
 fn reader(bytes: &[u8]) -> Result<ImageReader<Cursor<&[u8]>>, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|_| NOT_A_PICTURE.to_owned())?;
+        .map_err(|_| not_a_picture())?;
     reader.limits(limits());
     Ok(reader)
 }
@@ -59,14 +62,15 @@ fn reader(bytes: &[u8]) -> Result<ImageReader<Cursor<&[u8]>>, String> {
 pub fn size_of(bytes: &[u8]) -> Result<(u32, u32), String> {
     let (width, height) = reader(bytes)?
         .into_dimensions()
-        .map_err(|_| NOT_A_PICTURE.to_owned())?;
+        .map_err(|_| not_a_picture())?;
     if width == 0 || height == 0 {
-        return Err(NOT_A_PICTURE.to_owned());
+        return Err(not_a_picture());
     }
     if width > MAX_PICTURE_FILE_SIDE || height > MAX_PICTURE_FILE_SIDE {
-        return Err(format!(
-            "That picture is too large: {width} by {height} pixels. The most is \
-             {MAX_PICTURE_FILE_SIDE} a side."
+        return Err(msg::picture_file_too_many_pixels(
+            width,
+            height,
+            MAX_PICTURE_FILE_SIDE,
         ));
     }
     Ok((width, height))
@@ -79,15 +83,15 @@ pub fn size_of(bytes: &[u8]) -> Result<(u32, u32), String> {
 /// The sentence the window shows for a file that cannot be read, is too
 /// long, or is no picture.
 pub fn read(path: &Path) -> Result<(Picture, (u32, u32)), String> {
-    let unreadable = || "That file could not be read.".to_owned();
+    let unreadable = || msg::picture_file_unreadable().to_owned();
     let length = std::fs::metadata(path).map_err(|_| unreadable())?.len();
     if length > MAX_PICTURE_FILE_BYTES {
-        return Err("That file is too large for a picture.".to_owned());
+        return Err(msg::picture_file_too_large().to_owned());
     }
     let bytes = std::fs::read(path).map_err(|_| unreadable())?;
     // The file may have grown since it was measured.
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_PICTURE_FILE_BYTES {
-        return Err("That file is too large for a picture.".to_owned());
+        return Err(msg::picture_file_too_large().to_owned());
     }
     let size = size_of(&bytes)?;
     Ok((Picture::from_bytes(bytes), size))
@@ -148,7 +152,7 @@ pub(super) fn on_white(picture: &RgbaImage) -> RgbImage {
 pub fn cut(crop: &PictureCrop) -> Result<Vec<u8>, String> {
     let decoded = reader(&crop.source.bytes)?
         .decode()
-        .map_err(|_| NOT_A_PICTURE.to_owned())?;
+        .map_err(|_| not_a_picture())?;
     // The dialog measured the file it shows; the square is cut out of the
     // pixels that are really there.
     let measured = PictureCrop {
@@ -163,7 +167,7 @@ pub fn cut(crop: &PictureCrop) -> Result<Vec<u8>, String> {
         .resize_exact(saved, saved, FilterType::CatmullRom)
         .into_rgba8();
 
-    let too_large = || "The picture could not be made small enough.".to_owned();
+    let too_large = || msg::picture_not_small_enough().to_owned();
     if has_transparency(&square) {
         let mut png = Vec::new();
         if DynamicImage::ImageRgba8(square.clone())
@@ -275,8 +279,11 @@ mod tests {
     #[test]
     fn a_file_says_its_size_and_what_is_no_picture_is_refused() {
         assert_eq!(size_of(&png(600, 400, 255)), Ok((600, 400)));
-        assert_eq!(size_of(b"not a picture at all").unwrap_err(), NOT_A_PICTURE);
-        assert_eq!(size_of(&[]).unwrap_err(), NOT_A_PICTURE);
+        assert_eq!(
+            size_of(b"not a picture at all").unwrap_err(),
+            not_a_picture()
+        );
+        assert_eq!(size_of(&[]).unwrap_err(), not_a_picture());
         // The head of a PNG and nothing behind it.
         assert!(size_of(&png(600, 400, 255)[..12]).is_err());
     }
@@ -350,6 +357,6 @@ mod tests {
         assert_eq!(picture.height(), PictureCrop::SAVED_SIDE);
         // What is no picture is said so, not cut.
         let nothing = PictureCrop::new(Picture::from_bytes(vec![0; 64]), (10, 10));
-        assert_eq!(cut(&nothing).unwrap_err(), NOT_A_PICTURE);
+        assert_eq!(cut(&nothing).unwrap_err(), not_a_picture());
     }
 }

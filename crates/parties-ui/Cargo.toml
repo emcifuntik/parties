@@ -39,6 +39,8 @@ live = [
 mcp = ["window", "lurq/mcp", "lurq/perf_profile", "dep:serde_json", "dep:image", "dep:tokio"]
 
 [dependencies]
+# The texts: which language is in use, and the formatting of a message.
+parties-l10n = { path = "../parties-l10n" }
 # The permission sets of roles and channel overrides, and the catalogue
 # the party settings list them from.
 parties-perm = { path = "../parties-perm" }
@@ -87,7 +89,14 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # brings the crate already.
 serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
 
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../parties-l10n-build" }
+
 [dev-dependencies]
+# The made-up language of the tests, which finds a text that did not come
+# out of `l10n/` and a control that has no room for a longer one.
+parties-l10n = { path = "../parties-l10n", features = ["pseudo"] }
 # The example saves frames (`--capture`), prints frame timings (`--profile`)
 # and can draw with lurq's own Direct3D 12 renderer (`--renderer dx12`).
 lurq = { version = "0.85", default-features = false, features = ["screenshot", "perf_profile", "dx12"] }

@@ -9,6 +9,7 @@
 use emojis::Emoji;
 
 use super::MessageId;
+use crate::msg;
 
 /// What an emoji that is picked is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,18 +54,18 @@ impl EmojiGroup {
 
     /// The name of the page, as its tab says it to who rests on it and as
     /// the picker titles it.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Recent => "Recently used",
-            Self::Smileys => "Smileys and emotion",
-            Self::People => "People and body",
-            Self::Nature => "Animals and nature",
-            Self::Food => "Food and drink",
-            Self::Travel => "Travel and places",
-            Self::Activities => "Activities",
-            Self::Objects => "Objects",
-            Self::Symbols => "Symbols",
-            Self::Flags => "Flags",
+            Self::Recent => msg::emoji_recent(),
+            Self::Smileys => msg::emoji_smileys(),
+            Self::People => msg::emoji_people(),
+            Self::Nature => msg::emoji_nature(),
+            Self::Food => msg::emoji_food(),
+            Self::Travel => msg::emoji_travel(),
+            Self::Activities => msg::emoji_activities(),
+            Self::Objects => msg::emoji_objects(),
+            Self::Symbols => msg::emoji_symbols(),
+            Self::Flags => msg::emoji_flags(),
         }
     }
 
@@ -193,9 +194,9 @@ impl EmojiPicker {
         if query.is_empty() {
             self.group.label().to_owned()
         } else if self.shown().is_empty() {
-            format!("No emoji is called \"{query}\"")
+            msg::emoji_none_called(&query)
         } else {
-            format!("Emoji called \"{query}\"")
+            msg::emoji_called(&query)
         }
     }
 

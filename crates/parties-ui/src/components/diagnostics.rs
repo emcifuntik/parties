@@ -46,6 +46,7 @@ use crate::{
         AppSwitch, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph, Health, Overlay,
         Reading, ReadingGroup, RoomStream, SpeakerRow, StreamCard, StreamLine, StreamSource,
     },
+    msg,
     theme::{
         Animated, Enter, Exit, Glass, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
@@ -385,7 +386,13 @@ fn card(
             ..tokens.overlay_panel
         }
     )
-    .child(header(tokens, model, id, "Diagnostics", (close, pointer)))
+    .child(header(
+        tokens,
+        model,
+        id,
+        msg::diagnostics_title(),
+        (close, pointer),
+    ))
     .child(Spacer::new().height(8.0))
     .child(
         ScrollVertical::new(column)
@@ -557,14 +564,14 @@ fn speakers_head(tokens: &Tokens) -> Row {
         .child(text(
             TextRole::CaptionStrong,
             tokens.text_secondary,
-            "Voices",
+            msg::diagnostics_voices(),
         ))
         .child(Spacer::new().flex(1.0))
-        .child(cell("packets"))
-        .child(cell("lost"))
-        .child(cell("concealed"))
-        .child(cell("late"))
-        .child(cell("buffer"))
+        .child(cell(msg::diagnostics_column_packets()))
+        .child(cell(msg::diagnostics_column_lost()))
+        .child(cell(msg::diagnostics_column_concealed()))
+        .child(cell(msg::diagnostics_column_late()))
+        .child(cell(msg::diagnostics_column_buffer()))
 }
 
 /// Somebody the user hears.
@@ -642,19 +649,12 @@ fn stream_line(tokens: &Tokens, index: usize, line: &StreamLine) -> Column {
 }
 
 /// A line of the overlay that says how many more there are than it lists.
-fn more_line(tokens: &Tokens, id: &str, more: usize, what: &str) -> Row {
+fn more_line(tokens: &Tokens, id: &str, line: &str) -> Row {
     Row::new()
         .width(FILL)
         .height(ROW)
         .align_items(Alignment::Center)
-        .child(
-            text(
-                TextRole::Code,
-                tokens.text_faint,
-                &format!("and {more} more {what}"),
-            )
-            .id(id),
-        )
+        .child(text(TextRole::Code, tokens.text_faint, line).id(id))
 }
 
 /// The title of a part of the overlay that is no group of readings.
@@ -753,8 +753,7 @@ fn overlay_parts(tokens: &Tokens, overlay: &Overlay) -> Vec<Element> {
             voices = voices.child(more_line(
                 tokens,
                 "diagnostics-overlay-voices-more",
-                overlay.speakers.len() - OVERLAY_MAX_SPEAKERS,
-                "voices",
+                &msg::diagnostics_more_voices(overlay.speakers.len() - OVERLAY_MAX_SPEAKERS),
             ));
         }
         body.push(gives_way(voices, 1));
@@ -763,7 +762,7 @@ fn overlay_parts(tokens: &Tokens, overlay: &Overlay) -> Vec<Element> {
         let mut streams = Column::new()
             .id("diagnostics-overlay-streams")
             .width(FILL)
-            .child(part_title(tokens, "Streams"));
+            .child(part_title(tokens, msg::diagnostics_streams()));
         for (index, line) in overlay.streams.iter().take(OVERLAY_MAX_STREAMS).enumerate() {
             streams = streams.child(stream_line(tokens, index, line));
         }
@@ -771,8 +770,7 @@ fn overlay_parts(tokens: &Tokens, overlay: &Overlay) -> Vec<Element> {
             streams = streams.child(more_line(
                 tokens,
                 "diagnostics-overlay-streams-more",
-                overlay.streams.len() - OVERLAY_MAX_STREAMS,
-                "streams",
+                &msg::diagnostics_more_streams(overlay.streams.len() - OVERLAY_MAX_STREAMS),
             ));
         }
         body.push(gives_way(streams, 2));
@@ -781,7 +779,7 @@ fn overlay_parts(tokens: &Tokens, overlay: &Overlay) -> Vec<Element> {
         let mut freezes = Column::new()
             .id("diagnostics-overlay-freezes")
             .width(FILL)
-            .child(part_title(tokens, "Recent freezes"));
+            .child(part_title(tokens, msg::diagnostics_recent_freezes()));
         for (index, line) in overlay
             .freezes
             .iter()
@@ -835,7 +833,7 @@ impl Component for DiagnosticsOverlay {
             &tokens,
             &model,
             ID,
-            "Diagnostics",
+            msg::diagnostics_title(),
             (close, CursorIcon::Pointer),
         )
         .hit_test(HitTestBehavior::ContentOnly);

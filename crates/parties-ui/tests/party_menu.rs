@@ -11,8 +11,8 @@ use parties_ui::{
         self, CHANNEL_CLIPS, CHANNEL_GENERAL, NIGHT_SHIFT, Pictures, ROOM_GENERAL, ROOM_LATE_NIGHT,
     },
     model::{
-        AdminChannel, AuditPart, CenterView, ConfirmAction, NewJoinCode, PartySettingsPage, Prompt,
-        UserId, View,
+        AdminChannel, AuditPart, CenterView, CodeEnds, ConfirmAction, NewJoinCode,
+        PartySettingsPage, Prompt, UserId, View,
     },
 };
 
@@ -146,7 +146,7 @@ fn code_prompt(code: &str) -> Harness {
         role: fixtures::ROLE_MEMBER,
         expires: "24 hours".to_owned(),
         note: String::new(),
-        validity: NewJoinCode::validity_text(1, "until 11 Nov 2026 21:40"),
+        validity: NewJoinCode::validity_text(1, CodeEnds::Until("11 Nov 2026 21:40")),
     }));
     Harness::with(state)
 }

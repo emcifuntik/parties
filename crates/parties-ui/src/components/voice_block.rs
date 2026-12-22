@@ -31,6 +31,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{SelfState, StreamSource},
+    msg,
     theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CHIP, typography::text},
     view_model::ShellModel,
 };
@@ -162,7 +163,7 @@ impl VoiceBlock {
                     .child(text(
                         TextRole::Control,
                         tokens.text_secondary,
-                        &format!("{latency} ms"),
+                        &msg::common_milliseconds(latency),
                     )),
             );
         }
@@ -175,9 +176,11 @@ impl VoiceBlock {
             .filter(|source| me.streams.is_live(*source))
             .collect();
         let label = match live.as_slice() {
-            [] => "Stream".to_owned(),
-            [source] => format!("{} is live", source.label()),
-            many => format!("{} streams live", many.len()),
+            [] => msg::voice_stream().to_owned(),
+            [StreamSource::Screen] => msg::voice_screen_live().to_owned(),
+            [StreamSource::Camera] => msg::voice_camera_live().to_owned(),
+            [StreamSource::Music] => msg::voice_music_live().to_owned(),
+            many => msg::voice_streams_live(many.len()),
         };
         let (surface, icon_color, label_color) = if live.is_empty() {
             (tokens.control, tokens.text, tokens.text)
@@ -267,7 +270,11 @@ fn call_controls(tokens: &Tokens, model: &ShellModel, me: &SelfState) -> Row {
         .flex(1.0)
         .spacing(5.0)
         .child(icon(Icon::Leave, 16.0, tokens.danger_icon))
-        .child(text(TextRole::Control, tokens.danger_label, "Leave"));
+        .child(text(
+            TextRole::Control,
+            tokens.danger_label,
+            msg::voice_leave(),
+        ));
     let leave = if me.room.is_some() {
         leave.on_click(model.command(Command::LeaveRoom))
     } else {
@@ -281,14 +288,14 @@ fn call_controls(tokens: &Tokens, model: &ShellModel, me: &SelfState) -> Row {
             "mic-button",
             (me.muted, me.server_muted),
             (Icon::Mic, Icon::MicOff),
-            "Mic",
+            msg::voice_mic(),
             Command::ToggleMute,
         ))
         .child(toggle(
             "sound-button",
             (me.deafened, me.server_deafened),
             (Icon::Headphones, Icon::SpeakerOff),
-            "Sound",
+            msg::voice_sound(),
             Command::ToggleDeafen,
         ))
         .child(leave)

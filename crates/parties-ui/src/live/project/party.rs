@@ -14,6 +14,7 @@ use crate::model::{
     ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef, SelfState, SharePicker,
     StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
 };
+use crate::msg;
 
 /// The presence a member's record carries. A value this version does not
 /// know reads as offline.
@@ -263,22 +264,19 @@ impl<'a> PartyView<'a> {
     fn status(&self, member: &v2::Member) -> String {
         if let Some((room, sharing)) = self.whereabouts(member.user_id) {
             return if sharing {
-                "Sharing a screen".to_owned()
+                msg::member_sharing_screen().to_owned()
             } else {
-                format!("In {}", room.name)
+                msg::member_in_room(&room.name)
             };
         }
         match self.presence_of(member) {
             Presence::Online => String::new(),
-            Presence::Idle => "Idle".to_owned(),
-            Presence::DoNotDisturb => "Do not disturb".to_owned(),
-            Presence::Offline if member.last_seen_at_ms != 0 => format!(
-                "Last seen {}",
-                text::ago(
-                    self.now_ms,
-                    i64::try_from(member.last_seen_at_ms).unwrap_or(i64::MAX)
-                )
-            ),
+            Presence::Idle => msg::presence_idle().to_owned(),
+            Presence::DoNotDisturb => msg::presence_do_not_disturb().to_owned(),
+            Presence::Offline if member.last_seen_at_ms != 0 => msg::member_last_seen(&text::ago(
+                self.now_ms,
+                i64::try_from(member.last_seen_at_ms).unwrap_or(i64::MAX),
+            )),
             Presence::Offline => String::new(),
         }
     }
@@ -352,7 +350,7 @@ impl<'a> PartyView<'a> {
         let online_total = online_count(data);
         if !others.is_empty() {
             groups.push(MemberGroup {
-                title: "Online".to_owned(),
+                title: msg::members_group_online().to_owned(),
                 count: Some(count(others.len())),
                 members: others,
             });
@@ -371,7 +369,7 @@ impl<'a> PartyView<'a> {
         let hidden = offline_total.saturating_sub(count(offline.len()));
         if offline_total > 0 {
             groups.push(MemberGroup {
-                title: "Offline".to_owned(),
+                title: msg::members_group_offline().to_owned(),
                 count: Some(offline_total),
                 members: offline,
             });
@@ -446,14 +444,13 @@ impl<'a> PartyView<'a> {
         let name = PartyData::name_of(member).to_owned();
         let shown = self.presence_of(member);
         let status = match (self.whereabouts(user), shown) {
-            (Some((room, _)), _) => format!("{}, in {}", shown.label(), room.name),
-            (None, Presence::Offline) if member.last_seen_at_ms != 0 => format!(
-                "Offline, last seen {}",
-                text::ago(
+            (Some((room, _)), _) => msg::profile_in_room(shown.label(), &room.name),
+            (None, Presence::Offline) if member.last_seen_at_ms != 0 => {
+                msg::profile_last_seen(&text::ago(
                     self.now_ms,
-                    i64::try_from(member.last_seen_at_ms).unwrap_or(i64::MAX)
-                )
-            ),
+                    i64::try_from(member.last_seen_at_ms).unwrap_or(i64::MAX),
+                ))
+            }
             (None, shown) => shown.label().to_owned(),
         };
         let heard = self.sources.audio.user(self.session, user);

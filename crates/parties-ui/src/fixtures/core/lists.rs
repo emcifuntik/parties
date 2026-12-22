@@ -4,10 +4,8 @@
 use crate::model::{
     JoinPolicy, ListField, OpenList, Prompt, RoleId, RoleKind, ShellState, StorageSettings,
 };
+use crate::{l10n, msg};
 
-const FRAME_RATES: &[&str] = &["15 fps", "30 fps", "60 fps"];
-const CODE_LIFETIMES: &[&str] = &["1 hour", "24 hours", "7 days", "30 days"];
-const USER_LIMITS: &[&str] = &["No limit", "2", "5", "10", "25", "50"];
 const JOIN_POLICIES: [JoinPolicy; 4] = [
     JoinPolicy::Open,
     JoinPolicy::Password,
@@ -33,6 +31,15 @@ pub(super) fn choose(state: &mut ShellState, index: usize) {
     if let Some(option) = list.options.into_iter().nth(index) {
         set(state, list.field, index, option.label);
     }
+}
+
+fn code_lifetimes() -> Vec<String> {
+    vec![
+        msg::span_hours(1),
+        msg::span_hours(24),
+        msg::span_days(7),
+        msg::span_days(30),
+    ]
 }
 
 fn owned(labels: &[&str]) -> Vec<String> {
@@ -89,8 +96,9 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
         ListField::CameraFrameRate
         | ListField::ShareFrameRate
         | ListField::PickerFrameRate
-        | ListField::MenuCameraFrameRate => owned(FRAME_RATES),
-        ListField::NotificationSound => owned(&["Soft chime", "Off"]),
+        | ListField::MenuCameraFrameRate => [15, 30, 60].map(msg::common_fps).into(),
+        ListField::NotificationSound => owned(&[msg::app_sound_chime(), msg::app_sound_off()]),
+        ListField::Language => l10n::languages().into_iter().map(l10n::name).collect(),
         ListField::PictureCacheLimit => StorageSettings::LIMITS_MIB
             .into_iter()
             .map(StorageSettings::limit_label)
@@ -104,18 +112,24 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
             .iter()
             .map(|channel| channel.name.clone())
             .collect(),
-        ListField::ChannelUserLimit | ListField::NewRoomUserLimit => owned(USER_LIMITS),
-        ListField::CodesPerMember => {
-            owned(&["1 code", "3 codes", "5 codes", "10 codes", "No limit"])
+        ListField::ChannelUserLimit | ListField::NewRoomUserLimit => {
+            owned(&[msg::room_no_limit(), "2", "5", "10", "25", "50"])
         }
+        ListField::CodesPerMember => [1, 3, 5, 10]
+            .map(msg::codes_count)
+            .into_iter()
+            .chain([msg::codes_no_limit().to_owned()])
+            .collect(),
         ListField::NewCodeRole | ListField::PromptCodeRole => code_roles(state)
             .into_iter()
             .map(|(_, name)| name)
             .collect(),
-        ListField::NewCodeExpires | ListField::PromptCodeExpires => owned(CODE_LIFETIMES),
+        ListField::NewCodeExpires | ListField::PromptCodeExpires => code_lifetimes(),
         ListField::PickerResolution => owned(&["Same as source", "1440p", "1080p", "720p"]),
         ListField::PickerCodec => owned(&["Automatic (AV1)", "AV1", "H.265", "H.264"]),
-        ListField::PickerAudioScope => owned(&["This window only", "Everything on this PC"]),
+        ListField::PickerAudioScope => {
+            owned(&[msg::share_sound_window(), msg::share_sound_everything()])
+        }
     }
 }
 
@@ -151,6 +165,7 @@ fn current(state: &ShellState, field: ListField) -> Option<String> {
         ListField::ShareResolution => state.video.share_resolution.clone(),
         ListField::ShareFrameRate => state.video.share_frame_rate.clone(),
         ListField::NotificationSound => state.app.notification_sound.clone(),
+        ListField::Language => state.app.language.clone().unwrap_or_default(),
         ListField::PictureCacheLimit => state.storage.picture_limit.clone(),
         ListField::JoinPolicy => admin.join_policy.label().to_owned(),
         ListField::DefaultChannel => admin.default_channel.clone(),
@@ -198,8 +213,15 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
         ListField::ShareResolution => state.video.share_resolution = label,
         ListField::ShareFrameRate => state.video.share_frame_rate = label,
         ListField::NotificationSound => {
-            state.app.sounds = label != "Off";
+            state.app.sounds = label != msg::app_sound_off();
             state.app.notification_sound = label;
+        }
+        ListField::Language => {
+            if let Some(language) = l10n::languages().get(index) {
+                parties_l10n::set_language(*language);
+                state.language = *language;
+                state.app.language = Some(label);
+            }
         }
         ListField::PictureCacheLimit => state.storage.picture_limit = label,
         ListField::JoinPolicy => {

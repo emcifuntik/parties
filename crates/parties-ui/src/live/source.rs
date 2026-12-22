@@ -51,6 +51,7 @@ use crate::model::{
     Avatar, KeyEntry, KeyKind, KeyStorage, MemberActions, Onboarding, PartyIcon, PartySettingsPage,
     Picture, RestoreIdentity,
 };
+use crate::msg;
 
 /// The profile pictures the engine has handed out, by their hash.
 pub type Pictures = Arc<BTreeMap<PictureHash, Picture>>;
@@ -1052,11 +1053,8 @@ impl StoredKey {
     pub fn entry(&self, now_ms: i64) -> KeyEntry {
         let added = super::text::date(self.added_at_ms);
         let detail = match self.last_used_at_ms {
-            Some(used) => format!(
-                "Added {added}, last used {}",
-                super::text::ago(now_ms, used)
-            ),
-            None => format!("Added {added}"),
+            Some(used) => msg::key_added_used(&added, &super::text::ago(now_ms, used)),
+            None => msg::key_added(&added),
         };
         KeyEntry {
             id: self.id,

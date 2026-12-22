@@ -16,7 +16,7 @@ use super::{
     onboarding::{WORDS_HEIGHT, word_grid},
     party_settings::{BUTTON, plain_button, primary_button},
     settings_voice::field_label,
-    surface::{FILL, surfaced},
+    surface::{FILL, sentence, surfaced},
 };
 use crate::{
     commands::Command,
@@ -24,6 +24,7 @@ use crate::{
         HardwareKeyName, KeyDialog, KeyFault, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyWait,
         PartyLinkLine,
     },
+    msg,
     theme::{
         Surface, TextRole, Tokens,
         tokens::RADIUS_CHIP,
@@ -127,7 +128,7 @@ pub(crate) const fn name(dialog: &KeyDialog) -> &'static str {
 
 /// What the dialog of `dialog` holds.
 pub(crate) fn content(tokens: &Tokens, model: &ShellModel, dialog: &KeyDialog) -> Column {
-    let column = Column::new().width(FILL).height(FILL).padding(PADDING);
+    let column = Column::new().width(FILL).padding(PADDING);
     match dialog {
         KeyDialog::Waiting(wait) => waiting(tokens, model, column, wait),
         KeyDialog::PasskeyIntro => passkey_intro(tokens, model, column),
@@ -155,11 +156,7 @@ fn heading(tokens: &Tokens, content: &str, centred: bool) -> Row {
 }
 
 fn line(color: Color, role: TextRole, content: &str, height: f32, centred: bool) -> Row {
-    let row = Row::new()
-        .width(FILL)
-        .height(height)
-        .align_items(Alignment::Center)
-        .child(text(role, color, content));
+    let row = sentence(height, paragraph(role, color, content));
     if centred {
         row.justify(Justify::Center)
     } else {
@@ -182,7 +179,7 @@ fn buttons(controls: Vec<Element>) -> Row {
 }
 
 fn cancel(tokens: &Tokens, model: &ShellModel) -> Element {
-    plain_button(tokens, "key-dialog-cancel", "Cancel")
+    plain_button(tokens, "key-dialog-cancel", msg::common_cancel())
         .on_click(model.command(Command::KeyDialogCancel))
         .into()
 }
@@ -271,7 +268,7 @@ fn waiting(tokens: &Tokens, model: &ShellModel, column: Column, wait: &KeyWait) 
     };
     let mut controls = Vec::new();
     if wait.another_key {
-        controls.push(way_around(tokens, model, "Use another key"));
+        controls.push(way_around(tokens, model, msg::key_use_another()));
     }
     controls.push(cancel(tokens, model));
     column
@@ -304,33 +301,24 @@ fn waiting(tokens: &Tokens, model: &ShellModel, column: Column, wait: &KeyWait) 
 /// not a stronger lock: the words say only that.
 fn passkey_intro(tokens: &Tokens, model: &ShellModel, column: Column) -> Column {
     column
-        .child(heading(tokens, "Keep your key in a passkey", false))
+        .child(heading(tokens, msg::key_passkey_title(), false))
         .child(Spacer::new().height(6.0))
         .child(
             paragraph(
                 TextRole::Detail,
                 tokens.text_secondary,
-                "Windows Hello or your password manager keeps a copy of your key, so you cannot lose it. Parties asks for it once on each device.",
+                msg::key_passkey_intro(),
             )
             .width(FILL)
-            .height(40.0),
+            .min_height(40.0),
         )
         .child(Spacer::new().height(14.0))
         .child(points(
             tokens,
             &[
-                (
-                    Icon::Refresh,
-                    "A synced passkey brings your identity to your other devices.",
-                ),
-                (
-                    Icon::Fingerprint,
-                    "Confirm with your face, fingerprint or PIN the first time on each device.",
-                ),
-                (
-                    Icon::Lifebuoy,
-                    "Deleting the passkey deletes this copy. Keep a recovery phrase or a second key.",
-                ),
+                (Icon::Refresh, msg::key_passkey_synced()),
+                (Icon::Fingerprint, msg::key_passkey_confirm()),
+                (Icon::Lifebuoy, msg::key_passkey_deleted()),
             ],
             POINT_TALL,
             8.0,
@@ -338,7 +326,7 @@ fn passkey_intro(tokens: &Tokens, model: &ShellModel, column: Column) -> Column 
         .child(Spacer::new().height(20.0))
         .child(buttons(vec![
             cancel(tokens, model),
-            accept(tokens, model, "Create passkey"),
+            accept(tokens, model, msg::key_passkey_create()),
         ]))
 }
 
@@ -384,12 +372,12 @@ fn passkey_linked(
         list = list.child(link_row(tokens, index, entry));
     }
     column
-        .child(heading(tokens, "Passkey added", false))
+        .child(heading(tokens, msg::key_passkey_added(), false))
         .child(Spacer::new().height(4.0))
         .child(line(
             tokens.text_secondary,
             TextRole::Detail,
-            "The app links it to each party as it connects.",
+            msg::key_passkey_links(),
             20.0,
             false,
         ))
@@ -399,12 +387,12 @@ fn passkey_linked(
         .child(line(
             tokens.text_muted,
             TextRole::Caption,
-            "Until a party is linked, sign in there with one of your other keys.",
+            msg::key_passkey_until_linked(),
             16.0,
             false,
         ))
         .child(Spacer::new().height(20.0))
-        .child(buttons(vec![accept(tokens, model, "Done")]))
+        .child(buttons(vec![accept(tokens, model, msg::common_done())]))
 }
 
 // --- A hardware key ---
@@ -460,69 +448,70 @@ fn name_hardware_key(
     name: &HardwareKeyName,
 ) -> Column {
     let can_add = !name.name.trim().is_empty();
-    let add = primary_button(tokens, "key-dialog-accept", None, "Add key").opacity(if can_add {
-        1.0
-    } else {
-        0.45
-    });
+    let add = primary_button(tokens, "key-dialog-accept", None, msg::key_add())
+        .opacity(if can_add { 1.0 } else { 0.45 });
     let add: Element = if can_add {
         add.on_click(model.command(Command::KeyDialogAccept)).into()
     } else {
         add.class("inert").into()
     };
     column
-        .child(heading(tokens, "Add a hardware key", false))
+        .child(heading(tokens, msg::key_hardware_title(), false))
         .child(Spacer::new().height(4.0))
         .child(line(
             tokens.text_secondary,
             TextRole::Detail,
-            "Works with a YubiKey or any other FIDO2 security key.",
+            msg::key_hardware_works_with(),
             20.0,
             false,
         ))
         .child(Spacer::new().height(12.0))
-        .child(step(tokens, 1, "Insert the key", true))
-        .child(step(tokens, 2, "Touch it", true))
-        .child(step(tokens, 3, "Name it", false))
+        .child(step(tokens, 1, msg::key_step_insert(), true))
+        .child(step(tokens, 2, msg::key_step_touch(), true))
+        .child(step(tokens, 3, msg::key_step_name(), false))
         .child(
-            Row::new().width(FILL).height(FIELD).child(Spacer::new().width(34.0)).child(
-                surfaced!(
-                    Row::new()
-                        .id("key-name")
-                        .flex(1.0)
-                        .height(FIELD)
-                        .padding_horizontal(12.0)
-                        .align_items(Alignment::Center),
-                    Surface {
-                        border: tokens.accent,
-                        ..tokens.field
-                    }
-                )
+            Row::new()
+                .width(FILL)
+                .height(FIELD)
+                .child(Spacer::new().width(34.0))
                 .child(
-                    text_input(
-                        TextRole::Body,
-                        tokens.text,
-                        tokens.text_muted,
-                        model.key_dialog_text_signal(),
+                    surfaced!(
+                        Row::new()
+                            .id("key-name")
+                            .flex(1.0)
+                            .height(FIELD)
+                            .padding_horizontal(12.0)
+                            .align_items(Alignment::Center),
+                        Surface {
+                            border: tokens.accent,
+                            ..tokens.field
+                        }
                     )
-                    .id("key-name-input")
-                    .ref_element(model.dialog_field())
-                    .placeholder("A name to tell your keys apart")
-                    .caret_color(tokens.accent)
-                    .selection_color(tokens.accent_line)
-                    .flex(1.0),
+                    .child(
+                        text_input(
+                            TextRole::Body,
+                            tokens.text,
+                            tokens.text_muted,
+                            model.key_dialog_text_signal(),
+                        )
+                        .id("key-name-input")
+                        .ref_element(model.dialog_field())
+                        .placeholder(msg::key_name_placeholder())
+                        .caret_color(tokens.accent)
+                        .selection_color(tokens.accent_line)
+                        .flex(1.0),
+                    ),
                 ),
-            ),
         )
         .child(Spacer::new().height(16.0))
         .child(
             paragraph(
                 TextRole::Caption,
                 tokens.text_muted,
-                "A hardware key cannot be copied. Add a spare key or keep a recovery phrase as well.",
+                msg::key_hardware_no_copy(),
             )
             .width(FILL)
-            .height(34.0),
+            .min_height(34.0),
         )
         .child(Spacer::new().height(18.0))
         .child(buttons(vec![cancel(tokens, model), add]))
@@ -541,26 +530,19 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
     .selection_color(tokens.accent_line)
     .flex(1.0);
     let input = if pin.shown { input } else { input.mask() };
-    let attempts = if pin.attempts_left == 1 {
-        "1 attempt left".to_owned()
-    } else {
-        format!("{} attempts left", pin.attempts_left)
-    };
+    let attempts = msg::key_pin_attempts(pin.attempts_left);
     column
-        .child(heading(tokens, "Enter the PIN of your key", false))
+        .child(heading(tokens, msg::key_pin_title(), false))
         .child(Spacer::new().height(4.0))
         .child(line(
             tokens.text_secondary,
             TextRole::Detail,
-            &format!(
-                "{} asks for the PIN of your key as well as a touch.",
-                pin.party
-            ),
+            &msg::key_pin_asked(&pin.party),
             20.0,
             false,
         ))
         .child(Spacer::new().height(14.0))
-        .child(field_label(tokens, "PIN"))
+        .child(field_label(tokens, msg::key_pin_label()))
         .child(Spacer::new().height(6.0))
         .child(
             surfaced!(
@@ -644,7 +626,7 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
                 paragraph(
                     TextRole::Detail,
                     tokens.text_secondary,
-                    "The key checks the PIN itself. Neither the app nor the party ever sees it.",
+                    msg::key_pin_private(),
                 )
                 .flex(1.0),
             ),
@@ -652,7 +634,7 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
         .child(Spacer::new().height(22.0))
         .child(buttons(vec![
             cancel(tokens, model),
-            accept(tokens, model, "Continue"),
+            accept(tokens, model, msg::common_continue()),
         ]))
 }
 
@@ -706,7 +688,7 @@ fn trouble(tokens: &Tokens, model: &ShellModel, column: Column, problem: KeyProb
         .child(Spacer::new().height(20.0))
         .child(buttons(vec![
             way_around(tokens, model, problem.way_around()),
-            accept(tokens, model, "Try again"),
+            accept(tokens, model, msg::common_try_again()),
         ]))
 }
 
@@ -718,18 +700,17 @@ fn recovery_phrase(
     words: &[String],
 ) -> Column {
     column
-        .child(heading(tokens, "Your recovery phrase", false))
+        .child(heading(tokens, msg::key_phrase_title(), false))
         .child(Spacer::new().height(4.0))
         .child(
             paragraph(
                 TextRole::Detail,
                 tokens.text_secondary,
-                "These words bring your identity back on another device. Anyone who has them \
-                 can sign in as you: show them to nobody.",
+                msg::key_phrase_warning(),
             )
             .id("key-dialog-phrase-warning")
             .width(FILL)
-            .height(40.0),
+            .min_height(40.0),
         )
         .child(Spacer::new().height(14.0))
         .child(word_grid(tokens, words, None))
@@ -740,14 +721,14 @@ fn recovery_phrase(
                 .height(BUTTON)
                 .spacing(8.0)
                 .child(
-                    plain_button(tokens, "key-dialog-copy", "Copy")
+                    plain_button(tokens, "key-dialog-copy", msg::common_copy())
                         .on_click(model.command(Command::CopyRecoveryPhrase)),
                 )
                 .child(
-                    plain_button(tokens, "key-dialog-save", "Save as file")
+                    plain_button(tokens, "key-dialog-save", msg::common_save_as_file())
                         .on_click(model.command(Command::SaveRecoveryPhrase)),
                 )
                 .child(Spacer::new().flex(1.0))
-                .child(accept(tokens, model, "Done")),
+                .child(accept(tokens, model, msg::common_done())),
         )
 }

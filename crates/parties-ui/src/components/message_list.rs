@@ -34,6 +34,7 @@ use crate::{
         Attachment, Chat, ChatItem, Delivery, FileKind, Message, MessageId, Picture, Reaction,
         ReplyReference, SystemLine, SystemPart, Transfer,
     },
+    msg,
     theme::{
         Animated, Enter, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
@@ -151,7 +152,11 @@ fn new_messages(tokens: &Tokens) -> Row {
                 .background(tokens.accent_line)
                 .flex(1.0),
         )
-        .child(text(TextRole::MicroStrong, tokens.accent, "New messages"))
+        .child(text(
+            TextRole::MicroStrong,
+            tokens.accent,
+            msg::chat_new_messages(),
+        ))
 }
 
 fn system_line(tokens: &Tokens, line: &SystemLine) -> Row {
@@ -195,7 +200,7 @@ fn load_older(tokens: &Tokens, model: &ShellModel) -> Row {
             .child(text(
                 TextRole::Control,
                 tokens.text_secondary,
-                "Load older messages",
+                msg::chat_load_older(),
             )),
     )
 }
@@ -230,7 +235,7 @@ fn message(
         .child(fixed(TextRole::Micro, tokens.text_muted, &entry.time));
     if entry.edited {
         heading = heading.child(
-            fixed(TextRole::Micro, tokens.text_muted, "edited")
+            fixed(TextRole::Micro, tokens.text_muted, msg::chat_edited())
                 .id(format!("message-{}-edited", entry.id.0)),
         );
     }
@@ -311,9 +316,9 @@ fn message(
             // Why, where the party said so: "Not sent. This channel is
             // in slow mode. You can write again in 4 seconds."
             let said = if entry.failure.is_empty() {
-                "Not sent".to_owned()
+                msg::chat_not_sent().to_owned()
             } else {
-                format!("Not sent. {}", entry.failure)
+                msg::chat_not_sent_why(&entry.failure)
             };
             body = body.child(
                 Row::new()
@@ -334,7 +339,7 @@ fn message(
                             .child(text(
                                 TextRole::CaptionStrong,
                                 tokens.accent_text,
-                                "Try again",
+                                msg::common_try_again(),
                             )),
                     ),
             );
@@ -419,12 +424,12 @@ fn image_attachment(
     let (detail, press) = match download {
         Transfer::Idle => (size.to_owned(), Some(Command::DownloadAttachment(id))),
         Transfer::Running(percent) => (
-            format!("{size} \u{b7} {percent}%"),
+            format!("{size} \u{b7} {}", msg::common_percent(percent)),
             Some(Command::CancelDownload(id)),
         ),
-        Transfer::Done => (format!("{size} \u{b7} on this device"), None),
+        Transfer::Done => (format!("{size} \u{b7} {}", msg::chat_file_here()), None),
         Transfer::Failed => (
-            format!("{size} \u{b7} not saved"),
+            format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
             Some(Command::DownloadAttachment(id)),
         ),
     };
@@ -525,17 +530,17 @@ fn file_card(
         ),
         // A press stops it.
         Transfer::Running(percent) => (
-            format!("{size} \u{b7} {percent}%"),
+            format!("{size} \u{b7} {}", msg::common_percent(percent)),
             button(Icon::Close, tokens.text_secondary)
                 .class("running")
                 .on_click(model.command(Command::CancelDownload(id))),
         ),
         Transfer::Done => (
-            format!("{size} \u{b7} on this device"),
+            format!("{size} \u{b7} {}", msg::chat_file_here()),
             button(Icon::Check, tokens.accent).class("done"),
         ),
         Transfer::Failed => (
-            format!("{size} \u{b7} not saved"),
+            format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
             button(Icon::Retry, tokens.danger_icon)
                 .class("failed")
                 .on_click(model.command(Command::DownloadAttachment(id))),
@@ -555,8 +560,12 @@ fn file_card(
                 .pressable()
                 .on_click(model.command(Command::ShowImage(id)))
                 .child(
-                    text(TextRole::CaptionStrong, tokens.accent_text, "Show image")
-                        .id(format!("attachment-{id}-show")),
+                    text(
+                        TextRole::CaptionStrong,
+                        tokens.accent_text,
+                        msg::chat_show_image(),
+                    )
+                    .id(format!("attachment-{id}-show")),
                 ),
         );
     }
@@ -635,7 +644,7 @@ fn add_reaction_row(tokens: &Tokens, model: &ShellModel, message: MessageId) -> 
     menu_row(
         tokens,
         model,
-        ("message-menu-react", Icon::Emoji, "Add reaction"),
+        ("message-menu-react", Icon::Emoji, msg::message_menu_react()),
         Command::CloseMenus,
         false,
     )
@@ -657,14 +666,18 @@ pub(crate) fn message_menu(
         .child(menu_row(
             tokens,
             model,
-            ("message-menu-reply", Icon::Reply, "Reply"),
+            ("message-menu-reply", Icon::Reply, msg::message_menu_reply()),
             Command::ReplyTo(id),
             false,
         ))
         .child(menu_row(
             tokens,
             model,
-            ("message-menu-thumbs-up", Icon::ThumbsUp, "Thumbs up"),
+            (
+                "message-menu-thumbs-up",
+                Icon::ThumbsUp,
+                msg::message_menu_thumbs_up(),
+            ),
             Command::React {
                 message: id,
                 emoji: Reaction::THUMBS_UP.to_owned(),
@@ -674,7 +687,7 @@ pub(crate) fn message_menu(
         .child(menu_row(
             tokens,
             model,
-            ("message-menu-fire", Icon::Fire, "Fire"),
+            ("message-menu-fire", Icon::Fire, msg::message_menu_fire()),
             Command::React {
                 message: id,
                 emoji: Reaction::FIRE.to_owned(),
@@ -685,7 +698,7 @@ pub(crate) fn message_menu(
         .child(menu_row(
             tokens,
             model,
-            ("message-menu-copy", Icon::Copy, "Copy text"),
+            ("message-menu-copy", Icon::Copy, msg::message_menu_copy()),
             Command::CopyMessage(id),
             false,
         ));
@@ -694,14 +707,18 @@ pub(crate) fn message_menu(
         rows = rows.child(menu_row(
             tokens,
             model,
-            ("message-menu-edit", Icon::Edit, "Edit"),
+            ("message-menu-edit", Icon::Edit, msg::message_menu_edit()),
             Command::EditMessage(id),
             false,
         ));
         height += MENU_ROW;
     }
     if chat.can_moderate {
-        let label = if entry.pinned { "Unpin" } else { "Pin" };
+        let label = if entry.pinned {
+            msg::message_menu_unpin()
+        } else {
+            msg::message_menu_pin()
+        };
         rows = rows.child(menu_row(
             tokens,
             model,
@@ -723,7 +740,11 @@ pub(crate) fn message_menu(
             .child(menu_row(
                 tokens,
                 model,
-                ("message-menu-delete", Icon::Trash, "Delete message"),
+                (
+                    "message-menu-delete",
+                    Icon::Trash,
+                    msg::message_menu_delete(),
+                ),
                 Command::AskDeleteMessage(id),
                 true,
             ));

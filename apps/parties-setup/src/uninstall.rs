@@ -22,21 +22,22 @@ use parties_update::desktop::{
 
 use crate::install::{remove_file, remove_unplaced};
 use crate::system::{StillRuns, System, lock_folder};
+use crate::texts::msg;
 
 /// Why nothing was removed.
 #[derive(Debug, thiserror::Error)]
 pub enum UninstallError {
     /// There is no client an installer put there.
-    #[error("Parties is not installed")]
+    #[error("{}", msg::error_not_installed())]
     NotInstalled,
     /// An installer is at work.
-    #[error("another installer of Parties is running")]
+    #[error("{}", msg::error_busy())]
     Busy,
     /// The client did not close.
-    #[error("Parties is still running")]
+    #[error("{}", msg::error_running())]
     Running(StillRuns),
     /// The disk.
-    #[error("the folder of the client could not be read: {0}")]
+    #[error("{}", msg::error_because(msg::disk_folder_unreadable(), &.0.to_string()))]
     Disk(#[source] io::Error),
 }
 
@@ -71,8 +72,8 @@ pub fn uninstall(
     let mut left = Vec::new();
     let mut check = |what: &str, done: io::Result<()>| {
         if let Err(error) = done {
-            log(&format!("{what}: {error}"));
-            left.push(format!("{what}: {error}"));
+            log(&format!("that failed: {error:?}"));
+            left.push(msg::error_because(what, &error.to_string()));
         }
     };
     if remove_data && client.exists() {
@@ -84,20 +85,17 @@ pub fn uninstall(
             .run(&client, &[FORGET_IDENTITY_OPTION])
             .and_then(|done| {
                 done.then_some(())
-                    .ok_or_else(|| io::Error::other("the client reported a failure"))
+                    .ok_or_else(|| io::Error::other(msg::left_client_refused()))
             });
-        check(
-            "the key of the identity is still in the credential store",
-            forgotten,
-        );
+        check(msg::left_identity(), forgotten);
     }
     log("removing the shortcut");
     check(
-        "the shortcut is left",
+        msg::left_shortcut(),
         remove_file(&folders.start_menu.join(SHORTCUT_FILE)),
     );
     log("removing the entries of the registry");
-    check("the registry", unregister(system, &client));
+    check(msg::left_registry(), unregister(system, &client));
     let others = record.files.iter().filter(|name| *name != UNINSTALL_EXE);
     for name in others {
         log(&format!("removing {name}"));
@@ -106,24 +104,23 @@ pub fn uninstall(
     remove_unplaced(folder);
     if remove_data {
         log("removing the data of the user");
-        check("the data", remove_folder(&folders.data));
+        check(msg::left_data(), remove_folder(&folders.data));
     } else {
         log("removing the downloads");
         check(
-            "the downloads",
+            msg::left_downloads(),
             remove_folder(&folders.data.join(UPDATES_DIR)),
         );
     }
     log("removing the entry of the installed apps");
+    check(msg::left_list(), system.registry.remove_key(UNINSTALL_KEY));
+    log("removing the program that did this");
     check(
-        "the list of installed apps",
-        system.registry.remove_key(UNINSTALL_KEY),
-    );
-    check(
-        "the program that removes Parties",
+        msg::left_program(),
         remove_own(&folder.join(UNINSTALL_EXE), &folders.temp),
     );
-    check("the record", remove_file(&folder.join(RECORD_FILE)));
+    log("removing the record");
+    check(msg::left_record(), remove_file(&folder.join(RECORD_FILE)));
     drop(lock);
     // What is not ours stays, and the folder with it.
     let _ = fs::remove_dir(folder);

@@ -43,6 +43,7 @@ use parties_update::staging::{StageError, Staged, Staging};
 use parties_update::{Channel, ReleaseKey, UpdateConfig, Version};
 use tokio::sync::Notify;
 
+use crate::l10n::msg;
 use crate::services::Installer;
 
 /// The file the installer writes down what it did in, in the folder of
@@ -152,16 +153,16 @@ pub type Say = Box<dyn Fn(UpdateState) + Send + Sync>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InstallError {
     /// There is no update.
-    #[error("There is no update to install.")]
+    #[error("{}", msg::update_nothing())]
     Nothing,
     /// The file changed since it was fetched.
-    #[error("The update on the disk is damaged. Parties fetches it again.")]
+    #[error("{}", msg::update_damaged())]
     Damaged,
     /// It is not signed by the publisher this build expects.
-    #[error("The update is not signed by the publisher of Parties. It was not installed.")]
+    #[error("{}", msg::update_publisher())]
     Publisher,
     /// The system would not start it.
-    #[error("The update could not be started.")]
+    #[error("{}", msg::update_not_started())]
     Start,
 }
 

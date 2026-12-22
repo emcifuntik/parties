@@ -10,6 +10,7 @@ use crate::model::{
     MessageSummary, Picture, Prompt, Reaction, ReplyDraft, ReplyReference, ShellState, ToastKind,
     Transfer, Upload, mention_order, name_matches,
 };
+use crate::msg;
 
 /// Opens the menu of a message that is in the chat.
 pub(super) fn open_menu(state: &mut ShellState, message: MessageId) {
@@ -149,9 +150,9 @@ pub(super) fn toggle_pin(state: &mut ShellState, message: MessageId) {
     };
     entry.pinned = !entry.pinned;
     let notice = if entry.pinned {
-        "Message pinned"
+        msg::message_pinned()
     } else {
-        "Message unpinned"
+        msg::message_unpinned()
     };
     toast(state, ToastKind::Done, notice);
 }
@@ -160,7 +161,7 @@ pub(super) fn toggle_pin(state: &mut ShellState, message: MessageId) {
 /// of it.
 pub(super) fn copy(state: &mut ShellState, message: MessageId) {
     if state.chat.message(message).is_some() {
-        toast(state, ToastKind::Done, "Message copied");
+        toast(state, ToastKind::Done, msg::message_copied());
     }
 }
 
@@ -172,9 +173,9 @@ pub(super) fn ask_delete(state: &mut ShellState, message: MessageId) {
     }
     state.prompt = Some(Prompt::Confirm(Confirm {
         action: ConfirmAction::DeleteMessage(message),
-        title: "Delete this message?".to_owned(),
-        body: "It is deleted for everyone in the channel. This cannot be undone.".to_owned(),
-        accept: "Delete".to_owned(),
+        title: msg::delete_message_title().to_owned(),
+        body: msg::delete_message_body().to_owned(),
+        accept: msg::common_delete().to_owned(),
     }));
 }
 
@@ -236,7 +237,7 @@ pub(super) fn load_older(state: &mut ShellState) {
     chat.items.splice(
         0..0,
         [
-            ChatItem::DayDivider("Yesterday".to_owned()),
+            ChatItem::DayDivider(msg::day_yesterday().to_owned()),
             older(
                 OLDER_MESSAGES[0],
                 "Maks",
@@ -393,7 +394,7 @@ fn mention_rows(state: &ShellState, typed: &str) -> Vec<MentionRow> {
         rows.push(MentionRow {
             target: MentionTarget::Everyone,
             name: "everyone".to_owned(),
-            detail: "Everyone in this channel".to_owned(),
+            detail: msg::mention_everyone().to_owned(),
             avatar: None,
         });
     }

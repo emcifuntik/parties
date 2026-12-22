@@ -253,7 +253,7 @@ async fn the_cameras_of_the_machine_are_listed_with_what_each_offers() {
     live.settled().await;
     assert_eq!(
         live.state().video.camera,
-        VideoSettings::LOOKING_FOR_CAMERAS
+        VideoSettings::looking_for_cameras()
     );
 
     // The page comes into view: the first camera is the one it is about,
@@ -354,7 +354,7 @@ async fn the_cameras_of_the_machine_are_listed_with_what_each_offers() {
     live.dispatch(Command::ShowSettingsPage(SettingsPage::Keys));
     live.dispatch(Command::ShowSettingsPage(SettingsPage::VideoAndSharing));
     live.until("that there is no camera", |state| {
-        state.video.camera == VideoSettings::NO_CAMERA
+        state.video.camera == VideoSettings::no_camera()
     })
     .await;
     live.dispatch(Command::OpenList(ListField::Camera));
@@ -485,7 +485,7 @@ async fn a_camera_that_does_not_open_says_so_and_the_preview_is_off() {
     let (live, _desk) = at_the_desk(Vec::new()).await;
     open_page(&live);
     live.until("that there is no camera", |state| {
-        state.video.camera == VideoSettings::NO_CAMERA
+        state.video.camera == VideoSettings::no_camera()
     })
     .await;
     live.dispatch(Command::SetCameraPreview(true));
@@ -539,7 +539,7 @@ async fn the_encoders_of_the_machine_reach_the_page() {
     open_page(&live);
     assert_eq!(
         live.state().video.encoder,
-        VideoSettings::LOOKING_FOR_ENCODER
+        VideoSettings::looking_for_encoder()
     );
 
     // Found: "Automatic" says what it picks.

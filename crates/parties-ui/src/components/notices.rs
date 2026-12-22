@@ -27,6 +27,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{Reconnecting, Toast, ToastKind},
+    msg,
     theme::{
         Animated, Enter, Exit, Glass, Surface, TextRole, Tokens,
         metrics::{TITLE_BAR_HEIGHT, TOAST_GAP},
@@ -170,7 +171,7 @@ fn reconnect_banner(tokens: &Tokens, model: &ShellModel, banner: &Reconnecting) 
                     ),
             )
             .child(
-                plain_button(tokens, "reconnecting-cancel", "Cancel")
+                plain_button(tokens, "reconnecting-cancel", msg::common_cancel())
                     .on_click(model.command(Command::CancelReconnect)),
             ),
     )

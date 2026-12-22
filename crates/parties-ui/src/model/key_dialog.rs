@@ -2,6 +2,7 @@
 //! hardware key being added, touched or unlocked, and what went wrong.
 
 use super::KeyKind;
+use crate::msg;
 
 /// A dialog about a key. One is open at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,11 +82,11 @@ pub enum KeyLinkState {
 }
 
 impl KeyLinkState {
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Linked => "Linked",
-            Self::Linking => "Linking",
-            Self::Later => "Offline, links next time",
+            Self::Linked => msg::key_linked(),
+            Self::Linking => msg::key_linking(),
+            Self::Later => msg::key_link_later(),
         }
     }
 }
@@ -135,54 +136,54 @@ impl KeyWait {
     pub fn of(kind: KeyKind, task: KeyTask) -> Self {
         let (title, line, note) = match (kind, task) {
             (KeyKind::Passkey, KeyTask::Create) => (
-                "Creating your passkey",
-                "Windows asks twice: to make it, then to use it.",
-                "Choose Windows Hello, your password manager or a phone.",
+                msg::key_wait_create_passkey(),
+                msg::key_wait_passkey_twice(),
+                msg::key_wait_choose_provider(),
             ),
             (KeyKind::Passkey, KeyTask::Add) => (
-                "Adding a passkey",
-                "Windows asks twice: to make it, then to use it.",
-                "It becomes one more key of your identity.",
+                msg::key_wait_add_passkey(),
+                msg::key_wait_passkey_twice(),
+                msg::key_wait_one_more_key(),
             ),
             (KeyKind::Passkey, KeyTask::Restore) => (
-                "Restore from your passkey",
-                "Windows is asking for the passkey of your identity.",
-                "Choose where you kept it.",
+                msg::key_wait_restore_passkey(),
+                msg::key_wait_passkey_asked(),
+                msg::key_wait_where_kept(),
             ),
             (KeyKind::Passkey, KeyTask::Unlock) => (
-                "Unlock with your passkey",
-                "Windows is asking for the passkey of your identity.",
-                "Needed once on this PC.",
+                msg::key_wait_unlock_passkey(),
+                msg::key_wait_passkey_asked(),
+                msg::key_wait_once(),
             ),
             (KeyKind::HardwareKey, KeyTask::Create) => (
-                "Touch your security key",
-                "Windows asks twice: to set it up, then to use it.",
-                "Plug it in. Windows asks for its PIN.",
+                msg::key_wait_touch(),
+                msg::key_wait_hardware_twice(),
+                msg::key_wait_plug_in(),
             ),
             (KeyKind::HardwareKey, KeyTask::Add) => (
-                "Touch your security key",
-                "Windows asks twice: to set it up, then to use it.",
-                "It becomes one more key of your identity.",
+                msg::key_wait_touch(),
+                msg::key_wait_hardware_twice(),
+                msg::key_wait_one_more_key(),
             ),
             (KeyKind::HardwareKey, KeyTask::Restore) => (
-                "Touch your security key",
-                "Windows is asking for the key that holds your identity.",
-                "Plug it in. Windows asks for its PIN.",
+                msg::key_wait_touch(),
+                msg::key_wait_identity_asked(),
+                msg::key_wait_plug_in(),
             ),
             (KeyKind::HardwareKey, KeyTask::Unlock) => (
-                "Touch your security key",
-                "Windows is asking for your key and its PIN.",
-                "Needed each time Parties starts.",
+                msg::key_wait_touch(),
+                msg::key_wait_hardware_asked(),
+                msg::key_wait_each_start(),
             ),
             (KeyKind::Passkey, KeyTask::Reveal) => (
-                "Show your recovery phrase",
-                "Windows is asking for the passkey of your identity.",
-                "The words show once it has answered.",
+                msg::key_wait_show_phrase(),
+                msg::key_wait_passkey_asked(),
+                msg::key_wait_words_show(),
             ),
             (KeyKind::HardwareKey, KeyTask::Reveal) => (
-                "Touch your security key",
-                "Windows is asking for your key and its PIN.",
-                "The words show once it has answered.",
+                msg::key_wait_touch(),
+                msg::key_wait_hardware_asked(),
+                msg::key_wait_words_show(),
             ),
         };
         Self {
@@ -263,166 +264,158 @@ impl KeyProblem {
         matches!(self.kind, KeyKind::Passkey)
     }
 
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match (self.fault, self.passkey()) {
-            (KeyFault::Unavailable, true) => "Passkeys are not available here",
-            (KeyFault::Unavailable, false) => "Hardware keys are not available here",
-            (KeyFault::TooOld { .. }, _) => "Windows needs an update for this",
-            (KeyFault::NoPrf, true) => "This passkey cannot hold your key",
-            (KeyFault::NoPrf, false) => "This security key cannot hold your key",
-            (KeyFault::Unsupported, true) => "This passkey cannot be used",
-            (KeyFault::Unsupported, false) => "This security key cannot be used",
-            (KeyFault::NoAuthenticator, true) => "Nothing answered for the passkey",
-            (KeyFault::NoAuthenticator, false) => "No security key found",
-            (KeyFault::NoCredential, true) => "No passkey of Parties found",
-            (KeyFault::NoCredential, false) => "No identity on this security key",
-            (KeyFault::WrongKey, _) => "That is another identity",
-            (KeyFault::AlreadyAdded, _) => "Already one of your keys",
-            (KeyFault::Full, _) => "The security key is full",
-            (KeyFault::Timeout, _) => "The request ran out of time",
-            (KeyFault::PinInvalid, _) => "Wrong PIN",
-            (KeyFault::PinBlocked, _) => "The security key is locked",
-            (KeyFault::Failed { .. }, _) => "Windows could not finish",
+            (KeyFault::Unavailable, true) => msg::key_fault_no_passkeys(),
+            (KeyFault::Unavailable, false) => msg::key_fault_no_hardware_keys(),
+            (KeyFault::TooOld { .. }, _) => msg::key_fault_too_old(),
+            (KeyFault::NoPrf, true) => msg::key_fault_no_prf_passkey(),
+            (KeyFault::NoPrf, false) => msg::key_fault_no_prf_hardware(),
+            (KeyFault::Unsupported, true) => msg::key_fault_unsupported_passkey(),
+            (KeyFault::Unsupported, false) => msg::key_fault_unsupported_hardware(),
+            (KeyFault::NoAuthenticator, true) => msg::key_fault_silent_passkey(),
+            (KeyFault::NoAuthenticator, false) => msg::key_fault_silent_hardware(),
+            (KeyFault::NoCredential, true) => msg::key_fault_none_passkey(),
+            (KeyFault::NoCredential, false) => msg::key_fault_none_hardware(),
+            (KeyFault::WrongKey, _) => msg::key_fault_wrong_key(),
+            (KeyFault::AlreadyAdded, _) => msg::key_fault_already_added(),
+            (KeyFault::Full, _) => msg::key_fault_full(),
+            (KeyFault::Timeout, _) => msg::key_fault_timeout(),
+            (KeyFault::PinInvalid, _) => msg::key_fault_pin_wrong(),
+            (KeyFault::PinBlocked, _) => msg::key_fault_pin_locked(),
+            (KeyFault::Failed { .. }, _) => msg::key_fault_failed(),
         }
     }
 
     pub fn line(self) -> String {
         let line = match (self.fault, self.passkey()) {
-            (KeyFault::Unavailable, _) => "The system gave the app no way to ask for one.",
+            (KeyFault::Unavailable, _) => msg::key_fault_no_way_line(),
             (KeyFault::TooOld { version }, _) => {
-                return format!(
-                    "It has version {version} of the passkey interface, {KEY_INTERFACE_NEEDED} is needed."
-                );
+                return msg::key_fault_too_old_line(version, KEY_INTERFACE_NEEDED);
             }
-            (KeyFault::NoPrf, true) => "Its provider does not support the PRF extension yet.",
-            (KeyFault::NoPrf, false) => "It does not support the hmac-secret extension.",
-            (KeyFault::Unsupported, _) => "Windows says it does not support what was asked.",
-            (KeyFault::NoAuthenticator, true) => {
-                "No provider, phone or security key took the request."
-            }
-            (KeyFault::NoAuthenticator, false) => {
-                "Plug it in or hold it to the reader, then try again."
-            }
-            (KeyFault::NoCredential, true) => "What answered has no passkey of this app.",
-            (KeyFault::NoCredential, false) => "It has no passkey of this app on it.",
-            (KeyFault::WrongKey, _) => "It gave a key that is not the key of this identity.",
-            (KeyFault::AlreadyAdded, true) => {
-                "This provider already has a passkey of this identity."
-            }
-            (KeyFault::AlreadyAdded, false) => "This security key is already one of your keys.",
-            (KeyFault::Full, _) => "It has no room for another passkey.",
-            (KeyFault::Timeout, _) => "Nothing answered before Windows gave up.",
-            (KeyFault::PinInvalid, _) => "The security key refused the PIN.",
-            (KeyFault::PinBlocked, _) => "Too many wrong PINs. It takes no more tries.",
+            (KeyFault::NoPrf, true) => msg::key_fault_no_prf_passkey_line(),
+            (KeyFault::NoPrf, false) => msg::key_fault_no_prf_hardware_line(),
+            (KeyFault::Unsupported, _) => msg::key_fault_unsupported_line(),
+            (KeyFault::NoAuthenticator, true) => msg::key_fault_silent_passkey_line(),
+            (KeyFault::NoAuthenticator, false) => msg::key_fault_silent_hardware_line(),
+            (KeyFault::NoCredential, true) => msg::key_fault_none_passkey_line(),
+            (KeyFault::NoCredential, false) => msg::key_fault_none_hardware_line(),
+            (KeyFault::WrongKey, _) => msg::key_fault_wrong_key_line(),
+            (KeyFault::AlreadyAdded, true) => msg::key_fault_already_added_passkey_line(),
+            (KeyFault::AlreadyAdded, false) => msg::key_fault_already_added_hardware_line(),
+            (KeyFault::Full, _) => msg::key_fault_full_line(),
+            (KeyFault::Timeout, _) => msg::key_fault_timeout_line(),
+            (KeyFault::PinInvalid, _) => msg::key_fault_pin_wrong_line(),
+            (KeyFault::PinBlocked, _) => msg::key_fault_pin_locked_line(),
             (KeyFault::Failed { code }, _) => {
-                return format!("It reported error 0x{code:08X}.");
+                return msg::key_fault_failed_line(&format!("0x{code:08X}"));
             }
         };
         line.to_owned()
     }
 
     /// What to try, one line each.
-    pub const fn advice(self) -> [&'static str; 3] {
+    pub fn advice(self) -> [&'static str; 3] {
         match (self.fault, self.passkey()) {
             (KeyFault::Unavailable, _) => [
-                "Passkeys and security keys need the Windows app.",
-                "You can keep the key on this device instead.",
-                "A recovery phrase backs it up.",
+                msg::key_try_windows_app(),
+                msg::key_try_this_device(),
+                msg::key_try_phrase(),
             ],
             (KeyFault::TooOld { .. }, _) => [
-                "Install the latest updates of Windows.",
-                "Then try again.",
-                "Until then you can keep the key on this device.",
+                msg::key_try_update(),
+                msg::key_try_then_again(),
+                msg::key_try_until_then(),
             ],
             (KeyFault::NoPrf, true) => [
-                "The passkey named Parties is of no use: delete it.",
-                "Try Windows Hello, another manager or your phone.",
-                "Or keep the key on this device or a hardware key.",
+                msg::key_try_delete_passkey(),
+                msg::key_try_another_provider(),
+                msg::key_try_device_or_hardware(),
             ],
             (KeyFault::NoPrf, false) => [
-                "It needs FIDO2. A U2F-only key cannot do this.",
-                "A YubiKey 5 or another current key works.",
-                "The passkey named Parties on it is of no use.",
+                msg::key_try_fido2(),
+                msg::key_try_yubikey(),
+                msg::key_try_passkey_of_no_use(),
             ],
             (KeyFault::Unsupported, true) => [
-                "It must keep a passkey and check that it is you.",
-                "Try Windows Hello, another manager or your phone.",
-                "Or keep the key on this device.",
+                msg::key_try_must_check_you(),
+                msg::key_try_another_provider(),
+                msg::key_try_or_this_device(),
             ],
             (KeyFault::Unsupported, false) => [
-                "It must keep a passkey and check a PIN or a finger.",
-                "A FIDO2 key with a PIN does both.",
-                "A U2F-only key cannot do this.",
+                msg::key_try_must_check_pin(),
+                msg::key_try_fido2_with_pin(),
+                msg::key_try_not_u2f(),
             ],
             (KeyFault::NoAuthenticator, true) => [
-                "Windows Hello: set up a PIN, a face or a fingerprint.",
-                "Password manager: turn it on in Settings, Passkeys.",
-                "Phone: turn Bluetooth on, here and on the phone.",
+                msg::key_try_windows_hello(),
+                msg::key_try_manager(),
+                msg::key_try_phone(),
             ],
             (KeyFault::NoAuthenticator, false) => [
-                "USB: push the key in until its light comes on.",
-                "NFC: hold the key flat against the reader.",
-                "Close other apps that may be using the key.",
+                msg::key_try_usb(),
+                msg::key_try_nfc(),
+                msg::key_try_other_apps(),
             ],
             (KeyFault::NoCredential, true) => [
-                "Choose the provider or the phone you made it with.",
-                "A passkey of another app does not work here.",
-                "Your recovery phrase brings the same identity back.",
+                msg::key_try_provider_made_with(),
+                msg::key_try_not_another_app(),
+                msg::key_try_phrase_same_identity(),
             ],
             (KeyFault::NoCredential, false) => [
-                "Use the key you made the identity with.",
-                "A key that was reset has lost it.",
-                "A spare key or a linked device still signs you in.",
+                msg::key_try_key_made_with(),
+                msg::key_try_reset_lost(),
+                msg::key_try_spare(),
             ],
             (KeyFault::WrongKey, true) => [
-                "Choose the passkey you made this identity with.",
-                "Nothing was changed on this device.",
-                "Your recovery phrase brings the right key back.",
+                msg::key_try_passkey_made_with(),
+                msg::key_try_device_unchanged(),
+                msg::key_try_phrase_right_key(),
             ],
             (KeyFault::WrongKey, false) => [
-                "Use the security key you made this identity with.",
-                "Nothing was changed on this device.",
-                "To start over, use another identity.",
+                msg::key_try_hardware_made_with(),
+                msg::key_try_device_unchanged(),
+                msg::key_try_start_over(),
             ],
             (KeyFault::AlreadyAdded, _) => [
-                "It is in the list of your keys.",
-                "For a spare, choose another provider or key.",
-                "Nothing was changed.",
+                msg::key_try_in_your_list(),
+                msg::key_try_for_a_spare(),
+                msg::key_try_unchanged(),
             ],
             (KeyFault::Full, _) => [
-                "Remove a passkey you no longer need from it.",
-                "The app of the key's maker lists them.",
-                "Or use another key.",
+                msg::key_try_remove_one(),
+                msg::key_try_maker_app(),
+                msg::key_try_another_key(),
             ],
             (KeyFault::Timeout, _) => [
-                "Try again and answer the dialog of Windows.",
-                "Touch the key when its light blinks.",
-                "Nothing was changed.",
+                msg::key_try_answer_dialog(),
+                msg::key_try_touch_blinking(),
+                msg::key_try_unchanged(),
             ],
             (KeyFault::PinInvalid, _) => [
-                "Try again with the PIN of this key.",
-                "A key locks itself after too many wrong PINs.",
-                "Nothing was changed.",
+                msg::key_try_pin_again(),
+                msg::key_try_locks_itself(),
+                msg::key_try_unchanged(),
             ],
             (KeyFault::PinBlocked, _) => [
-                "Unplug the key, plug it in and try once more.",
-                "After 8 wrong PINs in a row it has to be reset.",
-                "A reset erases every passkey on it.",
+                msg::key_try_unplug(),
+                msg::key_try_reset_after(),
+                msg::key_try_reset_erases(),
             ],
             (KeyFault::Failed { .. }, _) => [
-                "Try again.",
-                "The log of the app has the details.",
-                "Nothing was changed.",
+                msg::key_try_again(),
+                msg::key_try_log(),
+                msg::key_try_unchanged(),
             ],
         }
     }
 
     /// The way around the problem, on the button next to "Try again".
-    pub const fn way_around(self) -> &'static str {
+    pub fn way_around(self) -> &'static str {
         match (self.task, self.passkey()) {
-            (KeyTask::Create, _) => "Keep it on this device",
-            (KeyTask::Restore, _) | (KeyTask::Unlock, true) => "Use recovery phrase instead",
-            (KeyTask::Unlock, false) | (KeyTask::Add | KeyTask::Reveal, _) => "Close",
+            (KeyTask::Create, _) => msg::key_around_device(),
+            (KeyTask::Restore, _) | (KeyTask::Unlock, true) => msg::key_around_phrase(),
+            (KeyTask::Unlock, false) | (KeyTask::Add | KeyTask::Reveal, _) => msg::common_close(),
         }
     }
 }

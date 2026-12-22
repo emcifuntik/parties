@@ -25,6 +25,7 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{MemberKey, Presence, ProfileCard, Role},
+    msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
@@ -59,11 +60,11 @@ fn fact(tokens: &Tokens, name: &str, value: impl Into<Element>) -> Row {
         .width(FILL)
         .height(FACT)
         .align_items(Alignment::Center)
-        .child(
-            Row::new()
-                .width(FACT_NAME)
-                .child(text(TextRole::Caption, tokens.text_muted, name)),
-        )
+        .child(Row::new().min_width(FACT_NAME).child(text(
+            TextRole::Caption,
+            tokens.text_muted,
+            name,
+        )))
         .child(value)
 }
 
@@ -210,7 +211,7 @@ fn card(
     let mut content = rule(Tall::new().push(head, PICTURE), tokens, 13.0, 10.0).push(
         fact(
             tokens,
-            "Member since",
+            msg::member_since(),
             text(TextRole::Detail, tokens.text, &card.member_since),
         ),
         FACT,
@@ -224,7 +225,7 @@ fn card(
             .push(
                 fact(
                     tokens,
-                    "Key",
+                    msg::member_key(),
                     Row::new()
                         .spacing(8.0)
                         .align_items(Alignment::Center)
@@ -236,7 +237,7 @@ fn card(
             .push(
                 fact(
                     tokens,
-                    "Fingerprint",
+                    msg::member_fingerprint(),
                     Row::new()
                         .flex(1.0)
                         .spacing(6.0)
@@ -265,7 +266,7 @@ fn card(
         content = content.push(
             fact(
                 tokens,
-                "Joined with",
+                msg::member_joined_with(),
                 text(TextRole::Detail, tokens.text, &card.joined_with),
             ),
             FACT,
@@ -299,7 +300,11 @@ fn card(
         .child(text(
             TextRole::Label,
             tokens.text,
-            if muted { "Muted for me" } else { "Mute for me" },
+            if muted {
+                msg::member_muted_for_me()
+            } else {
+                msg::member_mute_for_me()
+            },
         ));
         content = rule(content, tokens, 9.0, 14.0)
             .push(
@@ -307,7 +312,7 @@ fn card(
                     .width(FILL)
                     .height(20.0)
                     .align_items(Alignment::Center)
-                    .child(text(TextRole::Label, tokens.text, "Volume for you"))
+                    .child(text(TextRole::Label, tokens.text, msg::member_volume()))
                     .child(Spacer::new().flex(1.0))
                     .child(
                         text(
@@ -346,9 +351,9 @@ fn card(
                     "profile-card-server-mute",
                     Icon::MicOff,
                     if server_muted {
-                        "Unmute"
+                        msg::member_unmute()
                     } else {
-                        "Server mute"
+                        msg::member_server_mute()
                     },
                     false,
                 )
@@ -357,14 +362,26 @@ fn card(
         }
         if actions.kick {
             buttons = buttons.child(
-                action(tokens, "profile-card-kick", Icon::Kick, "Kick", true)
-                    .on_click(model.admin(AdminCommand::KickMember(user))),
+                action(
+                    tokens,
+                    "profile-card-kick",
+                    Icon::Kick,
+                    msg::member_kick(),
+                    true,
+                )
+                .on_click(model.admin(AdminCommand::KickMember(user))),
             );
         }
         if actions.ban {
             buttons = buttons.child(
-                action(tokens, "profile-card-ban", Icon::Ban, "Ban", true)
-                    .on_click(model.admin(AdminCommand::BanMember(user))),
+                action(
+                    tokens,
+                    "profile-card-ban",
+                    Icon::Ban,
+                    msg::member_ban(),
+                    true,
+                )
+                .on_click(model.admin(AdminCommand::BanMember(user))),
             );
         }
         content = rule(content, tokens, 15.0, 14.0)
@@ -372,7 +389,11 @@ fn card(
                 Row::new()
                     .height(16.0)
                     .align_items(Alignment::Center)
-                    .child(text(TextRole::Caption, tokens.text_muted, "Moderation")),
+                    .child(text(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        msg::member_moderation(),
+                    )),
                 16.0,
             )
             .gap(7.0)
