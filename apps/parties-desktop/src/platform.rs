@@ -117,9 +117,8 @@ impl AudioBackend for SpeakersOnly {
 #[derive(Clone)]
 pub enum VideoChoice {
     /// The screens, windows and cameras of the machine, and its codecs,
-    /// hardware first. A Mac has no cameras here yet, and on a system this
-    /// shell has no capture for it is the same as
-    /// [`VideoChoice::Patterns`].
+    /// hardware first. On a system this shell has no capture for it is the
+    /// same as [`VideoChoice::Patterns`].
     System,
     /// Test patterns on the codecs of the machine (`--video patterns`):
     /// nothing is captured, and what is watched is decoded and drawn as in

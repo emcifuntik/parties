@@ -250,6 +250,9 @@ capture-failed = It could not be captured.
 # On a Mac: the path is the one of its System Settings.
 capture-not-allowed-mac = Parties may not record the screen. Allow it in System Settings, under Privacy & Security, Screen & System Audio Recording, then start Parties again.
 
+# As above, for a camera, which needs no new start.
+camera-not-allowed-mac = Parties may not use the camera. Allow it in System Settings, under Privacy & Security, Camera.
+
 # The user ended the share with a control of the system: the menu bar of a Mac.
 capture-stopped = You stopped sharing in the menu bar.
 

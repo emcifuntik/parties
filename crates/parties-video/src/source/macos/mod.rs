@@ -1,10 +1,12 @@
 //! Screens and windows of macOS through ScreenCaptureKit, which the system
-//! has had since macOS 12.3.
+//! has had since macOS 12.3, and its cameras through AVFoundation.
 //!
 //! | Module | What it does |
 //! |---|---|
 //! | [`enumerate`] | The lists of the picker |
 //! | [`screen`] | The capture of a display or a window |
+//! | [`camera`] | The cameras: their list and their capture |
+//! | `inbox` | Where the system leaves a picture for the capture thread |
 //! | [`transfer`] | The scaler and the preview reader of its pictures |
 //! | [`thumbnail`] | The small pictures and the icons of the picker |
 //!
@@ -22,7 +24,9 @@
 //! for the answer, at most [`ANSWER_WITHIN`], and so must not be the main
 //! thread or a task of the engine.
 
+pub mod camera;
 pub mod enumerate;
+mod inbox;
 pub mod screen;
 pub mod thumbnail;
 pub mod transfer;
@@ -42,7 +46,7 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCShareableContent, SCStreamErrorCode, SCWindow,
 };
 
-use super::SourceError;
+use super::{SourceError, SourceKind};
 
 /// How long the system may take over an answer. It takes a tenth of a
 /// second; a system that is out of breath takes longer.
@@ -71,7 +75,7 @@ pub fn access() -> bool {
 /// Why a call of ScreenCaptureKit failed.
 fn failure(operation: &'static str, error: &NSError) -> SourceError {
     match SCStreamErrorCode(error.code()) {
-        SCStreamErrorCode::UserDeclined => SourceError::NotAllowed,
+        SCStreamErrorCode::UserDeclined => SourceError::NotAllowed(SourceKind::Screen),
         SCStreamErrorCode::UserStopped => SourceError::Stopped,
         SCStreamErrorCode(code) => SourceError::Platform {
             operation,
@@ -147,7 +151,7 @@ struct Content(Retained<SCShareableContent>);
 impl Content {
     fn now() -> Result<Self, SourceError> {
         if !access() {
-            return Err(SourceError::NotAllowed);
+            return Err(SourceError::NotAllowed(SourceKind::Screen));
         }
         // The first call into CoreGraphics connects the program to the
         // window server, which ScreenCaptureKit takes for granted and a

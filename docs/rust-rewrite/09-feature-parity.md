@@ -65,7 +65,7 @@ Each feature gets a tier:
 | Screen and window share with audio | Yes | TS6 only | Yes (Windows, macOS) | Launch | Keep the latency work |
 | AV1 / H.265 hardware encode | Partly, paid tiers | — | Yes | Launch | A real advantage; keep |
 | Several simultaneous streams in a grid | Yes | — | Windows only | Launch | All platforms |
-| Camera | Yes | TS6 | Windows only | Launch | macOS at launch, iOS with the iOS release |
+| Camera | Yes | TS6 | Yes (Windows; written for macOS) | Launch | macOS at launch, iOS with the iOS release |
 | Quality limits by role | Paid tiers | Numeric permissions | No | Launch | Role limits |
 | Viewer list for the sharer | Yes | — | Count and sound | Launch | |
 | Pop-out stream window, fullscreen | Yes | — | Fullscreen | Launch | Both are in the window: [08](08-client-design.md) section 6.4 |

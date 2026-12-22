@@ -24,7 +24,7 @@
 //! where macOS shows that the screen is recorded
 //! ([`SourceError::Stopped`]).
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
@@ -35,7 +35,7 @@ use objc2_core_graphics::{
     CGDisplayBounds, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
     CGWindowListOption, kCGWindowBounds,
 };
-use objc2_core_media::{CMClock, CMSampleBuffer, CMTime};
+use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{
     kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
@@ -47,12 +47,11 @@ use objc2_screen_capture_kit::{
     SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 use parties_encdec::backends::video_toolbox::CoreVideoBuffer;
-use parties_encdec::{GpuFrame, NativeHandle, PixelBuffer, PixelFormat, Surface, SurfaceLayout};
 
 use super::enumerate::pixels;
+use super::inbox::{Drawn, Inbox, captured, made_at_us};
 use super::transfer::{VideoToolboxPreview, VideoToolboxScaler};
 use super::{CaptureTarget, Content, done, failure};
-use crate::clock::now_us;
 use crate::pacing::source_min_interval_us;
 use crate::preview::PreviewReaderFactory;
 use crate::scale::ScalerFactory;
@@ -68,55 +67,6 @@ pub const BUFFERS: isize = 6;
 /// How often the source looks whether its window or display is still there
 /// and of what size it is.
 pub const LOOK_EVERY: Duration = Duration::from_millis(250);
-
-/// A picture that says it was drawn longer ago than this, in microseconds,
-/// or in the future, has no known time.
-const MAX_PLAUSIBLE_LAG_US: i64 = 10_000_000;
-
-/// A picture as the queue of the system gave it.
-struct Drawn {
-    buffer: CoreVideoBuffer,
-    /// When it was drawn, on the pipelines' clock.
-    at_us: Option<i64>,
-    /// The share of its area that changed.
-    changed: Option<f32>,
-}
-
-/// What the queue of the system leaves for the capture thread.
-#[derive(Default)]
-struct Waiting {
-    newest: Option<Drawn>,
-    /// Pictures that were replaced by a newer one before they were taken.
-    merged: u32,
-    /// Why the system ended the capture.
-    ended: Option<SourceError>,
-}
-
-#[derive(Default)]
-struct Inbox {
-    waiting: Mutex<Waiting>,
-    arrived: Condvar,
-}
-
-impl Inbox {
-    fn lock(&self) -> MutexGuard<'_, Waiting> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn put(&self, drawn: Drawn) {
-        let mut waiting = self.lock();
-        if waiting.newest.replace(drawn).is_some() {
-            waiting.merged = waiting.merged.saturating_add(1);
-        }
-        drop(waiting);
-        self.arrived.notify_one();
-    }
-
-    fn end(&self, why: SourceError) {
-        self.lock().ended.get_or_insert(why);
-        self.arrived.notify_one();
-    }
-}
 
 define_class!(
     // SAFETY: the superclass has no requirements of its own, and the class
@@ -189,17 +139,9 @@ fn drawn(sample: &CMSampleBuffer) -> Option<Drawn> {
     let changed = info
         .objectForKey(rects)
         .and_then(|rects| changed(&rects, buffer.size()));
-    // SAFETY: a live sample and the clock of the system, which its times
-    // are readings of.
-    #[allow(unsafe_code)]
-    let lag = unsafe {
-        CMClock::host_time_clock().time().seconds() - sample.presentation_time_stamp().seconds()
-    };
-    let lag = (lag * 1e6) as i64;
     Some(Drawn {
         buffer,
-        at_us: (lag.unsigned_abs() < MAX_PLAUSIBLE_LAG_US.unsigned_abs())
-            .then(|| now_us().saturating_sub(lag.max(0))),
+        at_us: made_at_us(sample),
         changed,
     })
 }
@@ -475,7 +417,7 @@ impl VideoSource for ScreenSource {
 
     fn start(&mut self, request: &SourceRequest) -> Result<(), SourceError> {
         self.session = None;
-        *self.inbox.lock() = Waiting::default();
+        self.inbox.clear();
         self.fps = request.fps;
         self.session = Some(self.open()?);
         Ok(())
@@ -483,47 +425,20 @@ impl VideoSource for ScreenSource {
 
     fn next_frame(&mut self, timeout: Duration) -> Result<Option<CapturedFrame>, SourceError> {
         let deadline = Instant::now() + timeout;
-        let (drawn, merged) = loop {
+        loop {
             self.look()?;
-            let mut waiting = self.inbox.lock();
-            if let Some(why) = &waiting.ended {
-                return Err(why.clone());
-            }
-            if let Some(drawn) = waiting.newest.take() {
-                break (drawn, core::mem::take(&mut waiting.merged));
-            }
+            // However long the caller waits, the target is looked at.
             let left = deadline.saturating_duration_since(Instant::now());
+            if let Some((buffer, detail)) = self.inbox.take(left.min(LOOK_EVERY))? {
+                if let Some(session) = &mut self.session {
+                    session.detail = detail;
+                }
+                return Ok(Some(captured(buffer)));
+            }
             if left.is_zero() {
                 return Ok(None);
             }
-            // However long the caller waits, the target is looked at.
-            let _ = self
-                .inbox
-                .arrived
-                .wait_timeout(waiting, left.min(LOOK_EVERY))
-                .unwrap_or_else(PoisonError::into_inner);
-        };
-        let capture_us = now_us();
-        if let Some(session) = &mut self.session {
-            session.detail = FrameDetail {
-                composed_us: drawn.at_us,
-                changed: drawn.changed,
-                merged,
-            };
         }
-        let (width, height) = drawn.buffer.size();
-        Ok(Some(CapturedFrame {
-            frame: GpuFrame {
-                timestamp: capture_us.saturating_mul(10),
-                width,
-                height,
-                surface: Surface::PixelBuffer(PixelBuffer {
-                    buffer: NativeHandle::new(drawn.buffer),
-                    layout: SurfaceLayout::uncropped(width, height, PixelFormat::Nv12),
-                }),
-            },
-            capture_us,
-        }))
     }
 
     fn set_rate(&mut self, fps: u32) {
@@ -541,6 +456,6 @@ impl VideoSource for ScreenSource {
 
     fn stop(&mut self) {
         self.session = None;
-        *self.inbox.lock() = Waiting::default();
+        self.inbox.clear();
     }
 }

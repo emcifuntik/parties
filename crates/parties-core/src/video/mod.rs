@@ -129,6 +129,7 @@ pub use parties_encdec::card::{CardPicture, CardTexture, CardTextures};
 pub use parties_encdec::{Backend, BackendKind, Codec, DrawingCard, GpuFrame, PixelBuffer};
 pub use parties_perm::LimitKind;
 pub use parties_video::sizing::Scale;
+pub use parties_video::source::SourceKind;
 pub use parties_video::source::camera_format::{CameraMode, CameraPixelFormat};
 pub use parties_video::source::targets::{CameraTarget, ScreenTarget, WindowTarget};
 pub use parties_video::{

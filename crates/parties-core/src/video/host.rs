@@ -768,62 +768,103 @@ mod system {
 #[cfg(target_os = "macos")]
 mod system {
     //! The video of a Mac. No test runs it: everything here looks at the
-    //! screen, and only where its user allowed that.
+    //! screen or opens a camera, and only where its user allowed that.
 
+    use parties_video::source::macos::camera::{self, CameraSource};
     use parties_video::source::macos::screen::ScreenSource;
     use parties_video::source::macos::{CaptureTarget, enumerate, thumbnail as pictures};
 
+    use parties_video::source::targets::{CameraDevice, CameraTarget};
+    use parties_video::source::{SourceKind, VideoSource};
+
     use super::{
-        Codec, CodecSet, Codecs, OpenedSource, ShareSource, ShareTargets, SourceError,
+        Camera, Codec, CodecSet, Codecs, OpenedSource, ShareSource, ShareTargets, SourceError,
         SyntheticSources, Thumbnail, ThumbnailError, VideoHost, VideoSources,
     };
 
-    /// The screens and windows of macOS through ScreenCaptureKit. Test
-    /// patterns open too, and are not listed. A Mac has no cameras here
-    /// yet.
+    /// The screens and windows of macOS through ScreenCaptureKit, and its
+    /// cameras through AVFoundation. Test patterns open too, and are not
+    /// listed.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct SystemSources;
 
     impl SystemSources {
-        fn capture(target: CaptureTarget) -> OpenedSource {
+        /// `source`, whose pictures are in CoreVideo buffers, as those of
+        /// every source of a Mac are.
+        fn opened(source: impl VideoSource + 'static) -> OpenedSource {
             OpenedSource {
-                source: Box::new(ScreenSource::new(target)),
+                source: Box::new(source),
                 // The encoder needs no device to read the pictures.
                 device: None,
                 scaler: Some(ScreenSource::scaler_factory()),
                 preview: Some(ScreenSource::preview_reader_factory()),
             }
         }
+
+        /// The cameras with their modes. None is opened, and the user is
+        /// not asked.
+        fn devices() -> Vec<CameraDevice> {
+            camera::cameras().unwrap_or_else(|error| {
+                // A machine whose cameras cannot be listed has none to
+                // offer.
+                tracing::warn!(%error, "the cameras could not be listed");
+                Vec::new()
+            })
+        }
     }
 
     impl VideoSources for SystemSources {
         fn targets(&self) -> ShareTargets {
+            let cameras = Self::devices()
+                .into_iter()
+                .map(|device| CameraTarget {
+                    id: device.id,
+                    name: device.name,
+                })
+                .collect();
+            let targets = ShareTargets {
+                cameras,
+                ..ShareTargets::default()
+            };
             match enumerate::targets() {
                 Ok((screens, windows)) => ShareTargets {
                     screens,
                     windows,
-                    ..ShareTargets::default()
+                    ..targets
                 },
                 // The picker says so for as long as it is open, and asks
                 // again and again.
-                Err(SourceError::NotAllowed) => ShareTargets {
+                Err(SourceError::NotAllowed(SourceKind::Screen)) => ShareTargets {
                     withheld: true,
-                    ..ShareTargets::default()
+                    ..targets
                 },
                 Err(error) => {
                     tracing::warn!(%error, "the screens and windows could not be listed");
-                    ShareTargets::default()
+                    targets
                 }
             }
         }
 
+        fn cameras(&self) -> Vec<Camera> {
+            Self::devices()
+                .into_iter()
+                .map(|device| Camera {
+                    name: device.name,
+                    source: ShareSource::Camera { id: device.id },
+                    modes: device.modes,
+                })
+                .collect()
+        }
+
         fn open(&self, source: &ShareSource) -> Result<OpenedSource, SourceError> {
             match source {
-                ShareSource::Screen { id } => Ok(Self::capture(CaptureTarget::Display(*id))),
-                ShareSource::Window { id, .. } => Ok(Self::capture(CaptureTarget::Window(*id))),
-                ShareSource::Camera { .. } => Err(SourceError::Unavailable(
-                    "cameras are not captured on macOS yet",
-                )),
+                ShareSource::Screen { id } => {
+                    Ok(Self::opened(ScreenSource::new(CaptureTarget::Display(*id))))
+                }
+                ShareSource::Window { id, .. } => {
+                    Ok(Self::opened(ScreenSource::new(CaptureTarget::Window(*id))))
+                }
+                ShareSource::Camera { id } => Ok(Self::opened(CameraSource::new(id.clone()))),
                 ShareSource::Synthetic(_) => SyntheticSources::open_pattern(source),
             }
         }
@@ -853,7 +894,8 @@ mod system {
 
     impl VideoHost {
         /// The video of a Mac: screens and windows through
-        /// ScreenCaptureKit, and the built-in codecs, hardware first. It
+        /// ScreenCaptureKit, cameras through AVFoundation, and the
+        /// built-in codecs, hardware first. It
         /// tells a room what it decodes as [`VideoHost::patterns`] does.
         #[must_use]
         pub fn system() -> Self {

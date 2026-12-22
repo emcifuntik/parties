@@ -111,7 +111,7 @@ pub fn icon_of_process(id: u32) -> Option<Thumbnail> {
 fn refused(error: SourceError) -> ThumbnailError {
     match error {
         SourceError::Closed(_) => ThumbnailError::Gone,
-        SourceError::NotAllowed => {
+        SourceError::NotAllowed(_) => {
             ThumbnailError::Unavailable("the user does not let the program record the screen")
         }
         SourceError::Platform { operation, code } => ThumbnailError::Platform { operation, code },

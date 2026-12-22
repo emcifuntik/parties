@@ -13,7 +13,7 @@ use core::time::Duration;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use parties_core::video::{
-    Backend, Codec, LimitKind, ProbedEncoder, SourceError, StreamAudioError,
+    Backend, Codec, LimitKind, ProbedEncoder, SourceError, SourceKind, StreamAudioError,
 };
 use parties_core::{
     ChatError, ConnectError, DisconnectReason, LeaveCause, MusicEnd, PictureError, RemovalKind,
@@ -366,7 +366,8 @@ fn source_error_text(error: &SourceError) -> &'static str {
         SourceError::Unavailable(_) => msg::capture_unavailable(),
         SourceError::Platform { .. } => msg::capture_refused(),
         // Only macOS asks its user.
-        SourceError::NotAllowed => msg::capture_not_allowed_mac(),
+        SourceError::NotAllowed(SourceKind::Camera) => msg::camera_not_allowed_mac(),
+        SourceError::NotAllowed(_) => msg::capture_not_allowed_mac(),
         SourceError::Stopped => msg::capture_stopped(),
         // A reason a later version of the capture names.
         _ => msg::capture_failed(),
@@ -378,6 +379,7 @@ fn source_error_text(error: &SourceError) -> &'static str {
 pub fn camera_preview_failed(error: &SourceError) -> &'static str {
     match error {
         SourceError::Closed(_) | SourceError::DeviceLost => msg::camera_preview_gone(),
+        SourceError::NotAllowed(_) => msg::camera_not_allowed_mac(),
         _ => msg::camera_preview_failed(),
     }
 }
@@ -845,6 +847,18 @@ mod tests {
         assert_eq!(size(1_468_006), "1.3 MB");
         assert_eq!(size(3 * 1024 * 1024 * 1024), "3.0 GB");
         assert_eq!(size(u64::MAX), "16777215.9 TB");
+    }
+
+    #[test]
+    fn a_refusal_of_the_user_names_what_they_refused() {
+        let screen = SourceError::NotAllowed(SourceKind::Screen);
+        let camera = SourceError::NotAllowed(SourceKind::Camera);
+        assert_eq!(source_error_text(&screen), msg::capture_not_allowed_mac());
+        assert_eq!(source_error_text(&camera), msg::camera_not_allowed_mac());
+        assert_eq!(
+            camera_preview_failed(&camera),
+            msg::camera_not_allowed_mac()
+        );
     }
 
     #[test]

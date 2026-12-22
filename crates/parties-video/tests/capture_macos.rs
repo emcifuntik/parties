@@ -172,6 +172,6 @@ fn a_window_that_is_not_there_is_closed_or_withheld() {
     // Which of the two depends on what the user allowed.
     assert!(matches!(
         source.start(&request),
-        Err(SourceError::Closed(_) | SourceError::NotAllowed)
+        Err(SourceError::Closed(_) | SourceError::NotAllowed(_))
     ));
 }

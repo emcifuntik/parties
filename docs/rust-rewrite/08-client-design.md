@@ -1639,7 +1639,10 @@ each offers (size, frame rate, pixel format; at most 512 a camera), on the
 blocking pool, and lists no screen and no window. On Windows it reads the
 native media types of each device through Media Foundation, which starts
 no capture; a camera whose types cannot be read is listed without modes
-and is then taken to offer everything. `Camera::offers` says whether a
+and is then taken to offer everything. On a Mac AVFoundation names the
+modes, and neither turns a camera on nor asks its user; the camera of a
+phone the system offers is one of the list, the view of a desk some
+cameras make is not. `Camera::offers` says whether a
 camera reaches a height at a rate, which is what a page builds its lists
 of sizes and rates from. A host without capture devices lists its test
 pattern, with the one mode it has.
@@ -1659,6 +1662,15 @@ camera is released. A camera that is shared into a room is taken from the
 preview first: `VideoControl::share` of a camera waits for that. A
 dropped engine ends its preview. Opening, the first picture with its
 size, and the release are logged at INFO.
+
+**On a Mac** (2026-12-22) the system hands out NV12 in the mode that covers
+the box best, and VideoToolbox scales it as it scales a screen. The encoder
+says of its stream that it is of BT.709, so a picture of another matrix is
+written anew first. The first camera that is opened makes macOS ask its
+user, and the opening waits for the answer for at most a minute; a refusal
+is told with the place in System Settings. macOS ends a program that opens
+a camera without having said in its `Info.plist` what for, so a bare
+executable is refused before the system sees it.
 
 **The encoders.** `VideoControl::encoders` says which encoder a share
 gets on this machine for each codec a user can prefer (AV1, H.265,
@@ -1686,7 +1698,8 @@ the three. Without the device it had answered OpenH264 for each, which is
 how the need for the device was found. Not run on real hardware yet: the
 listing of a real camera's modes and a preview of a real camera. The
 tests use cameras with scripted modes that open as test patterns, and
-encoders and probes of their own.
+encoders and probes of their own. On an Apple M5 the modes of three real
+cameras were listed (2026-12-22); no picture of one was taken yet.
 
 ## 6. User interface
 
@@ -3372,7 +3385,7 @@ implementations. What the table leaves open and the shell settles:
 | Gap today | Plan |
 |---|---|
 | Push-to-talk and hotkeys on macOS | Written (section 7), to be tried with the permission given |
-| Camera on macOS and iOS | AVFoundation capture, Phase 3 (macOS) and Phase 6 (iOS) |
+| Camera on macOS and iOS | Written for macOS with AVFoundation (section 5.8), to be tried with a real camera; iOS in Phase 6 |
 | Multi-stream viewing on Apple | Same grid as Windows, Phase 3 |
 | Chat attachments on Apple | Cross-platform file dialogs and the iOS document picker, Phase 4 |
 | In-app share picker on macOS | Done with ScreenCaptureKit (section 5.1) |

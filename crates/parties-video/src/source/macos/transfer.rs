@@ -5,18 +5,21 @@
 //! `VTPixelTransferSession` does both, on whatever part of the machine it
 //! finds best, and has written the picture when it returns. It averages the
 //! pixels a smaller one covers: without being told to it leaves out rows,
-//! and small text with them.
+//! and small text with them. What it writes is of BT.709, whatever the
+//! picture came in.
 
 use core::ptr::{self, NonNull};
 use std::collections::VecDeque;
 
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferCreate, kCVPixelBufferIOSurfacePropertiesKey,
-    kCVPixelBufferMetalCompatibilityKey, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    CVPixelBuffer, CVPixelBufferCreate, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_video_toolbox::{
     VTPixelTransferSession, VTSessionSetProperty, kVTDownsamplingMode_Average,
+    kVTPixelTransferPropertyKey_DestinationYCbCrMatrix,
     kVTPixelTransferPropertyKey_DownsamplingMode,
 };
 use parties_encdec::backends::video_toolbox::CoreVideoBuffer;
@@ -28,6 +31,7 @@ use crate::preview::{
     Collected, PREVIEW_READBACK_SLOTS, PreviewError, PreviewReader, PreviewReaderFactory,
 };
 use crate::scale::{GpuScaler, ScaleError, ScalerFactory, TargetPool};
+use crate::source::SourceError;
 
 /// The picture is not in a buffer that can be read here.
 struct NotOurs;
@@ -95,6 +99,18 @@ impl Transfer {
         if status != 0 {
             tracing::warn!(status, "pictures are made smaller without averaging");
         }
+        // SAFETY: as above.
+        #[allow(unsafe_code)]
+        let status = unsafe {
+            VTSessionSetProperty(
+                &session,
+                kVTPixelTransferPropertyKey_DestinationYCbCrMatrix,
+                Some(kCVImageBufferYCbCrMatrix_ITU_R_709_2),
+            )
+        };
+        if status != 0 {
+            tracing::warn!(status, "pictures keep the colours they come with");
+        }
         Ok(Self {
             session,
             targets: TargetPool::new(),
@@ -104,7 +120,14 @@ impl Transfer {
     /// The picture of `frame`, written into a buffer of `size` that stays
     /// as it is until the pool comes round to it again.
     fn write(&mut self, frame: &GpuFrame, size: (u32, u32)) -> Result<CoreVideoBuffer, Failed> {
-        let source = held(frame)?;
+        self.copy(held(frame)?, size)
+    }
+
+    fn copy(
+        &mut self,
+        source: &CoreVideoBuffer,
+        size: (u32, u32),
+    ) -> Result<CoreVideoBuffer, Failed> {
         let target = self
             .targets
             .next(size, || buffer(size))
@@ -167,6 +190,34 @@ fn buffer(size: (u32, u32)) -> Result<CFRetained<CVPixelBuffer>, i32> {
         NonNull::new(made)
             .map(|made| CFRetained::from_raw(made))
             .ok_or(status)
+    }
+}
+
+/// Writes pictures of other colours anew in BT.709.
+pub(super) struct Converter(Transfer);
+
+impl Converter {
+    pub(super) fn new() -> Result<Self, SourceError> {
+        Transfer::new()
+            .map(Self)
+            .map_err(|(operation, status)| SourceError::Platform {
+                operation,
+                code: status.into(),
+            })
+    }
+
+    pub(super) fn convert(
+        &mut self,
+        picture: &CoreVideoBuffer,
+        size: (u32, u32),
+    ) -> Result<CoreVideoBuffer, SourceError> {
+        self.0.copy(picture, size).map_err(|failed| match failed {
+            Failed::NotOurs => SourceError::Unavailable("a picture of another kind"),
+            Failed::Call(operation, status) => SourceError::Platform {
+                operation,
+                code: status.into(),
+            },
+        })
     }
 }
 
@@ -436,6 +487,54 @@ mod tests {
         }
         // One buffer so far, of the last size.
         assert_eq!(scaler.memory_bytes(), 640 * 360 * 3 / 2);
+    }
+
+    #[test]
+    fn other_colours_are_written_anew_in_bt709() {
+        use objc2_core_video::{
+            CVAttachmentMode, kCVImageBufferYCbCrMatrix_ITU_R_601_4, kCVImageBufferYCbCrMatrixKey,
+        };
+
+        let frame = pattern();
+        let source = held(&frame).unwrap_or_else(|_| panic!("a buffer of ours"));
+        // SAFETY: a live buffer, and constants that belong together.
+        #[allow(unsafe_code)]
+        unsafe {
+            source.retained().set_attachment(
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+                CVAttachmentMode::ShouldPropagate,
+            );
+        }
+        assert!(!source.is_bt709());
+        let size = (WIDTH as u32, HEIGHT as u32);
+        let converted = Converter::new()
+            .and_then(|mut converter| converter.convert(source, size))
+            .expect("a picture");
+        assert!(converted.is_bt709());
+        let read = |buffer: &CoreVideoBuffer| {
+            let planes = buffer
+                .to_nv12(&Nv12Pool::new(1), size.0, size.1)
+                .expect("its planes");
+            let row = HEIGHT / 4;
+            let luma = planes.y()[row * planes.stride() + WIDTH * 3 / 4];
+            let chroma = &planes.uv()[row / 2 * planes.stride() + WIDTH * 3 / 4..][..2];
+            [luma, chroma[0], chroma[1]].map(f64::from)
+        };
+        // The same red, green and blue, whichever way they are written.
+        let rgb = |[y, u, v]: [f64; 3], (kr, kb): (f64, f64)| {
+            let (y, u, v) = ((y - 16.0) / 219.0, (u - 128.0) / 224.0, (v - 128.0) / 224.0);
+            let (r, b) = (y + 2.0 * (1.0 - kr) * v, y + 2.0 * (1.0 - kb) * u);
+            [r, (y - kr * r - kb * b) / (1.0 - kr - kb), b]
+        };
+        let (before, after) = (read(source), read(&converted));
+        assert_ne!(before, after);
+        for (one, other) in rgb(before, (0.299, 0.114))
+            .into_iter()
+            .zip(rgb(after, (0.2126, 0.0722)))
+        {
+            assert!((one - other).abs() < 0.02, "{before:?} {after:?}");
+        }
     }
 
     #[test]
