@@ -34,7 +34,7 @@
 //! The DXGI listing on Windows; each block is allowed one at a time and
 //! carries a `SAFETY:` comment.
 
-use parties_encdec::probe::{GpuVendor, MAX_ADAPTERS};
+use parties_encdec::probe::GpuVendor;
 use parties_encdec::{
     Attempt, Backend, BackendKind, Codec, CodecSet, EncoderConfig, NativeHandle, Registry,
     SelectionError, Skipped,
@@ -76,7 +76,7 @@ impl GraphicsAdapter {
 }
 
 /// The display adapters of the machine in the system's order, at most
-/// [`MAX_ADAPTERS`]: DXGI's list on Windows, read without making a device;
+/// [`MAX_ADAPTERS`](parties_encdec::probe::MAX_ADAPTERS): DXGI's list on Windows, read without making a device;
 /// empty when DXGI is not there or fails, and on other platforms.
 #[must_use]
 pub fn graphics_adapters() -> Vec<GraphicsAdapter> {
@@ -102,7 +102,7 @@ fn dxgi_adapters() -> Vec<GraphicsAdapter> {
         return Vec::new();
     };
     let mut found = Vec::new();
-    for index in 0..MAX_ADAPTERS as u32 {
+    for index in 0..parties_encdec::probe::MAX_ADAPTERS as u32 {
         // SAFETY: a live factory; an index past the last adapter returns
         // `DXGI_ERROR_NOT_FOUND`, which ends the loop.
         #[allow(unsafe_code)]
@@ -767,7 +767,7 @@ mod tests {
     #[test]
     fn the_adapters_of_this_machine_are_listed_within_the_bound() {
         let adapters = graphics_adapters();
-        assert!(adapters.len() <= MAX_ADAPTERS);
+        assert!(adapters.len() <= parties_encdec::probe::MAX_ADAPTERS);
         // The names are what `parties-encdec` counts the vendors of.
         let vendors = parties_encdec::probe::adapters();
         assert_eq!(adapters.len(), vendors.len());
