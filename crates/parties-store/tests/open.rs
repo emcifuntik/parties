@@ -221,7 +221,7 @@ fn the_seed_of_the_current_version_reads_through_the_api() {
     assert_eq!(settings.voice.input_mode, InputMode::PushToTalk);
     assert_eq!(settings.voice.output_volume, 80);
     assert!(settings.voice.echo_cancellation);
-    assert_eq!(settings.video.share_bitrate_kbps, 8000);
+    assert_eq!(settings.video.share_bitrate_kbps, 9000);
     assert!(matches!(
         settings.hotkeys.binding(HotkeyAction::PushToTalk),
         HotkeyBinding::Chord(_)

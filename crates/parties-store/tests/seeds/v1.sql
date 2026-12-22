@@ -36,7 +36,7 @@ VALUES
     ('voice.input_mode', 'push-to-talk'),
     ('voice.output_volume', 80),
     ('voice.echo_cancellation', 1),
-    ('video.share_bitrate_kbps', 8000),
+    ('video.share_bitrate_kbps', 9000),
     ('hotkeys.push-to-talk', '0:m4'),
     ('hotkeys.toggle-camera', 'none'),
     ('app.close_to_tray', 0),

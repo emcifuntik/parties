@@ -72,7 +72,7 @@ fn changed() -> Settings {
             codec: CodecChoice::H265,
             share_scale: ShareScale::Half,
             share_frame_rate: FrameRate::Fps120,
-            share_bitrate_kbps: 8000,
+            share_bitrate_kbps: 9000,
             share_audio: false,
         },
         hotkeys,
@@ -151,7 +151,7 @@ fn the_defaults_are_the_documented_ones() {
     assert_eq!(video.codec, CodecChoice::Automatic);
     assert_eq!(video.share_scale, ShareScale::Source);
     assert_eq!(video.share_frame_rate, FrameRate::Fps60);
-    assert_eq!(video.share_bitrate_kbps, 2000);
+    assert_eq!(video.share_bitrate_kbps, 8000);
     assert!(video.share_audio);
 
     for action in HotkeyAction::ALL {

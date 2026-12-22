@@ -2,7 +2,8 @@
 //!
 //! Where the 1.x client has the same setting, the default is the one of
 //! 1.x (`client/include/client/lobby_model.h`), so a user who never opened
-//! Settings hears and sends the same after the move. The settings 1.x does
+//! Settings hears and sends the same after the move; the bitrate of a screen
+//! share is the exception. The settings 1.x does
 //! not have start at the value that changes least on the user's machine
 //! without being asked: nothing starts with the system, updates are
 //! installed.
@@ -58,8 +59,9 @@ pub const SHARE_SCALE: ShareScale = ShareScale::Source;
 /// 60 frames per second, as in 1.x.
 pub const SHARE_FRAME_RATE: FrameRate = FrameRate::Fps60;
 
-/// 2 Mbit/s, as in 1.x.
-pub const SHARE_BITRATE_KBPS: u32 = 2000;
+/// 8 Mbit/s. 1.x has 2, which is too little for a whole screen at 60
+/// frames a second: its encoder leaves pictures out.
+pub const SHARE_BITRATE_KBPS: u32 = 8000;
 
 /// A share sends the sound of what is shared.
 pub const SHARE_AUDIO: bool = true;

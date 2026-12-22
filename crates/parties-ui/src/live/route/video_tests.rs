@@ -367,7 +367,7 @@ fn a_row_of_the_stream_menu_asks_what_to_share() {
 #[test]
 fn sharing_hands_the_engine_the_source_and_the_formats_of_the_dialog() {
     let mut sources = room(Vec::new(), Vec::new());
-    sources.client.settings.video.share_bitrate_kbps = 8000;
+    sources.client.settings.video.share_bitrate_kbps = 9000;
     let mut view = on_party();
     open_dialog(&mut view, &sources, StreamSource::Screen);
 
@@ -413,7 +413,7 @@ fn sharing_hands_the_engine_the_source_and_the_formats_of_the_dialog() {
                 scale: Scale::Half,
                 max_height: None,
                 fps: 30,
-                bitrate_bps: 8_000_000,
+                bitrate_bps: 9_000_000,
                 codec: Codec::H264,
                 audio: false,
             },

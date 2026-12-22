@@ -284,8 +284,9 @@ pub struct ShareSettings {
 }
 
 impl ShareSettings {
-    /// The defaults of a screen share, as in 1.x: the captured size, 60
-    /// frames a second, 2 Mbit/s, AV1 first, with sound.
+    /// A screen share with the defaults of 1.x: the captured size, 60
+    /// frames a second, 2 Mbit/s, AV1 first, with sound. The client shares
+    /// with what its settings say, and those start at a higher bitrate.
     #[must_use]
     pub const fn screen() -> Self {
         Self {
