@@ -53,8 +53,8 @@ wants it to.
   procedural macro carries the time it was linked at, and all that uses
   one, lurq among them, misses. With a base directory named, whichever it
   is, sccache leaves the build directory out of the comparison. Measured
-  on 2026-12-22, lurq and what it needs in a new directory: 160 s without
-  the cache, 28 s from it; in a directory of the same path 8 s. `cargo
+  on 2026-12-22, lurq and what it needs in a new directory: 123 to 160 s
+  with an empty cache, 28 s from a full one; in a directory of the same path 8 s. `cargo
   clippy` is not cached. Crates that are compiled
   incrementally, which are the members of the workspace in a `dev` build,
   are not cached; `CARGO_INCREMENTAL=0` caches them as well. `sccache
