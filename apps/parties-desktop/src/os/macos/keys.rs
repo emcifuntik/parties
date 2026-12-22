@@ -11,17 +11,20 @@
 //! the names are of the American one.
 //!
 //! macOS lets a program read the keys of others only when the user allowed
-//! it (System Settings, Privacy & Security, Input Monitoring).
-//! [`SystemKeys::new`] asks for that; until it is given, the shortcuts work
-//! while the client is in front.
+//! it (System Settings, Privacy & Security, Input Monitoring). They are
+//! asked when they choose push to talk or a shortcut of their own, not at
+//! the start of a client whose shortcuts they may never use; until then the
+//! shortcuts work while the client is in front, which their page says.
 
-use objc2_core_graphics::{
-    CGEventFlags, CGEventSource, CGEventSourceStateID, CGMouseButton, CGPreflightListenEventAccess,
-    CGRequestListenEventAccess,
-};
+use objc2_core_graphics::{CGEventFlags, CGEventSource, CGEventSourceStateID, CGMouseButton};
 use parties_store::settings::{Key, Modifiers};
 
+use super::native::{KeyAccess, ask_for_keys, key_access};
 use crate::hotkeys::KeySource;
+
+/// Where the system keeps the answer of the user.
+const SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
 
 /// The state that is read: what the hardware says, not what programs send.
 const HARDWARE: CGEventSourceStateID = CGEventSourceStateID::HIDSystemState;
@@ -139,26 +142,7 @@ const LAST_BUTTON: u8 = 5;
 
 /// The keyboard and the mouse of the machine.
 #[derive(Clone, Copy, Debug)]
-pub struct SystemKeys(());
-
-impl SystemKeys {
-    /// The keys, once the user was asked whether the client may read them
-    /// while another program has the focus. The system asks once and shows
-    /// its settings; it does not wait for the answer here.
-    #[must_use]
-    pub fn new() -> Self {
-        if !CGPreflightListenEventAccess() && !CGRequestListenEventAccess() {
-            tracing::info!("shortcuts work only while the client is in front, until allowed");
-        }
-        Self(())
-    }
-}
-
-impl Default for SystemKeys {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub struct SystemKeys;
 
 /// Whether the key with a code of the system is down.
 fn key_down(code: u16) -> bool {
@@ -216,6 +200,27 @@ impl KeySource for SystemKeys {
             }
         }
         down
+    }
+
+    fn read_everywhere(&mut self) -> bool {
+        key_access() == KeyAccess::Given
+    }
+
+    fn ask_to_read_everywhere(&mut self, insist: bool) {
+        match key_access() {
+            KeyAccess::Given => {}
+            KeyAccess::NotAsked => ask_for_keys(),
+            // The system asks once; after that only its settings help.
+            KeyAccess::Refused if insist => {
+                let opened = std::process::Command::new("/usr/bin/open")
+                    .arg(SETTINGS)
+                    .spawn();
+                if let Err(error) = opened {
+                    tracing::warn!(%error, "the settings of the system did not open");
+                }
+            }
+            KeyAccess::Refused => {}
+        }
     }
 }
 

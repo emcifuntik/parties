@@ -3256,7 +3256,7 @@ at 200%.
 |---|---|---|---|
 | Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Xcode project with a small Swift host linking the Rust static library, on the custom lurq shell |
 | Tray / status item, menus | Yes | Yes | — |
-| Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | The state of the keys, polled in the same way (`CGEventSource`); while another application is in front it needs the Input Monitoring permission, which the system asks for | — |
+| Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | The state of the keys, polled in the same way (`CGEventSource`); while another application is in front it needs the Input Monitoring permission, asked for when the user chooses push to talk or a shortcut of their own | — |
 | Deep links (`parties://`) | Registry registration | Bundle URL scheme | URL scheme and universal links |
 | Single instance | Yes; second launch forwards its link | Yes: a socket and the lock of a file | — |
 | Sleep inhibit during voice | Yes | Yes | Idle timer disabled |
@@ -3341,7 +3341,10 @@ implementations. What the table leaves open and the shell settles:
   ends when the page or the view changes, when the window loses the focus
   and after ten seconds; keys another action has are not taken from it:
   the page asks which of the two keeps them. A shortcut can be unset from
-  the page.
+  the page. On a Mac whose user has not allowed Input Monitoring the page
+  says above the shortcuts that they work only while the client is in
+  front; its button makes the system ask, or opens the page of System
+  Settings for a user who refused before.
 - **Cues and notifications.** The shell follows the engine's state and
   plays the cues where the C++ client plays them, on an output of its own
   that is open only while a cue sounds, until the engine's audio plays

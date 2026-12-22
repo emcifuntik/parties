@@ -1901,9 +1901,15 @@ pub fn route(
             Vec::new()
         }
         Command::ResetHotkeys => {
-            view.hotkeys = crate::model::Hotkeys::defaults();
+            view.hotkeys.reset();
             Vec::new()
         }
+        Command::SetHotkeysHeldBack(held_back) => {
+            view.hotkeys.held_back = held_back;
+            Vec::new()
+        }
+        // The shell asks the system, and tells what came of it.
+        Command::AllowHotkeysEverywhere => Vec::new(),
         Command::SetAppSwitch(switch, on) => save(sources, |settings| {
             let app = &mut settings.app;
             *match switch {

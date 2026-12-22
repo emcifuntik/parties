@@ -64,6 +64,10 @@ pub const POLL_INTERVAL: Duration = Duration::from_millis(8);
 /// How long a capture waits for keys before it ends by itself.
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How often the system is asked whether the keys may be read everywhere,
+/// while they are read.
+const LOOK_AT_PERMISSION: Duration = Duration::from_secs(1);
+
 /// The most keys a capture looks at in one reading. More than a chord
 /// holds, so that a hand on the keyboard does not hide the keys that
 /// matter.
@@ -102,6 +106,17 @@ pub trait KeySource: Send {
     /// Every key and mouse button that is down, modifiers left out, at
     /// most `limit` of them. Only a capture asks for it.
     fn all_down(&mut self, limit: usize) -> Vec<Key>;
+
+    /// Whether the system lets the client read the keys while another
+    /// program has the focus. Only macOS asks its user about that.
+    fn read_everywhere(&mut self) -> bool {
+        true
+    }
+
+    /// Asks the user to allow it, where they were not asked yet. With
+    /// `insist` the user wants to allow it now, and one who refused before
+    /// is shown where the system keeps the answer. Does not wait for them.
+    fn ask_to_read_everywhere(&mut self, _insist: bool) {}
 }
 
 /// The chord an action has in a new installation: the keys the Hotkeys
@@ -450,6 +465,10 @@ pub enum HotkeySignal {
     Captured(HotkeyAction, Chord),
     /// The capture for an action was cancelled with Escape.
     CaptureCancelled(HotkeyAction),
+    /// The shortcuts work only while the client is in front (`true`), or
+    /// everywhere again: the user of a Mac decides it. Said when it
+    /// changes, and everywhere is what holds until then.
+    HeldBack(bool),
 }
 
 /// Where the signals of the service go. Called on the service's thread.
@@ -465,6 +484,9 @@ struct Wanted {
     /// matcher.
     generation: u64,
     capture: Option<HotkeyAction>,
+    /// The user is to be asked for the keys of other programs; whether to
+    /// insist.
+    ask: Option<bool>,
     stop: bool,
 }
 
@@ -544,6 +566,14 @@ impl HotkeyService {
         }
     }
 
+    /// Has the user asked whether the keys may be read while another
+    /// program has the focus ([`KeySource::ask_to_read_everywhere`]).
+    pub fn ask_to_read_everywhere(&self, insist: bool) {
+        let mut wanted = self.shared.wanted();
+        wanted.ask = Some(insist || wanted.ask.unwrap_or(false));
+        self.shared.changed.notify_all();
+    }
+
     /// Whether the thread is asleep: nothing registered, nothing captured.
     #[must_use]
     pub fn is_idle(&self) -> bool {
@@ -576,10 +606,12 @@ fn run(shared: &Shared, mut keys: Box<dyn KeySource>, sink: &HotkeySink) {
     let mut generation = 0;
     let mut capturing: Option<(HotkeyAction, Capture)> = None;
     let mut events = Vec::new();
+    let mut held_back = false;
+    let mut look_at: Option<Instant> = None;
     loop {
         // What is wanted now. The lock is not held while keys are read or
         // the sink is called.
-        let (wanted_capture, new_bindings) = {
+        let (wanted_capture, new_bindings, ask) = {
             let mut wanted = shared.wanted();
             loop {
                 if wanted.stop {
@@ -592,6 +624,7 @@ fn run(shared: &Shared, mut keys: Box<dyn KeySource>, sink: &HotkeySink) {
                 }
                 let nothing_to_do = wanted.bindings.is_empty()
                     && wanted.capture.is_none()
+                    && wanted.ask.is_none()
                     && wanted.generation == generation
                     && capturing.is_none();
                 if !nothing_to_do {
@@ -608,8 +641,20 @@ fn run(shared: &Shared, mut keys: Box<dyn KeySource>, sink: &HotkeySink) {
                 generation = wanted.generation;
                 (wanted.bindings.clone(), wanted.release_delay)
             });
-            (wanted.capture, new_bindings)
+            (wanted.capture, new_bindings, wanted.ask.take())
         };
+
+        if let Some(insist) = ask {
+            keys.ask_to_read_everywhere(insist);
+        }
+        if look_at.is_none_or(|at| Instant::now() >= at) {
+            look_at = Some(Instant::now() + LOOK_AT_PERMISSION);
+            let now_held_back = !keys.read_everywhere();
+            if held_back != now_held_back {
+                held_back = now_held_back;
+                sink(HotkeySignal::HeldBack(held_back));
+            }
+        }
 
         if let Some((bindings, release_delay)) = new_bindings {
             matcher.release(&mut events);

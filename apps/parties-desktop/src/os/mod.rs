@@ -429,7 +429,7 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
     let (keys, autostart, links, notifier) = {
         let keys: Option<Box<dyn crate::hotkeys::KeySource>> = options
             .hotkeys
-            .then(|| Box::new(macos::keys::SystemKeys::new()) as _);
+            .then(|| Box::new(macos::keys::SystemKeys) as _);
         let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
         let autostart: Arc<dyn Autostart> = match (&options.executable, home) {
             (Some(executable), Some(home)) => Arc::new(macos::launch_agent::LaunchAgent::new(

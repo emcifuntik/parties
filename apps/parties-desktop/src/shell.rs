@@ -392,7 +392,11 @@ impl Inner {
                     model::InputMode::PushToTalk => InputMode::PushToTalk,
                 };
                 self.register();
+                if *mode == model::InputMode::PushToTalk {
+                    self.ask_for_keys(false);
+                }
             }
+            Command::AllowHotkeysEverywhere => self.ask_for_keys(true),
             Command::SetAppSwitch(AppSwitch::StartWithSystem, on) => self.set_autostart(*on),
             Command::CheckForUpdates => {
                 if let Some(updater) = self.updater.get() {
@@ -531,6 +535,14 @@ impl Inner {
         }
     }
 
+    /// Has the user asked whether the shortcuts may work while another
+    /// program has the focus: they have just shown that they use them.
+    fn ask_for_keys(&self, insist: bool) {
+        if let Some(service) = &*lock(&self.hotkeys) {
+            service.ask_to_read_everywhere(insist);
+        }
+    }
+
     /// The shortcuts changed: they are watched for and written.
     fn shortcuts_changed(self: &Arc<Self>) {
         self.register();
@@ -616,6 +628,12 @@ impl Inner {
                 *lock(&self.capture) = None;
                 self.send(Command::CancelHotkeyCapture);
             }
+            HotkeySignal::HeldBack(held_back) => {
+                if held_back {
+                    tracing::info!("the shortcuts work only while the client is in front");
+                }
+                self.send(Command::SetHotkeysHeldBack(held_back));
+            }
         }
     }
 
@@ -645,6 +663,7 @@ impl Inner {
                     .set(action, HotkeyBinding::Chord(chord));
                 self.shortcuts_changed();
                 self.show_hotkey(action);
+                self.ask_for_keys(false);
             }
             Some(holder) => {
                 let keys = hotkeys::shown(&chord);
@@ -671,6 +690,7 @@ impl Inner {
                 shortcuts.settings.set(action, HotkeyBinding::Chord(chord));
             }
             self.shortcuts_changed();
+            self.ask_for_keys(false);
         }
         // The page shows what the database holds now, once the answer is
         // routed.

@@ -15,6 +15,8 @@
 //!   ([`memory_footprint`]).
 //! - **The buffer of a decoded picture** as the toolkit takes it: by a raw
 //!   reference it retains ([`drawn_buffer`]).
+//! - **Whether the keys of other programs may be read** (IOKit), which
+//!   tells a user who refused from one who was never asked ([`key_access`]).
 //!
 //! Every function here is safe to call.
 
@@ -123,6 +125,41 @@ impl Drop for StayAwake {
         // returned, and it is ended here and nowhere else.
         unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
     }
+}
+
+/// What the user said to the client reading the keys while another program
+/// has the focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyAccess {
+    Given,
+    Refused,
+    NotAsked,
+}
+
+/// Reading what the keyboard and the mouse send
+/// (`kIOHIDRequestTypeListenEvent`).
+const LISTEN: u32 = 1;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    safe fn IOHIDCheckAccess(request: u32) -> u32;
+    safe fn IOHIDRequestAccess(request: u32) -> bool;
+}
+
+/// What the user said, without asking them.
+#[must_use]
+pub fn key_access() -> KeyAccess {
+    match IOHIDCheckAccess(LISTEN) {
+        0 => KeyAccess::Given,
+        1 => KeyAccess::Refused,
+        _ => KeyAccess::NotAsked,
+    }
+}
+
+/// Makes the system ask the user. It does so once and does not wait for the
+/// answer.
+pub fn ask_for_keys() {
+    let _ = IOHIDRequestAccess(LISTEN);
 }
 
 /// The memory the process holds, in bytes: its physical footprint, which is

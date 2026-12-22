@@ -15,13 +15,13 @@ use crate::{
     commands::{AdminCommand, Command},
     model::{
         AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat,
-        CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, Hotkeys,
-        JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem,
-        MAX_TOASTS, MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId,
-        PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
-        RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
-        StorageSettings, StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog,
-        TrustKind, UpdateState, UserId, View, VoiceBlockMenu,
+        CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, JoinDialog,
+        JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS,
+        MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
+        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
+        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StorageSettings,
+        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UpdateState,
+        UserId, View, VoiceBlockMenu,
     },
     msg,
 };
@@ -490,7 +490,10 @@ impl FixtureCore {
             }
             Command::CancelHotkeyCapture => state.hotkeys.capturing = None,
             Command::SetHotkey(action, keys) => state.hotkeys.set(action, keys),
-            Command::ResetHotkeys => state.hotkeys = Hotkeys::defaults(),
+            Command::ResetHotkeys => state.hotkeys.reset(),
+            Command::SetHotkeysHeldBack(held_back) => state.hotkeys.held_back = held_back,
+            // The user of a fixture allows whatever they are asked.
+            Command::AllowHotkeysEverywhere => state.hotkeys.held_back = false,
             Command::SetAppSwitch(switch, on) => state.app.set(switch, on),
             Command::SetUpdateChannel(channel) => {
                 if let Some(updates) = &mut state.app.updates {

@@ -51,6 +51,12 @@ pub(crate) fn hotkeys_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     let hotkeys = model.hotkeys();
     let mut list = Column::new().width(FILL);
     let mut height = 0.0;
+    if hotkeys.held_back {
+        list = list
+            .child(held_back_notice(tokens, model))
+            .child(Spacer::new().height(DIVIDER_GAP.1));
+        height += NOTICE + DIVIDER_GAP.1;
+    }
     for (index, shortcut) in hotkeys.shortcuts.iter().enumerate() {
         if index > 0 {
             list = list
@@ -219,10 +225,37 @@ fn unset_button(
 /// Says that another application has taken the shortcut, and offers to
 /// change it.
 fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, keys: &str) -> Row {
-    let hover = tokens.control_hover.fill;
+    let slug = action.slug();
+    notice(
+        tokens,
+        &format!("hotkey-{slug}-conflict"),
+        &msg::hotkeys_taken(keys, action.title()),
+        notice_button(
+            tokens,
+            &format!("hotkey-{slug}-change"),
+            msg::common_change(),
+        )
+        .on_click(model.command(Command::CaptureHotkey(action))),
+    )
+}
+
+/// Says that the system lets the shortcuts work only while the window is in
+/// front, and offers to change that.
+fn held_back_notice(tokens: &Tokens, model: &ShellModel) -> Row {
+    notice(
+        tokens,
+        "hotkeys-held-back",
+        msg::hotkeys_held_back_mac(),
+        notice_button(tokens, "hotkeys-allow", msg::hotkeys_allow())
+            .on_click(model.command(Command::AllowHotkeysEverywhere)),
+    )
+}
+
+/// A warning in the card with the button that does something about it.
+fn notice(tokens: &Tokens, id: &str, said: &str, button: Button) -> Row {
     surfaced!(
         Row::new()
-            .id(format!("hotkey-{}-conflict", action.slug()))
+            .id(id.to_owned())
             .width(FILL)
             .min_height(NOTICE)
             .padding_left(12.0)
@@ -233,34 +266,24 @@ fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, ke
         tokens.card
     )
     .child(icon(Icon::Warning, 14.0, tokens.idle))
-    .child(
-        paragraph(
-            TextRole::Caption,
-            tokens.text_secondary,
-            &msg::hotkeys_taken(keys, action.title()),
-        )
-        .flex(1.0),
+    .child(paragraph(TextRole::Caption, tokens.text_secondary, said).flex(1.0))
+    .child(button)
+}
+
+fn notice_button(tokens: &Tokens, id: &str, label: &str) -> Button {
+    surfaced!(
+        control(tokens)
+            .id(id.to_owned())
+            .height(28.0)
+            .padding_horizontal(10.0)
+            .align_items(Alignment::Center)
+            .hover_tint(tokens.control_hover.fill),
+        Surface {
+            radius: RADIUS_CHIP,
+            ..tokens.control
+        }
     )
-    .child(
-        surfaced!(
-            control(tokens)
-                .id(format!("hotkey-{}-change", action.slug()))
-                .height(28.0)
-                .padding_horizontal(10.0)
-                .align_items(Alignment::Center)
-                .hover_tint(hover)
-                .on_click(model.command(Command::CaptureHotkey(action))),
-            Surface {
-                radius: RADIUS_CHIP,
-                ..tokens.control
-            }
-        )
-        .child(text(
-            TextRole::CaptionStrong,
-            tokens.text,
-            msg::common_change(),
-        )),
-    )
+    .child(text(TextRole::CaptionStrong, tokens.text, label))
 }
 
 /// Asks which of two actions keeps the keys that were captured for one of

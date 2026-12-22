@@ -429,6 +429,10 @@ pub mod fake {
         readings: u64,
         /// How often a capture read every key that is down.
         capture_readings: u64,
+        /// The user does not let the keys be read everywhere.
+        held_back: bool,
+        /// How the user was asked for that: whether the client insisted.
+        asked: Vec<bool>,
     }
 
     const fn id(key: Key) -> (bool, u32) {
@@ -473,6 +477,18 @@ pub mod fake {
             lock(&self.held).readings
         }
 
+        /// Whether the user keeps the client from reading the keys of
+        /// other programs.
+        pub fn hold_back(&self, held_back: bool) {
+            lock(&self.held).held_back = held_back;
+        }
+
+        /// How the user was asked for them so far: whether the client
+        /// insisted.
+        pub fn asked(&self) -> Vec<bool> {
+            lock(&self.held).asked.clone()
+        }
+
         /// How often a capture read the keys so far: it grows while a
         /// capture runs, and only then.
         pub fn capture_readings(&self) -> u64 {
@@ -495,6 +511,14 @@ pub mod fake {
             let mut held = lock(&self.held);
             held.capture_readings += 1;
             held.keys.iter().copied().map(key_of).take(limit).collect()
+        }
+
+        fn read_everywhere(&mut self) -> bool {
+            !lock(&self.held).held_back
+        }
+
+        fn ask_to_read_everywhere(&mut self, insist: bool) {
+            lock(&self.held).asked.push(insist);
         }
     }
 

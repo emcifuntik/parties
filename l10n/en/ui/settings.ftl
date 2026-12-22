@@ -115,6 +115,11 @@ hotkeys-not-set = Not set
 # $action (String) - what it does, as its title says it: "Toggle mute"
 hotkeys-taken = { $keys } is already taken by another app, so { $action } may not work in the background.
 
+# Above the shortcuts, with the button after it. "Input Monitoring" is a
+# page of the settings of macOS, under its name there.
+hotkeys-held-back-mac = Shortcuts work only while Parties is in front. To use them in other apps, allow Parties under Input Monitoring in System Settings.
+hotkeys-allow = Allow
+
 # Two buttons follow, with the titles of the two actions.
 # $keys (String) - a shortcut: "Ctrl + Shift + M"
 # $action (String) - what it does so far, as its title says it: "Toggle mute"

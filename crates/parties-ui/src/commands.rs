@@ -209,6 +209,12 @@ pub enum Command {
         holder: HotkeyAction,
         keys: KeyChord,
     },
+    /// The shortcuts work only while the window is in front, or everywhere
+    /// again. The shell sends it.
+    SetHotkeysHeldBack(bool),
+    /// Let the shortcuts work everywhere: the system asks, or shows where
+    /// it keeps the answer.
+    AllowHotkeysEverywhere,
     /// The answer to a clash: this action keeps the keys, the other has none
     /// any more, or the capture is dropped when it is the action that had
     /// them.

@@ -151,3 +151,52 @@ async fn a_capture_ends_with_its_page_and_its_focus_and_asks_about_a_clash() {
     .await;
     soon(shell.stop()).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_user_is_asked_for_the_keys_when_they_use_shortcuts() {
+    let data = tempfile::tempdir().expect("a directory");
+    let fakes = Fakes::new();
+    fakes.keys.hold_back(true);
+    let shell = start(setup(data.path(), false), &fakes).await;
+    let model = shell.model();
+
+    // The page says that the shortcuts are held back. A client that only
+    // started has asked for nothing.
+    shows(&model, "the shortcuts are held back", |_| {
+        model.hotkeys().held_back
+    })
+    .await;
+    model.dispatch(Command::SetInputMode(model::InputMode::VoiceActivity));
+    model.dispatch(Command::ResetHotkeys);
+    assert!(model.hotkeys().held_back, "a reset allows nothing");
+    pause().await;
+    assert!(fakes.keys.asked().is_empty());
+
+    // Push to talk is of no use without them.
+    model.dispatch(Command::SetInputMode(model::InputMode::PushToTalk));
+    until("asked once", || fakes.keys.asked() == [false]).await;
+
+    // So is a shortcut of the user's own.
+    model.dispatch(Command::ShowView(View::Settings));
+    model.dispatch(Command::ShowSettingsPage(SettingsPage::Hotkeys));
+    model.dispatch(Command::CaptureHotkey(model::HotkeyAction::ToggleCamera));
+    pause().await;
+    fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
+    pause().await;
+    let_go(&fakes).await;
+    until("asked again", || fakes.keys.asked() == [false, false]).await;
+
+    // The button of the page insists, and the note goes with the answer.
+    model.dispatch(Command::AllowHotkeysEverywhere);
+    until("asked with force", || {
+        fakes.keys.asked() == [false, false, true]
+    })
+    .await;
+    assert!(model.hotkeys().held_back, "nothing was allowed yet");
+    fakes.keys.hold_back(false);
+    shows(&model, "the shortcuts work everywhere", |_| {
+        !model.hotkeys().held_back
+    })
+    .await;
+    soon(shell.stop()).await;
+}

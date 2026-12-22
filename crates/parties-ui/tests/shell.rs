@@ -1527,6 +1527,22 @@ fn a_new_shortcut_and_a_reset_reach_the_page() {
 }
 
 #[test]
+fn shortcuts_the_system_holds_back_say_so_above_them() {
+    let mut shell = Harness::settings(SettingsPage::Hotkeys);
+    assert!(!shell.exists("hotkeys-held-back"));
+    shell.model.dispatch(Command::SetHotkeysHeldBack(true));
+    shell.pass();
+    let (x, y, width, height) = shell.bounds("hotkeys-held-back");
+    assert_eq!((x, width, height), (316.0, 1084.0, 38.0));
+    let (_, first, ..) = shell.bounds("hotkey-push-to-talk");
+    assert_eq!(first, y + height + 10.0);
+
+    // The button asks the system; the note goes when the shell says so.
+    shell.click("hotkeys-allow");
+    assert!(!shell.exists("hotkeys-held-back"));
+}
+
+#[test]
 fn a_shortcut_can_be_unset_and_a_clash_is_asked_on_the_page() {
     let mut shell = Harness::settings(SettingsPage::Hotkeys);
     // The cross stands before a field that has keys, and takes them away.

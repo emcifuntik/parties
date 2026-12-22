@@ -17,6 +17,9 @@ pub struct Hotkeys {
     /// Keys were captured that another action has: the page asks which of
     /// the two keeps them.
     pub clash: Option<HotkeyClash>,
+    /// The system lets the shortcuts work only while the window is in
+    /// front, until its user allows more: a Mac.
+    pub held_back: bool,
 }
 
 /// Keys captured for one action that another action already has.
@@ -360,7 +363,16 @@ impl Hotkeys {
                 .collect(),
             capturing: None,
             clash: None,
+            held_back: false,
         }
+    }
+
+    /// Puts every shortcut back to what a new installation has.
+    pub fn reset(&mut self) {
+        *self = Self {
+            held_back: self.held_back,
+            ..Self::defaults()
+        };
     }
 }
 
