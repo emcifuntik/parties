@@ -1,0 +1,54 @@
+#!/bin/sh
+# What both packages do after their files are in place: the postinst of the
+# .deb and the %post of the .rpm. Everything here can run again.
+#
+# The first argument tells a first installation from an upgrade, as each of
+# the two package managers does: dpkg gives "configure" and the version that
+# was there before, if any; rpm gives the number of installed versions.
+set -e
+
+case "$1" in
+    configure) if [ -n "$2" ]; then upgrade=yes; else upgrade=no; fi ;;
+    1) upgrade=no ;;
+    [2-9]) upgrade=yes ;;
+    # dpkg puts an older version back after a failure: all is there.
+    *) exit 0 ;;
+esac
+
+data=/var/lib/parties
+config=/etc/parties/server.toml
+
+systemd-sysusers parties-server.conf
+
+if [ ! -d "$data" ]; then
+    install -d -m 0700 -o parties -g parties "$data"
+fi
+# The server and every command of parties-server read server.toml in the data
+# directory. The file itself is where an administrator looks for it.
+if [ ! -e "$data/server.toml" ] && [ ! -L "$data/server.toml" ]; then
+    ln -s "$config" "$data/server.toml"
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    if [ "$upgrade" = yes ]; then
+        # Only a server that runs is started again, with the new program.
+        systemctl try-restart parties-server.service || true
+    fi
+fi
+
+if [ "$upgrade" = no ]; then
+    # Not started: without an address it could not give anybody a join code,
+    # and it would listen on a public port before anyone has looked at it.
+    cat <<EOF
+The Parties server is installed and not started yet.
+
+  1. Set the address people reach this server at: address under [public] in
+     $config
+  2. Open UDP port 7800 in the firewall.
+  3. systemctl enable --now parties-server
+  4. Join with the code in $data/first-join-code.txt; it makes you the owner.
+
+More: /usr/share/doc/parties-server/self-hosting.md
+EOF
+fi

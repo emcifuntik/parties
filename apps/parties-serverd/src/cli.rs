@@ -34,6 +34,13 @@ Usage:
   parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
       Ask the running server's [metrics] listener for /health; exit 0 when
       it is healthy.
+  parties-server service install [--data-dir <dir>]
+      Windows only, as an administrator: install the server as a service
+      that starts with Windows and runs under an account of its own. It
+      reads server.toml in its data directory and logs into logs/ there.
+  parties-server service start|stop|status|uninstall
+      Windows only: start or stop the service and wait until it has, say
+      how it is (exit 0 when it runs), or remove it and leave its data.
   parties-server --help | --version
 
 Without --config the server reads server.toml in the data directory, when
@@ -79,6 +86,8 @@ pub enum Command {
     Owner(OwnerAction, Options),
     /// Ask the running server whether it is healthy.
     Healthcheck(Options),
+    /// A command about the Windows service.
+    Service(ServiceAction, Options),
     /// Print the help.
     Help,
     /// Print the version.
@@ -92,6 +101,24 @@ pub enum OwnerAction {
     Show,
     /// `owner reset`.
     Reset,
+}
+
+/// What `service` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceAction {
+    /// `service install`.
+    Install,
+    /// `service uninstall`.
+    Uninstall,
+    /// `service start`.
+    Start,
+    /// `service stop`.
+    Stop,
+    /// `service status`.
+    Status,
+    /// `service run`: what the service manager starts. Not in the help:
+    /// it is of no use to a person.
+    Run,
 }
 
 /// A command line that cannot be followed.
@@ -109,6 +136,9 @@ pub enum CliError {
     /// A word a command needs.
     #[error("{0} is required")]
     Required(&'static str),
+    /// `--config` for the service.
+    #[error("the service reads server.toml in its data directory: --config is not for it")]
+    ServiceConfig,
     /// An argument too long to be a path.
     #[error("an argument is longer than {MAX_ARGUMENT_LEN} bytes")]
     TooLong,
@@ -139,6 +169,7 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
             return parse_options(rest.get(1..).unwrap_or(&[]))
                 .map(|o| o.map_or(Command::Help, |options| Command::Owner(action, options)));
         }
+        Some("service") => return parse_service(rest),
         _ => {}
     }
     let mut options = Options::default();
@@ -170,6 +201,37 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
     } else {
         Command::Run(options)
     })
+}
+
+/// What follows `service`.
+fn parse_service(args: &[String]) -> Result<Command, CliError> {
+    let action = match args.first().map(String::as_str) {
+        Some("install") => ServiceAction::Install,
+        Some("uninstall") => ServiceAction::Uninstall,
+        Some("start") => ServiceAction::Start,
+        Some("stop") => ServiceAction::Stop,
+        Some("status") => ServiceAction::Status,
+        Some("run") => ServiceAction::Run,
+        Some("-h" | "--help") => return Ok(Command::Help),
+        Some(other) => return Err(CliError::Unknown(other.chars().take(64).collect())),
+        None => {
+            return Err(CliError::Required(
+                "install, uninstall, start, stop or status",
+            ));
+        }
+    };
+    let Some(options) = parse_options(args.get(1..).unwrap_or(&[]))? else {
+        return Ok(Command::Help);
+    };
+    if options.config.is_some() {
+        return Err(CliError::ServiceConfig);
+    }
+    // Where the data is was settled when the service was installed.
+    if options.data_dir.is_some() && !matches!(action, ServiceAction::Install | ServiceAction::Run)
+    {
+        return Err(CliError::Unknown("--data-dir".to_owned()));
+    }
+    Ok(Command::Service(action, options))
 }
 
 /// `--config` and `--data-dir` and nothing else; `None` for `--help`.
@@ -403,6 +465,54 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|&arg| arg.to_owned()).collect()
+    }
+
+    #[test]
+    fn the_service_commands_are_read() {
+        for (word, action) in [
+            ("install", ServiceAction::Install),
+            ("uninstall", ServiceAction::Uninstall),
+            ("start", ServiceAction::Start),
+            ("stop", ServiceAction::Stop),
+            ("status", ServiceAction::Status),
+            ("run", ServiceAction::Run),
+        ] {
+            assert_eq!(
+                parse(&args(&["service", word])),
+                Ok(Command::Service(action, Options::default()))
+            );
+            let with_dir = parse(&args(&["service", word, "--data-dir", "d"]));
+            if matches!(action, ServiceAction::Install | ServiceAction::Run) {
+                assert_eq!(
+                    with_dir,
+                    Ok(Command::Service(
+                        action,
+                        Options {
+                            config: None,
+                            data_dir: Some(PathBuf::from("d")),
+                        }
+                    ))
+                );
+            } else {
+                assert_eq!(with_dir, Err(CliError::Unknown("--data-dir".to_owned())));
+            }
+            assert_eq!(
+                parse(&args(&["service", word, "--config", "a.toml"])),
+                Err(CliError::ServiceConfig)
+            );
+            assert_eq!(
+                parse(&args(&["service", word, "--help"])),
+                Ok(Command::Help)
+            );
+        }
+        assert!(matches!(
+            parse(&args(&["service"])),
+            Err(CliError::Required(_))
+        ));
+        assert_eq!(
+            parse(&args(&["service", "restart"])),
+            Err(CliError::Unknown("restart".to_owned()))
+        );
     }
 
     #[test]

@@ -72,13 +72,34 @@ Miri or a sanitizer in CI.
 | Client | Windows | Per-user installer with auto-start option; today's zip is not enough for a public product | Authenticode, plus the release-key signature on the update manifest |
 | Client | macOS | Notarised DMG | Developer ID, hardened runtime, notarisation, update feed signature |
 | Client | iOS | App Store / TestFlight build | Apple distribution |
-| Server | Linux | Static binaries (x86-64, arm64), `.deb`, `.rpm`, container image | Checksums and signatures; signed image |
+| Server | Linux | `.deb`, `.rpm`, container image, each for x86-64 and arm64 | Checksums and signatures; signed image |
 | Server | Windows | Signed executable with service install | Authenticode |
 | `partiesctl` | All server platforms | Shipped with the server | Same |
 
 The existing pipeline already handles macOS notarisation, Sparkle signing
 with appcast validation, symbol upload and the container image; those steps
 are carried over, not redesigned.
+
+### 5.1 Server packages
+
+`.github/workflows/server-packages.yml` builds them on a tag `server-v*` (or
+by hand) and publishes nothing: the results are artifacts of the run. State
+2026-12-22: written, and **never run**.
+
+| Job | What it does |
+|---|---|
+| `version` | Fails when the tag names another version than the workspace's `Cargo.toml`, so that a package and `parties-server --version` agree |
+| `linux` | On x86-64 and arm64, in a Debian 12 container (the oldest glibc the packages are for): tests, builds, `cargo-deb` and `cargo-generate-rpm` (pinned; their metadata is in `apps/parties-serverd/Cargo.toml`), checksums |
+| `debian-package` | Installs the `.deb` on a machine with systemd, runs the server under its unit, manages it with `partiesctl --local`, runs the offline commands as `root`, installs again, removes, purges |
+| `fedora-package` | Installs and removes the `.rpm` in a Fedora container, without systemd |
+| `container` | Builds the image, runs it read-only and without capabilities until its health check passes, stops it, saves it as a file |
+| `windows` | Tests and builds with the C runtime linked in (no Visual C++ redistributable is needed), and makes the zip with a checksum |
+
+Still missing from the table above: signatures (Authenticode for the zip, a
+key for packages and image), a place to publish to, the software bill of
+materials, and the licence notices of the dependencies in the packages. The
+actions are named by version as in the other workflows, not pinned by
+commit as section 4 asks.
 
 ## 6. Update channel
 
@@ -153,7 +174,7 @@ address and leak sanitizers where the platform has them.
 
 | Document | Audience |
 |---|---|
-| Self-hosting guide: install, first run, backup, upgrade, hardening | Operators |
+| [Self-hosting guide](../self-hosting.md): install, first run, backup, upgrade, what streams cost | Operators |
 | Protocol reference, generated from the schema plus [03](03-protocol-v2.md) | Client and bot authors |
 | Privacy statement: what the operator can see, what the project's services see | Everyone |
 | `SECURITY.md`: how to report, response targets, supported versions | Researchers |

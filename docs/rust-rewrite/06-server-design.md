@@ -398,6 +398,7 @@ size.
   files/                attachments
   tmp/                  uploads in progress
   backups/              pre-migration, scheduled and manual backups, owner-only: each a database, with the key in it
+  logs/                 the log, only where the server is a Windows service (section 10.1)
   server.toml           optional: the configuration, read when no --config names another
   tls/                  optional CA-issued certificate chain and key
   server.lock           locked while a server or an offline command uses the directory
@@ -413,6 +414,14 @@ run without its database. `first-join-code.txt` is written as the local token is
 before a byte of it is written, and not written at all when that cannot be
 done ([07](07-server-management.md) section 2). Backups are copies made with SQLite's
 online backup; see [07](07-server-management.md) section 11.
+
+An offline command is often run by somebody else than the server's account:
+`root`, or an administrator beside a Windows service. What it makes in the
+directory (a backup, the first join code of `owner reset`, the files SQLite
+keeps beside the database, `server.lock`) stays the server's, or its next
+start could not open it: on Unix a new file gets the owner of the data
+directory, on Windows its access list names the account of the service too
+when that of the directory does.
 
 `local-token.txt` holds the local token of `partiesctl --local`
 ([07](07-server-management.md) section 7) with the loopback address and the
@@ -502,13 +511,60 @@ yet.
 
 | Platform | Form |
 |---|---|
-| Linux | Static binary; `.deb` and `.rpm` with a hardened systemd unit (dedicated user, `ProtectSystem=strict`, `NoNewPrivileges`, writable data directory only) |
-| Container | Minimal image, non-root user, `/data` volume, `7800/udp`; multi-arch (x86-64, arm64) |
-| Windows | Signed executable that can run in a console or install itself as a Windows service |
+| Linux | `.deb` and `.rpm` (x86-64, arm64) with a hardened systemd unit (dedicated user, `ProtectSystem=strict`, `NoNewPrivileges`, writable data directory only) |
+| Container | Minimal image, non-root user, `/data` volume, `7800/udp`; x86-64 and arm64 |
+| Windows | Executable that can run in a console or install itself as a Windows service |
 
 Upgrades are in place: stop, replace the binary, start; migrations run
 automatically after a backup. Downgrades across a schema migration are not
 supported and the server refuses to open a newer database.
+
+What an operator does is in [self-hosting.md](../self-hosting.md); how the
+artifacts are built is in [11](11-quality-and-release.md) section 5.1. The
+files are in `packaging/server/`.
+
+### 10.1 Windows service
+
+`parties-server service install | uninstall | start | stop | status`
+(built 2026-12-22; the service manager is behind an interface and the
+commands are tested with a fake one: **no build has been installed as a
+service yet**).
+
+| | |
+|---|---|
+| Name and account | `PartiesServer`, under the virtual account `NT SERVICE\PartiesServer`: Windows makes it with the service, it has no password, and it has no rights over other services, unlike `LocalService`, which many share |
+| Data directory | `%ProgramData%\Parties`, or the one `--data-dir` names at the installation. It is written into the command line of the service. `server.toml` is read from it; the service takes no `--config` |
+| Its access list | Every user can make directories in `%ProgramData%`, so one that is there is not trusted for that: `install` makes `Administrators` the owner of all of it and leaves access to the service's account, `SYSTEM` and `Administrators` only. It refuses a drive root, a link, and a directory that holds anything a server does not keep in one, since those permissions would be lost |
+| The executable | Stays where it is. One in a user's profile is refused (the account cannot read it there); one outside `Program Files` is installed with a warning, because whoever can replace it runs as the service |
+| States | "Running" is reported when the server listens, not when the process starts; `service start` waits for it and fails when the server stops instead. The stop, and the notice Windows gives before a shutdown (30 s, not the 5 s of the shutdown itself), run the same shutdown as Ctrl+C |
+| Failure | A crash, and a stop with an error, start the service again after 5 s, 30 s, then every 5 minutes |
+| Log | `logs/parties-server.log` in the data directory, 10 MiB a file and four older ones. A mistake in `server.toml` is written there too, as nothing else shows it. No code and no token, as in every log |
+| Firewall | Not touched; `install` says that the port has to be opened |
+
+A service is not started by its installation, on Windows or on Linux: without
+`[public] address` it could give nobody a join code, and it would listen
+before anyone has looked at its configuration.
+
+### 10.2 Linux packages
+
+| | |
+|---|---|
+| Files | `/usr/bin/parties-server`, `/usr/bin/partiesctl`, the unit, a `sysusers.d` file for the user `parties`, `/etc/parties/server.toml`, the self-hosting guide |
+| Configuration | `/etc/parties/server.toml`, kept over upgrades. `/var/lib/parties/server.toml` is a link to it, so that the unit and every command by hand (`owner reset`, `check-config`) read the same file without a flag |
+| Unit | `StateDirectory=parties` (`0700`) is all it can write. No capability, no device, no other user's processes, only IPv4 and IPv6 sockets, `@system-service` without `@privileged` and `@resources`, no memory that is writable and executable. `packaging/server/linux/parties-server.service` |
+| Standard output | Goes nowhere. The first join code is printed there, for a person at a console; in a unit that is the journal, which is a log, and logs do not get the code ([07](07-server-management.md) section 2). The log is on standard error and goes to the journal |
+| Upgrade | Restarts a server that runs. Failures: five within five minutes, then systemd stops trying |
+| Removal | Keeps the data. `apt purge` deletes it, with the configuration; rpm has no such request |
+| Linked against | glibc of Debian 12, not static: `partiesctl` is built on the client engine, which needs ALSA's shared library though it plays nothing. Without that dependency both programs could be static |
+
+### 10.3 Container
+
+`packaging/server/Dockerfile`: built on Debian 12, run on
+`distroless/cc-debian12` as its user `nonroot`, without a shell. One volume,
+`/data`. The image sets `PARTIES_METRICS_LISTEN=127.0.0.1:9187`, and
+`parties-server healthcheck` is its health check. The console of a container
+is its log, so the first join code is in `docker logs`; it is worth nothing
+once it was used. The `Dockerfile` in the root is the one of the 1.x server.
 
 ## 11. Failure handling
 

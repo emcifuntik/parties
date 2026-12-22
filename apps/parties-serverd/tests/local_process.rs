@@ -37,6 +37,8 @@
 //! crash, after which the file is still there and the next start replaces
 //! it. The clean stop on Windows is tested in `tests/local_access.rs`.
 
+mod ports;
+
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -47,6 +49,8 @@ use std::time::Instant;
 
 use parties_identity::SigningKey;
 use parties_serverd::http;
+
+use ports::{free_tcp_port, free_udp_port};
 
 /// The longest a process may take to start, answer or stop.
 const PROCESS_STEP: Duration = Duration::from_secs(30);
@@ -85,20 +89,6 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .expect("a port")
-        .port()
-}
-
-fn free_tcp_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a port")
-        .port()
 }
 
 /// A server's configuration on loopback, in `root`.

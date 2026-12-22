@@ -1,0 +1,9 @@
+# What the build of the Rust server needs, and nothing else. BuildKit reads
+# this file instead of the .dockerignore in the root, which is for the 1.x
+# server.
+*
+!Cargo.toml
+!Cargo.lock
+!apps
+!crates
+!sounds

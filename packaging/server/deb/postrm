@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+# "remove" leaves the data and the configuration; "purge" is the request to
+# delete them. The data directory holds the server's identity: without it
+# there is no way back to the server its members know.
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/parties
+fi
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi

@@ -14,11 +14,13 @@ use parties_server::net::{NetConfig, NetError, Server, server_transport, wall_cl
 use parties_server::settings::{PublicAddress, WorldConfig};
 use parties_server::{World, WorldError};
 use thiserror::Error;
+use tracing_subscriber::fmt::MakeWriter;
 use zeroize::Zeroizing;
 
 use crate::backup;
 use crate::config::{Config, LogFormat, LogLevel};
 use crate::data_dir::{DataDir, DataError, DataLock, Database};
+use crate::log_file::LogFile;
 
 /// Why the server could not run.
 #[derive(Debug, Error)]
@@ -56,6 +58,20 @@ pub enum RunError {
 /// exception of decision D-34: logs are shipped and kept where the code
 /// must not be).
 pub fn init_logging(config: &Config) {
+    // Colours for a person at a terminal; a file or a service manager that
+    // keeps the output gets plain text.
+    log_to(config, std::io::stderr, std::io::stderr().is_terminal());
+}
+
+/// [`init_logging`], into a file: for a server without a console.
+pub fn init_file_logging(config: &Config, file: LogFile) {
+    log_to(config, std::sync::Mutex::new(file), false);
+}
+
+fn log_to<W>(config: &Config, writer: W, colours: bool)
+where
+    W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
+{
     let level = match config.log_level {
         LogLevel::Error => tracing::Level::ERROR,
         LogLevel::Warn => tracing::Level::WARN,
@@ -65,10 +81,8 @@ pub fn init_logging(config: &Config) {
     };
     let builder = tracing_subscriber::fmt()
         .with_max_level(level)
-        // Colours for a person at a terminal; a file or a service
-        // manager that keeps the output gets plain text.
-        .with_ansi(std::io::stderr().is_terminal())
-        .with_writer(std::io::stderr);
+        .with_ansi(colours)
+        .with_writer(writer);
     // A second subscriber (in tests) is not an error worth stopping for.
     let _ = match config.log_format {
         LogFormat::Text => builder.try_init(),
@@ -365,6 +379,20 @@ pub fn run(config: &Config) -> Result<(), RunError> {
 ///
 /// A [`RunError`].
 pub fn run_until(config: &Config, stop: impl Future<Output = ()>) -> Result<(), RunError> {
+    run_reporting(config, stop, || {})
+}
+
+/// [`run_until`], and calls `serving` once the server listens: for a
+/// service manager that wants to know.
+///
+/// # Errors
+///
+/// A [`RunError`].
+pub fn run_reporting(
+    config: &Config,
+    stop: impl Future<Output = ()>,
+    serving: impl FnOnce(),
+) -> Result<(), RunError> {
     let Opened {
         dir,
         lock,
@@ -441,6 +469,7 @@ pub fn run_until(config: &Config, stop: impl Future<Output = ()>) -> Result<(), 
                 Arc::clone(&server),
             )));
         }
+        serving();
         stop.await;
         tracing::info!("stopping: closing every session");
         // First of all: from here on no local token is accepted, and its

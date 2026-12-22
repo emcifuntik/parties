@@ -6,6 +6,8 @@
 //! parties-server backup [--config <server.toml>] [--data-dir <dir>]
 //! parties-server owner show|reset [--config <server.toml>] [--data-dir <dir>]
 //! parties-server healthcheck [--config <server.toml>] [--data-dir <dir>]
+//! parties-server service install [--data-dir <dir>]
+//! parties-server service uninstall|start|stop|status
 //! ```
 //!
 //! Without `--config`, `server.toml` in the data directory is read when
@@ -35,11 +37,15 @@
 //! it is not written, and the log says that there is no local access. The
 //! token is never printed and never logged.
 //!
-//! Exit codes: 0 done, 1 failed, 2 a command line that cannot be followed.
+//! `service` is the server as a Windows service: see
+//! [`parties_serverd::service`].
+//!
+//! Exit codes: 0 done, 1 failed (for `service status`: the service does not
+//! run), 2 a command line that cannot be followed.
 
 use std::process::ExitCode;
 
-use parties_serverd::{backup, cli, http, owner, serve};
+use parties_serverd::{backup, cli, http, owner, serve, service};
 
 /// How long `healthcheck` waits for the server.
 const HEALTHCHECK_TIMEOUT: core::time::Duration = core::time::Duration::from_secs(5);
@@ -141,6 +147,22 @@ fn main() -> ExitCode {
                 Err(error) => failed(&error),
             }
         }
+        cli::Command::Service(cli::ServiceAction::Run, options) => match service::run(&options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => failed(&error),
+        },
+        cli::Command::Service(action, options) => match service::command(action, &options) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            // What was asked for, with an exit code a script can use.
+            Err(service::ServiceError::NotRunning(text)) => {
+                println!("{text}");
+                ExitCode::FAILURE
+            }
+            Err(error) => failed(&error),
+        },
         cli::Command::Run(options) => {
             let config = match cli::load(&options) {
                 Ok(config) => config,

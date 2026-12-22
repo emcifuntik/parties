@@ -2,3 +2,5 @@
 *.entitlements text eol=lf
 *.plist        text eol=lf
 *.plist.in     text eol=lf
+# Read by Linux: a CR at the end of a line breaks the scripts and the unit
+packaging/server/** text eol=lf

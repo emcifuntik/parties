@@ -1,0 +1,372 @@
+# Hosting a Parties server
+
+This is about the Parties 2.0 server, `parties-server`, and `partiesctl`,
+which manages it from a terminal. The 1.x server is a different program
+(see [README.dockerhub.md](../README.dockerhub.md)); nothing of it is taken
+over.
+
+Nothing is published yet. The packages are results of the workflow
+`Server packages`; the container image is built from the source.
+
+## What you need
+
+- A computer that is on when your people want to talk: Windows 10 or later,
+  Windows Server 2019 or later, or Linux with systemd. The `.deb` is for
+  Debian 12, Ubuntu 24.04 and later; the `.rpm` for Fedora.
+- **One open port: UDP 7800.** Everything goes through it: sign-in, voice,
+  video, chat, files. Open it in the firewall of the computer, and forward it
+  in your router when the computer is behind one. It is UDP, not TCP.
+- An address people reach the computer at: a host name, or a public IP
+  address that stays the same.
+- Upload bandwidth, when people share their screens: see
+  [What streams cost](#what-streams-cost).
+
+The steps are the same everywhere:
+
+1. Install.
+2. Set the public address.
+3. Open the port.
+4. Start the server.
+5. Join with the first join code. That makes you the owner.
+
+## Install on Windows
+
+Unpack the zip to a directory that only administrators can write to. In a
+PowerShell window opened with "Run as administrator":
+
+```powershell
+# Where you unpacked the zip: parties-server.exe, partiesctl.exe, server.toml
+New-Item -ItemType Directory "C:\Program Files\Parties Server"
+Copy-Item *.exe "C:\Program Files\Parties Server"
+
+cd "C:\Program Files\Parties Server"
+.\parties-server service install
+```
+
+The server is now a Windows service, `PartiesServer`, that starts with
+Windows. It runs under an account of its own, `NT SERVICE\PartiesServer`,
+which has no password and can write to nothing but its data directory,
+`C:\ProgramData\Parties`. Only that account and administrators can read the
+directory, so every command below needs the administrator's window.
+
+Copy `server.toml` from the zip into the data directory and set the address:
+
+```powershell
+Copy-Item <where you unpacked the zip>\server.toml C:\ProgramData\Parties
+notepad C:\ProgramData\Parties\server.toml
+.\parties-server check-config
+```
+
+```toml
+[public]
+address = "voice.example.org"
+```
+
+Let the port through the firewall, start the service, and read the first
+join code:
+
+```powershell
+New-NetFirewallRule -DisplayName "Parties Server" -Direction Inbound -Protocol UDP -LocalPort 7800 -Action Allow
+.\parties-server service start
+Get-Content C:\ProgramData\Parties\first-join-code.txt
+```
+
+| Command | |
+|---|---|
+| `parties-server service status` | Whether it runs, and where its data and its log are |
+| `parties-server service stop` | A clean stop: members see that the server went down, the database is closed |
+| `parties-server service uninstall` | Removes the service; the data stays |
+
+Without the service, `parties-server` in a console window runs the server
+until Ctrl+C.
+
+To keep the data elsewhere, name the directory when you install:
+`parties-server service install --data-dir D:\Parties`. It must be a
+directory of its own: its permissions are replaced. Add
+`--data-dir D:\Parties` to the other `parties-server` commands on this page
+too (but not to `service start`, `stop`, `status` and `uninstall`), and
+`--server-data D:\Parties` to `partiesctl --local`.
+
+## Install on Debian and Ubuntu
+
+```sh
+sudo apt install ./parties-server_*.deb
+sudo nano /etc/parties/server.toml       # address, under [public]
+sudo parties-server check-config
+sudo ufw allow 7800/udp                  # if you use ufw
+sudo systemctl enable --now parties-server
+sudo cat /var/lib/parties/first-join-code.txt
+```
+
+## Install on Fedora
+
+```sh
+sudo dnf install ./parties-server-*.rpm
+sudo nano /etc/parties/server.toml       # address, under [public]
+sudo parties-server check-config
+sudo firewall-cmd --permanent --add-port=7800/udp
+sudo firewall-cmd --reload
+sudo systemctl enable --now parties-server
+sudo cat /var/lib/parties/first-join-code.txt
+```
+
+On both, the package makes a user `parties` that owns `/var/lib/parties` and
+nothing else, and a systemd unit that lets the server write there only. The
+server is not started by the installation, because it cannot give you a join
+code before it knows its address. The log is in the journal:
+`journalctl -u parties-server`. `partiesctl` comes with the package; it needs
+the ALSA library, which is installed with it, and plays no sound.
+
+## Run in Docker
+
+There is no published image yet. Build it from the root of the repository
+(Docker 23 or later):
+
+```sh
+docker build -f packaging/server/Dockerfile -t parties-server .
+docker run -d --name parties --restart unless-stopped \
+  -p 7800:7800/udp \
+  -v parties-data:/data \
+  -e PARTIES_PUBLIC_ADDRESS=voice.example.org \
+  parties-server
+docker logs parties                      # prints the first join code
+```
+
+The server runs as user 65532 and keeps everything in the volume at `/data`.
+A directory of the host in its place has to belong to that user:
+`sudo chown 65532:65532 /srv/parties`.
+
+| Variable | In `server.toml` |
+|---|---|
+| `PARTIES_PUBLIC_ADDRESS` | `address` under `[public]` |
+| `PARTIES_PUBLIC_PORT` | `port` under `[public]`: set it when you publish another port, as in `-p 9000:7800/udp` |
+| `PARTIES_PORT` | `port` under `[listen]` |
+| `PARTIES_OWNER_KEY` | `key` under `[owner]` |
+| `PARTIES_LOG_LEVEL` | `level` under `[log]` |
+| `PARTIES_METRICS_LISTEN` | `listen` under `[metrics]`; the image sets it to `127.0.0.1:9187` for its health check |
+
+For anything else put a `server.toml` into the volume
+(`docker cp server.toml parties:/data/`) and restart the container; the
+variables win over the file. On Linux, `--network host` instead of `-p`
+spares the server Docker's address translation. It also lets the server see
+where each member comes from. Where Docker hides that (Docker Desktop does),
+all members look like one address, and the limits that hold off somebody who
+guesses join codes count for all of them together.
+
+## The first join code
+
+At its first start the server makes a join code. **Whoever joins with it
+becomes the owner**, so keep it to yourself. In Parties, on Home, choose
+"Join with a code" and paste it.
+
+It works once. Until then every start gives the same code, in
+`first-join-code.txt` in the data directory; the file goes away once the
+server has an owner. The code is never written to the log.
+
+As the owner, you make join codes for the others in the client. A code
+carries the address and the key of the server, so nobody has to type an
+address.
+
+No first join code? The server says why in its log. Nearly always
+`address` under `[public]` is missing.
+
+If the owner lost their identity, stop the server and run
+`parties-server owner reset`. It prints a new first join code. Your members,
+channels and messages stay.
+
+## Managing it from the terminal
+
+Nearly everything is managed in the client. `partiesctl` does the same from a
+terminal. On the computer of the server it needs no rights but access to the
+data directory:
+
+```sh
+partiesctl identity new admin.key                        # once; keep the file
+sudo partiesctl --local --identity admin.key status
+sudo partiesctl --local --identity admin.key settings set name "Friday night"
+sudo partiesctl --local --identity admin.key joincode create
+sudo partiesctl --local --identity admin.key stats       # sessions, traffic, sizes
+```
+
+On Windows, leave out `sudo` and write `.\partiesctl`, in the administrator's
+window and the directory of the program. In Docker,
+keep the key in the volume:
+
+```sh
+docker exec parties partiesctl identity new /data/admin.key
+docker exec parties partiesctl --local --identity /data/admin.key status
+```
+
+`partiesctl --help` lists all commands.
+
+## What streams cost
+
+The server does not mix or re-encode anything. It sends each stream on to
+everyone who watches it, as it came. So **every viewer costs you the
+stream's bitrate in upload**:
+
+> upload = bitrate × viewers
+
+| Stream | 1 viewer | 5 viewers | 10 viewers |
+|---|---|---|---|
+| 4 Mbit/s | 4 Mbit/s | 20 Mbit/s | 40 Mbit/s |
+| 12 Mbit/s: the most `@everyone` may send on a new server | 12 Mbit/s | 60 Mbit/s | 120 Mbit/s |
+| 40 Mbit/s: the most of the role Streamer | 40 Mbit/s | 200 Mbit/s | 400 Mbit/s |
+
+Several streams add up. A home connection with 40 Mbit/s of upload carries
+one 12 Mbit/s stream to three people. When it is full, voice suffers too.
+The download direction costs each stream once.
+
+If your upload is small, lower what members may send, in kbit/s. For one
+role, or for the whole server whatever the roles say:
+
+```sh
+sudo partiesctl --local --identity admin.key role update '@everyone' --limit max_video_bitrate=4000
+sudo partiesctl --local --identity admin.key settings caps --cap max_video_bitrate=6000
+```
+
+`partiesctl stats` shows what the server sends at the moment (`egress`).
+
+## Where the data is
+
+| | |
+|---|---|
+| Windows | `C:\ProgramData\Parties` |
+| Linux packages | `/var/lib/parties`; the configuration is `/etc/parties/server.toml`, and `server.toml` in the data directory is a link to it |
+| Docker | The volume at `/data` |
+
+| In it | |
+|---|---|
+| `parties.db` | Everything but the attachments: members, roles, messages, settings, **and the server's identity key** |
+| `files/` | Attachments |
+| `backups/` | Copies of the database |
+| `logs/` | The log, on Windows as a service: at most five files of 10 MB |
+
+Whoever has `parties.db` or a backup of it can pose as your server. Lose all
+copies, and your members have to join a new server with new codes.
+
+On Linux, to have the data on another disk, mount that disk at
+`/var/lib/parties`; the unit lets the server write nowhere else.
+
+## Backup
+
+The server copies its database into `backups/` every 24 hours and keeps the
+last seven copies; `[backup]` in `server.toml` changes both. To make a copy
+now, also while the server runs:
+
+```sh
+sudo parties-server backup               # Linux
+docker exec parties parties-server backup
+```
+
+```powershell
+.\parties-server backup                  # Windows, as administrator
+```
+
+It prints the path of the copy. These copies are on the same disk as the
+server: **copy them to another computer**, and `files/` with them if the
+attachments matter. From Docker:
+`docker cp parties:/data/backups ./parties-backups`.
+
+## Restore
+
+Stop the server, put the copy in the place of `parties.db`, start it again.
+The files `parties.db-wal` and `parties.db-shm` belong to the old database
+and have to go with it.
+
+Linux:
+
+```sh
+sudo systemctl stop parties-server
+sudo sh -c 'cd /var/lib/parties &&
+  mkdir -p backups/before-restore &&
+  mv parties.db* backups/before-restore/ &&
+  install -o parties -g parties -m 600 backups/<copy>.db parties.db'
+sudo systemctl start parties-server
+```
+
+Windows, as administrator:
+
+```powershell
+.\parties-server service stop
+cd C:\ProgramData\Parties
+New-Item -ItemType Directory -Force backups\before-restore
+Move-Item parties.db* backups\before-restore
+Copy-Item backups\<copy>.db parties.db
+cd "C:\Program Files\Parties Server"
+.\parties-server service start
+```
+
+Docker: copy the volume's content out, exchange the files, and copy it back,
+or do it from a container with a shell that has the volume mounted:
+
+```sh
+docker stop parties
+docker run --rm -v parties-data:/data debian:stable-slim sh -c 'cd /data &&
+  mkdir -p backups/before-restore &&
+  mv parties.db* backups/before-restore/ &&
+  install -o 65532 -g 65532 -m 600 backups/<copy>.db parties.db'
+docker start parties
+```
+
+To move the server to another computer, install it there, stop it, and put
+the copy (and `files/`) into the new data directory in the same way. It is
+the same server to your members. If its address changes, set the new one
+under `[public]`: old join codes carry the old address.
+
+## Updating
+
+Read the notes of the release, and make a backup first.
+
+| | |
+|---|---|
+| Debian, Ubuntu | `sudo apt install ./parties-server_<version>.deb`; a running server is restarted |
+| Fedora | `sudo dnf install ./parties-server-<version>.rpm`; the same |
+| Windows | `.\parties-server service stop`, copy the new `.exe` files over the old ones, `.\parties-server service start` |
+| Docker | Build the new image, `docker rm -f parties`, and the `docker run` from above; the volume keeps the data |
+
+Your configuration and data stay. When a new version changes the database, it
+copies the old one to `backups/parties-v….db` first. An older server does not
+open a newer database: to go back, restore that copy.
+
+## Removing
+
+| | |
+|---|---|
+| Debian, Ubuntu | `sudo apt remove parties-server` keeps the data and the configuration; `sudo apt purge parties-server` **deletes both** |
+| Fedora | `sudo dnf remove parties-server` keeps the data; delete `/var/lib/parties` yourself |
+| Windows | `.\parties-server service uninstall`, then delete the program, the firewall rule, and `C:\ProgramData\Parties` if you want the data gone |
+| Docker | `docker rm -f parties`; `docker volume rm parties-data` deletes the data |
+
+## Troubleshooting
+
+**Where to look first.** `journalctl -u parties-server` on Linux,
+`logs\parties-server.log` in the data directory on Windows, `docker logs
+parties`. `parties-server check-config` finds mistakes in `server.toml` and
+prints what the server makes of it.
+
+| What you see | What to do |
+|---|---|
+| The service does not start | Read the log. A key the server does not know in `server.toml` is an error, so a typing mistake stops it |
+| On Linux it stays stopped after you corrected the mistake | After five failures within five minutes systemd stops trying: `sudo systemctl reset-failed parties-server`, then start it |
+| `cannot listen on …:7800` | Another program, or a second server, has the port. Change `port` under `[listen]`, or stop the other one |
+| `cannot listen on [::]:7800` | The computer has no IPv6. Set `addresses = ["0.0.0.0"]` under `[listen]` |
+| `another parties-server process uses this data directory` | `owner show` and `owner reset` need the server stopped |
+| You can join from home, others cannot | The port is not open: UDP (not TCP) 7800 in the firewall and in the router. Some providers give you no public IPv4 address of your own; then use IPv6, or host elsewhere |
+| Others can join, you cannot from the same network | The router does not lead your own public address back in. Point the host name at the computer's local address in your network, if your router can do that |
+| Voice breaks up when somebody shares | The upload is full: see [What streams cost](#what-streams-cost) |
+| `partiesctl --local` finds no server | It runs as a user who cannot read the data directory (use `sudo`, or the administrator's window), the data is elsewhere (`--server-data`), or the server does not run |
+| The firewall or the router shows no TCP connection to port 7800 | There is none; QUIC runs over UDP |
+
+**A port below 1024** (443, say, for networks that block others) needs a right
+the systemd unit takes away. `sudo systemctl edit parties-server`:
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+```
+
+**Metrics.** `listen = "127.0.0.1:9187"` under `[metrics]` serves numbers for
+Prometheus at `/metrics` and lets `parties-server healthcheck` say whether the
+server is healthy.

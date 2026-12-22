@@ -614,6 +614,51 @@ mod tests {
         assert_eq!(config.public_port, None);
     }
 
+    /// The file the packages install (`packaging/server/server.toml`): as
+    /// it is, it is the defaults; and every key it offers is one this build
+    /// takes, with the default it names.
+    #[test]
+    fn the_sample_configuration_is_the_defaults_and_its_keys_exist() {
+        let sample = include_str!("../../../packaging/server/server.toml");
+        let defaults = read("").expect("valid");
+        assert_eq!(read(sample), Ok(defaults.clone()));
+
+        // "#key = value" and "#[section]" are offers, "# text" is text.
+        let offered = |line: &str| {
+            line.strip_prefix('#')
+                .filter(|rest| rest.starts_with(|first: char| first == '[' || first.is_lowercase()))
+                .map(ToOwned::to_owned)
+        };
+        let all: Vec<String> = sample
+            .lines()
+            .map(|line| offered(line).unwrap_or_else(|| line.to_owned()))
+            .map(|line| {
+                if line.starts_with("key = ") {
+                    format!("key = \"{}\"", owner_key())
+                } else {
+                    line
+                }
+            })
+            .collect();
+        let config = read(&all.join("\n")).expect("every key is known");
+        let known: usize = SECTIONS.iter().map(|(_, keys)| keys.len()).sum();
+        let named = all.iter().filter(|line| line.contains(" = ")).count();
+        // Left out: the data directory, which this file lies in, the
+        // congestion control and the metrics for the whole network.
+        assert_eq!(named, known - 3);
+        assert_eq!(
+            config,
+            Config {
+                public_address: config.public_address.clone(),
+                public_port: Some(defaults.port),
+                owner_key: Some(owner_key()),
+                metrics_listen: Some(SocketAddr::from(([127, 0, 0, 1], 9187))),
+                ..defaults
+            }
+        );
+        assert!(config.public_address.is_some());
+    }
+
     #[test]
     fn the_public_address_is_an_address_or_a_name_and_the_port_is_its_own_key() {
         let shown = |text: &str| {

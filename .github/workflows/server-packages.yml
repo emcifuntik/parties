@@ -1,0 +1,241 @@
+name: Server packages
+
+# The Rust server (docs/rust-rewrite) as something to install: .deb and .rpm,
+# a container image, a zip for Windows. Nothing is published from here: the
+# results are artifacts of the run, for whoever makes the release. The 1.x
+# server is released by release.yml, on tags of the form v*.
+
+on:
+  push:
+    tags: ["server-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      # The version of the packages, and what `parties-server --version`
+      # says, is the one in Cargo.toml. A tag that says another is a mistake.
+      - id: version
+        run: |
+          version="$(cargo metadata --locked --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "parties-serverd") | .version')"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "server-v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME and the version in Cargo.toml is $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    # The oldest C library the packages are for: Debian 12, and so Ubuntu
+    # 24.04 and every supported Fedora. The version is the one of
+    # rust-toolchain.toml.
+    container: rust:1.97.1-bookworm
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.1
+    steps:
+      - uses: actions/checkout@v6
+      # CMake builds Opus; the ALSA headers are for the client engine that
+      # partiesctl is built on.
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake libasound2-dev pkg-config
+      - name: Test
+        run: cargo test --locked -p parties-serverd -p partiesctl
+      - name: Build
+        run: cargo build --release --locked -p parties-serverd -p partiesctl
+      - name: Packaging tools
+        run: |
+          cargo install cargo-deb --version 3.8.0 --locked
+          cargo install cargo-generate-rpm --version 0.21.1 --locked
+      - name: Packages
+        run: |
+          mkdir -p dist
+          cargo deb -p parties-serverd --no-build --no-strip --output dist/
+          cargo generate-rpm -p apps/parties-serverd --output dist/
+          cd dist
+          sha256sum -- * > SHA256SUMS-${{ matrix.arch }}
+          cat SHA256SUMS-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parties-server-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  # The .deb on a machine with a running systemd, from the installation to
+  # the purge: the sandbox of the unit is tried here and nowhere else.
+  debian-package:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: parties-server-linux-${{ matrix.arch }}
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./*.deb
+          systemd-analyze verify /usr/lib/systemd/system/parties-server.service
+          # Installed, and not started.
+          if systemctl is-active parties-server; then exit 1; fi
+      - name: Run
+        run: |
+          sudo sed -i 's/^#address = .*/address = "127.0.0.1"/' /etc/parties/server.toml
+          sudo -u parties parties-server check-config
+          sudo systemctl enable --now parties-server
+          for _ in $(seq 30); do
+            sudo test -e /var/lib/parties/local-token.txt && break
+            sleep 1
+          done
+          sudo test -s /var/lib/parties/first-join-code.txt
+          partiesctl identity new admin.key
+          sudo partiesctl --local --identity admin.key status
+          # The code that makes the owner is not in the journal.
+          code="$(sudo grep -E '^[^ ]{40,}$' /var/lib/parties/first-join-code.txt)"
+          if sudo journalctl -u parties-server | grep -F "$code"; then exit 1; fi
+      - name: Commands of root leave files the server can use
+        run: |
+          sudo parties-server backup
+          sudo systemctl stop parties-server
+          sudo parties-server owner reset > /dev/null
+          sudo parties-server backup
+          sudo find /var/lib/parties ! -user parties ! -type l | tee others
+          test ! -s others
+          sudo systemctl start parties-server
+          sleep 3
+          systemctl is-active parties-server
+      - name: Install again, remove, purge
+        run: |
+          sudo apt-get install -y --reinstall ./*.deb
+          sleep 3
+          systemctl is-active parties-server
+          sudo grep '^address = "127.0.0.1"' /etc/parties/server.toml
+          sudo apt-get remove -y parties-server
+          sudo test -e /var/lib/parties/parties.db
+          sudo apt-get purge -y parties-server
+          sudo test ! -e /var/lib/parties
+      - if: failure()
+        run: sudo journalctl -u parties-server --no-pager | tail -n 100
+
+  # The .rpm on Fedora, in a container: the files, the account and the
+  # dependencies, without systemd.
+  fedora-package:
+    needs: linux
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: parties-server-linux-x86_64
+      - run: |
+          dnf install -y ./*.rpm
+          id parties
+          test "$(stat -c '%U %a' /var/lib/parties)" = "parties 700"
+          parties-server check-config | grep -F 'configuration file: /var/lib/parties/server.toml'
+          partiesctl --version
+          rpm -e parties-server
+          test -d /var/lib/parties
+
+  container:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      IMAGE: parties-server:${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -f packaging/server/Dockerfile -t "$IMAGE" .
+      - name: Try it
+        run: |
+          docker run -d --name server --read-only --cap-drop ALL \
+            --security-opt no-new-privileges \
+            -e PARTIES_PUBLIC_ADDRESS=127.0.0.1 "$IMAGE"
+          for _ in $(seq 60); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' server)"
+            [ "$state" = starting ] || break
+            sleep 1
+          done
+          docker logs server
+          test "$state" = healthy
+          docker exec server partiesctl --version
+          docker exec server parties-server backup
+          docker stop server
+          test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
+      - run: docker save "$IMAGE" | gzip > parties-server-image-${{ matrix.arch }}.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parties-server-image-${{ matrix.arch }}
+          path: parties-server-image-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      # The C runtime inside the program: a server without the Visual C++
+      # redistributable runs it.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v6
+      # rust-toolchain.toml selects the toolchain and its components.
+      - run: rustup show
+      - name: Test
+        run: cargo test --locked -p parties-serverd -p partiesctl
+      - name: Build
+        run: cargo build --release --locked -p parties-serverd -p partiesctl
+      # Not signed: the certificate is not in this workflow.
+      - name: Zip
+        shell: pwsh
+        run: |
+          $name = "parties-server-${{ needs.version.outputs.version }}-windows-x86_64"
+          New-Item -ItemType Directory -Path "dist/$name" | Out-Null
+          Copy-Item target/release/parties-server.exe, target/release/partiesctl.exe,
+            packaging/server/server.toml, docs/self-hosting.md, LICENSE "dist/$name"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          Remove-Item -Recurse "dist/$name"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii "dist/SHA256SUMS-windows"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parties-server-windows-x86_64
+          path: dist/
+          if-no-files-found: error

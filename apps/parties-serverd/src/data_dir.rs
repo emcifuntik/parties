@@ -14,6 +14,8 @@
 //!   tmp/                  uploads in progress
 //!   backups/              pre-migration, scheduled and manual backups,
 //!                         owner-only: each a database, with the key in it
+//!   logs/                 the log, only where the server is a Windows
+//!                         service (`crate::log_file`)
 //!   server.toml           the configuration, read from here when
 //!                         `--config` names no other file (the host writes
 //!                         it; the server never does)
@@ -51,6 +53,15 @@
 //! The server then runs without local access
 //! ([`DataDir::write_local_token`]), or prints a first join code it has to
 //! make again at its next start ([`DataDir::write_owner_code`]).
+//!
+//! Whoever runs an offline command is often not the account of the server:
+//! `root` where the server is `parties`, an administrator where it is a
+//! Windows service. What such a command makes (a backup, the first join
+//! code of `owner reset`, the files SQLite keeps beside the database) must
+//! still be the server's, or its next start could not open it. So on Unix a
+//! new file gets the owner of the data directory, and on Windows its access
+//! list names the account of the service when that of the data directory
+//! does ([`crate::service`]).
 //!
 //! `server.lock` is locked by the operating system for as long as a server
 //! or an offline command (`owner reset`) uses the directory, so the two
@@ -211,6 +222,7 @@ impl DataDir {
             .truncate(false)
             .open(&path)
             .map_err(io_error(&path))?;
+        self.adopt(&path);
         match file.try_lock() {
             Ok(()) => Ok(DataLock { _file: file }),
             Err(fs::TryLockError::WouldBlock) => Err(DataError::InUse(self.root.clone())),
@@ -226,11 +238,154 @@ impl DataDir {
     ///
     /// [`DataError::Io`] naming the directory.
     pub fn prepare(&self) -> Result<(), DataError> {
-        make_private_dir(&self.root)?;
+        make_private_dir(&self.root, None)?;
         for dir in [self.files(), self.uploads()] {
             fs::create_dir_all(&dir).map_err(io_error(&dir))?;
+            self.adopt(&dir);
         }
-        make_private_dir(&self.backups())
+        let backups = self.backups();
+        if !backups.is_dir() {
+            make_private_dir(&backups, self.service_account())?;
+            self.adopt(&backups);
+        }
+        Ok(())
+    }
+
+    /// The account of the Windows service this directory was given to, when
+    /// it was: what is made in it is that account's too.
+    #[cfg(windows)]
+    fn service_account(&self) -> Option<&'static str> {
+        let account = crate::service::SERVICE_ACCOUNT;
+        windows_acl::names(&self.root, account).then_some(account)
+    }
+
+    #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "the same signature as on Windows")]
+    const fn service_account(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Gives `path`, which this process made in the directory, to the owner
+    /// of the directory when that is somebody else: `root` can, and nobody
+    /// else needs to. When it cannot be done the file stays as it is.
+    #[cfg(unix)]
+    fn adopt(&self, path: &Path) {
+        use std::os::unix::fs::MetadataExt as _;
+        let (Ok(dir), Ok(made)) = (fs::metadata(&self.root), fs::symlink_metadata(path)) else {
+            return;
+        };
+        if made.uid() == dir.uid() {
+            return;
+        }
+        // Not through a link: the owner of the directory could have put one
+        // in the place of the file.
+        if let Err(error) = std::os::unix::fs::lchown(path, Some(dir.uid()), Some(dir.gid())) {
+            tracing::debug!(path = %path.display(), %error, "the owner stays as it is");
+        }
+    }
+
+    #[cfg(not(unix))]
+    #[expect(clippy::unused_self, reason = "the same signature as on Unix")]
+    const fn adopt(&self, _: &Path) {}
+
+    /// Creates the new, empty file `path`, owner-only: by the mode of its
+    /// creation on Unix, by its access list right after on Windows (a
+    /// failure there is logged, as for a directory). An existing file is
+    /// [`io::ErrorKind::AlreadyExists`] and is not touched.
+    fn create_private_file(&self, path: &Path) -> io::Result<()> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let file = options.open(path)?;
+        drop(file);
+        #[cfg(not(unix))]
+        restrict(path, false, self.service_account());
+        self.adopt(path);
+        Ok(())
+    }
+
+    /// Copies `source` to the new file `target`, which is owner-only before
+    /// a byte is written to it.
+    fn copy_private(&self, source: &Path, target: &Path) -> Result<(), DataError> {
+        self.create_private(target)?;
+        let copied = fs::File::open(source).and_then(|mut from| {
+            let mut to = fs::OpenOptions::new().write(true).open(target)?;
+            io::copy(&mut from, &mut to)?;
+            to.sync_all()
+        });
+        copied.map_err(|source| {
+            let _ = fs::remove_file(target);
+            DataError::Io {
+                path: target.to_path_buf(),
+                source,
+            }
+        })
+    }
+
+    /// Creates the new, empty file `path` for a secret: private, or not
+    /// there at all.
+    fn create_for_secret(&self, path: &Path) -> Result<fs::File, crate::private_file::CreateError> {
+        #[cfg(windows)]
+        let file = {
+            let account = self.service_account();
+            crate::private_file::create_with(path, |path| {
+                windows_acl::restrict_and_share(path, false, account)
+            })
+        }?;
+        #[cfg(not(windows))]
+        let file = crate::private_file::create(path)?;
+        self.adopt(path);
+        Ok(file)
+    }
+
+    /// Writes `text` to the new file `path`, which only the account of the
+    /// server can read, made so before a byte is written. A file of the
+    /// same name is removed first. When the file cannot be restricted,
+    /// nothing is written and no file is left.
+    fn write_restricted(
+        &self,
+        path: &Path,
+        unfinished: &Path,
+        text: &str,
+    ) -> Result<(), DataError> {
+        // Written under another name and moved into place whole, so that
+        // whoever finds the file finds all of it. The restriction is the
+        // file's own and moves with it.
+        remove_if_there(path)?;
+        remove_if_there(unfinished)?;
+        let mut file = match self.create_for_secret(unfinished) {
+            Ok(file) => file,
+            Err(crate::private_file::CreateError::Io(source)) => {
+                return Err(DataError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+            Err(crate::private_file::CreateError::Restrict(problem)) => {
+                return Err(DataError::NotPrivate {
+                    path: path.to_path_buf(),
+                    problem,
+                });
+            }
+        };
+        let written = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        let placed = written.and_then(|()| fs::rename(unfinished, path));
+        if let Err(source) = placed {
+            // Half a secret is of no use to anyone.
+            let _ = fs::remove_file(unfinished);
+            return Err(DataError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+        Ok(())
     }
 
     /// Creates each file of the database that is missing, empty and
@@ -244,7 +399,7 @@ impl DataDir {
     pub fn protect_database(&self) -> Result<(), DataError> {
         for name in DATABASE_FILES {
             let path = self.root.join(name);
-            match create_private_file(&path) {
+            match self.create_private_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     warn_if_readable_by_others(&path);
@@ -262,7 +417,7 @@ impl DataDir {
     ///
     /// [`DataError::Io`] when it cannot be created or exists already.
     pub fn create_private(&self, path: &Path) -> Result<(), DataError> {
-        create_private_file(path).map_err(io_error(path))
+        self.create_private_file(path).map_err(io_error(path))
     }
 
     /// Opens the database for a start of the server, creating it where
@@ -335,10 +490,10 @@ impl DataDir {
     fn backup(&self, version: u32, now_ms: u64) -> Result<(), DataError> {
         let name = format!("parties-v{version}-{now_ms}.db");
         let target = self.backups().join(&name);
-        copy_private(&self.database(), &target)?;
+        self.copy_private(&self.database(), &target)?;
         let wal = self.root.join("parties.db-wal");
         if fs::metadata(&wal).is_ok_and(|metadata| metadata.len() > 0) {
-            copy_private(&wal, &self.backups().join(format!("{name}-wal")))?;
+            self.copy_private(&wal, &self.backups().join(format!("{name}-wal")))?;
         }
         tracing::info!(backup = %name, "database backed up before its migration");
         Ok(())
@@ -358,7 +513,7 @@ impl DataDir {
     pub fn write_owner_code(&self, text: &str) -> Result<(), DataError> {
         let path = self.owner_code_file();
         let unfinished = self.root.join(format!("{OWNER_CODE_FILE}.new"));
-        write_restricted(&path, &unfinished, text)
+        self.write_restricted(&path, &unfinished, text)
     }
 
     /// The text of `first-join-code.txt`, when it is there and readable; at
@@ -398,7 +553,7 @@ impl DataDir {
     /// server's account: no file is left then. [`DataError::Io`] when it
     /// cannot be written.
     pub fn write_local_token(&self, text: &str) -> Result<(), DataError> {
-        write_restricted(
+        self.write_restricted(
             &self.local_token_file(),
             &self.unfinished_local_token_file(),
             text,
@@ -448,7 +603,7 @@ fn remove_if_there(path: &Path) -> Result<(), DataError> {
 }
 
 #[cfg(unix)]
-fn make_private_dir(path: &Path) -> Result<(), DataError> {
+fn make_private_dir(path: &Path, _: Option<&str>) -> Result<(), DataError> {
     use std::os::unix::fs::DirBuilderExt as _;
     if path.is_dir() {
         return Ok(());
@@ -461,24 +616,24 @@ fn make_private_dir(path: &Path) -> Result<(), DataError> {
 }
 
 #[cfg(not(unix))]
-fn make_private_dir(path: &Path) -> Result<(), DataError> {
+fn make_private_dir(path: &Path, account: Option<&str>) -> Result<(), DataError> {
     if path.is_dir() {
         return Ok(());
     }
     fs::create_dir_all(path).map_err(io_error(path))?;
-    restrict(path, true);
+    restrict(path, true, account);
     Ok(())
 }
 
 /// Gives `path` an access list of its own: full control for the account
-/// this process runs as, `SYSTEM` and `Administrators`; nothing inherited
+/// this process runs as, `account`, `SYSTEM` and `Administrators`; nothing inherited
 /// ([`crate::private_file`]). A failure is logged, not returned: the server
 /// works either way, and the operator is told to restrict the directory.
 /// The local token and the first join code are not written at all then
 /// ([`DataDir::write_local_token`], [`DataDir::write_owner_code`]).
 #[cfg(windows)]
-fn restrict(path: &Path, directory: bool) {
-    if let Err(problem) = crate::private_file::restrict(path, directory) {
+fn restrict(path: &Path, directory: bool, account: Option<&str>) {
+    if let Err(problem) = windows_acl::restrict_and_share(path, directory, account) {
         tracing::warn!(
             path = %path.display(),
             %problem,
@@ -488,89 +643,11 @@ fn restrict(path: &Path, directory: bool) {
 }
 
 #[cfg(not(any(unix, windows)))]
-const fn restrict(_: &Path, _: bool) {}
+const fn restrict(_: &Path, _: bool, _: Option<&str>) {}
 
 /// The access lists of Windows, through the system's own tools.
 #[cfg(windows)]
 pub use crate::private_file::windows_acl;
-
-/// Writes `text` to the new file `path`, which only the account of the
-/// server can read, made so before a byte is written. A file of the same
-/// name is removed first. When the file cannot be restricted, nothing is
-/// written and no file is left.
-fn write_restricted(path: &Path, unfinished: &Path, text: &str) -> Result<(), DataError> {
-    // Written under another name and moved into place whole, so that
-    // whoever finds the file finds all of it. The restriction is the
-    // file's own and moves with it.
-    remove_if_there(path)?;
-    remove_if_there(unfinished)?;
-    let mut file = match crate::private_file::create(unfinished) {
-        Ok(file) => file,
-        Err(crate::private_file::CreateError::Io(source)) => {
-            return Err(DataError::Io {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-        Err(crate::private_file::CreateError::Restrict(problem)) => {
-            return Err(DataError::NotPrivate {
-                path: path.to_path_buf(),
-                problem,
-            });
-        }
-    };
-    let written = file
-        .write_all(text.as_bytes())
-        .and_then(|()| file.sync_all());
-    drop(file);
-    let placed = written.and_then(|()| fs::rename(unfinished, path));
-    if let Err(source) = placed {
-        // Half a secret is of no use to anyone.
-        let _ = fs::remove_file(unfinished);
-        return Err(DataError::Io {
-            path: path.to_path_buf(),
-            source,
-        });
-    }
-    Ok(())
-}
-
-/// Creates the new, empty file `path`, owner-only: by the mode of its
-/// creation on Unix, by its access list right after on Windows (a failure
-/// there is logged, as for a directory). An existing file is
-/// [`io::ErrorKind::AlreadyExists`] and is not touched.
-fn create_private_file(path: &Path) -> io::Result<()> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
-    drop(file);
-    #[cfg(not(unix))]
-    restrict(path, false);
-    Ok(())
-}
-
-/// Copies `source` to the new file `target`, which is owner-only before a
-/// byte is written to it.
-fn copy_private(source: &Path, target: &Path) -> Result<(), DataError> {
-    create_private_file(target).map_err(io_error(target))?;
-    let copied = fs::File::open(source).and_then(|mut from| {
-        let mut to = fs::OpenOptions::new().write(true).open(target)?;
-        io::copy(&mut from, &mut to)?;
-        to.sync_all()
-    });
-    copied.map_err(|source| {
-        let _ = fs::remove_file(target);
-        DataError::Io {
-            path: target.to_path_buf(),
-            source,
-        }
-    })
-}
 
 #[cfg(unix)]
 fn warn_if_readable_by_others(path: &Path) {

@@ -124,7 +124,11 @@ pub fn create(path: &Path) -> Result<fs::File, CreateError> {
 }
 
 /// [`create`], with what restricts the new file as an argument.
-fn create_with(
+///
+/// # Errors
+///
+/// A [`CreateError`].
+pub fn create_with(
     path: &Path,
     restrict_new: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<fs::File, CreateError> {
@@ -231,11 +235,37 @@ pub mod windows_acl {
     ///
     /// What went wrong, as text.
     pub fn restrict(path: &Path, directory: bool) -> Result<(), String> {
-        let sid = current_sid()?;
+        restrict_and_share(path, directory, None)
+    }
+
+    /// [`restrict`], with full control for one more account, by its name:
+    /// the account of a service whose file somebody else makes.
+    ///
+    /// # Errors
+    ///
+    /// What went wrong, as text.
+    pub fn restrict_and_share(
+        path: &Path,
+        directory: bool,
+        account: Option<&str>,
+    ) -> Result<(), String> {
+        let sid = format!("*{}", current_sid()?);
+        let mut accounts = vec![sid.as_str()];
+        accounts.extend(account);
+        grant_only(path, directory, &accounts)
+    }
+
+    /// The access list of `path` is full control for `accounts` (names, or
+    /// identifiers after a `*`), `SYSTEM` and `Administrators`, and nothing
+    /// inherited. What is granted to others on `path` itself stays: a new
+    /// file has no such entries.
+    fn grant_only(path: &Path, directory: bool, accounts: &[&str]) -> Result<(), String> {
         let inherit = if directory { "(OI)(CI)F" } else { "F" };
-        let grants: Vec<String> = [sid.as_str(), SYSTEM, ADMINISTRATORS]
+        let grants: Vec<String> = accounts
             .iter()
-            .map(|sid| format!("*{sid}:{inherit}"))
+            .map(|account| (*account).to_owned())
+            .chain([SYSTEM, ADMINISTRATORS].map(|sid| format!("*{sid}")))
+            .map(|account| format!("{account}:{inherit}"))
             .collect();
         let mut args: Vec<&std::ffi::OsStr> = vec![
             path.as_os_str(),
@@ -245,6 +275,97 @@ pub mod windows_acl {
         args.extend(grants.iter().map(std::ffi::OsStr::new));
         args.push("/q".as_ref());
         run("icacls.exe", &args).map(drop)
+    }
+
+    /// Makes the directory `dir` where it is missing and gives it, with
+    /// everything in it, to `account` (a name, or an identifier after a
+    /// `*`), `SYSTEM` and `Administrators`, whoever made it: the
+    /// administrators own all of it, `dir` has an access list of its own,
+    /// and what is in it has the one it inherits from there.
+    ///
+    /// The directory may have been made by anybody, with anything in it, so
+    /// the order is: first nobody else gets into it any more, then what is
+    /// in it is looked at. A link in it is refused: what it leads to is not
+    /// the directory's.
+    ///
+    /// Needs the rights of an administrator.
+    ///
+    /// # Errors
+    ///
+    /// What went wrong, as text.
+    pub fn give_directory(dir: &Path, account: &str) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        give(dir, account, true)
+    }
+
+    /// [`give_directory`], of a directory that is there; without the
+    /// change of the owner, which only an administrator can make, when
+    /// `own` is false.
+    pub(super) fn give(dir: &Path, account: &str, own: bool) -> Result<(), String> {
+        let administrators = format!("*{ADMINISTRATORS}");
+        let set_owner = |path: &Path, below: bool| {
+            if !own {
+                return Ok(());
+            }
+            let mut args = vec![
+                path.as_os_str(),
+                "/setowner".as_ref(),
+                administrators.as_ref(),
+            ];
+            if below {
+                args.push("/t".as_ref());
+            }
+            args.push("/q".as_ref());
+            run("icacls.exe", &args).map(drop)
+        };
+        // An owner can always change the access list back: the owner first.
+        set_owner(dir, false)?;
+        // Only what is inherited is left, and then not that either.
+        run(
+            "icacls.exe",
+            &[dir.as_os_str(), "/reset".as_ref(), "/q".as_ref()],
+        )?;
+        grant_only(dir, true, &[account])?;
+        refuse_links(dir)?;
+        for entry in std::fs::read_dir(dir).map_err(|error| error.to_string())? {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            set_owner(&path, true)?;
+            run(
+                "icacls.exe",
+                &[
+                    path.as_os_str(),
+                    "/reset".as_ref(),
+                    "/t".as_ref(),
+                    "/q".as_ref(),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Fails when anything below `dir` is a link of any kind (a junction
+    /// is one).
+    fn refuse_links(dir: &Path) -> Result<(), String> {
+        let mut directories = vec![dir.to_path_buf()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(&directory).map_err(|error| error.to_string())? {
+                let entry = entry.map_err(|error| error.to_string())?;
+                let kind = entry.file_type().map_err(|error| error.to_string())?;
+                if kind.is_symlink() {
+                    return Err(format!("{} is a link", entry.path().display()));
+                }
+                if kind.is_dir() {
+                    directories.push(entry.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the access list of `path` names `account`.
+    #[must_use]
+    pub fn names(path: &Path, account: &str) -> bool {
+        show(path).is_ok_and(|list| list.contains(&format!("{account}:(")))
     }
 
     /// The access list of `path` as `icacls` prints it, for tests and
@@ -295,6 +416,65 @@ mod tests {
         }
         assert!(matches!(create(&path), Err(CreateError::Io(_))));
         assert_eq!(fs::read(&path).expect("readable"), b"secret");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every service of Windows has an account of this kind, and this one
+    /// is on every Windows.
+    #[cfg(windows)]
+    const A_SERVICE_ACCOUNT: &str = "NT SERVICE\\TrustedInstaller";
+
+    #[cfg(windows)]
+    #[test]
+    fn a_private_file_can_be_shared_with_the_account_of_a_service() {
+        let dir = temp_dir("shared");
+        let path = dir.join("secret");
+        let file = create_with(&path, |path| {
+            windows_acl::restrict_and_share(path, false, Some(A_SERVICE_ACCOUNT))
+        })
+        .expect("created");
+        drop(file);
+        assert!(windows_acl::names(&path, A_SERVICE_ACCOUNT));
+        assert!(!windows_acl::names(&path, "NT SERVICE\\PartiesServer"));
+        let list = windows_acl::show(&path).expect("icacls runs");
+        assert!(!list.contains("(I)"), "{list}");
+        // Still this account's, too.
+        fs::write(&path, b"secret").expect("writable");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What `service install` does to a data directory, but for the owner,
+    /// which only an administrator can change.
+    #[cfg(windows)]
+    #[test]
+    fn a_directory_that_is_given_away_has_no_other_access_left() {
+        let dir = temp_dir("given");
+        let below = dir.join("backups");
+        fs::create_dir(&below).expect("made");
+        let open = dir.join("parties.db");
+        fs::write(&open, b"").expect("written");
+        let restricted = below.join("manual-1.db");
+        drop(create(&restricted).expect("created"));
+        // Open to everybody, as whoever made the directory liked it.
+        for path in [&dir, &open] {
+            let done = std::process::Command::new("icacls.exe")
+                .arg(path)
+                .args(["/grant", "*S-1-1-0:F", "/q"])
+                .output()
+                .expect("icacls runs");
+            assert!(done.status.success());
+        }
+        let me = format!("*{}", windows_acl::current_sid().expect("an account"));
+        windows_acl::give(&dir, &me, false).expect("given");
+        let list = windows_acl::show(&dir).expect("icacls runs");
+        assert_eq!(list.matches(":(OI)(CI)(F)").count(), 3, "{list}");
+        assert!(!list.contains("(I)"), "{list}");
+        for path in [&below, &open, &restricted] {
+            let list = windows_acl::show(path).expect("icacls runs");
+            // Three entries, all from the directory.
+            assert_eq!(list.matches("(I)").count(), 3, "{list}");
+            assert_eq!(list.matches("(F)").count(), 3, "{list}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

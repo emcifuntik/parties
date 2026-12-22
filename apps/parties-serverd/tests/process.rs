@@ -16,6 +16,8 @@
 //! SQLite in WAL mode with `synchronous = NORMAL` loses no transaction to a
 //! process that dies, only to a machine that does.
 
+mod ports;
+
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -30,6 +32,8 @@ use parties_transport::handshake::client::{
     Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
 use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, Refusal, ServerTrust};
+
+use ports::{free_tcp_port, free_udp_port};
 
 /// The longest a process may take to start, answer or stop.
 const PROCESS_STEP: Duration = Duration::from_secs(30);
@@ -64,21 +68,6 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// A port nothing listens on now (the system's choice, given back).
-fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .expect("a port")
-        .port()
-}
-
-fn free_tcp_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a port")
-        .port()
 }
 
 /// A server's configuration on loopback, in `root`.
@@ -204,6 +193,21 @@ impl Process {
             .filter(|line| line.contains(text))
             .cloned()
             .collect()
+    }
+
+    /// The one line of the log that contains `text`, once it is there: the
+    /// log comes through another pipe than the output, and later.
+    fn logged_once(&self, text: &str) -> String {
+        let deadline = Instant::now() + PROCESS_STEP;
+        loop {
+            let mut lines = self.logged(text);
+            assert!(lines.len() < 2, "logged once: {lines:?}");
+            if let Some(line) = lines.pop() {
+                return line;
+            }
+            assert!(Instant::now() < deadline, "no {text:?} in the log");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The join code among the lines printed so far: the line that is one.
@@ -408,13 +412,9 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
         process.stdout
     );
     let code_text = code.to_code();
-    let logged = process.logged(LOGGED_CODE);
-    assert_eq!(logged.len(), 1, "logged once: {logged:?}");
-    assert!(logged[0].contains("first-join-code.txt"), "{logged:?}");
-    assert!(
-        logged[0].contains("INFO"),
-        "at the default level: {logged:?}"
-    );
+    let logged = process.logged_once(LOGGED_CODE);
+    assert!(logged.contains("first-join-code.txt"), "{logged}");
+    assert!(logged.contains("INFO"), "at the default level: {logged}");
     assert!(
         process.logged(code_text.as_str()).is_empty(),
         "the log does not hold the join code"
@@ -451,16 +451,24 @@ async fn the_executable_gets_its_owner_and_is_stopped_restarted_backed_up_restor
         Some(code.clone()),
         "an unused code survives a restart"
     );
-    assert_eq!(process.logged(LOGGED_CODE).len(), 1);
+    process.logged_once(LOGGED_CODE);
     assert!(process.logged(code_text.as_str()).is_empty());
 
     // Whoever joins with it becomes the owner.
     let (endpoint, session) = sign_in(first.address, &key, &owner, Some(secret(&code))).await;
     let me = session.accepted.user_id;
     assert_eq!(session.ready.owner_id, me);
-    let text = metrics(first.metrics);
-    assert!(text.starts_with("HTTP/1.1 200"), "{text}");
-    assert!(text.contains("\nparties_sessions 1\n"), "{text}");
+    // The gauge follows the admission; it is not part of it.
+    let deadline = Instant::now() + PROCESS_STEP;
+    let text = loop {
+        let text = metrics(first.metrics);
+        assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+        if text.contains("\nparties_sessions 1\n") {
+            break text;
+        }
+        assert!(Instant::now() < deadline, "{text}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert!(!text.contains("Process Owner"), "no names in the metrics");
     assert!(!text.contains("127.0.0.1"), "no addresses in the metrics");
     // Used: it admits nobody else, and its file is gone.
@@ -585,7 +593,7 @@ fn without_a_public_address_the_executable_says_that_it_makes_no_join_code() {
     process.healthy(&setup);
     assert_eq!(process.printed_code(), None);
     assert!(process.logged(LOGGED_CODE).is_empty());
-    assert_eq!(process.logged("no public address").len(), 1);
+    process.logged_once("no public address");
     assert!(!setup.data_dir.join("first-join-code.txt").exists());
     process.stop();
 
