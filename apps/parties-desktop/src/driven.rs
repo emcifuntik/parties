@@ -16,7 +16,6 @@
 //! | opens a folder | nothing is started; listed in `system.opened_folders` |
 //! | shows a notification | nothing is shown; listed in `system.notifications` |
 //! | brings its window to the front | the window is shown where it is and is not activated; counted in `system.window.activations_asked` |
-//! | hides the pointer of the mouse | the pointer of the machine is left alone; what was asked last is told in `system.window.pointer_hidden` |
 //! | makes or asks a passkey or a hardware key | answered in memory by [`DrivenAuthenticator`]: the passkey dialog of the system is never opened. The test plays the user and the key (`system_authenticator`) and reads what was asked: `system.authenticator` |
 //! | watches the keyboard for the global shortcuts | no key of the machine is read: the keys are its user's |
 //! | plays an interface sound | nothing is played |
@@ -616,8 +615,6 @@ pub struct Driven {
     /// Whether the test says that somebody looks at the window
     /// (`system_attend`).
     attended: AtomicBool,
-    /// Whether the client last asked for the pointer to be hidden.
-    pointer_hidden: AtomicBool,
     /// The counts of the fence, once the platform put one up.
     fence: OnceLock<FenceCounts>,
     /// The passkeys and the hardware keys of the client.
@@ -634,7 +631,6 @@ impl core::fmt::Debug for Driven {
             .field("record", &self.record)
             .field("activations_asked", &self.activations_asked)
             .field("attended", &self.attended)
-            .field("pointer_hidden", &self.pointer_hidden)
             .field("fenced", &self.fence.get().is_some())
             .finish()
     }
@@ -774,7 +770,6 @@ impl Driven {
                 "visible": window.is_visible(),
                 "in_front": window.is_in_front(),
                 "attended": self.attended.load(Ordering::Relaxed),
-                "pointer_hidden": self.pointer_hidden.load(Ordering::Relaxed),
                 "activations_asked": self.activations_asked.load(Ordering::Relaxed),
                 "fence": self.fence.get().and_then(|counts| counts()).map(|fence| json!({
                     "windows": fence.windows,
@@ -873,12 +868,6 @@ impl WindowControl for QuietWindow {
 
     fn set_full_screen(&self, full_screen: bool) {
         self.window.set_full_screen(full_screen);
-    }
-
-    fn set_pointer_hidden(&self, hidden: bool) {
-        // The pointer of the machine is its user's: what the client asked
-        // is kept for the test, and the system is not told.
-        self.driven.pointer_hidden.store(hidden, Ordering::Relaxed);
     }
 
     fn quit(&self) {

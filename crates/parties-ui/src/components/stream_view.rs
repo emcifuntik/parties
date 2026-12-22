@@ -312,6 +312,12 @@ fn picture(
             ..tokens.well
         }
     );
+    // On the whole screen the pointer is hidden with the bar. What stays on
+    // the picture and has a pointer of its own hides it too.
+    let hidden = parking.is_some() && !overlays;
+    if hidden {
+        stack = stack.cursor(CursorIcon::None);
+    }
     if view.popped_out {
         // The stream is drawn in its own window, once: here is where it
         // went, and the way back.
@@ -356,6 +362,11 @@ fn picture(
             // Between the edges of the picture, above the bar, beside
             // the chip of who shares.
             (size.0 - 2.0 * INSET - CHIP_ROOM, size.1 - 3.0 * INSET - BAR),
+            if hidden {
+                CursorIcon::None
+            } else {
+                CursorIcon::Pointer
+            },
         )
     {
         top = top.child(card);
@@ -394,10 +405,17 @@ fn picture(
     // The camera of the one who shares lies over all of it, so that it can
     // be taken hold of wherever it is.
     match view.camera {
-        Some(inset) if !inset.hidden => match camera_layer(tokens, model, stream, inset) {
-            Some(layer) => stack.child(layer),
-            None => stack,
-        },
+        Some(inset) if !inset.hidden => {
+            let pointer = if hidden {
+                CursorIcon::None
+            } else {
+                CursorIcon::Move
+            };
+            match camera_layer(tokens, model, stream, inset, pointer) {
+                Some(layer) => stack.child(layer),
+                None => stack,
+            }
+        }
         _ => stack,
     }
 }
@@ -479,6 +497,8 @@ fn in_own_window(tokens: &Tokens, model: &ShellModel) -> Column {
 /// ([`InsetFrame`]); where the picture is during a drag is the toolkit's
 /// ([`ShellModel::camera_drag_signal`]).
 ///
+/// The pointer over it is `pointer`.
+///
 /// `None` until the area of the stream was laid out once: the picture is
 /// placed by the size of the area.
 fn camera_layer(
@@ -486,6 +506,7 @@ fn camera_layer(
     model: &ShellModel,
     stream: &RoomStream,
     inset: CameraInset,
+    pointer: CursorIcon,
 ) -> Option<Stack> {
     let area = model.stream_area_size();
     if area.0 <= 0.0 || area.1 <= 0.0 {
@@ -538,7 +559,7 @@ fn camera_layer(
             shadow.blur,
             shadow.color,
         ))
-        .cursor(CursorIcon::Move)
+        .cursor(pointer)
         .on_drag_move(move |event: DragEvent| {
             // The render that made this handler may be a move behind: the
             // signal says where the picture is now.
@@ -849,10 +870,10 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
 /// stream, which takes the key first.
 ///
 /// The pointer of the mouse goes with them: it is hidden while nothing
-/// lies on the picture and the pointer is over it, and shown again by
-/// whatever brings the controls back, by leaving the window, and when the
-/// stream leaves the whole screen. The pointer on the screen is the
-/// shell's: this says [`Command::SetPointerHidden`] and no more.
+/// lies on the picture and the pointer is over it ([`CursorIcon::None`]),
+/// and shown again by whatever brings the controls back. Over another
+/// window, a dialog over the stream, and once the stream left the whole
+/// screen the pointer shows as ever.
 pub(crate) struct StreamFullscreen {
     model: ShellModel,
     /// Whether what lies on the picture is shown.
@@ -861,32 +882,22 @@ pub(crate) struct StreamFullscreen {
     hide: Timeout,
     /// The pointer rests in the cursor parking slot.
     parked: Arc<AtomicBool>,
-    pointer: Arc<Pointer>,
+    /// Where the pointer last was.
+    pointer: Arc<PointerPlace>,
 }
 
-/// The pointer of the mouse over the stream: whether the shell was asked
-/// to hide it, so that it is asked once for each change, and where the
-/// pointer last was.
-struct Pointer {
-    model: ShellModel,
-    hidden: AtomicBool,
-    place: std::sync::Mutex<Option<(f32, f32)>>,
-}
+/// Where the pointer of the mouse last was over the stream.
+#[derive(Default)]
+struct PointerPlace(std::sync::Mutex<Option<(f32, f32)>>);
 
-impl Pointer {
-    fn hide(&self, hide: bool) {
-        if self.hidden.swap(hide, Ordering::AcqRel) != hide {
-            self.model.dispatch(Command::SetPointerHidden(hide));
-        }
-    }
-
+impl PointerPlace {
     /// Whether the pointer is somewhere else than at the last report. A
     /// window is told that the pointer moved when nothing did (what is
     /// under it changed, another window went away): that brings nothing
     /// back.
     fn moved_to(&self, place: (f32, f32)) -> bool {
         let mut last = self
-            .place
+            .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let moved = *last != Some(place);
@@ -902,17 +913,9 @@ impl Component for StreamFullscreen {
         let model = ctx.props::<ShellModel>().clone();
         let overlays = ctx.signal(true);
         let parked = Arc::new(AtomicBool::new(false));
-        let pointer = Arc::new(Pointer {
-            model: model.clone(),
-            hidden: AtomicBool::new(false),
-            place: std::sync::Mutex::new(None),
-        });
         let hide = ctx.create_timeout(FULLSCREEN_BAR_LINGER, {
-            let (overlays, pointer) = (overlays.clone(), Arc::clone(&pointer));
-            move || {
-                overlays.set(false);
-                pointer.hide(true);
-            }
+            let overlays = overlays.clone();
+            move || overlays.set(false)
         });
         // They are there when the stream opens, to say how to get back.
         hide.start();
@@ -921,14 +924,8 @@ impl Component for StreamFullscreen {
             overlays,
             hide,
             parked,
-            pointer,
+            pointer: Arc::default(),
         }
-    }
-
-    fn on_unmounted(&self) {
-        // Back in the window, or the stream ended: the pointer is the
-        // user's again wherever it is.
-        self.pointer.hide(false);
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -953,22 +950,20 @@ impl Component for StreamFullscreen {
         let parking = Parking {
             enter: Arc::new({
                 let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
-                let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
+                let parked = Arc::clone(&self.parked);
                 move || {
                     parked.store(true, Ordering::Release);
                     hide.cancel();
                     overlays.set(false);
-                    pointer.hide(true);
                 }
             }),
             leave: Arc::new({
                 let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
-                let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
+                let parked = Arc::clone(&self.parked);
                 move || {
                     parked.store(false, Ordering::Release);
                     overlays.set(true);
                     hide.restart();
-                    pointer.hide(false);
                 }
             }),
         };
@@ -992,7 +987,6 @@ impl Component for StreamFullscreen {
         };
         let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
         let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
-        let gone = Arc::clone(&self.pointer);
         stage
             .width(FILL)
             .height(FILL)
@@ -1006,11 +1000,7 @@ impl Component for StreamFullscreen {
                     overlays.set(true);
                 }
                 hide.restart();
-                pointer.hide(false);
             })
-            // Over another window, or another screen, the pointer is not
-            // this window's to hide.
-            .on_mouse_leave(move || gone.hide(false))
     }
 }
 

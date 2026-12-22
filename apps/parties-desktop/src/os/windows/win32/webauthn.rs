@@ -25,6 +25,7 @@ use core::ffi::{CStr, c_void};
 use core::ptr;
 use std::sync::OnceLock;
 
+use parties_ui::window::NativeWindow;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Networking::WindowsWebServices::{
     WEBAUTHN_ASSERTION, WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE,
@@ -239,8 +240,8 @@ pub enum CallError {
 /// What a new credential is made with.
 #[derive(Debug)]
 pub struct NewCredential<'a> {
-    /// The title of the window the dialog belongs to.
-    pub window: &'a str,
+    /// The window the dialog belongs to.
+    pub window: Option<NativeWindow>,
     pub relying_party_id: &'a str,
     pub relying_party_name: &'a str,
     pub user_handle: &'a [u8],
@@ -277,8 +278,8 @@ pub struct Attested {
 /// What a credential is asked with.
 #[derive(Debug)]
 pub struct Asked<'a> {
-    /// The title of the window the dialog belongs to.
-    pub window: &'a str,
+    /// The window the dialog belongs to.
+    pub window: Option<NativeWindow>,
     pub relying_party_id: &'a str,
     /// The client data, as JSON.
     pub client_data: &'a [u8],
@@ -334,13 +335,16 @@ fn len32(bytes: &[u8]) -> Result<u32, CallError> {
 }
 
 /// The window the dialog of the system belongs to: the client's own, or
-/// the one in front when the client's is not found.
-fn owner(title: &str) -> HWND {
-    super::own_window(title).unwrap_or_else(|| {
-        // SAFETY: no precondition; null when no window is in front, which
-        // the library takes as "no owner".
-        unsafe { GetForegroundWindow() }
-    })
+/// the one in front when the client has none.
+fn owner(window: Option<NativeWindow>) -> HWND {
+    window.map_or_else(
+        || {
+            // SAFETY: no precondition; null when no window is in front,
+            // which the library takes as "no owner".
+            unsafe { GetForegroundWindow() }
+        },
+        |window| window as HWND,
+    )
 }
 
 /// Reads a NUL-terminated string of the library, up to `max` units.

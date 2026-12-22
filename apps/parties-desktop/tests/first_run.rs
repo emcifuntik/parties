@@ -12,8 +12,7 @@ use parties_desktop::forget::forget_identity;
 use parties_desktop::paths::DataDir;
 use parties_desktop::platform::KeystoreChoice;
 use parties_desktop::policy::Start;
-use parties_desktop::services::Services;
-use parties_desktop::services::fake::Fakes;
+use parties_desktop::services::{Services, WindowControl, fake::Fakes};
 use parties_desktop::shell::{Shell, StartError};
 use parties_store::settings::{Key, Modifiers};
 use parties_ui::Command;
@@ -261,10 +260,6 @@ async fn the_window_opens_where_it_was_and_hides_only_when_the_system_started_it
     assert!(!shell.starts_hidden(), "no tray icon yet");
     shell.set_tray_available(true);
     assert!(shell.starts_hidden());
-    // Hiding is a job for the window's thread.
-    assert!(fakes.window.visible());
-    shell.hide_window();
-    assert!(!fakes.window.visible());
     soon(shell.stop()).await;
 
     // The same start with a link to open shows its window.
@@ -294,17 +289,21 @@ async fn jobs_wait_for_the_windows_thread_while_there_is_a_window() {
             woken.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         })
     });
-    shell.hide_window();
+    fakes.window.hide();
+    assert_eq!(
+        shell.handover(parties_desktop::instance::Handover::Activate),
+        parties_desktop::instance::Answer::Taken
+    );
     assert_eq!(woken.load(std::sync::atomic::Ordering::Acquire), 1);
     assert!(
-        fakes.window.visible(),
+        !fakes.window.visible(),
         "not before the window's thread runs"
     );
     shell.run_ui();
-    assert!(!fakes.window.visible());
+    assert!(fakes.window.visible());
 
-    // The window is gone: what waited runs, and what comes later runs
-    // where it is asked for.
+    // The window is gone: what waited runs.
+    fakes.window.hide();
     assert_eq!(
         shell.handover(parties_desktop::instance::Handover::Activate),
         parties_desktop::instance::Answer::Taken
@@ -318,8 +317,6 @@ async fn jobs_wait_for_the_windows_thread_while_there_is_a_window() {
         shell.handover(parties_desktop::instance::Handover::Activate),
         parties_desktop::instance::Answer::Leaving
     );
-    shell.hide_window();
-    assert!(!fakes.window.visible());
     soon(shell.stop()).await;
 }
 

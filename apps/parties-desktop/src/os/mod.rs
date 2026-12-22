@@ -22,7 +22,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use parties_audio::device::cpal_backend::CpalBackend;
 use parties_audio::sounds::Cue;
 use parties_ui::live::authenticator::Authenticator;
-use parties_ui::window::{Host, PopOutPlatform};
+#[cfg(windows)]
+use parties_ui::window::NativeWindow;
+use parties_ui::window::{HoldShape, Host};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::services::{
@@ -145,34 +147,44 @@ impl SystemWindow {
     pub fn attach(&self, host: Host) {
         *self.host.lock().unwrap_or_else(PoisonError::into_inner) = Some(host);
     }
+
+    /// The system's handle of the window, while it is open.
+    #[cfg(windows)]
+    fn native(&self) -> Option<NativeWindow> {
+        self.host()?.native()
+    }
+
+    /// The window, once it is about to open.
+    fn host(&self) -> Option<Host> {
+        self.host
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl WindowControl for SystemWindow {
     fn show(&self, activate: bool) {
+        let Some(host) = self.host() else { return };
+        host.show(activate);
+        // The toolkit has no command that brings a window to the front:
+        // the system is asked once the window is on the screen.
         #[cfg(windows)]
-        windows::win32::show_own_window(parties_ui::window::TITLE, activate);
-        #[cfg(not(windows))]
-        {
-            let _ = activate;
-            if let Some(host) = &*self.host.lock().unwrap_or_else(PoisonError::into_inner) {
-                host.set_minimized(false);
-            }
+        if activate {
+            host.when_drawn(windows::win32::bring_to_front);
         }
     }
 
     fn hide(&self) {
-        #[cfg(windows)]
-        windows::win32::hide_own_window(parties_ui::window::TITLE);
-        #[cfg(not(windows))]
-        if let Some(host) = &*self.host.lock().unwrap_or_else(PoisonError::into_inner) {
-            host.set_minimized(true);
+        if let Some(host) = self.host() {
+            host.hide();
         }
     }
 
     fn is_in_front(&self) -> bool {
         #[cfg(windows)]
         {
-            windows::win32::own_window_in_front(parties_ui::window::TITLE)
+            self.native().is_some_and(windows::win32::is_in_front)
         }
         #[cfg(not(windows))]
         {
@@ -183,7 +195,7 @@ impl WindowControl for SystemWindow {
     fn is_visible(&self) -> bool {
         #[cfg(windows)]
         {
-            windows::win32::own_window_visible(parties_ui::window::TITLE)
+            self.native().is_some_and(windows::win32::is_on_screen)
         }
         #[cfg(not(windows))]
         {
@@ -194,21 +206,8 @@ impl WindowControl for SystemWindow {
     fn set_full_screen(&self, full_screen: bool) {
         // lurq's borderless full screen on the monitor the window is on;
         // leaving it puts the window back where the system remembers it.
-        if let Some(host) = &*self.host.lock().unwrap_or_else(PoisonError::into_inner) {
+        if let Some(host) = self.host() {
             host.set_full_screen(full_screen);
-        }
-    }
-
-    fn set_pointer_hidden(&self, hidden: bool) {
-        // lurq has no way to hide the pointer, and does not hand out the
-        // window it would be asked of: the system is asked.
-        #[cfg(windows)]
-        {
-            windows::win32::set_pointer_hidden(hidden);
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = hidden;
         }
     }
 
@@ -225,41 +224,33 @@ impl WindowControl for SystemWindow {
     }
 
     fn quit(&self) {
-        if let Some(host) = &*self.host.lock().unwrap_or_else(PoisonError::into_inner) {
+        if let Some(host) = self.host() {
             host.close();
         }
     }
 }
 
-/// What the system does for the window of a stream that was popped out,
-/// which the toolkit cannot: keep it from taking the keyboard focus when
-/// it opens, keep it above the other windows, and keep the proportions of
-/// its picture while one of its edges is dragged. `None` on a system that
-/// has none of it yet: the window is then an ordinary one.
-///
-/// Both parts run on the window's thread, which the window makes sure of.
+/// Keeps the window of a popped-out stream in the proportions of its
+/// picture while one of its edges is dragged, which the toolkit cannot.
+/// `None` on a system that has no such thing yet.
 #[must_use]
-pub fn stream_window() -> Option<PopOutPlatform> {
+pub fn hold_shape() -> Option<HoldShape> {
     #[cfg(windows)]
     {
         use parties_ui::model::PopOutPlace;
-        Some(PopOutPlatform {
-            opening: Arc::new(|| {
-                // The main window may be clicked meanwhile; every other
-                // window this thread opens is not activated.
-                if !windows::win32::guard_focus(parties_ui::window::TITLE) {
-                    tracing::warn!("the window of the stream may take the focus when it opens");
-                }
-            }),
-            settle: Arc::new(|proportions| {
-                windows::win32::settle_stream_window(
-                    parties_ui::window::POP_OUT_TITLE,
+        Some(Arc::new(|window, proportions| {
+            window.is_some_and(|window| {
+                if !windows::win32::hold_shape(
+                    window,
                     proportions,
                     PopOutPlace::MIN_WIDTH,
                     PopOutPlace::MAX_WIDTH,
-                )
-            }),
-        })
+                ) {
+                    tracing::warn!("the window of the stream takes any shape");
+                }
+                true
+            })
+        }))
     }
     #[cfg(not(windows))]
     {
@@ -390,8 +381,9 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
     // Nothing of the system is loaded or asked here: the first request
     // for a passkey or a hardware key does that.
     #[cfg(windows)]
-    let authenticator: Option<Arc<dyn Authenticator>> =
-        Some(Arc::new(windows::webauthn::SystemAuthenticator::new()));
+    let authenticator: Option<Arc<dyn Authenticator>> = Some(Arc::new(
+        windows::webauthn::SystemAuthenticator::new(Arc::clone(&window)),
+    ));
     #[cfg(not(windows))]
     let authenticator: Option<Arc<dyn Authenticator>> = None;
 
@@ -453,9 +445,9 @@ mod tests {
 
     #[test]
     fn a_window_that_never_opened_takes_every_call() {
-        // No window of this title belongs to the test process: nothing is
-        // shown, hidden or closed.
+        // There is no window to show, hide or close.
         let window = SystemWindow::default();
+        window.show(true);
         window.hide();
         window.quit();
         assert!(!window.is_in_front());

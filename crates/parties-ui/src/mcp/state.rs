@@ -27,7 +27,8 @@ pub(super) fn tool(model: ShellModel, host: Option<HostState>) -> McpTool {
              `system` is what the platform shell adds; `window` holds the smallest size \
              the window takes, in screenshot pixels, whether it is idle (nothing to \
              draw, no animation running), which of the two keeps it from being idle \
-             (`needs_redraw`, `animating`), and `frames`, the count of the frames it \
+             (`needs_redraw`, `animating`), `cursor`, the pointer it asks for where the \
+             pointer is (`None` hides it), and `frames`, the count of the frames it \
              drew so far: two readings of it say how many frames a second the window \
              draws. A test that waits for the window to come to rest asks for no \
              field (`fields: []`) and reads `window.idle`: unlike lurq_wait, that \
@@ -67,6 +68,7 @@ pub(super) fn tool(model: ShellModel, host: Option<HostState>) -> McpTool {
                     "idle": !ctx.tree.needs_redraw() && !ctx.tree.has_active_timeline(),
                     "needs_redraw": ctx.tree.needs_redraw(),
                     "animating": ctx.tree.has_active_timeline(),
+                    "cursor": format!("{:?}", ctx.tree.cursor()),
                     "frames": ctx.tree.frame_count(),
                 },
             }))

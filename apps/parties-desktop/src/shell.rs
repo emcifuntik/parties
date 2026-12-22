@@ -399,10 +399,6 @@ impl Inner {
                     });
                 }
             }
-            // A stream on the whole screen hides the pointer with its
-            // controls. This is the window's thread, the one the system
-            // keeps the pointer's state for.
-            Command::SetPointerHidden(hidden) => self.window.set_pointer_hidden(*hidden),
             _ => {}
         }
     }
@@ -1324,13 +1320,6 @@ impl Shell {
     /// [`Shell::run_ui`].
     pub fn window_started(&self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.inner.ui.attach(wake);
-    }
-
-    /// Hides the window in the tray as soon as its thread runs: a start
-    /// that goes straight to the tray.
-    pub fn hide_window(&self) {
-        let inner = Arc::clone(&self.inner);
-        self.inner.ui.post(move || inner.window.hide());
     }
 
     /// The window is gone.

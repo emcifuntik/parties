@@ -2035,9 +2035,7 @@ pub fn route(
         | Command::SaveRecoveryPhrase
         | Command::OpenLogsFolder
         // The updater is the shell's.
-        | Command::CheckForUpdates
-        // The pointer on the screen belongs to the shell too.
-        | Command::SetPointerHidden(_) => Vec::new(),
+        | Command::CheckForUpdates => Vec::new(),
     }
 }
 

@@ -146,14 +146,6 @@ pub enum Command {
     SetBackdropBlur(bool),
     /// Move less ("Reduce motion" on the Appearance page), or as designed.
     SetReduceMotion(bool),
-    /// Hide the pointer of the mouse over the window, or show it again:
-    /// over a stream that fills the screen once its controls went, and
-    /// while the pointer rests in the cursor parking slot. Nothing of the
-    /// window's state changes: the pointer on the screen is the shell's,
-    /// which sees the command
-    /// ([`LiveOptions::observe`](crate::live::LiveOptions::observe)). Never
-    /// twice the same in a row.
-    SetPointerHidden(bool),
     /// Open a page of Settings.
     ShowSettingsPage(SettingsPage),
     /// Remove every picture kept on this computer ("Clear" on the Storage

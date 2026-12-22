@@ -17,20 +17,18 @@
 //! window is ([`ShellModel::set_pop_out_place`]) and keeps it in the shape
 //! of its picture when that shape changes ([`PopOutPlace::fitted`]).
 //!
-//! Two things the toolkit cannot do are the platform shell's
-//! ([`PopOutProps::settle`]): keeping the window above the others, and
-//! keeping its proportions while an edge is dragged.
+//! It opens above the other windows and without the keyboard focus
+//! (`window::open_pop_out`); from then on a press on it may give it the
+//! focus like any window. One thing the toolkit cannot do is the platform
+//! shell's ([`PopOutProps::hold_shape`]): keeping its proportions while an
+//! edge is dragged.
 
-use core::time::Duration;
-use std::sync::{
-    Arc, Mutex, PoisonError,
-    atomic::{AtomicU32, Ordering},
-};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lurq::{
     app::{
         component::Component,
-        ctx::{Ctx, Timeout},
+        ctx::{Ctx, FrameCallback},
         events::{MouseButton, MouseEvent},
         window::{WindowHandle, WindowResizeDirection},
     },
@@ -38,6 +36,7 @@ use lurq::{
     core::Signal,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color},
+    raw_window_handle::RawWindowHandle,
 };
 
 use super::{
@@ -53,8 +52,7 @@ use crate::{
     view_model::ShellModel,
 };
 
-/// The title of the window: what the taskbar shows, and what the platform
-/// shell finds the window by. Never the title of the main window.
+/// The title of the window: what the taskbar shows.
 pub const TITLE: &str = "Parties stream";
 
 /// How wide the zone along each edge is that changes the size of the
@@ -64,17 +62,26 @@ const EDGE: f32 = 6.0;
 const CONTROL: f32 = 30.0;
 const CONTROL_INSET: f32 = 10.0;
 
-/// How often the platform shell is asked to take the window in hand
-/// until it has found it, and how many times at most: two seconds.
-const SETTLE_EVERY: Duration = Duration::from_millis(50);
-const SETTLE_TRIES: u32 = 40;
+/// A window as the system knows it: on Windows its `HWND`, as the number it
+/// is.
+pub type NativeWindow = isize;
 
-/// Takes the window in hand, as only the platform can: keeps it above the
-/// other windows, and in `Proportions` while one of its edges is dragged.
-/// Called on the window's thread once the window is open, and again when
-/// the proportions of the picture change. `false` when the platform has
-/// not found the window yet: it is then asked again, a few times.
-pub type Settle = Arc<dyn Fn(Proportions) -> bool + Send + Sync>;
+/// The system's handle of `window`; `None` before the system has made the
+/// window, once it is closed, and on a system whose windows have no such
+/// number.
+pub(crate) fn native(window: &WindowHandle) -> Option<NativeWindow> {
+    match window.raw_window_handle()? {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Keeps the window in `Proportions` while one of its edges is dragged, as
+/// only the platform can. Called on the window's thread as the window draws
+/// its first frame, and again when the proportions of the picture change.
+/// The window is `None` until the system has made it: `false` then, and it
+/// is called again in the next frame.
+pub type HoldShape = Arc<dyn Fn(Option<NativeWindow>, Proportions) -> bool + Send + Sync>;
 
 /// What the window of a popped-out stream is mounted with.
 #[derive(Clone)]
@@ -82,9 +89,9 @@ pub struct PopOutProps {
     /// The state of the main window: the stream on show is the stream this
     /// window draws.
     pub model: ShellModel,
-    /// The platform's part; without it the window is an ordinary one, and
-    /// a drag of an edge gives the picture bars.
-    pub settle: Option<Settle>,
+    /// The platform's part; without it a drag of an edge gives the picture
+    /// bars.
+    pub hold_shape: Option<HoldShape>,
 }
 
 impl PopOutProps {
@@ -93,7 +100,7 @@ impl PopOutProps {
     pub fn plain(model: ShellModel) -> Self {
         Self {
             model,
-            settle: None,
+            hold_shape: None,
         }
     }
 }
@@ -103,7 +110,7 @@ impl PopOutProps {
 impl PartialEq for PopOutProps {
     fn eq(&self, other: &Self) -> bool {
         self.model == other.model
-            && match (&self.settle, &other.settle) {
+            && match (&self.hold_shape, &other.hold_shape) {
                 (Some(mine), Some(theirs)) => Arc::ptr_eq(mine, theirs),
                 (None, None) => true,
                 _ => false,
@@ -128,27 +135,9 @@ pub struct PopOut {
     controls: Signal<bool>,
     /// The proportions the window was last brought into.
     fitted: Arc<Mutex<Option<Proportions>>>,
-    /// Asks the platform to take the window in hand.
-    settle: Timeout,
-    /// How many times it may still be asked; 0 once it has, and while
-    /// there is nothing to ask.
-    settle_tries: Arc<AtomicU32>,
-    /// Counts the asking, so that the window is drawn again and asks
-    /// once more while tries are left.
-    settle_asked: Signal<u32>,
-    /// Where the window was sent when it opened, until it got there: its
-    /// place is not remembered before, since the system opens a window
-    /// where it likes first.
-    sent: Mutex<Option<Sent>>,
-}
-
-/// A window on its way to the place it was sent to.
-#[derive(Clone, Copy)]
-struct Sent {
-    /// Where it was sent.
-    to: (i32, i32),
-    /// Where the system opened it, once that was seen.
-    opened_at: Option<(i32, i32)>,
+    /// Tells the platform the proportions, in the next frames until it has
+    /// them; `None` without a platform.
+    hold: Option<FrameCallback>,
 }
 
 impl Component for PopOut {
@@ -158,30 +147,17 @@ impl Component for PopOut {
         let props = ctx.props::<PopOutProps>().clone();
         let controls = ctx.signal(false);
         let fitted: Arc<Mutex<Option<Proportions>>> = Arc::default();
-        let settle_tries = Arc::new(AtomicU32::new(0));
-        let settle_asked = ctx.signal(0_u32);
-        let settle = ctx.create_timeout(SETTLE_EVERY, {
-            let (fitted, tries, asked) = (
-                Arc::clone(&fitted),
-                Arc::clone(&settle_tries),
-                settle_asked.clone(),
-            );
-            let settle = props.settle.clone();
-            move || {
-                let left = tries.load(Ordering::Acquire);
-                let (Some(settle), Some(proportions), true) = (&settle, *lock(&fitted), left > 0)
-                else {
-                    return;
-                };
-                tries.store(
-                    if settle(proportions) { 0 } else { left - 1 },
-                    Ordering::Release,
-                );
-                asked.set(asked.get_untracked().wrapping_add(1));
-            }
+        let window = ctx.window();
+        let hold = props.hold_shape.map(|hold_shape| {
+            let (fitted, window) = (Arc::clone(&fitted), window.clone());
+            // Until there is a picture's shape to hold, and from then on
+            // until the platform holds it.
+            ctx.on_frame(move |_| {
+                let shape = *lock(&fitted);
+                shape.is_some_and(|shape| !hold_shape(native(&window), shape))
+            })
         });
 
-        let window = ctx.window();
         // The system or the user closes the window (Alt+F4, the taskbar):
         // that is the control that closes the stream. The request itself
         // is dropped, which keeps the window; it goes when the state says
@@ -190,22 +166,15 @@ impl Component for PopOut {
             let model = props.model.clone();
             move |_request| model.dispatch(Command::CloseStream)
         });
-        // A new window opens where the last one was.
-        let sent = props.model.pop_out_place().map(|place| Sent {
-            to: (place.x, place.y),
-            opened_at: None,
-        });
-        if let Some(sent) = sent {
-            window.move_to(sent.to.0, sent.to.1);
-        }
+        // It is made as a window that never takes the focus, and the
+        // toolkit then shows it without giving it that. From there on a
+        // press on it is a press on any window.
+        window.set_no_activate(false);
         window.set_rounded_corners(true);
         Self {
             controls,
             fitted,
-            settle,
-            settle_tries,
-            settle_asked,
-            sent: Mutex::new(sent),
+            hold,
         }
     }
 
@@ -257,7 +226,7 @@ impl Component for PopOut {
         };
 
         self.keep_place(&model, &window);
-        self.keep_shape(&model, &window, &stream, props.settle.is_some());
+        self.keep_shape(&model, &window, &stream);
 
         let (width, height) = (window.logical_width(), window.logical_height());
         let mut root = Stack::new()
@@ -306,26 +275,13 @@ impl Component for PopOut {
 }
 
 impl PopOut {
-    /// Remembers where the window is, for the next one to open there: from
-    /// the moment it was seen where it was sent.
+    /// Remembers where the window is, for the next one to open there.
     fn keep_place(&self, model: &ShellModel, window: &WindowHandle) {
         let info = window.info();
         // Before the system has made the window it is nowhere, and a
         // window that is minimised says nothing of where it is.
         if info.is_minimized || info.resolved_width < 1.0 || info.resolved_height < 1.0 {
             return;
-        }
-        {
-            let mut sent = lock(&self.sent);
-            if let Some(on_its_way) = &mut *sent {
-                let opened_at = *on_its_way.opened_at.get_or_insert(info.position());
-                // Still where the system opened it, and that is not where
-                // it was sent: the move has not happened yet.
-                if info.position() != on_its_way.to && info.position() == opened_at {
-                    return;
-                }
-                *sent = None;
-            }
         }
         // A window nobody placed (a fixture draws this component in a
         // window of its own making) has no place to remember.
@@ -344,13 +300,7 @@ impl PopOut {
     /// other than the ones it was last brought into: when it opens, and
     /// when the stream changes its size. A drag of an edge is kept in
     /// proportion by the platform, which is told the proportions here.
-    fn keep_shape(
-        &self,
-        model: &ShellModel,
-        window: &WindowHandle,
-        stream: &RoomStream,
-        settles: bool,
-    ) {
+    fn keep_shape(&self, model: &ShellModel, window: &WindowHandle, stream: &RoomStream) {
         let info = window.info();
         let (width, height) = (
             info.resolved_width.round().max(0.0) as u32,
@@ -383,15 +333,9 @@ impl PopOut {
                 .fitted(proportions);
                 window.resize(fitted.width, fitted.height);
             }
-            if settles {
-                self.settle_tries.store(SETTLE_TRIES, Ordering::Release);
+            if let Some(hold) = &self.hold {
+                hold.start();
             }
-        }
-        // Read so that an asking that did not find the window draws this
-        // again, which asks once more.
-        let _ = self.settle_asked.get();
-        if self.settle_tries.load(Ordering::Acquire) > 0 && !self.settle.is_active() {
-            self.settle.start();
         }
     }
 }

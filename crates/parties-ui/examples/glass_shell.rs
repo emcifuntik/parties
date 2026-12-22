@@ -281,8 +281,8 @@ impl Component for Harness {
         if props.pop_out {
             return ctx.mount::<PopOut>(PopOutProps::plain(props.model));
         }
-        // A stream that is popped out gets its window, as an ordinary one:
-        // nothing here keeps it above the others.
+        // A stream that is popped out gets its window; nothing here keeps
+        // that in the proportions of the stream.
         window::follow_pop_out(ctx, &props.model, None, &self.pop_out_open);
         ctx.mount::<Shell>(props.model)
     }

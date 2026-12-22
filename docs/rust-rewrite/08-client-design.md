@@ -1713,7 +1713,8 @@ trials of section 6.4: a choice of wgpu's memory hints, which reserve about
 a choice of its instance flags, so that a debug build can run without the
 debug layer ([issue 132](https://github.com/ivanzaida/lurq/issues/132)); a
 hidden pointer for a stream that fills the screen
-([issue 133](https://github.com/ivanzaida/lurq/issues/133)); and, for the
+([issue 133](https://github.com/ivanzaida/lurq/issues/133), answered by
+`CursorIcon::None`); and, for the
 first row of the table above, NV12 on the wgpu slot, a fence from the
 producer, a release signal and a choice of adapter
 ([issue 134](https://github.com/ivanzaida/lurq/issues/134), answered by
@@ -2157,13 +2158,17 @@ has four parts, three of them pure:
   is known); the chip of an image shows a small copy of the picture,
   made from the file on this device within the bounds above.
   A long file name ran out of its card, of the line under a picture
-  and of its chip. Put right, and not seen in a window since: one
-  function cuts it in its middle, with an ellipsis, and keeps its
-  ending (`a-very-long-nam…ture.png`), to the characters each place has
-  room for (26 in the card, 24 in the chip, under a picture what the
-  size beside the name leaves); the toolkit holds a name of unusually
-  wide letters inside its box besides. The whole name is not on show
-  then: the toolkit has no tooltip.
+  and of its chip. Put right, and not seen in a window since: the
+  toolkit cuts it in its middle, with an ellipsis, to the width its
+  place has left (`TextOverflow::ElipsisMiddle`), so that its ending
+  stays (`a-very-long-nam…ture.png`). The size of the file and what
+  became of it stand beside the name and do not give way to it. The
+  toolkit cuts by halves and knows nothing of an extension: the
+  narrowest place, under a picture beside a long detail, shows an
+  extension of four letters whole for ordinary names, and loses its dot
+  or first letter when the name is all wide capitals or emoji. A pointer that rests on
+  a name that was cut for half a second is told all of it in a tooltip
+  (`components/file_name.rs`).
   Open, read in the same components and not put right: the row of
   chips in the composer neither wraps nor scrolls; a picture smaller
   than its frame is stretched to fill it; "Copy text" on a message
@@ -2322,17 +2327,16 @@ has four parts, three of them pure:
   when the state says so (`window::follow_pop_out`), and that window
   closes itself when it no longer does. Where it was is remembered while
   the client runs, and a first one opens inside the bottom right corner
-  of the main window. lurq opens a further window with a title, a size
-  and no frame, and nothing else (section 6.1), so three things are the
-  platform shell's (`window::PopOutPlatform`, on Windows the Win32 calls
-  of `apps/parties-desktop/src/os/windows/win32.rs`): the window is put
-  above the others (`SetWindowPos` with `HWND_TOPMOST`); the toolkit
-  shows a new window in the way that activates it, so a hook on the
-  window's thread refuses that one activation, for at most three seconds
-  and until the window is on the screen; and a second window procedure
-  answers `WM_SIZING` in the proportions of the picture. **Not seen in a
-  window**: built, and tested as far as a tree without a window and a
-  message-only window go.
+  of the main window. The toolkit opens it at its place, above the other
+  windows and without giving it the keyboard focus
+  (`WindowOptions::always_on_top`, `no_activate`, `position`); once it
+  is open, a press on it is a press on any window and may give it the
+  focus. A resize by an edge keeps no proportions in the toolkit, so
+  that one thing is the platform shell's (`window::HoldShape`, on
+  Windows in `apps/parties-desktop/src/os/windows/win32.rs`): a second
+  window procedure answers `WM_SIZING` in the proportions of the
+  picture. **Not seen in a window**: built, and tested as far as a tree
+  without a window and a message-only window go.
 - **The pictures of a stream that is not in view are not taken; the
   stream stays watched.** The wish has two parts
   (`route::video::stream_wish`). The stream on show is watched for as
@@ -2993,13 +2997,12 @@ out, without the wait, and small moves inside the slot bring nothing
 back; leaving the slot brings both back. The square is drawn only while
 the controls are: it fades with them, at 22% white for the line and 32%
 for the words. The pointer is also shown again when it leaves the window,
-and when the stream leaves the whole screen. lurq cannot hide a pointer,
-so the window only says what it wants (`Command::SetPointerHidden`, never
-twice the same in a row) and the shell does it, as it does the other
-things that are the system's: on Windows `ShowCursor` on the window's
-thread, whose count the shell keeps between zero and minus one; over
-another program's window the pointer shows as ever. The shells of the
-other systems do not hide it yet.
+and when the stream leaves the whole screen. It is the toolkit that hides
+it: while the controls are away the picture asks for no pointer
+(`CursorIcon::None`), and so does what stays on it and has a pointer of
+its own, the small picture of the camera and the button of the
+diagnostics card. Over another program's window the pointer
+shows as ever.
 
 ### 6.6 Layout at every size
 
@@ -3045,7 +3048,8 @@ rule that replaced each:
 
 The full text of a name that ended in an ellipsis is one click away
 everywhere (the card of a member, the settings of a party, the list of
-rooms); lurq has no tooltip to show it on the spot.
+rooms). The name of a file has no such place: a tooltip says all of it
+where it was cut.
 
 **How it is checked.** `tests/layout_sizes.rs` lays out every screen,
 dialog, menu and page of the fixtures at nine sizes from 1020 x 640 to
@@ -3117,7 +3121,9 @@ implementations. What the table leaves open and the shell settles:
   refused: a link is text of a web page.
 - **"Start minimised" is for a start by the system.** The autostart entry
   passes `--autostart`; only such a start goes straight to the tray, and
-  only when there is a tray icon. A close goes to the tray under the same
+  only when there is a tray icon. The window is then made without being
+  shown (`StartOptions::hidden`), so nothing of it is seen before it is
+  opened from the tray. A close goes to the tray under the same
   condition; without an icon it quits, as the C++ client does.
 - **Shortcuts.** Held actions and toggles follow the rules of the C++
   client (`hotkey_combo.h`), with up to four keys. The chords of a new

@@ -580,12 +580,6 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     })
     .await;
     assert!(model.stream_fullscreen());
-    // The stream hides the pointer with its controls, and brings it back
-    // with them: the window is told each time.
-    model.dispatch(Command::SetPointerHidden(true));
-    until("the pointer hidden", || fakes.window.pointer_hidden()).await;
-    model.dispatch(Command::SetPointerHidden(false));
-    until("the pointer back", || !fakes.window.pointer_hidden()).await;
     // What the window reports of itself now is the screen's corner and
     // the screen's size: not where the window is to open the next time.
     shell.window_moved(0, 0);

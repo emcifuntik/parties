@@ -19,12 +19,12 @@
 //! complete, as the main window does ([`open_complete`], in
 //! [`mount_pop_out`]).
 //!
-//! lurq opens a further window with a title, a size and no frame, and
-//! nothing else: it cannot keep one above the other windows, cannot open
-//! one without giving it the keyboard focus, and its resize by an edge
-//! does not keep proportions. Those three are the platform shell's
-//! ([`PopOutPlatform`]). Without it the window is an ordinary one that
-//! takes the focus when it opens.
+//! That window is always above the others and is shown without taking the
+//! keyboard focus, which stays with the program the user is in: a game, or
+//! the main window. One thing the toolkit cannot do is the platform
+//! shell's ([`HoldShape`]): its resize by an edge does not keep
+//! proportions. Without it the window takes any shape its edges are
+//! dragged to.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use lurq::{
     app::{
         App, Tree,
+        app_state::WindowOptions,
         component::Component,
         ctx::{Ctx, Timeout},
         wgpu_render::WgpuRenderEngine,
@@ -42,10 +43,10 @@ use lurq::{
     node::Element,
 };
 
-pub use crate::components::pop_out::{Settle, TITLE as POP_OUT_TITLE};
+pub use crate::components::pop_out::{HoldShape, NativeWindow};
 use crate::{
     PopOut, Shell, ShellModel,
-    components::pop_out::{self, PopOutProps},
+    components::pop_out::{self, PopOutProps, native},
     model::{PopOutPlace, Proportions},
     theme,
     theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
@@ -278,29 +279,10 @@ pub fn open_complete(tree: &mut Tree, app: &mut App, size: Option<(u32, u32)>) {
 }
 
 /// Opens the main window on `model` and runs until it is closed. A stream
-/// that is popped out gets its window, as an ordinary one: nothing keeps
-/// it above the others ([`run_with`] and a [`PopOutPlatform`] do).
+/// that is popped out gets its window, and nothing keeps that in the
+/// proportions of the stream ([`run_with`] and a [`HoldShape`] do).
 pub fn run(model: ShellModel) {
     run_with(model, StartOptions::default());
-}
-
-/// What the platform shell does for the window of a popped-out stream,
-/// which the toolkit cannot do. Both are called on the window's thread.
-#[derive(Clone)]
-pub struct PopOutPlatform {
-    /// Called right before the window of a stream is asked for. The
-    /// toolkit shows a new window in a way that gives it the keyboard
-    /// focus; the platform sees to it that this one does not take it.
-    pub opening: Arc<dyn Fn() + Send + Sync>,
-    /// Takes the window in hand once it is open: above the other windows,
-    /// and in the proportions of its picture while an edge is dragged.
-    pub settle: Settle,
-}
-
-impl core::fmt::Debug for PopOutPlatform {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("PopOutPlatform").finish_non_exhaustive()
-    }
 }
 
 /// Opens the window of a popped-out stream when the state says that a
@@ -314,20 +296,21 @@ impl core::fmt::Debug for PopOutPlatform {
 pub fn follow_pop_out(
     ctx: &mut Ctx,
     model: &ShellModel,
-    platform: Option<&PopOutPlatform>,
+    hold_shape: Option<&HoldShape>,
     open: &AtomicBool,
 ) {
     if !model.stream_popped_out() {
         open.store(false, Ordering::Release);
     } else if !open.swap(true, Ordering::AcqRel) {
-        open_pop_out(ctx, model, platform);
+        open_pop_out(ctx, model, hold_shape);
     }
 }
 
 /// Asks for the window of the stream that was popped out: where the last
 /// one was, or for the first one inside the bottom right corner of the
-/// main window, whose root calls this.
-fn open_pop_out(ctx: &mut Ctx, model: &ShellModel, platform: Option<&PopOutPlatform>) {
+/// main window, whose root calls this. It opens above the other windows and
+/// leaves the focus where it is.
+fn open_pop_out(ctx: &mut Ctx, model: &ShellModel, hold_shape: Option<&HoldShape>) {
     let main = ctx.window().info();
     let scale = main.scale_factor.max(0.1);
     let scaled = |logical: u32| (logical as f32 * scale).round().max(1.0) as u32;
@@ -356,22 +339,27 @@ fn open_pop_out(ctx: &mut Ctx, model: &ShellModel, platform: Option<&PopOutPlatf
         // what is shown now.
         |last| last.fitted(proportions),
     );
-    // The window reads where to go when it is made.
     model.set_pop_out_place(place);
-    if let Some(platform) = platform {
-        (platform.opening)();
-    }
     let props = PopOutProps {
         model: model.clone(),
-        settle: platform.map(|platform| Arc::clone(&platform.settle)),
+        hold_shape: hold_shape.cloned(),
     };
     // The toolkit takes the size in logical pixels.
     let logical = |physical: u32| (physical as f32 / scale).round().max(1.0) as u32;
     let size = (logical(place.width), logical(place.height));
-    ctx.window_opener()
-        .open_undecorated(pop_out::TITLE, size.0, size.1, move |app, tree| {
+    ctx.window_opener().open_with(
+        WindowOptions::new(pop_out::TITLE, size.0, size.1)
+            .undecorated()
+            .always_on_top()
+            .no_activate()
+            .position(place.x, place.y),
+        move |app, tree| {
+            // The first pass is made before the window is: it is told
+            // where that opens.
+            tree.set_window_position(place.x, place.y);
             mount_pop_out(app, tree, props, size);
-        });
+        },
+    );
 }
 
 /// Mounts the root of the window of a popped-out stream into `tree`, the
@@ -402,8 +390,9 @@ pub struct StartOptions {
     pub size: Option<(u32, u32)>,
     /// Open the window without giving it the keyboard focus.
     pub without_focus: bool,
-    /// Minimise the window as soon as it is open.
-    pub minimized: bool,
+    /// Make the window without showing it: it is in a tray only until
+    /// [`Host::show`].
+    pub hidden: bool,
     /// Asked on the window's thread when the user closes the window (the
     /// button of the title bar, Alt+F4, the taskbar): `true` closes it,
     /// which ends [`run_with`]; `false` keeps it open, for a host that
@@ -426,9 +415,9 @@ pub struct StartOptions {
     /// [`GPU_MEMORY_INTERVAL`] while the window draws (the wgpu renderer
     /// only).
     pub on_gpu_memory: Option<OnGpuMemory>,
-    /// The platform's part of the window of a popped-out stream. Without
-    /// it that window is an ordinary one.
-    pub pop_out: Option<PopOutPlatform>,
+    /// Keeps the window of a popped-out stream in the proportions of its
+    /// picture while an edge is dragged. Without it nothing does.
+    pub hold_shape: Option<HoldShape>,
     /// Serve lurq's MCP endpoint with the tools of [`crate::mcp`], for a
     /// test that drives the window. Without it nothing listens.
     #[cfg(feature = "mcp")]
@@ -441,7 +430,7 @@ impl core::fmt::Debug for StartOptions {
             .field("position", &self.position)
             .field("size", &self.size)
             .field("without_focus", &self.without_focus)
-            .field("minimized", &self.minimized)
+            .field("hidden", &self.hidden)
             .field("renderer", &self.renderer)
             .finish_non_exhaustive()
     }
@@ -467,9 +456,42 @@ impl Host {
         self.window.close();
     }
 
-    /// Minimises the window, or brings it back from the taskbar.
-    pub fn set_minimized(&self, minimized: bool) {
-        self.window.set_minimized(minimized);
+    /// Shows the window where it was, back from the tray or the taskbar;
+    /// with `activate` the system may give it the focus as it does, and
+    /// without it the focus stays where it is.
+    pub fn show(&self, activate: bool) {
+        // The toolkit shows a window that never takes the focus without
+        // activating it, and has no other way to say so for one showing.
+        if !activate {
+            self.window.set_no_activate(true);
+        }
+        self.window.set_visible(true);
+        self.window.set_minimized(false);
+        if !activate {
+            self.window.set_no_activate(false);
+        }
+    }
+
+    /// Hides the window: it leaves the screen and the taskbar.
+    pub fn hide(&self) {
+        self.window.set_visible(false);
+    }
+
+    /// Runs `work` with the system's handle of the window in the next
+    /// frames the window draws, until it answers `true`: what can only be
+    /// done once the window shows. A window that is hidden draws none.
+    pub fn when_drawn(&self, work: impl Fn(NativeWindow) -> bool + Send + 'static) {
+        let window = self.window.clone();
+        // The window keeps the callback until it is done.
+        let _ = self
+            .window
+            .on_frame(move |_| !native(&window).is_some_and(&work));
+    }
+
+    /// The system's handle of the window; `None` before the system has
+    /// made it.
+    pub fn native(&self) -> Option<NativeWindow> {
+        native(&self.window)
     }
 
     /// Makes the window fill the monitor it is on, without a frame and
@@ -497,7 +519,7 @@ struct HostedProps {
     model: ShellModel,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
-    pop_out: Option<PopOutPlatform>,
+    hold_shape: Option<HoldShape>,
     host: HostSlot,
 }
 
@@ -558,7 +580,7 @@ impl Component for Hosted {
         follow_pop_out(
             ctx,
             &props.model,
-            props.pop_out.as_ref(),
+            props.hold_shape.as_ref(),
             &self.pop_out_open,
         );
         ctx.mount::<Shell>(props.model)
@@ -581,7 +603,7 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
             model,
             on_wake: options.on_wake,
             on_close: options.on_close,
-            pop_out: options.pop_out,
+            hold_shape: options.hold_shape,
             host: Arc::clone(&slot),
         },
     );
@@ -595,17 +617,13 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
             eprintln!("parties: the MCP endpoint could not start");
         }
     }
-    if let Some(host) = host {
-        if options.minimized {
-            host.set_minimized(true);
-        }
-        if let Some(on_start) = options.on_start {
-            on_start(host);
-        }
+    if let (Some(host), Some(on_start)) = (host, options.on_start) {
+        on_start(host);
     }
 
-    let mut window =
-        frameless(WinitWindow::new(app, tree)).with_start_without_focus(options.without_focus);
+    let mut window = frameless(WinitWindow::new(app, tree))
+        .with_start_without_focus(options.without_focus)
+        .with_visible(!options.hidden);
     if let Some((width, height)) = options.size {
         window = window.with_size(width, height);
     }

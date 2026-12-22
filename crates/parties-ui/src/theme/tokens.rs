@@ -125,7 +125,7 @@ impl Glass {
     }
 
     /// This surface with nothing showing through it.
-    fn opaque(mut self) -> Self {
+    pub fn opaque(mut self) -> Self {
         self.fill_top = opaque(self.fill_top);
         self.fill_bottom = opaque(self.fill_bottom);
         self

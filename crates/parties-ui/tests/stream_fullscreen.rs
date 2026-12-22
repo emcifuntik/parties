@@ -9,17 +9,14 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use common::{HEIGHT, Harness, WIDTH};
-use lurq::layout::quad::QuadContent;
+use lurq::{layout::quad::QuadContent, node::CursorIcon};
 use parties_ui::{
-    Command, ShellModel,
+    Command,
     components::stream_view::FULLSCREEN_BAR_LINGER,
-    fixtures::{self, FixtureCore, Pictures},
+    fixtures::{self, Pictures},
     model::{StreamSource, UserId},
 };
 
@@ -276,30 +273,9 @@ fn another_stream_of_the_same_member_keeps_the_whole_screen() {
     );
 }
 
-/// The stream on the whole screen, with what the window asks of the
-/// pointer written down: `true` to hide it, `false` to show it.
-fn with_pointer(moving: bool) -> (Harness, Arc<Mutex<Vec<bool>>>) {
-    let asked: Arc<Mutex<Vec<bool>>> = Arc::default();
-    let core = Mutex::new(FixtureCore::new());
-    let model = ShellModel::with_handler(fixtures::glass_stream(&Pictures::none()), {
-        let asked = Arc::clone(&asked);
-        Arc::new(move |model: &ShellModel, command: Command| {
-            if let Command::SetPointerHidden(hidden) = command {
-                asked.lock().expect("a list").push(hidden);
-            }
-            let mut state = model.snapshot();
-            core.lock().expect("the core").handle(&mut state, command);
-            model.apply(state);
-        })
-    });
-    let mut shell = Harness::on_model(model, moving);
-    shell.click("stream-fullscreen");
-    assert!(on_whole_screen(&shell));
-    (shell, asked)
-}
-
-fn asked(of: &Arc<Mutex<Vec<bool>>>) -> Vec<bool> {
-    of.lock().expect("a list").clone()
+/// Whether the window hides the pointer where it is.
+fn hidden(shell: &Harness) -> bool {
+    shell.tree.cursor() == CursorIcon::None
 }
 
 /// The middle of the cursor parking slot.
@@ -365,8 +341,8 @@ fn the_cursor_parking_slot_is_a_faint_square_beside_the_bar() {
 
 #[test]
 fn a_pointer_in_the_parking_slot_hides_itself_and_what_lies_on_the_stream() {
-    let (mut shell, pointer) = with_pointer(false);
-    assert!(asked(&pointer).is_empty(), "the pointer shows as it opens");
+    let mut shell = fullscreen();
+    assert!(!hidden(&shell), "the pointer shows as it opens");
     let (x, y) = slot_middle(&mut shell);
 
     // Into the slot: everything goes at once, without the wait.
@@ -378,61 +354,108 @@ fn a_pointer_in_the_parking_slot_hides_itself_and_what_lies_on_the_stream() {
     assert!(!shell.exists("stream-bar"));
     assert!(!shell.exists("stream-view-owner"));
     assert!(!shell.exists("cursor-parking-mark"));
-    assert_eq!(asked(&pointer), [true]);
+    assert!(hidden(&shell));
     // A hand that trembles on the mouse brings nothing back while the
     // pointer stays in the slot, and the wait changes nothing either.
     shell.tree.mouse_move(x + 3.0, y - 2.0);
     shell.pass();
     linger(&mut shell);
     assert!(!shell.exists("stream-bar"));
-    assert_eq!(asked(&pointer), [true]);
+    assert!(hidden(&shell));
 
     // Out of the slot: the pointer and everything else are back.
     shell.tree.mouse_move(x - 200.0, y - 200.0);
     shell.pass();
     assert!(shell.exists("stream-bar") && shell.exists("stream-view-owner"));
     assert!(shell.exists("cursor-parking-mark"));
-    assert_eq!(asked(&pointer), [true, false]);
+    assert!(!hidden(&shell));
 }
 
 #[test]
 fn the_pointer_hides_with_what_lies_on_the_stream_and_shows_with_it() {
-    let (mut shell, pointer) = with_pointer(false);
+    let mut shell = fullscreen();
     shell.tree.mouse_move(700.0, 400.0);
     shell.pass();
-    assert!(asked(&pointer).is_empty());
+    assert!(!hidden(&shell));
 
     // The pointer stopped for as long as the bar lingers.
     linger(&mut shell);
     assert!(!shell.exists("stream-bar"));
-    assert_eq!(asked(&pointer), [true]);
+    assert!(hidden(&shell));
     // A report that it moved, from where it already is, is no move.
     shell.tree.mouse_move(700.0, 400.0);
     shell.pass();
     assert!(!shell.exists("stream-bar"));
-    assert_eq!(asked(&pointer), [true]);
+    assert!(hidden(&shell));
     // It moves.
     shell.tree.mouse_move(710.0, 400.0);
     shell.pass();
     assert!(shell.exists("stream-bar"));
-    assert_eq!(asked(&pointer), [true, false]);
+    assert!(!hidden(&shell));
+
+    // Outside the window it is not this window's to hide.
+    linger(&mut shell);
+    assert!(hidden(&shell));
+    shell.tree.mouse_leave_window();
+    shell.pass();
+    assert!(!hidden(&shell));
+    shell.tree.mouse_move(720.0, 400.0);
+    shell.pass();
 
     // Back in the window while the pointer is hidden: it is shown.
     linger(&mut shell);
-    assert_eq!(asked(&pointer), [true, false, true]);
+    assert!(hidden(&shell));
     press_escape(&mut shell);
     assert!(!on_whole_screen(&shell));
-    assert_eq!(asked(&pointer), [true, false, true, false]);
-    // In the window nothing is asked of the pointer.
-    linger(&mut shell);
+    assert!(!hidden(&shell));
+    // In the window it stays, however long it rests.
     shell.tree.mouse_move(600.0, 300.0);
     shell.pass();
-    assert_eq!(asked(&pointer).len(), 4);
+    linger(&mut shell);
+    assert!(!hidden(&shell));
+}
+
+#[test]
+fn a_hidden_pointer_is_hidden_over_what_stays_on_the_stream() {
+    // The small picture of the camera and the card of the diagnostics have
+    // pointers of their own, and stay when the bar has left.
+    let mut state = fixtures::glass_stream_camera(&Pictures::none());
+    state.stream_view.as_mut().expect("the stream").fullscreen = true;
+    let mut shell = Harness::with(state);
+    shell.model.dispatch(Command::SetStreamDiagnostics(true));
+    shell.pass();
+    shell.pass();
+    for (id, own) in [
+        ("stream-camera", CursorIcon::Move),
+        ("stream-diagnostics-close", CursorIcon::Pointer),
+    ] {
+        let (x, y, width, height) = shell.bounds(id);
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        shell.tree.mouse_move(x, y);
+        shell.pass();
+        assert_eq!(shell.tree.cursor(), own, "{id}");
+        linger(&mut shell);
+        assert!(shell.exists(id), "{id} stays");
+        assert!(hidden(&shell), "{id}");
+        // It moves: the pointer is back, and is what is under it says.
+        shell.tree.mouse_move(x + 1.0, y);
+        shell.pass();
+        assert_eq!(shell.tree.cursor(), own, "{id}");
+        shell.tree.mouse_move(x, y);
+        linger(&mut shell);
+    }
+    // A press where the hidden pointer rests is a press on what is there.
+    assert!(hidden(&shell));
+    shell.click("stream-diagnostics-close");
+    shell.pass();
+    assert!(!shell.exists("stream-diagnostics-close"));
 }
 
 #[test]
 fn what_lies_on_the_stream_fades_out_and_in() {
-    let (mut shell, _) = with_pointer(true);
+    let mut shell = Harness::moving(fixtures::glass_stream(&Pictures::none()));
+    shell.click("stream-fullscreen");
+    assert!(on_whole_screen(&shell));
     shell.settle();
     let bar = shell.bounds("stream-bar");
     // What the bar draws: its own surface, as wide and as high as it is.

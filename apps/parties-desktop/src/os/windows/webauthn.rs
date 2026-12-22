@@ -24,7 +24,7 @@
 //! **Nothing of [`SystemAuthenticator`] has run in a test**: a request
 //! opens a dialog on the user's screen.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_identity::passkey::{self, PrfOutput};
 use parties_ui::live::authenticator::{
@@ -38,6 +38,7 @@ use windows_sys::Win32::Foundation::{
 };
 
 use super::win32::webauthn::{self as system, Asked, CallError, Cancellation};
+use crate::os::SystemWindow;
 
 /// How long the dialog of the system waits for the user, in milliseconds.
 /// A PIN, a touch, or a phone that is found over Bluetooth first: five
@@ -167,8 +168,10 @@ const fn transport_name(transport: u32) -> &'static str {
 }
 
 /// The passkeys and the security keys of Windows.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SystemAuthenticator {
+    /// The client's window, which the dialogs of the system belong to.
+    window: Arc<SystemWindow>,
     /// The request that is under way, to end it from another thread.
     current: Mutex<Option<Cancellation>>,
 }
@@ -176,8 +179,11 @@ pub struct SystemAuthenticator {
 impl SystemAuthenticator {
     /// Nothing is loaded and nothing is asked until the first request.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(window: Arc<SystemWindow>) -> Self {
+        Self {
+            window,
+            current: Mutex::new(None),
+        }
     }
 
     /// The version of the interface, when it is one that can give a
@@ -259,7 +265,7 @@ impl Authenticator for SystemAuthenticator {
         );
         let cancellation = self.begin();
         let made = system::make_credential(&system::NewCredential {
-            window: parties_ui::window::TITLE,
+            window: self.window.native(),
             relying_party_id: passkey::RELYING_PARTY_ID,
             relying_party_name: passkey::RELYING_PARTY_NAME,
             user_handle: &request.user_handle,
@@ -319,7 +325,7 @@ impl Authenticator for SystemAuthenticator {
         );
         let cancellation = self.begin();
         let answered = system::get_assertion(&Asked {
-            window: parties_ui::window::TITLE,
+            window: self.window.native(),
             relying_party_id: passkey::RELYING_PARTY_ID,
             client_data: client_data.as_bytes(),
             cross_platform,

@@ -31,7 +31,7 @@ use lurq::{
         Alignment,
         layout_kind::{Justify, ShrinkLimit},
     },
-    node::{Element, HitTestBehavior, color::Color},
+    node::{CursorIcon, Element, HitTestBehavior, color::Color},
 };
 
 use super::{
@@ -220,8 +220,15 @@ fn freeze_line(tokens: &Tokens, id: &str, index: usize, line: &FreezeLine) -> Ro
         )
 }
 
-/// The header of a card: its name and the button that closes it.
-fn header(tokens: &Tokens, model: &ShellModel, id: &str, title: &str, close: Command) -> Row {
+/// The header of a card: its name and the button that closes it, over which
+/// the pointer is `pointer`.
+fn header(
+    tokens: &Tokens,
+    model: &ShellModel,
+    id: &str,
+    title: &str,
+    (close, pointer): (Command, CursorIcon),
+) -> Row {
     Row::new()
         .width(FILL)
         .height(HEADER)
@@ -240,6 +247,7 @@ fn header(tokens: &Tokens, model: &ShellModel, id: &str, title: &str, close: Com
                 tokens.row_hover.fill,
             )
             .id(format!("{id}-close"))
+            .cursor(pointer)
             .on_click(model.command(close)),
         )
 }
@@ -319,7 +327,7 @@ fn card(
     id: &str,
     shown: &StreamCard,
     note: &str,
-    (close, room): (Command, (f32, f32)),
+    (close, pointer, room): (Command, CursorIcon, (f32, f32)),
 ) -> Column {
     let one = room.0 < CARD_WIDTH;
     let width = if one {
@@ -377,7 +385,7 @@ fn card(
             ..tokens.overlay_panel
         }
     )
-    .child(header(tokens, model, id, "Diagnostics", close))
+    .child(header(tokens, model, id, "Diagnostics", (close, pointer)))
     .child(Spacer::new().height(8.0))
     .child(
         ScrollVertical::new(column)
@@ -390,7 +398,9 @@ fn card(
 
 /// The diagnostics card of the stream in the stream view, while it is
 /// open: `None` until the first numbers of it are there. `note` is what
-/// holds a share of the user back ([`RoomStream::note`]).
+/// holds a share of the user back ([`RoomStream::note`]), and `pointer` the
+/// pointer over its button: none while a stream on the whole screen hides
+/// it.
 ///
 /// `room` is what the picture leaves the card: see [`card`].
 pub(crate) fn stream_card(
@@ -398,6 +408,7 @@ pub(crate) fn stream_card(
     model: &ShellModel,
     note: &str,
     room: (f32, f32),
+    pointer: CursorIcon,
 ) -> Option<Column> {
     let shown = model.diagnostics().stream?;
     Some(card(
@@ -406,7 +417,7 @@ pub(crate) fn stream_card(
         "stream-diagnostics",
         &shown,
         note,
-        (Command::SetStreamDiagnostics(false), room),
+        (Command::SetStreamDiagnostics(false), pointer, room),
     ))
 }
 
@@ -522,7 +533,11 @@ pub(crate) fn over_stage(
                 "share-diagnostics",
                 &share.card,
                 &note,
-                (Command::SetShareDiagnostics(None), room),
+                (
+                    Command::SetShareDiagnostics(None),
+                    CursorIcon::Pointer,
+                    room,
+                ),
             )),
     )
 }
@@ -816,8 +831,14 @@ impl Component for DiagnosticsOverlay {
         // Only the close button takes a press: the header lets presses
         // through to its children, the rest of the overlay lets them
         // through to what is under it.
-        let header = header(&tokens, &model, ID, "Diagnostics", close)
-            .hit_test(HitTestBehavior::ContentOnly);
+        let header = header(
+            &tokens,
+            &model,
+            ID,
+            "Diagnostics",
+            (close, CursorIcon::Pointer),
+        )
+        .hit_test(HitTestBehavior::ContentOnly);
         let content = Column::new()
             .width(FILL)
             .height(FILL)

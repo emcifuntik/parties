@@ -979,11 +979,11 @@ pub fn stream_windows(world: &mut World) -> Res<()> {
     finish(&a, &b)
 }
 
-/// Whether the client asked the system to hide the pointer of the mouse.
-/// A driven client leaves the pointer of the machine alone and says what
-/// it asked for.
+/// Whether the client hides the pointer of the mouse where the test has
+/// it: a window hides it over itself alone, so the pointer of the machine
+/// is left as it is.
 fn pointer_hidden(client: &Client) -> Res<bool> {
-    Ok(client.state()?.system["window"]["pointer_hidden"] == true)
+    Ok(client.state()?.window["cursor"] == "None")
 }
 
 /// What lies on a stream that fills a screen: the bar and the cursor

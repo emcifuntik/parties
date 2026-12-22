@@ -403,8 +403,6 @@ impl FixtureCore {
             Command::SetLight(light) => state.light = light,
             Command::SetBackdropBlur(blur) => state.backdrop_blur = blur,
             Command::SetReduceMotion(on) => state.reduce_motion = on,
-            // The pointer on the screen is the shell's.
-            Command::SetPointerHidden(_) => {}
             Command::SetShowChatImages(on) => {
                 state.show_chat_images = on;
                 // The images of every chat follow at once.

@@ -56,9 +56,8 @@
 //! # `unsafe`
 //!
 //! One module, [`os::windows::win32`], calls Win32 directly: the state of
-//! a key, showing or hiding the client's own window, and what the window
-//! of a popped-out stream needs of the system (above the other windows,
-//! no focus when it opens, its proportions while it is resized); and,
+//! a key, the client's own window in front, and the proportions of the
+//! window of a popped-out stream while it is resized; and,
 //! in the module below it ([`os::windows::win32::webauthn`]), the
 //! passkeys and security keys of the system, and in another
 //! ([`os::windows::win32::authenticode`]) who signed an executable. Every

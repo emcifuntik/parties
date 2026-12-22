@@ -69,7 +69,7 @@ use crate::{
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
-        typography::{text, text_area},
+        typography::{fixed, text, text_area},
     },
     view_model::{ComposerMode, ShellModel},
 };
@@ -90,10 +90,7 @@ const UPLOAD_GAP: f32 = 8.0;
 /// of the sign of a file, and the rounding of its corners.
 const UPLOAD_PICTURE: f32 = 22.0;
 const UPLOAD_PICTURE_RADIUS: f32 = 5.0;
-/// How many characters of a file's name its chip shows, a longer name
-/// being cut in its middle, and the widest a chip gets whatever its name
-/// is made of.
-const UPLOAD_NAME_ROOM: usize = 24;
+/// The widest the chip of a file gets; a longer name is cut in its middle.
 const UPLOAD_WIDEST: f32 = 320.0;
 /// The space around the composer: above it, at its sides, under it.
 const MARGIN: (f32, f32, f32) = (2.0, 16.0, 16.0);
@@ -584,12 +581,14 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
         tokens.chip
     )
     .child(upload_sign(tokens, upload))
+    .child(file_name(
+        TextRole::Label,
+        tokens.text,
+        &upload.name,
+        format!("upload-{}-name", upload.id),
+    ))
     .child(
-        file_name(TextRole::Label, tokens.text, &upload.name, UPLOAD_NAME_ROOM)
-            .id(format!("upload-{}-name", upload.id)),
-    )
-    .child(
-        text(TextRole::Caption, detail_color, &detail).id(format!("upload-{}-detail", upload.id)),
+        fixed(TextRole::Caption, detail_color, &detail).id(format!("upload-{}-detail", upload.id)),
     )
     .child(
         icon_button(

@@ -250,12 +250,12 @@ fn run(options: Options) -> Result<(), String> {
         shell.open_link(link);
     }
 
-    let hidden = shell.starts_hidden();
     let start = StartOptions {
         position: options.position.or_else(|| shell.window_place()),
         size: None,
-        without_focus: options.no_activate || hidden,
-        minimized: false,
+        without_focus: options.no_activate,
+        // A start that goes straight to the tray never shows the window.
+        hidden: shell.starts_hidden(),
         on_close: Some(Arc::new({
             let shell = shell.clone();
             move || shell.close_requested()
@@ -294,11 +294,6 @@ fn run(options: Options) -> Result<(), String> {
                 }
                 window.attach(host.clone());
                 shell.window_started(Arc::new(move || host.wake()));
-                if hidden {
-                    // Hidden once it exists: the first job of the window's
-                    // thread. lurq cannot open a window hidden.
-                    shell.hide_window();
-                }
             }
         })),
         on_wake: Some(Arc::new({
@@ -337,8 +332,8 @@ fn run(options: Options) -> Result<(), String> {
             .log_memory
             .then(|| -> parties_ui::window::OnGpuMemory { Arc::new(log_memory) }),
         // A stream that is popped out gets a window of its own, which
-        // the system keeps above the others.
-        pop_out: os::stream_window(),
+        // keeps the proportions of the stream.
+        hold_shape: os::hold_shape(),
         #[cfg(feature = "mcp")]
         mcp,
     };

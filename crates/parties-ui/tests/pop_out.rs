@@ -4,8 +4,9 @@
 //!
 //! No window opens. The second window is a second tree on the same view
 //! model, as the shell mounts it; that it stays above the other windows
-//! and keeps its proportions while an edge is dragged is the platform's,
-//! and what the platform is told is checked here.
+//! and takes no focus as it opens is the toolkit's, that it keeps its
+//! proportions while an edge is dragged is the platform's, and what the
+//! platform is told is checked here.
 
 mod common;
 
@@ -18,7 +19,7 @@ use lurq::images::StreamingImage;
 use lurq::layout::quad::QuadContent;
 use parties_ui::{
     Command, PopOut, ShellModel,
-    components::pop_out::{PopOutProps, TITLE},
+    components::pop_out::{HoldShape, PopOutProps},
     fixtures::{self, Pictures},
     model::{PopOutPlace, Proportions, ShellState, StreamSource, UserId},
     theme,
@@ -44,6 +45,10 @@ impl Window {
         let mut app = App::new();
         theme::install(&mut app);
         let mut tree = Tree::new();
+        // Told where the window opens, before anything is mounted.
+        if let Some(place) = props.model.pop_out_place() {
+            tree.set_window_position(place.x, place.y);
+        }
         // As the window gives it to the views; and as still as a window
         // can be, so that what a pass lays out is where it stays.
         theme::motion::install(&mut tree);
@@ -441,72 +446,45 @@ fn the_window_can_be_moved_by_its_picture_and_resized_by_every_edge() {
 }
 
 #[test]
-fn the_platform_is_told_the_proportions_of_the_picture_until_it_has_the_window() {
+fn the_platform_is_told_the_proportions_of_the_picture_until_it_holds_the_window() {
     let shell = Harness::with(fixtures::glass_pop_out(&Pictures::none()));
-    // The platform finds the window at its third try.
+    // The platform holds the window at the third asking.
     let told: Arc<Mutex<Vec<Proportions>>> = Arc::default();
-    let settle: window_settle::Settle = {
+    let hold_shape: HoldShape = {
         let told = Arc::clone(&told);
-        Arc::new(move |proportions| {
+        Arc::new(move |window, proportions| {
+            assert_eq!(window, None, "the system has made no window here");
             let mut told = told.lock().expect("a list");
             told.push(proportions);
             told.len() >= 3
         })
     };
     let mut window = Window::with(PopOutProps {
-        settle: Some(settle),
+        hold_shape: Some(hold_shape),
         ..PopOutProps::plain(shell.model.clone())
     });
     let told = move || told.lock().expect("a list").clone();
-    let step = |window: &mut Window, after: Duration| {
-        window.tree.tick_timers_at(Instant::now() + after);
+    for _ in 0..6 {
         window.pass();
-    };
-    // Nothing before the window had the time to open.
-    assert!(told().is_empty());
-    for tick in 1..=6_u32 {
-        step(&mut window, Duration::from_millis(60) * tick);
     }
-    // Asked until it said that it has the window, and not again: 16 to 9
-    // while no picture has arrived.
+    // Asked in each frame until it holds the window, and not again: 16 to
+    // 9 while no picture has arrived.
     assert_eq!(told(), [Proportions::default(); 3]);
+    assert!(
+        !window.tree.has_active_timeline(),
+        "no frame is drawn for a window that is held"
+    );
 
-    // The first picture has another shape: the platform is told, once it
-    // has the window at the first asking.
+    // The first picture has another shape: the platform is told, once.
     shell
         .model
         .set_stream_surfaces(vec![surface(StreamSource::Screen, 640, 480)]);
-    window.pass();
-    for tick in 7..=10_u32 {
-        step(&mut window, Duration::from_millis(60) * tick);
+    for _ in 0..4 {
+        window.pass();
     }
     let all = told();
     assert_eq!(all.len(), 4, "{all:?}");
     assert_eq!(all[3], Proportions::of(640, 480));
-
-    // A platform that never finds the window is not asked for ever.
-    let asked: Arc<Mutex<u32>> = Arc::default();
-    let never: window_settle::Settle = {
-        let asked = Arc::clone(&asked);
-        Arc::new(move |_| {
-            *asked.lock().expect("a count") += 1;
-            false
-        })
-    };
-    let mut window = Window::with(PopOutProps {
-        settle: Some(never),
-        ..PopOutProps::plain(shell.model.clone())
-    });
-    for tick in 1..=200_u32 {
-        step(&mut window, Duration::from_millis(60) * tick);
-    }
-    assert_eq!(*asked.lock().expect("a count"), 40);
-}
-
-/// The type of the platform's part, under the name the tests read well
-/// with.
-mod window_settle {
-    pub use parties_ui::components::pop_out::Settle;
 }
 
 #[test]
@@ -547,16 +525,8 @@ fn the_place_of_the_window_is_remembered_while_the_client_runs() {
     // Clones of the model are one model: the other window sees it.
     assert_eq!(shell.model.clone().pop_out_place(), Some(first));
 
-    // The window is not on the screen in these tests, so it is still where
-    // the toolkit made it, which is not where it was sent: that place is
-    // not taken for the remembered one.
+    // The window opens there, and where it is, is what is remembered.
     let mut window = Window::on(&shell.model);
-    window.pass();
-    assert_eq!(shell.model.pop_out_place(), Some(first));
-
-    // The system moves it where it was sent: from here on where the
-    // window is, is what is remembered.
-    window.tree.set_window_position(first.x, first.y);
     window.pass();
     assert_eq!(shell.model.pop_out_place(), Some(first));
     // The user drags it elsewhere, and makes it larger.
@@ -584,24 +554,11 @@ fn the_place_of_the_window_is_remembered_while_the_client_runs() {
     shell.model.dispatch(Command::ReturnStream);
     window.pass();
     assert_eq!(shell.model.pop_out_place(), Some(moved));
-    // The next window is sent there, and is not taken to be anywhere else
-    // while the system has it where it opened it.
+    // The next window opens there.
     shell.model.dispatch(Command::PopOutStream);
-    let mut next = Window::on(&shell.model);
-    next.tree.set_window_position(300, 300);
-    next.pass();
+    let _next = Window::on(&shell.model);
     assert_eq!(
-        shell.model.pop_out_place(),
-        Some(PopOutPlace {
-            x: 300,
-            y: 300,
-            width: SIZE.0,
-            height: SIZE.1,
-        }),
-        "moved from where it opened: that is where it is"
+        shell.model.pop_out_place().map(|place| (place.x, place.y)),
+        Some((moved.x, moved.y))
     );
-
-    // The title is its own: the platform finds the window by it, and must
-    // never find the main one, which is "Parties".
-    assert_eq!(TITLE, "Parties stream");
 }

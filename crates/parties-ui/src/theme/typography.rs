@@ -252,7 +252,7 @@ impl TextRole {
         }
     }
 
-    fn typography_style(self) -> TypographyStyle {
+    pub(crate) fn typography_style(self) -> TypographyStyle {
         TypographyStyle::extra(self.name())
     }
 }

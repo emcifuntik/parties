@@ -22,7 +22,7 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar},
     channel_list::{MENU_PADDING, MENU_ROW, MENU_RULE, menu_row},
-    file_name::{file_name, room_of},
+    file_name::file_name,
     icon::{Icon, icon},
     icon_button,
     picture::picture as pictured,
@@ -50,16 +50,6 @@ const GUTTER: f32 = 12.0;
 const IMAGE_PREVIEW: (f32, f32) = (248.0, 140.0);
 /// Width of a file attachment card.
 const FILE_CARD: f32 = 340.0;
-/// How many characters of a file's name its card has room for, beside the
-/// sign and the button; a longer name is cut in its middle.
-const FILE_NAME_ROOM: usize = 26;
-/// How many characters of a name the line under a picture would have room
-/// for with nothing beside the name. The size of the file and what became
-/// of it stand there, in lighter letters, four of which take the room of
-/// three of the name's: the name is cut to what they leave, and to no less
-/// than the least.
-const CAPTION_ROOM: usize = 30;
-const CAPTION_NAME_LEAST: usize = 10;
 /// Space above a file of a message: under its text, or under the file
 /// before it.
 const FILE_GAP: f32 = 5.0;
@@ -469,9 +459,6 @@ fn image_attachment(
     };
     // The line is as wide as the picture: a long name is cut to what the
     // size beside it leaves.
-    let room = CAPTION_ROOM
-        .saturating_sub(room_of(&detail) * 3 / 4)
-        .max(CAPTION_NAME_LEAST);
     Column::new().spacing(6.0).child(frame).child(
         Row::new()
             .id(format!("attachment-{id}-caption"))
@@ -479,12 +466,14 @@ fn image_attachment(
             .spacing(6.0)
             .align_items(Alignment::Center)
             .child(icon(file_icon(FileKind::Image), 14.0, tokens.text_muted))
+            .child(file_name(
+                TextRole::Control,
+                tokens.text_secondary,
+                name,
+                format!("attachment-{id}-name"),
+            ))
             .child(
-                file_name(TextRole::Control, tokens.text_secondary, name, room)
-                    .id(format!("attachment-{id}-name")),
-            )
-            .child(
-                text(TextRole::Caption, tokens.text_muted, &detail)
+                fixed(TextRole::Caption, tokens.text_muted, &detail)
                     .id(format!("attachment-{id}-detail")),
             ),
     )
@@ -596,12 +585,12 @@ fn file_card(
         Column::new()
             .flex(1.0)
             .spacing(1.0)
-            .child(
-                Row::new().width(FILL).child(
-                    file_name(TextRole::Label, tokens.text, name, FILE_NAME_ROOM)
-                        .id(format!("attachment-{id}-name")),
-                ),
-            )
+            .child(Row::new().width(FILL).child(file_name(
+                TextRole::Label,
+                tokens.text,
+                name,
+                format!("attachment-{id}-name"),
+            )))
             .child(about),
     )
     .child(action)

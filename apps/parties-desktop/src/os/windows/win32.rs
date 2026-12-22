@@ -4,30 +4,22 @@
 //!
 //! - **The state of a key** while another program has the focus
 //!   (`GetAsyncKeyState`), which is what push to talk reads.
-//! - **The client's own window**: lurq opens it and does not hand out its
-//!   handle, and it has no command to hide a window or to bring it to the
-//!   front. So the window is found by its title among the top-level
-//!   windows of this process, and shown, hidden or asked about with the
-//!   plain calls.
+//! - **The client's own window** in front and on the screen: lurq shows and
+//!   hides it (`parties_ui::window::Host`) and gives its handle, but has
+//!   no command that gives a window the focus, and says whether one is in
+//!   front or shown only to its own components. So those are asked of the
+//!   system ([`bring_to_front`], [`is_in_front`], [`is_on_screen`]).
 //! - **Who serves a named pipe**: the process at the other end of the
 //!   single-instance pipe and the user it runs as, which decides whether
 //!   a join link may be written into it.
 //! - **The memory of the process** as the system counts it
 //!   (`GetProcessMemoryInfo`), which the diagnostics overlay shows
 //!   ([`private_working_set`]).
-//! - **The pointer of the mouse**: lurq cannot hide it, and a stream on
-//!   the whole screen hides it with its controls
-//!   ([`set_pointer_hidden`]).
-//! - **The window of a popped-out stream**: lurq opens a further window
-//!   with a title and a size and nothing else. Three things it cannot do
-//!   are done here. The window must not take the keyboard focus when it
-//!   opens, but the toolkit shows it in the way that activates it: a hook
-//!   on the window's thread refuses that one activation
-//!   ([`guard_focus`]). It stays above the other windows
-//!   ([`settle_stream_window`]). And a drag of one of its edges keeps the
-//!   proportions of its picture: its window procedure is given a second
-//!   one in front that answers the system's question about the new size
-//!   ([`shaped`], with the arithmetic of `parties_ui`).
+//! - **The proportions of a popped-out stream** while an edge of its
+//!   window is dragged: lurq has no resize that keeps them. The window
+//!   procedure is given a second one in front that answers the system's
+//!   question about the new size ([`hold_shape`], [`shaped`], with the
+//!   arithmetic of `parties_ui`).
 //!
 //! - **The textures of a video decoder** as the toolkit takes them: by raw
 //!   handles it is to close ([`card_frames`]).
@@ -40,29 +32,28 @@
 //!   [`authenticode`] below this one, for the updater.
 //!
 //! Every function here is safe to call: it takes plain values, checks what
-//! it gets back, and keeps no handle. A window handle is used in the same
-//! function that found it; if the window is destroyed in between, the
-//! calls fail and say so, which Win32 defines for a handle that is no
-//! longer a window. The two procedures the system calls back
-//! (`refuse_activation`, `keep_shape`) are given to it by this module
-//! alone and say at each step what they rely on.
+//! it gets back, and keeps no handle. The handle of a window comes from the
+//! toolkit, which gives it for as long as the window is open; if the window
+//! is destroyed in between, the calls fail and say so, which Win32 defines
+//! for a handle that is no longer a window. The procedure the system calls
+//! back (`keep_shape`) is given to it by this module alone and says at each
+//! step what it relies on.
 
 #![allow(unsafe_code)]
 
-use core::cell::Cell;
-use core::ffi::c_void;
 use core::ptr;
 #[cfg(feature = "mcp")]
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32};
-use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
-use core::time::Duration;
+use core::{
+    ffi::c_void,
+    sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering},
+};
 use std::os::windows::io::{AsRawHandle, IntoRawHandle, OwnedHandle};
-use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::Instant;
+use std::sync::{Mutex, PoisonError};
 
 use parties_core::video::{CardTexture, CardTextures};
 use parties_ui::live::video::{CardFrames, CardSurface};
 use parties_ui::model::{Edge, PopOutPlace, Proportions};
+use parties_ui::window::NativeWindow;
 use windows_sys::Win32::Foundation::{
     CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -74,34 +65,28 @@ use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::ProcessStatus::{
     K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2,
 };
+#[cfg(feature = "mcp")]
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[cfg(feature = "mcp")]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CBT_CREATEWNDW, CW_USEDEFAULT, EnumThreadWindows, GWL_EXSTYLE, GWL_STYLE, GetSystemMetrics,
-    GetWindowLongPtrW, HCBT_CREATEWND, HWND_MESSAGE, SM_CXSCREEN, SM_CYSCREEN, SWP_NOZORDER,
-    WINDOWPOS, WM_WINDOWPOSCHANGING, WS_CHILD, WS_EX_TRANSPARENT,
+    CBT_CREATEWNDW, CW_USEDEFAULT, CallNextHookEx, EnumThreadWindows, GWL_EXSTYLE, GWL_STYLE,
+    GetSystemMetrics, GetWindowLongPtrW, HCBT_ACTIVATE, HCBT_CREATEWND, HWND_MESSAGE, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    SetWindowsHookExW, WH_CBT, WINDOWPOS, WM_WINDOWPOSCHANGING, WS_CHILD, WS_EX_TRANSPARENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, FindWindowExW, GetClientRect, GetForegroundWindow, GetWindowRect,
-    GetWindowThreadProcessId, HCBT_ACTIVATE, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetForegroundWindow, SetWindowPos, SetWindowsHookExW, ShowCursor, ShowWindow,
-    UnhookWindowsHookEx, WH_CBT, WM_NCDESTROY, WM_SIZING, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT,
-    WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
+    GetClientRect, GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible,
+    SetForegroundWindow, WM_NCDESTROY, WM_SIZING, WMSZ_BOTTOM, WMSZ_BOTTOMLEFT, WMSZ_BOTTOMRIGHT,
+    WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
 };
 
 pub mod authenticode;
 pub mod webauthn;
-
-/// The most top-level windows with the client's title that are looked at
-/// before the search gives up. There is one; the bound is against a chain
-/// that never ends.
-const MAX_WINDOWS: usize = 1024;
 
 /// Whether the key or mouse button with this virtual-key code is down
 /// right now, whichever program has the focus.
@@ -114,121 +99,38 @@ pub fn key_down(virtual_key: u16) -> bool {
     state < 0
 }
 
-/// The top-level window of this process whose title is `title`.
-fn own_window(title: &str) -> Option<HWND> {
-    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+/// Gives the client's window the focus, in front of the others, once it is
+/// on the screen. Returns whether it was: a window the toolkit has yet to
+/// show or to bring back from the taskbar is left alone, and `false` says
+/// to ask again.
+pub fn bring_to_front(window: NativeWindow) -> bool {
+    if !is_on_screen(window) {
+        return false;
+    }
+    // SAFETY: the call takes a handle by value and fails cleanly when it is
+    // no longer a window. It may be refused when another program holds the
+    // foreground lock; the taskbar button then flashes instead.
+    unsafe { SetForegroundWindow(window as HWND) };
+    true
+}
+
+/// Whether `window` is the one the user works in: visible, not minimised,
+/// and the foreground window.
+#[must_use]
+pub fn is_in_front(window: NativeWindow) -> bool {
     // SAFETY: no precondition.
-    let process = unsafe { GetCurrentProcessId() };
-    let mut after: HWND = ptr::null_mut();
-    for _ in 0..MAX_WINDOWS {
-        // SAFETY: `title` is a NUL-terminated UTF-16 string that outlives
-        // the call; a null parent and a null class are documented values
-        // ("top-level windows", "any class"); `after` is null or a handle
-        // this loop got from the same function.
-        let window = unsafe { FindWindowExW(ptr::null_mut(), after, ptr::null(), title.as_ptr()) };
-        if window.is_null() {
-            return None;
-        }
-        let mut owner = 0_u32;
-        // SAFETY: `owner` is a valid place for one `u32` for the length of
-        // the call. A handle that stopped being a window makes the call
-        // fail and leaves `owner` at 0, which is no process.
-        unsafe { GetWindowThreadProcessId(window, &raw mut owner) };
-        if owner == process {
-            return Some(window);
-        }
-        after = window;
-    }
-    None
+    let front = unsafe { GetForegroundWindow() };
+    front == window as HWND && is_on_screen(window)
 }
 
-/// Shows the client's window, restoring it when it is minimised; with
-/// `activate` it is also brought in front and given the focus. Returns
-/// whether there is such a window.
-pub fn show_own_window(title: &str, activate: bool) -> bool {
-    let Some(window) = own_window(title) else {
-        return false;
-    };
-    // SAFETY: `window` is a handle `own_window` just returned; each of the
-    // three calls takes it by value and fails cleanly when it is no longer
-    // a window.
-    unsafe {
-        let command = if IsIconic(window) != 0 {
-            SW_RESTORE
-        } else if activate {
-            SW_SHOW
-        } else {
-            SW_SHOWNOACTIVATE
-        };
-        ShowWindow(window, command);
-        if activate {
-            // May be refused when another program holds the foreground
-            // lock; the taskbar button then flashes instead.
-            SetForegroundWindow(window);
-        }
-    }
-    true
-}
-
-/// Hides the client's window: it leaves the screen and the taskbar.
-/// Returns whether there is such a window.
-pub fn hide_own_window(title: &str) -> bool {
-    let Some(window) = own_window(title) else {
-        return false;
-    };
-    // SAFETY: `window` is a handle `own_window` just returned; the call
-    // fails cleanly when it is no longer a window.
-    unsafe { ShowWindow(window, SW_HIDE) };
-    true
-}
-
-/// Whether the client's window is the one the user works in: visible, not
-/// minimised, and the foreground window.
+/// Whether `window` is on the screen: visible and not minimised, whichever
+/// window is in front.
 #[must_use]
-pub fn own_window_in_front(title: &str) -> bool {
-    let Some(window) = own_window(title) else {
-        return false;
-    };
-    // SAFETY: `GetForegroundWindow` has no precondition; the two others
-    // take a handle `own_window` just returned and fail cleanly (they
-    // answer "no") when it is no longer a window.
-    unsafe {
-        GetForegroundWindow() == window && IsWindowVisible(window) != 0 && IsIconic(window) == 0
-    }
-}
-
-/// Whether the client's window is on the screen: visible and not
-/// minimised, whichever window is in front.
-#[must_use]
-pub fn own_window_visible(title: &str) -> bool {
-    let Some(window) = own_window(title) else {
-        return false;
-    };
-    // SAFETY: both calls take a handle `own_window` just returned and fail
-    // cleanly (they answer "no") when it is no longer a window.
+pub fn is_on_screen(window: NativeWindow) -> bool {
+    let window = window as HWND;
+    // SAFETY: both calls take a handle by value and answer "no" when it is
+    // no longer a window.
     unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 }
-}
-
-/// Hides the pointer of the mouse over the windows of the calling thread,
-/// or shows it again. To be called on the thread the window lives on: the
-/// system keeps, for each thread, a count of how often the pointer was
-/// asked to show and to hide, and draws it while the count is not below
-/// zero. Over another program's window that program's count decides, so
-/// the pointer is hidden over the client only.
-///
-/// `ShowCursor` moves the count by one each time. What was asked last is
-/// kept here, for the thread, and the same thing asked twice is passed on
-/// once: the count goes to minus one and back to zero, and never further.
-pub fn set_pointer_hidden(hidden: bool) {
-    thread_local! {
-        static HIDDEN: Cell<bool> = const { Cell::new(false) };
-    }
-    if HIDDEN.replace(hidden) == hidden {
-        return;
-    }
-    // SAFETY: `ShowCursor` takes a flag by value and returns the new
-    // count; it has no precondition and keeps nothing of the caller's.
-    unsafe { ShowCursor(i32::from(!hidden)) };
 }
 
 /// Whether a point of the virtual screen is on a monitor.
@@ -333,100 +235,7 @@ pub fn private_working_set() -> Option<u64> {
     u64::try_from(counters.PrivateWorkingSetSize).ok()
 }
 
-// --- The window of a popped-out stream ---
-
-/// How long at most the windows this thread opens are kept from taking the
-/// keyboard focus after [`guard_focus`]: long enough for the toolkit to
-/// make and show one window, and short enough that a guard nobody took
-/// away again is not noticed.
-pub const FOCUS_GUARD: Duration = Duration::from_secs(3);
-
-/// The hook that refuses activations, while one is installed.
-static FOCUS_HOOK: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-/// The one window that may be activated while the hook refuses: the
-/// client's main window, which the user may click at any time.
-static FOCUS_KEEPER: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-/// Until when the hook refuses, on [`clock_ms`]; 0 while it refuses
-/// nothing.
-static FOCUS_GUARD_UNTIL: AtomicU64 = AtomicU64::new(0);
-/// Where [`clock_ms`] counts from.
-static CLOCK: OnceLock<Instant> = OnceLock::new();
-
-/// Milliseconds on a clock of this module's own, never 0.
-fn clock_ms() -> u64 {
-    let since = CLOCK.get_or_init(Instant::now).elapsed().as_millis();
-    u64::try_from(since)
-        .unwrap_or(u64::MAX - 1)
-        .saturating_add(1)
-}
-
-/// Whether the guard refuses the activation of `window` right now: it is
-/// armed, its time is not up, and the window is not the one that may be
-/// activated.
-fn refuses(window: HWND) -> bool {
-    let until = FOCUS_GUARD_UNTIL.load(Ordering::Acquire);
-    until != 0 && clock_ms() < until && window != FOCUS_KEEPER.load(Ordering::Acquire)
-}
-
-/// The hook procedure of [`guard_focus`]: the system calls it on the
-/// hooked thread before it activates one of that thread's windows, and
-/// takes a non-zero answer as "do not".
-unsafe extern "system" fn refuse_activation(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // For `HCBT_ACTIVATE` the first parameter is the handle of the window
-    // that is about to be activated. It is compared and never used.
-    if code == HCBT_ACTIVATE as i32 && refuses(wparam as HWND) {
-        return 1;
-    }
-    // SAFETY: the three values are passed on as the system gave them,
-    // which is what a hook procedure owes the next one; the first
-    // argument is documented as ignored.
-    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
-}
-
-/// Keeps the windows the calling thread opens from taking the keyboard
-/// focus, for [`FOCUS_GUARD`] or until [`release_focus`]. The client's
-/// main window, titled `keeper`, is left alone. Call it on the thread
-/// that is about to make the window, right before: the toolkit shows a
-/// new window in the way that activates it, and has no other.
-///
-/// Returns whether the guard is in place.
-pub fn guard_focus(keeper: &str) -> bool {
-    release_focus();
-    FOCUS_KEEPER.store(
-        own_window(keeper).unwrap_or(ptr::null_mut()),
-        Ordering::Release,
-    );
-    // SAFETY: the procedure is a function of this module, which lives as
-    // long as the program; a null module with the id of a thread of this
-    // process is the documented form of a hook on that one thread;
-    // `GetCurrentThreadId` has no precondition.
-    let hook = unsafe {
-        SetWindowsHookExW(
-            WH_CBT,
-            Some(refuse_activation),
-            ptr::null_mut(),
-            GetCurrentThreadId(),
-        )
-    };
-    if hook.is_null() {
-        return false;
-    }
-    let length = u64::try_from(FOCUS_GUARD.as_millis()).unwrap_or(u64::MAX);
-    FOCUS_GUARD_UNTIL.store(clock_ms().saturating_add(length), Ordering::Release);
-    FOCUS_HOOK.store(hook, Ordering::Release);
-    true
-}
-
-/// Takes the guard of [`guard_focus`] away. Without one it does nothing.
-pub fn release_focus() {
-    FOCUS_GUARD_UNTIL.store(0, Ordering::Release);
-    let hook = FOCUS_HOOK.swap(ptr::null_mut(), Ordering::AcqRel);
-    if !hook.is_null() {
-        // SAFETY: `hook` is a handle `SetWindowsHookExW` returned, taken
-        // out of its place by the swap, so it is removed once.
-        unsafe { UnhookWindowsHookEx(hook) };
-    }
-}
+// --- The windows of a driven client ---
 
 /// The hook of a driven client ([`never_take_focus`],
 /// [`keep_off_the_main_monitor`]), once it is installed.
@@ -876,12 +685,7 @@ pub fn fence_counts() -> Option<FenceCounts> {
     })
 }
 
-/// Whether a guard of [`guard_focus`] is in place.
-#[cfg(test)]
-#[must_use]
-pub fn focus_guarded() -> bool {
-    !FOCUS_HOOK.load(Ordering::Acquire).is_null()
-}
+// --- The window of a popped-out stream ---
 
 /// What a drag of an edge of the stream's window is held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -892,7 +696,7 @@ struct Shape {
 }
 
 /// The shape the stream's window is kept in; `None` until
-/// [`settle_stream_window`] said one.
+/// [`hold_shape`] said one.
 static SHAPE: Mutex<Option<Shape>> = Mutex::new(None);
 
 /// The number `keep_shape` is known by among the procedures of a window.
@@ -1029,54 +833,21 @@ fn shape_window(window: HWND) -> bool {
     unsafe { SetWindowSubclass(window, Some(keep_shape), SHAPE_SUBCLASS, 0) != 0 }
 }
 
-/// Takes the window of a popped-out stream in hand, once the toolkit has
-/// shown it: it is put above the other windows without being given the
-/// focus, a drag of one of its edges is held to `proportions` and to a
-/// picture between `narrowest` and `widest` pixels wide, and the guard of
-/// [`guard_focus`] is taken away. Call it on the window's thread, and
-/// again when the proportions change.
-///
-/// `false` when this process has no window titled `title` on the screen
-/// yet: nothing was done, and the guard stays.
-pub fn settle_stream_window(
-    title: &str,
+/// Holds the window of a popped-out stream in shape: a drag of one of its
+/// edges is held to `proportions` and to a picture between `narrowest` and
+/// `widest` pixels wide. Call it on the window's thread, and again when the
+/// proportions change. Returns whether the window is held.
+pub fn hold_shape(
+    window: NativeWindow,
     proportions: Proportions,
     narrowest: u32,
     widest: u32,
 ) -> bool {
-    let Some(window) = own_window(title) else {
-        return false;
-    };
-    // SAFETY: the call takes a handle `own_window` just returned and
-    // answers "no" when it is no longer a window.
-    if unsafe { IsWindowVisible(window) } == 0 {
-        return false;
-    }
     *SHAPE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Shape {
         proportions,
         widths: (narrowest, widest),
     });
-    // SAFETY: the handle is the one `own_window` returned;
-    // `HWND_TOPMOST` is the documented value for "above all windows that
-    // are not"; with the three flags neither the place, the size nor the
-    // active window changes. The call fails cleanly for a handle that is
-    // no longer a window.
-    unsafe {
-        SetWindowPos(
-            window,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
-    }
-    shape_window(window);
-    // The window is on the screen and was not activated: from here on a
-    // press on it may give it the focus like any window.
-    release_focus();
-    true
+    shape_window(window as HWND)
 }
 
 /// The bytes of a [`UserBuffer`].
@@ -1172,7 +943,6 @@ pub fn pipe_server_is_this_user(pipe: &impl AsRawHandle) -> bool {
 mod tests {
     use core::ptr;
     use std::os::windows::io::AsRawHandle;
-    use std::sync::Mutex;
 
     use parties_ui::model::{Edge, PopOutPlace, Proportions};
     use windows_sys::Win32::Foundation::{HWND, RECT};
@@ -1182,13 +952,9 @@ mod tests {
     };
 
     use super::{
-        SHAPE, Shape, card_frames, edge_of, focus_guarded, guard_focus, pipe_server_is_this_user,
-        private_working_set, release_focus, settle_stream_window, shape_window, shaped,
+        NativeWindow, SHAPE, Shape, bring_to_front, card_frames, edge_of, hold_shape, is_in_front,
+        is_on_screen, pipe_server_is_this_user, private_working_set, shaped,
     };
-
-    /// The guard and the shape are one each for the process: the tests
-    /// that set them run one after the other.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     const WIDE: Shape = Shape {
         proportions: Proportions::WIDE,
@@ -1308,42 +1074,6 @@ mod tests {
         assert_eq!(edge_of(usize::MAX), None);
     }
 
-    #[test]
-    fn the_guard_of_the_focus_is_put_in_place_and_taken_away() {
-        let _alone = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // No window is opened here: the hook is on this thread, which has
-        // none, so it is never asked.
-        assert!(!focus_guarded());
-        assert!(guard_focus("no window of this process has this title"));
-        assert!(focus_guarded());
-        // A second guard takes the place of the first.
-        assert!(guard_focus("no window of this process has this title"));
-        assert!(focus_guarded());
-        release_focus();
-        assert!(!focus_guarded());
-        // Taking away what is not there does nothing.
-        release_focus();
-        assert!(!focus_guarded());
-    }
-
-    #[test]
-    fn a_window_that_is_not_on_the_screen_is_not_settled_and_the_guard_stays() {
-        let _alone = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert!(guard_focus("no window of this process has this title"));
-        assert!(!settle_stream_window(
-            "no window of this process has this title",
-            Proportions::WIDE,
-            PopOutPlace::MIN_WIDTH,
-            PopOutPlace::MAX_WIDTH,
-        ));
-        assert!(focus_guarded(), "the toolkit has not shown the window yet");
-        release_focus();
-    }
-
     /// A window that is never on the screen: a message-only one of the
     /// system's own "STATIC" class, without a frame. It has a window
     /// procedure and takes messages, and that is all; it is on no desktop.
@@ -1401,18 +1131,16 @@ mod tests {
 
     #[test]
     fn the_second_procedure_of_a_window_answers_the_systems_question() {
-        let _alone = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hold = |window: NativeWindow, proportions| {
+            hold_shape(window, proportions, WIDE.widths.0, WIDE.widths.1)
+        };
         let window = Unseen::new();
+        let handle = window.0 as NativeWindow;
         let asked = rect(100, 100, 740, 370);
         // Without the procedure the window leaves the rectangle alone.
         assert_eq!(sides(window.sizing(WMSZ_RIGHT, asked)), sides(asked));
 
-        *SHAPE.lock().expect("the shape") = Some(WIDE);
-        assert!(shape_window(window.0));
-        // Installed twice is installed once.
-        assert!(shape_window(window.0));
+        assert!(hold(handle, Proportions::WIDE));
         assert_eq!(
             sides(window.sizing(WMSZ_RIGHT, asked)),
             (100, 100, 740, 460)
@@ -1421,11 +1149,9 @@ mod tests {
             sides(window.sizing(WMSZ_LEFT, rect(-60, 100, 580, 370))),
             (-60, 100, 580, 460)
         );
-        // A picture of 4 to 3 from here on.
-        *SHAPE.lock().expect("the shape") = Some(Shape {
-            proportions: Proportions::of(640, 480),
-            ..WIDE
-        });
+        // A picture of 4 to 3 from here on; the procedure is there once,
+        // however often it was asked for.
+        assert!(hold(handle, Proportions::of(640, 480)));
         assert_eq!(
             sides(window.sizing(WMSZ_RIGHT, asked)),
             (100, 100, 740, 580)
@@ -1436,8 +1162,20 @@ mod tests {
         // itself on its way.
         drop(window);
         // No window: nothing to install on.
-        assert!(!shape_window(ptr::null_mut()));
+        assert!(!hold(0, Proportions::WIDE));
         *SHAPE.lock().expect("the shape") = None;
+    }
+
+    #[test]
+    fn a_window_that_does_not_show_is_neither_in_front_nor_brought_there() {
+        let window = Unseen::new();
+        for handle in [window.0 as NativeWindow, 0] {
+            assert!(!is_on_screen(handle));
+            assert!(!is_in_front(handle));
+            // Asked again until the toolkit has shown it: the focus stays
+            // where it is.
+            assert!(!bring_to_front(handle));
+        }
     }
 
     /// The rule of the fence of a driven client, on a main monitor of
