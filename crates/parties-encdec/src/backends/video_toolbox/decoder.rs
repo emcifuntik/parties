@@ -27,7 +27,7 @@
 
 use core::ffi::c_void;
 use core::ptr::{self, NonNull};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use objc2_core_foundation::{
     CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType,
@@ -579,14 +579,30 @@ const fn codec_type(codec: Codec) -> CMVideoCodecType {
     }
 }
 
+/// The sequence header OBU of an AV1 stream of 1920 x 1080 as the encoders
+/// of Parties make them: main profile, 8 bits, 4:2:0.
+const AV1_FULL_HD: [u8; 13] = [
+    0x0a, 0x0b, 0x00, 0x00, 0x00, 0x42, 0xab, 0xbf, 0xc3, 0x70, 0x06, 0x80, 0x20,
+];
+
 /// Whether this machine decodes `codec` in hardware.
+///
+/// The system's word is not enough for AV1: on a virtual Mac it says yes,
+/// and then has no decoder when a session is made. So one is made once, and
+/// what came of it is remembered for as long as the program runs.
 #[must_use]
 pub fn hardware_decodes(codec: Codec) -> bool {
+    static AV1: OnceLock<bool> = OnceLock::new();
     // SAFETY: a plain question about a codec.
     #[allow(unsafe_code)]
-    unsafe {
-        VTIsHardwareDecodeSupported(codec_type(codec))
-    }
+    let promised = unsafe { VTIsHardwareDecodeSupported(codec_type(codec)) };
+    promised
+        && (codec != Codec::Av1
+            || *AV1.get_or_init(|| {
+                describe_av1(&AV1_FULL_HD)
+                    .and_then(|(format, size)| Session::new(format, AV1_FULL_HD.to_vec(), size))
+                    .is_ok()
+            }))
 }
 
 /// A VideoToolbox decoder of H.264, H.265 or AV1. See the
@@ -810,5 +826,24 @@ impl DecoderFactory for VideoToolboxDecoderFactory {
 
     fn create(&self, config: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CreateError> {
         Ok(Box::new(VideoToolboxDecoder::new(config)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A header the system refuses would hide a decoder that is there.
+    #[test]
+    fn a_mac_that_promises_av1_is_asked_with_a_header_it_takes() {
+        assert_eq!(sequence_size(&AV1_FULL_HD), Some((1920, 1080)));
+        let (_, size) = describe_av1(&AV1_FULL_HD).expect("a description");
+        assert_eq!(size, (1920, 1080));
+        let started = std::time::Instant::now();
+        let first = hardware_decodes(Codec::Av1);
+        println!("AV1: {first}, asked in {:?}", started.elapsed());
+        assert_eq!(first, hardware_decodes(Codec::Av1));
+        let made = VideoToolboxDecoder::new(&DecoderConfig::new(Codec::Av1));
+        assert_eq!(made.is_ok(), first);
     }
 }
