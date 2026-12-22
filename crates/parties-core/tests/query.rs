@@ -46,6 +46,7 @@ use parties_store::{NewParty, PartyAddress, PartyId, Timestamp};
 use support::query::{QueryPeer, info};
 use support::real::RealServer;
 use support::{Client, config, soon};
+use tokio::net::UdpSocket;
 use tokio::time::Instant;
 
 /// How often a saved party is asked in these tests. The real server
@@ -814,6 +815,13 @@ async fn a_lookup_that_is_let_go_ends_and_frees_its_place() {
         let asked = peer.asked().await;
         asking.abort();
         assert!(soon(asking).await.is_err(), "the lookup was let go");
+        // The query ends a moment after its caller: once its port is free.
+        soon(async {
+            while UdpSocket::bind(asked.from).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await;
         // Its answer finds nobody.
         peer.answer(&asked, &info("Friday Night", 1)).await;
     }
