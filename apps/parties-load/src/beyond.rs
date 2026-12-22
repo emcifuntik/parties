@@ -229,7 +229,8 @@ async fn silent(site: &Site) -> String {
             Err::<(), _>(format!("ended after {seconds:.0} s: {lost}"))
         });
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // Longer than the server gives a connection before its place may go.
+    tokio::time::sleep(Duration::from_secs(3)).await;
     let during = match Client::sign_in(site, 3000).await {
         Ok(_) => "admitted".to_owned(),
         Err(error) => error.to_string(),

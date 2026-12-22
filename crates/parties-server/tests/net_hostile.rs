@@ -12,7 +12,7 @@ use parties_proto::media::datagram::{AudioFlags, AudioHeader, Datagram};
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{self, client_frame::Body};
 use parties_server::net::limits::{
-    MAX_BIDI_STREAMS_PER_CONNECTION, MAX_TRANSFERS_PER_CONNECTION, NetLimits,
+    MAX_BIDI_STREAMS_PER_CONNECTION, MAX_TRANSFERS_PER_CONNECTION, NetLimits, UNAUTHENTICATED_GRACE,
 };
 use parties_server::outcome::Outcome;
 use parties_transport::handshake::client::{JoinCredential, ServerCheck};
@@ -471,6 +471,63 @@ async fn too_many_unauthenticated_connections_from_one_address_are_refused() {
     drop(held);
     until(|| server.server.probe().unauthenticated == 0).await;
     let owner = claim(&server, 1).await;
+    drop(owner);
+    soon(server.server.shutdown()).await.expect("stopped");
+}
+
+/// All places of those who have not signed in are held by connections that
+/// say nothing. A member gets in long before their deadline, and it costs
+/// one of them its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silent_connections_make_room_for_a_member() {
+    let dir = TempDir::new("silent-places");
+    let limits = NetLimits {
+        max_unauthenticated: 4,
+        ..test_limits()
+    };
+    let server = start_with(
+        dir.path(),
+        limits,
+        ServerConfig {
+            auth_deadline: Duration::from_secs(60),
+            ..wire::transport()
+        },
+    );
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        let endpoint = client_endpoint();
+        let check = soon(endpoint.connect(
+            server.address,
+            &ServerTrust::pinned(server.key.public_key()),
+        ))
+        .await
+        .expect("connected");
+        let ServerCheck::Trusted(trusted) = check else {
+            panic!("pinned");
+        };
+        held.push((endpoint, trusted));
+    }
+    until(|| server.server.probe().unauthenticated == 4).await;
+    // At once nobody has had time to sign in yet.
+    let endpoint = client_endpoint();
+    let next = soon(endpoint.connect(
+        server.address,
+        &ServerTrust::pinned(server.key.public_key()),
+    ))
+    .await;
+    assert!(next.is_err(), "refused");
+
+    tokio::time::sleep(UNAUTHENTICATED_GRACE + Duration::from_millis(100)).await;
+    let owner = claim(&server, 1).await;
+    // The oldest went, told that its time was over.
+    let (_, oldest) = held.remove(0);
+    assert_eq!(
+        soon(oldest.closed()).await,
+        ConnectionLost::ClosedByPeer(CloseCode::AuthTimeout)
+    );
+    until(|| server.server.probe().unauthenticated == 3).await;
+    drop(held);
+    until(|| server.server.probe().unauthenticated == 0).await;
     drop(owner);
     soon(server.server.shutdown()).await.expect("stopped");
 }

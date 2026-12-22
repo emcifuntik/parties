@@ -27,7 +27,7 @@ use tokio::task::JoinSet;
 use crate::gate::served_by_connection;
 use crate::routing::VideoLimits;
 
-use super::admission::HandshakeEnd;
+use super::admission::{HandshakeEnd, Place};
 use super::files;
 use super::limits::{
     CLOSE_LINGER, LEAVE_LINGER, MAX_REQUESTS_IN_FLIGHT, MAX_VIDEO_FRAMES_IN_FLIGHT,
@@ -80,12 +80,12 @@ impl AdmissionPolicy for WorldPolicy {
 }
 
 /// Runs a connection that was accepted: the handshake, then the session.
-/// `validated` is whether the client had proved its address by then.
+/// `place` is its place among those that have not authenticated.
 pub(super) async fn serve(
     shared: Arc<Shared>,
     unauthenticated: Unauthenticated,
     address: SocketAddr,
-    validated: bool,
+    mut place: Place,
 ) {
     let ip = address.ip();
     let info = shared.info();
@@ -94,7 +94,9 @@ pub(super) async fn serve(
         admitted: None,
         too_many_newcomers: false,
     };
-    let result = unauthenticated.handshake(&info, &mut policy).await;
+    let result = unauthenticated
+        .handshake_until(&info, &mut policy, place.taken())
+        .await;
     let session = match result {
         Ok(session) => session,
         Err(error) => {
@@ -112,9 +114,7 @@ pub(super) async fn serve(
             } else {
                 HandshakeEnd::Abandoned
             };
-            shared
-                .table()
-                .handshake_ended(ip, validated, end, shared.now_us());
+            shared.table().place_ended(&place, end, shared.now_us());
             tracing::debug!(%error, "handshake failed");
             // An admitted session whose handshake failed ends with the
             // guard here.
@@ -123,7 +123,7 @@ pub(super) async fn serve(
     };
     shared
         .table()
-        .handshake_ended(ip, validated, HandshakeEnd::Session, shared.now_us());
+        .place_ended(&place, HandshakeEnd::Session, shared.now_us());
     if let Some((outbox, guard)) = policy.admitted.take() {
         Counters::add(&shared.counters.sessions_admitted);
         run_session(&shared, session, outbox, guard, ip).await;

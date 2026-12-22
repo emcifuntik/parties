@@ -418,6 +418,26 @@ impl Unauthenticated {
     where
         P: AdmissionPolicy + ?Sized,
     {
+        self.handshake_until(info, policy, core::future::pending())
+            .await
+    }
+
+    /// As [`Unauthenticated::handshake`], for a server that may need the
+    /// place of this client for another: when `cut_short` is ready before
+    /// the login is decided, the deadline is over at once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Unauthenticated::handshake`].
+    pub async fn handshake_until<P>(
+        self,
+        info: &ServerInfo,
+        policy: &mut P,
+        cut_short: impl Future<Output = ()>,
+    ) -> Result<ServerSession, ServerHandshakeError>
+    where
+        P: AdmissionPolicy + ?Sized,
+    {
         let Self {
             connecting,
             deadline,
@@ -427,17 +447,21 @@ impl Unauthenticated {
 
         // Dropping the attempt at the deadline aborts the TLS handshake.
         let connecting = connecting.map_err(ServerHandshakeError::NotEstablished)?;
-        let connection = match timeout_at(deadline, connecting).await {
-            Err(_) => return Err(ServerHandshakeError::Deadline),
-            Ok(Err(error)) => return Err(ServerHandshakeError::NotEstablished(lost(error))),
-            Ok(Ok(connection)) => connection,
+        let mut cut_short = core::pin::pin!(cut_short);
+        let connected = tokio::select! {
+            connected = connecting => connected,
+            () = sleep_until(deadline) => return Err(ServerHandshakeError::Deadline),
+            () = &mut cut_short => return Err(ServerHandshakeError::Deadline),
         };
+        let connection =
+            connected.map_err(|error| ServerHandshakeError::NotEstablished(lost(error)))?;
 
         let mut discarded_datagrams = 0;
         let authenticated = tokio::select! {
             biased;
             result = authenticate(&connection, &shared, remote_address, deadline, info, policy) => result,
             () = sleep_until(deadline) => Err(ServerHandshakeError::Deadline),
+            () = &mut cut_short => Err(ServerHandshakeError::Deadline),
             never = discard_datagrams(&connection, &mut discarded_datagrams) => match never {},
         };
         let admitted = match authenticated {

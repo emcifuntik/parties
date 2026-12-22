@@ -421,7 +421,7 @@ lost nothing (0 of 58,499 voice packets, all 7,521 video frames):
 |---|---|
 | 40 clients from one address | 32 admitted, 8 refused before the handshake |
 | 450 clients, a ceiling of 300 | Filled up to the ceiling, `SERVER_FULL` for the 167 others |
-| 300 connections from 50 addresses that say nothing | 200 closed after 10 s, 100 refused. **Until then a member could not sign in either**; afterwards at once |
+| 300 connections from 50 addresses that say nothing | 200 closed at the deadline of 10 s, 100 refused. A member signs in meanwhile and takes the place of one of them. Before 2026-12-22 the member was kept out until the deadline |
 | A member who sends 2,000 requests in a row | `RATE_LIMITED` 49 times, then the connection is closed |
 | A member who speaks 1,000 packets a second | 120 a second pass |
 | A share of 48 Mbit/s with a limit of 12 | Held to the limit, and the publisher is told |

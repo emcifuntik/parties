@@ -901,34 +901,35 @@ async fn accept_loop(endpoint: Arc<ServerEndpoint>, shared: Arc<Shared>) {
     while let Some(incoming) = endpoint.accept().await {
         let address = incoming.remote_address();
         let validated = incoming.address_validated();
-        let attempt = shared
-            .table()
-            .attempt(address.ip(), validated, shared.now_us());
+        let (attempt, place) = {
+            let mut table = shared.table();
+            let now = shared.now_us();
+            let attempt = table.attempt(address.ip(), validated, now);
+            let place =
+                (attempt == Attempt::Accept).then(|| table.place(address.ip(), validated, now));
+            (attempt, place)
+        };
         let counters = &shared.counters;
         match attempt {
             Attempt::Accept => Counters::add(&counters.admission_accepted),
             Attempt::Retry => Counters::add(&counters.admission_retried),
             Attempt::Refuse(reason) => Counters::add(&counters.admission_refused[reason.index()]),
         }
-        match attempt {
-            Attempt::Accept => {
-                let unauthenticated = incoming.accept();
-                tokio::spawn(connection::serve(
-                    Arc::clone(&shared),
-                    unauthenticated,
-                    address,
-                    validated,
-                ));
-            }
-            Attempt::Retry => {
-                if let Err(incoming) = incoming.retry() {
-                    incoming.refuse();
-                }
-            }
-            Attempt::Refuse(reason) => {
-                tracing::debug!(?reason, "connection attempt refused");
+        if let Some(place) = place {
+            let unauthenticated = incoming.accept();
+            tokio::spawn(connection::serve(
+                Arc::clone(&shared),
+                unauthenticated,
+                address,
+                place,
+            ));
+        } else if attempt == Attempt::Retry {
+            if let Err(incoming) = incoming.retry() {
                 incoming.refuse();
             }
+        } else {
+            tracing::debug!(?attempt, "connection attempt refused");
+            incoming.refuse();
         }
     }
 }

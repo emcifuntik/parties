@@ -67,6 +67,12 @@ handshake costs any CPU. Only what says something about the peer is such a
 failure: a login that does not verify, a ban, a missing or wrong join
 credential. "Server full" and "too many sessions" delay nobody.
 
+When all `max_unauthenticated` places are taken, an attempt that has proved
+its address takes the place of a connection that had two seconds and did not
+sign in: the oldest one of the address that holds the most places. So
+silent connections keep a member out for two seconds at most, unless new
+ones come faster than a hundred a second from many real addresses.
+
 Nothing is banned here: a ban names a member, not an address (D-37). Who
 the peer is, is known only once its key has signed, and the admission
 decision then refuses a banned key with `BANNED`. That refusal is a failed

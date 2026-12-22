@@ -64,6 +64,11 @@ pub const OUTBOX_FRAME_OVERHEAD: usize = 64;
 /// (`[ceilings] max_unauthenticated`).
 pub const MAX_UNAUTHENTICATED: u32 = 200;
 
+/// How long a connection has to authenticate before it may lose its place
+/// to another when all [`MAX_UNAUTHENTICATED`] are taken: a login over a
+/// slow path takes a second.
+pub const UNAUTHENTICATED_GRACE: Duration = Duration::from_secs(2);
+
 /// Connections from one address that have not authenticated. Only those
 /// whose address is validated count: anyone can write any address on a
 /// packet.

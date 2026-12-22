@@ -12,7 +12,8 @@
 //! | Question | Answer |
 //! |---|---|
 //! | Inside the delay after a failed authentication | [`Attempt::Refuse`] |
-//! | Global or per-address cap reached | [`Attempt::Refuse`] |
+//! | Per-address cap reached | [`Attempt::Refuse`] |
+//! | Global cap reached, and nobody has to make room | [`Attempt::Refuse`] |
 //! | Not validated, and under load or always-retry | [`Attempt::Retry`] |
 //! | Not validated, and another such attempt of the address is pending | [`Attempt::Retry`] |
 //! | Otherwise | [`Attempt::Accept`], counted until [`AddressTable::handshake_ended`] |
@@ -25,6 +26,13 @@
 //! that ends in a session proves the address too. So nobody can use up the
 //! places of an address that is not theirs, and all that a flood of forged
 //! packets does to its owner is that Retry.
+//!
+//! At the global cap a validated attempt takes the place of a connection
+//! that has had [`UNAUTHENTICATED_GRACE`] and did not authenticate: one of
+//! the address that holds the most such places, and of those the oldest.
+//! Whoever opens connections and says nothing would keep every member out
+//! until the deadline otherwise, again and again. An attempt that is not
+//! validated displaces nobody; it is asked to prove its address.
 //!
 //! Nothing here is a ban: a ban names a member, by key, and the world
 //! refuses it after the handshake (`World::admit`). The delay after failed
@@ -60,9 +68,11 @@
 //! that fears being kept from growing that way uses join codes.
 
 use core::net::IpAddr;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use super::limits::{NEW_IDENTITY_WINDOW, NetLimits};
+use tokio::sync::oneshot;
+
+use super::limits::{NEW_IDENTITY_WINDOW, NetLimits, UNAUTHENTICATED_GRACE};
 
 /// What to do with a connection attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,6 +240,34 @@ pub enum HandshakeEnd {
     Abandoned,
 }
 
+/// The place of an accepted attempt among those that have not
+/// authenticated. It is given back with [`AddressTable::place_ended`].
+#[derive(Debug)]
+pub struct Place {
+    number: u64,
+    address: IpAddr,
+    validated: bool,
+    taken: oneshot::Receiver<core::convert::Infallible>,
+}
+
+impl Place {
+    /// Waits until the place was given to somebody else.
+    pub async fn taken(&mut self) {
+        // Nothing is ever sent: the table drops its half.
+        let _ = (&mut self.taken).await;
+    }
+}
+
+/// What the table knows of a [`Place`].
+#[derive(Debug)]
+struct Held {
+    key: AddressKey,
+    validated: bool,
+    since_us: i64,
+    /// Dropped with this, which [`Place::taken`] notices.
+    _place: oneshot::Sender<core::convert::Infallible>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Entry {
     /// Attempts that were not validated and have not authenticated: none or
@@ -274,6 +312,10 @@ pub struct AddressTable {
     limits: NetLimits,
     entries: HashMap<AddressKey, Entry>,
     unauthenticated: u32,
+    /// The places by number, so the oldest first. At most
+    /// `max_unauthenticated`.
+    places: BTreeMap<u64, Held>,
+    next_place: u64,
     global_join_failures: Window,
     global_locked_until_us: Option<i64>,
 }
@@ -290,6 +332,8 @@ impl AddressTable {
             limits,
             entries: HashMap::new(),
             unauthenticated: 0,
+            places: BTreeMap::new(),
+            next_place: 0,
             global_join_failures: Window::default(),
             global_locked_until_us: None,
         }
@@ -315,7 +359,8 @@ impl AddressTable {
 
     /// Decides on a connection attempt. `validated` is whether the client
     /// answered a Retry. An accepted attempt is counted until
-    /// [`AddressTable::handshake_ended`].
+    /// [`AddressTable::handshake_ended`]; one that holds a [`Place`] ends
+    /// with [`AddressTable::place_ended`] instead.
     pub fn attempt(&mut self, address: IpAddr, validated: bool, now_us: i64) -> Attempt {
         let key = AddressKey::of(address);
         if let Some(entry) = self.entries.get(&key) {
@@ -329,7 +374,10 @@ impl AddressTable {
                 return Attempt::Refuse(RefuseReason::AddressConnections);
             }
         }
-        if self.unauthenticated >= self.limits.max_unauthenticated {
+        if self.unauthenticated >= self.limits.max_unauthenticated
+            && validated
+            && !self.make_room(now_us)
+        {
             return Attempt::Refuse(RefuseReason::GlobalUnauthenticated);
         }
         let under_load = self.unauthenticated >= self.limits.max_unauthenticated / 2;
@@ -351,6 +399,63 @@ impl AddressTable {
         }
         self.unauthenticated += 1;
         Attempt::Accept
+    }
+
+    /// The place of an attempt that [`AddressTable::attempt`] has just
+    /// accepted.
+    pub fn place(&mut self, address: IpAddr, validated: bool, now_us: i64) -> Place {
+        let (sender, taken) = oneshot::channel();
+        let number = self.next_place;
+        self.next_place += 1;
+        self.places.insert(
+            number,
+            Held {
+                key: AddressKey::of(address),
+                validated,
+                since_us: now_us,
+                _place: sender,
+            },
+        );
+        Place {
+            number,
+            address,
+            validated,
+            taken,
+        }
+    }
+
+    /// Takes one place from whoever has had time to authenticate and did
+    /// not. `false` when nobody has.
+    fn make_room(&mut self, now_us: i64) -> bool {
+        let grace = micros(UNAUTHENTICATED_GRACE);
+        let mut held: HashMap<AddressKey, u32> = HashMap::new();
+        for place in self.places.values() {
+            *held.entry(place.key).or_default() += 1;
+        }
+        let longest = self
+            .places
+            .iter()
+            .filter(|(_, place)| now_us.saturating_sub(place.since_us) >= grace)
+            // The first of the greatest, so the oldest of an address.
+            .max_by_key(|(number, place)| (held.get(&place.key), core::cmp::Reverse(**number)))
+            .map(|(number, _)| *number);
+        let Some(place) = longest.and_then(|number| self.places.remove(&number)) else {
+            return false;
+        };
+        self.release(place.key, place.validated, now_us);
+        self.forget_blank(place.key);
+        true
+    }
+
+    /// The handshake of whoever held `place` ended, or was cut short
+    /// because the place was taken.
+    pub fn place_ended(&mut self, place: &Place, end: HandshakeEnd, now_us: i64) {
+        if self.places.remove(&place.number).is_some() {
+            self.handshake_ended(place.address, place.validated, end, now_us);
+        } else {
+            // It counts no longer; a login decided at the same moment does.
+            self.outcome(AddressKey::of(place.address), end, now_us);
+        }
     }
 
     /// The entry of `key`, made if needed. Forgets the idle entry seen
@@ -381,20 +486,33 @@ impl AddressTable {
         end: HandshakeEnd,
         now_us: i64,
     ) {
-        self.unauthenticated = self.unauthenticated.saturating_sub(1);
         let key = AddressKey::of(address);
+        self.release(key, validated, now_us);
+        self.outcome(key, end, now_us);
+    }
+
+    /// One connection of `key` is no longer authenticating.
+    fn release(&mut self, key: AddressKey, validated: bool, now_us: i64) {
+        self.unauthenticated = self.unauthenticated.saturating_sub(1);
+        if let Some(entry) = self.entries.get_mut(&key) {
+            if validated {
+                entry.unauthenticated = entry.unauthenticated.saturating_sub(1);
+                entry.connections = entry.connections.saturating_sub(1);
+            } else {
+                entry.unvalidated = entry.unvalidated.saturating_sub(1);
+            }
+            entry.last_seen_us = now_us;
+        }
+    }
+
+    /// What the end of a handshake says about `key`.
+    fn outcome(&mut self, key: AddressKey, end: HandshakeEnd, now_us: i64) {
         let base = micros(self.limits.auth_backoff_base);
         let max = micros(self.limits.auth_backoff_max);
-        let Some(entry) = self.entries.get_mut(&key) else {
+        // Made again if a place that was taken was all it said.
+        let Some(entry) = self.entry(key, now_us) else {
             return;
         };
-        if validated {
-            entry.unauthenticated = entry.unauthenticated.saturating_sub(1);
-            entry.connections = entry.connections.saturating_sub(1);
-        } else {
-            entry.unvalidated = entry.unvalidated.saturating_sub(1);
-        }
-        entry.last_seen_us = now_us;
         match end {
             HandshakeEnd::Session => {
                 // Whoever finished a handshake receives at the address.
@@ -629,6 +747,81 @@ mod tests {
             table.attempt(ip("192.0.2.4"), true, 5),
             Attempt::Refuse(RefuseReason::GlobalUnauthenticated)
         );
+    }
+
+    /// Whether `place` was given to somebody else.
+    fn is_taken(place: &mut Place) -> bool {
+        place.taken.try_recv() == Err(oneshot::error::TryRecvError::Closed)
+    }
+
+    fn take(table: &mut AddressTable, address: IpAddr, now_us: i64) -> Place {
+        assert_eq!(table.attempt(address, true, now_us), Attempt::Accept);
+        table.place(address, true, now_us)
+    }
+
+    #[test]
+    fn who_says_nothing_makes_room_after_the_grace() {
+        let grace = micros(UNAUTHENTICATED_GRACE);
+        let mut table = table();
+        table.limits.address_table_capacity = 10;
+        let (lone, many, member) = (ip("192.0.2.1"), ip("192.0.2.2"), ip("192.0.2.4"));
+        let mut lone_place = take(&mut table, lone, 0);
+        let mut first = take(&mut table, many, 1);
+        let mut second = take(&mut table, many, 2);
+        let mut third = take(&mut table, ip("192.0.2.3"), 3);
+        // Everybody still has time.
+        assert_eq!(
+            table.attempt(member, true, grace - 1),
+            Attempt::Refuse(RefuseReason::GlobalUnauthenticated)
+        );
+        // An address nobody proved takes nothing.
+        assert_eq!(table.attempt(member, false, grace + 9), Attempt::Retry);
+        assert!(!is_taken(&mut first));
+        // The oldest place of the address with the most of them goes, not
+        // the oldest of all.
+        let mut place = take(&mut table, member, grace + 9);
+        assert!(is_taken(&mut first));
+        assert!(!is_taken(&mut second) && !is_taken(&mut lone_place) && !is_taken(&mut third));
+        assert_eq!(table.unauthenticated(), 4);
+        // Its task ends, which counts nothing twice.
+        table.place_ended(&first, HandshakeEnd::Abandoned, grace + 10);
+        assert_eq!(table.unauthenticated(), 4);
+        // The member signs in.
+        table.place_ended(&place, HandshakeEnd::Session, grace + 11);
+        assert!(is_taken(&mut place));
+        assert_eq!(table.unauthenticated(), 3);
+        // With one place each, the oldest of all goes.
+        let _next = take(&mut table, member, grace + 12);
+        let _after = take(&mut table, ip("192.0.2.5"), grace + 13);
+        assert!(is_taken(&mut lone_place));
+        assert!(!is_taken(&mut second) && !is_taken(&mut third));
+    }
+
+    #[test]
+    fn a_login_decided_as_its_place_went_still_counts() {
+        let grace = micros(UNAUTHENTICATED_GRACE);
+        let mut table = table();
+        table.limits.address_table_capacity = 10;
+        let (slow, guesser) = (ip("192.0.2.1"), ip("192.0.2.2"));
+        let place = take(&mut table, slow, 0);
+        let guess = take(&mut table, guesser, 1);
+        let _others = [
+            take(&mut table, ip("192.0.2.3"), grace),
+            take(&mut table, ip("192.0.2.3"), grace),
+        ];
+        let _taker = take(&mut table, ip("192.0.2.4"), grace);
+        table.place_ended(&place, HandshakeEnd::Session, grace);
+        assert_eq!(table.entries[&AddressKey::of(slow)].connections, 1);
+        table.connection_closed(slow, grace);
+        assert_eq!(table.unauthenticated(), 4);
+
+        let _taker = take(&mut table, ip("192.0.2.5"), grace + 1);
+        table.place_ended(&guess, HandshakeEnd::Failed, grace + 1);
+        assert_eq!(
+            table.attempt(guesser, true, grace + 2),
+            Attempt::Refuse(RefuseReason::Backoff)
+        );
+        assert_eq!(table.unauthenticated(), 4);
     }
 
     #[test]
