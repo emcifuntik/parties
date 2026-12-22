@@ -38,6 +38,14 @@ Makes a release of the Parties client.
       Put the built client FILE into the bundle Parties.app in DIR and sign
       it: with an identity of the keychain, or for this machine only.
 
+  parties-release macos-image --binary <FILE> --out <DIR>
+                              [--sign-with <IDENTITY>
+                               [--notarise-with <PROFILE>]]
+      The same, and the disk image people download beside it.
+        --notarise-with  Have Apple look at the image, with the credentials
+                         that `xcrun notarytool store-credentials <PROFILE>`
+                         put into the keychain
+
   parties-release licences <client|server> --out <DIR> [--target <TRIPLE>]
       Write what a package has to say about the work of other people:
       THIRD-PARTY-NOTICES.txt with the licences of all of it, and a software
@@ -69,6 +77,13 @@ pub enum Command {
     Windows(Order),
     /// `macos-app`.
     MacosApp(macos::Order),
+    /// `macos-image`.
+    MacosImage {
+        /// What the bundle in it is made of.
+        order: macos::Order,
+        /// The profile of the keychain with the credentials for Apple.
+        notarise_with: Option<String>,
+    },
     /// `licences`.
     Licences {
         /// What is shipped.
@@ -221,16 +236,26 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
                 without_updates: given.one("--without-updates")?.is_some(),
             })
         }
-        "macos-app" => {
-            let mut given = Given::read(args, &["--binary", "--out", "--sign-with"], &[])?;
+        "macos-app" | "macos-image" => {
+            let image = command == "macos-image";
+            let known: &[_] = &["--binary", "--out", "--sign-with", "--notarise-with"];
+            let mut given = Given::read(args, &known[..if image { 4 } else { 3 }], &[])?;
             if !given.rest.is_empty() {
                 return wrong("this command takes options only");
             }
-            Command::MacosApp(macos::Order {
+            let order = macos::Order {
                 binary: given.needed("--binary")?,
                 out: given.needed("--out")?,
                 sign_with: given.text("--sign-with")?,
-            })
+            };
+            if image {
+                Command::MacosImage {
+                    order,
+                    notarise_with: given.text("--notarise-with")?,
+                }
+            } else {
+                Command::MacosApp(order)
+            }
         }
         "licences" => {
             let mut given = Given::read(args, &["--target", "--out"], &[])?;
@@ -322,6 +347,18 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
             format!("{}{signed}", setup.display())
         }
         Command::MacosApp(order) => macos::bundle(order)?.display().to_string(),
+        Command::MacosImage {
+            order,
+            notarise_with,
+        } => {
+            let image = macos::image(order, notarise_with.as_deref())?;
+            let seen = if notarise_with.is_some() {
+                ""
+            } else {
+                "\nApple did not look at it: a Mac that downloads it refuses to open it."
+            };
+            format!("{}{seen}", image.display())
+        }
         Command::Licences {
             product,
             target,
@@ -390,6 +427,27 @@ mod tests {
                 out: "out".into(),
                 sign_with: None,
             }))
+        );
+        assert_eq!(
+            read(&[
+                "macos-image",
+                "--notarise-with",
+                "profile",
+                "--sign-with",
+                "identity",
+                "--out",
+                "out",
+                "--binary",
+                "parties",
+            ]),
+            Ok(Command::MacosImage {
+                order: macos::Order {
+                    binary: "parties".into(),
+                    out: "out".into(),
+                    sign_with: Some("identity".to_owned()),
+                },
+                notarise_with: Some("profile".to_owned()),
+            })
         );
         assert_eq!(
             read(&[
@@ -473,6 +531,16 @@ mod tests {
             &["keygen", "--print", "one"],
             &["macos-app", "--out", "out"],
             &["macos-app", "--out", "out", "--binary", "one", "two"],
+            &[
+                "macos-app",
+                "--out",
+                "out",
+                "--binary",
+                "one",
+                "--notarise-with",
+                "two",
+            ],
+            &["macos-image", "--out", "out"],
             &["windows"],
             &["windows", "--out"],
             &["windows", "--out", "one", "--out", "two"],

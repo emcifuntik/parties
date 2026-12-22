@@ -77,6 +77,12 @@ const fn without(name: &'static str, licence: Standard, copyright: &'static str)
 /// The licence file of lyon's repository.
 const LYON: &str = "Copyright (c) 2013 Nicolas Silva";
 
+/// The licence file of the repository of objc2. It lets the
+/// crates of the system's frameworks be used under this licence too.
+const OBJC2: &str = "Copyright 2026 Mads Marquart";
+/// The older versions of these name another author first.
+const OBJC2_CORE: &str = "Copyright Steven Sheldon\nCopyright 2026 Mads Marquart";
+
 /// The crates without a licence text. Looked up on 2026-12-22.
 pub const WITHOUT_TEXT: &[WithoutText] = &[
     // Its COPYING has the notice, and only names the licences.
@@ -85,12 +91,21 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
         Standard::Mit,
         "Copyright (c) 2014-2022 Chris Morgan",
     ),
+    without("block2", Standard::Mit, OBJC2_CORE),
     // The licence file of the repository is the bare text, without a notice.
     without("clipboard-win", Standard::Boost, "Author: Douman"),
     without(
         "dasp_sample",
         Standard::Mit,
         "Copyright (c) 2016 RustAudio Developers",
+    ),
+    // This one and `malloc_buf` have no licence file in their repositories:
+    // the author the crates name.
+    without("dispatch", Standard::Mit, "Copyright Steven Sheldon"),
+    without(
+        "dispatch2",
+        Standard::Mit,
+        "Copyright 2026 Mads Marquart\nCopyright Mary",
     ),
     without(
         "fluent-langneg",
@@ -115,6 +130,26 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
     without("lyon_geom", Standard::Mit, LYON),
     without("lyon_path", Standard::Mit, LYON),
     without("lyon_tessellation", Standard::Mit, LYON),
+    without("malloc_buf", Standard::Mit, "Copyright Steven Sheldon"),
+    without("objc-sys", Standard::Mit, OBJC2),
+    without("objc2", Standard::Mit, OBJC2_CORE),
+    without("objc2-app-kit", Standard::Mit, OBJC2),
+    without("objc2-audio-toolbox", Standard::Mit, OBJC2),
+    without("objc2-av-foundation", Standard::Mit, OBJC2),
+    without("objc2-avf-audio", Standard::Mit, OBJC2),
+    without("objc2-core-audio", Standard::Mit, OBJC2),
+    without("objc2-core-audio-types", Standard::Mit, OBJC2),
+    without("objc2-core-foundation", Standard::Mit, OBJC2),
+    without("objc2-core-graphics", Standard::Mit, OBJC2),
+    without("objc2-core-media", Standard::Mit, OBJC2),
+    without("objc2-core-video", Standard::Mit, OBJC2),
+    without("objc2-encode", Standard::Mit, OBJC2_CORE),
+    without("objc2-foundation", Standard::Mit, OBJC2_CORE),
+    without("objc2-metal", Standard::Mit, OBJC2),
+    without("objc2-quartz-core", Standard::Mit, OBJC2),
+    without("objc2-screen-capture-kit", Standard::Mit, OBJC2),
+    without("objc2-user-notifications", Standard::Mit, OBJC2),
+    without("objc2-video-toolbox", Standard::Mit, OBJC2),
     // The notice in its description; the repository has no licence file.
     without(
         "phosphor-svgs",

@@ -10,11 +10,12 @@ use super::*;
 use crate::windows::TARGET;
 
 /// Every product for every target it is shipped for.
-const SHIPPED: [(Product, &str); 4] = [
+const SHIPPED: [(Product, &str); 5] = [
     (Product::Client, TARGET),
     (Product::Server, TARGET),
     (Product::Server, "x86_64-unknown-linux-gnu"),
     (Product::Server, "aarch64-unknown-linux-gnu"),
+    (Product::Client, "aarch64-apple-darwin"),
 ];
 
 static PAPERS: LazyLock<Vec<Papers>> = LazyLock::new(|| {
@@ -37,8 +38,8 @@ fn bills() -> impl Iterator<Item = (&'static str, Value)> {
 #[test]
 fn every_package_has_notices_of_what_is_in_it() {
     let has = |papers: &Papers, name: &str| papers.notices.contains(&format!("\n{name}"));
-    let [client, windows, linux, arm] = PAPERS.as_slice() else {
-        panic!("four");
+    let [client, windows, linux, arm, mac] = PAPERS.as_slice() else {
+        panic!("five");
     };
     for papers in &*PAPERS {
         for name in [
@@ -61,6 +62,16 @@ fn every_package_has_notices_of_what_is_in_it() {
     for name in ["Phosphor Icons", "lurq 0.", "NVIDIA Video Codec SDK"] {
         assert!(has(client, name), "{name}");
     }
+    assert!(
+        client
+            .notices
+            .contains("the Parties client and its installer")
+    );
+    for name in ["Phosphor Icons", "lurq 0.", "objc2-screen-capture-kit 0."] {
+        assert!(has(mac, name), "{name}");
+    }
+    assert!(!has(mac, "windows") && !mac.notices.contains("its installer"));
+    assert!(!has(client, "objc2"));
     assert!(!has(linux, "lurq "));
     assert!(has(windows, "windows-service ") && !has(windows, "alsa "));
     assert!(has(linux, "alsa ") && !has(linux, "windows"));
@@ -145,7 +156,7 @@ fn a_bill_of_materials_is_well_formed() {
     }
     let version = env!("CARGO_PKG_VERSION");
     assert_eq!(names[0], format!("parties-{version}-{TARGET}.cdx.json"));
-    assert_eq!(names.len(), 8);
+    assert_eq!(names.len(), 9);
 }
 
 #[test]

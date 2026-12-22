@@ -43,7 +43,7 @@ pub struct Program {
 /// What is shipped together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Product {
-    /// The client for Windows, with its installer.
+    /// The client, for Windows with its installer.
     Client,
     /// The server, with `partiesctl`.
     Server,
@@ -68,25 +68,30 @@ impl Product {
         Self::ALL.into_iter().find(|product| product.name() == name)
     }
 
-    /// What the notices call it.
+    /// What the notices call it when it is built for `target`.
     #[must_use]
-    pub const fn title(self) -> &'static str {
+    pub fn title(self, target: &str) -> &'static str {
         match self {
+            Self::Client if is_apple(target) => "the Parties client",
             Self::Client => "the Parties client and its installer",
             Self::Server => "the Parties server and partiesctl",
         }
     }
 
-    /// Its programs, in the groups they are built in: cargo turns on the
-    /// features of a crate that any program of one build asks for.
+    /// Its programs for `target`, in the groups they are built in: cargo
+    /// turns on the features of a crate that any program of one build asks
+    /// for.
     #[must_use]
-    pub const fn builds(self) -> &'static [&'static [Program]] {
+    pub fn builds(self, target: &str) -> &'static [&'static [Program]] {
+        const DESKTOP: &[Program] = &[Program {
+            package: "parties-desktop",
+            binary: "parties",
+        }];
         match self {
+            // On a Mac the user puts the client in its place themselves.
+            Self::Client if is_apple(target) => &[DESKTOP],
             Self::Client => &[
-                &[Program {
-                    package: "parties-desktop",
-                    binary: "parties",
-                }],
+                DESKTOP,
                 &[Program {
                     package: "parties-setup",
                     binary: "parties-setup",
@@ -104,6 +109,11 @@ impl Product {
             ]],
         }
     }
+}
+
+/// Whether programs for `target` run on a system of Apple's.
+fn is_apple(target: &str) -> bool {
+    target.contains("-apple-")
 }
 
 /// The files of a product, not written yet.
@@ -127,7 +137,7 @@ pub fn papers(product: Product, target: &str) -> Result<Papers, ReleaseError> {
     let toolchain = Toolchain::of(&root)?;
     let mut everything = Linked::default();
     let mut boms = Vec::new();
-    for programs in product.builds() {
+    for programs in product.builds(target) {
         let packages: Vec<_> = programs.iter().map(|program| program.package).collect();
         let linked = graph::read(&root, &packages, target)?;
         for program in *programs {

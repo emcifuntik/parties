@@ -5,7 +5,7 @@
 //! |---|---|---|
 //! | `keygen`, `public-key` | [`key`] | On the machine that keeps the release key |
 //! | `windows` | [`windows`] | On a Windows build machine, without the release key |
-//! | `macos-app` | [`macos`] | On a Mac |
+//! | `macos-app`, `macos-image` | [`macos`] | On a Mac |
 //! | `licences` | [`licences`] | Where the sources are: a workflow, or an image being built |
 //! | `manifest`, `verify` | [`feed`] | Where the release key is; `verify` anywhere |
 //!

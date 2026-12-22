@@ -316,10 +316,20 @@ all of it by itself.
 into `Parties.app` with its `Info.plist` and icon
 (`apps/parties-release/res`) and signs it with the hardened runtime and two
 entitlements, the microphone and the camera. The identifier is the one of
-the 1.x client, `org.parties.client`. Without `--sign-with <IDENTITY>` the
-signature is an ad hoc one, for the machine it is made on: enough to try the
-client, and no release. Still to come are the disk image, the
-notarisation, the updates and the licence notices for this target.
+the 1.x client, `org.parties.client`. The licence and the notices for the
+kind of Mac the executable is for are in its resources. Without
+`--sign-with <IDENTITY>` the signature is an ad hoc one, for the machine it is
+made on: enough to try the client, and no release.
+
+`parties-release macos-image` takes the same and makes the disk image people
+download, `parties-<version>-macos-arm64.dmg`, with the bundle beside a link to
+the Applications folder, and the bill of materials next to it. The image of the
+client was 19 MB (2026-12-22). With an identity it is signed as well, and with
+`--notarise-with <PROFILE>` Apple looks at it and its ticket is stapled to it.
+The profile is made once with `xcrun notarytool store-credentials`, so no
+password is on a command line. Signing with a Developer ID and the notarisation
+were never run: they need the certificate and the account. Still to come are
+the updates and the workflow that makes the image.
 
 ## 6. Update channel
 

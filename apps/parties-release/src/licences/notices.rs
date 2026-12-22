@@ -57,7 +57,7 @@ pub fn write(product: Product, target: &str, parts: &[Part]) -> String {
          work under a permissive one.\n\n\
          First comes the list, with the numbers of the licence texts of each entry;\n\
          then the texts.\n{list}",
-        product.title()
+        product.title(target)
     );
     let line = "=".repeat(78);
     for (at, (text, users)) in texts.iter().enumerate() {
