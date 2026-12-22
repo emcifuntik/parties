@@ -8,11 +8,11 @@
 
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use lurq::{
-    app::events::MouseEvent,
+    app::events::{KeyboardEvent, MouseEvent},
     components::TextInputController,
     core::{ElementRef, Signal},
     images::ImageData,
@@ -488,9 +488,6 @@ struct Inner {
     /// How often the emoji picker was opened: each opening is a picker
     /// of its own ([`ShellModel::emoji_opening`]).
     emoji_openings: AtomicU64,
-    /// The text field of the dialog on show, where it has one: the
-    /// keyboard goes there as the dialog opens.
-    dialog_field: ElementRef,
     /// The buttons of the window in the title bar, in the order of
     /// [`WindowButton`].
     window_buttons: [ElementRef; 3],
@@ -498,6 +495,17 @@ struct Inner {
     /// toolkit knows the field for something that opens a list
     /// ([`ShellModel::closed_list_signal`]).
     list_closed: Signal<bool>,
+    /// Whether the last thing a person did was a key, and not a press of
+    /// the mouse ([`ShellModel::pressed`]).
+    by_key: AtomicBool,
+    /// Whether the dialog on show, or the menu of a message, was opened by
+    /// a key: it gives the keyboard back to what opened it.
+    layer_by_key: AtomicBool,
+    /// Counts the clicks that took the keyboard from what had it
+    /// ([`ShellModel::let_go`]).
+    let_go: Signal<u64>,
+    /// How much of it was carried out ([`ShellModel::lets_go`]).
+    let_go_seen: AtomicU64,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -702,9 +710,12 @@ impl ShellModel {
                 composer: TextInputController::new(),
                 emoji_anchor: ElementRef::new(),
                 emoji_openings: AtomicU64::new(0),
-                dialog_field: ElementRef::new(),
                 window_buttons: core::array::from_fn(|_| ElementRef::new()),
                 list_closed: Signal::new(false),
+                by_key: AtomicBool::new(false),
+                layer_by_key: AtomicBool::new(false),
+                let_go: Signal::new(0),
+                let_go_seen: AtomicU64::new(0),
             }),
         }
     }
@@ -726,12 +737,82 @@ impl ShellModel {
     /// A click handler for a control:
     /// `on_click(model.command(Command::ToggleMute))`. The click stops at the
     /// control, so a clickable row around it does not act as well.
+    ///
+    /// A click of the mouse also takes the keyboard from the text field it
+    /// was in; one that Enter or Space made leaves it on the control.
     pub fn command(&self, command: Command) -> impl Fn(MouseEvent) + Send + Sync + 'static {
         let model = self.clone();
         move |event: MouseEvent| {
             event.stop_propagation();
+            model.pressed(&event);
+            model.let_go(&event);
             model.dispatch(command.clone());
         }
+    }
+
+    /// Notes what pressed a control: what opens after it takes the
+    /// keyboard only if a key opened it. Every click handler that is not a
+    /// [`Self::command`] and opens or closes something says so.
+    pub(crate) fn pressed(&self, event: &MouseEvent) {
+        self.inner
+            .by_key
+            .store(event.from_keyboard, Ordering::Relaxed);
+    }
+
+    /// Notes that a key went down.
+    pub(crate) fn key_pressed(&self) {
+        self.inner.by_key.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether `event`, a key pressed while no text field has the keyboard,
+    /// is one of the global shortcuts, which the platform reads by itself,
+    /// or an answer to the Hotkeys page that asks for one. Nothing in the
+    /// window reacts to such a key.
+    pub(crate) fn is_shortcut(&self, event: &KeyboardEvent) -> bool {
+        let signals = &self.inner.signals;
+        let talking = signals
+            .me
+            .with_untracked(|me| me.room.is_some())
+            .then(|| signals.voice.with_untracked(|voice| voice.input_mode));
+        let asks = signals
+            .switcher
+            .with_untracked(|switcher| switcher.view == View::Settings);
+        signals.hotkeys.with_untracked(|hotkeys| {
+            (asks && hotkeys.capturing.is_some()) || hotkeys.claim(event, talking)
+        })
+    }
+
+    /// Whether the last thing a person did was a key ([`Self::pressed`]).
+    pub(crate) fn pressed_by_key(&self) -> bool {
+        self.inner.by_key.load(Ordering::Relaxed)
+    }
+
+    /// Takes the keyboard from whatever has it, after a click of the mouse:
+    /// a control is no text field, and what is typed after a click on one
+    /// is not for the field the caret was in. Nothing after a key.
+    pub(crate) fn let_go(&self, event: &MouseEvent) {
+        if !event.from_keyboard {
+            self.inner.let_go.update(|count| *count += 1);
+        }
+    }
+
+    /// Whether a key opened the dialog on show, or the menu of a message.
+    pub(crate) fn layer_by_key(&self) -> bool {
+        self.inner.layer_by_key.load(Ordering::Relaxed)
+    }
+
+    /// Whether the keyboard was let go of ([`Self::let_go`]) since this was
+    /// asked last. The shell follows it and carries it out.
+    pub(crate) fn lets_go(&self) -> bool {
+        let now = self.inner.let_go.get();
+        self.inner.let_go_seen.swap(now, Ordering::Relaxed) != now
+    }
+
+    /// Takes back [`Self::let_go`] for a press on what lies over the control
+    /// that let go: it hears the press as well.
+    pub(crate) fn hold_on(&self) {
+        let seen = self.inner.let_go_seen.load(Ordering::Relaxed);
+        self.inner.let_go.set(seen);
     }
 
     /// A click handler for a control of the party's settings.
@@ -878,11 +959,20 @@ impl ShellModel {
     /// `signals` to `state` is something after which the user goes on
     /// typing: an answer or an edit begun or given up, another channel, a
     /// file attached or taken off, a dialog or the menu of a message
-    /// closed.
+    /// closed. A dialog or a menu that a key opened gives the keyboard back
+    /// to what opened it instead.
     fn follow_typing(&self, state: &ShellState) {
         let signals = &self.inner.signals;
-        let dialog_closed = self.dialog_open_untracked() && state.dialog().is_none();
-        let menu_closed = signals.message_menu_open.get_untracked() && state.chat.menu.is_none();
+        let dialog_open = self.dialog_open_untracked();
+        let menu_open = signals.message_menu_open.get_untracked();
+        let gives_back = self.inner.layer_by_key.load(Ordering::Relaxed);
+        let dialog_closed = dialog_open && state.dialog().is_none() && !gives_back;
+        let menu_closed = menu_open && state.chat.menu.is_none() && !gives_back;
+        if (!dialog_open && state.dialog().is_some()) || (!menu_open && state.chat.menu.is_some()) {
+            self.inner
+                .layer_by_key
+                .store(self.pressed_by_key(), Ordering::Relaxed);
+        }
         let mode_changed = signals
             .composer_mode
             .with_untracked(|mode| *mode != ComposerMode::of(&state.chat));
@@ -1486,7 +1576,7 @@ impl ShellModel {
             WayOut::Popup(popup) => {
                 self.popup_signal(popup).set(false);
                 // The menu of a message was in the way of the text.
-                if popup == Popup::MessageMenu {
+                if popup == Popup::MessageMenu && !self.layer_by_key() {
                     self.focus_composer();
                 }
                 KeyOutcome::Done
@@ -1547,13 +1637,6 @@ impl ShellModel {
             return None;
         }
         self.snapshot().dialog()
-    }
-
-    /// The text field of the dialog on show: the dialog's field gives
-    /// itself this reference, and the dialog layer sends the keyboard
-    /// there as the dialog opens.
-    pub fn dialog_field(&self) -> ElementRef {
-        self.inner.dialog_field.clone()
     }
 
     /// A button of the window in the title bar. A press on one is never

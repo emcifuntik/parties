@@ -33,9 +33,19 @@ const BEFORE: &[&str] = &[
 const ALLOWED: &[&str] = &[
     // The keys as the toolkit names them.
     "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
     "ArrowUp",
+    "Backspace",
+    "ContextMenu",
+    "Delete",
+    "Digit",
+    "End",
     "Enter",
     "Escape",
+    "Home",
+    "PageDown",
+    "PageUp",
     "Tab",
     // Names: of the program, of formats, of the parts of a system.
     "Parties",

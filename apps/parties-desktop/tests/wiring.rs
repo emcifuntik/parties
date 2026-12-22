@@ -194,7 +194,7 @@ fn shown_keys(shell: &Shell, action: model::HotkeyAction) -> Option<String> {
         .model()
         .hotkeys()
         .shortcut(action)
-        .and_then(|shortcut| shortcut.keys.clone())
+        .and_then(|shortcut| shortcut.keys.as_ref().map(model::KeyChord::label))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

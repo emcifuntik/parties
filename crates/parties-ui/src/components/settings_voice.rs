@@ -18,13 +18,14 @@
 //! touched by it.
 
 use lurq::{
-    components::{Column, Rect, Row, Slider, Spacer, Stack, Text},
+    components::{Button, Column, Rect, Row, Slider, Spacer, Stack, Text},
     core::Signal,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color},
+    node::{Element, color::Color},
 };
 
 use super::{
+    control::{Grouped, Off, Said, control, still},
     icon::{Icon, icon},
     list_popup::opens_list,
     settings::{card, switch},
@@ -77,16 +78,14 @@ pub(crate) fn voice_cards(tokens: &Tokens, model: &ShellModel) -> [Stack; 2] {
 
 /// A neutral button with an icon: in the head of a card, or at the end of a
 /// row.
-pub(crate) fn icon_text_button(tokens: &Tokens, glyph: Icon, label: &str) -> Row {
+pub(crate) fn icon_text_button(tokens: &Tokens, glyph: Icon, label: &str) -> Button {
     let hover = tokens.control_hover.fill;
     surfaced!(
-        Row::new()
+        control(tokens)
             .height(34.0)
             .padding_horizontal(12.0)
             .spacing(7.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .hover_tint(hover),
         tokens.control
     )
@@ -97,19 +96,18 @@ pub(crate) fn icon_text_button(tokens: &Tokens, glyph: Icon, label: &str) -> Row
 /// The button of a device test, in the head of its card: what starts the
 /// test (`idle`), and while the test runs what it says then (`running`),
 /// with its icon in the accent colour and the class `on`.
-fn test_button(tokens: &Tokens, on: bool, idle: (Icon, &str), running: (Icon, &str)) -> Row {
+fn test_button(tokens: &Tokens, on: bool, idle: (Icon, &str), running: (Icon, &str)) -> Button {
     if !on {
         return icon_text_button(tokens, idle.0, idle.1);
     }
     let hover = tokens.control_hover.fill;
     surfaced!(
-        Row::new()
+        control(tokens)
             .class("on")
             .height(34.0)
             .padding_horizontal(12.0)
             .spacing(7.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
             .hovered(move |style| style.background(hover)),
         tokens.control
     )
@@ -137,9 +135,9 @@ pub(crate) fn labelled(tokens: &Tokens, label: &str, read_out: impl Into<Element
 
 /// The value in use, drawn as the closed field of a list: a device here, a
 /// format or a sound on other pages.
-pub(crate) fn device_field(tokens: &Tokens, id: &'static str, glyph: Icon, device: &str) -> Row {
+pub(crate) fn device_field(tokens: &Tokens, id: &'static str, glyph: Icon, device: &str) -> Button {
     surfaced!(
-        Row::new()
+        control(tokens)
             .id(id)
             .width(FILL)
             .height(FIELD)
@@ -157,9 +155,9 @@ pub(crate) fn device_field(tokens: &Tokens, id: &'static str, glyph: Icon, devic
 /// What stands in the place of a device field where there is no device:
 /// the same field, which says so. It has no caret and opens no list:
 /// there is nothing to choose from.
-fn no_device_field(tokens: &Tokens, id: &'static str, glyph: Icon, said: &str) -> Row {
+fn no_device_field(tokens: &Tokens, id: &'static str, glyph: Icon, said: &str) -> Button {
     surfaced!(
-        Row::new()
+        still()
             .id(id)
             .class("no-device")
             .width(FILL)
@@ -174,17 +172,20 @@ fn no_device_field(tokens: &Tokens, id: &'static str, glyph: Icon, said: &str) -
 }
 
 /// A part of the page that has nothing to act on: dimmed, and deaf to the
-/// pointer, as the sound controls of a stream without sound are.
+/// pointer and the keyboard, as the sound controls of a stream without
+/// sound are.
 fn unavailable(part: Column) -> Column {
     part.opacity(UNAVAILABLE)
         .class("inert")
+        .inert(true)
         .pointer_events_none()
 }
 
-/// A slider over `value` from `min` to `max`.
+/// A slider over `value` from `min` to `max`, called `name`. The arrows
+/// move it, Home and End go to its ends.
 pub(crate) fn slider(
     tokens: &Tokens,
-    id: &'static str,
+    (id, name): (&'static str, &str),
     value: Signal<i32>,
     (min, max): (i32, i32),
 ) -> Row {
@@ -197,6 +198,10 @@ pub(crate) fn slider(
         .child(
             Slider::new(value)
                 .range(min, max)
+                .tab_index(0)
+                .id(format!("{id}-slider"))
+                .called(name)
+                .ringed_apart(tokens.focus_ring)
                 .track(move |part| part.height(3.0).rounded(1.5).background(track))
                 .fill(move |part| part.height(3.0).rounded(1.5).background(fill))
                 .thumb(move |part| {
@@ -270,7 +275,7 @@ pub(crate) fn radio_mark(tokens: &Tokens, current: bool) -> Element {
 }
 
 /// One way of opening the microphone, as a card with a radio mark.
-fn mode_card(tokens: &Tokens, model: &ShellModel, mode: InputMode, current: bool) -> Row {
+fn mode_card(tokens: &Tokens, model: &ShellModel, mode: InputMode, current: bool) -> Button {
     let surface = if current {
         Surface {
             radius: RADIUS_CONTROL,
@@ -285,14 +290,13 @@ fn mode_card(tokens: &Tokens, model: &ShellModel, mode: InputMode, current: bool
         InputMode::PushToTalk => "voice-mode-push-to-talk",
     };
     let card = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(current)
             .id(slug)
             .flex(1.0)
             .min_height(MODE_CARD)
             .padding(16.0)
             .spacing(10.0)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SetInputMode(mode))),
         surface
     )
@@ -315,17 +319,16 @@ pub(crate) fn switch_row(
     (title, hint): (&str, &str),
     on: bool,
     command: Command,
-) -> Row {
+) -> Button {
     // What the setting does is a sentence: it wraps where the row is
     // narrow, and the row is as high as it then needs.
-    let row = Row::new()
+    let row = control(tokens)
+        .switched(on)
         .id(id)
         .width(FILL)
         .min_height(SWITCH_ROW)
         .spacing(16.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.command(command))
         .child(
             Column::new()
@@ -399,6 +402,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
             ListField::InputDevice,
             device_field(tokens, "voice-input-device", Icon::Mic, &voice.input_device),
         )
+        .called(msg::voice_input_device())
     };
     // The level and the sensitivity are the microphone's: each is one part
     // of the column, so that it can be shown as not available as a whole.
@@ -426,7 +430,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         .child(Spacer::new().height(11.0))
         .child(slider(
             tokens,
-            "voice-sensitivity",
+            ("voice-sensitivity", msg::voice_sensitivity()),
             model.sensitivity_signal(),
             (VoiceSettings::METER_FLOOR_DB, 0),
         ))
@@ -446,7 +450,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         .child(Spacer::new().height(45.0))
         .child(gate);
 
-    let mut modes = Row::new().width(FILL).spacing(8.0);
+    let mut modes = Row::new().width(FILL).spacing(8.0).arrows();
     for mode in InputMode::ALL {
         modes = modes.child(mode_card(tokens, model, mode, mode == voice.input_mode));
     }
@@ -501,9 +505,7 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     )
     .id("voice-test-microphone");
     let test = if voice.no_microphone {
-        test.opacity(UNAVAILABLE)
-            .class("inert")
-            .pointer_events_none()
+        test.opacity(UNAVAILABLE).off()
     } else {
         test.on_click(model.command(Command::TestMicrophone))
     };
@@ -565,23 +567,26 @@ fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> St
                 Column::new()
                     .child(field_label(tokens, msg::voice_output_device()))
                     .child(Spacer::new().height(LABEL_GAP))
-                    .child(opens_list(
-                        model,
-                        ListField::OutputDevice,
-                        device_field(
-                            tokens,
-                            "voice-output-device",
-                            Icon::Speaker,
-                            &voice.output_device,
-                        ),
-                    )),
+                    .child(
+                        opens_list(
+                            model,
+                            ListField::OutputDevice,
+                            device_field(
+                                tokens,
+                                "voice-output-device",
+                                Icon::Speaker,
+                                &voice.output_device,
+                            ),
+                        )
+                        .called(msg::voice_output_device()),
+                    ),
                 Column::new()
                     .child(labelled(tokens, msg::voice_output_volume(), volume))
                     // The slider is level with the middle of the device field.
                     .child(Spacer::new().height(LABEL_GAP + (FIELD - SLIDER) / 2.0))
                     .child(slider(
                         tokens,
-                        "voice-output-volume",
+                        ("voice-output-volume", msg::voice_output_volume()),
                         model.output_volume_signal(),
                         (0, 100),
                     )),

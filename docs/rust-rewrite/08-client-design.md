@@ -1672,7 +1672,7 @@ most of them in lurq itself:
 | Showing a GPU texture the app already owns | A picture that is already a texture could only be read back, against the rules in [02](02-target-architecture.md) section 10 | Done in lurq (`images::CardFrames`, used since 0.85): a few shared textures by handle, NV12 or two planes, a crop, a lease that ends when the card has finished with a frame, and word of how it draws them, on both renderers. On Windows the window draws the hardware decoders' textures with it (section 6.4); the user's own preview of a captured screen is still read back small (section 5.2.1). On macOS and iOS lurq draws a `CVPixelBuffer` the same way (`images::CvPixelBufferFrames`, in 0.85); the client does not use it yet, because it has no decoder there |
 | One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the card that owns it | Done for the card: `card_frames_adapter` names the adapter that draws, and the decoder is made on it. The devices stay apart; textures cross by shared handle |
 | iOS | A shell with touch, safe areas and the software keyboard | In lurq since 0.85, which names iOS among its systems (`app/winit_shell/ios.rs`). Not tried by us. Ours: a layout for the phone, the audio session, calls in the background |
-| Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | Map that tree to UI Automation on Windows and to the Apple accessibility interfaces |
+| Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | In lurq: map that tree through `accesskit` to UI Automation on Windows and to the Apple accessibility interfaces. Ours is done: every control has its name, role and state (section 6.7) |
 | Tray icon, global hotkeys, native menus on Windows | Not part of the toolkit | Stay in the platform shell |
 | Backdrop blur behind a translucent element | The Glass design blurs what is behind every panel and menu. lurq 0.60 had no backdrop filter; 0.61 has `.backdrop_blur(radius)` on both renderers | In use since 0.61. Checked against a CPU Gaussian: at most 2/255 off, rounded corners and window edges included. When lurq first had it, blurring every glass of this window cost +0.4 ms of work per frame and about twice the GPU time, on every frame. Since [pull request 113](https://github.com/ivanzaida/lurq/pull/113) (in 0.61) a blur is kept while what is behind its glass stays the same; blurring every glass now costs +0.3 ms of work on a frame that changes something (1.4 to 1.7 ms) and a fifth more GPU time (0.19 to 0.23 ms). `parties-ui` still blurs only what floats over content (the menus): panels rest on the smooth backdrop, where the blur changes no pixel by more than 3/255 (the lower edge of the switcher by up to 11/255, the bleeding described below). The blur of an open menu costs 0.05 ms of work on a frame that changes something and nothing measurable on a frame that only moves a hover highlight |
 | Gradient borders | Panels have a border that fades from top to bottom; `Border` takes one colour | Composed today from two clipped rings and two lines (six nodes per panel). An upstream gradient border would remove them |
@@ -1990,8 +1990,9 @@ generic family until their shells are built.
 
 ### 6.3 New for a public product
 
-- **Accessibility:** keyboard navigation everywhere, screen-reader labels,
-  contrast checked against the tokens, reduced-motion setting.
+- **Accessibility:** the keyboard reaches everything the mouse does, every
+  control has a name, the contrast of the tokens is held by a test, and
+  motion can be reduced (section 6.7). A screen reader is not served yet.
 - **Localisation:** every text is a message in `l10n/` (Fluent), with English
   as the only language so far ([16](16-translation.md) is for translators,
   D-40 has the reasons). `parties-l10n` reads the messages, and
@@ -2754,7 +2755,9 @@ has four parts, three of them pure:
   dialog, when it has one that is safe to press blind: a question that
   removes something ("Kick…?", "Trust this key?") has none. Components
   have no Escape handlers of their own. While a dialog is open the
-  keyboard is its own: its first field has the caret, or nothing has.
+  keyboard is its own: its first field has the caret; without a field the
+  first Tab, or the key that opened the dialog, goes to the control it
+  starts with (section 6.7).
   A press on a second list while one is open opens the second in the same
   press, and a press on a button of the title bar is taken whatever is
   open: the close button ends the client with one press.
@@ -2867,7 +2870,7 @@ Where each applies:
 |---|---|
 | The pointer over a row, a button, a tile, a tab | The fill blends in and out (`hover_fill`, `hover_tint`), 140 ms |
 | A press on anything that can be clicked | It dims to 72% while held (`pressable`) |
-| The keyboard on a control it can stand on | A ring fades in around it (`ringed`) |
+| The keyboard on a control | A ring fades in on it (`ringed`); a click of the mouse never shows one (section 6.7) |
 | A switch | The thumb slides and the track blends, both in 220 ms on the same curve; a second click turns it where it is. One function draws every switch (`settings::switch`) |
 | A check box, a radio mark | The fill and the border blend, the tick fades and grows from 60%, the dot fades. One function each (`settings::check_mark`, `settings_voice::radio_mark`) for every place that ticks: the first run, the trust dialog, the roles of a member; the mark of the chosen source in the share dialog fades the same way |
 | The colour of a text | Every text blends from the colour it had to the one a render gives it, in 140 ms: the name of the channel that becomes current, a label that is turned off, a value that turns into a warning |
@@ -2896,7 +2899,8 @@ switch of Settings > Appearance kept with the other appearance settings
 (`appearance.reduce_motion`, off by default); the switch can only add to
 what the system says. Then nothing slides, grows or scales. What lies over
 the window (a dialog, a menu, the controls of a stream) and a view or a
-page fade in 140 ms; what is part of the layout (a side panel, a notice, a
+page fade in 140 ms; the wheel of a mouse scrolls in one step (the toolkit
+glides otherwise, and is told of the switch too); what is part of the layout (a side panel, a notice, a
 row, a tile, the thumb of a switch) is there or gone at once. Colours
 still blend: a blend is no motion. The headless tests of every other file
 run in this mode, so what they find after a pass is where it stays.
@@ -3088,8 +3092,97 @@ The end-to-end runner audits the running client at the smallest size,
 1280 x 720, 1600 x 900, 2160 x 1350 and maximised.
 
 What the scale of the system changes is the number of logical pixels:
-a 4K screen at 200% is the window at 1920 x 1080. Text at twice its size
-inside an unchanged window is not something lurq offers yet.
+a 4K screen at 200% is the window at 1920 x 1080. Larger text inside an
+unchanged window is another matter (section 6.7).
+
+### 6.7 The keyboard, names and contrast
+
+**One building block.** `components/control.rs` makes every control:
+`control()` is a stop of Tab that Enter and Space press, `filled()` the
+same on the accent, `stop()` one that does not look like a button.
+`arrows()`, `menu_arrows()` and `grid()` make one stop of Tab of a list, a
+menu or a set of choices; `hangs()` is what every menu and list of a field
+opens with; `dragged()` gives what is dragged its arrows; `named()` ends
+the chain of a control that shows no text. A component makes no button of
+the toolkit's by itself.
+
+Two tests walk every fixture screen, dialog and menu at two sizes
+(`tests/keyboard.rs`). One clicks everything that answers a click, then
+goes through the same screen with Tab and the arrows and presses each
+stop: a command only the mouse can send fails it. The other fails for a
+stop without a name.
+
+**The keys.**
+
+| Where | Key | What it does |
+|---|---|---|
+| Anywhere | Tab, Shift+Tab | To the next or the previous control, in the order the window is read. A list, a menu, the tabs of a page and a set of choices are one stop |
+| | Enter, Space | Press the control |
+| | Escape | Closes the topmost thing that is open, one at a time, and gives the keyboard back to what opened it |
+| | Menu key, Shift+F10 | The menu of a voice room, a text channel or a message |
+| A list, tabs, choices | Arrows | To the next or the previous |
+| | Home, End, Page Up, Page Down | To the ends, or a page on |
+| Rows with several controls (parties, messages, channels of the settings, emoji) | Up, Down | To the row above or below, at the same place in it |
+| | Left, Right | Along the row |
+| A menu, the list of a field | Up, Down | Through the rows, from the end round to the beginning |
+| | A letter | To the next row that begins with it |
+| A dialog | Enter | Its default button, unless a button has the keyboard. A question about what cannot be undone has no default, and starts on the button that leaves |
+| The composer | Enter, Shift+Enter | Sends; a new line |
+| | Up, Down, Enter, Tab, Escape | In the list of mentions: choose, take, close |
+| The search of the emoji | Down | Into the emoji |
+| Your own name in a room | Enter, F2 | Renames you in this party |
+| A slider | Arrows, Home, End | Moves it; to its ends |
+| A picture that is being adjusted | Arrows | Move it; the slider under it zooms |
+| The camera over a stream | Arrows | To another corner |
+| A popped-out stream | Tab | Shows its controls |
+| | Arrows, Shift+arrows | Move the window; change its size |
+| Channels and roles in the party's settings | Move up, Move down | In the menu of a channel, and beside the name of a role: what dragging does |
+| While talking | The shortcuts of Settings > Hotkeys | Work whatever has the keyboard |
+
+**The ring** shows only while the last thing a person used was the
+keyboard. A click never gives a control the focus, and it takes the focus
+from the field the caret was in, so a key typed after a click presses
+nothing. A menu or a dialog that the mouse opened leaves the focus where it
+is; the first arrow or Tab goes into it. The ring lies inside the edge of
+its control, because a list cuts off what reaches out of it. Without the
+keyboard the window draws what it drew before.
+
+**Shortcuts against buttons.** The platform reads a global shortcut by
+itself, so the window hears the same key as well. The root of the window
+drops a key that belongs to a shortcut in force, before any control sees
+it, unless a text field has the keyboard. Push to talk and push to mute are
+in force in a room and in their own mode only. Somebody who talks with
+Space presses buttons with Enter during a call.
+
+**Names.** A control that shows no text is called by a message of
+`l10n/en/ui/controls.ftl`, which its tooltip shows after a rest of the
+pointer and at once under the keyboard. The name, the role and the state
+(on, open, chosen, off) stand on the element under the keys of the
+toolkit's semantic tree. They are there only in a build with the feature
+`mcp`; lurq drops them otherwise.
+
+**Contrast.** `tests/contrast.rs` finds the ground under every text and
+icon the fixtures draw, in the eight lights, and asks for WCAG 2.2 AA: 4.5
+for a text, 3 for a large one, an icon, the mark or the thumb of a control
+and the ring. Glass is measured as what is drawn under it. A control that is off is
+dimmed as a whole, which WCAG exempts. Two edges are fainter than 3 to 1 and
+were left as they are, because more than the edge tells what they are: the
+outline of a field (1.6 to 1; it has a label, a placeholder or an icon) and
+the track of a switch that is off (1.7 to 1; its knob is white).
+
+**Colour alone** still tells one state from another at the dot of a
+presence: online, idle and do not disturb have one shape. The word stands
+in the profile card, and beside a member who is in no room.
+
+**Larger text and high contrast** of Windows are not followed. lurq fills
+the size of the text in from the system on iOS only, and takes high
+contrast for "light", which this client has no theme for.
+`Theme::set_text_scale` would scale every text of `theme::typography` but
+that of the input fields. The rows, buttons and dialogs have fixed heights
+and would have to grow with it: with nothing else changed, texts leave
+their boxes or are cut short on 39 of the 85 fixture screens at 125% (13
+at 100%, those with the longest names a party admits) and on every screen
+at 200%.
 
 ## 7. Platform shells
 

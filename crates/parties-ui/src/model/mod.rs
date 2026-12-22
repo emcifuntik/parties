@@ -48,7 +48,7 @@ pub use self::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
         RoomPreview, TrustDialog, TrustKind,
     },
-    hotkeys::{HotkeyAction, HotkeyClash, Hotkeys, KeyName, Shortcut},
+    hotkeys::{HotkeyAction, HotkeyClash, Hotkeys, KeyChord, KeyName, Shortcut},
     inset::{CameraInset, Corner, InsetFrame, InsetMargins},
     key_dialog::{
         HardwareKeyName, KEY_INTERFACE_NEEDED, KeyDialog, KeyFault, KeyLinkState, KeyPin,

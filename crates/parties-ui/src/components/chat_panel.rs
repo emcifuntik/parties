@@ -4,7 +4,7 @@ use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Placement, Popup, Rect, Row, Stack, Text},
+    components::{Button, Column, Placement, Rect, Row, Stack, Text},
     core::ElementRef,
     layout::{
         Alignment,
@@ -17,6 +17,7 @@ use super::{
     Arrivals,
     chat_drawer::{drawer_layer, lit, over},
     composer::Composer,
+    control::{Grouped, Named, hangs},
     emoji_picker::{self, EmojiPickerView},
     icon::{Icon, icon},
     icon_button, menu_above, menu_below,
@@ -27,6 +28,7 @@ use super::{
 use crate::{
     commands::Command,
     model::{ChannelId, Chat, ChatDrawer, EmojiTarget, MessageId},
+    msg,
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
 };
@@ -103,11 +105,13 @@ impl Component for ChatPanel {
         // The menu of a message hangs under it, from its left edge.
         if let Some(entry) = chat.menu.and_then(|id| chat.message(id)) {
             column = column.child(
-                Popup::new(
+                hangs(
+                    ctx,
+                    &model,
                     self.menu.clone(),
+                    model.message_menu_signal(),
                     menu_below(&tokens, message_menu(&tokens, &model, &chat, entry)),
                 )
-                .open_signal(model.message_menu_signal())
                 .placement(Placement::BottomStart)
                 .offset(48.0, 4.0),
             );
@@ -124,16 +128,26 @@ impl Component for ChatPanel {
                         model.clone(),
                     ));
             let popup = match target {
-                EmojiTarget::Draft => Popup::new(model.emoji_anchor(), menu_above(&tokens, picker))
-                    .placement(Placement::TopEnd)
-                    .offset(0.0, EMOJI_LIFT),
-                EmojiTarget::Reaction(_) => {
-                    Popup::new(self.menu.clone(), menu_below(&tokens, picker))
-                        .placement(Placement::BottomStart)
-                        .offset(48.0, 4.0)
-                }
+                EmojiTarget::Draft => hangs(
+                    ctx,
+                    &model,
+                    model.emoji_anchor(),
+                    model.emoji_open_signal(),
+                    menu_above(&tokens, picker),
+                )
+                .placement(Placement::TopEnd)
+                .offset(0.0, EMOJI_LIFT),
+                EmojiTarget::Reaction(_) => hangs(
+                    ctx,
+                    &model,
+                    self.menu.clone(),
+                    model.emoji_open_signal(),
+                    menu_below(&tokens, picker),
+                )
+                .placement(Placement::BottomStart)
+                .offset(48.0, 4.0),
             };
-            column = column.child(popup.open_signal(model.emoji_open_signal()));
+            column = column.child(popup);
         }
         // A list of the header lies over the messages and the composer.
         let layer = chat
@@ -153,6 +167,7 @@ impl Component for ChatPanel {
 fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) -> Row {
     let action = |glyph: Icon| {
         icon_button(
+            tokens,
             glyph,
             18.0,
             tokens.text_secondary,
@@ -164,6 +179,7 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
     let members = if members_open {
         surfaced!(
             icon_button(
+                tokens,
                 Icon::Members,
                 18.0,
                 tokens.text,
@@ -204,6 +220,7 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
             Row::new()
                 .spacing(4.0)
                 .align_items(Alignment::Center)
+                .arrows()
                 .child(
                     header_list(
                         tokens,
@@ -211,7 +228,8 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                         matches!(chat.drawer, Some(ChatDrawer::Pinned(_))),
                     )
                     .id("chat-pinned")
-                    .on_click(model.command(Command::TogglePinned)),
+                    .on_click(model.command(Command::TogglePinned))
+                    .named(msg::control_pinned()),
                 )
                 .child(
                     header_list(
@@ -220,12 +238,14 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                         matches!(chat.drawer, Some(ChatDrawer::Search(_))),
                     )
                     .id("chat-search")
-                    .on_click(model.command(Command::ToggleSearch)),
+                    .on_click(model.command(Command::ToggleSearch))
+                    .named(msg::control_search()),
                 )
                 .child(
                     members
                         .id("chat-members")
-                        .on_click(model.command(Command::ToggleMembersPanel)),
+                        .on_click(model.command(Command::ToggleMembersPanel))
+                        .named(msg::control_members()),
                 ),
         )
 }
@@ -257,6 +277,6 @@ pub(crate) fn header_topic(tokens: &Tokens, id: &str, topic: &str) -> Row {
 }
 
 /// A header button that opens a list: lit while its list is open.
-fn header_list(tokens: &Tokens, button: Row, open: bool) -> Row {
+fn header_list(tokens: &Tokens, button: Button, open: bool) -> Button {
     if open { lit(tokens, button) } else { button }
 }

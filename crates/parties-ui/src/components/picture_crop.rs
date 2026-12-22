@@ -16,6 +16,7 @@ use lurq::{
 };
 
 use super::{
+    control::{Named, Off, control, dragged},
     icon::{Icon, icon},
     icon_button,
     party_settings::{BUTTON, plain_button, primary_button},
@@ -46,6 +47,8 @@ const CIRCLE: f32 = 320.0;
 const FRAME_LEAST: f32 = 200.0;
 /// The line that draws the round frame.
 const RING: f32 = 2.0;
+/// How far an arrow moves the picture under the frame.
+const KEY_STEP: f32 = 8.0;
 /// The minus and the plus at the ends of the slider.
 const STEP_BUTTON: f32 = 20.0;
 /// The sizes the result is shown in: the identity card, a row of the
@@ -157,64 +160,74 @@ fn picture(crop: &PictureCrop, square: f32, origin: f32) -> Stack {
 
 /// The picture under the round frame. What the frame leaves out is dimmed,
 /// so the picture is drawn twice: dimmed in the square, and as it is in
-/// the circle. Dragging moves the picture under the frame.
-fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop, side: f32) -> Stack {
+/// the circle. Dragging moves the picture under the frame, and so do the
+/// arrows.
+fn frame(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop, side: f32) -> Element {
     let inset = (FRAME - CIRCLE) / 2.0;
     let circle = side - 2.0 * inset;
     let (zoom, center) = (model.crop_zoom_signal(), model.crop_center_signal());
-    let dragged = crop.clone();
-    Stack::new()
-        .id("crop-frame")
-        .size(side, side)
-        .rounded(RADIUS_CONTROL)
-        .background(tokens.crop_backdrop)
-        .clip()
-        .cursor(CursorIcon::Move)
-        .on_drag_move(move |event: DragEvent| {
-            // The render that captured `dragged` may be a move behind: the
-            // signals say where the picture is now.
-            let now = dragged
-                .clone()
-                .at(zoom.get_untracked(), center.get_untracked());
-            center.set(now.dragged((event.delta_x, event.delta_y), circle));
-        })
-        .child(picture(crop, circle, inset))
-        .child(
-            Rect::new(side, side)
-                .absolute(0.0, 0.0, side, side)
-                .background(tokens.crop_dim)
-                .pointer_events_none(),
-        )
-        .child(
-            Stack::new()
-                .id("crop-circle")
-                .absolute(inset, inset, circle, circle)
-                .rounded(circle / 2.0)
-                .clip()
-                .pointer_events_none()
-                .child(picture(crop, circle, 0.0).id("crop-picture")),
-        )
-        .child(
-            Rect::new(circle, circle)
-                .absolute(inset, inset, circle, circle)
-                .rounded(circle / 2.0)
-                .border_inside(RING, tokens.crop_ring)
-                .pointer_events_none(),
-        )
-        .child(
-            Rect::new(side, side)
-                .absolute(0.0, 0.0, side, side)
-                .rounded(RADIUS_CONTROL)
-                .border_inside(1.0, tokens.image_border)
-                .pointer_events_none(),
-        )
+    let picture_now = {
+        // The render that captured the crop may be a move behind: the
+        // signals say where the picture is now.
+        let (crop, zoom, center) = (crop.clone(), zoom, center.clone());
+        move || {
+            crop.clone()
+                .at(zoom.get_untracked(), center.get_untracked())
+        }
+    };
+    let (by_key, key_center) = (picture_now.clone(), center.clone());
+    dragged(tokens, Stack::new(), move |right, down| {
+        let by = (right * KEY_STEP, down * KEY_STEP);
+        key_center.set(by_key().dragged(by, circle));
+    })
+    .id("crop-frame")
+    .size(side, side)
+    .rounded(RADIUS_CONTROL)
+    .background(tokens.crop_backdrop)
+    .clip()
+    .cursor(CursorIcon::Move)
+    .on_drag_move(move |event: DragEvent| {
+        center.set(picture_now().dragged((event.delta_x, event.delta_y), circle));
+    })
+    .child(picture(crop, circle, inset))
+    .child(
+        Rect::new(side, side)
+            .absolute(0.0, 0.0, side, side)
+            .background(tokens.crop_dim)
+            .pointer_events_none(),
+    )
+    .child(
+        Stack::new()
+            .id("crop-circle")
+            .absolute(inset, inset, circle, circle)
+            .rounded(circle / 2.0)
+            .clip()
+            .pointer_events_none()
+            .child(picture(crop, circle, 0.0).id("crop-picture")),
+    )
+    .child(
+        Rect::new(circle, circle)
+            .absolute(inset, inset, circle, circle)
+            .rounded(circle / 2.0)
+            .border_inside(RING, tokens.crop_ring)
+            .pointer_events_none(),
+    )
+    .child(
+        Rect::new(side, side)
+            .absolute(0.0, 0.0, side, side)
+            .rounded(RADIUS_CONTROL)
+            .border_inside(1.0, tokens.image_border)
+            .pointer_events_none(),
+    )
+    .named(msg::control_crop_frame())
 }
 
 /// The zoom: a step out, the slider, a step in, and back to the whole
 /// picture.
 fn zoom_row(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Row {
-    let step = |id: &'static str, glyph: Icon, by: i32| {
+    let step = |id: &'static str, name: &str, glyph: Icon, by: i32| {
         icon_button(
+            tokens,
             glyph,
             14.0,
             tokens.text_muted,
@@ -224,10 +237,11 @@ fn zoom_row(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Row {
         )
         .id(id)
         .on_click(model.command(Command::NudgeCropZoom(by)))
+        .named(name)
     };
     let adjusted = crop.adjusted();
     let reset = surfaced!(
-        Row::new()
+        control(tokens)
             .id("crop-reset")
             .size(BUTTON, BUTTON)
             .align_items(Alignment::Center)
@@ -239,32 +253,40 @@ fn zoom_row(tokens: &Tokens, model: &ShellModel, crop: &PictureCrop) -> Row {
     let reset: Element = if adjusted {
         let hover = tokens.control_hover.fill;
         reset
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .hover_tint(hover)
             .on_click(model.command(Command::ResetCrop))
-            .into()
+            .named(msg::control_reset_crop())
     } else {
         // Nothing was adjusted: nothing to take back.
-        reset.class("inert").into()
+        reset.off().into()
     };
     Row::new()
         .width(FILL)
         .height(BUTTON)
         .align_items(Alignment::Center)
-        .child(step("crop-zoom-out", Icon::Minus, -PictureCrop::ZOOM_STEP))
+        .child(step(
+            "crop-zoom-out",
+            msg::control_zoom_out(),
+            Icon::Minus,
+            -PictureCrop::ZOOM_STEP,
+        ))
         .child(Spacer::new().width(8.0))
         .child(
             slider(
                 tokens,
-                "crop-zoom",
+                ("crop-zoom", msg::control_zoom()),
                 model.crop_zoom_signal(),
                 (PictureCrop::ZOOM_MIN, PictureCrop::ZOOM_MAX),
             )
             .flex(1.0),
         )
         .child(Spacer::new().width(8.0))
-        .child(step("crop-zoom-in", Icon::Plus, PictureCrop::ZOOM_STEP))
+        .child(step(
+            "crop-zoom-in",
+            msg::control_zoom_in(),
+            Icon::Plus,
+            PictureCrop::ZOOM_STEP,
+        ))
         .child(Spacer::new().width(10.0))
         .child(reset)
 }

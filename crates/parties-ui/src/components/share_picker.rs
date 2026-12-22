@@ -5,14 +5,15 @@
 //! [`SIZE`] and [`content`] give the dialog layer what it needs.
 
 use lurq::{
-    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
+    components::{Button, Column, Rect, Row, ScrollVertical, Spacer, Stack, TextOverflow},
     images::ImageData,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
     ui::{Length, PictureFit},
 };
 
 use super::{
+    control::{Grouped, InGrid, Named, Off, Said, control, grid, grid_row},
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -79,7 +80,8 @@ fn tabs(tokens: &Tokens, model: &ShellModel, current: ShareKind) -> Row {
             .height(36.0)
             .padding(3.0)
             .spacing(2.0)
-            .align_items(Alignment::Center),
+            .align_items(Alignment::Center)
+            .arrows(),
         tokens.field
     );
     for kind in ShareKind::ALL {
@@ -89,14 +91,13 @@ fn tabs(tokens: &Tokens, model: &ShellModel, current: ShareKind) -> Row {
         } else {
             tokens.text_secondary
         };
-        let tab = Row::new()
+        let tab = control(tokens)
+            .shows_page(chosen)
             .id(format!("share-tab-{}", kind.slug()))
             .height(30.0)
             .padding_horizontal(10.0)
             .spacing(8.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SetShareKind(kind)))
             .child(icon(kind_icon(kind), 15.0, color))
             .child(text(TextRole::Label, color, kind.label()));
@@ -144,7 +145,13 @@ fn icon_alone(tokens: &Tokens, id: u32, application: ImageData) -> Row {
         .child(pixels(application).size_px(ICON_ALONE, ICON_ALONE))
 }
 
-fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool) -> Stack {
+fn tile(
+    tokens: &Tokens,
+    model: &ShellModel,
+    source: &ShareSource,
+    chosen: bool,
+    (line, place): (usize, usize),
+) -> Stack {
     // What the source shows right now, taken while the dialog is open;
     // else the picture the state carries; else the icon of its
     // application; else the outline of a window.
@@ -198,33 +205,38 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
         tokens.control
     };
     let card = surfaced!(
-        Column::new()
+        control(tokens)
+            .radio(chosen)
+            .cell(line, place)
             .width(FILL)
             .height(FILL)
             .padding(6.0)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SelectShareSource(source.id))),
         surface
     )
     .child(
-        Row::new()
-            .width(FILL)
-            .height(PREVIEW)
-            .rounded(RADIUS_CHIP)
-            .clip()
-            .child(picture),
-    )
-    .child(Spacer::new().height(10.0))
-    .child(
         Column::new()
             .width(FILL)
-            .padding_horizontal(6.0)
-            .spacing(2.0)
-            .child(title)
+            .height(FILL)
             .child(
-                text(TextRole::Caption, tokens.text_muted, &source.detail)
-                    .id(format!("share-source-{}-detail", source.id)),
+                Row::new()
+                    .width(FILL)
+                    .height(PREVIEW)
+                    .rounded(RADIUS_CHIP)
+                    .clip()
+                    .child(picture),
+            )
+            .child(Spacer::new().height(10.0))
+            .child(
+                Column::new()
+                    .width(FILL)
+                    .padding_horizontal(6.0)
+                    .spacing(2.0)
+                    .child(title)
+                    .child(
+                        text(TextRole::Caption, tokens.text_muted, &source.detail)
+                            .id(format!("share-source-{}-detail", source.id)),
+                    ),
             ),
     );
     let card = if chosen { card } else { card.hover_tint(hover) };
@@ -256,13 +268,13 @@ fn tile(tokens: &Tokens, model: &ShellModel, source: &ShareSource, chosen: bool)
 /// empty. Every source is listed: past six the grid scrolls, and so it
 /// does where a low window leaves it less than its two rows (`height`
 /// is what the dialog has, [`size`]).
-fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker, dialog: f32) -> Column {
+fn sources(tokens: &Tokens, model: &ShellModel, picker: &SharePicker, dialog: f32) -> Column {
     let listed = picker.listed();
     let two_rows = TILE.1 * 2.0 + GAP;
     let height = two_rows - (SIZE.1 - dialog).max(0.0);
-    let grid = Column::new().id("share-grid").width(FILL).height(height);
+    let place = Column::new().id("share-grid").width(FILL).height(height);
     if listed.is_empty() {
-        return grid.child(
+        return place.child(
             Row::new()
                 .id("share-empty")
                 .width(FILL)
@@ -276,21 +288,25 @@ fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker, dialog: f32) 
                 )),
         );
     }
-    let mut rows = Column::new().width(FILL).spacing(GAP);
-    for row in listed.chunks(PER_ROW) {
-        let mut line = Row::new().width(FILL).height(TILE.1).spacing(GAP);
-        for source in row {
+    let mut rows = grid(
+        Column::new().width(FILL).spacing(GAP),
+        listed.len().div_ceil(PER_ROW),
+    );
+    for (index, row) in listed.chunks(PER_ROW).enumerate() {
+        let mut line = grid_row(Row::new()).width(FILL).height(TILE.1).spacing(GAP);
+        for (place, source) in row.iter().enumerate() {
             line = line.child(tile(
                 tokens,
                 model,
                 source,
                 picker.selected == Some(source.id),
+                (index, place),
             ));
         }
         rows = rows.child(line);
     }
     if listed.len() > GRID || (height < two_rows && listed.len() > PER_ROW) {
-        grid.child(
+        place.child(
             ScrollVertical::new(rows)
                 .id("share-grid-scroll")
                 .scrollbar(scrollbar(tokens))
@@ -298,7 +314,7 @@ fn grid(tokens: &Tokens, model: &ShellModel, picker: &SharePicker, dialog: f32) 
                 .height(height),
         )
     } else {
-        grid.child(rows)
+        place.child(rows)
     }
 }
 
@@ -321,7 +337,7 @@ fn audio_scope(
     tokens: &Tokens,
     model: &ShellModel,
     picker: &SharePicker,
-    closed: &dyn Fn(&'static str, Option<Icon>, &str) -> Row,
+    closed: &dyn Fn(&'static str, Option<Icon>, &str) -> Button,
 ) -> Element {
     if picker.audio_scope_fixed {
         let line = text(TextRole::Body, tokens.text_secondary, &picker.audio_scope)
@@ -344,7 +360,7 @@ fn audio_scope(
     if picker.share_audio {
         opens_list(model, ListField::PickerAudioScope, scope).into()
     } else {
-        scope.opacity(0.45).class("inert").into()
+        scope.opacity(0.45).off().into()
     }
 }
 
@@ -375,10 +391,10 @@ pub(crate) fn content(
         .spacing(12.0)
         .align_items(Alignment::Center)
         .child({
-            let toggle = Row::new()
+            let toggle = control(tokens)
+                .switched(picker.share_audio)
+                .called(msg::share_audio())
                 .id("share-audio")
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .on_click(model.command(Command::SetShareWithAudio(!picker.share_audio)))
                 .child(switch(tokens, picker.share_audio));
             if picker.share_audio {
@@ -404,7 +420,7 @@ pub(crate) fn content(
     let start = if can_start {
         start.on_click(model.command(Command::StartSharing))
     } else {
-        start.class("inert")
+        start.off()
     };
 
     Column::new()
@@ -445,6 +461,7 @@ pub(crate) fn content(
                 )
                 .child(
                     icon_button(
+                        tokens,
                         Icon::Refresh,
                         15.0,
                         tokens.text_secondary,
@@ -453,11 +470,12 @@ pub(crate) fn content(
                         tokens.row_hover.fill,
                     )
                     .id("share-refresh")
-                    .on_click(model.command(Command::RefreshShareSources)),
+                    .on_click(model.command(Command::RefreshShareSources))
+                    .named(msg::control_refresh_sources()),
                 ),
         )
         .child(Spacer::new().height(16.0))
-        .child(grid(tokens, model, picker, height))
+        .child(sources(tokens, model, picker, height))
         .child(Spacer::new().height(16.0))
         .child(
             Row::new()

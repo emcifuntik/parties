@@ -572,7 +572,7 @@ impl Inner {
         let Some(model) = self.model() else { return };
         let keys = hotkeys::chord_of(&lock(&self.shortcuts).settings, action)
             .as_ref()
-            .map(hotkeys::label);
+            .map(hotkeys::shown);
         let on_page = model
             .hotkeys()
             .shortcut(shown(action))
@@ -643,7 +643,7 @@ impl Inner {
                 self.show_hotkey(action);
             }
             Some(holder) => {
-                let keys = hotkeys::label(&chord);
+                let keys = hotkeys::shown(&chord);
                 *lock(&self.clash) = Some((action, holder, chord));
                 model.dispatch(Command::HotkeyClash {
                     action: shown(action),

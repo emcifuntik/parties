@@ -25,20 +25,22 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Grid, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Grid, Rect, Row, Spacer, Stack},
     layout::{
         Alignment,
         grid::GridTrack,
         layout_kind::{Justify, ShrinkLimit},
         text_style::TextAlign,
     },
-    node::{CursorIcon, Element, border::Border, color::Color, padding::Padding},
+    node::{Element, border::Border, color::Color, padding::Padding},
 };
 
 use super::{
     Arrivals,
     avatar::{AvatarLook, avatar},
+    channel_list::renames,
     chat_panel::{header_title, header_topic},
+    control::{Grouped, Named, Said, control, filled, still, stop},
     icon::{Icon, icon},
     icon_button,
     stream_view::{stream_picture, stream_view},
@@ -280,6 +282,7 @@ impl Component for RoomStage {
 fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: bool) -> Row {
     let action = |glyph: Icon| {
         icon_button(
+            tokens,
             glyph,
             18.0,
             tokens.text_secondary,
@@ -291,6 +294,7 @@ fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: b
     let members = if members_open {
         surfaced!(
             icon_button(
+                tokens,
                 Icon::Members,
                 18.0,
                 tokens.text,
@@ -333,15 +337,19 @@ fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: b
             Row::new()
                 .spacing(4.0)
                 .align_items(Alignment::Center)
+                .arrows()
                 .child(
                     action(Icon::Chat)
                         .id("room-chat")
-                        .on_click(model.command(Command::ShowChat)),
+                        .on_click(model.command(Command::ShowChat))
+                        .named(msg::control_chat()),
                 )
                 .child(
                     members
                         .id("room-members")
-                        .on_click(model.command(Command::ToggleMembersPanel)),
+                        .expanded(members_open)
+                        .on_click(model.command(Command::ToggleMembersPanel))
+                        .named(msg::control_members()),
                 ),
         )
 }
@@ -401,23 +409,25 @@ fn person_tile(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self
             tokens.block
         }
     };
-    let mut name = Row::new()
-        .spacing(8.0)
-        .align_items(Alignment::Center)
-        .child(text(TextRole::Title, tokens.text, &member.name));
-    if is_self {
+    let words = text(TextRole::Title, tokens.text, &member.name);
+    let name: Element = if is_self {
         // A double click on one's own name renames oneself in this party,
         // here as in the list of the room: the field opens there, with
         // the caret in it.
-        name = name
+        renames(stop(tokens), model)
             .id("stage-own-name")
-            .on_dblclick(model.command(Command::StartRename))
+            .spacing(8.0)
+            .align_items(Alignment::Center)
+            .child(words)
             .child(fixed(
                 TextRole::Caption,
                 tokens.text_muted,
                 msg::common_you(),
-            ));
-    }
+            ))
+            .into()
+    } else {
+        words.into()
+    };
     // The name and the line under it have the width of the tile less
     // this, and end in an ellipsis in it.
     let tile = surfaced!(
@@ -579,22 +589,26 @@ fn stream_tile(
                 .absolute(0.0, 12.0, FILL, 28.0)
                 .padding_right(12.0)
                 .justify(Justify::End)
-                .child(surfaced!(
-                    icon_button(
-                        Icon::Expand,
-                        14.0,
-                        tokens.text,
-                        (28.0, 28.0),
-                        RADIUS_CHIP,
-                        tokens.control_hover.fill,
+                .child(
+                    surfaced!(
+                        icon_button(
+                            tokens,
+                            Icon::Expand,
+                            14.0,
+                            tokens.text,
+                            (28.0, 28.0),
+                            RADIUS_CHIP,
+                            tokens.control_hover.fill,
+                        )
+                        .id(format!("{id}-expand"))
+                        .on_click(model.command(watch.clone())),
+                        Surface {
+                            radius: RADIUS_CHIP,
+                            ..tokens.overlay_chip
+                        }
                     )
-                    .id(format!("{id}-expand"))
-                    .on_click(model.command(watch.clone())),
-                    Surface {
-                        radius: RADIUS_CHIP,
-                        ..tokens.overlay_chip
-                    }
-                )),
+                    .named(msg::room_watch()),
+                ),
         );
     // A share of the user has the way to its diagnostics next to that.
     let picture = match super::diagnostics::share_button_on_picture(tokens, model, id, stream) {
@@ -655,16 +669,13 @@ fn stream_tile(
         .align_items(Alignment::Center)
         .child(who);
     let footer = footer.child(
-        Row::new()
+        filled(tokens)
             .id(format!("{id}-watch"))
             .height(32.0)
             .padding_horizontal(12.0)
             .spacing(8.0)
             .align_items(Alignment::Center)
             .rounded(RADIUS_CONTROL)
-            .background(tokens.accent)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(watch))
             .child(icon(Icon::Screen, 14.0, tokens.on_accent))
             .child(fixed(
@@ -729,7 +740,7 @@ fn grid_tile(
     stream: &RoomStream,
     owner: &RoomMember,
     is_self: bool,
-) -> Column {
+) -> Button {
     let speaking = owner.activity == RoomActivity::Speaking;
     let mut picture = Stack::new()
         .id(format!("{id}-picture"))
@@ -880,20 +891,21 @@ fn grid_tile(
             tokens.block
         }
     };
-    let tile = surfaced!(Column::new().id(id).clip(), surface)
+    let content = Column::new()
+        .width(FILL)
+        .height(FILL)
         .child(picture)
         .child(footer);
-    let tile = if speaking {
+    let tile = if is_self {
+        still()
+    } else {
+        control(tokens).on_click(model.command(Command::WatchStream(stream.owner, stream.source)))
+    };
+    let tile = surfaced!(tile.id(id).clip(), surface).child(content);
+    if speaking {
         tile.class("speaking")
     } else {
         tile
-    };
-    if is_self {
-        tile
-    } else {
-        tile.cursor(CursorIcon::Pointer)
-            .pressable()
-            .on_click(model.command(Command::WatchStream(stream.owner, stream.source)))
     }
 }
 
@@ -927,9 +939,23 @@ fn streams_grid(
     for (stream, owner) in shown {
         let id = tile_id(room, stream);
         grid = grid.child(if stream.source == StreamSource::Music {
-            super::music_menu::tile(tokens, model, &id, stream, owner, owner.user == me)
+            Element::from(super::music_menu::tile(
+                tokens,
+                model,
+                &id,
+                stream,
+                owner,
+                owner.user == me,
+            ))
         } else {
-            grid_tile(tokens, model, &id, stream, owner, owner.user == me)
+            Element::from(grid_tile(
+                tokens,
+                model,
+                &id,
+                stream,
+                owner,
+                owner.user == me,
+            ))
         });
     }
     Column::new()

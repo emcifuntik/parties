@@ -2,11 +2,17 @@
 //! view the switcher is on (Home, Settings, or a party with its three glass
 //! panels).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use lurq::{
-    app::{component::Component, ctx::Ctx, events::KeyboardEvent},
+    app::{
+        component::Component,
+        ctx::Ctx,
+        events::{KeyboardEvent, MouseEvent},
+    },
     components::{
         ChromeBorderPolicy, ChromeTitleBar, Column, Rect, ResizeHandlePlacement,
-        ResizeHandlePolicy, Row, Stack, WindowChrome, WindowChromeMode, WindowChromeProps,
+        ResizeHandlePolicy, Row, Spacer, Stack, WindowChrome, WindowChromeMode, WindowChromeProps,
     },
     node::{Element, Gradient, GradientStop, color::Color},
 };
@@ -45,13 +51,18 @@ use crate::{
 const TRANSPARENT: Color = Color::new(0, 0, 0, 0);
 
 /// The main window. Mount it as the root with the window's [`ShellModel`].
-pub struct Shell;
+pub struct Shell {
+    /// Whether the toolkit was told to move less, for the user.
+    still: AtomicBool,
+}
 
 impl Component for Shell {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            still: AtomicBool::new(false),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -65,8 +76,13 @@ impl Component for Shell {
             tokens.without_backdrop_blur()
         };
         // And the one place that decides how much the window moves: less
-        // when the system asks for it, or the user did.
-        let motion = Motion::reduced_if(ctx.reduced_motion() || model.reduce_motion());
+        // when the system asks for it, or the user did. The toolkit hears
+        // of it too, for what it moves itself: the wheel of a mouse.
+        let still = model.reduce_motion();
+        if self.still.swap(still, Ordering::Relaxed) != still {
+            ctx.theme().set_reduced_motion(still.then_some(true));
+        }
+        let motion = Motion::reduced_if(ctx.reduced_motion());
         // And how much room the views have: they lay themselves out by
         // the width of the window, and are rendered again only when it
         // crosses a width that changes a layout.
@@ -91,7 +107,10 @@ impl Component for Shell {
         // dialog. The toolkit gives a key to the handlers from the root
         // down, so this one is asked before any field's.
         let keys = model.clone();
-        let backdrop = backdrop.on_key_down(move |event: KeyboardEvent| layer_key(&keys, &event));
+        let press = model.clone();
+        let backdrop = backdrop
+            .on_key_down(move |event: KeyboardEvent| layer_key(&keys, &event))
+            .on_mouse_down(move |event: MouseEvent| press.pressed(&event));
         let root = if model.stream_fullscreen() {
             backdrop.child(ctx.mount::<StreamFullscreen>(model.clone()))
         } else {
@@ -132,14 +151,35 @@ impl Component for Shell {
         // What the window says without being asked lies over the view and
         // under a dialog.
         let root = root.child(ctx.mount::<Notices>(model.clone()));
-        // A dialog lies over everything, the title bar included.
+        let root = root.child(ctx.mount::<LetGo>(model.clone()));
+        // A dialog lies over everything.
         let root = root.child(ctx.mount::<DialogLayer>(model.clone()));
-        // The list of a field hangs under it, wherever the field is.
-        if model.list_shown() {
+        // The list of a field hangs under it; that of a field in a dialog is
+        // the dialog's.
+        if model.list_shown() && !model.dialog_open() {
             root.child(ctx.mount::<ListLayer>(model.clone()))
         } else {
             root
         }
+    }
+}
+
+/// Draws nothing: takes the keyboard from whatever has it when a click of
+/// the mouse was on a control ([`ShellModel::let_go`]).
+struct LetGo;
+
+impl Component for LetGo {
+    type Props = ShellModel;
+
+    fn create(_ctx: &mut Ctx) -> Self {
+        Self
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        if ctx.props::<ShellModel>().lets_go() {
+            ctx.blur();
+        }
+        Spacer::new()
     }
 }
 
@@ -148,14 +188,28 @@ impl Component for Shell {
 /// with the dialog on top. A key the rule used, or that a layer kept by
 /// staying, goes no further: no field under the layer hears of it, and
 /// the toolkit does not act on it either.
+///
+/// A key that is a global shortcut (push to talk held in a call, above all)
+/// is nothing to the window while no text field has the keyboard: it does
+/// not press the button the keyboard is on ([`ShellModel::is_shortcut`]).
+/// Enter on a button is that button's, also in a dialog.
 fn layer_key(model: &ShellModel, event: &KeyboardEvent) {
     // A key of an input method's composition is the composition's.
     if event.composing {
         return;
     }
+    model.key_pressed();
+    if event.key != "Escape" && !event.text_input_focused && model.is_shortcut(event) {
+        event.prevent_default();
+        event.stop_propagation();
+        return;
+    }
+    let on_a_button = event.focus_takes_enter && !event.text_input_focused;
     let outcome = match event.key.as_str() {
         "Escape" => model.escape(),
-        "Enter" if !(event.shift || event.ctrl || event.alt || event.meta) => model.enter(),
+        "Enter" if !(on_a_button || event.shift || event.ctrl || event.alt || event.meta) => {
+            model.enter()
+        }
         _ => return,
     };
     if outcome != KeyOutcome::Nothing {

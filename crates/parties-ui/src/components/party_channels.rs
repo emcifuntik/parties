@@ -3,14 +3,16 @@
 //! role, permission by permission.
 
 use lurq::{
-    components::{Column, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, padding::Padding},
+    node::{Element, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
-    beside, enter_does,
+    beside,
+    control::{Grouped, InGrid, Named, Role as Kind, Said, control, grid, grid_row, still},
+    enter_does,
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -85,7 +87,7 @@ fn channel_row(
     channel: AdminChannel,
     name: &str,
     current: bool,
-) -> Row {
+) -> Button {
     let (glyph, id) = match channel {
         AdminChannel::Voice(room) => (Icon::Speaker, format!("admin-room-{}", room.0)),
         AdminChannel::Text(text) => (Icon::Hash, format!("admin-channel-{}", text.0)),
@@ -95,15 +97,15 @@ fn channel_row(
     } else {
         (tokens.text_muted, tokens.text_secondary)
     };
-    let row = Row::new()
+    let row = control(tokens)
+        .role(Kind::Choice)
+        .chosen(current)
         .id(id)
         .width(FILL)
         .height(ROW)
         .padding_horizontal(10.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.admin(AdminCommand::SelectAdminChannel(channel)))
         .child(icon(glyph, 16.0, icon_color))
         .child(text(TextRole::Label, name_color, name));
@@ -122,6 +124,7 @@ fn group_head(tokens: &Tokens, model: &ShellModel, title: &str, voice: bool) -> 
         .child(Spacer::new().flex(1.0))
         .child(
             icon_button(
+                tokens,
                 Icon::Plus,
                 14.0,
                 tokens.text_muted,
@@ -134,7 +137,12 @@ fn group_head(tokens: &Tokens, model: &ShellModel, title: &str, voice: bool) -> 
             } else {
                 "admin-add-channel"
             })
-            .on_click(model.command(Command::AskCreateChannel { voice })),
+            .on_click(model.command(Command::AskCreateChannel { voice }))
+            .named(if voice {
+                msg::control_add_room()
+            } else {
+                msg::control_add_channel()
+            }),
         )
 }
 
@@ -176,9 +184,10 @@ fn list_card(
             group_head(tokens, model, msg::admin_voice_rooms(), true),
             24.0,
         );
+    let mut group = Tall::new();
     for room in rooms {
         let channel = AdminChannel::Voice(room.id);
-        list = list.gap(2.0).push(
+        group = group.gap(2.0).push(
             channel_row(
                 tokens,
                 model,
@@ -189,13 +198,14 @@ fn list_card(
             ROW,
         );
     }
-    list = list.gap(12.0).push(
+    list = list.group(group).gap(12.0).push(
         group_head(tokens, model, msg::admin_text_channels(), false),
         24.0,
     );
+    let mut group = Tall::new();
     for entry in channels {
         let channel = AdminChannel::Text(entry.id);
-        list = list.gap(2.0).push(
+        group = group.gap(2.0).push(
             channel_row(
                 tokens,
                 model,
@@ -207,18 +217,17 @@ fn list_card(
         );
     }
     list = list
+        .group(group)
         .gap(14.0)
         .push(
             surfaced!(
-                Row::new()
+                control(tokens)
                     .id("admin-new-channel")
                     .width(FILL)
                     .height(ROW)
                     .spacing(8.0)
                     .align_items(Alignment::Center)
                     .justify(Justify::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .hover_tint(hover)
                     // The dialog asks for one kind: this button makes a text
                     // channel, the "+" of a heading its own kind.
@@ -267,7 +276,7 @@ fn list_card(
 fn field(
     tokens: &Tokens,
     model: &ShellModel,
-    id: &'static str,
+    (id, label): (&'static str, &str),
     value: lurq::core::Signal<String>,
     placeholder: &str,
 ) -> Row {
@@ -283,6 +292,8 @@ fn field(
     )
     .child(enter_does(
         text_input(TextRole::Body, tokens.text, tokens.text_muted, value)
+            .id(format!("{id}-input"))
+            .called(label)
             .placeholder(placeholder)
             .caret_color(tokens.accent)
             .selection_color(tokens.accent_line)
@@ -347,7 +358,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
                 field(
                     tokens,
                     model,
-                    "admin-channel-name",
+                    ("admin-channel-name", msg::admin_channel_name()),
                     texts.channel_name.clone(),
                     msg::admin_channel_name_placeholder(),
                 ),
@@ -361,7 +372,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
                 field(
                     tokens,
                     model,
-                    "admin-channel-topic",
+                    ("admin-channel-topic", msg::admin_channel_topic()),
                     texts.channel_topic.clone(),
                     msg::admin_channel_topic_placeholder(),
                 ),
@@ -378,6 +389,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, settings: &ChannelSettings) 
                     ListField::ChannelUserLimit,
                     list_field(tokens, "admin-channel-limit", None, &settings.user_limit),
                 )
+                .called(msg::admin_channel_limit())
                 .width(FILL)
                 .height(FIELD),
             )
@@ -415,15 +427,17 @@ const fn state_glyph(state: OverrideState) -> Icon {
     }
 }
 
-/// The control of one permission: deny, inherit or allow.
+/// The control of one permission: deny, inherit or allow. `line` is the
+/// place of the permission in its column.
 fn tri_state(
     tokens: &Tokens,
     model: &ShellModel,
     entry: &PermissionCopy,
     current: OverrideState,
+    line: usize,
 ) -> Row {
     let slug = entry.slug();
-    let mut control = surfaced!(
+    let mut segments = surfaced!(
         Row::new()
             .id(format!("override-{slug}"))
             .height(SEGMENT.1)
@@ -433,7 +447,7 @@ fn tri_state(
             ..tokens.field
         }
     );
-    for state in OverrideState::ALL {
+    for (place, state) in OverrideState::ALL.into_iter().enumerate() {
         let chosen = state == current;
         let (surface, color) = match (state, chosen) {
             (_, false) => (None, tokens.text_faint),
@@ -441,13 +455,13 @@ fn tri_state(
             (OverrideState::Inherit, true) => (Some(tokens.control), tokens.text),
             (OverrideState::Allow, true) => (Some(tokens.control_lit), tokens.accent),
         };
-        let segment = Row::new()
+        let segment = control(tokens)
+            .radio(chosen)
+            .cell(line, place)
             .id(format!("override-{slug}-{}", state.slug()))
             .size(SEGMENT.0, SEGMENT.1)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.admin(AdminCommand::SetOverride(entry.flag, state)))
             .child(icon(state_glyph(state), 12.0, color));
         // The surface of the chosen state blends from one segment to the
@@ -457,13 +471,14 @@ fn tri_state(
             ..surface.unwrap_or(tokens.control)
         };
         let segment = segment.selectable(chosen, lit, motion::clear(lit.fill));
-        control = control.child(if chosen {
+        let segment = if chosen {
             segment.class("current")
         } else {
             segment
-        });
+        };
+        segments = segments.child(segment.named(state.label()));
     }
-    control
+    grid_row(segments).called(entry.channel_copy().0)
 }
 
 fn override_column(
@@ -491,13 +506,13 @@ fn override_column(
                 tokens,
                 entry.channel_copy(),
                 index == 0,
-                Row::new(),
-                vec![tri_state(tokens, model, entry, state).into()],
+                still(),
+                vec![tri_state(tokens, model, entry, state, rows + index).into()],
             ));
         }
         rows += entries.len();
     }
-    (column, column_height(heads, rows))
+    (grid(column, rows), column_height(heads, rows))
 }
 
 /// A role that has overrides in the channel, as a chip.
@@ -507,7 +522,7 @@ fn role_chip(
     role: &Role,
     overridden: u32,
     current: bool,
-) -> Row {
+) -> Button {
     let surface = Surface {
         radius: 10.0,
         ..if current {
@@ -517,14 +532,13 @@ fn role_chip(
         }
     };
     let mut chip = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(current)
             .id(format!("override-role-{}", role.id.0))
             .height(32.0)
             .padding_horizontal(10.0)
             .spacing(7.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.admin(AdminCommand::SelectOverrideRole(role.id))),
         surface
     )
@@ -599,14 +613,12 @@ fn effective_line(tokens: &Tokens, model: &ShellModel, check: &EffectiveCheck) -
     .child(fixed(TextRole::Label, tokens.text, msg::effective_for()))
     .child(
         surfaced!(
-            Row::new()
+            control(tokens)
                 .id("override-effective-member")
                 .height(28.0)
                 .padding_custom(Padding::new().left(4.0).right(8.0))
                 .spacing(7.0)
                 .align_items(Alignment::Center)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .on_click(model.admin(AdminCommand::PickEffectiveMember)),
             Surface {
                 radius: RADIUS_CHIP,
@@ -663,6 +675,7 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
 
     // The chips that do not fit on the line go to the next one.
     let mut chips = Row::new()
+        .arrows()
         .width(FILL)
         .min_height(32.0)
         .spacing(8.0)
@@ -691,14 +704,12 @@ fn overrides_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> St
         let hover = tokens.control_hover.fill;
         chips = chips.child(
             surfaced!(
-                Row::new()
+                control(tokens)
                     .id("override-add-role")
                     .height(32.0)
                     .padding_horizontal(10.0)
                     .spacing(7.0)
                     .align_items(Alignment::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::AddOverrideRole)),
                 Surface {

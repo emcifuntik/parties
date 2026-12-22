@@ -17,13 +17,14 @@
 //! tile of the voice room.
 
 use lurq::{
-    components::{Column, Row, ScrollVertical, Spacer, Stack, TextOverflow},
+    components::{Button, Column, Row, ScrollVertical, Spacer, Stack, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, Named, Said, control},
     icon::{Icon, icon},
     icon_button,
     party_settings::{plain_button, primary_button},
@@ -88,7 +89,7 @@ pub(crate) fn size(menu: &MusicMenu) -> (f32, f32) {
 }
 
 /// One source: a row that chooses it.
-fn source_row(tokens: &Tokens, model: &ShellModel, source: &MusicChoice, chosen: bool) -> Row {
+fn source_row(tokens: &Tokens, model: &ShellModel, source: &MusicChoice, chosen: bool) -> Button {
     let hover = tokens.control_hover.fill;
     let surface = if chosen {
         tokens.control_lit
@@ -96,14 +97,14 @@ fn source_row(tokens: &Tokens, model: &ShellModel, source: &MusicChoice, chosen:
         tokens.control
     };
     let row = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(chosen)
             .id(format!("music-source-{}", source.id))
             .width(FILL)
             .height(ROW)
             .padding_horizontal(12.0)
             .spacing(10.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
             .on_click(model.command(Command::SelectMusicSource(source.id))),
         Surface {
             radius: RADIUS_CONTROL,
@@ -170,7 +171,7 @@ fn sources(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> Element {
         )
         .into();
     }
-    let mut rows = Column::new().width(FILL).spacing(ROW_GAP);
+    let mut rows = Column::new().width(FILL).spacing(ROW_GAP).arrows();
     for source in &menu.sources {
         rows = rows.child(source_row(
             tokens,
@@ -212,6 +213,7 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> 
                 .child(Spacer::new().flex(1.0))
                 .child(
                     icon_button(
+                        tokens,
                         Icon::Refresh,
                         15.0,
                         tokens.text_secondary,
@@ -220,7 +222,8 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> 
                         tokens.row_hover.fill,
                     )
                     .id("music-refresh")
-                    .on_click(model.command(Command::RefreshMusicSources)),
+                    .on_click(model.command(Command::RefreshMusicSources))
+                    .named(msg::control_refresh_sources()),
                 ),
         )
         .child(Spacer::new().height(6.0))
@@ -278,9 +281,10 @@ fn tile_button(
     glyph: Icon,
     command: Command,
     model: &ShellModel,
-) -> Row {
+) -> Button {
     surfaced!(
         icon_button(
+            tokens,
             glyph,
             14.0,
             tokens.text,
@@ -335,13 +339,16 @@ fn tile_controls(
         model,
     );
     controls
-        .child(tile_button(
-            tokens,
-            format!("{id}-quieter"),
-            Icon::Minus,
-            Command::SetMusicVolume(stream.owner, heard.stepped(false)),
-            model,
-        ))
+        .child(
+            tile_button(
+                tokens,
+                format!("{id}-quieter"),
+                Icon::Minus,
+                Command::SetMusicVolume(stream.owner, heard.stepped(false)),
+                model,
+            )
+            .named(msg::control_quieter()),
+        )
         .child(
             Row::new()
                 .size(TILE_VOLUME, TILE_BUTTON)
@@ -360,14 +367,21 @@ fn tile_controls(
                     .id(format!("{id}-volume")),
                 ),
         )
-        .child(tile_button(
-            tokens,
-            format!("{id}-louder"),
-            Icon::Plus,
-            Command::SetMusicVolume(stream.owner, heard.stepped(true)),
-            model,
-        ))
-        .child(if heard.muted { mute.class("on") } else { mute })
+        .child(
+            tile_button(
+                tokens,
+                format!("{id}-louder"),
+                Icon::Plus,
+                Command::SetMusicVolume(stream.owner, heard.stepped(true)),
+                model,
+            )
+            .named(msg::control_louder()),
+        )
+        .child(
+            if heard.muted { mute.class("on") } else { mute }
+                .switched(heard.muted)
+                .named(msg::control_mute_music()),
+        )
 }
 
 /// The tile of music somebody shares into the room: a note where a stream

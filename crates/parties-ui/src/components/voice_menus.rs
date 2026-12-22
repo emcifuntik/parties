@@ -3,13 +3,14 @@
 //! disturb, Change picture).
 
 use lurq::{
-    components::{Column, Rect, Row, Stack},
+    components::{Button, Column, Rect, Row, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, color::Color},
+    node::color::Color,
 };
 
 use super::{
     avatar::presence_color,
+    control::{Grouped, Role, Said, control},
     icon::{Icon, icon},
     surface::{FILL, glass, surfaced},
 };
@@ -33,9 +34,10 @@ const STREAM_ROW_GAP: f32 = 2.0;
 const HAIRLINE_PADDING: f32 = 5.0;
 
 /// A menu row without its leading mark and label.
-fn menu_row(tokens: &Tokens, id: String) -> Row {
+fn menu_row(tokens: &Tokens, id: String) -> Button {
     let hover = tokens.menu_row_current.fill;
-    Row::new()
+    control(tokens)
+        .role(Role::MenuItem)
         .id(id)
         .width(FILL)
         .height(ROW)
@@ -43,8 +45,6 @@ fn menu_row(tokens: &Tokens, id: String) -> Row {
         .spacing(10.0)
         .align_items(Alignment::Center)
         .rounded(tokens.menu_row_current.radius)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
 }
 
@@ -65,7 +65,8 @@ pub(crate) fn stream_menu(tokens: &Tokens, model: &ShellModel, streams: Streams)
     let mut rows = Column::new()
         .width(FILL)
         .padding(PADDING)
-        .spacing(STREAM_ROW_GAP);
+        .spacing(STREAM_ROW_GAP)
+        .menu_arrows();
     for source in StreamSource::ALL {
         let live = streams.is_live(source);
         let id = format!("stream-{}", source.slug());
@@ -84,6 +85,7 @@ pub(crate) fn stream_menu(tokens: &Tokens, model: &ShellModel, streams: Streams)
         if live {
             row = surfaced!(row, tokens.menu_row_live)
                 .class("live")
+                .checked(true)
                 .child(text(TextRole::Control, tokens.accent, msg::common_live()));
         }
         rows = rows.child(row);
@@ -115,7 +117,7 @@ fn presence_mark(tokens: &Tokens, presence: Presence) -> Row {
 /// The presence menu: as wide as the voice block, opened from the profile
 /// line. Choosing a presence closes it.
 pub(crate) fn presence_menu(tokens: &Tokens, model: &ShellModel, current: Presence) -> Stack {
-    let mut rows = Column::new().width(FILL).padding(PADDING);
+    let mut rows = Column::new().width(FILL).padding(PADDING).menu_arrows();
     for presence in [Presence::Online, Presence::Idle, Presence::DoNotDisturb] {
         let id = format!("presence-{}", presence.slug());
         let mut row = menu_row(tokens, id)
@@ -126,6 +128,7 @@ pub(crate) fn presence_menu(tokens: &Tokens, model: &ShellModel, current: Presen
             row = row
                 .background(tokens.menu_row_current.fill)
                 .class("current")
+                .chosen(true)
                 .child(icon(Icon::Check, 14.0, tokens.accent));
         }
         rows = rows.child(row);

@@ -176,6 +176,35 @@ impl PopOutPlace {
         }
     }
 
+    /// How far an arrow key moves the window, and how much wider or
+    /// narrower Shift and an arrow make it, in pixels of the screen.
+    pub const KEY_STEP: u32 = 24;
+
+    /// The window after an arrow key moved it: `right` and `down` as the
+    /// key points, one step being 1.
+    #[must_use]
+    pub fn moved_by_key(self, (right, down): (f32, f32)) -> Self {
+        let step = Self::KEY_STEP as f32;
+        Self {
+            x: self.x.saturating_add((right * step) as i32),
+            y: self.y.saturating_add((down * step) as i32),
+            ..self
+        }
+    }
+
+    /// The window after Shift and an arrow key: the ones to the right and
+    /// down make it larger, the others smaller, in `proportions` and with
+    /// its top left corner where it was.
+    #[must_use]
+    pub fn sized_by_key(self, (right, down): (f32, f32), proportions: Proportions) -> Self {
+        let width = if right + down > 0.0 {
+            self.width.saturating_add(Self::KEY_STEP)
+        } else {
+            self.width.saturating_sub(Self::KEY_STEP)
+        };
+        Self { width, ..self }.sized(Edge::Right, proportions, Self::MIN_WIDTH, Self::MAX_WIDTH)
+    }
+
     /// What a drag of `edge` makes of the window. `self` is the rectangle
     /// the drag asks for; the answer has the proportions of the picture,
     /// is between `min_width` and `max_width` wide, and keeps the edges
@@ -350,6 +379,30 @@ mod tests {
         // Bounds that contradict each other do not panic.
         let odd = place(0, 0, 500, 500).sized(Edge::Right, WIDE, 800, 100);
         assert_eq!((odd.width, odd.height), (800, 450));
+    }
+
+    #[test]
+    fn the_arrows_move_the_window_and_size_it_in_its_proportions() {
+        let window = PopOutPlace {
+            x: 100,
+            y: 50,
+            width: 480,
+            height: 270,
+        };
+        let step = PopOutPlace::KEY_STEP;
+        let moved = window.moved_by_key((-1.0, 0.0));
+        assert_eq!((moved.x, moved.y), (100 - step as i32, 50));
+        let moved = window.moved_by_key((0.0, 1.0));
+        assert_eq!((moved.x, moved.y), (100, 50 + step as i32));
+
+        let larger = window.sized_by_key((1.0, 0.0), WIDE);
+        assert_eq!((larger.x, larger.y, larger.width), (100, 50, 480 + step));
+        assert_eq!(larger.height, WIDE.height_for(larger.width));
+        let mut smaller = window;
+        for _ in 0..100 {
+            smaller = smaller.sized_by_key((0.0, -1.0), WIDE);
+        }
+        assert_eq!(smaller.width, PopOutPlace::MIN_WIDTH);
     }
 
     #[test]

@@ -271,6 +271,15 @@ pub fn screens() -> Vec<Screen> {
     all
 }
 
+/// The state of the window on `screen`.
+pub fn state_of(screen: &Screen) -> ShellState {
+    let model = ShellModel::new(screen.state.clone());
+    for command in &screen.open {
+        model.dispatch(command.clone());
+    }
+    model.snapshot()
+}
+
 /// `screen` in a window of `size`, laid out.
 pub fn drawn(screen: &Screen, size: (u32, u32)) -> (App, Tree) {
     let mut app = App::new();

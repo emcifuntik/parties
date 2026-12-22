@@ -7,14 +7,15 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color, dimension::Dimension, padding::Padding},
+    node::{Element, color::Color, dimension::Dimension, padding::Padding},
 };
 
 use super::{
     avatar::party_picture,
+    control::{Grouped, Named, Said, control, filled},
     enter_does,
     icon::{Icon, icon},
     icon_button,
@@ -84,6 +85,12 @@ impl Tall {
         self
     }
 
+    /// Adds what `group` holds as one stop of Tab ([`Grouped::arrows`]).
+    pub(crate) fn group(self, group: Tall) -> Self {
+        let (column, height) = group.finish();
+        self.push(column.arrows(), height)
+    }
+
     pub(crate) fn gap(self, height: f32) -> Self {
         self.push(Spacer::new().height(height), height)
     }
@@ -111,7 +118,7 @@ pub(crate) fn filter_chip(
     label: &str,
     count: Option<u32>,
     current: bool,
-) -> Row {
+) -> Button {
     let surface = Surface {
         radius: 10.0,
         ..if current {
@@ -121,14 +128,13 @@ pub(crate) fn filter_chip(
         }
     };
     let mut chip = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(current)
             .id(id)
             .height(32.0)
             .padding_horizontal(10.0)
             .spacing(8.0)
-            .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable(),
+            .align_items(Alignment::Center),
         surface
     )
     .child(text(TextRole::Label, tokens.text, label));
@@ -176,16 +182,14 @@ pub(crate) fn role_badge(tokens: &Tokens, role: &Role, dimmed: bool) -> Row {
 }
 
 /// A neutral button with a label.
-pub(crate) fn plain_button(tokens: &Tokens, id: impl Into<String>, label: &str) -> Row {
+pub(crate) fn plain_button(tokens: &Tokens, id: impl Into<String>, label: &str) -> Button {
     let hover = tokens.control_hover.fill;
     surfaced!(
-        Row::new()
+        control(tokens)
             .id(id.into())
             .height(BUTTON)
             .padding_horizontal(14.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .hover_tint(hover),
         tokens.control
     )
@@ -198,17 +202,14 @@ pub(crate) fn primary_button(
     id: &'static str,
     glyph: Option<Icon>,
     label: &str,
-) -> Row {
-    let mut button = Row::new()
+) -> Button {
+    let mut button = filled(tokens)
         .id(id)
         .height(BUTTON)
         .padding_horizontal(14.0)
         .spacing(8.0)
         .align_items(Alignment::Center)
-        .rounded(RADIUS_CONTROL)
-        .background(tokens.accent)
-        .cursor(CursorIcon::Pointer)
-        .pressable();
+        .rounded(RADIUS_CONTROL);
     if let Some(glyph) = glyph {
         button = button.child(icon(glyph, 14.0, tokens.on_accent));
     }
@@ -289,6 +290,7 @@ impl Component for PartySettings {
             }
             PartySettingsPage::Members => {
                 content = content.child(party_members::page(
+                    ctx,
                     &tokens,
                     &model,
                     &admin,
@@ -404,7 +406,7 @@ fn navigation(
     current: PartySettingsPage,
 ) -> Column {
     let hover = tokens.row_hover.fill;
-    let mut list = Column::new()
+    let list = Column::new()
         .width(FILL)
         .flex(1.0)
         .spacing(2.0)
@@ -442,7 +444,7 @@ fn navigation(
                 ),
         )
         .child(
-            Row::new()
+            control(tokens)
                 .id("party-settings-back")
                 .width(FILL)
                 .height(NAV_ROW)
@@ -450,8 +452,6 @@ fn navigation(
                 .spacing(10.0)
                 .align_items(Alignment::Center)
                 .rounded(RADIUS_CONTROL)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_fill(hover)
                 .on_click(model.command(Command::ClosePartySettings))
                 .child(icon(Icon::Back, 16.0, tokens.text_secondary))
@@ -468,10 +468,11 @@ fn navigation(
                 .child(Rect::new(FILL, 1.0).background(tokens.hairline)),
         );
     // Only the pages the permissions open.
+    let mut pages = Column::new().width(FILL).spacing(2.0).arrows();
     for page in party.access.pages.iter().copied() {
-        list = list.child(nav_row(tokens, model, page, page == current));
+        pages = pages.child(nav_row(tokens, model, page, page == current));
     }
-    list
+    list.child(pages)
 }
 
 /// The card of a list the party refused to send: the user may not see it.
@@ -500,21 +501,20 @@ fn refused(tokens: &Tokens, page: PartySettingsPage) -> Stack {
 /// The height of the card of a refused list.
 const REFUSED: f32 = 72.0;
 
-fn nav_row(tokens: &Tokens, model: &ShellModel, page: PartySettingsPage, current: bool) -> Row {
+fn nav_row(tokens: &Tokens, model: &ShellModel, page: PartySettingsPage, current: bool) -> Button {
     let (icon_color, label_color) = if current {
         (tokens.accent, tokens.text)
     } else {
         (tokens.text_secondary, tokens.text_secondary)
     };
-    let row = Row::new()
+    let row = control(tokens)
+        .shows_page(current)
         .id(format!("party-settings-{}", page.slug()))
         .width(FILL)
         .height(NAV_ROW)
         .padding_horizontal(10.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.command(Command::ShowPartySettings(page)))
         .child(icon(page_icon(page), 16.0, icon_color))
         .child(text(TextRole::Label, label_color, page.label()));
@@ -685,13 +685,11 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
     };
     let button = |id: &'static str, label: &str, command: AdminCommand| {
         surfaced!(
-            Row::new()
+            control(tokens)
                 .id(id)
                 .height(36.0)
                 .padding_horizontal(14.0)
                 .align_items(Alignment::Center)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_tint(hover)
                 .on_click(model.admin(command)),
             tokens.control
@@ -762,6 +760,8 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
             tokens.text_muted,
             model.admin_texts().name.clone(),
         )
+        .id("party-name-input")
+        .called(msg::party_name())
         .placeholder(msg::party_name_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -783,6 +783,8 @@ fn profile_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stac
             tokens.text_muted,
             model.admin_texts().description.clone(),
         )
+        .id("party-description-input")
+        .called(msg::party_description())
         .placeholder(msg::party_description_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -865,9 +867,10 @@ pub(crate) fn divider(tokens: &Tokens, (above, below): (f32, f32)) -> Column {
 }
 
 /// A square button that copies what stands next to it.
-fn copy_button(tokens: &Tokens, id: &'static str, side: f32) -> Row {
+fn copy_button(tokens: &Tokens, id: &'static str, side: f32) -> Button {
     surfaced!(
         icon_button(
+            tokens,
             Icon::Copy,
             15.0,
             tokens.text,
@@ -886,9 +889,9 @@ pub(crate) fn list_field(
     id: &'static str,
     glyph: Option<Icon>,
     value: &str,
-) -> Row {
+) -> Button {
     let mut field = surfaced!(
-        Row::new()
+        control(tokens)
             .id(id)
             .height(TALL_ROW)
             .padding_horizontal(12.0)
@@ -913,7 +916,8 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
         .child(text(TextRole::CodeBody, tokens.text, &admin.address).id("party-address"))
         .child(
             copy_button(tokens, "party-copy-address", 32.0)
-                .on_click(model.admin(AdminCommand::CopyPartyAddress)),
+                .on_click(model.admin(AdminCommand::CopyPartyAddress))
+                .named(msg::party_menu_copy_address()),
         );
     let fingerprint = Row::new()
         .width(FILL)
@@ -933,13 +937,15 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
         )
         .child(
             copy_button(tokens, "party-copy-key", FIELD)
-                .on_click(model.admin(AdminCommand::CopyPartyKey)),
+                .on_click(model.admin(AdminCommand::CopyPartyKey))
+                .named(msg::control_copy_fingerprint()),
         );
     let join_policy = opens_list(
         model,
         ListField::JoinPolicy,
         list_field(tokens, "party-join-policy", None, admin.join_policy.label()),
     )
+    .called(msg::party_join_policy())
     .min_width(LIST_WIDTH);
     let default_channel = opens_list(
         model,
@@ -951,6 +957,7 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
             &admin.default_channel,
         ),
     )
+    .called(msg::party_join_channel())
     .width(LIST_WIDTH);
 
     card(

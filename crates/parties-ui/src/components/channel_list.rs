@@ -5,16 +5,17 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{MouseButton, MouseEvent},
+        events::{KeyboardEvent, MouseEvent},
     },
-    components::{Column, Placement, Popup, Rect, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Placement, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color, padding::Padding},
+    node::{Element, color::Color, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar, party_picture},
+    control::{Grouped, HasMenu, Named, Off, Role, Said, control, hangs, stop},
     icon::{Icon, icon},
     icon_button, menu_below, on_enter,
     surface::{FILL, glass, scrollbar, surfaced},
@@ -84,12 +85,18 @@ impl Component for ChannelList {
         let selected = (model.center() == CenterView::Chat).then(|| model.selected_channel());
 
         let manage = party.access.manage_channels;
-        let mut list = Column::new().width(FILL).spacing(2.0).child(group_header(
-            &tokens,
-            &model,
-            (msg::channels_voice_rooms(), true, manage),
-            8.0,
-        ));
+        // The rooms, the channels and what stands beside them are one stop
+        // of Tab.
+        let mut list = Column::new()
+            .width(FILL)
+            .spacing(2.0)
+            .arrows()
+            .child(group_header(
+                &tokens,
+                &model,
+                (msg::channels_voice_rooms(), true, manage),
+                8.0,
+            ));
 
         let menu_of = model.channel_menu();
         // While the user edits their own name, its field has the caret.
@@ -131,14 +138,16 @@ impl Component for ChannelList {
 
         // The menu of a channel hangs under its row.
         let channel_popup = menu_of.map(|channel| {
-            Popup::new(
+            hangs(
+                ctx,
+                &model,
                 self.channel_menu.clone(),
+                model.channel_menu_signal(),
                 menu_below(
                     &tokens,
                     channel_menu(&tokens, &model, channel, (own_room, manage)),
                 ),
             )
-            .open_signal(model.channel_menu_signal())
             .placement(Placement::BottomStart)
             .offset(0.0, 4.0)
         });
@@ -154,11 +163,13 @@ impl Component for ChannelList {
             // The menu hangs under the header, from the left edge of the
             // panel's content to a little past its right edge.
             .child(
-                Popup::new(
+                hangs(
+                    ctx,
+                    &model,
                     self.menu.clone(),
+                    model.party_menu_signal(),
                     menu_below(&tokens, party_menu(&tokens, &model, &party)),
                 )
-                .open_signal(model.party_menu_signal())
                 .placement(Placement::BottomEnd)
                 .offset(MENU_OFFSET.0, MENU_OFFSET.1),
             )
@@ -231,6 +242,7 @@ fn party_header(
         )
         .child(
             icon_button(
+                tokens,
                 Icon::More,
                 18.0,
                 tokens.text_muted,
@@ -240,7 +252,8 @@ fn party_header(
             )
             .id("party-menu")
             .ref_element(menu.clone())
-            .on_click(model.command(Command::TogglePartyMenu)),
+            .on_click(model.command(Command::TogglePartyMenu))
+            .named(msg::control_party_menu()),
         )
 }
 
@@ -251,7 +264,7 @@ pub(crate) fn menu_row(
     (id, glyph, label): (&'static str, Icon, &str),
     command: Command,
     danger: bool,
-) -> Row {
+) -> Button {
     let hover = tokens.menu_row_current.fill;
     let (icon_color, label_color) = if danger {
         (tokens.danger_icon, tokens.danger_label)
@@ -259,7 +272,8 @@ pub(crate) fn menu_row(
         (tokens.text_secondary, tokens.text)
     };
     let model = model.clone();
-    Row::new()
+    control(tokens)
+        .role(Role::MenuItem)
         .id(id)
         .width(FILL)
         .height(MENU_ROW)
@@ -267,11 +281,11 @@ pub(crate) fn menu_row(
         .spacing(10.0)
         .align_items(Alignment::Center)
         .rounded(tokens.menu_row_current.radius)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .on_click(move |event: MouseEvent| {
             event.stop_propagation();
+            model.pressed(&event);
+            model.let_go(&event);
             model.dispatch(Command::CloseMenus);
             model.dispatch(command.clone());
         })
@@ -284,7 +298,10 @@ pub(crate) fn menu_row(
 /// permissions allow them; an owner cannot leave, so their menu ends
 /// before that.
 fn party_menu(tokens: &Tokens, model: &ShellModel, party: &PartyHeader) -> Stack {
-    let mut rows = Column::new().width(FILL).padding(MENU_PADDING);
+    let mut rows = Column::new()
+        .width(FILL)
+        .padding(MENU_PADDING)
+        .menu_arrows();
     let mut height = MENU_PADDING * 2.0;
     if party.access.create_codes {
         rows = rows.child(menu_row(
@@ -378,6 +395,7 @@ fn group_header(
     }
     header.child(
         icon_button(
+            tokens,
             Icon::Plus,
             14.0,
             tokens.text_muted,
@@ -386,7 +404,12 @@ fn group_header(
             tokens.row_hover.fill,
         )
         .id(if voice { "add-room" } else { "add-channel" })
-        .on_click(model.command(Command::AskCreateChannel { voice })),
+        .on_click(model.command(Command::AskCreateChannel { voice }))
+        .named(if voice {
+            msg::control_add_room()
+        } else {
+            msg::control_add_channel()
+        }),
     )
 }
 
@@ -429,6 +452,7 @@ fn channel_menu(
     let rows = Column::new()
         .width(FILL)
         .padding(MENU_PADDING)
+        .menu_arrows()
         .child(menu_row(tokens, model, go.0, go.1, false));
     if !manage {
         return glass(&tokens.menu, rows)
@@ -489,7 +513,7 @@ fn channel_menu(
 
 /// "Move up" or "Move down" of the menu of a channel. At the end of its
 /// list a channel has nowhere to go: the row is there and does nothing.
-fn move_row(tokens: &Tokens, model: &ShellModel, channel: AdminChannel, up: bool) -> Row {
+fn move_row(tokens: &Tokens, model: &ShellModel, channel: AdminChannel, up: bool) -> Button {
     let (place, count) = match channel {
         AdminChannel::Voice(id) => {
             let rooms = model.voice_rooms();
@@ -522,7 +546,9 @@ fn move_row(tokens: &Tokens, model: &ShellModel, channel: AdminChannel, up: bool
             false,
         )
     } else {
-        Row::new()
+        control(tokens)
+            .role(Role::MenuItem)
+            .off()
             .id(labels.0)
             .width(FILL)
             .height(MENU_ROW)
@@ -530,23 +556,8 @@ fn move_row(tokens: &Tokens, model: &ShellModel, channel: AdminChannel, up: bool
             .spacing(10.0)
             .align_items(Alignment::Center)
             .opacity(0.45)
-            .class("inert")
             .child(icon(labels.1, 16.0, tokens.text_secondary))
             .child(text(TextRole::Label, tokens.text, labels.2).flex(1.0))
-    }
-}
-
-/// Opens the menu of `channel` on a press of the right button.
-fn opens_menu(
-    model: &ShellModel,
-    channel: AdminChannel,
-) -> impl Fn(MouseEvent) + Send + Sync + 'static {
-    let model = model.clone();
-    move |event: MouseEvent| {
-        if event.button == MouseButton::Right {
-            event.stop_propagation();
-            model.dispatch(Command::OpenChannelMenu(channel));
-        }
     }
 }
 
@@ -563,7 +574,7 @@ fn voice_room(
     } else {
         (tokens.text_muted, tokens.text_secondary)
     };
-    let mut row = Row::new()
+    let mut row = control(tokens)
         .id(format!("room-{}", room.id.0))
         .width(FILL)
         .height(ROW)
@@ -571,15 +582,16 @@ fn voice_room(
         .spacing(8.0)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         // The room the user is in comes into view; another one is joined.
         .on_click(model.command(if lit {
             Command::ShowRoom
         } else {
             Command::JoinRoom(room.id)
         }))
-        .on_mouse_down(opens_menu(model, AdminChannel::Voice(room.id)))
+        .has_menu(
+            model,
+            Command::OpenChannelMenu(AdminChannel::Voice(room.id)),
+        )
         .child(icon(Icon::Speaker, 16.0, icon_color))
         .child(text(TextRole::Label, name_color, &room.name))
         .child(Spacer::new().flex(1.0));
@@ -693,6 +705,7 @@ fn rename_row(
                             model.rename_signal(),
                         )
                         .id("rename-self-input")
+                        .called(msg::profile_display_name())
                         .ref_element(field.clone())
                         .caret_color(tokens.accent)
                         .selection_color(tokens.accent_line)
@@ -715,41 +728,78 @@ fn rename_row(
         )
 }
 
-fn room_member(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self: bool) -> Row {
+/// The place of a member under a room.
+macro_rules! member_place {
+    ($row:expr) => {
+        $row.width(FILL)
+            .height(MEMBER_ROW)
+            .padding_custom(Padding::new().right(8.0).left(32.0))
+            .spacing(8.0)
+            .align_items(Alignment::Center)
+    };
+}
+
+fn room_member(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self: bool) -> Element {
     let speaking = member.activity == RoomActivity::Speaking;
     let name = if speaking {
         text(TextRole::Label, tokens.text, &member.name)
     } else {
         text(TextRole::Detail, tokens.text_secondary, &member.name)
     };
-    let mut row = Row::new()
-        .width(FILL)
-        .height(MEMBER_ROW)
-        .padding_custom(Padding::new().right(8.0).left(32.0))
-        .spacing(8.0)
-        .align_items(Alignment::Center)
-        .child(avatar(
-            tokens,
-            &member.avatar,
-            AvatarLook::plain(20.0).speaking(speaking),
+    let picture = avatar(
+        tokens,
+        &member.avatar,
+        AvatarLook::plain(20.0).speaking(speaking),
+    );
+    let mark =
+        activity_mark(tokens, member.activity).map(|(glyph, color)| icon(glyph, 14.0, color));
+    if !is_self {
+        let mut row = member_place!(Row::new())
+            .child(picture)
+            .child(name)
+            .child(Spacer::new().flex(1.0));
+        if let Some(mark) = mark {
+            row = row.child(mark);
+        }
+        return row.into();
+    }
+    // A double click on one's own name renames oneself in this party, and
+    // so do Enter and F2.
+    let mut row = member_place!(renames(stop(tokens), model))
+        .id("own-room-row")
+        .corner_radius(RADIUS_CONTROL)
+        .child(picture)
+        .child(name)
+        .child(fixed(
+            TextRole::Caption,
+            tokens.text_muted,
+            msg::common_you(),
         ))
-        .child(name);
-    if is_self {
-        // A double click on one's own name renames oneself in this party.
-        row = row
-            .id("own-room-row")
-            .on_dblclick(model.command(Command::StartRename))
-            .child(fixed(
-                TextRole::Caption,
-                tokens.text_muted,
-                msg::common_you(),
-            ));
+        .child(Spacer::new().flex(1.0));
+    if let Some(mark) = mark {
+        row = row.child(mark);
     }
-    row = row.child(Spacer::new().flex(1.0));
-    if let Some((glyph, color)) = activity_mark(tokens, member.activity) {
-        row = row.child(icon(glyph, 14.0, color));
-    }
-    row
+    row.into()
+}
+
+/// The user's own name `row`, which a double click renames, and Enter or F2
+/// while the keyboard is on it. A single click does nothing.
+pub(crate) fn renames(row: Button, model: &ShellModel) -> Button {
+    let (press, key) = (model.command(Command::StartRename), model.clone());
+    row.on_dblclick(model.command(Command::StartRename))
+        .on_click(move |event: MouseEvent| {
+            if event.from_keyboard {
+                press(event);
+            }
+        })
+        .on_key_down(move |event: KeyboardEvent| {
+            if event.key == "F2" && event.focus_within {
+                event.prevent_default();
+                event.stop_propagation();
+                key.key_pressed();
+                key.dispatch(Command::StartRename);
+            }
+        })
 }
 
 fn text_channel(
@@ -758,7 +808,7 @@ fn text_channel(
     channel: &TextChannel,
     selected: bool,
     anchor: Option<&ElementRef>,
-) -> Row {
+) -> Button {
     let (icon_color, name) = if selected {
         (
             tokens.accent,
@@ -775,7 +825,7 @@ fn text_channel(
             text(TextRole::Label, tokens.text_secondary, &channel.name),
         )
     };
-    let mut row = Row::new()
+    let mut row = control(tokens)
         .id(format!("channel-{}", channel.id.0))
         .width(FILL)
         .height(ROW)
@@ -790,10 +840,11 @@ fn text_channel(
         )
         .spacing(8.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.command(Command::SelectChannel(channel.id)))
-        .on_mouse_down(opens_menu(model, AdminChannel::Text(channel.id)))
+        .has_menu(
+            model,
+            Command::OpenChannelMenu(AdminChannel::Text(channel.id)),
+        )
         .child(icon(Icon::Hash, 16.0, icon_color))
         .child(name)
         .child(Spacer::new().flex(1.0));
@@ -828,7 +879,7 @@ fn text_channel(
     }
     let row = row.selectable(selected, tokens.row_selected, tokens.row_hover.fill);
     if selected {
-        row.class("selected-channel")
+        row.class("selected-channel").chosen(true)
     } else {
         row
     }

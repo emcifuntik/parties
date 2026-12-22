@@ -43,10 +43,10 @@ use lurq::{
     app::{
         component::Component,
         ctx::{Ctx, Timeout},
-        events::{DragEvent, MouseEvent},
+        events::{DragEvent, KeyboardEvent, MouseEvent},
     },
-    components::{Column, Rect, Row, Slider, Spacer, Stack, Video},
-    core::Signal,
+    components::{Button, Column, Rect, Row, Slider, Spacer, Stack, Video},
+    core::{ElementRef, Signal},
     layout::{
         Alignment,
         layout_kind::{Justify, ShrinkLimit},
@@ -61,6 +61,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Named, Off, Said, control, dragged},
     icon::{Icon, icon},
     icon_button,
     party_settings::primary_button,
@@ -136,6 +137,10 @@ const SLOT: f32 = SLOT_CORNER - SLOT_EDGE;
 pub(crate) struct Parking {
     enter: Arc<dyn Fn() + Send + Sync>,
     leave: Arc<dyn Fn() + Send + Sync>,
+    /// The bar of controls, and what happens as the keyboard comes to it
+    /// (`true`) and leaves it.
+    bar: ElementRef,
+    keyboard: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
 /// The picture of a stream in its box: the live picture while the stream
@@ -377,9 +382,16 @@ fn picture(
         .child(Spacer::new().flex(1.0));
     let mut bar_place = Stack::new().flex(1.0).height(BAR).keeps_leaving();
     if overlays {
+        let mut bar = control_bar(tokens, model, stream, view);
+        if let Some(parking) = parking {
+            let (came, left) = (Arc::clone(&parking.keyboard), Arc::clone(&parking.keyboard));
+            bar = bar
+                .ref_element(parking.bar.clone())
+                .on_focus(move || came(true))
+                .on_blur(move || left(false));
+        }
         bar_place = bar_place.child(
-            control_bar(tokens, model, stream, view)
-                .entering(motion, Enter::Fade)
+            bar.entering(motion, Enter::Fade)
                 .leaving(motion, Exit::Linger),
         );
     }
@@ -493,7 +505,8 @@ fn in_own_window(tokens: &Tokens, model: &ShellModel) -> Column {
 /// It lies in a layer of its own over the stream, which takes no press
 /// itself. A drag moves the picture with the pointer and never out of the
 /// stream's area; let go, it goes to the nearest corner
-/// ([`Command::MoveStreamCamera`]). The arithmetic is the model's
+/// ([`Command::MoveStreamCamera`]); the arrows move it from corner to
+/// corner. The arithmetic is the model's
 /// ([`InsetFrame`]); where the picture is during a drag is the toolkit's
 /// ([`ShellModel::camera_drag_signal`]).
 ///
@@ -544,43 +557,42 @@ fn camera_layer(
             .into(),
     };
     let shadow = tokens.menu.shadow;
-    let let_go = model.clone();
+    let (let_go, by_key) = (model.clone(), model.clone());
     let (moving, ending) = (drag.clone(), drag);
-    let small = Stack::new()
-        .id("stream-camera")
-        .class(inset.corner.slug())
-        .absolute(x, y, size.0, size.1)
-        .rounded(RADIUS_BLOCK)
-        .clip()
-        .background(tokens.well.fill)
-        .box_shadow(BoxShadow::new(
-            0.0,
-            shadow.offset_y,
-            shadow.blur,
-            shadow.color,
-        ))
-        .cursor(pointer)
-        .on_drag_move(move |event: DragEvent| {
-            // The render that made this handler may be a move behind: the
-            // signal says where the picture is now.
-            let from = moving.get_untracked().unwrap_or(rest);
-            moving.set(Some(frame.moved(from, (event.delta_x, event.delta_y))));
-        })
-        .on_drag_end(move |_: DragEvent| {
-            if let Some(at) = ending.get_untracked() {
-                ending.set(None);
-                let_go.dispatch(Command::MoveStreamCamera(frame.nearest(at)));
-            }
-        })
-        .child(picture)
-        // The edge of a panel, over the picture.
-        .child(
-            Rect::new(FILL, FILL)
-                .absolute(0.0, 0.0, FILL, FILL)
-                .rounded(RADIUS_BLOCK)
-                .border_inside(1.0, tokens.overlay_panel.border)
-                .pointer_events_none(),
-        );
+    let small = dragged(tokens, Stack::new(), move |right, down| {
+        let to = inset.corner.beside((right, down));
+        if to != inset.corner {
+            by_key.dispatch(Command::MoveStreamCamera(to));
+        }
+    })
+    .id("stream-camera")
+    .class(inset.corner.slug())
+    .size(size.0, size.1)
+    .rounded(RADIUS_BLOCK)
+    .clip()
+    .background(tokens.well.fill)
+    .cursor(pointer)
+    .on_drag_move(move |event: DragEvent| {
+        // The render that made this handler may be a move behind: the
+        // signal says where the picture is now.
+        let from = moving.get_untracked().unwrap_or(rest);
+        moving.set(Some(frame.moved(from, (event.delta_x, event.delta_y))));
+    })
+    .on_drag_end(move |_: DragEvent| {
+        if let Some(at) = ending.get_untracked() {
+            ending.set(None);
+            let_go.dispatch(Command::MoveStreamCamera(frame.nearest(at)));
+        }
+    })
+    .child(picture)
+    // The edge of a panel, over the picture.
+    .child(
+        Rect::new(FILL, FILL)
+            .absolute(0.0, 0.0, FILL, FILL)
+            .rounded(RADIUS_BLOCK)
+            .border_inside(1.0, tokens.overlay_panel.border)
+            .pointer_events_none(),
+    );
     let small = if held.is_some() {
         small.class("dragged")
     } else {
@@ -593,7 +605,22 @@ fn camera_layer(
             // Only the small picture takes the pointer: everything else of
             // the stream stays within reach under the layer.
             .hit_test(HitTestBehavior::ContentOnly)
-            .child(small),
+            .child(
+                // What places the picture and what throws its shadow is
+                // around it: the tooltip hangs from the picture itself.
+                Stack::new()
+                    .absolute(x, y, size.0, size.1)
+                    .rounded(RADIUS_BLOCK)
+                    .box_shadow(BoxShadow::new(
+                        0.0,
+                        shadow.offset_y,
+                        shadow.blur,
+                        shadow.color,
+                    ))
+                    .child(
+                        small.named_if(msg::control_stream_camera(), pointer != CursorIcon::None),
+                    ),
+            ),
     )
 }
 
@@ -665,7 +692,7 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
 }
 
 /// A button of the bar; lit while what it shows is on.
-fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Row {
+fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Button {
     let (surface, color, hover) = if lit {
         (tokens.control_lit, tokens.accent, tokens.control_lit.fill)
     } else {
@@ -673,6 +700,7 @@ fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Row {
     };
     surfaced!(
         icon_button(
+            tokens,
             glyph,
             16.0,
             color,
@@ -706,19 +734,18 @@ fn sound_controls(
     } else {
         Icon::Speaker
     };
-    let mute = Row::new()
+    let mute = control(tokens)
         .id("stream-mute")
         .height(BAR_BUTTON)
         .align_items(Alignment::Center)
         .child(icon(glyph, 16.0, tokens.text_secondary));
     let mute = if view.has_sound {
         let mute = mute
-            .cursor(CursorIcon::Pointer)
-            .pressable()
+            .switched(view.muted)
             .on_click(model.command(Command::SetStreamMuted(!view.muted)));
         if view.muted { mute.class("on") } else { mute }
     } else {
-        mute
+        mute.off()
     };
     // Where the bar is short the number goes, then the slider narrows.
     let controls = Row::new()
@@ -727,7 +754,7 @@ fn sound_controls(
         .align_items(Alignment::Center)
         .flex_shrink(1.0)
         .shrink_order(-1)
-        .child(mute)
+        .child(mute.named(msg::control_mute_stream()))
         .child(
             Row::new()
                 .id("stream-volume")
@@ -739,6 +766,10 @@ fn sound_controls(
                 .child(
                     Slider::new(model.stream_volume_signal())
                         .range(0, StreamView::VOLUME_MAX)
+                        .tab_index(0)
+                        .id("stream-volume-slider")
+                        .called(msg::control_stream_volume())
+                        .ringed_apart(tokens.focus_ring)
                         .track(move |part| part.height(3.0).rounded(1.5).background(track))
                         .fill(move |part| part.height(3.0).rounded(1.5).background(fill))
                         .thumb(move |part| part.size(16.0, 16.0).rounded(8.0).background(thumb))
@@ -760,7 +791,11 @@ fn sound_controls(
     if view.has_sound {
         controls
     } else {
-        controls.opacity(0.45).class("inert").pointer_events_none()
+        controls
+            .opacity(0.45)
+            .class("inert")
+            .inert(true)
+            .pointer_events_none()
     }
 }
 
@@ -776,7 +811,9 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
         diagnostics.class("on")
     } else {
         diagnostics
-    };
+    }
+    .expanded(view.diagnostics_open)
+    .named(msg::control_diagnostics());
 
     // The volume and who watches take what the buttons leave and give
     // way inside their own row, so the buttons stand at the right edge
@@ -823,7 +860,8 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
     .child(
         bar_button(tokens, Icon::Back, false)
             .id("stream-back")
-            .on_click(model.command(Command::CloseStream)),
+            .on_click(model.command(Command::CloseStream))
+            .named(msg::control_back_to_room()),
     )
     .child(beside_buttons);
     // The camera of the one who shares: lit while its small picture is on
@@ -835,7 +873,11 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
             let toggle = bar_button(tokens, glyph, shown)
                 .id("stream-camera-toggle")
                 .on_click(model.command(Command::SetStreamCameraShown(inset.hidden)));
-            bar.child(if shown { toggle.class("on") } else { toggle })
+            bar.child(
+                if shown { toggle.class("on") } else { toggle }
+                    .switched(shown)
+                    .named(msg::control_show_camera()),
+            )
         }
         None => bar,
     };
@@ -847,19 +889,21 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
         bar.child(
             bar_button(tokens, Icon::PopOut, false)
                 .id("stream-pop-out")
-                .on_click(model.command(Command::PopOutStream)),
+                .on_click(model.command(Command::PopOutStream))
+                .named(msg::control_pop_out()),
         )
     };
     // The same button leaves the whole screen again.
-    let glyph = if view.fullscreen {
-        Icon::FullscreenExit
+    let (glyph, name) = if view.fullscreen {
+        (Icon::FullscreenExit, msg::control_leave_fullscreen())
     } else {
-        Icon::Fullscreen
+        (Icon::Fullscreen, msg::control_fullscreen())
     };
     bar.child(
         bar_button(tokens, glyph, false)
             .id("stream-fullscreen")
-            .on_click(model.command(Command::SetStreamFullscreen(!view.fullscreen))),
+            .on_click(model.command(Command::SetStreamFullscreen(!view.fullscreen)))
+            .named(name),
     )
 }
 
@@ -869,7 +913,9 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
 /// [`ShellModel::stream_fullscreen`] holds. Who shares the stream and the
 /// bar of controls are there when it opens, fade in whenever the pointer
 /// moves, and fade out [`FULLSCREEN_BAR_LINGER`] after it stopped, or at
-/// once when it comes to rest in the cursor parking slot. Escape goes
+/// once when it comes to rest in the cursor parking slot. Tab brings them
+/// back as well, with the keyboard on the first of them, and they stay for
+/// as long as it is among them. Escape goes
 /// back into the window, unless a dialog or a list is open over the
 /// stream, which takes the key first.
 ///
@@ -888,6 +934,13 @@ pub(crate) struct StreamFullscreen {
     parked: Arc<AtomicBool>,
     /// Where the pointer last was.
     pointer: Arc<PointerPlace>,
+    /// The bar of controls.
+    bar: ElementRef,
+    /// Tab brought the bar back, and the next render, which draws it, gives
+    /// it the keyboard.
+    enters: Arc<AtomicBool>,
+    /// The keyboard is in the bar, which stays for as long as it is.
+    keyboard: Arc<AtomicBool>,
 }
 
 /// Where the pointer of the mouse last was over the stream.
@@ -929,6 +982,9 @@ impl Component for StreamFullscreen {
             hide,
             parked,
             pointer: Arc::default(),
+            bar: ElementRef::new(),
+            enters: Arc::default(),
+            keyboard: Arc::default(),
         }
     }
 
@@ -951,6 +1007,14 @@ impl Component for StreamFullscreen {
                 .find(|stream| stream.owner == view.owner && stream.source == view.source)
                 .map(|stream| (stream, view))
         });
+        let linger = {
+            let (hide, keyboard) = (self.hide.clone(), Arc::clone(&self.keyboard));
+            move || {
+                if !keyboard.load(Ordering::Acquire) {
+                    hide.restart();
+                }
+            }
+        };
         let parking = Parking {
             enter: Arc::new({
                 let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
@@ -962,15 +1026,31 @@ impl Component for StreamFullscreen {
                 }
             }),
             leave: Arc::new({
-                let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
+                let (overlays, linger) = (self.overlays.clone(), linger.clone());
                 let parked = Arc::clone(&self.parked);
                 move || {
                     parked.store(false, Ordering::Release);
                     overlays.set(true);
-                    hide.restart();
+                    linger();
+                }
+            }),
+            bar: self.bar.clone(),
+            keyboard: Arc::new({
+                let (hide, keyboard) = (self.hide.clone(), Arc::clone(&self.keyboard));
+                move |here| {
+                    keyboard.store(here, Ordering::Release);
+                    if here {
+                        hide.cancel();
+                    } else {
+                        hide.restart();
+                    }
                 }
             }),
         };
+        let shown = self.overlays.get();
+        if shown && self.enters.swap(false, Ordering::AcqRel) {
+            ctx.focus_handle().focus_visible(&self.bar);
+        }
         let stage = match (room, watched) {
             (Some(room), Some((stream, view))) => {
                 let owner = room
@@ -983,17 +1063,25 @@ impl Component for StreamFullscreen {
                     stream,
                     owner,
                     &view,
-                    (self.overlays.get(), Some(&parking), window),
+                    (shown, Some(&parking), window),
                 )
             }
             // Between two updates of the state there is nothing to draw.
             _ => Stack::new().id("stream-view").background(tokens.well.fill),
         };
-        let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
+        let overlays = self.overlays.clone();
         let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
+        let (key_overlays, enters) = (self.overlays.clone(), Arc::clone(&self.enters));
         stage
             .width(FILL)
             .height(FILL)
+            .on_key_down(move |event: KeyboardEvent| {
+                if event.key == "Tab" && !key_overlays.get_untracked() {
+                    event.prevent_default();
+                    enters.store(true, Ordering::Release);
+                    key_overlays.set(true);
+                }
+            })
             .on_mouse_move(move |event: MouseEvent| {
                 // A parked pointer brings nothing back until it leaves
                 // its slot, and neither does one that did not move.
@@ -1003,7 +1091,7 @@ impl Component for StreamFullscreen {
                 if !overlays.get_untracked() {
                     overlays.set(true);
                 }
-                hide.restart();
+                linger();
             })
     }
 }

@@ -9,7 +9,8 @@
 //! Escape and a press beside it.
 //!
 //! As it opens the keyboard goes into its search field: a name, or a part
-//! of one, narrows the emoji, and Enter takes the first of them. The
+//! of one, narrows the emoji, and Enter takes the first of them. The arrow
+//! down goes from the field into the emoji. The
 //! picker is the view model's and not part of the state
 //! ([`ShellModel::emoji`]).
 //!
@@ -20,14 +21,19 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lurq::{
-    app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Column, Row, ScrollVertical, Stack, TextInputController},
-    core::Signal,
+    app::{
+        component::Component,
+        ctx::Ctx,
+        events::{KeyboardEvent, MouseEvent},
+    },
+    components::{Button, Column, Row, ScrollVertical, Stack, TextInputController},
+    core::{ElementRef, Signal},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
+    control::{Grouped, InGrid, Named, Said, control, grid, grid_row},
     icon::{Icon, icon},
     on_enter,
     surface::{FILL, glass, scrollbar, surfaced},
@@ -81,6 +87,8 @@ pub(crate) struct EmojiPickerView {
     placed: Signal<bool>,
     /// The keyboard was asked for: once for a picker.
     asked: AtomicBool,
+    /// The emoji, where the arrow down goes from the field.
+    cells: ElementRef,
 }
 
 impl Component for EmojiPickerView {
@@ -99,6 +107,7 @@ impl Component for EmojiPickerView {
             search,
             placed,
             asked: AtomicBool::new(false),
+            cells: ElementRef::new(),
         }
     }
 
@@ -118,6 +127,7 @@ impl Component for EmojiPickerView {
 
         let first = shown.first().map(|choice| choice.emoji);
         let take_first = model.clone();
+        let (cells, focus) = (self.cells.clone(), ctx.focus_handle());
         let field = surfaced!(
             Row::new()
                 .id("emoji-search")
@@ -125,7 +135,14 @@ impl Component for EmojiPickerView {
                 .height(SEARCH)
                 .padding_horizontal(10.0)
                 .spacing(8.0)
-                .align_items(Alignment::Center),
+                .align_items(Alignment::Center)
+                .on_key_down(move |event: KeyboardEvent| {
+                    if event.key == "ArrowDown" && event.focus_within && !event.composing {
+                        event.prevent_default();
+                        event.stop_propagation();
+                        focus.focus_visible(&cells);
+                    }
+                }),
             tokens.field
         )
         .child(icon(Icon::Search, 14.0, tokens.text_muted))
@@ -137,6 +154,7 @@ impl Component for EmojiPickerView {
                 model.emoji_search_signal(),
             )
             .id("emoji-search-input")
+            .called(msg::emoji_search_placeholder())
             .controller(self.search.clone())
             .placeholder(msg::emoji_search_placeholder())
             .caret_color(tokens.accent)
@@ -151,7 +169,11 @@ impl Component for EmojiPickerView {
             },
         ));
 
-        let mut tabs = Row::new().id("emoji-tabs").width(FILL).height(CELL);
+        let mut tabs = Row::new()
+            .id("emoji-tabs")
+            .width(FILL)
+            .height(CELL)
+            .arrows();
         for group in EmojiGroup::ALL {
             tabs = tabs.child(tab(
                 &tokens,
@@ -170,15 +192,19 @@ impl Component for EmojiPickerView {
                 text(TextRole::Control, tokens.text_secondary, &picker.title()).id("emoji-title"),
             );
 
-        let mut grid = Column::new().id("emoji-grid").width(FILL);
-        for line in shown.chunks(EmojiPicker::COLUMNS) {
-            let mut row = Row::new().height(CELL);
-            for choice in line {
-                row = row.child(cell(&tokens, &model, *choice));
+        let mut lines = grid(
+            Column::new().id("emoji-grid").width(FILL),
+            shown.len().div_ceil(EmojiPicker::COLUMNS),
+        )
+        .ref_element(self.cells.clone());
+        for (line, choices) in shown.chunks(EmojiPicker::COLUMNS).enumerate() {
+            let mut row = grid_row(Row::new()).height(CELL);
+            for (place, choice) in choices.iter().enumerate() {
+                row = row.child(cell(&tokens, &model, *choice, (line, place)));
             }
-            grid = grid.child(row);
+            lines = lines.child(row);
         }
-        let grid: Element = if shown.is_empty() {
+        let emoji: Element = if shown.is_empty() {
             Row::new()
                 .width(FILL)
                 .height(VISIBLE_ROWS as f32 * CELL)
@@ -198,7 +224,7 @@ impl Component for EmojiPickerView {
                 )
                 .into()
         } else {
-            ScrollVertical::new(grid)
+            ScrollVertical::new(lines)
                 .scrollbar(scrollbar(&tokens))
                 .height(VISIBLE_ROWS as f32 * CELL)
                 .into()
@@ -216,7 +242,7 @@ impl Component for EmojiPickerView {
                 .spacing(GAP)
                 .child(field)
                 .child(tabs)
-                .child(Column::new().width(FILL).child(title).child(grid)),
+                .child(Column::new().width(FILL).child(title).child(emoji)),
         )
         .id("emoji-picker")
         .class(if searching {
@@ -233,9 +259,10 @@ impl Component for EmojiPickerView {
 
 /// The tab of a page: the emoji that stands for it. The page on show is
 /// lit.
-fn tab(tokens: &Tokens, model: &ShellModel, group: EmojiGroup, current: bool) -> Row {
+fn tab(tokens: &Tokens, model: &ShellModel, group: EmojiGroup, current: bool) -> Element {
     let model = model.clone();
-    let tab = Row::new()
+    let tab = control(tokens)
+        .shows_page(current)
         .id(format!("emoji-tab-{}", group.slug()))
         .class("emoji-tab")
         // Ten tabs share the width of nine emoji.
@@ -244,38 +271,41 @@ fn tab(tokens: &Tokens, model: &ShellModel, group: EmojiGroup, current: bool) ->
         .align_items(Alignment::Center)
         .justify(Justify::Center)
         .rounded(RADIUS_CHIP)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
-        // The keyboard stays in the search field.
-        .focusable(false)
+        // After a press of the mouse the keyboard stays in the search field.
         .on_click(move |event: MouseEvent| {
             event.stop_propagation();
             model.set_emoji_group(group);
         })
         .child(text(TextRole::Title, tokens.text, group.sign()));
-    if current {
+    let tab = if current {
         tab.class("on").background(tokens.row_selected.fill)
     } else {
         tab.hover_fill(tokens.row_hover.fill)
-    }
+    };
+    tab.named(group.label())
 }
 
 /// One emoji of the grid.
-fn cell(tokens: &Tokens, model: &ShellModel, choice: EmojiChoice) -> Row {
+fn cell(
+    tokens: &Tokens,
+    model: &ShellModel,
+    choice: EmojiChoice,
+    (line, place): (usize, usize),
+) -> Button {
     let model = model.clone();
-    Row::new()
+    control(tokens)
+        .called(choice.name)
+        .cell(line, place)
         .id(cell_id(choice.emoji))
         .class("emoji")
         .size(CELL, CELL)
         .align_items(Alignment::Center)
         .justify(Justify::Center)
         .rounded(RADIUS_CHIP)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
-        .focusable(false)
         .hover_fill(tokens.row_hover.fill)
         .on_click(move |event: MouseEvent| {
             event.stop_propagation();
+            model.pressed(&event);
             model.pick_emoji(choice.emoji);
         })
         .child(text(TextRole::HeadingPage, tokens.text, choice.emoji))

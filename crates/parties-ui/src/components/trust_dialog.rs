@@ -9,12 +9,13 @@
 //! whether to trust the key it names (the third form of this dialog).
 
 use lurq::{
-    components::{Column, Row, Spacer},
+    components::{Button, Column, Row, Spacer},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color, padding::Padding},
+    node::{Element, color::Color, padding::Padding},
 };
 
 use super::{
+    control::{Role, Said, control, filled},
     icon::{Icon, icon},
     settings::check_mark,
     surface::{FILL, surfaced},
@@ -116,16 +117,13 @@ fn key_box_in(surface: Surface, color: Color, role: TextRole, id: &'static str, 
 }
 
 /// A button that takes the accent: the one the dialog recommends.
-fn primary(tokens: &Tokens, id: &'static str, label: &str) -> Row {
-    Row::new()
+fn primary(tokens: &Tokens, id: &'static str, label: &str) -> Button {
+    filled(tokens)
         .id(id)
         .height(BUTTON)
         .padding_horizontal(16.0)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
-        .background(tokens.accent)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .child(text(TextRole::LabelStrong, tokens.on_accent, label))
 }
 
@@ -187,12 +185,10 @@ fn first_contact(
     remember: bool,
 ) -> Column {
     let hover = tokens.control_hover.fill;
-    let copy = Row::new()
+    let copy = control(tokens)
         .id("trust-copy")
         .spacing(6.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.command(Command::CopyPartyKey))
         .child(icon(Icon::Copy, 13.0, tokens.accent_text))
         .child(text(
@@ -215,13 +211,13 @@ fn first_contact(
             msg::trust_no_link(),
         )
     };
-    let remember_row = Row::new()
+    let remember_row = control(tokens)
+        .role(Role::Checkbox)
+        .checked(remember)
         .id("trust-remember")
         .height(20.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.command(Command::SetRememberKey(!remember)))
         .child(check_mark(tokens, remember))
         .child(text(TextRole::Label, tokens.text, msg::trust_remember()));
@@ -280,13 +276,12 @@ fn first_contact(
                 .justify(Justify::End)
                 .child(
                     surfaced!(
-                        Row::new()
+                        control(tokens)
                             .id("trust-cancel")
+                            .autofocus(true)
                             .height(BUTTON)
                             .padding_horizontal(14.0)
                             .align_items(Alignment::Center)
-                            .cursor(CursorIcon::Pointer)
-                            .pressable()
                             .hover_tint(hover)
                             .on_click(model.command(Command::CancelTrust)),
                         tokens.control
@@ -393,6 +388,7 @@ fn key_changed(
                 .justify(Justify::End)
                 .child(
                     primary(tokens, "trust-disconnect", msg::trust_disconnect())
+                        .autofocus(true)
                         .on_click(model.command(Command::CancelTrust)),
                 ),
         )
@@ -474,13 +470,12 @@ fn new_key_in_code(
                 .justify(Justify::End)
                 .child(
                     surfaced!(
-                        Row::new()
+                        control(tokens)
                             .id("trust-cancel")
+                            .autofocus(true)
                             .height(BUTTON)
                             .padding_horizontal(14.0)
                             .align_items(Alignment::Center)
-                            .cursor(CursorIcon::Pointer)
-                            .pressable()
                             .hover_tint(hover)
                             .on_click(model.command(Command::CancelTrust)),
                         tokens.control

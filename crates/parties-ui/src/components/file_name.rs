@@ -17,15 +17,11 @@ use lurq::{
     app::{component::Component, ctx::Ctx},
     components::TextOverflow,
     core::ElementRef,
-    node::{Element, border::Border, border::BorderPlacement, color::Color},
-    ui::{Tooltip, TooltipPart},
+    node::{Element, color::Color},
 };
 
-use super::tokens;
-use crate::theme::{TextRole, Tokens, tokens::RADIUS_CHIP, typography::excerpt};
-
-/// The widest the whole name gets before it wraps.
-const TOOLTIP_WIDTH: f32 = 360.0;
+use super::{control::tooltip, tokens};
+use crate::theme::{TextRole, typography::excerpt};
 
 /// The name of a file as one line of text in `role`, known by `id`: a child
 /// of the row its place has for it, as wide as the name where there is room
@@ -70,26 +66,9 @@ impl Component for FileName {
             .text_overflow(TextOverflow::ElipsisMiddle)
             .id(props.id.clone())
             .ref_element(self.shown.clone());
-        whole_name(&tokens, &props.name)
+        tooltip(&tokens, &props.name)
             .id(format!("{}-whole", props.id))
             .when_cut(&self.shown)
             .mount(ctx, shown)
     }
-}
-
-/// The tooltip that says `name`, in the look of a menu.
-fn whole_name(tokens: &Tokens, name: &str) -> Tooltip {
-    let (menu, color) = (tokens.menu.opaque(), tokens.text);
-    Tooltip::new(name)
-        .max_width(TOOLTIP_WIDTH)
-        .style(TooltipPart::Panel, move |panel| {
-            panel
-                .background(menu.fill_top)
-                .foreground(color)
-                .border(Border::new(1.0, menu.border_top, BorderPlacement::Inside))
-                .radius(RADIUS_CHIP)
-        })
-        .style(TooltipPart::Label, |label| {
-            label.typography(TextRole::Caption.typography_style())
-        })
 }

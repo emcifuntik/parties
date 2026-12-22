@@ -443,8 +443,9 @@ fn the_keyboard_is_the_dialogs_while_one_is_open() {
     // And gives it back to where the user goes on typing.
     assert_eq!(focused(&shell).as_deref(), Some("composer-input"));
 
-    // A dialog without a field takes it away: nothing typed lands under
-    // the scrim.
+    // A dialog without a field that the mouse opened takes it away:
+    // nothing typed lands under the scrim.
+    shell.click("composer-input");
     shell
         .model
         .dispatch(Command::AskDeleteMessage(MESSAGE_SARA));

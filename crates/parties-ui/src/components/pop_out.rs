@@ -9,6 +9,10 @@
 //! closes it ([`Command::CloseStream`]). The picture moves the window
 //! when it is dragged, and the edges change its size.
 //!
+//! For the keyboard, once the window has it: Tab brings the controls and
+//! goes to the first of them, the arrows move the window, and with Shift
+//! they change its size.
+//!
 //! The window is the toolkit's and the system's; what is decided here needs
 //! neither and is the model's: the stream is in its own window for as long
 //! as the state says so ([`StreamView::popped_out`]). When it no longer
@@ -23,23 +27,27 @@
 //! shell's ([`PopOutProps::hold_shape`]): keeping its proportions while an
 //! edge is dragged.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use lurq::{
     app::{
         component::Component,
         ctx::{Ctx, FrameCallback},
-        events::{MouseButton, MouseEvent},
+        events::{KeyboardEvent, MouseButton, MouseEvent},
         window::{WindowHandle, WindowResizeDirection},
     },
     components::{Row, Stack},
-    core::Signal,
+    core::{ElementRef, Signal},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color},
     raw_window_handle::RawWindowHandle,
 };
 
 use super::{
+    control::{Named, arrow, control},
     icon::{Icon, icon},
     stream_view::{problem, stream_picture},
     surface::{FILL, surfaced},
@@ -125,6 +133,17 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Where `window` is, and how large.
+fn place_of(window: &WindowHandle) -> PopOutPlace {
+    let info = window.info();
+    PopOutPlace {
+        x: info.x,
+        y: info.y,
+        width: info.resolved_width.round().max(0.0) as u32,
+        height: info.resolved_height.round().max(0.0) as u32,
+    }
+}
+
 /// Shows or hides the controls.
 fn show_controls(controls: &Signal<bool>, on: bool) {
     if controls.get_untracked() != on {
@@ -134,8 +153,16 @@ fn show_controls(controls: &Signal<bool>, on: bool) {
 
 /// The root of the window of a popped-out stream.
 pub struct PopOut {
-    /// Whether the two controls are shown: the pointer is over the window.
+    /// Whether the two controls are shown: the pointer is over the window,
+    /// or the keyboard on one of them.
     controls: Signal<bool>,
+    /// Where they are.
+    bar: ElementRef,
+    /// Tab brought them, and the next render, which draws them, gives them
+    /// the keyboard.
+    enters: Arc<AtomicBool>,
+    /// The keyboard is on one of them.
+    keyboard: Arc<AtomicBool>,
     /// The proportions the window was last brought into.
     fitted: Arc<Mutex<Option<Proportions>>>,
     /// Tells the platform the proportions, in the next frames until it has
@@ -176,6 +203,9 @@ impl Component for PopOut {
         window.set_rounded_corners(true);
         Self {
             controls,
+            bar: ElementRef::new(),
+            enters: Arc::default(),
+            keyboard: Arc::default(),
             fitted,
             hold,
         }
@@ -265,15 +295,54 @@ impl Component for PopOut {
                 move |_: MouseEvent| show_controls(&controls, true)
             })
             .on_mouse_leave({
-                let controls = self.controls.clone();
-                move || show_controls(&controls, false)
+                let (controls, keyboard) = (self.controls.clone(), Arc::clone(&self.keyboard));
+                move || {
+                    if !keyboard.load(Ordering::Acquire) {
+                        show_controls(&controls, false);
+                    }
+                }
+            })
+            .on_key_down({
+                let (controls, enters) = (self.controls.clone(), Arc::clone(&self.enters));
+                let (window, fitted) = (window.clone(), Arc::clone(&self.fitted));
+                move |event: KeyboardEvent| {
+                    if event.key == "Tab" && !controls.get_untracked() {
+                        event.prevent_default();
+                        enters.store(true, Ordering::Release);
+                        controls.set(true);
+                    } else if let Some(way) = arrow(&event) {
+                        event.prevent_default();
+                        let shape = lock(&fitted).unwrap_or_default();
+                        let place = place_of(&window);
+                        if event.shift {
+                            let to = place.sized_by_key(way, shape);
+                            window.resize(to.width, to.height);
+                        } else {
+                            let to = place.moved_by_key(way);
+                            window.move_to(to.x, to.y);
+                        }
+                    }
+                }
             });
         root = root.child(content(&tokens, &model, &stream, &view));
         for zone in resize_zones(&window, width, height) {
             root = root.child(zone);
         }
         if self.controls.get() {
-            root = root.child(controls(&tokens, &model, width));
+            if self.enters.swap(false, Ordering::AcqRel) {
+                ctx.focus_handle().focus_visible(&self.bar);
+            }
+            let (came, left) = (Arc::clone(&self.keyboard), Arc::clone(&self.keyboard));
+            let shown = self.controls.clone();
+            root = root.child(
+                controls(&tokens, &model, width)
+                    .ref_element(self.bar.clone())
+                    .on_focus(move || came.store(true, Ordering::Release))
+                    .on_blur(move || {
+                        left.store(false, Ordering::Release);
+                        show_controls(&shown, false);
+                    }),
+            );
         }
         root
     }
@@ -293,12 +362,7 @@ impl PopOut {
         if model.pop_out_place().is_none() {
             return;
         }
-        model.set_pop_out_place(PopOutPlace {
-            x: info.x,
-            y: info.y,
-            width: info.resolved_width.round() as u32,
-            height: info.resolved_height.round() as u32,
-        });
+        model.set_pop_out_place(place_of(window));
     }
 
     /// Brings the window into the proportions of its picture when they are
@@ -367,16 +431,14 @@ fn content(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &Stre
 /// The two controls, at the top right: back into the main window, and
 /// close.
 fn controls(tokens: &Tokens, model: &ShellModel, width: f32) -> Row {
-    let button = |id: &'static str, glyph: Icon, command: Command| {
+    let button = |id: &'static str, name: &str, glyph: Icon, command: Command| {
         let hover = tokens.control_hover.fill;
         surfaced!(
-            Row::new()
+            control(tokens)
                 .id(id)
                 .size(CONTROL, CONTROL)
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_tint(hover)
                 // A press on a control does not move the window.
                 .on_mouse_down(swallow_press)
@@ -387,6 +449,7 @@ fn controls(tokens: &Tokens, model: &ShellModel, width: f32) -> Row {
                 ..tokens.overlay_panel
             }
         )
+        .named(name)
     };
     let wide = CONTROL * 2.0 + 6.0;
     Row::new()
@@ -400,8 +463,18 @@ fn controls(tokens: &Tokens, model: &ShellModel, width: f32) -> Row {
         .spacing(6.0)
         .entering(tokens.motion, Enter::Fade)
         .leaving(tokens.motion, Exit::Fade)
-        .child(button("pop-out-return", Icon::PopIn, Command::ReturnStream))
-        .child(button("pop-out-close", Icon::Close, Command::CloseStream))
+        .child(button(
+            "pop-out-return",
+            msg::stream_bring_back(),
+            Icon::PopIn,
+            Command::ReturnStream,
+        ))
+        .child(button(
+            "pop-out-close",
+            msg::common_close(),
+            Icon::Close,
+            Command::CloseStream,
+        ))
 }
 
 /// What a drag of each edge of the window is to the toolkit.

@@ -35,6 +35,7 @@ use lurq::{
 };
 
 use super::{
+    control::Named,
     icon::{Icon, icon},
     icon_button, layer_host,
     surface::{FILL, glass, scrollbar, surfaced},
@@ -240,6 +241,7 @@ fn header(
         .child(Spacer::new().flex(1.0))
         .child(
             icon_button(
+                tokens,
                 Icon::Close,
                 12.0,
                 tokens.text_muted,
@@ -249,7 +251,8 @@ fn header(
             )
             .id(format!("{id}-close"))
             .cursor(pointer)
-            .on_click(model.command(close)),
+            .on_click(model.command(close))
+            .named(msg::common_close()),
         )
 }
 
@@ -437,7 +440,7 @@ pub(crate) fn share_button(
     model: &ShellModel,
     id: &str,
     stream: &RoomStream,
-) -> Option<Row> {
+) -> Option<Element> {
     if model.me().user != stream.owner || stream.source == StreamSource::Music {
         return None;
     }
@@ -452,6 +455,7 @@ pub(crate) fn share_button(
     };
     let button = surfaced!(
         icon_button(
+            tokens,
             Icon::Speaking,
             14.0,
             color,
@@ -468,7 +472,8 @@ pub(crate) fn share_button(
             ..surface
         }
     );
-    Some(if open { button.class("on") } else { button })
+    let button = if open { button.class("on") } else { button };
+    Some(button.named(msg::control_diagnostics()))
 }
 
 /// [`share_button`] where the tile of a stream has its buttons: at the top

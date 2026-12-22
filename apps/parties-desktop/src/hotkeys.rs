@@ -55,7 +55,7 @@ use parties_store::limits::MAX_CHORD_KEYS;
 use parties_store::settings::{
     Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, Key, Modifiers,
 };
-use parties_ui::model::KeyName;
+use parties_ui::model::{KeyChord, KeyName};
 
 /// How often the keys are read while a shortcut is registered or a chord
 /// is being captured: the cadence of the C++ client's message loop.
@@ -73,6 +73,9 @@ pub const MAX_KEYS_READ: usize = 8;
 pub mod vk {
     /// Escape: cancels a capture.
     pub const ESCAPE: u32 = 0x1B;
+    /// Enter and Space: press the field that starts a capture.
+    pub const ENTER: u32 = 0x0D;
+    pub const SPACE: u32 = 0x20;
     /// `D`.
     pub const D: u32 = 0x44;
     /// `M`.
@@ -251,22 +254,20 @@ pub fn key_name(key: Key) -> KeyName {
     }
 }
 
-/// A chord as the Hotkeys page shows it: "Ctrl + Shift + M", "Mouse 4".
+/// A chord as the window has it, which shows it on the Hotkeys page.
 #[must_use]
-pub fn label(chord: &Chord) -> String {
-    let modifiers = chord.modifiers();
-    let mut names: Vec<KeyName> = [
+pub fn shown(chord: &Chord) -> KeyChord {
+    let down = chord.modifiers();
+    let modifiers = [
         (Modifiers::CTRL, KeyName::Ctrl),
         (Modifiers::SHIFT, KeyName::Shift),
         (Modifiers::ALT, KeyName::Alt),
         (Modifiers::META, KeyName::Meta),
     ]
     .into_iter()
-    .filter(|(modifier, _)| modifiers.contains(*modifier))
-    .map(|(_, name)| name)
-    .collect();
-    names.extend(chord.keys().iter().copied().map(key_name));
-    KeyName::chord(&names)
+    .filter(|(modifier, _)| down.contains(*modifier))
+    .map(|(_, name)| name);
+    KeyChord::new(modifiers.chain(chord.keys().iter().copied().map(key_name)))
 }
 
 /// What the shortcuts say happened.
@@ -390,6 +391,9 @@ pub struct Capture {
     peak: Vec<Key>,
     /// The modifiers that were down with it.
     modifiers: Modifiers,
+    /// A reading saw neither Enter nor Space: from then on they are keys
+    /// like any other.
+    opener_up: bool,
 }
 
 impl Capture {
@@ -405,11 +409,16 @@ impl Capture {
         if down.contains(&Key::Code(vk::ESCAPE)) {
             return CaptureStep::Cancelled;
         }
+        // The key the field was pressed with may still be down.
+        let opens = |key: &Key| matches!(key, Key::Code(vk::ENTER | vk::SPACE));
+        self.opener_up |= !down.iter().any(opens);
+        let opener_up = self.opener_up;
         // The buttons the page is clicked with are not part of a chord.
         let mut keys: Vec<Key> = down
             .iter()
             .copied()
             .filter(|key| !matches!(key, Key::Mouse(1 | 2)))
+            .filter(|key| opener_up || !opens(key))
             .collect();
         keys.dedup();
         keys.truncate(MAX_CHORD_KEYS);
@@ -726,8 +735,8 @@ mod tests {
         assert_eq!(pairs.len(), HotkeyAction::ALL.len());
         for (stored, shown) in pairs {
             assert_eq!(
-                default_chord(stored).as_ref().map(label).as_deref(),
-                shown.default_keys().as_deref(),
+                default_chord(stored).as_ref().map(super::shown),
+                shown.default_keys(),
                 "{stored:?}"
             );
         }
@@ -745,10 +754,11 @@ mod tests {
         assert_eq!(key_name(Key::Mouse(3)).label(), "Middle click");
         assert_eq!(key_name(Key::Mouse(5)).label(), "Mouse 5");
         assert_eq!(
-            label(&chord(
+            shown(&chord(
                 Modifiers::ALT.with(Modifiers::META),
                 &[G, Key::Mouse(4)]
-            )),
+            ))
+            .label(),
             "Alt + Win + G + Mouse 4"
         );
     }
@@ -1016,6 +1026,21 @@ mod tests {
             holder_of(&settings, HotkeyAction::ToggleCamera, &free),
             Some(HotkeyAction::PushToMute)
         );
+    }
+
+    #[test]
+    fn the_key_that_starts_a_capture_is_no_answer_to_it() {
+        for opener in [Key::Code(vk::ENTER), Key::Code(vk::SPACE)] {
+            let mut capture = Capture::new();
+            for down in [&[opener][..], &[opener], &[], &[opener]] {
+                assert_eq!(capture.step(Modifiers::NONE, down), CaptureStep::Waiting);
+            }
+            // Pressed again, it is one.
+            assert_eq!(
+                capture.step(Modifiers::NONE, &[]),
+                CaptureStep::Done(chord(Modifiers::NONE, &[opener]))
+            );
+        }
     }
 
     #[test]

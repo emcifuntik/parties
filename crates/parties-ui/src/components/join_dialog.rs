@@ -19,12 +19,11 @@
 
 use lurq::{
     components::{Column, Rect, Row, Spacer},
-    core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::CursorIcon,
 };
 
 use super::{
+    control::{Said, control, filled},
     icon::{Icon, icon},
     surface::{FILL, sentence, surfaced},
 };
@@ -133,11 +132,10 @@ fn label(tokens: &Tokens, content: &str) -> Row {
 }
 
 /// A text field of the dialog over `value`, with the ids of the field and
-/// of its text input; `input` is attached to the text input, for the layer
-/// to give it the keyboard focus.
+/// of its text input, and its label.
 fn field(
     tokens: &Tokens,
-    (id, input_id, input): (&'static str, &'static str, Option<&ElementRef>),
+    (id, input_id, label): (&'static str, &'static str, &str),
     glyph: Option<Icon>,
     role: TextRole,
     placeholder: &str,
@@ -156,15 +154,15 @@ fn field(
     if let Some(glyph) = glyph {
         field = field.child(icon(glyph, 15.0, tokens.text_muted));
     }
-    let mut text_input = text_input(role, tokens.text, tokens.text_faint, value)
+    let text_input = text_input(role, tokens.text, tokens.text_faint, value)
         .id(input_id)
+        .called(label)
+        // The dialog opens to have a code pasted into it.
+        .autofocus(id == "join-code")
         .placeholder(placeholder)
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
         .flex(1.0);
-    if let Some(input) = input {
-        text_input = text_input.ref_element(input.clone());
-    }
     field.child(text_input)
 }
 
@@ -333,15 +331,8 @@ fn refusal(tokens: &Tokens, error: &str) -> Column {
         )
 }
 
-/// What the dialog holds. `code_input` is attached to the text input of
-/// the code, for the layer to give it the keyboard focus as the dialog
-/// opens.
-pub(crate) fn content(
-    tokens: &Tokens,
-    model: &ShellModel,
-    dialog: &JoinDialog,
-    code_input: &ElementRef,
-) -> Column {
+/// What the dialog holds.
+pub(crate) fn content(tokens: &Tokens, model: &ShellModel, dialog: &JoinDialog) -> Column {
     let hover = tokens.control_hover.fill;
     let mut column = Column::new()
         .width(FILL)
@@ -359,7 +350,7 @@ pub(crate) fn content(
         .child(Spacer::new().height(6.0))
         .child(field(
             tokens,
-            ("join-code", "join-code-input", Some(code_input)),
+            ("join-code", "join-code-input", msg::join_code_label()),
             Some(Icon::Ticket),
             TextRole::CodeBody,
             msg::join_placeholder(),
@@ -383,7 +374,7 @@ pub(crate) fn content(
         .child(Spacer::new().height(6.0))
         .child(field(
             tokens,
-            ("join-name", "join-name-input", None),
+            ("join-name", "join-name-input", msg::join_name_label()),
             None,
             TextRole::Body,
             msg::join_name_placeholder(),
@@ -411,13 +402,11 @@ pub(crate) fn content(
                 .justify(Justify::End)
                 .child(
                     surfaced!(
-                        Row::new()
+                        control(tokens)
                             .id("join-cancel")
                             .height(BUTTON)
                             .padding_horizontal(14.0)
                             .align_items(Alignment::Center)
-                            .cursor(CursorIcon::Pointer)
-                            .pressable()
                             .hover_tint(hover)
                             .on_click(model.command(Command::CancelJoin)),
                         tokens.control
@@ -429,15 +418,12 @@ pub(crate) fn content(
                     )),
                 )
                 .child(
-                    Row::new()
+                    filled(tokens)
                         .id("join-continue")
                         .height(BUTTON)
                         .padding_horizontal(16.0)
                         .align_items(Alignment::Center)
                         .rounded(RADIUS_CONTROL)
-                        .background(tokens.accent)
-                        .cursor(CursorIcon::Pointer)
-                        .pressable()
                         .on_click(model.command(Command::ContinueJoin))
                         .child(text(
                             TextRole::LabelStrong,

@@ -6,6 +6,7 @@
 
 use lurq::{
     app::Tree,
+    core::NodeId,
     layout::{layout_result::LayoutResult, quad::QuadContent},
     node::ElementRef,
 };
@@ -50,6 +51,8 @@ impl Rect {
 
 pub struct Node {
     parent: Option<usize>,
+    /// What the toolkit knows the element by.
+    pub node: NodeId,
     pub tag: String,
     pub id: Option<String>,
     pub text: Option<String>,
@@ -74,6 +77,11 @@ impl Node {
 
     pub fn width(&self) -> f32 {
         self.rect.w
+    }
+
+    pub fn middle(&self) -> (f32, f32) {
+        let Rect { x, y, w, h } = self.rect;
+        (x + w / 2.0, y + h / 2.0)
     }
 
     fn is_content(&self) -> bool {
@@ -115,6 +123,7 @@ fn walk(
     let dropped = dropped || layout.is_dropped();
     let node = Node {
         parent,
+        node: element.node_id(),
         tag: element.tag_name().to_owned(),
         id: element.id().map(str::to_owned),
         text: element
@@ -248,6 +257,33 @@ pub fn owner(nodes: &[Node], index: usize) -> String {
         at = nodes[parent].parent;
     }
     String::new()
+}
+
+/// The id of the element at `index`, or of the nearest one around it that
+/// has one.
+pub fn name(nodes: &[Node], index: usize) -> String {
+    around(nodes, index)
+        .find_map(|node| node.id.clone())
+        .unwrap_or_else(|| "the window".to_owned())
+}
+
+/// Whether the element at `index` is the one called `id` or in it.
+pub fn is_in(nodes: &[Node], index: usize, id: &str) -> bool {
+    around(nodes, index).any(|node| node.id.as_deref() == Some(id))
+}
+
+/// Whether there is a text in the element at `index`.
+pub fn has_text(nodes: &[Node], index: usize) -> bool {
+    (index..nodes.len()).any(|inner| {
+        nodes[inner].is_text() && around(nodes, inner).any(|node| node.node == nodes[index].node)
+    })
+}
+
+/// The element at `index` and all it is in, from the inside out.
+fn around(nodes: &[Node], index: usize) -> impl Iterator<Item = &Node> {
+    std::iter::successors(Some(&nodes[index]), |node| {
+        node.parent.map(|parent| &nodes[parent])
+    })
 }
 
 fn sides(out: [f32; 4]) -> String {

@@ -47,14 +47,15 @@ use lurq::{
         ctx::Ctx,
         events::{KeyboardEvent, MouseEvent, TextInputEvent},
     },
-    components::{Column, Row, Spacer, Stack, TextInputController, TextOverflow},
+    components::{Button, Column, Row, Spacer, Stack, TextInputController, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, padding::Padding},
+    node::{Element, padding::Padding},
     ui::PictureFit,
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Named, Said, control, filled},
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
@@ -197,6 +198,7 @@ impl Component for Composer {
 
         let side_button = |glyph: Icon| {
             icon_button(
+                &tokens,
                 glyph,
                 18.0,
                 tokens.text_secondary,
@@ -230,6 +232,7 @@ impl Component for Composer {
             model.draft_signal(),
         )
         .id("composer-input")
+        .called(msg::chat_write_message())
         .rows(1, MAX_LINES)
         .controller(self.input.clone())
         .placeholder(msg::chat_write_message())
@@ -317,7 +320,8 @@ impl Component for Composer {
         .child(
             side_button(Icon::Attach)
                 .id("composer-attach")
-                .on_click(attach.command(Command::AttachFile)),
+                .on_click(attach.command(Command::AttachFile))
+                .named(msg::control_attach_file()),
         )
         .child(Row::new().flex(1.0).padding_left(2.0).child(draft))
         .child(
@@ -326,27 +330,29 @@ impl Component for Composer {
                 .ref_element(model.emoji_anchor())
                 // A press here leaves the caret where it is: the emoji
                 // goes there.
-                .focusable(false)
                 .on_click(move |event: MouseEvent| {
                     event.stop_propagation();
+                    emoji.pressed(&event);
                     emoji.toggle_emoji_picker();
-                }),
+                })
+                .named(msg::control_emoji()),
         )
         .child(
-            Row::new()
+            filled(&tokens)
                 .id("composer-send")
                 .size(BUTTON, BUTTON)
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
                 .rounded(tokens.send.radius)
-                .background(tokens.send.fill)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
-                .on_click(move |_: MouseEvent| send.dispatch(Command::SendDraft))
+                .on_click(move |event: MouseEvent| {
+                    send.pressed(&event);
+                    send.dispatch(Command::SendDraft);
+                })
                 .child(icon(Icon::Send, 16.0, tokens.on_accent))
                 // A file still on its way holds the message back.
                 .opacity(if can_send { 1.0 } else { 0.45 })
-                .class(if can_send { "ready" } else { "inert" }),
+                .class(if can_send { "ready" } else { "inert" })
+                .named(msg::control_send()),
         );
 
         let (top, side, bottom) = MARGIN;
@@ -435,6 +441,7 @@ fn mode_bar(
         .child(Spacer::new().width(4.0))
         .child(
             icon_button(
+                tokens,
                 Icon::Close,
                 12.0,
                 tokens.text_muted,
@@ -443,7 +450,8 @@ fn mode_bar(
                 tokens.tile.fill,
             )
             .id("composer-mode-cancel")
-            .on_click(model.command(way_out)),
+            .on_click(model.command(way_out))
+            .named(msg::common_cancel()),
         )
 }
 
@@ -469,6 +477,7 @@ fn mention_list(
         ));
     }
     let height = picker.rows.len() as f32 * MENTION_ROW + MENTIONS_PADDING * 2.0;
+    let holds = model.clone();
     glass(&tokens.menu, rows)
         .id("mention-list")
         .absolute(
@@ -481,6 +490,8 @@ fn mention_list(
         // text field, whose mention the list is for.
         .focusable(false)
         // A press inside the list is not a press on what lies under it.
+        // A message there heard it and let go of the keyboard.
+        .on_mouse_down(move |_: MouseEvent| holds.hold_on())
         .on_click(|event: MouseEvent| event.stop_propagation())
 }
 
@@ -492,7 +503,7 @@ fn mention_row(
     input: &TextInputController,
     (index, row): (usize, &MentionRow),
     chosen: bool,
-) -> Row {
+) -> Button {
     let hover = tokens.row_hover.fill;
     let (model, input) = (model.clone(), input.clone());
     let picture: Element = match &row.avatar {
@@ -504,7 +515,7 @@ fn mention_row(
             .child(icon(Icon::Members, 16.0, tokens.text_secondary))
             .into(),
     };
-    let entry = Row::new()
+    let entry = control(tokens)
         .id(format!("mention-row-{index}"))
         .class("mention-row")
         .width(FILL)
@@ -513,9 +524,9 @@ fn mention_row(
         .spacing(10.0)
         .rounded(tokens.row_hover.radius)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
-        .focusable(false)
+        // The arrows go through the names from the field, and Enter takes
+        // the one that is lit: the caret never leaves it.
+        .tab_stop(false)
         .selectable(chosen, tokens.row_selected, hover)
         .on_click(move |event: MouseEvent| {
             event.stop_propagation();
@@ -593,6 +604,7 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
     )
     .child(
         icon_button(
+            tokens,
             Icon::Close,
             11.0,
             tokens.text_muted,
@@ -601,7 +613,8 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
             tokens.tile.fill,
         )
         .id(format!("upload-{}-remove", upload.id))
-        .on_click(model.command(Command::RemoveUpload(upload.id))),
+        .on_click(model.command(Command::RemoveUpload(upload.id)))
+        .named(&msg::control_remove_upload(&upload.name)),
     );
     match upload.state {
         Transfer::Running(_) => chip.class("running"),

@@ -5,12 +5,13 @@
 use lurq::{
     components::{Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, padding::Padding},
+    node::{Element, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
     beside,
+    control::{Grouped, Named, Said, control, filled},
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -185,13 +186,11 @@ fn code_row(
         let hover = tokens.control_hover.fill;
         row = row.child(
             surfaced!(
-                Row::new()
+                control(tokens)
                     .id(format!("code-{id}-revoke"))
                     .height(28.0)
                     .padding_horizontal(10.0)
                     .align_items(Alignment::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::RevokeJoinCode(id))),
                 Surface {
@@ -218,15 +217,19 @@ fn codes_card(
     compact: bool,
 ) -> Stack {
     // The button goes under the filters where the two do not fit a line.
-    let mut toolbar = Row::new()
+    let toolbar = Row::new()
         .width(FILL)
         .min_height(TOOLBAR)
         .spacing(8.0)
         .wrap()
         .align_items(Alignment::Center);
+    let mut filters = Row::new()
+        .arrows()
+        .spacing(8.0)
+        .align_items(Alignment::Center);
     for filter in CodeFilter::ALL {
         let count = filter.counted().then(|| codes.count(filter) as u32);
-        toolbar = toolbar.child(
+        filters = filters.child(
             filter_chip(
                 tokens,
                 format!("codes-filter-{}", filter.slug()),
@@ -237,7 +240,7 @@ fn codes_card(
             .on_click(model.admin(AdminCommand::SetCodeFilter(filter))),
         );
     }
-    toolbar = toolbar.child(Spacer::new().flex(1.0)).child(
+    let toolbar = toolbar.child(filters).child(Spacer::new().flex(1.0)).child(
         primary_button(
             tokens,
             "codes-create",
@@ -290,9 +293,11 @@ fn codes_card(
         .gap(20.0)
         .push(header, 16.0)
         .gap(9.0);
+    let mut rows = Tall::new();
     for code in &visible {
-        table = table.push(code_row(tokens, model, roles, code, compact), ROW);
+        rows = rows.push(code_row(tokens, model, roles, code, compact), ROW);
     }
+    table = table.group(rows);
     if visible.is_empty() {
         table = table.push(
             Column::new()
@@ -347,6 +352,7 @@ fn codes_card(
 fn defaults_card(tokens: &Tokens, model: &ShellModel, codes: &JoinCodes) -> Stack {
     let list = |id: &'static str, field: ListField, value: &str| {
         opens_list(model, field, list_field(tokens, id, None, value))
+            .called(msg::codes_per_member())
             .width(SETTING_LIST)
             .height(SETTING)
     };
@@ -417,9 +423,10 @@ fn new_code_panel(
         );
     }
 
-    let role: Row = {
+    let role = {
         let mut field = surfaced!(
-            Row::new()
+            control(tokens)
+                .called(msg::codes_role())
                 .id("new-code-role")
                 .flex(1.0)
                 .height(FIELD)
@@ -452,6 +459,7 @@ fn new_code_panel(
         ListField::NewCodeExpires,
         list_field(tokens, "new-code-expires", None, &created.expires),
     )
+    .called(msg::codes_column_expires())
     .flex(1.0)
     .height(FIELD);
     let fields = Row::new()
@@ -493,6 +501,7 @@ fn new_code_panel(
         .child(Spacer::new().flex(1.0))
         .child(
             icon_button(
+                tokens,
                 Icon::Close,
                 13.0,
                 tokens.text_muted,
@@ -501,7 +510,8 @@ fn new_code_panel(
                 tokens.row_hover.fill,
             )
             .id("new-code-close")
-            .on_click(model.admin(AdminCommand::CloseNewJoinCode)),
+            .on_click(model.admin(AdminCommand::CloseNewJoinCode))
+            .named(msg::common_close()),
         );
 
     // Before it is made: who it is for and how long it lives, and the
@@ -536,6 +546,7 @@ fn new_code_panel(
                         tokens.text_muted,
                         model.admin_texts().code_note.clone(),
                     )
+                    .called(msg::codes_note())
                     .placeholder(msg::codes_note_placeholder())
                     .caret_color(tokens.accent)
                     .selection_color(tokens.accent_line)
@@ -577,7 +588,7 @@ fn new_code_panel(
         )
         .gap(10.0)
         .push(
-            Row::new()
+            filled(tokens)
                 .id("new-code-copy")
                 .width(FILL)
                 .height(40.0)
@@ -585,9 +596,6 @@ fn new_code_panel(
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
                 .rounded(RADIUS_CONTROL)
-                .background(tokens.accent)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .on_click(model.admin(AdminCommand::CopyNewJoinCode))
                 .child(icon(Icon::Copy, 14.0, tokens.on_accent))
                 .child(text(
@@ -610,19 +618,23 @@ fn new_code_panel(
                         .id("new-code-qr-hint")
                         .flex(1.0),
                 )
-                .child(surfaced!(
-                    icon_button(
-                        Icon::Qr,
-                        16.0,
-                        tokens.text,
-                        (40.0, 40.0),
-                        RADIUS_CONTROL,
-                        hover,
+                .child(
+                    surfaced!(
+                        icon_button(
+                            tokens,
+                            Icon::Qr,
+                            16.0,
+                            tokens.text,
+                            (40.0, 40.0),
+                            RADIUS_CONTROL,
+                            hover,
+                        )
+                        .id("new-code-qr")
+                        .on_click(model.admin(AdminCommand::ShowJoinQr)),
+                        tokens.control
                     )
-                    .id("new-code-qr")
-                    .on_click(model.admin(AdminCommand::ShowJoinQr)),
-                    tokens.control
-                )),
+                    .named(msg::prompt_qr_title()),
+                ),
             40.0,
         )
         .gap(21.0)

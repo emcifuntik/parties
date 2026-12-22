@@ -10,11 +10,12 @@
 //! (`docs/rust-rewrite/08-client-design.md` section 6.4).
 
 use lurq::{
-    components::{Row, Stack},
+    components::{Button, Stack},
     node::{Element, dimension::Dimension},
 };
 
 use super::{
+    control::{Off, Said},
     icon::Icon,
     list_popup::opens_list,
     settings_app::{TALL_ROW, described_settings_card, setting},
@@ -42,12 +43,7 @@ pub(crate) fn storage_cards(tokens: &Tokens, model: &ShellModel) -> Vec<Element>
 fn picture_cache(tokens: &Tokens, model: &ShellModel, storage: &StorageSettings) -> Stack {
     // A client that keeps nothing has nothing to choose and nothing to
     // clear: both controls are dimmed and deaf, as everywhere.
-    let unavailable = |control: Row| {
-        control
-            .opacity(UNAVAILABLE)
-            .class("inert")
-            .pointer_events_none()
-    };
+    let unavailable = |control: Button| control.opacity(UNAVAILABLE).off();
 
     let limit = device_field(
         tokens,
@@ -57,7 +53,8 @@ fn picture_cache(tokens: &Tokens, model: &ShellModel, storage: &StorageSettings)
     )
     .width(Dimension::Auto)
     .min_width(LIMIT_WIDTH)
-    .height(TALL_ROW);
+    .height(TALL_ROW)
+    .called(msg::storage_pictures());
     let limit = if storage.keeps_pictures {
         opens_list(model, ListField::PictureCacheLimit, limit)
     } else {

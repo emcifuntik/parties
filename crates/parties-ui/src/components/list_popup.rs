@@ -10,12 +10,13 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Column, Placement, Popup, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Placement, Popup, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
+    control::{Grouped, Role, Said, control, hangs},
     icon::{Icon, icon},
     menu_below,
     surface::{FILL, glass_fitted, scrollbar},
@@ -48,19 +49,18 @@ const MARK: f32 = 14.0;
 /// A press on this field while another list or a menu is open closes
 /// that one and opens this list, in the one press. The toolkit does that
 /// for what it knows to open a popup: something a press belongs to, with
-/// a popup declared for it. So the field takes presses without taking
-/// the keyboard, and declares its list while it is closed
+/// a popup declared for it. So the field declares its list while it is
+/// closed
 /// ([`ShellModel::closed_list_signal`]); [`ListLayer`] declares the open
 /// one.
-pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Row) -> Row {
+pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Button) -> Button {
     let model_of_press = model.clone();
     let anchor = model.list_anchor(field);
     row.ref_element(anchor.clone())
-        .cursor(CursorIcon::Pointer)
-        .pressable()
-        .focusable(false)
-        .on_click(move |_: MouseEvent| {
+        .role(Role::Field)
+        .on_click(move |event: MouseEvent| {
             let model = &model_of_press;
+            model.pressed(&event);
             if model.list_open_of(field) {
                 model.list_open_signal().set(false);
             } else {
@@ -92,11 +92,13 @@ impl Component for ListLayer {
         // The field was laid out before its list could be opened.
         let field_width = anchor.bounds().width;
         Stack::new().child(
-            Popup::new(
+            hangs(
+                ctx,
+                &model,
                 anchor,
+                model.list_open_signal(),
                 menu_below(&tokens, options(&tokens, &model, &list, field_width)),
             )
-            .open_signal(model.list_open_signal())
             .placement(Placement::BottomStart)
             .offset(0.0, GAP),
         )
@@ -106,7 +108,7 @@ impl Component for ListLayer {
 /// The choices, on the glass of a menu: as wide as the longest of them
 /// needs, and no narrower than `field_width`.
 fn options(tokens: &Tokens, model: &ShellModel, list: &OpenList, field_width: f32) -> Stack {
-    let mut rows = Column::new().align_items(Alignment::Stretch);
+    let mut rows = Column::new().align_items(Alignment::Stretch).menu_arrows();
     for (index, entry) in list.options.iter().enumerate() {
         rows = rows.child(option(tokens, model, index, entry));
     }
@@ -140,9 +142,10 @@ fn options(tokens: &Tokens, model: &ShellModel, list: &OpenList, field_width: f3
 /// need; the column stretches it to the widest of them. The mark of the
 /// choice in use has its room in every row, so that a list is as wide
 /// whichever of its choices is in use.
-fn option(tokens: &Tokens, model: &ShellModel, index: usize, entry: &ListOption) -> Row {
+fn option(tokens: &Tokens, model: &ShellModel, index: usize, entry: &ListOption) -> Button {
     let hover = tokens.row_hover.fill;
-    let row = Row::new()
+    let row = control(tokens)
+        .role(Role::Choice)
         .id(format!("list-option-{index}"))
         .height(ROW)
         .padding_horizontal(8.0)
@@ -150,8 +153,6 @@ fn option(tokens: &Tokens, model: &ShellModel, index: usize, entry: &ListOption)
         .rounded(tokens.row_hover.radius)
         .align_items(Alignment::Center)
         .justify(Justify::SpaceBetween)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .on_click(model.command(Command::ChooseListOption(index)))
         .child(
@@ -160,6 +161,7 @@ fn option(tokens: &Tokens, model: &ShellModel, index: usize, entry: &ListOption)
         );
     if entry.selected {
         row.class("selected")
+            .chosen(true)
             .child(icon(Icon::Check, MARK, tokens.accent))
     } else {
         row.child(Spacer::new().width(MARK))

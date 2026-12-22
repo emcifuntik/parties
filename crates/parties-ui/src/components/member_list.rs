@@ -3,13 +3,14 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Row, ScrollVertical},
+    components::{Button, Column, Row, ScrollVertical},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, Said, control, still},
     icon::{Icon, icon},
     surface::{FILL, scrollbar, surfaced},
     tokens,
@@ -53,7 +54,7 @@ impl Component for MemberList {
         // The 2 px that part the rows are in the place of each row, so
         // that a member who is gone (or whom a search no longer finds)
         // gives the whole of it back as the row fades.
-        let mut list = Column::new().width(FILL).keeps_leaving();
+        let mut list = Column::new().width(FILL).keeps_leaving().arrows();
         for group in &members.groups {
             let shown: Vec<&Member> = group
                 .members
@@ -123,6 +124,7 @@ fn search_field(tokens: &Tokens, model: &ShellModel) -> Row {
             model.member_search_signal(),
         )
         .id("member-search-input")
+        .called(msg::members_search())
         .placeholder(msg::members_search())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -147,7 +149,7 @@ fn group_header(tokens: &Tokens, group: &MemberGroup, show_count: bool) -> Row {
     header
 }
 
-fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) -> Row {
+fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) -> Button {
     let offline = member.presence == Presence::Offline;
     let (name_color, status_color) = if member.speaking {
         (tokens.text, tokens.accent)
@@ -166,7 +168,8 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         look.presence(member.presence)
     };
     let hover = tokens.row_hover.fill;
-    let mut row = Row::new()
+    let mut row = control(tokens)
+        .expanded(open)
         .id(format!("member-{}", member.user.0))
         .class("member")
         .width(FILL)
@@ -175,8 +178,6 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         .spacing(10.0)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .on_click(model.command(Command::ToggleProfileCard(member.user)))
         .child(avatar(tokens, &member.avatar, look))
@@ -196,9 +197,11 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
     row
 }
 
-fn show_more(tokens: &Tokens, hidden: u32) -> Row {
+fn show_more(tokens: &Tokens, hidden: u32) -> Button {
     let hover = tokens.row_hover.fill;
-    Row::new()
+    still()
+        .cursor(CursorIcon::Pointer)
+        .pressable()
         .id("members-show-more")
         .width(FILL)
         .height(32.0)
@@ -206,8 +209,6 @@ fn show_more(tokens: &Tokens, hidden: u32) -> Row {
         .spacing(6.0)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .child(text(
             TextRole::Control,

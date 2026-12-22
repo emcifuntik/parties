@@ -3,14 +3,16 @@
 //! their key; and the menu of what a moderator can do to one of them.
 
 use lurq::{
-    components::{Column, Placement, Popup, Rect, Row, Spacer, Stack},
+    app::ctx::Ctx,
+    components::{Button, Column, Placement, Rect, Row, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color, padding::Padding},
+    node::{Element, color::Color, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, Named, Role, Said, control, hangs},
     icon::{Icon, icon},
     icon_button, menu_below,
     party_settings::{Tall, filter_chip, role_badge},
@@ -53,6 +55,7 @@ const MENU_RULE: f32 = 9.0;
 /// The page: one card with the search, the filters and the table. `anchor`
 /// is the reference the open menu hangs from.
 pub(crate) fn page(
+    ctx: &Ctx,
     tokens: &Tokens,
     model: &ShellModel,
     admin: &PartyAdmin,
@@ -69,9 +72,10 @@ pub(crate) fn page(
         .gap(26.0)
         .push(header(tokens, keys), 16.0)
         .gap(9.0);
+    let mut rows = Tall::new();
     for row in &visible {
         let open = members.menu == Some(row.user);
-        table = table.push(
+        rows = rows.push(
             member_row(
                 tokens,
                 model,
@@ -83,6 +87,7 @@ pub(crate) fn page(
             ROW,
         );
     }
+    table = table.group(rows);
     if visible.is_empty() {
         table = table.push(
             Column::new()
@@ -119,11 +124,13 @@ pub(crate) fn page(
         .filter(|row| row.actions.any())
     {
         column = column.child(
-            Popup::new(
+            hangs(
+                ctx,
+                model,
                 anchor.clone(),
+                model.member_menu_signal(),
                 menu_below(tokens, member_menu(tokens, model, row)),
             )
-            .open_signal(model.member_menu_signal())
             .placement(Placement::BottomEnd)
             .offset(0.0, 6.0),
         );
@@ -164,6 +171,7 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
             model.admin_texts().member_search.clone(),
         )
         .id("members-search-input")
+        .called(msg::control_search_members())
         .placeholder(if keys_known(members) {
             msg::admin_members_search_key()
         } else {
@@ -175,7 +183,7 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
     );
 
     // The filters that do not fit beside the search go under it.
-    let mut row = Row::new()
+    let row = Row::new()
         .width(FILL)
         .min_height(TOOLBAR)
         .spacing(8.0)
@@ -183,13 +191,17 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
         .align_items(Alignment::Center)
         .child(search)
         .child(Spacer::new().width(4.0));
+    let mut filters = Row::new()
+        .arrows()
+        .spacing(8.0)
+        .align_items(Alignment::Center);
     for filter in MemberFilter::ALL {
         let count = match filter {
             MemberFilter::All => members.total,
             MemberFilter::Online => members.online,
             MemberFilter::Offline => members.total.saturating_sub(members.online),
         };
-        row = row.child(
+        filters = filters.child(
             filter_chip(
                 tokens,
                 format!("members-filter-{}", filter.slug()),
@@ -215,14 +227,12 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
         }
     };
     let chip = surfaced!(
-        Row::new()
+        control(tokens)
             .id("members-filter-role")
             .height(32.0)
             .padding_horizontal(10.0)
             .spacing(7.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.admin(AdminCommand::CycleMemberRoleFilter)),
         surface
     )
@@ -239,17 +249,20 @@ fn toolbar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Row {
         chip.hover_tint(hover)
     };
 
-    row.child(chip).child(Spacer::new().flex(1.0)).child(
-        Row::new()
-            .spacing(7.0)
-            .align_items(Alignment::Center)
-            .child(icon(Icon::Sort, 14.0, tokens.text_secondary))
-            .child(fixed(
-                TextRole::Control,
-                tokens.text_secondary,
-                msg::admin_members_sorted(),
-            )),
-    )
+    row.child(filters)
+        .child(chip)
+        .child(Spacer::new().flex(1.0))
+        .child(
+            Row::new()
+                .spacing(7.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Sort, 14.0, tokens.text_secondary))
+                .child(fixed(
+                    TextRole::Control,
+                    tokens.text_secondary,
+                    msg::admin_members_sorted(),
+                )),
+        )
 }
 
 /// The headings of the table. In a narrow window the table has three
@@ -384,6 +397,7 @@ fn member_row(
 
     let hover = tokens.row_hover.fill;
     let more = icon_button(
+        tokens,
         Icon::More,
         16.0,
         tokens.text_muted,
@@ -392,6 +406,7 @@ fn member_row(
         hover,
     )
     .id(format!("member-row-{id}-more"))
+    .expanded(anchor.is_some())
     .on_click(model.admin(AdminCommand::ToggleMemberMenu(row.user)));
     let more = match anchor {
         Some(anchor) => more
@@ -403,7 +418,7 @@ fn member_row(
     // A member the user may do nothing to has no menu: the space stays,
     // so that the columns line up.
     let more: Element = if row.actions.any() {
-        more.into()
+        more.named(msg::control_more())
     } else {
         Spacer::new().width(MORE).height(MORE).into()
     };
@@ -477,14 +492,12 @@ fn footer(tokens: &Tokens, model: &ShellModel, members: &PartyMembers, visible: 
         let hover = tokens.control_hover.fill;
         row = row.child(
             surfaced!(
-                Row::new()
+                control(tokens)
                     .id("members-load-more")
                     .height(FOOTER)
                     .padding_horizontal(10.0)
                     .spacing(7.0)
                     .align_items(Alignment::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::LoadMoreMembers)),
                 Surface {
@@ -505,22 +518,21 @@ fn footer(tokens: &Tokens, model: &ShellModel, members: &PartyMembers, visible: 
 
 // --- The menu of a member ---
 
-fn menu_row(tokens: &Tokens, id: String, glyph: Icon, label: &str, danger: bool) -> Row {
+fn menu_row(tokens: &Tokens, id: String, glyph: Icon, label: &str, danger: bool) -> Button {
     let hover = tokens.menu_row_current.fill;
     let (icon_color, label_color) = if danger {
         (tokens.danger_icon, tokens.danger_label)
     } else {
         (tokens.text_secondary, tokens.text)
     };
-    Row::new()
+    control(tokens)
+        .role(Role::MenuItem)
         .id(id)
         .height(MENU_ROW)
         .padding_horizontal(10.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
         .rounded(tokens.menu_row_current.radius)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .child(icon(glyph, 16.0, icon_color))
         .child(text(TextRole::Label, label_color, label))
@@ -532,6 +544,7 @@ fn member_menu(tokens: &Tokens, model: &ShellModel, row: &MemberRow) -> Stack {
     let user = row.user;
     let actions = row.actions;
     let mut rows = Column::new()
+        .menu_arrows()
         .min_width(MENU_WIDTH)
         .height(FILL)
         .padding(MENU_PADDING)

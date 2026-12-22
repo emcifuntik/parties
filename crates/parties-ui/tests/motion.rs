@@ -11,7 +11,10 @@
 mod common;
 
 use common::Harness;
-use lurq::layout::quad::{Quad, QuadContent};
+use lurq::{
+    app::events::ScrollPhase,
+    layout::quad::{Quad, QuadContent},
+};
 use parties_ui::{
     Command,
     fixtures::{self, Pictures},
@@ -323,6 +326,36 @@ fn with_less_motion_everything_is_in_place_at_once() {
     assert_eq!(place(&mut shell, "Join a party").2, 1.0);
     shell.settle();
     assert!(!shell.tree.has_active_timeline());
+}
+
+/// The toolkit moves what the wheel of a mouse turns: the switch reaches it
+/// too, and lets go of it again.
+#[test]
+fn with_less_motion_the_wheel_goes_where_it_goes_at_once() {
+    let turned = |reduce: bool| {
+        let mut state = fixtures::glass_home_with(&Pictures::none(), 40);
+        state.reduce_motion = reduce;
+        let mut shell = Harness::moving(state);
+        let (x, y, width, height) = shell.bounds("home-parties-list");
+        let before = shell.bounds("party-1").1;
+        shell.tree.wheel(
+            x + width / 2.0,
+            y + height / 2.0,
+            0.0,
+            -120.0,
+            ScrollPhase::Scroll,
+        );
+        shell.pass();
+        (shell, before)
+    };
+    let (mut still, before) = turned(true);
+    assert_eq!(still.bounds("party-1").1, before - 120.0, "at once");
+    let (mut moving, before) = turned(false);
+    assert!(moving.bounds("party-1").1 > before - 120.0, "on its way");
+
+    still.model.dispatch(Command::SetReduceMotion(false));
+    still.pass();
+    assert!(!still.app.theme().reduced_motion());
 }
 
 #[test]

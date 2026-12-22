@@ -4,13 +4,14 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Row, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Named, Off, Role, Said, control, filled, stop},
     enter_does,
     icon::{Icon, icon},
     party_settings::{BUTTON, Tall, plain_button, primary_button},
@@ -354,7 +355,7 @@ fn choice_card(
     trailing: impl Into<Element>,
     chosen: bool,
     height: f32,
-) -> Row {
+) -> Button {
     let surface = if chosen {
         Surface {
             radius: RADIUS_CONTROL,
@@ -371,15 +372,14 @@ fn choice_card(
         name = name.child(note_chip(tokens, note, chosen));
     }
     let row = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(chosen)
             .id(id)
             .width(FILL)
             .height(height)
             .padding_horizontal(14.0)
             .spacing(12.0)
-            .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable(),
+            .align_items(Alignment::Center),
         surface
     )
     .child(radio_mark(tokens, chosen))
@@ -445,14 +445,22 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
         // this the row cut the badge's lower edge off.
         .overflow_visible()
         .child(
+            // The badge lies beside the button and not in it: what holds a
+            // tooltip cuts off what reaches past it.
             Stack::new()
-                .id("create-picture")
                 .size(64.0, 64.0)
                 .overflow_visible()
-                .cursor(CursorIcon::Pointer)
                 .pressable()
-                .on_click(model.command(Command::ChangePicture))
-                .child(avatar(tokens, &picture, AvatarLook::plain(64.0)))
+                .child(
+                    stop(tokens)
+                        .id("create-picture")
+                        .cursor(CursorIcon::Pointer)
+                        .size(64.0, 64.0)
+                        .rounded(32.0)
+                        .on_click(model.command(Command::ChangePicture))
+                        .child(avatar(tokens, &picture, AvatarLook::plain(64.0)))
+                        .named(msg::onboarding_picture()),
+                )
                 .child(
                     Row::new()
                         .id("create-picture-badge")
@@ -506,6 +514,7 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
             model.onboarding_name_signal(),
         )
         .id("create-name-input")
+        .called(msg::onboarding_name_label())
         .placeholder(msg::onboarding_name_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -573,8 +582,9 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
         )
         .gap(20.0)
         .push(field_label(tokens, msg::onboarding_key_place()), 16.0);
+    let mut homes = Tall::new();
     for home in KeyHome::ALL {
-        content = content.gap(9.0).push(
+        homes = homes.gap(9.0).push(
             choice_card(
                 tokens,
                 format!("key-home-{}", home.slug()),
@@ -587,15 +597,15 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
             home_height(home),
         );
     }
+    content = content.group(homes);
     let can_create = !create.name.trim().is_empty();
-    let button = Row::new()
+    let button = filled(tokens)
         .id("create-identity")
         .width(FILL)
         .height(FIELD)
         .align_items(Alignment::Center)
         .justify(Justify::Center)
         .rounded(RADIUS_CONTROL)
-        .background(tokens.accent)
         .opacity(if can_create { 1.0 } else { 0.45 })
         .child(text(
             TextRole::LabelStrong,
@@ -603,12 +613,9 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
             msg::onboarding_create(),
         ));
     let button = if can_create {
-        button
-            .cursor(CursorIcon::Pointer)
-            .pressable()
-            .on_click(model.command(Command::CreateIdentity))
+        button.on_click(model.command(Command::CreateIdentity))
     } else {
-        button.class("inert")
+        button.off()
     };
     let foot = Tall::new().gap(21.0).push(button, FIELD).gap(14.0).push(
         Row::new()
@@ -617,10 +624,8 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
             .justify(Justify::Center)
             .align_items(Alignment::Center)
             .child(
-                Row::new()
+                control(tokens)
                     .id("create-restore")
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .on_click(model.command(Command::ShowRestore))
                     .child(text(
                         TextRole::Label,
@@ -739,6 +744,7 @@ fn phrase_entry(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
                         model.onboarding_phrase_signal(),
                     )
                     .id("restore-phrase-input")
+                    .called(RestoreMethod::Phrase.label())
                     .caret_color(TRANSPARENT)
                     .selection_color(TRANSPARENT)
                     .absolute(0.0, 0.0, FILL, WORDS_HEIGHT)
@@ -877,14 +883,12 @@ fn restore_card(
     // Without the key on record there is nothing to go back to: the other
     // way on is another identity.
     let way_back = if restore.missing.is_some() {
-        Row::new()
+        control(tokens)
             .id("restore-use-another")
             .height(BUTTON)
             .padding_horizontal(8.0)
             .align_items(Alignment::Center)
             .rounded(RADIUS_CONTROL)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .hover_fill(hover)
             .on_click(model.command(Command::UseAnotherIdentity))
             .child(text(
@@ -893,15 +897,13 @@ fn restore_card(
                 msg::restore_another_identity(),
             ))
     } else {
-        Row::new()
+        control(tokens)
             .id("restore-back")
             .height(BUTTON)
             .padding_horizontal(8.0)
             .spacing(8.0)
             .align_items(Alignment::Center)
             .rounded(RADIUS_CONTROL)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .hover_fill(hover)
             .on_click(model.command(Command::BackToCreate))
             .child(icon(Icon::Back, 14.0, tokens.text_secondary))
@@ -946,14 +948,12 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
     let hover = tokens.control_hover.fill;
     let small = |id: &'static str, glyph: Icon, label: &str| {
         surfaced!(
-            Row::new()
+            control(tokens)
                 .id(id)
                 .height(BUTTON)
                 .padding_horizontal(12.0)
                 .spacing(8.0)
                 .align_items(Alignment::Center)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_tint(hover),
             tokens.control
         )
@@ -961,13 +961,13 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
         .child(text(TextRole::Label, tokens.text, label))
     };
     let written = backup.written;
-    let toggle = Row::new()
+    let toggle = control(tokens)
+        .role(Role::Checkbox)
+        .checked(written)
         .id("backup-written")
         .height(BUTTON)
         .spacing(10.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.command(Command::SetPhraseWritten(!written)))
         .child(check_mark(tokens, written))
         .child(text(TextRole::Label, tokens.text, msg::backup_written()));
@@ -976,7 +976,7 @@ fn backup_card(tokens: &Tokens, model: &ShellModel, backup: &BackupPhrase, room:
     let proceed = if written {
         proceed.on_click(model.command(Command::FinishBackup))
     } else {
-        proceed.class("inert")
+        proceed.off()
     };
 
     let head = Tall::new()

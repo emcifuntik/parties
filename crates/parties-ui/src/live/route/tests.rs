@@ -21,9 +21,9 @@ use super::super::testing::{
 use super::*;
 use crate::commands::AdminCommand;
 use crate::model::{
-    AuditFilter, CodeFilter, HotkeyAction, JoinHolds, ListField, MemberFilter, NicknameOf,
-    OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind, StreamSource,
-    ToastKind, UserId,
+    AuditFilter, CodeFilter, HotkeyAction, JoinHolds, KeyChord, KeyName, ListField, MemberFilter,
+    NicknameOf, OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind,
+    StreamSource, ToastKind, UserId,
 };
 use crate::theme::LightId;
 
@@ -1743,16 +1743,18 @@ fn hotkeys_stay_in_the_window() {
     let effects = go(
         &mut view,
         &sources,
-        Command::SetHotkey(HotkeyAction::ToggleMute, Some("F9".to_owned())),
+        Command::SetHotkey(
+            HotkeyAction::ToggleMute,
+            Some(KeyChord::new([KeyName::Function(9)])),
+        ),
     );
     assert!(effects.is_empty());
     assert_eq!(
         view.hotkeys
             .shortcut(HotkeyAction::ToggleMute)
             .unwrap()
-            .keys
-            .as_deref(),
-        Some("F9")
+            .keys,
+        Some(KeyChord::new([KeyName::Function(9)]))
     );
     go(
         &mut view,
@@ -1802,7 +1804,7 @@ fn a_capture_ends_with_its_page_and_a_clash_is_asked() {
     let clash = Command::HotkeyClash {
         action: HotkeyAction::ToggleCamera,
         holder: HotkeyAction::ToggleMute,
-        keys: "Ctrl + Shift + M".to_owned(),
+        keys: KeyChord::new([KeyName::Ctrl, KeyName::Shift, KeyName::Printed('M')]),
     };
     assert!(go(&mut view, &sources, clash.clone()).is_empty());
     assert_eq!(view.hotkeys.capturing, None);

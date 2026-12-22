@@ -1,5 +1,8 @@
 //! Hotkeys: the shortcuts of the things the user does mid-conversation.
 
+use lurq::app::events::KeyboardEvent;
+
+use super::InputMode;
 use crate::msg;
 
 /// What the Hotkeys page shows.
@@ -23,8 +26,7 @@ pub struct HotkeyClash {
     pub action: HotkeyAction,
     /// The action that has them now.
     pub holder: HotkeyAction,
-    /// The keys, ready to show.
-    pub keys: String,
+    pub keys: KeyChord,
 }
 
 impl Hotkeys {
@@ -32,10 +34,44 @@ impl Hotkeys {
         self.shortcuts.iter().find(|entry| entry.action == action)
     }
 
+    /// Whether the key of `event` belongs to a shortcut that is in force,
+    /// and to nothing in the window that has the keyboard: a button does not
+    /// react to the key that holds the microphone open.
+    ///
+    /// `talking` is the way the microphone is opened while the user is in a
+    /// room, and `None` outside of one: push to talk and push to mute are in
+    /// force only there, each in its own mode. A chord that is held counts
+    /// whatever modifiers are down with it, as games press them; any other
+    /// is itself only with its own.
+    pub fn claim(&self, event: &KeyboardEvent, talking: Option<InputMode>) -> bool {
+        let Some(key) = KeyName::of(event) else {
+            return false;
+        };
+        let with = KeyName::modifiers(event);
+        self.shortcuts.iter().any(|shortcut| {
+            let held = match shortcut.action {
+                HotkeyAction::PushToTalk => Some(InputMode::PushToTalk),
+                HotkeyAction::PushToMute => Some(InputMode::VoiceActivity),
+                _ => None,
+            };
+            let in_force = held.is_none() || held == talking;
+            in_force
+                && shortcut.keys.as_ref().is_some_and(|chord| {
+                    let (modifiers, keys) = chord.parts();
+                    let fits = if held.is_some() {
+                        modifiers.iter().all(|modifier| with.contains(modifier))
+                    } else {
+                        modifiers == with
+                    };
+                    fits && keys.contains(&key)
+                })
+        })
+    }
+
     /// Gives `action` the shortcut `keys`, or none. It ends a capture of
     /// that action; whether another application holds the keys is not known
     /// until the core reports it.
-    pub fn set(&mut self, action: HotkeyAction, keys: Option<String>) {
+    pub fn set(&mut self, action: HotkeyAction, keys: Option<KeyChord>) {
         if let Some(entry) = self
             .shortcuts
             .iter_mut()
@@ -61,8 +97,8 @@ impl Hotkeys {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortcut {
     pub action: HotkeyAction,
-    /// The keys, ready to show ("Ctrl + Shift + M"); `None` is not set.
-    pub keys: Option<String>,
+    /// The keys; `None` is not set.
+    pub keys: Option<KeyChord>,
     /// Another application has registered the same keys, so the shortcut may
     /// not reach the client while its window is in the background.
     pub conflict: bool,
@@ -130,16 +166,16 @@ impl HotkeyAction {
     }
 
     /// The shortcut a new installation starts with.
-    pub fn default_keys(self) -> Option<String> {
+    pub fn default_keys(self) -> Option<KeyChord> {
         let key = match self {
-            Self::PushToTalk => return Some(KeyName::Mouse(4).label()),
+            Self::PushToTalk => return Some(KeyChord::new([KeyName::Mouse(4)])),
             Self::ToggleMute => KeyName::Printed('M'),
             Self::ToggleDeafen => KeyName::Printed('D'),
             Self::ToggleScreenShare => KeyName::Printed('S'),
             Self::DiagnosticsOverlay => KeyName::Function(3),
             Self::ToggleCamera | Self::PushToMute => return None,
         };
-        Some(KeyName::chord(&[KeyName::Ctrl, KeyName::Shift, key]))
+        Some(KeyChord::new([KeyName::Ctrl, KeyName::Shift, key]))
     }
 }
 
@@ -226,10 +262,85 @@ impl KeyName {
         named.to_owned()
     }
 
-    /// Keys that are pressed together: "Ctrl + Shift + M".
-    pub fn chord(keys: &[Self]) -> String {
-        let names: Vec<String> = keys.iter().map(|key| key.label()).collect();
+    const fn is_modifier(self) -> bool {
+        matches!(self, Self::Ctrl | Self::Shift | Self::Alt | Self::Meta)
+    }
+
+    /// The modifiers that are down with `event`, in the order of a chord.
+    fn modifiers(event: &KeyboardEvent) -> Vec<Self> {
+        [
+            (event.ctrl, Self::Ctrl),
+            (event.shift, Self::Shift),
+            (event.alt, Self::Alt),
+            (event.meta, Self::Meta),
+        ]
+        .into_iter()
+        .filter(|(down, _)| *down)
+        .map(|(_, name)| name)
+        .collect()
+    }
+
+    /// The key of `event`, where it is one a control of the window reacts
+    /// to: the ones that press, that move, and that type. A letter goes by
+    /// what it types in a Latin layout and by its place in another, as the
+    /// system numbers it.
+    fn of(event: &KeyboardEvent) -> Option<Self> {
+        Some(match event.key.as_str() {
+            "Enter" => Self::Enter,
+            " " => Self::Space,
+            "Tab" => Self::Tab,
+            "Escape" => Self::Escape,
+            "Backspace" => Self::Backspace,
+            "Delete" => Self::Delete,
+            "Home" => Self::Home,
+            "End" => Self::End,
+            "PageUp" => Self::PageUp,
+            "PageDown" => Self::PageDown,
+            "ArrowLeft" => Self::Left,
+            "ArrowRight" => Self::Right,
+            "ArrowUp" => Self::Up,
+            "ArrowDown" => Self::Down,
+            typed => {
+                if let Some(number) = typed.strip_prefix('F').and_then(|n| n.parse().ok()) {
+                    return Some(Self::Function(number));
+                }
+                let code = event.code.as_str();
+                let place = code
+                    .strip_prefix("Key")
+                    .or_else(|| code.strip_prefix("Digit"));
+                let mut signs = typed.chars();
+                match (signs.next(), signs.next()) {
+                    (Some(sign), None) if sign.is_ascii_alphabetic() => {
+                        Self::Printed(sign.to_ascii_uppercase())
+                    }
+                    (Some(sign), None) => {
+                        Self::Printed(place.and_then(|at| at.chars().next()).unwrap_or(sign))
+                    }
+                    _ => return None,
+                }
+            }
+        })
+    }
+}
+
+/// Keys that are pressed together, the modifiers first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyChord(Vec<KeyName>);
+
+impl KeyChord {
+    pub fn new(keys: impl IntoIterator<Item = KeyName>) -> Self {
+        Self(keys.into_iter().collect())
+    }
+
+    /// "Ctrl + Shift + M".
+    pub fn label(&self) -> String {
+        let names: Vec<String> = self.0.iter().map(|key| key.label()).collect();
         names.join(" + ")
+    }
+
+    /// The modifiers, and the other keys.
+    fn parts(&self) -> (Vec<KeyName>, Vec<KeyName>) {
+        self.0.iter().partition(|key| key.is_modifier())
     }
 }
 
@@ -254,6 +365,7 @@ impl Hotkeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lurq::core::NodeId;
 
     #[test]
     fn the_defaults_have_every_action_once() {
@@ -264,7 +376,7 @@ mod tests {
             assert_eq!(shortcut.keys, action.default_keys());
             assert!(!shortcut.conflict);
         }
-        let keys = |action: HotkeyAction| action.default_keys();
+        let keys = |action: HotkeyAction| action.default_keys().map(|keys| keys.label());
         assert_eq!(keys(HotkeyAction::PushToTalk).as_deref(), Some("Mouse 4"));
         assert_eq!(
             keys(HotkeyAction::DiagnosticsOverlay).as_deref(),
@@ -279,10 +391,14 @@ mod tests {
         hotkeys.shortcuts[1].conflict = true;
         hotkeys.capturing = Some(HotkeyAction::ToggleMute);
 
-        hotkeys.set(HotkeyAction::ToggleMute, Some("F9".to_owned()));
+        hotkeys.set(
+            HotkeyAction::ToggleMute,
+            Some(KeyChord::new([KeyName::Function(9)])),
+        );
 
         let shortcut = hotkeys.shortcut(HotkeyAction::ToggleMute).unwrap();
-        assert_eq!(shortcut.keys.as_deref(), Some("F9"));
+        let keys = shortcut.keys.as_ref().map(KeyChord::label);
+        assert_eq!(keys.as_deref(), Some("F9"));
         assert!(!shortcut.conflict);
         assert_eq!(hotkeys.capturing, None);
 
@@ -290,5 +406,42 @@ mod tests {
         hotkeys.capturing = Some(HotkeyAction::ToggleCamera);
         hotkeys.set(HotkeyAction::PushToMute, None);
         assert_eq!(hotkeys.capturing, Some(HotkeyAction::ToggleCamera));
+    }
+
+    #[test]
+    fn a_key_in_force_as_a_shortcut_is_claimed_and_no_other() {
+        let press = |key: &str, code: &str, ctrl: bool, shift: bool| {
+            KeyboardEvent::new(key, code, shift, ctrl, false, false, NodeId::UNASSIGNED)
+        };
+        let (space, m) = (
+            press(" ", "Space", false, false),
+            press("m", "KeyM", false, false),
+        );
+        let mut hotkeys = Hotkeys::defaults();
+        for talking in [None, Some(InputMode::PushToTalk)] {
+            assert!(
+                !hotkeys.claim(&space, talking),
+                "push to talk is a mouse button"
+            );
+        }
+        hotkeys.set(
+            HotkeyAction::PushToTalk,
+            Some(KeyChord::new([KeyName::Space])),
+        );
+        assert!(hotkeys.claim(&space, Some(InputMode::PushToTalk)));
+        let with_shift = press(" ", "Space", false, true);
+        assert!(hotkeys.claim(&with_shift, Some(InputMode::PushToTalk)));
+        assert!(!hotkeys.claim(&space, Some(InputMode::VoiceActivity)));
+        assert!(
+            !hotkeys.claim(&space, None),
+            "nobody listens outside a room"
+        );
+
+        // A toggle is its exact chord, in a room or not, and by its place
+        // in a layout that is not Latin.
+        assert!(!hotkeys.claim(&m, None));
+        assert!(hotkeys.claim(&press("M", "KeyM", true, true), None));
+        assert!(hotkeys.claim(&press("\u{42c}", "KeyM", true, true), None));
+        assert!(!hotkeys.claim(&press("Shift", "ShiftLeft", false, true), None));
     }
 }

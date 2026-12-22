@@ -13,9 +13,9 @@ use parties_ui::{
     },
     model::{
         AppSwitch, CenterView, CodecChoice, Confirm, HotkeyAction, InputMode, JoinHolds,
-        JoinServer, ListField, PartyLink, Presence, Prompt, SettingsPage, ShellState, StreamSource,
-        TrustDialog, TrustKind, UpdateChannel, UpdateState, Updates, View, VoiceBlockMenu,
-        VoiceSettings,
+        JoinServer, KeyChord, KeyName, ListField, PartyLink, Presence, Prompt, SettingsPage,
+        ShellState, StreamSource, TrustDialog, TrustKind, UpdateChannel, UpdateState, Updates,
+        View, VoiceBlockMenu, VoiceSettings,
     },
     theme::{LightId, Tokens},
 };
@@ -1480,7 +1480,11 @@ fn a_new_shortcut_and_a_reset_reach_the_page() {
     // The core reports the keys the user pressed.
     shell.model.dispatch(Command::SetHotkey(
         HotkeyAction::ToggleCamera,
-        Some("Ctrl + Shift + C".to_owned()),
+        Some(KeyChord::new([
+            KeyName::Ctrl,
+            KeyName::Shift,
+            KeyName::Printed('C'),
+        ])),
     ));
     shell.pass();
     assert_eq!(shell.text("hotkey-toggle-camera-keys"), "Ctrl + Shift + C");
@@ -1511,7 +1515,7 @@ fn a_shortcut_can_be_unset_and_a_clash_is_asked_on_the_page() {
     shell.model.dispatch(Command::HotkeyClash {
         action: HotkeyAction::ToggleCamera,
         holder: HotkeyAction::ToggleMute,
-        keys: "Ctrl + Shift + M".to_owned(),
+        keys: KeyChord::new([KeyName::Ctrl, KeyName::Shift, KeyName::Printed('M')]),
     });
     shell.pass();
     assert!(!shell.has_class("hotkey-toggle-camera", "capturing"));

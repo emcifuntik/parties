@@ -11,13 +11,14 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent, window::WindowHandle},
-    components::{Popup, Rect, Row, Spacer, Stack},
+    components::{Button, Popup, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color},
 };
 
 use super::{
     avatar::party_picture,
+    control::{Grouped, Named, Role, Said, control, filled},
     icon::{Icon, icon},
     icon_button,
     surface::{FILL, surfaced},
@@ -99,15 +100,12 @@ fn update_chip(tokens: &Tokens, model: &ShellModel, version: &str) -> Row {
     .child(icon(Icon::Update, 16.0, tokens.accent))
     .child(text(TextRole::Label, tokens.text, &msg::update_ready(version)).id("update-text"))
     .child(
-        Row::new()
+        filled(tokens)
             .id("update-restart")
             .height(ITEM)
             .padding_horizontal(10.0)
             .align_items(Alignment::Center)
             .rounded(RADIUS_CHIP)
-            .background(tokens.accent)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_mouse_down(swallow_press)
             .on_click(model.command(Command::RestartToUpdate))
             .child(text(
@@ -126,18 +124,17 @@ fn brand(tokens: &Tokens, model: &ShellModel) -> Row {
             // Until Settings > Appearance exists, a click on the mark steps
             // through the lights. It is the only control for the light in
             // this window.
-            Row::new()
+            control(tokens)
                 .id("brand-mark")
                 .size(20.0, 20.0)
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
                 .rounded(RADIUS_CHIP)
                 .background(tokens.accent)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .on_mouse_down(swallow_press)
                 .on_click(model.command(Command::CycleLight))
-                .child(icon(Icon::Brand, 13.0, tokens.on_accent)),
+                .child(icon(Icon::Brand, 13.0, tokens.on_accent))
+                .named(msg::control_next_light()),
         )
         .child(text(TextRole::Heading, tokens.text, crate::l10n::APP))
 }
@@ -159,6 +156,7 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
     let mut bar = surfaced!(
         Row::new()
             .id("switcher")
+            .arrows()
             .height(36.0)
             .padding(4.0)
             .spacing(2.0)
@@ -174,7 +172,8 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
             switcher.view == View::Home,
         )
         .id("switch-home")
-        .on_click(model.command(Command::ShowView(View::Home))),
+        .on_click(model.command(Command::ShowView(View::Home)))
+        .named_if(msg::title_home(), switcher.view != View::Home),
     )
     .child(
         view_item(
@@ -184,7 +183,8 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
             switcher.view == View::Settings,
         )
         .id("switch-settings")
-        .on_click(model.command(Command::ShowView(View::Settings))),
+        .on_click(model.command(Command::ShowView(View::Settings)))
+        .named_if(msg::title_settings(), switcher.view != View::Settings),
     )
     .child(Rect::new(1.0, 16.0).background(tokens.divider));
 
@@ -194,21 +194,24 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
         bar = bar.child(
             party_item(tokens, party, connected, in_view)
                 .id(format!("switch-party-{}", party.id.0))
-                .on_click(model.command(Command::ShowView(View::Party(party.id)))),
+                .on_click(model.command(Command::ShowView(View::Party(party.id))))
+                .named_if(&party.name, !in_view),
         );
     }
 
     // "+" asks for a join code, like "Join a party" on Home.
     bar.child(
-        tile(tokens, Icon::Plus, 14.0, tokens.text_muted)
+        tile(tokens, Icon::Plus, 14.0, tokens.text_secondary)
             .id("switch-add")
-            .on_click(model.command(Command::JoinWithCode)),
+            .on_click(model.command(Command::JoinWithCode))
+            .named(msg::home_join_with_code()),
     )
 }
 
 /// A switcher item that is one icon.
-fn tile(tokens: &Tokens, glyph: Icon, icon_size: f32, color: Color) -> Row {
+fn tile(tokens: &Tokens, glyph: Icon, icon_size: f32, color: Color) -> Button {
     icon_button(
+        tokens,
         glyph,
         icon_size,
         color,
@@ -216,19 +219,18 @@ fn tile(tokens: &Tokens, glyph: Icon, icon_size: f32, color: Color) -> Row {
         RADIUS_CHIP,
         tokens.tile.fill,
     )
+    .role(Role::Tab)
     .on_mouse_down(swallow_press)
 }
 
 /// The item of the view the window is on: the icon with its label.
-fn wide_item(contents: Row) -> Row {
+fn wide_item(contents: Button) -> Button {
     contents
         .height(ITEM)
         .padding_left(7.0)
         .padding_right(8.0)
         .spacing(7.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_mouse_down(swallow_press)
 }
 
@@ -243,12 +245,13 @@ fn in_view_only(tokens: &Tokens, content: impl Into<Element>) -> Row {
 
 /// Home or Settings: a tile, or the wide item with its label when in view.
 /// The fill of the item in view blends in from the tile it was.
-fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Row {
+fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Button {
     if !in_view {
         return tile(tokens, glyph, 16.0, tokens.text_secondary);
     }
     wide_item(
-        Row::new()
+        control(tokens)
+            .shows_page(true)
             .rounded(tokens.tile.radius)
             .background(tokens.tile.fill)
             .transition(motion::fill())
@@ -261,7 +264,7 @@ fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Row {
 }
 
 /// A party: lit in the accent while connected, wide with its name while in view.
-fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool) -> Row {
+fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool) -> Button {
     let glyph = party_icon(party.icon);
     // The picture the party chose stands where its icon would.
     let mark = |size: f32, color: Color| -> Element {
@@ -279,13 +282,12 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
             tokens.text_faint
         };
         let item = match &party.picture {
-            Some(_) => Row::new()
+            Some(_) => control(tokens)
+                .role(Role::Tab)
                 .size(ITEM, ITEM)
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
                 .rounded(RADIUS_CHIP)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_fill(tokens.tile.fill)
                 .on_mouse_down(swallow_press)
                 .child(mark(16.0, color)),
@@ -308,7 +310,7 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
         tokens.text
     };
     wide_item(
-        surfaced!(Row::new(), surface)
+        surfaced!(control(tokens).shows_page(true), surface)
             .child(mark(15.0, icon_color))
             .child(in_view_only(
                 tokens,
@@ -316,15 +318,17 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
             ))
             .child(in_view_only(
                 tokens,
-                icon(Icon::CaretDown, 11.0, tokens.text_muted),
+                icon(Icon::CaretDown, 11.0, tokens.text_secondary),
             )),
     )
 }
 
 fn window_buttons(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) -> Row {
     let button = |which: WindowButton, glyph: Icon, icon_size: f32, hover: Color| {
+        // Each takes presses, and leaves the keyboard where it is.
         let anchor = model.window_button(which);
         icon_button(
+            tokens,
             glyph,
             icon_size,
             tokens.text_secondary,
@@ -335,14 +339,13 @@ fn window_buttons(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) ->
         .cursor(CursorIcon::Default)
         .on_mouse_down(swallow_press)
         .ref_element(anchor.clone())
-        // Takes presses, never the keyboard.
-        .focusable(false)
         .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()))
     };
     let maximized = window.is_maximized;
     let (minimise, maximise, close) = (window.clone(), window.clone(), window.clone());
     Row::new()
         .align_items(Alignment::Center)
+        .arrows()
         .child(
             button(
                 WindowButton::Minimise,
@@ -351,7 +354,8 @@ fn window_buttons(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) ->
                 tokens.tile.fill,
             )
             .id("window-minimise")
-            .on_click(move |_: MouseEvent| minimise.set_minimized(true)),
+            .on_click(move |_: MouseEvent| minimise.set_minimized(true))
+            .named(msg::control_minimise()),
         )
         .child(
             button(
@@ -365,7 +369,12 @@ fn window_buttons(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) ->
                 tokens.tile.fill,
             )
             .id("window-maximise")
-            .on_click(move |_: MouseEvent| maximise.set_maximized(!maximized)),
+            .on_click(move |_: MouseEvent| maximise.set_maximized(!maximized))
+            .named(if maximized {
+                msg::control_restore()
+            } else {
+                msg::control_maximise()
+            }),
         )
         .child(
             button(
@@ -377,6 +386,7 @@ fn window_buttons(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) ->
             .id("window-close")
             // `request_close` lets a close handler veto it (unsent text,
             // an active call); `close` would not ask.
-            .on_click(move |_: MouseEvent| close.request_close()),
+            .on_click(move |_: MouseEvent| close.request_close())
+            .named(msg::common_close()),
         )
 }

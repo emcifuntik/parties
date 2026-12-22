@@ -30,7 +30,7 @@ fn shown_keys(shell: &Shell, action: model::HotkeyAction) -> Option<String> {
         .model()
         .hotkeys()
         .shortcut(action)
-        .and_then(|shortcut| shortcut.keys.clone())
+        .and_then(|shortcut| shortcut.keys.as_ref().map(model::KeyChord::label))
 }
 
 /// Waits until the database holds `wanted` for `action`.
@@ -104,7 +104,7 @@ async fn a_capture_ends_with_its_page_and_its_focus_and_asks_about_a_clash() {
     shows(&model, "the question", |_| model.hotkeys().clash.is_some()).await;
     let clash = model.hotkeys().clash.expect("a clash");
     assert_eq!(
-        (clash.action, clash.holder, clash.keys.as_str()),
+        (clash.action, clash.holder, clash.keys.label().as_str()),
         (camera, model::HotkeyAction::ToggleMute, "Ctrl + Shift + M")
     );
     assert_eq!(shown_keys(&shell, camera), None, "nothing is taken unasked");

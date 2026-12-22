@@ -7,13 +7,14 @@
 //! yet: their buttons send their commands and nothing opens.
 
 use lurq::{
-    components::{Column, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     layout::Alignment,
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Named, Said, control, filled},
     enter_does,
     icon::{Icon, icon},
     icon_button,
@@ -68,15 +69,13 @@ const fn party_icon(icon: PartyIcon) -> Icon {
 }
 
 /// A plain button inside a card.
-fn button(tokens: &Tokens, label: &str) -> Row {
+fn button(tokens: &Tokens, label: &str) -> Button {
     let hover = tokens.control_hover.fill;
     surfaced!(
-        Row::new()
+        control(tokens)
             .height(BUTTON)
             .padding_horizontal(12.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .hover_tint(hover),
         tokens.control
     )
@@ -234,6 +233,7 @@ fn party_name_row(tokens: &Tokens, model: &ShellModel, profile: &Profile, name: 
         )
         .child(
             icon_button(
+                tokens,
                 Icon::Edit,
                 14.0,
                 tokens.text_secondary,
@@ -242,7 +242,8 @@ fn party_name_row(tokens: &Tokens, model: &ShellModel, profile: &Profile, name: 
                 tokens.row_hover.fill,
             )
             .id(format!("profile-party-{}-edit", name.party.0))
-            .on_click(model.command(Command::EditPartyName(name.party))),
+            .on_click(model.command(Command::EditPartyName(name.party)))
+            .named(&msg::control_edit_name_in(&name.party_name)),
         )
 }
 
@@ -266,6 +267,7 @@ fn name_card(tokens: &Tokens, model: &ShellModel, profile: &Profile) -> Stack {
             model.display_name_signal(),
         )
         .id("profile-display-name-input")
+        .called(msg::profile_display_name())
         .placeholder(msg::profile_name_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -352,19 +354,23 @@ fn identity_card(tokens: &Tokens, model: &ShellModel, identity: &IdentityCard) -
                             .id("keys-fingerprint"),
                     ),
                 )
-                .child(surfaced!(
-                    icon_button(
-                        Icon::Copy,
-                        16.0,
-                        tokens.text,
-                        (FIELD, FIELD),
-                        RADIUS_CONTROL,
-                        hover,
+                .child(
+                    surfaced!(
+                        icon_button(
+                            tokens,
+                            Icon::Copy,
+                            16.0,
+                            tokens.text,
+                            (FIELD, FIELD),
+                            RADIUS_CONTROL,
+                            hover,
+                        )
+                        .id("keys-copy-fingerprint")
+                        .on_click(model.command(Command::CopyFingerprint)),
+                        tokens.control
                     )
-                    .id("keys-copy-fingerprint")
-                    .on_click(model.command(Command::CopyFingerprint)),
-                    tokens.control
-                )),
+                    .named(msg::control_copy_fingerprint()),
+                ),
         );
     let storage = Column::new()
         .child(field_label(tokens, msg::keys_storage()))
@@ -450,16 +456,13 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
         .spacing(8.0)
         .child(
             // As tall as the line of the card's title, which clips them.
-            Row::new()
+            filled(tokens)
                 .id("keys-add-passkey")
                 .height(HEAD_BUTTON)
                 .padding_horizontal(12.0)
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .rounded(RADIUS_CONTROL)
-                .background(tokens.accent)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .on_click(model.command(Command::AddPasskey))
                 .child(icon(Icon::Plus, 14.0, tokens.on_accent))
                 .child(text(

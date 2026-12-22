@@ -336,6 +336,20 @@ impl RoleColor {
             Self::Grey => "grey",
         }
     }
+
+    /// The name of the colour, for a swatch that only shows it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Amber => msg::role_color_amber(),
+            Self::Pink => msg::role_color_pink(),
+            Self::Blue => msg::role_color_blue(),
+            Self::Violet => msg::role_color_violet(),
+            Self::Teal => msg::role_color_teal(),
+            Self::Green => msg::role_color_green(),
+            Self::Red => msg::role_color_red(),
+            Self::Grey => msg::role_color_grey(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

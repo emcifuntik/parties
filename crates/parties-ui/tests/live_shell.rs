@@ -359,7 +359,7 @@ async fn the_live_share_dialog_says_whose_sound_goes_out_as_a_line_of_text() {
     window.click("share-audio-scope");
     assert_eq!(live.state().open_list, None);
     // The fields beside it are lists as before.
-    assert_eq!(window.made_of("share-codec").0, "Row");
+    assert_eq!(window.made_of("share-codec").0, "Button");
     window.click("share-codec");
     assert_eq!(
         live.state().open_list.map(|list| list.field),

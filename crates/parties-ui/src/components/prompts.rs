@@ -6,13 +6,14 @@
 //! draws the scrim and the glass around it.
 
 use lurq::{
-    components::{Column, Rect, Row, ScrollVertical, Spacer},
+    components::{Button, Column, Rect, Row, ScrollVertical, Spacer},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, Named, Off, Role as Kind, Said, control, filled},
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -163,7 +164,12 @@ fn title(tokens: &Tokens, content: &str) -> Row {
 
 /// The name field: lit like a field that has the caret, since the dialog
 /// opens to be typed into. Enter goes through with the dialog.
-fn name_field(tokens: &Tokens, model: &ShellModel, glyph: Icon, placeholder: &str) -> Row {
+fn name_field(
+    tokens: &Tokens,
+    model: &ShellModel,
+    glyph: Icon,
+    (label, placeholder): (&str, &str),
+) -> Row {
     surfaced!(
         Row::new()
             .id("prompt-name")
@@ -186,7 +192,8 @@ fn name_field(tokens: &Tokens, model: &ShellModel, glyph: Icon, placeholder: &st
             model.prompt_name_signal(),
         )
         .id("prompt-name-input")
-        .ref_element(model.dialog_field())
+        .called(label)
+        .autofocus(true)
         .placeholder(placeholder)
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -208,7 +215,7 @@ fn buttons(tokens: &Tokens, model: &ShellModel, accept: impl Into<Element>) -> R
         .child(accept)
 }
 
-fn accept_button(tokens: &Tokens, model: &ShellModel, label: &str) -> Row {
+fn accept_button(tokens: &Tokens, model: &ShellModel, label: &str) -> Button {
     primary_button(tokens, "prompt-accept", None, label)
         .on_click(model.command(Command::AcceptPrompt))
 }
@@ -246,7 +253,7 @@ fn create_channel(
         .child(labelled(
             tokens,
             msg::prompt_name(),
-            name_field(tokens, model, glyph, placeholder),
+            name_field(tokens, model, glyph, (msg::prompt_name(), placeholder)),
         ))
         .child(Spacer::new().height(16.0));
     let column = if create.voice {
@@ -258,18 +265,18 @@ fn create_channel(
                 ListField::NewRoomUserLimit,
                 list_field(tokens, "prompt-user-limit", None, &create.user_limit),
             )
+            .called(msg::prompt_user_limit())
             .width(FILL)
             .height(FIELD),
         ))
     } else {
-        let row = Row::new()
+        let row = control(tokens)
+            .switched(create.private)
             .id("prompt-private")
             .width(FILL)
             .height(SWITCH_LINE)
             .spacing(12.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SetPromptPrivate(!create.private)))
             .child(
                 Column::new()
@@ -308,7 +315,12 @@ fn rename_channel(
         .child(labelled(
             tokens,
             msg::prompt_name(),
-            name_field(tokens, model, glyph, msg::prompt_rename_placeholder()),
+            name_field(
+                tokens,
+                model,
+                glyph,
+                (msg::prompt_name(), msg::prompt_rename_placeholder()),
+            ),
         ))
         .child(Spacer::new().height(6.0))
         .child(
@@ -354,6 +366,7 @@ fn code_fields(tokens: &Tokens, model: &ShellModel, code: &NewJoinCode, roles: &
                     ListField::PromptCodeRole,
                     list_field(tokens, "prompt-code-role", None, role),
                 )
+                .called(msg::prompt_code_role())
                 .width(FILL)
                 .height(FIELD),
             )
@@ -368,6 +381,7 @@ fn code_fields(tokens: &Tokens, model: &ShellModel, code: &NewJoinCode, roles: &
                     ListField::PromptCodeExpires,
                     list_field(tokens, "prompt-code-expires", None, &code.expires),
                 )
+                .called(msg::prompt_code_expires())
                 .width(FILL)
                 .height(FIELD),
             )
@@ -402,7 +416,7 @@ fn code_draft(
                 tokens,
                 model,
                 Icon::Ticket,
-                msg::prompt_code_note_placeholder(),
+                (msg::prompt_code_note(), msg::prompt_code_note_placeholder()),
             ),
         ))
         .child(Spacer::new().height(20.0))
@@ -448,6 +462,7 @@ fn join_code(
                 .child(Spacer::new().flex(1.0))
                 .child(
                     icon_button(
+                        tokens,
                         Icon::Close,
                         13.0,
                         tokens.text_muted,
@@ -456,7 +471,8 @@ fn join_code(
                         tokens.row_hover.fill,
                     )
                     .id("prompt-close")
-                    .on_click(model.command(Command::CancelPrompt)),
+                    .on_click(model.command(Command::CancelPrompt))
+                    .named(msg::common_close()),
                 ),
         )
         .child(Spacer::new().height(5.0))
@@ -484,17 +500,15 @@ fn join_code(
         .child(Spacer::new().height(14.0))
         .child(
             Row::new().width(FILL).height(BUTTON).spacing(8.0).child(
-                Row::new()
+                filled(tokens)
                     .id("prompt-copy-code")
+                    .autofocus(true)
                     .flex(1.0)
                     .height(BUTTON)
                     .spacing(8.0)
                     .align_items(Alignment::Center)
                     .justify(Justify::Center)
                     .rounded(RADIUS_CONTROL)
-                    .background(tokens.accent)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .on_click(model.admin(AdminCommand::CopyNewJoinCode))
                     .child(icon(Icon::Copy, 14.0, tokens.on_accent))
                     .child(text(
@@ -523,13 +537,11 @@ fn join_code(
 /// A question, with the way out first and the way through in red.
 fn question(tokens: &Tokens, model: &ShellModel, column: Column, confirm: &Confirm) -> Column {
     let accept = surfaced!(
-        Row::new()
+        control(tokens)
             .id("prompt-accept")
             .height(BUTTON)
             .padding_horizontal(14.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::AcceptPrompt)),
         tokens.control_danger
     )
@@ -570,7 +582,7 @@ fn pick(tokens: &Tokens, model: &ShellModel, column: Column, picker: &Picker) ->
             ))
             .into()
     } else {
-        let mut rows = Column::new().width(FILL);
+        let mut rows = Column::new().width(FILL).arrows();
         for row in &visible {
             rows = rows.child(pick_row(tokens, model, picker.multiple(), row));
         }
@@ -604,7 +616,7 @@ fn pick(tokens: &Tokens, model: &ShellModel, column: Column, picker: &Picker) ->
                 tokens,
                 model,
                 Icon::Search,
-                msg::prompt_search_members(),
+                (msg::prompt_search_members(), msg::prompt_search_members()),
             ))
             .child(Spacer::new().height(10.0));
     }
@@ -631,7 +643,7 @@ fn pick(tokens: &Tokens, model: &ShellModel, column: Column, picker: &Picker) ->
         .child(ways_out)
 }
 
-fn pick_row(tokens: &Tokens, model: &ShellModel, multiple: bool, row: &PickRow) -> Row {
+fn pick_row(tokens: &Tokens, model: &ShellModel, multiple: bool, row: &PickRow) -> Button {
     let mark: Element = match &row.mark {
         PickMark::Person(person) => avatar(tokens, person, AvatarLook::plain(24.0)).into(),
         PickMark::Role(color) => Row::new()
@@ -645,7 +657,12 @@ fn pick_row(tokens: &Tokens, model: &ShellModel, multiple: bool, row: &PickRow) 
             )
             .into(),
     };
-    let mut line = Row::new()
+    let mut line = control(tokens)
+        .role(if multiple {
+            Kind::Checkbox
+        } else {
+            Kind::Choice
+        })
         .id(format!("pick-row-{}", row.id))
         .width(FILL)
         .height(PICK_ROW)
@@ -658,18 +675,18 @@ fn pick_row(tokens: &Tokens, model: &ShellModel, multiple: bool, row: &PickRow) 
         .child(Spacer::new().flex(1.0))
         .child(text(TextRole::Caption, tokens.text_muted, &row.detail));
     if multiple {
-        line = line.child(check_mark(tokens, row.checked));
+        line = line
+            .checked(row.checked)
+            .child(check_mark(tokens, row.checked));
         if row.checked {
             line = line.class("checked");
         }
     }
     if row.locked {
-        line.opacity(0.45).class("locked")
+        line.opacity(0.45).off().class("locked")
     } else {
         let hover = tokens.row_hover.fill;
-        line.cursor(CursorIcon::Pointer)
-            .pressable()
-            .hover_fill(hover)
+        line.hover_fill(hover)
             .on_click(model.command(Command::Pick(row.id)))
     }
 }
@@ -692,7 +709,7 @@ fn name_in_party(
                 tokens,
                 model,
                 Icon::Members,
-                msg::prompt_nickname_placeholder(),
+                (msg::prompt_nickname(), msg::prompt_nickname_placeholder()),
             ),
         ))
         .child(Spacer::new().height(6.0))
@@ -762,6 +779,7 @@ fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> 
                 )
                 .child(
                     primary_button(tokens, "prompt-cancel", None, msg::common_done())
+                        .autofocus(true)
                         .on_click(model.command(Command::CancelPrompt)),
                 ),
         )

@@ -10,12 +10,13 @@
 //! machine.
 
 use lurq::{
-    components::{Column, Row, Spacer, Stack, Video},
+    components::{Button, Column, Row, Spacer, Stack, Video},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
+    control::{Grouped, Said, control, still},
     icon::{Icon, icon},
     list_popup::opens_list,
     settings::card,
@@ -30,7 +31,7 @@ use crate::{
     model::{CodecChoice, ListField, VideoSettings},
     msg,
     theme::{
-        Animated, Surface, TextRole, Tokens,
+        Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CONTROL},
         typography::text,
     },
@@ -111,9 +112,9 @@ fn field(
     role: TextRole,
     value: &str,
     caret: bool,
-) -> Row {
+) -> Button {
     let mut field = surfaced!(
-        Row::new()
+        if caret { control(tokens) } else { still() }
             .id(id)
             .width(FILL)
             .height(FIELD)
@@ -135,12 +136,12 @@ fn field(
 }
 
 /// A label and the field under it.
-fn labelled_field(tokens: &Tokens, label: &str, field: Row) -> Column {
+fn labelled_field(tokens: &Tokens, label: &str, field: Button) -> Column {
     Column::new()
         .width(FILL)
         .child(field_label(tokens, label))
         .child(Spacer::new().height(LABEL_GAP))
-        .child(field)
+        .child(field.called(label))
 }
 
 /// What the preview box says while the preview is on and its camera has
@@ -301,7 +302,7 @@ fn camera_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> St
 }
 
 /// One codec, as a small card with a radio mark.
-fn codec_choice(tokens: &Tokens, model: &ShellModel, codec: CodecChoice, current: bool) -> Row {
+fn codec_choice(tokens: &Tokens, model: &ShellModel, codec: CodecChoice, current: bool) -> Button {
     let surface = if current {
         Surface {
             radius: RADIUS_CONTROL,
@@ -311,15 +312,14 @@ fn codec_choice(tokens: &Tokens, model: &ShellModel, codec: CodecChoice, current
         tokens.card
     };
     let choice = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(current)
             .id(format!("video-codec-{}", codec.slug()))
             .flex(1.0)
             .height(FIELD)
             .padding_horizontal(12.0)
             .spacing(10.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SetPreferredCodec(codec))),
         surface
     )
@@ -334,7 +334,7 @@ fn codec_choice(tokens: &Tokens, model: &ShellModel, codec: CodecChoice, current
 
 /// "Screen sharing defaults": what a new share starts with.
 fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> Stack {
-    let mut codecs = Row::new().width(FILL).spacing(8.0);
+    let mut codecs = Row::new().width(FILL).spacing(8.0).arrows();
     for codec in CodecChoice::ALL {
         codecs = codecs.child(codec_choice(tokens, model, codec, codec == video.codec));
     }
@@ -412,7 +412,7 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
         .child(Spacer::new().height(11.0))
         .child(slider(
             tokens,
-            "video-bitrate",
+            ("video-bitrate", msg::video_bitrate()),
             model.share_bitrate_signal(),
             BITRATE_RANGE,
         ))

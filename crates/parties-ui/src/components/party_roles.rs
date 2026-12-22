@@ -3,14 +3,16 @@
 //! that holds unsaved changes.
 
 use lurq::{
-    components::{Column, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, padding::Padding},
+    node::{Element, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
-    beside, enter_does,
+    beside,
+    control::{Grouped, Named, Off, Role as Kind, Said, control, still},
+    enter_does,
     icon::{Icon, icon},
     icon_button,
     party_settings::{Tall, plain_button, primary_button, role_color},
@@ -89,7 +91,7 @@ fn role_row(
     role: &Role,
     current: bool,
     moves: (bool, bool),
-) -> Row {
+) -> Button {
     let handle = if role.kind.pinned() {
         Icon::Lock
     } else {
@@ -100,7 +102,16 @@ fn role_row(
     } else {
         tokens.text_secondary
     };
-    let row = Row::new()
+    // The owner's row is not a role anyone edits: it says that there is
+    // an owner and takes no press. It has a lock for a handle, no hover
+    // and no hand for a pointer, and is marked as the rows that rightly
+    // do nothing are.
+    let row = if role.kind == RoleKind::Owner {
+        still().class("inert")
+    } else {
+        control(tokens).role(Kind::Choice).chosen(current)
+    };
+    let row = row
         .id(format!("role-{}", role.id.0))
         .width(FILL)
         .height(ROW)
@@ -119,8 +130,9 @@ fn role_row(
     // under it. The text of the list says "drag"; the arrows do the same
     // one place at a time.
     let row = if current && role.kind == RoleKind::Custom {
-        let arrow = |id: &'static str, glyph: Icon, up: bool, can: bool| {
+        let arrow = |id: &'static str, glyph: Icon, name: &str, up: bool, can: bool| {
             let button = icon_button(
+                tokens,
                 glyph,
                 13.0,
                 tokens.text_secondary,
@@ -129,17 +141,30 @@ fn role_row(
                 tokens.control_hover.fill,
             )
             .id(id);
-            if can {
+            let button = if can {
                 button.on_click(model.admin(AdminCommand::MoveRole { up }))
             } else {
-                button.opacity(0.4).class("inert")
-            }
+                button.opacity(0.4).off()
+            };
+            button.named(name)
         };
-        row.child(
+        row.stops_inside(true).child(
             Row::new()
                 .spacing(2.0)
-                .child(arrow("role-move-up", Icon::ArrowUp, true, moves.0))
-                .child(arrow("role-move-down", Icon::ArrowDown, false, moves.1)),
+                .child(arrow(
+                    "role-move-up",
+                    Icon::ArrowUp,
+                    msg::channel_menu_up(),
+                    true,
+                    moves.0,
+                ))
+                .child(arrow(
+                    "role-move-down",
+                    Icon::ArrowDown,
+                    msg::channel_menu_down(),
+                    false,
+                    moves.1,
+                )),
         )
     } else {
         row
@@ -149,17 +174,10 @@ fn role_row(
         tokens.text_muted,
         &role.member_count.to_string(),
     ));
-    // The owner's row is not a role anyone edits: it says that there is
-    // an owner and takes no press. It has a lock for a handle, no hover
-    // and no hand for a pointer, and is marked as the rows that rightly
-    // do nothing are.
     if role.kind == RoleKind::Owner {
-        return row.class("inert");
+        return row;
     }
-    let row = row
-        .cursor(CursorIcon::Pointer)
-        .pressable()
-        .on_click(model.admin(AdminCommand::SelectRole(role.id)));
+    let row = row.on_click(model.admin(AdminCommand::SelectRole(role.id)));
     let row = row.selectable(current, tokens.row_selected, tokens.row_hover.fill);
     if current { row.class("current") } else { row }
 }
@@ -177,6 +195,7 @@ fn holder_row(tokens: &Tokens, model: &ShellModel, holder: &RoleHolder) -> Row {
         .child(Spacer::new().flex(1.0))
         .child(
             icon_button(
+                tokens,
                 Icon::Close,
                 12.0,
                 tokens.text_muted,
@@ -185,7 +204,8 @@ fn holder_row(tokens: &Tokens, model: &ShellModel, holder: &RoleHolder) -> Row {
                 tokens.row_hover.fill,
             )
             .id(format!("role-holder-{}-remove", holder.user.0))
-            .on_click(model.admin(AdminCommand::RemoveRoleHolder(holder.user))),
+            .on_click(model.admin(AdminCommand::RemoveRoleHolder(holder.user)))
+            .named(&msg::control_take_role(&holder.name)),
         )
 }
 
@@ -221,32 +241,32 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
             20.0,
         )
         .gap(14.0);
+    let mut rows = Tall::new();
     for (index, role) in roles.list.iter().enumerate() {
         if index > 0 {
-            list = list.gap(2.0);
+            rows = rows.gap(2.0);
         }
         let moves = (
             roles.move_target(role.id, true).is_some(),
             roles.move_target(role.id, false).is_some(),
         );
-        list = list.push(
+        rows = rows.push(
             role_row(tokens, model, role, role.id == draft.id, moves),
             ROW,
         );
     }
     list = list
+        .group(rows)
         .gap(12.0)
         .push(
             surfaced!(
-                Row::new()
+                control(tokens)
                     .id("role-new")
                     .width(FILL)
                     .height(ROW)
                     .spacing(8.0)
                     .align_items(Alignment::Center)
                     .justify(Justify::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .hover_tint(hover)
                     .on_click(model.admin(AdminCommand::NewRole)),
                 tokens.control
@@ -287,9 +307,13 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                 16.0,
             )
             .gap(6.0);
+        let mut holders = Tall::new();
         for holder in &draft.holders {
-            list = list.gap(2.0).push(holder_row(tokens, model, holder), ROW);
+            holders = holders
+                .gap(2.0)
+                .push(holder_row(tokens, model, holder), ROW);
         }
+        list = list.group(holders);
         let listed = draft.holders.len() as u32;
         if draft.member_count > listed {
             list = list.gap(6.0).push(
@@ -302,7 +326,7 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
         }
         let hover = tokens.row_hover.fill;
         list = list.gap(2.0).push(
-            Row::new()
+            control(tokens)
                 .id("role-add-holder")
                 .width(FILL)
                 .height(ROW)
@@ -310,8 +334,6 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
                 .spacing(16.0)
                 .align_items(Alignment::Center)
                 .rounded(RADIUS_CONTROL)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_fill(hover)
                 .on_click(model.admin(AdminCommand::AddRoleHolder))
                 .child(icon(Icon::Plus, 14.0, tokens.text_muted))
@@ -350,13 +372,14 @@ fn roles_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
 
 // --- The editor ---
 
-fn swatch(tokens: &Tokens, model: &ShellModel, color: RoleColor, current: bool) -> Row {
+fn swatch(tokens: &Tokens, model: &ShellModel, color: RoleColor, current: bool) -> Element {
     let ring = if current {
         tokens.text
     } else {
         tokens.control.border
     };
-    let swatch = Row::new()
+    let swatch = control(tokens)
+        .radio(current)
         .id(format!("role-color-{}", color.slug()))
         .size(SWATCH, SWATCH)
         .align_items(Alignment::Center)
@@ -364,19 +387,18 @@ fn swatch(tokens: &Tokens, model: &ShellModel, color: RoleColor, current: bool) 
         .rounded(SWATCH / 2.0)
         .background(tokens.control.fill)
         .border_inside(if current { 2.0 } else { 1.0 }, ring)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.admin(AdminCommand::SetRoleColor(color)))
         .child(
             Rect::new(10.0, 10.0)
                 .rounded(5.0)
                 .background(role_color(tokens, color)),
         );
-    if current {
+    let swatch = if current {
         swatch.class("current")
     } else {
         swatch
-    }
+    };
+    swatch.named(color.label())
 }
 
 /// A switch with its name, taking half of the row.
@@ -386,15 +408,14 @@ fn half_switch(
     label: &str,
     on: bool,
     toggle: impl Fn(lurq::app::events::MouseEvent) + Send + Sync + 'static,
-) -> Row {
-    let row = Row::new()
+) -> Button {
+    let row = control(tokens)
+        .switched(on)
         .id(id)
         .flex(1.0)
         .min_height(24.0)
         .spacing(12.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(toggle)
         .child(paragraph(TextRole::Label, tokens.text, label).flex(1.0))
         .child(switch(tokens, on));
@@ -414,6 +435,8 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
                 tokens.text_muted,
                 model.admin_texts().role_name.clone(),
             )
+            .id("role-name-input")
+            .called(msg::roles_name())
             .placeholder(msg::roles_name_placeholder())
             .caret_color(tokens.accent)
             .selection_color(tokens.accent_line)
@@ -443,6 +466,7 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
 
     let colours: Element = if custom {
         let mut swatches = Row::new()
+            .arrows()
             .height(FIELD)
             .spacing(8.0)
             .align_items(Alignment::Center);
@@ -483,17 +507,16 @@ fn editor_card(tokens: &Tokens, model: &ShellModel, draft: &Role) -> Stack {
     if custom {
         buttons = buttons.child(
             surfaced!(
-                Row::new()
+                control(tokens)
                     .id("role-delete")
                     .size(ROW, ROW)
                     .align_items(Alignment::Center)
                     .justify(Justify::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .on_click(model.admin(AdminCommand::DeleteRole)),
                 tokens.control_danger
             )
-            .child(icon(Icon::Trash, 15.0, tokens.danger_icon)),
+            .child(icon(Icon::Trash, 15.0, tokens.danger_icon))
+            .named(msg::control_delete_role()),
         );
     }
 
@@ -594,7 +617,7 @@ pub(crate) fn permission_line(
     tokens: &Tokens,
     (label, hint): (&str, &str),
     first: bool,
-    row: Row,
+    row: Button,
     controls: Vec<Element>,
 ) -> Column {
     let line: Element = if first {
@@ -631,10 +654,9 @@ fn permission_row(
     first: bool,
 ) -> Column {
     let slug = entry.slug();
-    let row = Row::new()
+    let row = control(tokens)
+        .switched(on)
         .id(format!("role-perm-{slug}"))
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.admin(AdminCommand::SetRolePermission(entry.flag, !on)));
     let row = if on { row.class("on") } else { row };
     let mut controls: Vec<Element> = Vec::new();
@@ -688,7 +710,7 @@ fn permission_column(
 ) -> (Column, f32) {
     let changed = roles.changed_permissions();
     let held = roles.draft.permissions;
-    let mut column = Column::new();
+    let mut column = Column::new().arrows();
     let mut rows = 0;
     for section in sections {
         column = column.child(section_head(tokens, section.kind.title()));
@@ -842,13 +864,13 @@ pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> St
                 .child(
                     plain_button(tokens, "roles-reset-idle", msg::common_reset())
                         .opacity(IDLE)
-                        .class("inert")
+                        .off()
                         .pointer_events_none(),
                 )
                 .child(
                     primary_button(tokens, "roles-save-idle", None, msg::common_save_changes())
                         .opacity(IDLE)
-                        .class("inert")
+                        .off()
                         .pointer_events_none(),
                 ),
         ),

@@ -4,11 +4,12 @@
 use lurq::{
     components::{Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, control},
     icon::{Icon, icon},
     party_settings::{Tall, filter_chip},
     surface::{FILL, glass, surfaced},
@@ -121,6 +122,7 @@ fn entry_row(tokens: &Tokens, entry: &AuditEntry, index: usize) -> Column {
 pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) -> Stack {
     // The filters go under the title where they do not fit beside it.
     let mut head = Row::new()
+        .arrows()
         .width(FILL)
         .min_height(HEAD)
         .spacing(8.0)
@@ -175,13 +177,11 @@ pub(crate) fn audit_card(tokens: &Tokens, model: &ShellModel, audit: &AuditLog) 
                 .justify(Justify::Center)
                 .child(
                     surfaced!(
-                        Row::new()
+                        control(tokens)
                             .id("audit-load-older")
                             .height(HEAD)
                             .padding_horizontal(11.0)
                             .align_items(Alignment::Center)
-                            .cursor(CursorIcon::Pointer)
-                            .pressable()
                             .hover_tint(hover)
                             .on_click(model.admin(AdminCommand::LoadOlderAudit)),
                         Surface {
@@ -281,13 +281,11 @@ fn ban_row(tokens: &Tokens, model: &ShellModel, ban: &Ban, first: bool) -> Colum
             cells.child(
                 Row::new().width(UNBAN_WIDTH).justify(Justify::End).child(
                     surfaced!(
-                        Row::new()
+                        control(tokens)
                             .id(format!("ban-{}-unban", ban.id))
                             .height(28.0)
                             .padding_horizontal(10.0)
                             .align_items(Alignment::Center)
-                            .cursor(CursorIcon::Pointer)
-                            .pressable()
                             .hover_tint(hover)
                             .on_click(model.admin(AdminCommand::Unban(ban.id))),
                         Surface {
@@ -384,9 +382,11 @@ pub(crate) fn bans_card(tokens: &Tokens, model: &ShellModel, bans: &[Ban]) -> St
             .push(headings.child(Spacer::new().width(UNBAN_WIDTH)), 16.0)
             .gap(9.0)
             .push(Rect::new(FILL, 1.0).background(tokens.hairline), 1.0);
+        let mut rows = Tall::new();
         for (index, ban) in bans.iter().enumerate() {
-            table = table.push(ban_row(tokens, model, ban, index == 0), ban_height(tokens));
+            rows = rows.push(ban_row(tokens, model, ban, index == 0), ban_height(tokens));
         }
+        table = table.group(rows);
     }
 
     let (column, _) = table.finish();

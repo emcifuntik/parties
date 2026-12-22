@@ -8,12 +8,13 @@
 //! shows while it is on.
 
 use lurq::{
-    components::{Column, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     layout::Alignment,
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
+    control::{Grouped, Said, control},
     icon::Icon,
     list_popup::opens_list,
     settings::{card, switch},
@@ -26,7 +27,7 @@ use crate::{
     model::{AppSettings, AppSwitch, ListField, UpdateChannel, UpdateState, Updates},
     msg,
     theme::{
-        Animated, Surface, TextRole, Tokens,
+        Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
         tokens::RADIUS_CONTROL,
         typography::{fixed, paragraph, text},
@@ -122,30 +123,38 @@ pub(crate) fn described_settings_card(
     card(tokens, id, title, hint, None, height, list)
 }
 
-/// A setting: its name and a line about it, and `control` at the end.
+/// Lays `$row` out as a setting: its name and a line about it, and
+/// `$end` at the end. The row is a [`control`] where the whole of the
+/// setting is pressed.
+macro_rules! laid_out {
+    ($row:expr, $tokens:expr, ($title:expr, $hint:expr), $hint_role:expr, $end:expr, $height:expr) => {
+        // The line about the setting is a sentence: it wraps where the
+        // card is narrow, and the setting is as high as it then needs.
+        $row.width(FILL)
+            .min_height($height)
+            .spacing(16.0)
+            .align_items(Alignment::Center)
+            .child(
+                Column::new()
+                    .flex(1.0)
+                    .spacing(3.0)
+                    .child(text(TextRole::Label, $tokens.text, $title))
+                    .child(paragraph($hint_role, $tokens.text_muted, $hint).width(FILL)),
+            )
+            .child($end)
+    };
+}
+
+/// A setting: its name and a line about it, and what sets it at the end.
 /// `hint_role` is the role of the line: a caption, or code for a version.
 pub(crate) fn setting(
     tokens: &Tokens,
     (title, hint): (&str, &str),
     hint_role: TextRole,
-    control: impl Into<Element>,
+    end: impl Into<Element>,
     height: f32,
 ) -> Row {
-    // The line about the setting is a sentence: it wraps where the card
-    // is narrow, and the setting is as high as it then needs.
-    Row::new()
-        .width(FILL)
-        .min_height(height)
-        .spacing(16.0)
-        .align_items(Alignment::Center)
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(3.0)
-                .child(text(TextRole::Label, tokens.text, title))
-                .child(paragraph(hint_role, tokens.text_muted, hint).width(FILL)),
-        )
-        .child(control)
+    laid_out!(Row::new(), tokens, (title, hint), hint_role, end, height)
 }
 
 /// A setting that is on or off.
@@ -156,16 +165,15 @@ fn switch_setting(
     which: AppSwitch,
 ) -> Setting {
     let on = app.is_on(which);
-    let row = setting(
+    let row = laid_out!(
+        control(tokens).switched(on),
         tokens,
         (which.title(), which.hint()),
         TextRole::Caption,
         switch(tokens, on),
-        ROW,
+        ROW
     )
     .id(format!("app-{}", which.slug()))
-    .cursor(CursorIcon::Pointer)
-    .pressable()
     .on_click(model.command(Command::SetAppSwitch(which, !on)));
     let row = if on { row.class("on") } else { row };
     (row.into(), ROW)
@@ -186,7 +194,8 @@ fn list_setting(
         device_field(tokens, id, glyph, value)
             .width(LIST_WIDTH)
             .height(TALL_ROW),
-    );
+    )
+    .called(labels.0);
     (
         setting(tokens, labels, TextRole::Caption, list, TALL_ROW).into(),
         TALL_ROW,
@@ -210,7 +219,7 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
         .child(
             slider(
                 tokens,
-                "app-sound-volume",
+                ("app-sound-volume", msg::app_sound_volume()),
                 model.sound_volume_signal(),
                 SOUND_VOLUME_RANGE,
             )
@@ -258,7 +267,7 @@ fn channel_choice(
     model: &ShellModel,
     channel: UpdateChannel,
     current: bool,
-) -> Row {
+) -> Button {
     let surface = if current {
         Surface {
             radius: RADIUS_CONTROL,
@@ -268,14 +277,13 @@ fn channel_choice(
         tokens.card
     };
     let choice = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(current)
             .id(format!("app-channel-{}", channel.slug()))
             .size(CHOICE_WIDTH, TALL_ROW)
             .padding_horizontal(12.0)
             .spacing(10.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SetUpdateChannel(channel))),
         surface
     )
@@ -292,7 +300,7 @@ fn channel_choice(
 /// and what is known about a newer one, and the button that goes with it.
 /// A client without an updater has no such card.
 fn updates(tokens: &Tokens, model: &ShellModel, app: &AppSettings, updates: &Updates) -> Stack {
-    let mut channels = Row::new().spacing(8.0);
+    let mut channels = Row::new().spacing(8.0).arrows();
     for channel in UpdateChannel::ALL {
         channels = channels.child(channel_choice(
             tokens,

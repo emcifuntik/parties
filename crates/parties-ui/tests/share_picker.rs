@@ -276,7 +276,7 @@ fn a_scope_of_the_sound_that_can_be_chosen_is_a_list() {
     assert_eq!((field.1, field.3), (codec.1, 40.0));
     assert_eq!(
         made_of(&mut shell, "share-audio-scope"),
-        ("Row".to_owned(), 5)
+        ("Button".to_owned(), 5)
     );
     assert!(!shell.has_class("share-audio-scope", "fixed"));
     // It opens its list.

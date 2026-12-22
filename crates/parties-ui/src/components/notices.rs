@@ -14,11 +14,12 @@ use lurq::{
     app::{component::Component, ctx::Ctx},
     components::{Column, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::control,
     icon::{Icon, icon},
     party_settings::plain_button,
     surface::{FILL, glass, surfaced},
@@ -219,7 +220,7 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast, size: NoticeLin
             .flex(1.0)
             .into()
     };
-    let mut panel = Row::new();
+    let mut panel = control(tokens);
     if lines > 1 {
         // As wide as the column: the sentence wraps inside it.
         panel = panel.width(FILL);
@@ -236,8 +237,6 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast, size: NoticeLin
                     .padding_horizontal(14.0)
                     .spacing(10.0)
                     .align_items(Alignment::Center)
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
                     .on_click(model.command(Command::DismissToast(toast.id))),
                 Surface {
                     radius: RADIUS_CONTROL + 2.0,

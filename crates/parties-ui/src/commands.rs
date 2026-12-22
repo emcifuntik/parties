@@ -10,9 +10,9 @@ use parties_perm::Permissions;
 use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
-        HotkeyAction, InputMode, KeyHome, ListField, MemberFilter, MentionQuery, MessageId,
-        OverrideState, PartyId, PartySettingsPage, Presence, RestoreMethod, RoleColor, RoleId,
-        RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
+        HotkeyAction, InputMode, KeyChord, KeyHome, ListField, MemberFilter, MentionQuery,
+        MessageId, OverrideState, PartyId, PartySettingsPage, Presence, RestoreMethod, RoleColor,
+        RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -197,17 +197,17 @@ pub enum Command {
     CaptureHotkey(HotkeyAction),
     /// Stop capturing without changing the shortcut.
     CancelHotkeyCapture,
-    /// Give an action a shortcut (keys ready to show), or take it away.
-    SetHotkey(HotkeyAction, Option<String>),
+    /// Give an action a shortcut, or take it away.
+    SetHotkey(HotkeyAction, Option<KeyChord>),
     /// Put every shortcut back to what a new installation has.
     ResetHotkeys,
-    /// The keys captured for `action` (ready to show) are the shortcut of
+    /// The keys captured for `action` are the shortcut of
     /// `holder`: the page asks which of the two keeps them. The shell sends
     /// it.
     HotkeyClash {
         action: HotkeyAction,
         holder: HotkeyAction,
-        keys: String,
+        keys: KeyChord,
     },
     /// The answer to a clash: this action keeps the keys, the other has none
     /// any more, or the capture is dropped when it is the action that had

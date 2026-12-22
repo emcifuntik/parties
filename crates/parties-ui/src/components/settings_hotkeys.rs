@@ -9,12 +9,13 @@
 //! background); this page shows the state they report.
 
 use lurq::{
-    components::{Column, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
+    control::{Named, Said, control},
     icon::{Icon, icon},
     settings::card,
     settings_voice::icon_text_button,
@@ -72,7 +73,12 @@ pub(crate) fn hotkeys_card(tokens: &Tokens, model: &ShellModel) -> Stack {
         } else if let (true, Some(keys)) = (shortcut.conflict, &shortcut.keys) {
             list = list
                 .child(Spacer::new().height(NOTICE_GAP))
-                .child(conflict_notice(tokens, model, shortcut.action, keys));
+                .child(conflict_notice(
+                    tokens,
+                    model,
+                    shortcut.action,
+                    &keys.label(),
+                ));
             height += NOTICE_GAP + NOTICE;
         }
     }
@@ -98,18 +104,17 @@ fn shortcut_field(
     model: &ShellModel,
     shortcut: &Shortcut,
     capturing: bool,
-) -> Row {
+) -> Button {
     let slug = shortcut.action.slug();
     // The text of the field, whatever its state.
     let keys_id = format!("hotkey-{slug}-keys");
-    let field = Row::new()
+    let field = control(tokens)
+        .called(shortcut.action.title())
         .id(format!("hotkey-{slug}"))
         .size(FIELD_WIDTH, ROW)
         .padding_horizontal(12.0)
         .spacing(8.0)
-        .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable();
+        .align_items(Alignment::Center);
     if capturing {
         return surfaced!(
             field.on_click(model.command(Command::CancelHotkeyCapture)),
@@ -138,7 +143,7 @@ fn shortcut_field(
         tokens.field
     );
     match &shortcut.keys {
-        Some(keys) => field.child(text(TextRole::CodeBody, tokens.text, keys).id(keys_id)),
+        Some(keys) => field.child(text(TextRole::CodeBody, tokens.text, &keys.label()).id(keys_id)),
         None => field
             .child(icon(Icon::Plus, 14.0, tokens.text_secondary))
             .child(text(TextRole::Label, tokens.text, msg::hotkeys_add()).id(keys_id)),
@@ -189,23 +194,26 @@ fn shortcut_row(
 
 /// The cross that takes a shortcut away. It holds its place while there is
 /// nothing to take, so that the fields stand in one column.
-fn unset_button(tokens: &Tokens, model: &ShellModel, shortcut: &Shortcut, capturing: bool) -> Row {
-    let button = Row::new()
-        .size(UNSET, ROW)
-        .align_items(Alignment::Center)
-        .justify(Justify::Center);
+fn unset_button(
+    tokens: &Tokens,
+    model: &ShellModel,
+    shortcut: &Shortcut,
+    capturing: bool,
+) -> Element {
     if capturing || shortcut.keys.is_none() {
-        return button;
+        return Spacer::new().size(UNSET, ROW).into();
     }
     let hover = tokens.control_hover.fill;
-    button
+    control(tokens)
+        .size(UNSET, ROW)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
         .id(format!("hotkey-{}-unset", shortcut.action.slug()))
         .rounded(RADIUS_CHIP)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .on_click(model.command(Command::SetHotkey(shortcut.action, None)))
         .child(icon(Icon::Close, 12.0, tokens.text_muted))
+        .named(&msg::control_unset_shortcut(shortcut.action.title()))
 }
 
 /// Says that another application has taken the shortcut, and offers to
@@ -235,13 +243,11 @@ fn conflict_notice(tokens: &Tokens, model: &ShellModel, action: HotkeyAction, ke
     )
     .child(
         surfaced!(
-            Row::new()
+            control(tokens)
                 .id(format!("hotkey-{}-change", action.slug()))
                 .height(28.0)
                 .padding_horizontal(10.0)
                 .align_items(Alignment::Center)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_tint(hover)
                 .on_click(model.command(Command::CaptureHotkey(action))),
             Surface {
@@ -263,13 +269,11 @@ fn clash_question(tokens: &Tokens, model: &ShellModel, clash: &HotkeyClash) -> R
     let hover = tokens.control_hover.fill;
     let choice = |action: HotkeyAction, which: &str| {
         surfaced!(
-            Row::new()
+            control(tokens)
                 .id(format!("hotkey-clash-{which}"))
                 .height(28.0)
                 .padding_horizontal(10.0)
                 .align_items(Alignment::Center)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .hover_tint(hover)
                 .on_click(model.command(Command::KeepHotkeyFor(action))),
             Surface {
@@ -296,7 +300,7 @@ fn clash_question(tokens: &Tokens, model: &ShellModel, clash: &HotkeyClash) -> R
         paragraph(
             TextRole::Caption,
             tokens.text_secondary,
-            &msg::hotkeys_clash(&clash.keys, clash.holder.title()),
+            &msg::hotkeys_clash(&clash.keys.label(), clash.holder.title()),
         )
         .id("hotkey-clash-text")
         .flex(1.0),

@@ -5,16 +5,21 @@
 //! at the top of the stage, in a layer of the shell. A press outside it
 //! closes it and does nothing else, as with a menu. It is not a lurq popup:
 //! a picture inside a popup was not drawn when this was built (lurq 0.61).
+//! A card that a key opened takes the keyboard as a dialog does, and gives
+//! it back to the row it was opened from.
+
+use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Column, Rect, Row, Spacer, Stack},
+    components::{Button, Column, Modal, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, padding::Padding},
+    node::{Element, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, Named, Said, control, entered_by_keys},
     icon::{Icon, icon},
     icon_button, layer_host,
     party_settings::{Tall, role_color},
@@ -69,7 +74,7 @@ fn fact(tokens: &Tokens, name: &str, value: impl Into<Element>) -> Row {
 }
 
 /// A button of the card with a glyph and a word.
-fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: bool) -> Row {
+fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: bool) -> Button {
     let hover = tokens.control_hover.fill;
     let (surface, color) = if danger {
         (tokens.control_danger, tokens.danger_label)
@@ -77,15 +82,13 @@ fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: b
         (tokens.control, tokens.text)
     };
     let button = surfaced!(
-        Row::new()
+        control(tokens)
             .id(id)
             .height(BUTTON)
             .padding_horizontal(12.0)
             .spacing(8.0)
             .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable(),
+            .justify(Justify::Center),
         surface
     )
     .child(icon(glyph, 14.0, color))
@@ -98,22 +101,30 @@ fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: b
 }
 
 /// The layer the card lies in. The shell mounts it while a card is open.
-pub(crate) struct ProfileCardLayer;
+pub(crate) struct ProfileCardLayer {
+    /// Whether a key opened the card on show; `None` while none is.
+    by_key: Mutex<Option<bool>>,
+}
 
 impl Component for ProfileCardLayer {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            by_key: Mutex::new(None),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
+        let mut by_key = self.by_key.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(open) = model.profile_card() else {
+            *by_key = None;
             // Closed: the card that was open leaves from the host.
             return layer_host(None);
         };
+        let by_key = *by_key.get_or_insert_with(|| model.pressed_by_key());
         let motion = tokens.motion;
         let roles = model.party_admin().roles;
         let role = open.role.and_then(|role| roles.get(role));
@@ -147,7 +158,14 @@ impl Component for ProfileCardLayer {
                     // A press inside the card is not a press outside it.
                     .on_click(|event: MouseEvent| event.stop_propagation()),
             );
-        layer_host(Some(layer.into()))
+        layer_host(Some(if by_key {
+            Modal::new(layer)
+                .dismiss_on_escape(false)
+                .takes_focus(true)
+                .into()
+        } else {
+            entered_by_keys(ctx, move || model.profile_card_user().is_some(), layer).into()
+        }))
     }
 }
 
@@ -248,6 +266,7 @@ fn card(
                         )
                         .child(
                             icon_button(
+                                tokens,
                                 Icon::Copy,
                                 12.0,
                                 tokens.text_muted,
@@ -256,7 +275,8 @@ fn card(
                                 tokens.row_hover.fill,
                             )
                             .id("profile-card-copy")
-                            .on_click(model.command(Command::CopyMemberFingerprint)),
+                            .on_click(model.command(Command::CopyMemberFingerprint))
+                            .named(msg::control_copy_fingerprint()),
                         ),
                 ),
                 FACT,
@@ -276,15 +296,14 @@ fn card(
     if !card.is_self {
         let muted = card.muted_for_me;
         let mute = surfaced!(
-            Row::new()
+            control(tokens)
+                .switched(muted)
                 .id("profile-card-mute")
                 .width(FILL)
                 .height(BUTTON)
                 .spacing(8.0)
                 .align_items(Alignment::Center)
                 .justify(Justify::Center)
-                .cursor(CursorIcon::Pointer)
-                .pressable()
                 .on_click(model.command(Command::SetMutedForMe(!muted))),
             if muted {
                 tokens.control_lit
@@ -328,7 +347,7 @@ fn card(
             .push(
                 slider(
                     tokens,
-                    "profile-card-volume",
+                    ("profile-card-volume", msg::member_volume()),
                     model.card_volume_signal(),
                     (0, ProfileCard::VOLUME_MAX),
                 ),
@@ -343,7 +362,7 @@ fn card(
     let actions = card.actions;
     if actions.moderates() && !card.is_self {
         let server_muted = card.server_muted;
-        let mut buttons = Row::new().width(FILL).height(BUTTON).spacing(8.0);
+        let mut buttons = Row::new().width(FILL).height(BUTTON).spacing(8.0).arrows();
         if actions.mute {
             buttons = buttons.child(
                 action(

@@ -187,6 +187,8 @@ pub struct Tokens {
     pub on_accent: Color,
     /// The "New messages" rule.
     pub accent_line: Color,
+    /// The ring of the control the keyboard is on.
+    pub focus_ring: Color,
 
     // Text.
     pub text: Color,
@@ -343,13 +345,14 @@ impl Tokens {
             accent_text: accent.mix(Rgb::WHITE, 0.23).opaque(),
             on_accent: rgba(0x0A0A_0CFF),
             accent_line: accent.alpha(0x73),
+            focus_ring: accent.mix(Rgb::WHITE, 0.23).opaque(),
 
             text: rgba(0xF4F4_F6FF),
             text_body: rgba(0xE6E6_E9FF),
             text_secondary: rgba(0xCDCD_D0FF),
-            text_muted: rgba(0x9C9C_A1FF),
-            text_faint: rgba(0x7777_7DFF),
-            text_offline: rgba(0x8585_8BFF),
+            text_muted: rgba(0xA8A8_ADFF),
+            text_faint: rgba(0x9F9F_A5FF),
+            text_offline: rgba(0x8989_8FFF),
 
             online: rgba(0x59D4_99FF),
             idle: rgba(0xFFC5_33FF),

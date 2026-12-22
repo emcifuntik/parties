@@ -19,7 +19,7 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Column, Placement, Popup, Rect, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Placement, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, color::Color, padding::Padding},
@@ -28,6 +28,7 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar, party_picture},
     channel_list::{MENU_PADDING, MENU_ROW, menu_row},
+    control::{Grouped, InGrid, Named, control, grid, grid_row, hangs},
     icon::{Icon, icon},
     icon_button, menu_below,
     surface::{FILL, glass, scrollbar, surfaced},
@@ -190,10 +191,11 @@ impl Component for Home {
         );
         let menu_of = model.home_menu();
         let mut rows = Column::new().width(FILL).spacing(ROW_GAP);
-        for party in &parties {
+        for (line, party) in parties.iter().enumerate() {
             let anchor = (menu_of == Some(party.id)).then_some(&self.menu);
-            rows = rows.child(party_row(&tokens, &model, party, anchor));
+            rows = rows.child(party_row(&tokens, &model, party, anchor, line));
         }
+        let rows = grid(rows, parties.len());
         // The padding of the card stays where it is while the rows move:
         // they are cut along a straight line inside the card, not by its
         // round corners.
@@ -257,11 +259,13 @@ impl Component for Home {
         // The menu of a row hangs under its button.
         let page = match menu_of {
             Some(party) => page.child(
-                Popup::new(
+                hangs(
+                    ctx,
+                    &model,
                     self.menu.clone(),
+                    model.home_menu_signal(),
                     menu_below(&tokens, party_menu(&tokens, &model, party)),
                 )
-                .open_signal(model.home_menu_signal())
                 .placement(Placement::BottomEnd)
                 .offset(0.0, 4.0),
             ),
@@ -296,17 +300,22 @@ const fn party_icon(icon: PartyIcon) -> Icon {
 }
 
 /// A pill button at the end of a party row.
-fn row_button(surface: Surface, label: &str, glyph: Icon, color: Color, label_color: Color) -> Row {
+fn row_button(
+    tokens: &Tokens,
+    surface: Surface,
+    label: &str,
+    glyph: Icon,
+    color: Color,
+    label_color: Color,
+) -> Button {
     surfaced!(
-        Row::new()
+        control(tokens)
             .min_width(ROW_BUTTON.0)
             .height(ROW_BUTTON.1)
             .padding_horizontal(7.0)
             .spacing(6.0)
             .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable(),
+            .justify(Justify::Center),
         Surface {
             radius: ROW_BUTTON.1 / 2.0,
             ..surface
@@ -324,7 +333,8 @@ fn party_row(
     model: &ShellModel,
     party: &PartyCard,
     menu: Option<&ElementRef>,
-) -> Column {
+    line: usize,
+) -> Element {
     let connected = party.link.is_connected();
     // A party that does not answer, and one at whose address somebody else
     // does: neither is there.
@@ -385,6 +395,7 @@ fn party_row(
 
     let button: Element = match party.link {
         PartyLink::Connected { .. } => row_button(
+            tokens,
             tokens.control_lit,
             msg::home_open(),
             Icon::ArrowRight,
@@ -393,10 +404,12 @@ fn party_row(
         )
         .id(format!("party-open-{}", party.id.0))
         .on_click(model.command(open.clone()))
+        .cell(line, 0)
         .into(),
         PartyLink::Offline { .. } => {
             let hover = tokens.control_hover.fill;
             row_button(
+                tokens,
                 tokens.control,
                 msg::home_retry(),
                 Icon::Retry,
@@ -406,6 +419,7 @@ fn party_row(
             .id(format!("party-retry-{}", party.id.0))
             .hover_tint(hover)
             .on_click(model.command(Command::RetryParty(party.id)))
+            .cell(line, 0)
             .into()
         }
         // A connect shows both keys, the pinned one and the one presented
@@ -414,6 +428,7 @@ fn party_row(
         PartyLink::OtherServer => {
             let hover = tokens.control_hover.fill;
             row_button(
+                tokens,
                 tokens.control,
                 msg::home_check(),
                 Icon::ShieldWarning,
@@ -423,6 +438,7 @@ fn party_row(
             .id(format!("party-check-{}", party.id.0))
             .hover_tint(hover)
             .on_click(model.command(Command::RetryParty(party.id)))
+            .cell(line, 0)
             .into()
         }
         PartyLink::Reachable { .. } | PartyLink::Reconnecting { .. } => {
@@ -430,7 +446,7 @@ fn party_row(
         }
     };
 
-    let header = Row::new()
+    let header = grid_row(Row::new())
         .width(FILL)
         .spacing(12.0)
         .align_items(Alignment::Center)
@@ -444,7 +460,7 @@ fn party_row(
         )
         .child(link_state(tokens, party))
         .child(button)
-        .child(more_button(tokens, model, party.id, menu));
+        .child(more_button(tokens, model, party.id, menu, line));
 
     let mut row = Column::new()
         .id(format!("party-{}", party.id.0))
@@ -465,21 +481,32 @@ fn party_row(
         row = row.child(rooms);
     }
 
+    // The whole row opens the party. Where a button in it does the same,
+    // that is the keyboard's; where there is none, the row is.
     if connected {
         surfaced!(row, tokens.block_lit)
             .class("connected")
             .cursor(CursorIcon::Pointer)
             .pressable()
             .on_click(model.command(open))
+            .into()
     } else if party.link.is_online() {
         let hover = tokens.row_hover.fill;
-        row.rounded(tokens.block_lit.radius)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
-            .hover_fill(hover)
-            .on_click(model.command(open))
+        grid_row(Row::new())
+            .width(FILL)
+            .child(
+                control(tokens)
+                    .width(FILL)
+                    .rounded(tokens.block_lit.radius)
+                    .hover_fill(hover)
+                    .on_click(model.command(open))
+                    .stops_inside(true)
+                    .cell(line, 0)
+                    .child(row),
+            )
+            .into()
     } else {
-        row
+        row.into()
     }
 }
 
@@ -490,9 +517,11 @@ fn more_button(
     model: &ShellModel,
     party: PartyId,
     menu: Option<&ElementRef>,
-) -> Row {
+    line: usize,
+) -> Element {
     let model = model.clone();
     let mut button = icon_button(
+        tokens,
         Icon::More,
         16.0,
         tokens.text_muted,
@@ -503,12 +532,15 @@ fn more_button(
     .id(format!("party-menu-{}", party.0))
     .on_click(move |event: MouseEvent| {
         event.stop_propagation();
+        model.pressed(&event);
+        model.let_go(&event);
         model.dispatch(Command::ToggleHomeMenu(party));
-    });
+    })
+    .cell(line, 1);
     if let Some(menu) = menu {
         button = button.ref_element(menu.clone());
     }
-    button
+    button.named(msg::control_more())
 }
 
 /// The menu of a party row: the party goes from this device's list, and
@@ -517,6 +549,7 @@ fn party_menu(tokens: &Tokens, model: &ShellModel, party: PartyId) -> Stack {
     let rows = Column::new()
         .width(FILL)
         .padding(MENU_PADDING)
+        .menu_arrows()
         .child(menu_row(
             tokens,
             model,
@@ -723,6 +756,7 @@ fn identity_card(
                 .child(Spacer::new().flex(1.0))
                 .child(
                     icon_button(
+                        tokens,
                         Icon::Copy,
                         14.0,
                         tokens.text_secondary,
@@ -731,7 +765,8 @@ fn identity_card(
                         tokens.row_hover.fill,
                     )
                     .id("home-copy-fingerprint")
-                    .on_click(model.command(Command::CopyFingerprint)),
+                    .on_click(model.command(Command::CopyFingerprint))
+                    .named(msg::control_copy_fingerprint()),
                 ),
         )
         .child(Spacer::new().height(16.0))
@@ -756,15 +791,13 @@ fn identity_card(
 }
 
 /// A button of the "Add a party" card.
-fn card_button(surface: Surface, label: &str, label_color: Color) -> Row {
+fn card_button(tokens: &Tokens, surface: Surface, label: &str, label_color: Color) -> Button {
     surfaced!(
-        Row::new()
+        control(tokens)
             .flex(1.0)
             .height(36.0)
             .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable(),
+            .justify(Justify::Center),
         Surface {
             radius: RADIUS_CONTROL,
             ..surface
@@ -798,9 +831,15 @@ fn add_party_card(tokens: &Tokens, model: &ShellModel) -> Stack {
         .child(Spacer::new().height(ADD_PARTY_GAP))
         .child(
             Row::new().width(FILL).spacing(8.0).child(
-                card_button(tokens.send, msg::home_join_with_code(), tokens.on_accent)
-                    .id("home-join")
-                    .on_click(model.command(Command::JoinWithCode)),
+                card_button(
+                    tokens,
+                    tokens.send,
+                    msg::home_join_with_code(),
+                    tokens.on_accent,
+                )
+                .id("home-join")
+                .ringed(tokens.on_accent)
+                .on_click(model.command(Command::JoinWithCode)),
             ),
         );
     glass(&tokens.panel, content)

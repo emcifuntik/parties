@@ -336,6 +336,7 @@ pub fn text_input(
     placeholder_style.color = placeholder;
     TextInput::styled(value, style)
         .placeholder_style(placeholder_style)
+        .tab_index(0)
         .single_line()
 }
 
@@ -353,6 +354,7 @@ pub fn text_area(
     placeholder_style.color = placeholder;
     TextInput::styled(value, style)
         .placeholder_style(placeholder_style)
+        .tab_index(0)
         .multiline()
 }
 

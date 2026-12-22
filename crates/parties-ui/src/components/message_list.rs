@@ -8,20 +8,21 @@
 use std::collections::HashSet;
 
 use lurq::{
-    app::events::{MouseButton, MouseEvent},
-    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    app::events::MouseEvent,
+    components::{Button, Column, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     layout::{
         Alignment,
         layout_kind::{Justify, ScrollState},
     },
-    node::{CursorIcon, padding::Padding},
+    node::{CursorIcon, Element, padding::Padding},
     ui::PictureFit,
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
     channel_list::{MENU_PADDING, MENU_ROW, MENU_RULE, menu_row},
+    control::{Grouped, HasMenu, InGrid, Named, Said, control, grid, grid_row, readable},
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
@@ -90,9 +91,17 @@ pub(crate) fn message_list(
         .width(FILL)
         .padding_custom(Padding::new().top(12.0).right(20.0).bottom(10.0).left(20.0))
         .spacing(12.0);
+    // The keyboard goes from message to message, and into a message to
+    // what is in it; it comes in at the newest.
+    let mut line = 0;
     if chat.has_older {
         rows = rows.child(load_older(tokens, model));
+        line += 1;
     }
+    let newest = chat.items.iter().rev().find_map(|item| match item {
+        ChatItem::Message(entry) => Some(entry.id),
+        _ => None,
+    });
     for item in &chat.items {
         rows = match item {
             ChatItem::DayDivider(day) => rows.child(day_divider(tokens, day)),
@@ -103,12 +112,22 @@ pub(crate) fn message_list(
                     (chat.menu == Some(entry.id) || reacting == Some(entry.id)).then_some(menu);
                 let lit = chat.highlighted == Some(entry.id);
                 let came = !opened_with.contains(&entry.id);
-                rows.child(message(tokens, model, entry, anchor, (lit, came)))
+                let row = message(
+                    tokens,
+                    model,
+                    entry,
+                    anchor,
+                    (lit, came),
+                    (line, newest == Some(entry.id)),
+                );
+                line += 1;
+                rows.child(row)
             }
             ChatItem::System(line) => rows.child(system_line(tokens, line)),
             ChatItem::NewMessages => rows.child(new_messages(tokens)),
         };
     }
+    let rows = grid(rows, line);
     // A short chat sits at the bottom of the panel, above the composer. A
     // scroll area gives its content unbounded height, so the content cannot
     // align itself to the bottom: a spacer above the scroll area takes the
@@ -187,16 +206,15 @@ fn system_line(tokens: &Tokens, line: &SystemLine) -> Row {
 fn load_older(tokens: &Tokens, model: &ShellModel) -> Row {
     let hover = tokens.row_hover.fill;
     Row::new().width(FILL).justify(Justify::Center).child(
-        Row::new()
+        control(tokens)
             .id("chat-load-older")
             .height(28.0)
             .padding_horizontal(12.0)
             .align_items(Alignment::Center)
             .rounded(RADIUS_CHIP)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .hover_fill(hover)
             .on_click(model.command(Command::LoadOlderMessages))
+            .cell(0, 0)
             .child(text(
                 TextRole::Control,
                 tokens.text_secondary,
@@ -205,29 +223,25 @@ fn load_older(tokens: &Tokens, model: &ShellModel) -> Row {
     )
 }
 
-/// Opens the menu of `message` on a press of the right button.
-fn opens_menu(
-    model: &ShellModel,
-    message: MessageId,
-) -> impl Fn(MouseEvent) + Send + Sync + 'static {
-    let model = model.clone();
-    move |event: MouseEvent| {
-        if event.button == MouseButton::Right {
-            event.stop_propagation();
-            model.dispatch(Command::OpenMessageMenu(message));
-        }
-    }
-}
-
 /// A message. `lit` marks the one a list of the header led to; one that
-/// `came` after the chat was opened rises into its place.
+/// `came` after the chat was opened rises into its place. It is the row
+/// `line` of the grid of the messages, where the keyboard enters it if it is
+/// the `newest`, and what can be pressed in it stands
+/// in that row behind it.
 fn message(
     tokens: &Tokens,
     model: &ShellModel,
     entry: &Message,
     anchor: Option<&ElementRef>,
     (lit, came): (bool, bool),
-) -> Column {
+    (line, newest): (usize, bool),
+) -> Row {
+    // The places in the row: the message is the first.
+    let mut place = 0;
+    let mut next = || {
+        place += 1;
+        (line, place)
+    };
     let mut heading = Row::new()
         .spacing(8.0)
         .align_items(Alignment::Center)
@@ -275,6 +289,7 @@ fn message(
                 (name, size),
                 picture.as_ref(),
                 *download,
+                next(),
             ),
             Attachment::File {
                 id,
@@ -290,19 +305,22 @@ fn message(
                 (name, size),
                 *download,
                 (*kind, *can_show),
+                (can_show.then(&mut next), next()),
             )),
         }));
     }
     if !entry.reactions.is_empty() {
         let mut reactions = Row::new().padding_top(5.0).spacing(6.0);
         for (index, reaction) in entry.reactions.iter().enumerate() {
+            let (row, column) = next();
             reactions = reactions.child(
                 reaction_chip(tokens, reaction)
                     .id(format!("message-{}-reaction-{index}", entry.id.0))
                     .on_click(model.command(Command::ToggleReaction {
                         message: entry.id,
                         index,
-                    })),
+                    }))
+                    .cell(row, column),
             );
         }
         body = body.child(reactions);
@@ -320,6 +338,7 @@ fn message(
             } else {
                 msg::chat_not_sent_why(&entry.failure)
             };
+            let (row, column) = next();
             body = body.child(
                 Row::new()
                     .padding_top(2.0)
@@ -331,11 +350,10 @@ fn message(
                             .id(format!("message-{}-failure", entry.id.0)),
                     )
                     .child(
-                        Row::new()
+                        control(tokens)
                             .id(format!("message-{}-retry", entry.id.0))
-                            .cursor(CursorIcon::Pointer)
-                            .pressable()
                             .on_click(model.command(Command::RetryMessage(entry.id)))
+                            .cell(row, column)
                             .child(text(
                                 TextRole::CaptionStrong,
                                 tokens.accent_text,
@@ -351,12 +369,15 @@ fn message(
         .spacing(GUTTER)
         .child(avatar(tokens, &entry.avatar, AvatarLook::plain(AVATAR)))
         .child(body);
-    let mut block = Column::new()
+    let block = Column::new()
         .id(format!("message-{}", entry.id.0))
         .class("message")
         .width(FILL)
         .spacing(5.0)
-        .on_mouse_down(opens_menu(model, entry.id));
+        .has_menu(model, Command::OpenMessageMenu(entry.id));
+    let mut block = readable(tokens, model, block)
+        .cell(line, 0)
+        .focus_entry(newest);
     if came {
         block = block.entering(tokens.motion, Enter::Row);
     }
@@ -389,7 +410,14 @@ fn message(
     if let Some(reply) = &entry.reply_to {
         content = content.child(reply_reference(tokens, reply));
     }
-    block.child(content.child(row))
+    // Home and End are for the ends of the chat where a message has
+    // nothing in it to go to.
+    let line = Row::new()
+        .key(format!("message-line-{}", entry.id.0))
+        .width(FILL)
+        .overflow_visible();
+    let line = if place > 0 { grid_row(line) } else { line };
+    line.child(block.child(content.child(row)))
 }
 
 fn reply_reference(tokens: &Tokens, reply: &ReplyReference) -> Row {
@@ -419,6 +447,7 @@ fn image_attachment(
     (name, size): (&str, &str),
     picture: Option<&Picture>,
     download: Transfer,
+    (row, column): (usize, usize),
 ) -> Column {
     let (width, height) = IMAGE_PREVIEW;
     let (detail, press) = match download {
@@ -433,7 +462,7 @@ fn image_attachment(
             Some(Command::DownloadAttachment(id)),
         ),
     };
-    let frame = Row::new()
+    let frame = control(tokens)
         .id(format!("attachment-{id}"))
         .class("image-attachment")
         .size(width, height)
@@ -443,10 +472,16 @@ fn image_attachment(
         .clip();
     let frame = match &press {
         Some(command) => frame
-            .cursor(CursorIcon::Pointer)
-            .pressable()
-            .on_click(model.command(command.clone())),
-        None => frame,
+            .on_click(model.command(command.clone()))
+            .cell(row, column),
+        // The file is here: nothing is left to press. The menu of the
+        // message still opens over it.
+        None => frame.focusable(false).cursor(CursorIcon::Default),
+    };
+    let called = if matches!(download, Transfer::Running(_)) {
+        msg::control_stop_download(name)
+    } else {
+        msg::control_download(name)
     };
     let frame = match download {
         Transfer::Running(_) => frame.class("running"),
@@ -461,7 +496,9 @@ fn image_attachment(
                 .size_px(width, height),
         ),
         None => frame,
-    };
+    }
+    // Its name stands under it; what a press does is not said anywhere.
+    .named_if(&called, press.is_some());
     // The line is as wide as the picture: a long name is cut to what the
     // size beside it leaves.
     Column::new().spacing(6.0).child(frame).child(
@@ -510,9 +547,11 @@ fn file_card(
     (name, size): (&str, &str),
     download: Transfer,
     (kind, can_show): (FileKind, bool),
+    (show, save): (Option<(usize, usize)>, (usize, usize)),
 ) -> Row {
     let button = |glyph: Icon, color| {
         icon_button(
+            tokens,
             glyph,
             18.0,
             color,
@@ -521,29 +560,38 @@ fn file_card(
             tokens.tile.fill,
         )
         .id(format!("attachment-{id}-download"))
+        .cell(save.0, save.1)
     };
-    let (detail, action) = match download {
+    let (detail, action): (String, Element) = match download {
         Transfer::Idle => (
             size.to_owned(),
             button(Icon::Download, tokens.text_secondary)
-                .on_click(model.command(Command::DownloadAttachment(id))),
+                .on_click(model.command(Command::DownloadAttachment(id)))
+                .named(&msg::control_download(name)),
         ),
         // A press stops it.
         Transfer::Running(percent) => (
             format!("{size} \u{b7} {}", msg::common_percent(percent)),
             button(Icon::Close, tokens.text_secondary)
                 .class("running")
-                .on_click(model.command(Command::CancelDownload(id))),
+                .on_click(model.command(Command::CancelDownload(id)))
+                .named(&msg::control_stop_download(name)),
         ),
+        // Only a sign that it is here; the line says so too.
         Transfer::Done => (
             format!("{size} \u{b7} {}", msg::chat_file_here()),
-            button(Icon::Check, tokens.accent).class("done"),
+            button(Icon::Check, tokens.accent)
+                .class("done")
+                .focusable(false)
+                .cursor(CursorIcon::Default)
+                .into(),
         ),
         Transfer::Failed => (
             format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
             button(Icon::Retry, tokens.danger_icon)
                 .class("failed")
-                .on_click(model.command(Command::DownloadAttachment(id))),
+                .on_click(model.command(Command::DownloadAttachment(id)))
+                .named(&msg::control_download(name)),
         ),
     };
     let mut about = Row::new()
@@ -553,11 +601,10 @@ fn file_card(
             text(TextRole::Caption, tokens.text_muted, &detail)
                 .id(format!("attachment-{id}-detail")),
         );
-    if can_show {
+    if let Some((row, column)) = show.filter(|_| can_show) {
         about = about.child(
-            Row::new()
-                .cursor(CursorIcon::Pointer)
-                .pressable()
+            control(tokens)
+                .cell(row, column)
                 .on_click(model.command(Command::ShowImage(id)))
                 .child(
                     text(
@@ -607,21 +654,20 @@ fn file_card(
 
 /// A reaction: its emoji and how many reacted with it. The user's own is
 /// lit.
-fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Row {
+fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Button {
     let (surface, count_color) = if reaction.mine {
         (tokens.chip_mine, tokens.text)
     } else {
         (tokens.chip, tokens.text_secondary)
     };
     let chip = surfaced!(
-        Row::new()
+        control(tokens)
+            .switched(reaction.mine)
             .class("reaction")
             .height(26.0)
             .padding_custom(Padding::new().right(8.0).left(7.0))
             .spacing(6.0)
-            .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable(),
+            .align_items(Alignment::Center),
         surface
     )
     .child(text(TextRole::Label, tokens.text, &reaction.emoji))
@@ -639,7 +685,7 @@ fn reaction_chip(tokens: &Tokens, reaction: &Reaction) -> Row {
 
 /// "Add reaction": closes the menu and opens the emoji picker for a
 /// reaction to the message, with any emoji.
-fn add_reaction_row(tokens: &Tokens, model: &ShellModel, message: MessageId) -> Row {
+fn add_reaction_row(tokens: &Tokens, model: &ShellModel, message: MessageId) -> Button {
     let picker = model.clone();
     menu_row(
         tokens,
@@ -663,6 +709,7 @@ pub(crate) fn message_menu(
     let mut rows = Column::new()
         .width(FILL)
         .padding(MENU_PADDING)
+        .menu_arrows()
         .child(menu_row(
             tokens,
             model,

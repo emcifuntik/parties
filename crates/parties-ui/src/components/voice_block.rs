@@ -14,14 +14,15 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Placement, Popup, Row},
+    components::{Button, Column, Placement, Row},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color},
+    node::{Element, color::Color},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, Off, Said, control, hangs},
     icon::{Icon, icon},
     menu_above,
     surface::{FILL, surfaced},
@@ -87,20 +88,24 @@ impl Component for VoiceBlock {
             // The profile line sits `PADDING` inside the block; the menu is as
             // wide as the block and starts `MENU_GAP` above it.
             .child(
-                Popup::new(
+                hangs(
+                    ctx,
+                    &model,
                     self.profile.clone(),
+                    model.presence_menu_signal(),
                     menu_above(&tokens, presence_menu(&tokens, &model, me.presence)),
                 )
-                .open_signal(model.presence_menu_signal())
                 .placement(Placement::TopStart)
                 .offset(-PADDING, PADDING + MENU_GAP),
             )
             .child(
-                Popup::new(
+                hangs(
+                    ctx,
+                    &model,
                     self.stream.clone(),
+                    model.stream_menu_signal(),
                     menu_above(&tokens, stream_menu(&tokens, &model, me.streams)),
                 )
-                .open_signal(model.stream_menu_signal())
                 .placement(Placement::Top)
                 .match_anchor_width(true)
                 .offset(0.0, MENU_GAP),
@@ -120,21 +125,15 @@ impl VoiceBlock {
             // rows: without this they cut the dot's lower edge off.
             .overflow_visible()
             .child(
-                Row::new()
+                control(tokens)
                     .id("profile-line")
                     .flex(1.0)
                     .spacing(8.0)
                     .align_items(Alignment::Center)
                     .overflow_visible()
-                    .cursor(CursorIcon::Pointer)
-                    .pressable()
-                    // Focusable, so lurq takes it for a menu trigger: a press on
-                    // it while the other menu is open switches menus at once.
-                    .focusable(true)
-                    // Rounded for the ring the keyboard's focus draws
-                    // around it; it has no fill of its own.
+                    // Rounded for the ring the keyboard's focus draws; it
+                    // has no fill of its own.
                     .corner_radius(RADIUS_CHIP)
-                    .ringed(tokens.accent_line)
                     .ref_element(self.profile.clone())
                     .on_click(model.command(Command::TogglePresenceMenu))
                     .child(avatar(
@@ -170,7 +169,7 @@ impl VoiceBlock {
         line
     }
 
-    fn stream_button(&self, tokens: &Tokens, model: &ShellModel, me: &SelfState) -> Row {
+    fn stream_button(&self, tokens: &Tokens, model: &ShellModel, me: &SelfState) -> Button {
         let live: Vec<StreamSource> = StreamSource::ALL
             .into_iter()
             .filter(|source| me.streams.is_live(*source))
@@ -196,27 +195,21 @@ impl VoiceBlock {
             .child(text(TextRole::Control, label_color, &label))
             .child(icon(Icon::CaretUp, 11.0, tokens.text_muted));
         if me.room.is_some() {
-            // Focusable for the same reason as the profile line.
-            button
-                .focusable(true)
-                .ringed(tokens.accent_line)
-                .on_click(model.command(Command::ToggleStreamMenu))
+            button.on_click(model.command(Command::ToggleStreamMenu))
         } else {
-            button.opacity(INERT).cursor(CursorIcon::Default)
+            button.opacity(INERT).off()
         }
     }
 }
 
 /// A labelled button of the block. `hover` adds the neutral hover fill;
 /// tinted buttons keep their tint.
-fn button(tokens: &Tokens, surface: Surface, hover: bool) -> Row {
+fn button(tokens: &Tokens, surface: Surface, hover: bool) -> Button {
     let row = surfaced!(
-        Row::new()
+        control(tokens)
             .height(BUTTON)
             .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable(),
+            .justify(Justify::Center),
         surface
     );
     if hover {
@@ -247,15 +240,13 @@ fn call_controls(tokens: &Tokens, model: &ShellModel, me: &SelfState) -> Row {
         };
         let mut control = button(tokens, surface, !off)
             .id(id)
+            .switched(!off)
             .flex(1.0)
             .spacing(5.0)
             .child(icon(glyph, 16.0, icon_color))
             .child(text(TextRole::Control, label_color, label));
         control = if held {
-            control
-                .class("held")
-                .opacity(INERT)
-                .cursor(CursorIcon::Default)
+            control.class("held").opacity(INERT).off()
         } else {
             control.on_click(model.command(command))
         };
@@ -278,12 +269,13 @@ fn call_controls(tokens: &Tokens, model: &ShellModel, me: &SelfState) -> Row {
     let leave = if me.room.is_some() {
         leave.on_click(model.command(Command::LeaveRoom))
     } else {
-        leave.opacity(INERT).cursor(CursorIcon::Default)
+        leave.opacity(INERT).off()
     };
 
     Row::new()
         .width(FILL)
         .spacing(6.0)
+        .arrows()
         .child(toggle(
             "mic-button",
             (me.muted, me.server_muted),

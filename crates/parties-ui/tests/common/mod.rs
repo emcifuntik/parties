@@ -176,6 +176,34 @@ impl Harness {
             .to_owned()
     }
 
+    /// A press of `key`, by its name, and what the window makes of it.
+    pub fn key(&mut self, key: &str) {
+        self.keys(key, false);
+    }
+
+    /// The same with Shift held, where `shift` says so.
+    pub fn keys(&mut self, key: &str, shift: bool) {
+        let code = if key == " " { "Space" } else { key }.to_owned();
+        self.tree
+            .key_down(key.to_owned(), code.clone(), shift, false, false);
+        self.tree.key_up(key.to_owned(), code, shift, false, false);
+        self.pass();
+    }
+
+    /// The id of the element that has the keyboard, or of the nearest one
+    /// around it that has an id.
+    pub fn focused(&self) -> Option<String> {
+        let focused = self.tree.focused_element()?.node_id();
+        let nodes = audit::nodes(&self.tree);
+        let index = nodes.iter().position(|node| node.node == focused)?;
+        Some(audit::name(&nodes, index))
+    }
+
+    /// Whether the ring of the keyboard shows.
+    pub fn ringed(&self) -> bool {
+        self.tree.focus_visible()
+    }
+
     /// A left click in the middle of the element, through hit testing.
     pub fn click(&mut self, id: &str) {
         let (x, y, width, height) = self.bounds(id);

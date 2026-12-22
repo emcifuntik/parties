@@ -38,6 +38,8 @@
 //!   pages: [`party_channels`], [`party_roles`], [`party_members`],
 //!   [`party_codes`], [`party_audit`].
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
+//!   [`control`]: what every button, row and card that can be pressed is
+//!   made from, for the mouse and the keyboard alike.
 //!
 //! How the views move is not theirs to decide: they name an entrance, an
 //! exit or a transition of [`theme::motion`](crate::theme::motion), which
@@ -57,6 +59,7 @@ pub mod channel_list;
 pub mod chat_drawer;
 pub mod chat_panel;
 pub mod composer;
+pub(crate) mod control;
 pub mod diagnostics;
 pub mod dialog;
 pub mod emoji_picker;
@@ -111,10 +114,10 @@ use lurq::{
         ctx::Ctx,
         events::{KeyboardEvent, MouseEvent},
     },
-    components::{Column, Row, Stack, TextInput},
+    components::{Button, Column, Row, Stack, TextInput},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, HitTestBehavior, color::Color},
+    node::{Element, HitTestBehavior, color::Color},
 };
 
 use self::{
@@ -204,21 +207,21 @@ pub(crate) fn swallow_press(event: MouseEvent) {
 }
 
 /// A square or rectangular button that shows one icon, with a hover fill.
+/// The caller says what it does and names it ([`control::Named::named`]).
 pub(crate) fn icon_button(
+    tokens: &Tokens,
     glyph: Icon,
     icon_size: f32,
     color: Color,
     (width, height): (f32, f32),
     radius: f32,
     hover: Color,
-) -> Row {
-    Row::new()
+) -> Button {
+    control::control(tokens)
         .size(width, height)
         .align_items(Alignment::Center)
         .justify(Justify::Center)
         .rounded(radius)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .child(icon(glyph, icon_size, color))
 }

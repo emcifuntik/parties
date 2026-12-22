@@ -8,24 +8,30 @@
 //! adjusted, the share dialog, the camera menu, or one of the small dialogs
 //! of a party.
 //!
-//! As a dialog opens, the keyboard is the dialog's: the caret goes into
-//! its text field where it has one (a join code on the clipboard is one
-//! paste away), and leaves the field it was in where it has none, so
-//! that nothing typed lands under the scrim. Enter and Escape are not
-//! handled here: the root of the window has the one handler for them
-//! (`model::layer`).
+//! As a dialog opens, the keyboard is the dialog's, and Tab stays in it.
+//! The caret goes into its text field where it has one (a join code on the
+//! clipboard is one paste away). A dialog that a key opened starts on the
+//! control its content names (`autofocus`), else on its first: the button
+//! that goes on, or in a question about something that cannot be taken back
+//! the way out. One that the mouse opened takes the focus from where it was,
+//! so that nothing typed lands under the scrim, and shows it nowhere; the
+//! first Tab brings it to that same control. As the dialog closes, the focus
+//! is again where it was before. Enter and Escape are not handled here: the
+//! root of the window has the one handler for them (`model::layer`).
 
 use std::sync::{Mutex, PoisonError};
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Column, Rect, ScrollVertical, Stack},
-    node::Element,
+    components::{Column, Modal, Rect, ScrollVertical, Stack},
+    core::ElementRef,
+    node::{Element, HitTestBehavior},
 };
 
 use super::{
-    camera_menu, join_dialog, key_dialog, layer_host, music_menu, picture_crop, prompts,
-    share_picker,
+    camera_menu, join_dialog, key_dialog, layer_host,
+    list_popup::ListLayer,
+    music_menu, picture_crop, prompts, share_picker,
     surface::{FILL, glass, glass_fitted, scrollbar},
     tokens, trust_dialog,
 };
@@ -47,10 +53,23 @@ const LIFT: f32 = 20.0;
 /// that closes can leave: the scrim fades and the dialog sinks back while
 /// the window under them already takes the pointer.
 pub(crate) struct DialogLayer {
-    /// The dialog the last render showed, by its name: the keyboard is
-    /// given once as a dialog opens, not on every keystroke, which would
-    /// take it from a second field.
-    shown: Mutex<Option<&'static str>>,
+    /// The dialog the last render showed: the keyboard is given once as a
+    /// dialog opens, not on every keystroke, which would take it from a
+    /// second field.
+    shown: Mutex<Option<Shown>>,
+    /// The layer, for a dialog that follows another to get the keyboard.
+    layer: ElementRef,
+}
+
+/// A dialog on show.
+#[derive(Clone, Copy)]
+struct Shown {
+    /// Its name, which changes when its fields do.
+    name: &'static str,
+    /// Whether the focus went into the layer as it opened. It stays so
+    /// for the dialogs that follow without the layer closing: the toolkit
+    /// gives the focus back only from a layer that took it.
+    took_focus: bool,
 }
 
 impl Component for DialogLayer {
@@ -59,6 +78,7 @@ impl Component for DialogLayer {
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
             shown: Mutex::new(None),
+            layer: ElementRef::new(),
         }
     }
 
@@ -67,7 +87,6 @@ impl Component for DialogLayer {
         let model = ctx.props::<ShellModel>().clone();
         let window = ctx.window();
         let window = (window.logical_width(), window.logical_height());
-        let field = model.dialog_field();
         let join = model.join_dialog();
         let key = model.key_dialog();
         let prompt = model.prompt();
@@ -89,17 +108,24 @@ impl Component for DialogLayer {
         } else {
             prompt.as_ref().map(prompts::name)
         };
-        let before = core::mem::replace(
-            &mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner),
-            now,
-        );
-        if let Some(name) = now.filter(|_| now != before) {
-            // The keyboard goes into the field of the dialog, and where
-            // it has none it leaves the field it was in.
-            if has_field(name) {
-                ctx.focus(&field);
-            } else {
+        let mut last = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = *last;
+        *last = now.map(|name| Shown {
+            name,
+            took_focus: before.map_or_else(
+                || model.pressed_by_key() || has_field(name),
+                |before| before.took_focus,
+            ),
+        });
+        let took_focus = last.is_some_and(|shown| shown.took_focus);
+        drop(last);
+        if let Some(name) = now.filter(|name| before.is_none_or(|before| before.name != *name)) {
+            if !(model.pressed_by_key() || has_field(name)) {
                 ctx.blur();
+            } else if before.is_some() {
+                // The toolkit moves the focus into the layer as it opens;
+                // from one dialog of it to the next it is moved here.
+                ctx.focus(&self.layer);
             }
         }
         let shown = if let Some(dialog) = join {
@@ -108,7 +134,7 @@ impl Component for DialogLayer {
                 &model,
                 window,
                 ("join-dialog", join_dialog::size(&dialog), Height::AtLeast),
-                join_dialog::content(&tokens, &model, &dialog, &field),
+                join_dialog::content(&tokens, &model, &dialog),
             )
         } else if let Some(trust) = model.trust() {
             layer(
@@ -176,8 +202,31 @@ impl Component for DialogLayer {
             // No dialog: the one that was open leaves from the host.
             return layer_host(None);
         };
-        layer_host(Some(shown.into()))
+        // The list of a field of the dialog: the toolkit hangs a popup of the
+        // window only from what is in the window, not in a layer over it.
+        let shown = if model.list_shown() {
+            shown.child(ctx.mount::<ListLayer>(model.clone()))
+        } else {
+            shown
+        };
+        let shown = Modal::new(shown.ref_element(self.layer.clone()))
+            .dismiss_on_escape(false)
+            .takes_focus(took_focus);
+        layer_host(Some(shown.into())).child(under_title_bar(&tokens))
     }
+}
+
+/// The scrim behind the title bar, which stays bright and keeps its presses:
+/// it is in the layer the views are in, and not in the dialog's, which lies
+/// over the title bar.
+fn under_title_bar(tokens: &Tokens) -> Stack {
+    Stack::new()
+        .id("dialog-title-scrim")
+        .absolute(0.0, 0.0, FILL, TITLE_BAR_HEIGHT)
+        .background(tokens.scrim)
+        .pointer_events_none()
+        .entering(tokens.motion, Enter::Layer)
+        .leaving(tokens.motion, Exit::Layer)
 }
 
 /// What the height of a dialog is to its content.
@@ -189,8 +238,7 @@ enum Height {
     AtLeast,
 }
 
-/// Whether the dialog of this name has a text field for the keyboard
-/// ([`ShellModel::dialog_field`]).
+/// Whether the dialog of this name opens with the caret in a text field.
 fn has_field(name: &str) -> bool {
     matches!(name, "join" | "key-name" | "key-pin") || prompts::has_field(name)
 }
@@ -269,19 +317,14 @@ fn layer(
     Stack::new()
         .id("dialog-layer")
         .absolute(0.0, 0.0, FILL, FILL)
+        // The title bar under it keeps its presses.
+        .hit_test(HitTestBehavior::ContentOnly)
         // The scrim fades; the dialog rises into place on it. A dialog
         // that follows another (the check of a key after a code) comes in
         // over the one that leaves.
         .entering(motion, Enter::Layer)
         .leaving(motion, Exit::Layer)
         .keeps_leaving()
-        // Over the title bar the scrim only dims: presses go through to it.
-        .child(
-            Rect::new(FILL, TITLE_BAR_HEIGHT)
-                .absolute(0.0, 0.0, FILL, TITLE_BAR_HEIGHT)
-                .background(tokens.scrim)
-                .pointer_events_none(),
-        )
         .child(
             Rect::new(FILL, FILL)
                 .id("dialog-scrim")

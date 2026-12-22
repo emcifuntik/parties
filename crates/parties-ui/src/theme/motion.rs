@@ -34,7 +34,7 @@ use lurq::{
         AnimatableProperty, Animation, AnimationFillMode, Keyframes, KeyframesId, Transition,
     },
     app::Tree,
-    components::{Column, Row, Stack},
+    components::{Button, Column, Row, Slider, Stack},
     node::{Outline, color::Color, transform::Transform2D},
 };
 
@@ -633,8 +633,12 @@ pub fn glow() -> Transition {
 
 /// How much a pressed control dims.
 const PRESSED_OPACITY: f32 = 0.72;
-/// The ring around what the keyboard is on: its width and its distance.
-const FOCUS_RING: (f32, f32) = (2.0, 2.0);
+/// The ring of what the keyboard is on: its width and its distance from the
+/// edge. It lies inside: a list, a panel and a dialog cut off what reaches
+/// past them.
+const FOCUS_RING: (f32, f32) = (2.0, -2.0);
+/// How far the ring stands from what has no edge of its own: a message.
+const FOCUS_RING_APART: f32 = 4.0;
 
 /// `color` with nothing of it showing: what a fill blends from.
 #[must_use]
@@ -687,6 +691,11 @@ pub trait Animated: Sized {
     /// it does.
     #[must_use]
     fn ringed(self, ring: Color) -> Self;
+
+    /// The same ring outside of the element, for one that has no edge of
+    /// its own to draw it along.
+    #[must_use]
+    fn ringed_apart(self, ring: Color) -> Self;
 
     /// Follows the changes of its colours, opacity and shadow that a
     /// render makes: for what shows a state and has no fill of the
@@ -754,6 +763,13 @@ macro_rules! animated {
                 .transition(self::ring())
             }
 
+            fn ringed_apart(self, ring: Color) -> Self {
+                self.focus_visible(move |style| {
+                    style.outline(Outline::new(FOCUS_RING.0, ring).offset(FOCUS_RING_APART))
+                })
+                .transition(self::ring())
+            }
+
             fn follows_state(self) -> Self {
                 self.transition(state_fill())
                     .transition(state_stroke())
@@ -764,7 +780,7 @@ macro_rules! animated {
     )*};
 }
 
-animated!(Row, Column, Stack);
+animated!(Button, Row, Column, Stack, Slider);
 
 #[cfg(test)]
 mod tests {

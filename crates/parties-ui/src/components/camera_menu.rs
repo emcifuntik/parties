@@ -9,12 +9,13 @@
 //! `size` and `content` give the dialog layer what it needs.
 
 use lurq::{
-    components::{Column, Row, ScrollVertical, Spacer, TextOverflow},
+    components::{Button, Column, Row, ScrollVertical, Spacer, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element},
+    node::Element,
 };
 
 use super::{
+    control::{Grouped, Named, Said, control},
     icon::{Icon, icon},
     icon_button,
     list_popup::opens_list,
@@ -82,7 +83,7 @@ pub(crate) fn size(menu: &CameraMenu) -> (f32, f32) {
 }
 
 /// One camera: a row that chooses it.
-fn camera_row(tokens: &Tokens, model: &ShellModel, camera: &CameraChoice, chosen: bool) -> Row {
+fn camera_row(tokens: &Tokens, model: &ShellModel, camera: &CameraChoice, chosen: bool) -> Button {
     let hover = tokens.control_hover.fill;
     let surface = if chosen {
         tokens.control_lit
@@ -90,15 +91,14 @@ fn camera_row(tokens: &Tokens, model: &ShellModel, camera: &CameraChoice, chosen
         tokens.control
     };
     let row = surfaced!(
-        Row::new()
+        control(tokens)
+            .radio(chosen)
             .id(format!("camera-{}", camera.id))
             .width(FILL)
             .height(ROW)
             .padding_horizontal(12.0)
             .spacing(10.0)
             .align_items(Alignment::Center)
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SelectCamera(camera.id))),
         Surface {
             radius: RADIUS_CONTROL,
@@ -169,7 +169,7 @@ fn cameras(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) -> Element {
         )
         .into();
     }
-    let mut rows = Column::new().width(FILL).spacing(ROW_GAP);
+    let mut rows = Column::new().width(FILL).spacing(ROW_GAP).arrows();
     for camera in &menu.cameras {
         rows = rows.child(camera_row(
             tokens,
@@ -202,13 +202,16 @@ fn formats(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) -> Row {
             .flex(1.0)
             .child(field_label(tokens, label))
             .child(Spacer::new().height(8.0))
-            .child(opens_list(
-                model,
-                list,
-                list_field(tokens, id, None, value)
-                    .width(FILL)
-                    .height(FIELD),
-            ))
+            .child(
+                opens_list(
+                    model,
+                    list,
+                    list_field(tokens, id, None, value)
+                        .width(FILL)
+                        .height(FIELD),
+                )
+                .called(label),
+            )
     };
     Row::new()
         .width(FILL)
@@ -244,6 +247,7 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) ->
                 .child(Spacer::new().flex(1.0))
                 .child(
                     icon_button(
+                        tokens,
                         Icon::Refresh,
                         15.0,
                         tokens.text_secondary,
@@ -252,7 +256,8 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &CameraMenu) ->
                         tokens.row_hover.fill,
                     )
                     .id("camera-refresh")
-                    .on_click(model.command(Command::RefreshCameras)),
+                    .on_click(model.command(Command::RefreshCameras))
+                    .named(msg::control_refresh_cameras()),
                 ),
         )
         .child(Spacer::new().height(6.0))

@@ -6,13 +6,14 @@
 
 use lurq::{
     app::events::MouseEvent,
-    components::{Column, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Row, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, HitTestBehavior},
+    node::{Element, HitTestBehavior},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    control::{Grouped, Said, control},
     enter_does,
     icon::{Icon, icon},
     surface::{FILL, glass, scrollbar, surfaced},
@@ -138,6 +139,7 @@ fn searching(tokens: &Tokens, model: &ShellModel, search: &ChatSearch) -> (Colum
             model.chat_search_signal(),
         )
         .id("chat-search-input")
+        .called(msg::chat_search_placeholder())
         .placeholder(msg::chat_search_placeholder())
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
@@ -179,7 +181,7 @@ fn summaries(
             EMPTY,
         );
     }
-    let mut rows = Column::new().width(FILL);
+    let mut rows = Column::new().width(FILL).arrows();
     for entry in entries {
         rows = rows.child(summary(tokens, model, entry));
     }
@@ -197,9 +199,9 @@ fn summaries(
 }
 
 /// A message of a list. A press goes to it in the chat.
-fn summary(tokens: &Tokens, model: &ShellModel, entry: &MessageSummary) -> Row {
+fn summary(tokens: &Tokens, model: &ShellModel, entry: &MessageSummary) -> Button {
     let hover = tokens.row_hover.fill;
-    Row::new()
+    control(tokens)
         .id(format!("chat-drawer-message-{}", entry.message.0))
         .width(FILL)
         .height(ROW)
@@ -207,8 +209,6 @@ fn summary(tokens: &Tokens, model: &ShellModel, entry: &MessageSummary) -> Row {
         .spacing(10.0)
         .rounded(tokens.row_hover.radius)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .hover_fill(hover)
         .on_click(model.command(Command::JumpToMessage(entry.message)))
         .child(avatar(tokens, &entry.avatar, AvatarLook::plain(28.0)))
@@ -231,7 +231,7 @@ fn summary(tokens: &Tokens, model: &ShellModel, entry: &MessageSummary) -> Row {
 
 /// A header button that has its list open: lit, like the members button
 /// while the members panel shows.
-pub(crate) fn lit(tokens: &Tokens, button: Row) -> Row {
+pub(crate) fn lit(tokens: &Tokens, button: Button) -> Button {
     surfaced!(button, tokens.tile_on).class("on")
 }
 

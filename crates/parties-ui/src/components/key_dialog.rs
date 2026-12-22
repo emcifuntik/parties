@@ -11,6 +11,7 @@ use lurq::{
 };
 
 use super::{
+    control::{Named, Off, Said},
     icon::{Icon, icon},
     icon_button,
     onboarding::{WORDS_HEIGHT, word_grid},
@@ -192,6 +193,7 @@ fn way_around(tokens: &Tokens, model: &ShellModel, label: &str) -> Element {
 
 fn accept(tokens: &Tokens, model: &ShellModel, label: &str) -> Element {
     primary_button(tokens, "key-dialog-accept", None, label)
+        .autofocus(true)
         .on_click(model.command(Command::KeyDialogAccept))
         .into()
 }
@@ -453,7 +455,7 @@ fn name_hardware_key(
     let add: Element = if can_add {
         add.on_click(model.command(Command::KeyDialogAccept)).into()
     } else {
-        add.class("inert").into()
+        add.off().into()
     };
     column
         .child(heading(tokens, msg::key_hardware_title(), false))
@@ -495,7 +497,8 @@ fn name_hardware_key(
                             model.key_dialog_text_signal(),
                         )
                         .id("key-name-input")
-                        .ref_element(model.dialog_field())
+                        .called(msg::key_step_name())
+                        .autofocus(true)
                         .placeholder(msg::key_name_placeholder())
                         .caret_color(tokens.accent)
                         .selection_color(tokens.accent_line)
@@ -525,7 +528,8 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
         model.key_dialog_text_signal(),
     )
     .id("key-pin-input")
-    .ref_element(model.dialog_field())
+    .called(msg::key_pin_label())
+    .autofocus(true)
     .caret_color(tokens.accent)
     .selection_color(tokens.accent_line)
     .flex(1.0);
@@ -562,6 +566,7 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
             .child(input)
             .child({
                 let toggle = icon_button(
+                    tokens,
                     if pin.shown {
                         Icon::Hidden
                     } else {
@@ -576,9 +581,9 @@ fn pin_entry(tokens: &Tokens, model: &ShellModel, column: Column, pin: &KeyPin) 
                 .id("key-pin-show")
                 .on_click(model.command(Command::SetPinShown(!pin.shown)));
                 if pin.shown {
-                    toggle.class("on")
+                    toggle.class("on").named(msg::control_hide_pin())
                 } else {
-                    toggle
+                    toggle.named(msg::control_show_pin())
                 }
             }),
         )

@@ -97,7 +97,7 @@ async fn without_shortcuts_nothing_reads_the_keys() {
         model
             .hotkeys()
             .shortcut(model::HotkeyAction::ToggleMute)
-            .and_then(|shortcut| shortcut.keys.clone())
+            .and_then(|shortcut| shortcut.keys.as_ref().map(model::KeyChord::label))
             .as_deref(),
         Some("Ctrl + Shift + M")
     );

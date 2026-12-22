@@ -12,12 +12,13 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Rect, Row, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, Gradient, padding::Padding, transform::Transform2D},
+    node::{Element, Gradient, padding::Padding, transform::Transform2D},
 };
 
 use super::{
+    control::{Grouped, InGrid, Said, control, grid, grid_row},
     icon::{Icon, icon},
     settings_account::{keys_cards, profile_cards},
     settings_app::app_cards,
@@ -238,18 +239,23 @@ fn summary(page: SettingsPage) -> &'static str {
 }
 
 fn navigation(tokens: &Tokens, model: &ShellModel, current: SettingsPage) -> Column {
-    let mut list = Column::new().width(FILL).flex(1.0).spacing(2.0).child(
-        Row::new()
-            .width(FILL)
-            .height(NAV_TITLE)
-            .padding_horizontal(8.0)
-            .align_items(Alignment::Center)
-            .child(text(
-                TextRole::HeadingPage,
-                tokens.text,
-                msg::settings_title(),
-            )),
-    );
+    let mut list = Column::new()
+        .width(FILL)
+        .flex(1.0)
+        .spacing(2.0)
+        .arrows()
+        .child(
+            Row::new()
+                .width(FILL)
+                .height(NAV_TITLE)
+                .padding_horizontal(8.0)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::HeadingPage,
+                    tokens.text,
+                    msg::settings_title(),
+                )),
+        );
     for (index, group) in SettingsGroup::ALL.into_iter().enumerate() {
         list = list.child(
             Row::new()
@@ -272,21 +278,20 @@ fn navigation(tokens: &Tokens, model: &ShellModel, current: SettingsPage) -> Col
     list
 }
 
-fn nav_row(tokens: &Tokens, model: &ShellModel, page: SettingsPage, current: bool) -> Row {
+fn nav_row(tokens: &Tokens, model: &ShellModel, page: SettingsPage, current: bool) -> Button {
     let (icon_color, label_color) = if current {
         (tokens.accent, tokens.text)
     } else {
         (tokens.text_secondary, tokens.text_secondary)
     };
-    let row = Row::new()
+    let row = control(tokens)
+        .shows_page(current)
         .id(format!("settings-{}", page.slug()))
         .width(FILL)
         .height(NAV_ROW)
         .padding_horizontal(10.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .on_click(model.command(Command::ShowSettingsPage(page)))
         .child(icon(page_icon(page), 16.0, icon_color))
         .child(text(TextRole::Label, label_color, page.label()));
@@ -436,13 +441,19 @@ pub(crate) fn check_mark(tokens: &Tokens, on: bool) -> Row {
 fn lights_card(tokens: &Tokens, model: &ShellModel) -> Stack {
     let current = model.light();
     let rows = LightId::ALL.len().div_ceil(LIGHTS_PER_ROW);
-    let mut grid = Column::new().width(FILL).spacing(LIGHT_GRID_GAP.1);
-    for lights in LightId::ALL.chunks(LIGHTS_PER_ROW) {
-        let mut row = Row::new().width(FILL).spacing(LIGHT_GRID_GAP.0);
-        for light in lights {
-            row = row.child(light_tile(tokens, model, *light, *light == current));
+    let mut lines = grid(Column::new().width(FILL).spacing(LIGHT_GRID_GAP.1), rows);
+    for (line, lights) in LightId::ALL.chunks(LIGHTS_PER_ROW).enumerate() {
+        let mut row = grid_row(Row::new()).width(FILL).spacing(LIGHT_GRID_GAP.0);
+        for (place, light) in lights.iter().enumerate() {
+            row = row.child(light_tile(
+                tokens,
+                model,
+                *light,
+                *light == current,
+                (line, place),
+            ));
         }
-        grid = grid.child(row);
+        lines = lines.child(row);
     }
     let grid_height =
         rows as f32 * LIGHT_TILE_HEIGHT + (rows as f32 - 1.0).max(0.0) * LIGHT_GRID_GAP.1;
@@ -453,12 +464,18 @@ fn lights_card(tokens: &Tokens, model: &ShellModel) -> Stack {
         Some(msg::settings_light_hint()),
         None,
         grid_height,
-        grid,
+        lines,
     )
 }
 
 /// One light: a small picture of a window in it, and its name.
-fn light_tile(tokens: &Tokens, model: &ShellModel, light: LightId, current: bool) -> Column {
+fn light_tile(
+    tokens: &Tokens,
+    model: &ShellModel,
+    light: LightId,
+    current: bool,
+    (line, place): (usize, usize),
+) -> Button {
     // The picture shows the light itself, not the one the window is in.
     let colors = Tokens::for_light(light);
     let surface = if current {
@@ -485,19 +502,24 @@ fn light_tile(tokens: &Tokens, model: &ShellModel, light: LightId, current: bool
         label = label.child(icon(Icon::Selected, 16.0, tokens.accent));
     }
     let mut tile = surfaced!(
-        Column::new()
+        control(tokens)
+            .radio(current)
+            .cell(line, place)
             .id(format!("light-{}", light.name().to_ascii_lowercase()))
             .flex(1.0)
             .height(LIGHT_TILE_HEIGHT)
             // The name's line takes the rest of the tile, down to its edge.
             .padding_custom(Padding::new().top(8.0).right(8.0).left(8.0))
-            .cursor(CursorIcon::Pointer)
-            .pressable()
             .on_click(model.command(Command::SetLight(light))),
         surface
     )
-    .child(light_preview(&colors))
-    .child(label);
+    .child(
+        Column::new()
+            .width(FILL)
+            .height(FILL)
+            .child(light_preview(&colors))
+            .child(label),
+    );
     if current {
         tile = tile.class("current").border_inside(2.0, tokens.accent);
     } else {
@@ -606,7 +628,7 @@ fn switch_row(
     (label, detail): (&str, &str),
     on: bool,
     beside: bool,
-) -> (Row, f32) {
+) -> (Button, f32) {
     let detail: Element = if beside {
         paragraph(TextRole::Detail, tokens.text_muted, detail)
             .width(FILL)
@@ -614,13 +636,12 @@ fn switch_row(
     } else {
         text(TextRole::Detail, tokens.text_muted, detail).into()
     };
-    let row = Row::new()
+    let row = control(tokens)
+        .switched(on)
         .id(id)
         .width(FILL)
         .align_items(Alignment::Center)
         .spacing(SWITCH_ROW_GAP)
-        .cursor(CursorIcon::Pointer)
-        .pressable()
         .child(
             Column::new()
                 .flex(1.0)

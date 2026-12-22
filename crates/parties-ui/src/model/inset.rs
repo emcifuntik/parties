@@ -35,6 +35,28 @@ impl Corner {
         matches!(self, Self::TopLeft | Self::TopRight)
     }
 
+    /// The corner that lies `right` and `down` of this one, one step being
+    /// 1 as the arrow keys count: this one where there is none further.
+    #[must_use]
+    pub fn beside(self, (right, down): (f32, f32)) -> Self {
+        let left = if right == 0.0 {
+            self.is_left()
+        } else {
+            right < 0.0
+        };
+        let top = if down == 0.0 {
+            self.is_top()
+        } else {
+            down < 0.0
+        };
+        match (left, top) {
+            (true, true) => Self::TopLeft,
+            (false, true) => Self::TopRight,
+            (true, false) => Self::BottomLeft,
+            (false, false) => Self::BottomRight,
+        }
+    }
+
     /// "top-left", "bottom-right": the corner in the id of an element.
     pub const fn slug(self) -> &'static str {
         match self {
@@ -175,6 +197,17 @@ impl InsetFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arrow_goes_to_the_corner_it_points_at_and_stays_at_the_edge() {
+        let (left, right, up, down) = ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0));
+        assert_eq!(Corner::TopLeft.beside(right), Corner::TopRight);
+        assert_eq!(Corner::TopRight.beside(down), Corner::BottomRight);
+        assert_eq!(Corner::BottomRight.beside(left), Corner::BottomLeft);
+        assert_eq!(Corner::BottomLeft.beside(up), Corner::TopLeft);
+        assert_eq!(Corner::TopLeft.beside(left), Corner::TopLeft);
+        assert_eq!(Corner::BottomRight.beside(down), Corner::BottomRight);
+    }
 
     const MARGINS: InsetMargins = InsetMargins {
         left: 12.0,
