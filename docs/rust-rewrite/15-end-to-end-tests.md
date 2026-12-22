@@ -22,7 +22,8 @@ rules.
   the main monitor. Passkeys and hardware keys are answered by an
   authenticator of its own that a test scripts, never by the system's;
   and it runs on virtual devices a test can speak into and listen to
-  (`--mcp` implies `--audio none --video none`, whatever else was
+  (`--mcp` implies `--audio none --video none`, whatever else but
+  `--video patterns`, the same patterns on the codecs of the machine, was
   asked). `app_state` says both
   (`system.authenticator.driven`, `system.devices`), and the runner
   refuses a client that says anything else.

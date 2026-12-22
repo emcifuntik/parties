@@ -1964,7 +1964,11 @@ Readiness checklist, to pass before the video phase ends:
 
 1. 1080p60 hardware-decoded video in a tile with no copy through system
    memory between decoder and screen, on DX12 and on Metal. Met on DX12
-   (2026-12-22, 2160p60, section 6.4); Metal is open.
+   (2026-12-22, 2160p60, section 6.4). On Metal the path is there: a stream
+   of 720 lines at 30 frames went from VideoToolbox to the window without a
+   copy on an Apple M5 (2026-12-22, 1.2 ms a picture to decode, 9 to 14 %
+   of a core for the client); 1080p60 is to be measured once a Mac can
+   share.
 2. A chat list of 10,000 messages: virtualised, smooth, with Markdown, emoji,
    selection and copy.
 3. The room view at the performance and memory budgets in section 9.

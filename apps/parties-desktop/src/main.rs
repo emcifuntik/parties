@@ -223,6 +223,7 @@ fn run(options: Options) -> Result<(), String> {
         },
         video: match options.video {
             VideoArg::System => VideoChoice::System,
+            VideoArg::Patterns => VideoChoice::Patterns,
             VideoArg::None => VideoChoice::Synthetic,
         },
         start: Start {

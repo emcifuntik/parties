@@ -1226,9 +1226,7 @@ mod left_on_the_card {
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn textures_the_window_cannot_take_give_way_to_pictures_in_memory() {
-    use parties_core::video::DrawingCard;
     use parties_encdec::{Platform, Registry, backends::openh264::OpenH264EncoderFactory};
-    use parties_ui::live::video::CardOpener;
 
     let told = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut registry = Registry::new(Platform::Windows);
@@ -1240,6 +1238,39 @@ async fn textures_the_window_cannot_take_give_way_to_pictures_in_memory() {
     registry
         .register_encoder(Box::new(OpenH264EncoderFactory))
         .unwrap();
+    pictures_the_window_cannot_take(registry).await;
+    assert_eq!(*told.lock().unwrap(), [true, false], "one decoder of each");
+}
+
+/// The same with the decoder of a Mac, which is not a stand-in: it runs
+/// where the machine has one.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn buffers_the_window_cannot_take_give_way_to_pictures_in_memory() {
+    use parties_encdec::backends::video_toolbox::{VideoToolboxDecoderFactory, hardware_decodes};
+    use parties_encdec::{Platform, Registry, backends::openh264::OpenH264EncoderFactory};
+
+    if !hardware_decodes(Codec::H264) {
+        println!("this machine decodes nothing in hardware: not tested");
+        return;
+    }
+    let mut registry = Registry::new(Platform::MacOs);
+    registry
+        .register_decoder(Box::new(VideoToolboxDecoderFactory))
+        .unwrap();
+    registry
+        .register_encoder(Box::new(OpenH264EncoderFactory))
+        .unwrap();
+    pictures_the_window_cannot_take(registry).await;
+}
+
+/// Watches a stream with the decoder of `registry`, which leaves its
+/// pictures on the card, in a window that takes none from there.
+#[cfg(any(windows, target_os = "macos"))]
+async fn pictures_the_window_cannot_take(registry: parties_encdec::Registry) {
+    use parties_core::video::DrawingCard;
+    use parties_ui::live::video::CardOpener;
+
     let registry = Arc::new(registry);
     let video = VideoHost::new(
         Codecs::new(Arc::clone(&registry), registry),
@@ -1277,7 +1308,6 @@ async fn textures_the_window_cannot_take_give_way_to_pictures_in_memory() {
     let watched = surface(&jonas.model, mila_id, StreamSource::Screen).await;
     assert_eq!((watched.image.width(), watched.image.height()), SCREEN);
     assert_moving(&numbers(&watched, 8).await, "the stream, from memory");
-    assert_eq!(*told.lock().unwrap(), [true, false], "one decoder of each");
     assert_eq!(
         tried.load(Ordering::Acquire),
         1,

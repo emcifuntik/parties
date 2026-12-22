@@ -122,9 +122,11 @@ use parties_proto::v2::VideoCodec;
 use thiserror::Error;
 use tokio::sync::oneshot;
 
+#[cfg(target_vendor = "apple")]
+pub use parties_encdec::backends::video_toolbox::CoreVideoBuffer;
 #[cfg(windows)]
 pub use parties_encdec::card::{CardPicture, CardTexture, CardTextures};
-pub use parties_encdec::{Backend, BackendKind, Codec, DrawingCard, GpuFrame};
+pub use parties_encdec::{Backend, BackendKind, Codec, DrawingCard, GpuFrame, PixelBuffer};
 pub use parties_perm::LimitKind;
 pub use parties_video::sizing::Scale;
 pub use parties_video::source::camera_format::{CameraMode, CameraPixelFormat};

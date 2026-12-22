@@ -308,8 +308,9 @@ Before a build on a Mac, run `sh packaging/macos/patch-lurq.sh` once. lurq
 another one covers (or that is closed to the menu bar) used a whole core: the
 frame nobody could see was asked for again without end. Measured on an Apple
 M5 on 2026-12-22 with the window behind another: 98 % of a core before, 0 to
-5 % after. The script says what it changes; it goes with the lurq that has
-both by itself.
+5 % after. A stream in a window of its own took a whole core as well, and
+takes 14 % now. The script says what it changes; it goes with the lurq that has
+all of it by itself.
 
 `parties-release macos-app --binary <FILE> --out <DIR>` puts a built client
 into `Parties.app` with its `Info.plist` and icon

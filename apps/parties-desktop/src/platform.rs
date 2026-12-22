@@ -118,8 +118,12 @@ impl AudioBackend for SpeakersOnly {
 pub enum VideoChoice {
     /// The screens, windows and cameras of the machine, and its codecs,
     /// hardware first. On a system this shell has no capture for yet, the
-    /// same as [`VideoChoice::Synthetic`].
+    /// same as [`VideoChoice::Patterns`].
     System,
+    /// Test patterns on the codecs of the machine (`--video patterns`):
+    /// nothing is captured, and what is watched is decoded and drawn as in
+    /// the normal run.
+    Patterns,
     /// Test patterns and the software codecs (`--video none`): no screen,
     /// no window and no camera is captured, and no graphics card is
     /// opened.
@@ -132,6 +136,7 @@ impl core::fmt::Debug for VideoChoice {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::System => "System",
+            Self::Patterns => "Patterns",
             Self::Synthetic => "Synthetic",
             Self::Custom(_) => "Custom",
         })
@@ -145,6 +150,7 @@ impl VideoChoice {
     pub fn host(&self) -> VideoHost {
         match self {
             Self::System => system_video(),
+            Self::Patterns => on_the_card(VideoHost::patterns()),
             Self::Synthetic => VideoHost::synthetic(),
             Self::Custom(host) => host.clone(),
         }
@@ -156,14 +162,22 @@ impl VideoChoice {
 /// leave their pictures on the card the window draws with.
 #[cfg(windows)]
 fn system_video() -> VideoHost {
-    VideoHost::system().with_drawing_card(parties_ui::live::video::drawing_card)
+    on_the_card(VideoHost::system())
 }
 
 /// The video of the machine, where this shell has no capture yet: test
-/// patterns and the software codecs.
+/// patterns, and the codecs of the machine.
 #[cfg(not(windows))]
 fn system_video() -> VideoHost {
-    VideoHost::synthetic()
+    on_the_card(VideoHost::patterns())
+}
+
+/// `host`, whose hardware decoders leave their pictures on the card the
+/// window draws with, where the toolkit draws them there.
+fn on_the_card(host: VideoHost) -> VideoHost {
+    #[cfg(any(windows, target_os = "macos"))]
+    let host = host.with_drawing_card(parties_ui::live::video::drawing_card);
+    host
 }
 
 /// What the client says about itself in `Hello`: its name, its version and
@@ -380,5 +394,8 @@ mod tests {
         // only made here, never used.
         let _machine = VideoChoice::System.host();
         assert_eq!(format!("{:?}", VideoChoice::System), "System");
+        // Nor does the one between the two.
+        let _patterns = VideoChoice::Patterns.host();
+        assert_eq!(format!("{:?}", VideoChoice::Patterns), "Patterns");
     }
 }

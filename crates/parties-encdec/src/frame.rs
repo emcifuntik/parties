@@ -798,6 +798,15 @@ impl GpuFrame {
         }
     }
 
+    /// The CoreVideo buffer, when the picture is in one.
+    #[must_use]
+    pub const fn as_pixel_buffer(&self) -> Option<&PixelBuffer> {
+        match &self.surface {
+            Surface::PixelBuffer(buffer) => Some(buffer),
+            _ => None,
+        }
+    }
+
     /// The planes, when the frame is NV12 in system memory.
     #[must_use]
     pub const fn as_nv12(&self) -> Option<&Nv12Frame> {

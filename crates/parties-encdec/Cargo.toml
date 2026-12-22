@@ -104,6 +104,14 @@ features = [
 parties-nvcodec = { path = "../parties-nvcodec" }
 parties-amf = { path = "../parties-amf" }
 
+# VideoToolbox (`src/backends/video_toolbox`), and the CoreMedia and
+# CoreVideo objects it takes and gives. (Zlib OR Apache-2.0 OR MIT)
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTBase", "VTDecompressionSession", "VTErrors", "VTSession", "objc2-core-media", "objc2-core-video"] }
+
 [dev-dependencies]
 # Generates the AV1 bitstreams of the decoder tests in code (BSD-2-Clause):
 # no test clip is stored in the repository. Without its assembly, binaries

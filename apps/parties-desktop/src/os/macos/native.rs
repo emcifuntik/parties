@@ -13,6 +13,8 @@
 //! - **The memory of the process** as the Activity Monitor counts it
 //!   (`proc_pid_rusage`), which the diagnostics overlay shows
 //!   ([`memory_footprint`]).
+//! - **The buffer of a decoded picture** as the toolkit takes it: by a raw
+//!   reference it retains ([`drawn_buffer`]).
 //!
 //! Every function here is safe to call.
 
@@ -29,6 +31,9 @@ use objc2_core_graphics::{CGDirectDisplayID, CGError, CGGetActiveDisplayList};
 use objc2_foundation::{
     NSActivityOptions, NSNotification, NSNotificationCenter, NSProcessInfo, NSString,
 };
+
+use parties_core::video::{CoreVideoBuffer, PixelBuffer};
+use parties_ui::live::video::DrawnBuffer;
 
 use crate::services::ServiceError;
 
@@ -48,6 +53,19 @@ pub fn active_displays() -> Vec<CGDirectDisplayID> {
         return Vec::new();
     }
     displays[..count.min(MAX_DISPLAYS) as usize].to_vec()
+}
+
+/// The buffer a decoded picture is in, for the toolkit to draw where it is
+/// ([`LiveOptions::card`](parties_ui::live::LiveOptions::card)). The toolkit
+/// holds the buffer for itself: the decoder does not write it again before
+/// the toolkit has let go. `None` for a picture no decoder of the system
+/// made.
+#[must_use]
+pub fn drawn_buffer(picture: &PixelBuffer) -> Option<DrawnBuffer> {
+    let buffer = picture.buffer.downcast_ref::<CoreVideoBuffer>()?;
+    // SAFETY: `buffer` is a live `CVPixelBuffer`, which `picture` keeps so
+    // for the length of the call; the toolkit retains it.
+    Some(unsafe { DrawnBuffer::retain(buffer.as_ptr().cast()) })
 }
 
 /// Calls `then` each time the client becomes the application in front, on

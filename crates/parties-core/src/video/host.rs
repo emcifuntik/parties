@@ -10,6 +10,7 @@
 //! |---|---|---|---|
 //! | [`VideoHost::synthetic`] | Test patterns | Software | The default: what a headless client and every test run on. It opens no device and no GPU |
 //! | [`VideoHost::system`] (Windows) | Windows Graphics Capture, Media Foundation cameras, test patterns | Hardware first; H.265 decoded while a hardware decoder of it can be made | Shared a real monitor and decoded it with NVDEC (2026-11-15); windows and cameras have not run. Its tests need the screen, a camera and the GPU; its H.265 probe ran in `parties-encdec`'s hardware tests |
+//! | [`VideoHost::patterns`] | Test patterns | As `system` | A trial that watches as a user does and shows nothing of the machine; the host of a Mac, which has no capture yet |
 //!
 //! Making a host touches nothing: no device is listed, opened or asked for
 //! before a caller lists the targets or starts a share, a codec only
@@ -551,6 +552,16 @@ impl VideoHost {
             Self::software_decode(),
             SyntheticSources,
         )
+    }
+
+    /// Test patterns on the codecs of the machine, hardware first: it
+    /// captures nothing, and watches as the client of a user does. It tells
+    /// a room that it decodes H.265 while a hardware decoder of it can be
+    /// made ([`VideoHost::with_hardware_decode`]).
+    #[must_use]
+    pub fn patterns() -> Self {
+        Self::new(Codecs::builtin(), Self::software_decode(), SyntheticSources)
+            .with_hardware_decode(CodecSet::of(Codec::H265))
     }
 
     /// What the software decoders of `parties-encdec` take.

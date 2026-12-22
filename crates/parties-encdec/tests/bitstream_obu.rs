@@ -6,7 +6,7 @@
 
 use parties_encdec::bitstream::obu::{
     AV1C_HEADER_BYTES, av1_configuration_record, av1_configuration_record_of, find_obu, obu_type,
-    sequence_profile,
+    sequence_profile, sequence_size,
 };
 
 /// An OBU header byte.
@@ -270,5 +270,95 @@ fn no_short_input_panics() {
             let _ = av1_configuration_record(&data);
             let _ = av1_configuration_record_of(&data);
         }
+    }
+}
+
+/// Writes numbers as bits, the highest first, as a sequence header has them.
+#[derive(Default)]
+struct Bits(Vec<bool>);
+
+impl Bits {
+    fn put(mut self, count: u32, value: u64) -> Self {
+        self.0
+            .extend((0..count).rev().map(|bit| (value >> bit) & 1 != 0));
+        self
+    }
+
+    fn bytes(self) -> Vec<u8> {
+        self.0
+            .chunks(8)
+            .map(|bits| {
+                let byte = bits
+                    .iter()
+                    .fold(0, |byte, bit| (byte << 1) | u8::from(*bit));
+                byte << (8 - bits.len())
+            })
+            .collect()
+    }
+
+    /// The size, as the header ends for this test: 11 bits a side.
+    fn size(self, width: u64, height: u64) -> Self {
+        self.put(4, 10)
+            .put(4, 10)
+            .put(11, width - 1)
+            .put(11, height - 1)
+    }
+}
+
+/// The size is found behind everything a header may have in front of it.
+#[test]
+fn sequence_size_is_read_behind_the_optional_parts() {
+    let header = |payload: Vec<u8>| obu(1, &payload);
+    // The shortest one: a still picture's.
+    let reduced = Bits::default().put(3, 0).put(1, 1).put(1, 1).put(5, 8);
+    assert_eq!(
+        sequence_size(&header(reduced.size(1920, 1080).bytes())),
+        Some((1920, 1080))
+    );
+    // One operating point, no times: what the encoders write. The levels
+    // above 7 have a tier.
+    for (level, tier_bits) in [(5, 0), (13, 1)] {
+        let plain = Bits::default()
+            .put(3 + 1 + 1, 0)
+            .put(1 + 1 + 5, 0)
+            .put(12, 0)
+            .put(5, level)
+            .put(tier_bits, 0);
+        assert_eq!(
+            sequence_size(&header(plain.size(641, 361).bytes())),
+            Some((641, 361)),
+            "level {level}"
+        );
+    }
+    // Everything: times with a number of variable length, a decoder model
+    // and display delays, for two operating points.
+    let mut full = Bits::default()
+        .put(3 + 1 + 1, 0)
+        .put(1, 1)
+        .put(32, 1001)
+        .put(32, 60_000)
+        .put(1, 1)
+        .put(5, 0b00110)
+        .put(1, 1)
+        .put(5, 9)
+        .put(32, 7)
+        .put(5 + 5, 0x155)
+        .put(1, 1)
+        .put(5, 1);
+    for point in 0..2 {
+        full = full
+            .put(12, 0xabc)
+            .put(5, 9)
+            .put(1, 1)
+            .put(1, 1)
+            .put(10 + 10 + 1, 0x15_5555)
+            .put(1, point)
+            .put(if point == 1 { 4 } else { 0 }, 5);
+    }
+    let full = full.size(1366, 768).bytes();
+    assert_eq!(sequence_size(&header(full.clone())), Some((1366, 768)));
+    // Cut anywhere before the size is over there is no size.
+    for end in 0..full.len() - 1 {
+        assert_eq!(sequence_size(&header(full[..end].to_vec())), None, "{end}");
     }
 }

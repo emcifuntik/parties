@@ -13,6 +13,7 @@
 //!    │  Surface::look: is there a newer one? one comparison
 //!    ▼
 //! texture of a hardware decoder on the card that draws ─ no copy ──▶ lurq draws that texture
+//! CoreVideo buffer of the decoder of a Mac ───────────── no copy ──▶ lurq draws that buffer
 //! I420 planes of a software decoder, or of the capture ── one copy ──▶ NV12 buffer, reused
 //! NV12 of a hardware decoder, in memory ──────────────── one copy ──▶ (the same)
 //!                                                                  │ lurq uploads it; the shader converts
@@ -28,6 +29,10 @@
 //!   from writing it: the toolkit lets go of the lease when the card has
 //!   finished drawing. The main window and a stream in a window of its own
 //!   draw the same picture of the toolkit, each with its own hold.
+//! - **On a Mac the same way is shorter.** There is one graphics card, and
+//!   the system's decoder gives each picture in a buffer Metal draws where
+//!   it is. The toolkit is given the buffer ([`CardOpener`]) and holds it
+//!   for as long as it draws it, which keeps the decoder from writing it.
 //! - **What the toolkit found is heeded** (`CardFrames::way`). It cannot
 //!   draw the textures at all: the picture leaves the window, so that the
 //!   place of the stream says it waits and is not black, and the engine is
@@ -72,12 +77,20 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+#[cfg(any(windows, target_vendor = "apple"))]
+use lurq::images::NativeImageData;
 #[cfg(windows)]
-use lurq::images::{CardCrop, CardFrame, CardFramesWay, NativeImageData};
+use lurq::images::{CardCrop, CardFrame, CardFramesWay};
+#[cfg(target_vendor = "apple")]
+use lurq::images::{CvPixelBufferFrames, cv_pixel_buffer_frames_drawn};
 use lurq::images::{ImageData, StreamingImage};
 use parties_core::video::Codec;
+#[cfg(target_vendor = "apple")]
+use parties_core::video::PixelBuffer;
+#[cfg(any(windows, target_vendor = "apple"))]
+use parties_core::video::{Anew, DrawingCard};
 #[cfg(windows)]
-use parties_core::video::{Anew, CardPicture, CardTextures, DrawingCard};
+use parties_core::video::{CardPicture, CardTextures};
 use parties_core::{VideoDiagnostics, VideoFrames};
 
 use super::limits::{
@@ -202,6 +215,12 @@ pub fn nv12_from_nv12(
 #[cfg(windows)]
 pub use lurq::images::{CardFrames, CardSurface};
 
+/// The toolkit's side of a picture in a CoreVideo buffer, for the host that
+/// makes one of the other: it takes a raw reference, which this crate,
+/// having no `unsafe`, cannot vouch for.
+#[cfg(target_vendor = "apple")]
+pub use lurq::images::MacosCvPixelBuffer as DrawnBuffer;
+
 /// The graphics card the windows draw with, once one has drawn; `None`
 /// before that, and with a renderer that draws nothing from a card. It is
 /// what [`VideoHost::with_drawing_card`](parties_core::video::VideoHost::with_drawing_card)
@@ -213,19 +232,49 @@ pub fn drawing_card() -> Option<DrawingCard> {
         .map(|luid| DrawingCard::new(luid, lurq::images::card_frames_nv12()))
 }
 
+/// The graphics card of the Mac, once a window has drawn with Metal; `None`
+/// before that. There is only the one, so it has no number. It is what
+/// [`VideoHost::with_drawing_card`](parties_core::video::VideoHost::with_drawing_card)
+/// asks for.
+#[cfg(target_vendor = "apple")]
+#[must_use]
+pub fn drawing_card() -> Option<DrawingCard> {
+    cv_pixel_buffer_frames_drawn().then(|| DrawingCard::new((0, 0), true))
+}
+
 /// Makes the toolkit's frames of the textures a decoder shares, once for
-/// each set of them. The host of the window gives it
-/// ([`LiveOptions::card`](super::LiveOptions::card)); the default makes
-/// none, and streams are shown from memory then.
+/// each set of them; on a Mac, of each picture's buffer. The host of the
+/// window gives it ([`LiveOptions::card`](super::LiveOptions::card)); the
+/// default makes none, and streams are shown from memory then.
 #[derive(Clone, Default)]
 pub struct CardOpener {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_vendor = "apple"))]
     open: Option<Arc<OpenTextures>>,
 }
 
 /// The function of a [`CardOpener`]. `None` when the frames cannot be made.
 #[cfg(windows)]
 type OpenTextures = dyn Fn(&CardTextures) -> Option<CardFrames> + Send + Sync;
+
+/// The function of a [`CardOpener`]. `None` when the picture is in no buffer
+/// the toolkit draws.
+#[cfg(target_vendor = "apple")]
+type OpenTextures = dyn Fn(&PixelBuffer) -> Option<DrawnBuffer> + Send + Sync;
+
+#[cfg(target_vendor = "apple")]
+impl CardOpener {
+    /// An opener that calls `open`.
+    #[must_use]
+    pub fn new(open: impl Fn(&PixelBuffer) -> Option<DrawnBuffer> + Send + Sync + 'static) -> Self {
+        Self {
+            open: Some(Arc::new(open)),
+        }
+    }
+
+    fn open(&self, buffer: &PixelBuffer) -> Option<DrawnBuffer> {
+        self.open.as_ref().and_then(|open| open(buffer))
+    }
+}
 
 #[cfg(windows)]
 impl CardOpener {
@@ -305,6 +354,12 @@ enum Shown {
         frames: CardFrames,
         image: NativeImageData,
     },
+    /// The buffers of a decoder, one after the other.
+    #[cfg(target_vendor = "apple")]
+    Buffers {
+        frames: CvPixelBufferFrames,
+        image: NativeImageData,
+    },
 }
 
 /// Where the pictures of one stream on show are drawn.
@@ -317,11 +372,11 @@ pub struct Surface {
     /// textures.
     image: Option<(Shown, (u32, u32))>,
     /// Makes the toolkit's frames of a decoder's textures.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_vendor = "apple"))]
     opener: CardOpener,
     /// The toolkit does not draw the textures of this stream: they are not
     /// given to it again.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_vendor = "apple"))]
     refused: bool,
     /// A decoder on the card that draws was asked for: once is enough,
     /// for one that is on it already would be asked for again and again.
@@ -348,12 +403,12 @@ impl Surface {
     /// A surface for the pictures of `frames`. Nothing is drawn until the
     /// first look finds a picture. `opener` hands the toolkit the textures
     /// of a decoder that leaves its pictures on the graphics card.
-    #[cfg_attr(not(windows), allow(unused_variables))]
+    #[cfg_attr(not(any(windows, target_vendor = "apple")), allow(unused_variables))]
     pub fn new(frames: VideoFrames, opener: &CardOpener) -> Self {
         Self {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_vendor = "apple"))]
             opener: opener.clone(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_vendor = "apple"))]
             refused: false,
             #[cfg(windows)]
             followed: false,
@@ -372,6 +427,8 @@ impl Surface {
             Shown::Memory(image) => image.image_data(),
             #[cfg(windows)]
             Shown::Card { image, .. } => image.image_data(),
+            #[cfg(target_vendor = "apple")]
+            Shown::Buffers { image, .. } => image.image_data(),
         })
     }
 
@@ -386,6 +443,10 @@ impl Surface {
                 CardFramesWay::Memory => Some(PictureSource::Memory),
                 CardFramesWay::Nowhere => None,
             },
+            #[cfg(target_vendor = "apple")]
+            Shown::Buffers { .. } => {
+                cv_pixel_buffer_frames_drawn().then_some(PictureSource::GraphicsCard)
+            }
         }
     }
 
@@ -418,7 +479,7 @@ impl Surface {
     pub fn look(&mut self) -> Look {
         // Also without a new picture: the toolkit finds out how it draws
         // the textures after it was given the first one.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_vendor = "apple"))]
         if self.heed_the_way() {
             return Look::Left;
         }
@@ -431,6 +492,10 @@ impl Surface {
         if let Some(card) = frame.as_card() {
             return self.look_at_card(card, (frame.width, frame.height));
         }
+        #[cfg(target_vendor = "apple")]
+        if let Some(buffer) = frame.as_pixel_buffer() {
+            return self.look_at_buffer(buffer, (frame.width, frame.height));
+        }
         let size = if frame.as_i420().is_some() || frame.as_nv12().is_some() {
             // The buffer the toolkit is done with, or the one kept here.
             let mut buffer = self
@@ -440,6 +505,8 @@ impl Surface {
                     Shown::Memory(image) => image.take_nv12_buffer(),
                     #[cfg(windows)]
                     Shown::Card { .. } => None,
+                    #[cfg(target_vendor = "apple")]
+                    Shown::Buffers { .. } => None,
                 })
                 .unwrap_or_else(|| core::mem::take(&mut self.spare));
             let size = match (frame.as_i420(), frame.as_nv12()) {
@@ -508,18 +575,66 @@ impl Surface {
         }
     }
 
+    /// Acts on whether the toolkit draws buffers where they are. Returns
+    /// whether the picture was taken away because it does not.
+    #[cfg(target_vendor = "apple")]
+    fn heed_the_way(&mut self) -> bool {
+        let gone = matches!(self.image, Some((Shown::Buffers { .. }, _)))
+            && !cv_pixel_buffer_frames_drawn();
+        if gone {
+            self.image = None;
+            self.refuse_card();
+        }
+        gone
+    }
+
     /// No textures from now on.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_vendor = "apple"))]
     fn refuse_card(&mut self) {
         self.refused = true;
         self.ask_anew(Anew::InMemory);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_vendor = "apple"))]
     fn ask_anew(&self, anew: Anew) {
         if let Some(slot) = self.frames.received() {
             slot.ask_anew(anew);
         }
+    }
+
+    /// Draws a picture that is in a buffer of the system's.
+    #[cfg(target_vendor = "apple")]
+    fn look_at_buffer(&mut self, buffer: &PixelBuffer, size: (u32, u32)) -> Look {
+        let opened = if self.refused {
+            None
+        } else {
+            self.opener.open(buffer)
+        };
+        let Some(buffer) = opened else {
+            if !self.refused {
+                self.refuse_card();
+            }
+            // The pictures of the old decoder until the keyframe comes.
+            self.undrawable += 1;
+            return Look::Undrawable { news: false };
+        };
+        self.drawn += 1;
+        if let Some((Shown::Buffers { frames, .. }, current)) = &self.image
+            && *current == size
+        {
+            frames.show(buffer);
+            return Look::Drawn;
+        }
+        let frames = CvPixelBufferFrames::new();
+        frames.show(buffer);
+        self.image = Some((
+            Shown::Buffers {
+                image: NativeImageData::from_cv_pixel_buffer_frames(size.0, size.1, frames.clone()),
+                frames,
+            },
+            size,
+        ));
+        Look::Remade
     }
 
     /// Draws a picture that is on the graphics card.

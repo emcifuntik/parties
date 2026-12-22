@@ -740,10 +740,22 @@ fn the_machine_is_what_the_backends_report() {
     assert!(logged(&log).is_empty());
 }
 
+/// The codecs the VideoToolbox decoder reports: those this Mac decodes in
+/// hardware, `None` for none of them and on every other system.
+fn video_toolbox() -> Option<CodecSet> {
+    #[cfg(target_vendor = "apple")]
+    return parties_encdec::DecoderFactory::codecs(
+        &parties_encdec::backends::video_toolbox::VideoToolboxDecoderFactory,
+    );
+    #[cfg(not(target_vendor = "apple"))]
+    None
+}
+
 /// What the built-in registry holds: on Windows NVENC and NVDEC when the
 /// machine has an NVIDIA adapter, AMF when it has an AMD adapter (each
 /// reporting every codec: the driver has the last word at `create`), Media
-/// Foundation (the encoder only with a hardware adapter); everywhere the
+/// Foundation (the encoder only with a hardware adapter); on macOS the
+/// VideoToolbox decoder with what the machine decodes; everywhere the
 /// software backends. Listing them touches no GPU and loads no vendor
 /// library.
 #[test]
@@ -771,6 +783,7 @@ fn builtin_registry_holds_only_what_is_implemented() {
             }
             Backend::Nvdec => nvidia,
             Backend::Amf => amd,
+            Backend::VideoToolbox => video_toolbox(),
             _ => None,
         };
         assert_eq!(
@@ -865,8 +878,11 @@ fn builtin_decoder_plans_follow_the_factory() {
             .map(|candidate| candidate.backend)
             .collect()
     };
-    let vendors = || {
+    let vendors = |codec| {
         let mut list = Vec::new();
+        if video_toolbox().is_some_and(|codecs| codecs.contains(codec)) {
+            list.push(Backend::VideoToolbox);
+        }
         if nvidia {
             list.push(Backend::Nvdec);
         }
@@ -876,7 +892,7 @@ fn builtin_decoder_plans_follow_the_factory() {
         list
     };
 
-    let mut h264 = vendors();
+    let mut h264 = vendors(Codec::H264);
     if windows {
         h264.push(Backend::MediaFoundation);
     }
@@ -891,13 +907,13 @@ fn builtin_decoder_plans_follow_the_factory() {
         .collect();
     assert_eq!(backends(Codec::H264, HardwareDecode::Disabled), without);
 
-    let mut av1 = vendors();
+    let mut av1 = vendors(Codec::Av1);
     if cfg!(feature = "software-av1") {
         av1.push(Backend::SoftwareAv1);
     }
     assert_eq!(backends(Codec::Av1, HardwareDecode::Allowed), av1);
 
-    let mut h265 = vendors();
+    let mut h265 = vendors(Codec::H265);
     if windows {
         h265.push(Backend::MediaFoundation);
     }
@@ -925,8 +941,8 @@ fn software_registry_has_no_h265_decoder() {
 
 /// After a device loss (`RecreateWithoutHardware`) the decoder of an
 /// H.264 stream is made again with the vendor decoders skipped: in the
-/// built-in registry that is Media Foundation then OpenH264 (the C++
-/// `create_software_decoder`); in the software registry it is OpenH264.
+/// built-in registry that is the decoder of the system (Media Foundation,
+/// VideoToolbox) then OpenH264 (the C++ `create_software_decoder`); in the software registry it is OpenH264.
 #[cfg(feature = "software-h264")]
 #[test]
 fn recreating_without_hardware_lands_on_software() {
@@ -952,6 +968,8 @@ fn recreating_without_hardware_lands_on_software() {
     let backends: Vec<Backend> = plan.candidates.iter().map(|c| c.backend).collect();
     if cfg!(windows) {
         assert_eq!(backends, [Backend::MediaFoundation, Backend::OpenH264]);
+    } else if video_toolbox().is_some_and(|codecs| codecs.contains(Codec::H264)) {
+        assert_eq!(backends, [Backend::VideoToolbox, Backend::OpenH264]);
     } else {
         assert_eq!(backends, [Backend::OpenH264]);
     }

@@ -56,7 +56,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use parties_audio::device::virtual_device::VirtualBackend;
-use parties_core::VideoHost;
 use parties_ui::live::authenticator::{
     Answer, AskCredential, Attachment, Authenticator, AuthenticatorError, FakeAuthenticator,
     FakeCall, Made, NewCredential,
@@ -708,13 +707,15 @@ impl Driven {
         match &setup.video {
             VideoChoice::System => {}
             VideoChoice::Custom(_) => devices.video = "custom",
-            VideoChoice::Synthetic => {
+            patterns @ (VideoChoice::Synthetic | VideoChoice::Patterns) => {
                 let capture = SyntheticStreamAudio::new(SyntheticTone::DEFAULT);
-                devices.video = "synthetic";
+                devices.video = match patterns {
+                    VideoChoice::Patterns => "patterns",
+                    _ => "synthetic",
+                };
                 devices.capture = Some(capture.clone());
-                setup.video = VideoChoice::Custom(
-                    VideoHost::synthetic().with_stream_audio(Arc::new(capture)),
-                );
+                setup.video =
+                    VideoChoice::Custom(patterns.host().with_stream_audio(Arc::new(capture)));
             }
         }
         // A second call changes nothing: the client runs on the first.

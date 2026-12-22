@@ -194,6 +194,8 @@ impl Registry {
     /// [`crate::selection`] tries them in the order of `factory.cpp`:
     /// NVENC, AMF, Media Foundation, OpenH264 for encoding; NVDEC, AMF,
     /// Media Foundation, OpenH264 or the AV1 decoder for decoding.
+    /// On macOS and iOS: the VideoToolbox decoder, then the software
+    /// backends.
     ///
     /// Making the registry and asking it for [`machine`](Self::machine)
     /// touches no GPU and loads no vendor library: the vendor factories
@@ -243,6 +245,10 @@ impl Registry {
                 .decoders
                 .push(Box::new(MediaFoundationDecoderFactory));
         }
+        #[cfg(target_vendor = "apple")]
+        registry.decoders.push(Box::new(
+            crate::backends::video_toolbox::VideoToolboxDecoderFactory,
+        ));
         registry
     }
 

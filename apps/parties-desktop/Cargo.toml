@@ -17,7 +17,7 @@ publish.workspace = true
 # `src/os/windows/win32.rs`, the only module that allows `unsafe` there (with
 # `win32/webauthn.rs` below it, the calls into the system's passkeys, and
 # `win32/authenticode.rs`, who signed an executable). On macOS it is
-# `src/os/macos/native.rs`, with three calls. So the
+# `src/os/macos/native.rs`, with a handful too. So the
 # crate cannot take the workspace table, which forbids it. Its own table
 # denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
 # adds the ones that keep `unsafe` honest.

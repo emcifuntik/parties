@@ -114,13 +114,21 @@ async fn a_click_reaches_the_server_and_its_answer_reaches_the_elements() {
     live.model
         .join_code_dialog_signal()
         .set(server.link(None).to_code().to_string());
+    // The dialog grows by the lines that say what the code holds, and its
+    // button moves down with it: a press aimed at where the button was
+    // would miss it, as nobody presses what they have not seen.
+    live.until("what the code holds", |state| {
+        state
+            .join
+            .as_ref()
+            .is_some_and(|dialog| dialog.holds.is_party())
+    })
+    .await;
     window.pass();
     window.click("join-continue");
 
     // The session signs in; the driver applies the party's state from its
     // own thread, and the tree draws it on its next pass.
-    // Waited for first at the window, which says what it shows if the
-    // party never comes: seen a few times, and never while looked at.
     live.until("the party", |state| {
         matches!(state.switcher.view, View::Party(_)) && !state.party.name.is_empty()
     })

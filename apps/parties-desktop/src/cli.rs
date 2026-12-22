@@ -41,10 +41,12 @@ Options:
                           and no sound is played. `speakers` plays on the
                           machine's speakers and opens no microphone: the
                           client is heard and never listens.
-  --video <system|none>   `none` shares test patterns and runs on the
+  --video <system|patterns|none>
+                          `none` shares test patterns and runs on the
                           software codecs: no screen, no window and no
                           camera is captured, and the graphics card is not
-                          asked to encode or decode.
+                          asked to encode or decode. `patterns` shares the
+                          same and runs on the codecs of the machine.
   --no-tray               No tray icon: closing the window quits.
   --no-hotkeys            No global shortcuts: the keyboard and the mouse
                           are not watched.
@@ -83,7 +85,8 @@ Options:
                           file dialogs, the file manager and the
                           notifications of the system are then not used:
                           the test plays their part. Implies
-                          `--audio none --video none`, whatever was asked.
+                          `--audio none --video none`, whatever was asked;
+                          `--video patterns` stays.
   -h, --help             Print this text.
   -V, --version           Print the version.
 ";
@@ -116,6 +119,8 @@ pub enum VideoArg {
     /// The screens, windows and cameras of the machine, and its codecs.
     #[default]
     System,
+    /// Test patterns, and the codecs of the machine.
+    Patterns,
     /// Test patterns and the software codecs.
     None,
 }
@@ -336,11 +341,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
             "--video" => {
                 options.video = match value("--video")?.as_str() {
                     "system" => VideoArg::System,
+                    "patterns" => VideoArg::Patterns,
                     "none" => VideoArg::None,
                     _ => {
                         return Err(CliError::BadValue {
                             option: "--video",
-                            expected: "system or none",
+                            expected: "system, patterns or none",
                         });
                     }
                 };
@@ -389,9 +395,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
     if options.mcp {
         // A driven client opens no device of the machine, whatever else
         // was asked: its microphone, speakers, screens and cameras are the
-        // virtual ones of a test.
+        // virtual ones of a test. Test patterns on the codecs of the
+        // machine open none either.
         options.audio = AudioArg::None;
-        options.video = VideoArg::None;
+        if options.video == VideoArg::System {
+            options.video = VideoArg::None;
+        }
     }
     Ok(Invocation::Run(Box::new(options)))
 }
@@ -538,12 +547,13 @@ mod tests {
         // Like `--audio none`, it needs neither a data directory nor a
         // debug build: it opens less of the machine, not more.
         assert_eq!(options(&["--video", "none"]).video, VideoArg::None);
+        assert_eq!(options(&["--video", "patterns"]).video, VideoArg::Patterns);
         assert_eq!(run(&["--video"]), Err(CliError::MissingValue("--video")));
         assert_eq!(
             run(&["--video", "screen"]),
             Err(CliError::BadValue {
                 option: "--video",
-                expected: "system or none",
+                expected: "system, patterns or none",
             })
         );
         // A link of a web page cannot ask for it.
@@ -718,6 +728,8 @@ mod tests {
         ]);
         assert_eq!(driven.audio, AudioArg::None);
         assert_eq!(driven.video, VideoArg::None);
+        let watching = options(&["--data-dir", "t", "--mcp", "--video", "patterns"]);
+        assert_eq!(watching.video, VideoArg::Patterns);
         assert!(!options(&["--data-dir", "trial"]).mcp);
         assert_eq!(allow_mcp(true, false), Err(CliError::McpNotBuilt));
         assert_eq!(allow_mcp(true, true), Ok(()));

@@ -1195,6 +1195,8 @@ impl Shell {
             }),
             #[cfg(windows)]
             card: parties_ui::live::video::CardOpener::new(crate::os::windows::win32::card_frames),
+            #[cfg(target_os = "macos")]
+            card: parties_ui::live::video::CardOpener::new(crate::os::macos::native::drawn_buffer),
             ..LiveOptions::default()
         };
         let core = LiveCore::start(engine, platform, options)

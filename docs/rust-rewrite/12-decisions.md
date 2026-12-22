@@ -226,7 +226,7 @@ document today; they are work items, listed in
 owns (zero-copy video), a shell for iOS, an accessibility tree, and a shared
 GPU device between the UI and the video pipeline. (The first and the last are
 answered on Windows since 2026-12-22 by lurq's `CardFrames`; section 6.4 there. lurq 0.85 has the
-first on Metal as well, and a shell for iOS.) Tray, global hotkeys and
+first on Metal as well, which the client uses since the same day, and a shell for iOS.) Tray, global hotkeys and
 native menus on Windows stay outside the toolkit.
 **First evidence (2026-11-12):** the chat window of the Glass design was built
 on lurq 0.60 in `crates/parties-ui`. It matches the design picture closely
