@@ -29,10 +29,10 @@ suite on every platform it can.
 | Unit | Pure logic: parsers, permission resolution, jitter and reorder buffers, send controller, rate limiters | In each crate |
 | Property | Invariants: permission monotonicity and no-escalation, parser round trips, wrap-safe sequence arithmetic | `proptest` |
 | Golden vectors | Wire encodings, signatures, key derivation, permission cases | Checked-in files, reusable by non-Rust clients |
-| Fuzz | Every byte parser reachable from the network | `cargo-fuzz`, run continuously, corpus checked in |
+| Fuzz | Everything that parses what a peer, a file or a link says: section 2.1 | `parties-fuzz`: seconds of it in every test run, longer on demand, and under `cargo-fuzz` |
 | Integration | In-process server with bot clients: handshake, authorization matrix, visibility, moderation, chat, files | `parties-testkit` |
 | Impairment acceptance | Loss, burst loss, delay, jitter, bandwidth caps; voice stays live, video recovers | Ports of `voice_congestion_test` and `video_network_test` |
-| Load | Connection counts, large rooms, fan-out throughput, admission under flood | Nightly |
+| Load | Connection counts, large rooms, fan-out throughput, admission under flood: section 9.1 | `parties-load`, on demand |
 | Platform | Capture, codecs, GPU interop, device loss, audio devices | Runners with the relevant hardware; tagged so they do not block ordinary changes |
 | UI | Screenshot tests from recorded state fixtures; accessibility tree checks | Per platform |
 | Release | Manual checklist per platform for what cannot be automated: installers, permissions prompts, update from the previous version | Before each release |
@@ -40,6 +40,67 @@ suite on every platform it can.
 Concurrency-sensitive code (lock-free audio rings, snapshot swaps) gets
 model-checked tests where practical, and the few `unsafe` modules run under
 Miri or a sanitizer in CI.
+
+### 2.1 What parses foreign input, and what covers it
+
+`crates/parties-fuzz` has a harness per parser: a function over bytes that
+panics when a property does not hold. Beyond "no panic" the properties are:
+what was accepted survives being encoded and parsed again; a format with one
+encoding gives its input back; memory is bounded by the length of the input
+(measured by a counting allocator); two readers of one format agree.
+
+| Input | From | Harness |
+|---|---|---|
+| Variable-length integers, frame lengths | Peer | `varint`, `frame` |
+| Requests of a client, and the login | Client, the login unauthenticated | `client_frame`, `client_handshake` |
+| Responses, events, the snapshot in frames, pages and pictures in parts | Server | `server_frame`, `server_handshake`, `bulk_answer` |
+| Headers and replies of file and picture streams | Peer | `transfer_header` |
+| Voice datagrams and keyframe requests | Peer | `datagram` |
+| Header of a video frame stream, and the stream as a viewer reads it | Peer | `video_header`, `video_stream` |
+| Server query, both ways | Anyone, unauthenticated | `server_query` |
+| Names, topics, messages, file names, media types | Peer | `text_rules`, `chat_message`, `download_name` |
+| Join codes and `parties://` links | Link, clipboard | `join_link`, `join_code`, `join_code_fields` |
+| Keys, fingerprints, password parameters, recovery phrases | Peer, user | `key_texts`, `recovery_phrase` |
+| Statements that a server changed its key | Server | `server_statements` |
+| Opus packets; the jitter buffer under any order of packets | Peer | `opus_packet`, `voice_stream` |
+| Header of an uploaded picture, media type of a file (server and client must agree) | Peer | `picture_header` |
+| Pictures the client draws | Peer | `drawn_picture` |
+| H.264 and H.265 start codes and filler, AV1 units (our readers) | Peer | `annexb`, `av1_obu` |
+| Software decoders: OpenH264 and rav1d behind our wrappers | Peer | `h264_decoder`, `av1_decoder` |
+| Sounds from a file | File | `wav` |
+| Sealed picture cache, keystore entries | File | `client_files` |
+| What a second start hands to the first, command lines from links | Local program | `handover` |
+| Words of a search: every text a member can send is one, and none takes seconds in a small database | Peer | `chat_search` |
+| The manifest of an update, unsigned and behind a good signature; the package an installer carries | Download | `update_manifest`, `update_package` |
+| `server.toml` with the environment, files and values of `partiesctl`, metrics requests | Operator | `server_config`, `operator_files`, `operator_values`, `metrics_request` |
+
+Not covered, and why:
+
+| Input | Reason |
+|---|---|
+| Hardware decoders (NVDEC, AMF, Media Foundation, VideoToolbox) | Code of the driver; a crash there can take the display of the machine with it. For a test machine with nothing else to do |
+| QUIC, TLS, certificates | `quinn`, `rustls` and `ring`, which are fuzzed by their projects. `parties-load beyond` sends noise at the port |
+| The databases | SQLite, files of our own directory; who can write there can do more |
+| Answers of the system: resolver, security keys, clipboard formats | Parsed by the operating system |
+
+`av1_decoder` found that `rav1d` 1.1.0 ends the program at a tile it cannot
+decode (`crates/parties-fuzz/corpus/av1_decoder/found-tile-error`). Its
+authors had repaired that without a release, so `Cargo.toml` takes the
+decoder from their repository at a pinned commit until there is one.
+
+```sh
+cargo test -p parties-fuzz                    # part of every test run
+# a minute for each target; one target with another seed
+PARTIES_FUZZ_SECONDS=60 cargo test --release -p parties-fuzz --test seeded -- --nocapture
+PARTIES_FUZZ_SECONDS=600 PARTIES_FUZZ_SEED=7 PARTIES_FUZZ_TARGET=join_link cargo test ...
+# with coverage feedback: needs a nightly toolchain and cargo-fuzz
+cargo +nightly fuzz run client_frame fuzz/corpus/client_frame crates/parties-fuzz/corpus/client_frame
+cargo +nightly fuzz run --features client av1_obu fuzz/corpus/av1_obu crates/parties-fuzz/corpus/av1_obu
+```
+
+An input that breaks a harness is written to the temporary directory. It goes
+into `crates/parties-fuzz/corpus/<target>/found-<what>` together with the fix
+and runs in every test run from then on.
 
 ## 3. `unsafe` policy
 
@@ -49,6 +110,9 @@ Miri or a sanitizer in CI.
 - Allowed in `parties-audio`, `parties-video`, `parties-encdec`, the two
   codec wrappers and the platform shells, only to call operating-system or
   vendor interfaces.
+- Allowed in two crates that are not shipped, for one purpose each: the
+  counting allocator of `parties-fuzz`, and in `parties-load` the calls that
+  ask Windows for the processor time and the memory of the server.
 - Each `unsafe` block has a comment stating why it is sound. Each module that
   contains one exposes a safe interface and has a test that exercises it
   under a sanitizer where the platform allows.
@@ -287,6 +351,83 @@ Decision D-21 makes these release criteria. The rules they check are in
 
 Unsafe code in the wrappers and platform crates additionally runs under
 address and leak sanitizers where the platform has them.
+
+### 9.1 The server under load
+
+`apps/parties-load` runs real clients of `parties-transport` against a
+`parties-server` process over the loopback interface: members sign in, speak
+(50 packets a second), share, watch, chat, come and go.
+
+```sh
+cargo build --release -p parties-serverd -p parties-load
+target/release/parties-load steady --size medium   # small, medium, large; --help for the rest
+target/release/parties-load beyond                 # more than the server takes
+target/release/parties-load held                   # viewers who read nothing of a share
+```
+
+**These numbers are not the capacity of a server on the internet.** The
+clients and the server share the processors of one machine, and loopback has
+no loss, no delay and no limit of bandwidth. They say what the server costs
+and whether it copes. A server on the internet is limited by its upload long
+before: the last column is more than a gigabit.
+
+Measured 2026-12-22 on a Windows 11 desktop with 32 hardware threads, both
+programs at below-normal priority, 60 s each, screens of 6 Mbit/s and 60 fps.
+Other work ran on the machine; the report prints how many hardware threads
+were idle in the worst second, and runs in which that came near none were
+repeated. The table is of the server with the address admission and the
+search thread of that day.
+
+| | small | medium | one full room | large | large |
+|---|---|---|---|---|---|
+| Worker threads of the server | 4 | 4 | 4 | 4 | 8 |
+| Members, voice channels | 50, 4 | 250, 10 | 101, 1 | 1,000, 20 | 1,000, 20 |
+| Members who speak | 12 | 40 | 8 | 80 | 80 |
+| Screens, viewers of each | 2, 5 | 8, 8 | none | 20, 8 | 20, 8 |
+| Voice delay p50 / p95 / p99, ms | 0.6 / 1.2 / 1.6 | 1.6 / 5.8 / 9.6 | 0.8 / 1.7 / 2.1 | 203 / 266 / 291 | 4.8 / 18 / 60 |
+| Voice packets lost | 0 of 408 thousand | 0 of 2.9 million | 0 of 2.4 million | 0.22 % | 0 of 11.8 million |
+| Video frames that arrived | 100 % | 100 % | | 72 % | 99.96 % |
+| Video delay p50 / p95 / p99, ms | 0.9 / 1.4 / 1.7 | 2.8 / 7.9 / 13 | | 926 / 1,983 / 2,720 | 8.6 / 33 / 112 |
+| Everybody signs in at once, p50 / p99, ms | 7 / 12 | 29 / 48 | 16 / 19 | 59 / 162 | 40 / 122 |
+| Sign-in while it runs, p50 / p99, ms | 3 / 5 | 12 / 27 | | 1,163 / 1,753 | 40 / 178 |
+| Server sends, Mbit/s | 69 | 444 | 33 | 915 | 1,186 |
+| Processors the server used | 0.2 | 1.4 | 0.3 | 3.9 | 5.5 |
+| Memory of the server at most, MiB | 9 | 29 | 12 | 164 | 125 |
+
+What limits it is the processor time of the worker threads, almost all of it
+spent in sending: with 4 threads "large" is more than they can do, with 8 it
+is not. Overloaded, the server stays up, no connection ends, and voice is
+less than a second late while video drops whole frames. The world task is
+not the limit: 0.4 to 1.1 ms a command, 10 ms the longest, its queue
+empty. A member costs about 100 KiB of memory.
+
+The socket's receive buffer was a limit before any of that. With the default
+of Windows, 64 KiB, "medium" lost 0.9 to 1.4 % of the voice at a third of the
+processor time, and a lost first packet made sign-ins take a second; with
+4 MiB (`parties-transport/src/socket.rs`) nothing is lost. Linux caps the
+buffer at 208 KiB until the operator raises it
+([self-hosting guide](../self-hosting.md)).
+
+A second defect showed only with a thousand members: one sign-in in about
+8,000 got no answer for 10 s. The connection ids of quinn have 3 random
+bytes, and the id in a Retry is not compared with those in use, so the
+client was sent to somebody else's connection. The ids of a server are 8
+random bytes now (`parties-transport/src/endpoint.rs`): 60,000 sign-ins, none lost.
+
+Beyond the ceilings, with a group that speaks and shares all the while and
+lost nothing (0 of 58,499 voice packets, all 7,521 video frames):
+
+| What came | What the server did |
+|---|---|
+| 40 clients from one address | 32 admitted, 8 refused before the handshake |
+| 450 clients, a ceiling of 300 | Filled up to the ceiling, `SERVER_FULL` for the 167 others |
+| 300 connections from 50 addresses that say nothing | 200 closed after 10 s, 100 refused. **Until then a member could not sign in either**; afterwards at once |
+| A member who sends 2,000 requests in a row | `RATE_LIMITED` 49 times, then the connection is closed |
+| A member who speaks 1,000 packets a second | 120 a second pass |
+| A share of 48 Mbit/s with a limit of 12 | Held to the limit, and the publisher is told |
+| 20,000 datagrams of noise at the port, 5,000 from a member | Counted and dropped; at most 50 a second are answered with a stateless reset, shorter than what came |
+| A viewer who reads nothing | Nobody else notices |
+| 20 viewers who take a share of 36 Mbit/s in turns and read nothing | Nobody else notices. Before 2026-12-22 the frames that waited for them used up the 16 MiB of the publisher, and 2 to 18 % of the frames were dropped for everybody |
 
 ## 10. Documentation shipped with a release
 

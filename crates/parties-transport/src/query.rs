@@ -464,15 +464,18 @@ pub async fn query_server(
     } else {
         SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))
     };
-    let socket = tokio::net::UdpSocket::bind(local).await?;
+    let socket = crate::socket::plain(local)?;
+    socket.set_nonblocking(true)?;
+    let socket = tokio::net::UdpSocket::from_std(socket)?;
     socket.connect(server).await?;
     let started = tokio::time::Instant::now();
     let deadline = started + timeout;
     let request = QueryRequest { token }.encode();
     socket.send(&request).await?;
-    // Room for a reply of this version and some more: a longer datagram is
-    // cut, and a cut reply does not verify.
-    let mut buffer = [0_u8; 2 * MAX_REPLY_LEN];
+    // Room for any datagram: Windows does not cut one that is too long for
+    // the buffer but fails the call, and a stranger's long datagram must
+    // not end the query.
+    let mut buffer = vec![0_u8; usize::from(u16::MAX)];
     let mut forged = false;
     loop {
         let received = match tokio::time::timeout_at(deadline, socket.recv(&mut buffer)).await {
@@ -489,7 +492,12 @@ pub async fn query_server(
             Ok(Err(error)) => return Err(ServerQueryError::Io(error)),
             Ok(Ok(received)) => received,
         };
-        let Some(datagram) = buffer.get(..received) else {
+        // Twice the longest reply leaves room for the fields of a later
+        // version; what is longer is no reply.
+        let Some(datagram) = buffer
+            .get(..received)
+            .filter(|datagram| datagram.len() <= 2 * MAX_REPLY_LEN)
+        else {
             continue;
         };
         let Ok(reply) = QueryReply::decode(datagram) else {

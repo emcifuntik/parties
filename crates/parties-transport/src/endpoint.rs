@@ -11,6 +11,7 @@
 //! | Streams before authentication: 1 bidirectional, 0 unidirectional | The server's initial stream limits; raised when the handshake succeeds |
 //! | Streams after authentication: 16 bidirectional, 64 unidirectional | Granted by the server to its client. A client grants its server 64 unidirectional streams and no bidirectional one: a server only opens video frame streams |
 //! | Unidirectional stream receive window 4 MiB | [`TransportProfile::stream_receive_window`] |
+//! | Socket buffers of 4 MiB on the server, 1 MiB on a client | The module `socket` |
 //! | Stream limits after authentication | [`TransportProfile::max_uni_streams`], [`ServerConfig::max_bidi_streams`] |
 //! | Congestion control, loss detection | [`TransportProfile::congestion_control`], [`TransportProfile::loss_detection`]; see [`crate::congestion`] |
 //!
@@ -32,6 +33,7 @@ use crate::congestion;
 use crate::handshake::client::{ServerCheck, TrustedServer, UnknownServer};
 use crate::handshake::server::Unauthenticated;
 use crate::query::{QueryInbox, QuerySocket};
+use crate::socket;
 use crate::tls::{self, CertificateError, PinVerifier, ServerIdentity, ServerTrust, Verdict};
 
 /// The TLS alert `no_application_protocol` (RFC 7301): the two ends share
@@ -55,9 +57,37 @@ pub enum EndpointError {
     Tls(String),
 }
 
+/// The Tokio runtime this is called in.
+fn runtime() -> std::io::Result<Arc<dyn quinn::Runtime>> {
+    quinn::default_runtime().ok_or_else(|| std::io::Error::other("there is no Tokio runtime"))
+}
+
 /// A value of the configuration as a QUIC variable-length integer.
 fn varint(name: &'static str, value: u64) -> Result<quinn::VarInt, EndpointError> {
     quinn::VarInt::from_u64(value).map_err(|_| EndpointError::OutOfRange(name))
+}
+
+/// Makes the connection ids of a server: 8 random bytes.
+///
+/// quinn's default has 3 random bytes and 5 that follow from them, and
+/// `Endpoint::retry` does not look whether the id it names is taken. With a
+/// thousand members, who hold several ids each, one Retry in some thousands
+/// named the id of somebody else's connection: everything the client sent
+/// from then on went to that connection, and it signed in to nobody until it
+/// timed out.
+///
+/// The default can tell an id that is not its own, which these cannot. So a
+/// stray packet may be answered with a stateless reset, which is shorter
+/// than the packet and goes out at most every 20 ms.
+fn server_ids() -> Box<dyn quinn::ConnectionIdGenerator> {
+    Box::new(quinn_proto::RandomConnectionIdGenerator::new(8))
+}
+
+/// What the endpoint of a server sets differently from quinn.
+fn server_endpoint_config() -> quinn::EndpointConfig {
+    let mut config = quinn::EndpointConfig::default();
+    config.cid_generator(server_ids);
+    config
 }
 
 /// What both ends set the same way.
@@ -119,7 +149,12 @@ impl ServerEndpoint {
         config: ServerConfig,
     ) -> Result<Self, EndpointError> {
         let server = Self::quic_config(&identity, &config)?;
-        let endpoint = quinn::Endpoint::server(server, address)?;
+        let endpoint = quinn::Endpoint::new(
+            server_endpoint_config(),
+            Some(server),
+            socket::server(address)?,
+            runtime()?,
+        )?;
         Ok(Self {
             endpoint,
             shared: Arc::new(ServerShared { identity, config }),
@@ -141,10 +176,10 @@ impl ServerEndpoint {
     ) -> Result<(Self, QueryInbox), EndpointError> {
         let server = Self::quic_config(&identity, &config)?;
         let runtime: Arc<dyn quinn::Runtime> = Arc::new(quinn::TokioRuntime);
-        let socket = runtime.wrap_udp_socket(std::net::UdpSocket::bind(address)?)?;
+        let socket = runtime.wrap_udp_socket(socket::server(address)?)?;
         let (socket, inbox) = QuerySocket::wrap(socket);
         let endpoint = quinn::Endpoint::new_with_abstract_socket(
-            quinn::EndpointConfig::default(),
+            server_endpoint_config(),
             Some(server),
             socket,
             runtime,
@@ -372,7 +407,12 @@ impl ClientEndpoint {
             // nothing else.
             .max_concurrent_bidi_streams(quinn::VarInt::from_u32(0))
             .max_concurrent_uni_streams(varint("max_uni_streams", config.profile.max_uni_streams)?);
-        let endpoint = quinn::Endpoint::client(local)?;
+        let endpoint = quinn::Endpoint::new(
+            quinn::EndpointConfig::default(),
+            None,
+            socket::client(local)?,
+            runtime()?,
+        )?;
         Ok(Self {
             endpoint,
             transport: Arc::new(transport),
@@ -480,5 +520,22 @@ fn classify(lost: ConnectionLost) -> ConnectError {
         } => ConnectError::Refused,
         ConnectionLost::TimedOut => ConnectError::Timeout,
         other => ConnectError::Connection(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn the_ids_of_a_server_do_not_repeat() {
+        // With 3 random bytes about 300 of them would.
+        const IDS: usize = 100_000;
+        let mut ids = server_ids();
+        let made: HashSet<_> = (0..IDS).map(|_| ids.generate_cid()).collect();
+        assert_eq!(made.len(), IDS);
+        assert_eq!(ids.cid_len(), 8);
     }
 }

@@ -167,8 +167,9 @@ impl Moment {
 }
 
 /// Reads a point in time: a date (`2026-11-14`), a date and time in UTC
-/// (`2026-11-14T10:30:00Z`, the seconds may be left out), or a duration,
-/// which means that long ago (`2h`).
+/// (`2026-11-14T10:30:00Z`, the seconds may be left out, and a space may
+/// stand for the `T`, as [`time`] prints it), or a duration, which means
+/// that long ago (`2h`).
 ///
 /// # Errors
 ///
@@ -187,7 +188,7 @@ pub fn parse_moment(text: &str) -> Result<Moment, String> {
 /// Reads `YYYY-MM-DD` or `YYYY-MM-DDThh:mm[:ss]Z` as milliseconds since the
 /// Unix epoch.
 fn parse_utc(text: &str) -> Option<u64> {
-    let (date, time) = match text.split_once(['T', 't']) {
+    let (date, time) = match text.split_once(['T', 't', ' ']) {
         Some((date, time)) => (date, Some(time)),
         None => (text, None),
     };
@@ -392,6 +393,11 @@ mod tests {
             Ok(Moment::At(1_794_652_200_000))
         );
         assert_eq!(parse_moment("2000-02-29"), Ok(Moment::At(951_782_400_000)));
+        // A time copied from the output of another command.
+        assert_eq!(
+            parse_moment(&time(951_782_400_000)),
+            Ok(Moment::At(951_782_400_000))
+        );
         assert_eq!(
             parse_moment("2h"),
             Ok(Moment::Ago(Duration::from_secs(7200)))

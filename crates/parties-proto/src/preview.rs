@@ -26,13 +26,7 @@
 use thiserror::Error;
 
 use crate::limits::{MAX_TRACK_PREVIEW_HEIGHT, MAX_TRACK_PREVIEW_LEN, MAX_TRACK_PREVIEW_WIDTH};
-
-/// The eight bytes every PNG starts with.
-const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
-
-/// Where the header chunk of a PNG ends: the signature, the length and the
-/// name of the chunk, then the width and the height.
-const PNG_HEADER_END: usize = 24;
+use crate::picture::png_size;
 
 /// Why bytes are not the preview of a track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
@@ -61,21 +55,6 @@ pub enum TrackPreviewError {
         /// The largest height.
         max_height: u32,
     },
-}
-
-/// The size in pixels the header of a PNG states, when `data` starts as a
-/// PNG does: the signature, then the header chunk. Nothing is decoded.
-#[must_use]
-pub fn png_size(data: &[u8]) -> Option<(u32, u32)> {
-    let header = data.get(..PNG_HEADER_END)?;
-    if header.get(..8)? != PNG_SIGNATURE || header.get(12..16)? != b"IHDR" {
-        return None;
-    }
-    let side = |at: usize| {
-        let bytes = <[u8; 4]>::try_from(header.get(at..at + 4)?).ok()?;
-        Some(u32::from_be_bytes(bytes))
-    };
-    Some((side(16)?, side(20)?))
 }
 
 /// Checks the bytes of a preview: their number, that they start as a PNG
@@ -119,7 +98,7 @@ mod tests {
 
     /// The first bytes of a PNG that states this size.
     fn png(width: u32, height: u32) -> Vec<u8> {
-        let mut data = PNG_SIGNATURE.to_vec();
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
         data.extend_from_slice(&13_u32.to_be_bytes());
         data.extend_from_slice(b"IHDR");
         data.extend_from_slice(&width.to_be_bytes());
@@ -144,7 +123,7 @@ mod tests {
         );
         // A PNG cut off inside its header.
         let whole = png(640, 360);
-        for len in 1..PNG_HEADER_END {
+        for len in 1..24 {
             assert_eq!(
                 check(&whole[..len]),
                 Err(TrackPreviewError::NotPng),

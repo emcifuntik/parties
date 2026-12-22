@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Opens internals to the harnesses of `parties-fuzz`; never in a product.
+fuzzing = []
+
 [dependencies]
 # The wire schema: requests, responses, events, the state snapshot and how it
 # is split into frames, the pages of bulk requests, the rules for text, limits.

@@ -1,0 +1,66 @@
+[package]
+name = "parties-fuzz"
+description = "Fuzzing harnesses for everything in Parties that parses input of a peer, a file or a link, and a seeded mutation runner for them on stable Rust. Never shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Its own table, not the workspace's: `src/alloc.rs` counts what a parser
+# allocates, and an allocator is an `unsafe` trait. Everything else here
+# stays without `unsafe`.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[features]
+# What `fuzz/` (cargo-fuzz) can leave out: the client's parsers pull in its
+# window library and, on Linux, that library's system packages.
+default = ["client"]
+client = [
+    "dep:parties-core",
+    "dep:parties-desktop",
+    "dep:parties-encdec",
+    "dep:parties-store",
+    "dep:parties-ui",
+    "dep:parties-video",
+]
+
+# Every dependency is a crate of this workspace with a parser in it. The
+# feature `fuzzing` of a crate opens parsers that are private to it.
+[dependencies]
+parties-proto = { path = "../parties-proto" }
+parties-identity = { path = "../parties-identity", features = ["fuzzing"] }
+parties-server = { path = "../parties-server", features = ["fuzzing"] }
+parties-audio = { path = "../parties-audio", default-features = false }
+parties-update = { path = "../parties-update" }
+parties-serverd = { path = "../../apps/parties-serverd" }
+partiesctl = { path = "../../apps/partiesctl" }
+parties-core = { path = "../parties-core", features = ["fuzzing"], optional = true }
+parties-store = { path = "../parties-store", features = ["fuzzing"], optional = true }
+parties-encdec = { path = "../parties-encdec", optional = true }
+parties-video = { path = "../parties-video", optional = true }
+parties-ui = { path = "../parties-ui", optional = true }
+parties-desktop = { path = "../../apps/parties-desktop", optional = true }
+# Signs what `update_manifest` makes up, so that the text behind the
+# signature is reached. The same crate signs in `parties-update`.
+ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
+
+# `tests/corpus.rs` makes the first inputs of every target. All of them are
+# in `Cargo.lock` for other crates already.
+[dev-dependencies]
+# Samples of messages, from the strategies and fixtures of the tests of
+# `parties-proto`.
+bytes = { version = "1", default-features = false, features = ["std"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+# Small pictures of every kind the client shows (MIT OR Apache-2.0).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# A few AV1 frames (BSD-2-Clause), as in the tests of `parties-encdec`.
+rav1e = { version = "0.8", default-features = false }

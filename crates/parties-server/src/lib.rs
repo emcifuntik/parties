@@ -226,6 +226,9 @@
 
 pub mod audit;
 pub mod bounds;
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod gate;
 pub mod ids;
 pub mod local;

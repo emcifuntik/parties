@@ -427,6 +427,9 @@ pub mod connect;
 pub mod diagnostics;
 pub mod engine;
 pub mod error;
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod limits;
 pub mod pictures;
 pub mod platform;

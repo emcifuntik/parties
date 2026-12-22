@@ -55,6 +55,7 @@ use parties_proto::limits::{
     CONTENT_HASH_LEN, MAX_PICTURE_LEN, MAX_TRACK_PREVIEW_LEN, MAX_TRANSFER_FRAME_LEN,
     PICTURE_SIDE_PIXELS, TRANSFER_CHUNK_LEN,
 };
+use parties_proto::picture::{jpeg_size, png_size};
 use parties_proto::prost::Message;
 use parties_proto::transfer::{self, TransferProgress};
 use parties_proto::v2::{self, PictureFormat};
@@ -189,8 +190,8 @@ pub enum PictureError {
 /// A [`PictureError`].
 pub fn check_picture(format: PictureFormat, data: &[u8]) -> Result<PictureType, PictureError> {
     let (kind, dimensions) = match format {
-        PictureFormat::Png => (PictureType::Png, png_dimensions(data)),
-        PictureFormat::Jpeg => (PictureType::Jpeg, jpeg_dimensions(data)),
+        PictureFormat::Png => (PictureType::Png, png_size(data)),
+        PictureFormat::Jpeg => (PictureType::Jpeg, jpeg_size(data)),
         _ => return Err(PictureError::WrongFormat),
     };
     let (width, height) = dimensions.ok_or(PictureError::WrongFormat)?;
@@ -198,62 +199,6 @@ pub fn check_picture(format: PictureFormat, data: &[u8]) -> Result<PictureType, 
         return Err(PictureError::WrongSize);
     }
     Ok(kind)
-}
-
-fn be32(bytes: &[u8], at: usize) -> Option<u32> {
-    let slice = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_be_bytes(slice.try_into().ok()?))
-}
-
-fn be16(bytes: &[u8], at: usize) -> Option<u16> {
-    let slice = bytes.get(at..at.checked_add(2)?)?;
-    Some(u16::from_be_bytes(slice.try_into().ok()?))
-}
-
-/// The dimensions in a PNG's `IHDR`, which must be its first chunk.
-fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    if !data.starts_with(b"\x89PNG\r\n\x1a\n") || data.get(12..16) != Some(b"IHDR") {
-        return None;
-    }
-    Some((be32(data, 16)?, be32(data, 20)?))
-}
-
-/// The dimensions in a JPEG's first start-of-frame marker. Walks the
-/// markers by their lengths; never reads past the data.
-fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    if !data.starts_with(b"\xff\xd8") {
-        return None;
-    }
-    let mut at = 2_usize;
-    loop {
-        if *data.get(at)? != 0xff {
-            return None;
-        }
-        let marker = *data.get(at + 1)?;
-        match marker {
-            // Fill bytes.
-            0xff => {
-                at += 1;
-                continue;
-            }
-            // Markers without a length.
-            0x01 | 0xd0..=0xd7 => {
-                at += 2;
-                continue;
-            }
-            // End of image, or start of scan before any frame header.
-            0xd9 | 0xda => return None,
-            _ => {}
-        }
-        let len = usize::from(be16(data, at + 2)?);
-        let is_frame = matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc);
-        if is_frame {
-            let height = be16(data, at + 5)?;
-            let width = be16(data, at + 7)?;
-            return Some((u32::from(width), u32::from(height)));
-        }
-        at = at.checked_add(2)?.checked_add(len)?;
-    }
 }
 
 /// Reads exactly one frame from `recv`, and not one byte more: the bytes of
@@ -994,17 +939,6 @@ mod tests {
             check_picture(PictureFormat::Png, b"\x89PNG"),
             Err(PictureError::WrongFormat)
         );
-    }
-
-    #[test]
-    fn a_jpeg_walk_never_reads_past_the_data() {
-        let full = jpeg(256, 256);
-        for len in 0..full.len() {
-            let _ = jpeg_dimensions(full.get(..len).unwrap_or_default());
-        }
-        // A segment length that points far beyond the end.
-        assert_eq!(jpeg_dimensions(&[0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff]), None);
-        assert_eq!(jpeg_dimensions(&[0xff, 0xd8, 0xff, 0xff, 0xff]), None);
     }
 
     #[test]

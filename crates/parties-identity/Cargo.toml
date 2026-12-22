@@ -16,6 +16,8 @@ default = ["os-rng"]
 # `SigningKey::generate`, `Mnemonic::generate`, `JoinCode::generate`. Without
 # it the crate takes all entropy from its caller and makes no system call.
 os-rng = ["dep:getrandom"]
+# Opens internals to the harnesses of `parties-fuzz`; never in a product.
+fuzzing = []
 
 # No workspace crate on purpose: `parties-proto` must not be needed to sign or
 # verify, and nothing here does I/O.

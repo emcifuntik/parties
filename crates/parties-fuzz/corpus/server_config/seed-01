@@ -1,0 +1,23 @@
+[listen]
+addresses = ["127.0.0.1", "::1"]
+port = 7800
+[public]
+address = "party.example.org"
+port = 7801
+[storage]
+data_dir = "data"
+[log]
+level = "info"
+format = "json"
+[ceilings]
+max_connections = 100
+max_unauthenticated = 20
+max_file_storage_gb = 5
+[transport]
+congestion = "bbr"
+[backup]
+interval_hours = 24
+keep = 7
+[metrics]
+listen = "127.0.0.1:9187"
+allow_remote = false

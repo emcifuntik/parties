@@ -141,6 +141,21 @@ mod migrations;
 mod text;
 mod time;
 
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing {
+    //! Internals for the harnesses of `parties-fuzz`.
+    use crate::secret::{IdentitySecret, SecretError};
+
+    /// Reads an entry of the keystore and gives back how it is written.
+    ///
+    /// # Errors
+    ///
+    /// What the client says about an entry it cannot read.
+    pub fn secret_entry(entry: &[u8]) -> Result<Vec<u8>, SecretError> {
+        IdentitySecret::decode(entry).map(|secret| secret.encode().to_vec())
+    }
+}
 pub mod identity;
 pub mod keystore;
 pub mod limits;

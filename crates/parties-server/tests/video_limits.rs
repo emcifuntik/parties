@@ -327,3 +327,52 @@ async fn a_publisher_is_always_told_of_refused_frames_once_a_second() {
     );
     soon(server.server.shutdown()).await.expect("stopped");
 }
+
+/// The bytes of video the server holds for `viewer`.
+async fn held(viewer: &mut Raw) -> u64 {
+    match viewer.ok(Body::LinkReport(v2::LinkReport::default())).await {
+        Some(v2::response::Payload::LinkReport(report)) => report.video_outstanding_bytes,
+        other => panic!("not a link report: {other:?}"),
+    }
+}
+
+/// What the server holds for a viewer counts against the ingress budget of
+/// the publisher. A viewer who takes no stream leaves frames waiting for one
+/// to open; when the viewer unsubscribes they must go at once, or viewers
+/// who come and go use the budget up for everybody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn frames_waiting_for_a_viewer_who_leaves_are_let_go() {
+    // The viewer grants 64 streams and accepts none of them.
+    const FRAMES: u32 = 90;
+    let dir = TempDir::new("video-left");
+    let server = start(dir.path(), test_limits());
+    let (mut viewer, publisher, track) = publishing(&server).await;
+    let payload = Bytes::from(file_bytes(200, 7));
+    let mut seen = 0;
+    for seq in 0..FRAMES {
+        send(
+            &publisher,
+            &header(track, seq, seq == 0, VideoCodecId::AV1, 720),
+            payload.clone(),
+        )
+        .await
+        .expect("a frame within the limits");
+        seen = decided(&server, seen, 1).await;
+        // Below the 60 frames a second of the role.
+        tokio::time::sleep(core::time::Duration::from_millis(18)).await;
+    }
+    assert!(held(&mut viewer).await > 0, "nothing waits for the viewer");
+
+    viewer
+        .ok(Body::Unsubscribe(v2::Unsubscribe { track_id: track }))
+        .await;
+    let left = std::time::Instant::now();
+    while held(&mut viewer).await > 0 {
+        assert!(
+            left.elapsed().as_secs() < 5,
+            "frames are held for a viewer who left"
+        );
+        tokio::time::sleep(core::time::Duration::from_secs(1)).await;
+    }
+    soon(server.server.shutdown()).await.expect("stopped");
+}

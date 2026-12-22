@@ -315,6 +315,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "av-data"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fca67ba5d317924c02180c576157afd54babe48a76ebc66ce6d34bb8ba08308e"
+dependencies = [
+ "byte-slice-cast",
+ "bytes",
+ "num-derive",
+ "num-rational",
+ "num-traits",
+]
+
+[[package]]
 name = "av-scenechange"
 version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -462,6 +475,12 @@ name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+
+[[package]]
+name = "byte-slice-cast"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7575182f7272186991736b70173b0ea045398f984bf5ebbb3804736ce1330c9d"
 
 [[package]]
 name = "bytemuck"
@@ -3572,6 +3591,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-fuzz"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "ed25519-dalek",
+ "image",
+ "parties-audio",
+ "parties-core",
+ "parties-desktop",
+ "parties-encdec",
+ "parties-identity",
+ "parties-proto",
+ "parties-server",
+ "parties-serverd",
+ "parties-store",
+ "parties-ui",
+ "parties-update",
+ "parties-video",
+ "partiesctl",
+ "proptest",
+ "rav1e",
+]
+
+[[package]]
 name = "parties-identity"
 version = "0.0.0"
 dependencies = [
@@ -3603,6 +3646,18 @@ name = "parties-l10n-build"
 version = "0.0.0"
 dependencies = [
  "fluent-syntax",
+]
+
+[[package]]
+name = "parties-load"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "parties-identity",
+ "parties-proto",
+ "parties-transport",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3748,6 +3803,7 @@ dependencies = [
  "quinn-proto",
  "rcgen",
  "rustls",
+ "socket2",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -4170,7 +4226,7 @@ version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
 dependencies = [
- "heck 0.5.0",
+ "heck 0.4.1",
  "itertools 0.15.0",
  "log",
  "multimap",
@@ -4426,12 +4482,12 @@ checksum = "a611d15b50743feb4c76b7d03edcb0e64f399c26961e4efe6975bc398be6aa3d"
 
 [[package]]
 name = "rav1d"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1932f060d5e7bd49dc9f8b272c1dc5e9ce0ffe141c28be900265d3989b36c9ed"
+version = "1.1.1"
+source = "git+https://github.com/memorysafety/rav1d?rev=1cdd04065421c51acf1900a5fbb03dcd4da344ed#1cdd04065421c51acf1900a5fbb03dcd4da344ed"
 dependencies = [
  "assert_matches",
  "atomig",
+ "av-data",
  "bitflags 2.13.2",
  "cc",
  "cfg-if 1.0.5",
@@ -4440,6 +4496,7 @@ dependencies = [
  "parking_lot",
  "paste",
  "raw-cpuid",
+ "static_assertions",
  "strum",
  "to_method",
  "zerocopy 0.7.35",
@@ -5542,7 +5599,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

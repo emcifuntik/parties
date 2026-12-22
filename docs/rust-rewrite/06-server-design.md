@@ -20,6 +20,9 @@ assumptions to confirm with the load tests in Phase 1, not measurements:
 | Messages stored | Tens of millions, with full-text search |
 | Memory before authentication | A few kilobytes per connection |
 
+[11](11-quality-and-release.md) section 9.1 has what was measured of the first
+three, on loopback.
+
 ## 2. Process structure
 
 The overview diagram is in [02](02-target-architecture.md) section 5. The

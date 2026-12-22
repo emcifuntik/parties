@@ -164,7 +164,7 @@
 //! | [`QUERY_RESOLVE_TIMEOUT`] | A name that has not resolved by then counts as a party that does not answer |
 //! | [`QUERY_ANSWER_LIFETIME`] | An answer is not held longer. While the party is still asked and stays silent it turns into [`Reach::Silent`](crate::Reach::Silent); otherwise the row is removed and nothing is known |
 //! | [`QUERY_SILENCE_LIFETIME`] | What is known of a party that did not answer, or answered with another key, is forgotten after this long without news: the row is removed |
-//! | [`QUERY_REPLY_BYTES`] | The most of one datagram that is read as an answer. A longer datagram is not an answer: it is cut and does not verify, or the system refuses to hand it out, which ends the query without an answer |
+//! | [`QUERY_REPLY_BYTES`] | The most of one datagram that is read as an answer. A longer datagram is not an answer: it is passed over like any other that is none |
 //! | [`QUERY_NAME_CHARS`] | A name in an answer that is longer, or that breaks another rule of a server's name, is not handed out: the answer has no name |
 //! | [`MAX_LOOKUPS_PER_MINUTE`] | The next query of the same [`Lookups`](crate::Lookups) waits until the oldest of the last ones is a minute old |
 

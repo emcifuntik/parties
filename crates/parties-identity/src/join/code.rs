@@ -434,6 +434,43 @@ fn starts_as_link(text: &str) -> bool {
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(LINK_SCHEME))
 }
 
+/// The characters of `bytes`, six bits each.
+fn text_of(bytes: &[u8]) -> Zeroizing<String> {
+    // Sized up front, so that no partial copy is left behind by a
+    // reallocation.
+    let mut text = Zeroizing::new(String::with_capacity(characters_of(bytes.len())));
+    let mut pending: u32 = 0;
+    let mut bits = 0;
+    for &byte in bytes {
+        pending = (pending << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= CHARACTER_BITS {
+            bits -= CHARACTER_BITS;
+            text.push(char::from(
+                CODE_ALPHABET[((pending >> bits) & 0x3F) as usize],
+            ));
+            pending &= (1 << bits) - 1;
+        }
+    }
+    if bits > 0 {
+        // The last character: what is left, filled up with zero bits.
+        let last = (pending << (CHARACTER_BITS - bits)) & 0x3F;
+        text.push(char::from(CODE_ALPHABET[last as usize]));
+    }
+    pending.zeroize();
+    text
+}
+
+/// The text of a code with these fields, whatever they hold, and the right
+/// check: random changes of a code never get past its check.
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub fn text_of_fields(fields: &[u8]) -> Zeroizing<String> {
+    let mut bytes = Zeroizing::new(fields.to_vec());
+    bytes.extend_from_slice(&check_bytes(fields));
+    text_of(&bytes)
+}
+
 impl JoinLink {
     /// The bits of the host in a code.
     fn host_bits(&self) -> usize {
@@ -508,30 +545,7 @@ impl JoinLink {
     /// ```
     #[must_use]
     pub fn to_code(&self) -> Zeroizing<String> {
-        let bytes = self.code_bytes();
-        // Sized up front, so that no partial copy is left behind by a
-        // reallocation.
-        let mut text = Zeroizing::new(String::with_capacity(characters_of(bytes.len())));
-        let mut pending: u32 = 0;
-        let mut bits = 0;
-        for &byte in bytes.iter() {
-            pending = (pending << 8) | u32::from(byte);
-            bits += 8;
-            while bits >= CHARACTER_BITS {
-                bits -= CHARACTER_BITS;
-                text.push(char::from(
-                    CODE_ALPHABET[((pending >> bits) & 0x3F) as usize],
-                ));
-                pending &= (1 << bits) - 1;
-            }
-        }
-        if bits > 0 {
-            // The last character: what is left, filled up with zero bits.
-            let last = (pending << (CHARACTER_BITS - bits)) & 0x3F;
-            text.push(char::from(CODE_ALPHABET[last as usize]));
-        }
-        pending.zeroize();
-        text
+        text_of(&self.code_bytes())
     }
 
     /// Reads a join code as a person pastes or types it. The format is in

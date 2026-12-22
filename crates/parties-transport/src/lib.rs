@@ -135,6 +135,7 @@ pub mod endpoint;
 pub mod handshake;
 pub mod query;
 pub mod ready;
+mod socket;
 pub mod stats;
 pub mod stream;
 pub mod tls;

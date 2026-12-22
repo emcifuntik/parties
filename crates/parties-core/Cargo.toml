@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Opens internals to the harnesses of `parties-fuzz`; never in a product.
+fuzzing = []
+
 [dependencies]
 # The wire schema: messages, the request table, limits, close codes.
 parties-proto = { path = "../parties-proto" }

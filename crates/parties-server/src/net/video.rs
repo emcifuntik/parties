@@ -189,7 +189,10 @@ impl ForwardingCore {
 
     /// Makes the tracks and subscriptions those of the video tracks of
     /// `routing`. A new subscriber is gated until a keyframe arrives, and
-    /// the publisher is asked for one.
+    /// the publisher is asked for one. What is still queued toward a viewer
+    /// who left is aborted: it counts against the publisher's ingress
+    /// budget, and viewers who take a stream and leave it in turns, reading
+    /// nothing, would use that up for everybody.
     pub fn sync(&mut self, routing: &RoutingTable, now_us: i64, actions: &mut Vec<Action>) {
         let video: BTreeMap<TrackId, _> = routing
             .tracks()
@@ -217,6 +220,10 @@ impl ForwardingCore {
                 .unwrap_or_default();
             for gone in current.difference(&wanted) {
                 self.unsubscribe(*gone, track);
+                actions.push(Action::AbortAll {
+                    viewer: *gone,
+                    track,
+                });
             }
             for new in wanted.difference(&current) {
                 self.subscribe(*new, track, now_us, actions);
@@ -761,6 +768,27 @@ mod tests {
         assert!(actions.contains(&Action::Forward {
             viewer: SessionId(2)
         }));
+    }
+
+    #[test]
+    fn what_is_queued_toward_a_viewer_who_leaves_is_aborted() {
+        let mut core = ForwardingCore::new();
+        let mut actions = Vec::new();
+        let watched = routing(&[(5, 1, TrackKind::Screen, &[2, 3])]);
+        core.sync(&watched, 0, &mut actions);
+        actions.clear();
+        core.sync(
+            &routing(&[(5, 1, TrackKind::Screen, &[3])]),
+            1,
+            &mut actions,
+        );
+        assert_eq!(
+            actions,
+            [Action::AbortAll {
+                viewer: SessionId(2),
+                track: TrackId(5)
+            }]
+        );
     }
 
     #[test]

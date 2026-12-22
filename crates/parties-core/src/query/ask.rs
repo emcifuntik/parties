@@ -136,7 +136,7 @@ pub(crate) async fn ask(
         getrandom::fill(&mut token).map_err(|_| Unanswered::NotAsked)?;
         counters.count_sent();
         // The transport pads the request to the protocol's 512 bytes,
-        // reads at most `QUERY_REPLY_BYTES` of a datagram, takes answers
+        // passes over datagrams above `QUERY_REPLY_BYTES`, takes answers
         // only from the address asked (the socket is connected to it) and
         // only with the token, and closes the socket when it returns or is
         // dropped.

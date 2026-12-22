@@ -387,6 +387,7 @@ prints what the server makes of it.
 | You can join from home, others cannot | The port is not open: UDP (not TCP) 7800 in the firewall and in the router. Some providers give you no public IPv4 address of your own; then use IPv6, or host elsewhere |
 | Others can join, you cannot from the same network | The router does not lead your own public address back in. Point the host name at the computer's local address in your network, if your router can do that |
 | Voice breaks up when somebody shares | The upload is full: see [What streams cost](#what-streams-cost) |
+| Voice breaks up on a Linux server with many members although neither the upload nor the processor is full | The system limits how much may wait at the server's port. Raise it as described below, "Many members on Linux" |
 | `partiesctl --local` finds no server | It runs as a user who cannot read the data directory (use `sudo`, or the administrator's window), the data is elsewhere (`--server-data`), or the server does not run |
 | The firewall or the router shows no TCP connection to port 7800 | There is none; QUIC runs over UDP |
 
@@ -397,6 +398,17 @@ the systemd unit takes away. `sudo systemctl edit parties-server`:
 [Service]
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+```
+
+**Many members on Linux.** The server asks for 4 MiB of room for packets
+that arrive while it is busy; Linux gives at most 208 KiB unless told
+otherwise, and drops what does not fit. For a server with hundreds of
+members, write this to `/etc/sysctl.d/60-parties.conf`, run
+`sudo sysctl --system`, and restart the server:
+
+```ini
+net.core.rmem_max = 4194304
+net.core.wmem_max = 4194304
 ```
 
 **Metrics.** `listen = "127.0.0.1:9187"` under `[metrics]` serves numbers for

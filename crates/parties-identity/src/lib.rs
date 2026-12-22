@@ -83,6 +83,12 @@ mod encoding;
 mod kdf;
 
 pub mod fingerprint;
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing {
+    //! Internals for the harnesses of `parties-fuzz`.
+    pub use crate::join::code::text_of_fields;
+}
 pub mod handshake;
 pub mod join;
 pub mod key_link;

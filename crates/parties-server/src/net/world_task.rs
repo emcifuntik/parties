@@ -41,6 +41,7 @@ use super::media::{MediaTable, Peer};
 use super::outbox::{Outbox, Push};
 use super::police::RefusalReport;
 use super::search::{Search, SearchDesk, Searched};
+use super::video::Action;
 use super::{Shared, wall_clock};
 
 /// A host action run on the world's thread.
@@ -842,6 +843,13 @@ impl WorldTask {
                 .sync(&self.routing, self.shared.now_us(), &mut actions);
         }
         self.shared.set_media(Arc::clone(&table));
+        for action in &actions {
+            if let Action::AbortAll { viewer, track } = *action
+                && let Some(peer) = table.peers.get(&viewer)
+            {
+                peer.video.abort(track, None);
+            }
+        }
         self.shared.request_keyframes(&table, &actions);
     }
 

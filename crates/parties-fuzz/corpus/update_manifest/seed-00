@@ -1,0 +1,4 @@
+channel stable
+version 2.0.1
+rollout 25
+package windows-x86_64 48211968 abababababababababababababababababababababababababababababababab Parties-2.0.1-windows-x86_64-setup.exe

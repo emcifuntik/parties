@@ -69,6 +69,7 @@ crates/
   parties-update/          signed releases: manifest, channels, download, installer package
   parties-server/          server library: admission, world state, SFU, storage, audit
   parties-testkit/         headless bot client, impairment socket, fixtures
+  parties-fuzz/            harnesses for everything that parses foreign input
 apps/
   parties-desktop/         Windows and macOS executable
   parties-setup/           Windows installer and uninstaller of the client
@@ -76,6 +77,8 @@ apps/
   parties-ios/             static library plus the Xcode host project
   parties-serverd/         server executable (`parties-server`)
   partiesctl/              admin command-line client
+  parties-load/            load test of the server; not shipped
+fuzz/                      the harnesses for cargo-fuzz, outside the workspace
 xtask/                     packaging of the other products, iOS archive, schema checks
 ```
 
@@ -100,6 +103,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer and the release command. Depends on no workspace crate. Decision D-17 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
+| `parties-fuzz`, `parties-load` | what they test | Allowed, used in one module each (an allocator that counts; processor time and memory of a process) | Not shipped. [11](11-quality-and-release.md) sections 2.1 and 9.1 |
 
 ```mermaid
 graph TD

@@ -68,3 +68,6 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# rav1d: a fix that no release on crates.io has yet (`[patch.crates-io]` in
+# Cargo.toml). The commit is pinned there.
+allow-git = ["https://github.com/memorysafety/rav1d"]

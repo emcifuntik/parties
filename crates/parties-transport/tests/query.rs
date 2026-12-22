@@ -172,6 +172,39 @@ async fn a_reply_that_names_a_key_it_was_not_signed_with_counts_for_nothing() {
     drop(soon(answering).await.expect("the task ends"));
 }
 
+/// A datagram longer than any reply is skipped like every other stray one.
+/// It used to end the query on Windows, where reading it is an error.
+#[tokio::test]
+async fn a_datagram_that_is_too_long_does_not_end_the_query() {
+    let server = tokio::net::UdpSocket::bind(loopback())
+        .await
+        .expect("the socket is bound");
+    let address = server.local_addr().expect("bound");
+    let answering = tokio::spawn(async move {
+        let mut buffer = [0; 1024];
+        let (len, client) = server.recv_from(&mut buffer).await.expect("a query");
+        let request = QueryRequest::decode(&buffer[..len]).expect("a query");
+        for stray in [vec![0x50; 9000], vec![0x50; 20]] {
+            server.send_to(&stray, client).await.expect("sent");
+        }
+        let signed = info().signed_bytes(request.token).expect("fits");
+        let reply = info()
+            .encode_reply(request.token, key(SERVER).sign(&signed).as_bytes())
+            .expect("fits");
+        server.send_to(&reply, client).await.expect("sent");
+    });
+    let answer = soon(query_server(
+        address,
+        [9; 4],
+        QueryKey::Pinned(&key(SERVER).public_key()),
+        Duration::from_secs(5),
+    ))
+    .await
+    .expect("the reply counts");
+    assert!(answer.verified);
+    soon(answering).await.expect("answered");
+}
+
 #[tokio::test]
 async fn nobody_answering_is_a_timeout() {
     let identity =

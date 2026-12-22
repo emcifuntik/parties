@@ -95,7 +95,7 @@ async fn next_still(
 
 /// The size a preview says it has: it is a PNG.
 fn size_of(still: &Picture) -> (u32, u32) {
-    parties_proto::preview::png_size(&still.bytes).expect("a PNG")
+    parties_proto::picture::png_size(&still.bytes).expect("a PNG")
 }
 
 /// Waits until `live` has sent `count` previews more than `since`.

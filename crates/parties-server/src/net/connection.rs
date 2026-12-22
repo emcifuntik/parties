@@ -906,11 +906,16 @@ async fn forward_frame(
     mut ticket: super::video::FlightTicket,
 ) {
     let write = async {
-        let mut writer = peer
-            .connection
-            .forward_video_frame(frame.raw_header.clone(), forwarded.keyframe)
-            .await
-            .map_err(|_| ())?;
+        // A viewer who takes no more streams leaves this waiting: the frame
+        // must be let go there too, or it goes on counting against the
+        // publisher's ingress budget.
+        let opened = tokio::select! {
+            opened = peer
+                .connection
+                .forward_video_frame(frame.raw_header.clone(), forwarded.keyframe) => opened,
+            _ = &mut ticket.abort => return Ok(()),
+        };
+        let mut writer = opened.map_err(|_| ())?;
         let sent = async {
             writer.write(frame.payload.clone()).await?;
             writer.finish()?;

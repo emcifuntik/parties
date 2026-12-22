@@ -1,0 +1,5 @@
+channel beta
+version 2.1.0-beta.2
+rollout 100
+package windows-aarch64 48211968 abababababababababababababababababababababababababababababababab Parties-2.0.1-windows-aarch64-setup.exe
+package windows-x86_64 48211968 abababababababababababababababababababababababababababababababab Parties-2.0.1-windows-x86_64-setup.exe

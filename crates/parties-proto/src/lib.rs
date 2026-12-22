@@ -16,6 +16,7 @@
 //! | [`query`] | 8 | Server query 2: the request, the signed reply, the bytes that are signed |
 //! | [`stream`] | 2 | Stream types, what an unknown type means, send priorities |
 //! | [`media`] | 6 | Datagram layouts and the header of a video frame stream |
+//! | [`picture`] | 7 | The size a picture file states in its header, read alike on both sides |
 //! | [`preview`] | 6.6 | Preview pictures of video tracks: the rules a preview keeps |
 //! | [`text`] | 9 | The rules for names, topics, messages, reasons and file names |
 //! | [`varint`] | | QUIC variable-length integers (RFC 9000 section 16) |
@@ -146,6 +147,7 @@ pub mod frame;
 pub mod ids;
 pub mod limits;
 pub mod media;
+pub mod picture;
 pub mod preview;
 pub mod query;
 pub mod request;

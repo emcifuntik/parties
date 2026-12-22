@@ -1,0 +1,3 @@
+# Inputs of parsers: bytes, whatever they look like.
+* -text
+.gitattributes text eol=lf

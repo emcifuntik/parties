@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_proto::bytes::Bytes;
 use parties_proto::limits::{MAX_PICTURE_LEN, PICTURE_HASH_LEN, PICTURE_SIDE_PIXELS};
+use parties_proto::picture::{jpeg_size, png_size};
 use parties_proto::v2::PictureFormat;
 use sha2::{Digest, Sha512};
 use thiserror::Error;
@@ -157,60 +158,6 @@ pub struct PictureUpdate {
     /// change. A session that was not connected presents the picture when
     /// it next signs in.
     pub sessions: Vec<(SessionId, Result<(), PictureError>)>,
-}
-
-fn be16(bytes: &[u8], at: usize) -> Option<u32> {
-    let pair = bytes.get(at..at.checked_add(2)?)?;
-    Some(u32::from(u16::from_be_bytes([pair[0], pair[1]])))
-}
-
-fn be32(bytes: &[u8], at: usize) -> Option<u32> {
-    let four = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_be_bytes([four[0], four[1], four[2], four[3]]))
-}
-
-/// The size in pixels a PNG states in its header.
-fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    const SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    if !bytes.starts_with(SIGNATURE) || bytes.get(12..16)? != b"IHDR" {
-        return None;
-    }
-    Some((be32(bytes, 16)?, be32(bytes, 20)?))
-}
-
-/// The size in pixels a JPEG states in its frame header.
-fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    if !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return None;
-    }
-    let mut at = 2;
-    // Every step moves forward by at least one byte, so this ends.
-    loop {
-        if *bytes.get(at)? != 0xFF {
-            return None;
-        }
-        let marker = *bytes.get(at + 1)?;
-        match marker {
-            // Fill bytes before a marker.
-            0xFF => at += 1,
-            // Markers without a segment.
-            0x01 | 0xD0..=0xD8 => at += 2,
-            // The end of the image, or the start of the scan: no frame
-            // header came.
-            0xD9 | 0xDA => return None,
-            // A frame header: precision, height, width.
-            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
-                return Some((be16(bytes, at + 7)?, be16(bytes, at + 5)?));
-            }
-            _ => {
-                let len = be16(bytes, at + 2)? as usize;
-                if len < 2 {
-                    return None;
-                }
-                at = at.checked_add(2 + len)?;
-            }
-        }
-    }
 }
 
 /// The format of a picture file and the size in pixels it states, read
