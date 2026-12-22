@@ -22,7 +22,6 @@
 1727 0 apps/parties-e2e/src/screen.rs
 682 0 apps/parties-load/src/client.rs
 0 1 apps/parties-load/src/held.rs
-601 0 apps/parties-release/src/cli.rs
 769 1 apps/parties-serverd/src/cli.rs
 1077 0 apps/parties-serverd/src/config.rs
 880 0 apps/parties-serverd/src/data_dir.rs
@@ -223,10 +222,10 @@
 885 0 crates/parties-ui/src/fixtures/core/admin.rs
 1455 3 crates/parties-ui/src/fixtures/mod.rs
 607 0 crates/parties-ui/src/fixtures/party_admin.rs
-4869 0 crates/parties-ui/src/live/driver.rs
+4865 0 crates/parties-ui/src/live/driver.rs
 837 0 crates/parties-ui/src/live/effect.rs
 711 0 crates/parties-ui/src/live/lists.rs
-1231 0 crates/parties-ui/src/live/mod.rs
+1222 0 crates/parties-ui/src/live/mod.rs
 1023 0 crates/parties-ui/src/live/project/admin.rs
 798 0 crates/parties-ui/src/live/project/chat.rs
 1059 0 crates/parties-ui/src/live/project/diagnostics_tests.rs

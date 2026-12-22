@@ -768,7 +768,6 @@ use crate::Command;
 #[cfg(doc)]
 use crate::ShellState;
 use crate::l10n;
-use crate::model::UpdateState;
 use crate::view_model::ShellModel;
 
 /// Which thread gives the view model its state.
@@ -1112,14 +1111,6 @@ impl LiveCore {
     /// assumes that the window is always on the screen.
     pub fn set_shown(&self, shown: bool) {
         self.shared.set_shown(&self.model, shown);
-    }
-
-    /// What the updater of the shell does or found, for the title bar and
-    /// the App page. The shell says so whenever that changes, from any
-    /// thread. A core that is never told has no updater, and the window
-    /// says nothing about updates.
-    pub fn set_updates(&self, state: UpdateState) {
-        self.shared.set_updates(&self.model, state);
     }
 
     /// Says that the text the shell is putting into the address field of

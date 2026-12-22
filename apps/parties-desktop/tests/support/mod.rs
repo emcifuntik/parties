@@ -14,6 +14,8 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod scripted;
+
 use core::future::Future;
 use core::net::SocketAddr;
 use core::time::Duration;

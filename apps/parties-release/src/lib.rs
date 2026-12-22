@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `keygen`, `public-key` | [`key`] | On the machine that keeps the release key |
 //! | `windows` | [`windows`] | On a Windows build machine, without the release key |
+//! | `windows-programs`, `windows-installer` | [`windows`] | The same where the signature is made elsewhere: a workflow |
 //! | `macos-app`, `macos-image` | [`macos`] | On a Mac |
 //! | `licences` | [`licences`] | Where the sources are: a workflow, or an image being built |
 //! | `manifest`, `verify` | [`feed`] | Where the release key is; `verify` anywhere |

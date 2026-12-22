@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use parties_update::{Channel, ReleaseKey, SignedAt};
 
 use crate::licences::{self, Product};
+use crate::macos::Notary;
 use crate::windows::Order;
 use crate::{ReleaseError, feed, key, macos, windows};
 
@@ -33,18 +34,34 @@ Makes a release of the Parties client.
         --publisher  The name in that certificate; the client then installs
                      nothing that is signed by another
 
+  parties-release windows-programs --out <DIR> --feed <URL> --key <HEX>
+                                   [--publisher <NAME>]
+  parties-release windows-programs --out <DIR> --without-updates
+  parties-release windows-installer --programs <DIR> --out <DIR>
+                                    [--publisher <NAME>]
+      The same in two parts, for a build that signs on another machine: the
+      first puts what the installer is made of into DIR, the second packs it.
+      Sign the .exe files of the first in between, and the installer after the
+      second. With --publisher the second takes only what that name signed.
+
   parties-release macos-app --binary <FILE> --out <DIR>
-                            [--sign-with <IDENTITY>]
+                            [--sign-with <IDENTITY>] [--do-not-start]
       Put the built client FILE into the bundle Parties.app in DIR and sign
       it: with an identity of the keychain, or for this machine only.
+        --do-not-start  Do not ask the client for its version, for a machine
+                        where it must not run beside the key. Ask it where it
+                        was built: `parties --version`
 
   parties-release macos-image --binary <FILE> --out <DIR>
                               [--sign-with <IDENTITY>
-                               [--notarise-with <PROFILE>]]
+                               [--notarise-with <PROFILE>
+                                [--keychain <FILE>]]]
+                              [--do-not-start]
       The same, and the disk image people download beside it.
         --notarise-with  Have Apple look at the image, with the credentials
                          that `xcrun notarytool store-credentials <PROFILE>`
                          put into the keychain
+        --keychain       The keychain that has them, if not the usual one
 
   parties-release licences <client|server> --out <DIR> [--target <TRIPLE>]
       Write what a package has to say about the work of other people:
@@ -75,14 +92,25 @@ pub enum Command {
     PublicKey(PathBuf),
     /// `windows`.
     Windows(Order),
+    /// `windows-programs`.
+    WindowsPrograms(Order),
+    /// `windows-installer`.
+    WindowsInstaller {
+        /// The folder `windows-programs` filled.
+        programs: PathBuf,
+        /// The folder the installer is put into.
+        out: PathBuf,
+        /// Who has to have signed the programs.
+        publisher: Option<String>,
+    },
     /// `macos-app`.
     MacosApp(macos::Order),
     /// `macos-image`.
     MacosImage {
         /// What the bundle in it is made of.
         order: macos::Order,
-        /// The profile of the keychain with the credentials for Apple.
-        notarise_with: Option<String>,
+        /// Where the credentials for Apple are.
+        notarise_with: Option<Notary>,
     },
     /// `licences`.
     Licences {
@@ -195,6 +223,15 @@ impl Given {
         }
     }
 
+    /// The same, of a command that takes options only.
+    fn without_rest(self) -> Result<Self, CliError> {
+        if self.rest.is_empty() {
+            Ok(self)
+        } else {
+            wrong("this command takes options only")
+        }
+    }
+
     /// The only argument that is no option.
     fn only(self, what: &str) -> Result<PathBuf, CliError> {
         match <[PathBuf; 1]>::try_from(self.rest) {
@@ -218,40 +255,63 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
         "--help" | "-h" | "help" => Command::Help,
         "keygen" => Command::Keygen(Given::read(args, &[], &[])?.only("file")?),
         "public-key" => Command::PublicKey(Given::read(args, &[], &[])?.only("file")?),
-        "windows" => {
-            let mut given = Given::read(
-                args,
-                &["--out", "--feed", "--key", "--publisher", "--sign-with"],
-                &["--without-updates"],
-            )?;
-            if !given.rest.is_empty() {
-                return wrong("this command takes options only");
-            }
-            Command::Windows(Order {
+        "windows" | "windows-programs" => {
+            let whole = command == "windows";
+            let known: &[_] = &["--out", "--feed", "--key", "--publisher", "--sign-with"];
+            let known = &known[..if whole { 5 } else { 4 }];
+            let mut given = Given::read(args, known, &["--without-updates"])?.without_rest()?;
+            let order = Order {
                 out: given.needed("--out")?,
                 feed: given.text("--feed")?,
                 key: given.text("--key")?,
                 publisher: given.text("--publisher")?,
                 sign_with: given.one("--sign-with")?.map(PathBuf::from),
                 without_updates: given.one("--without-updates")?.is_some(),
-            })
+            };
+            if whole {
+                Command::Windows(order)
+            } else {
+                Command::WindowsPrograms(order)
+            }
+        }
+        "windows-installer" => {
+            let known = &["--programs", "--out", "--publisher"];
+            let mut given = Given::read(args, known, &[])?.without_rest()?;
+            Command::WindowsInstaller {
+                programs: given.needed("--programs")?,
+                out: given.needed("--out")?,
+                publisher: given.text("--publisher")?,
+            }
         }
         "macos-app" | "macos-image" => {
             let image = command == "macos-image";
-            let known: &[_] = &["--binary", "--out", "--sign-with", "--notarise-with"];
-            let mut given = Given::read(args, &known[..if image { 4 } else { 3 }], &[])?;
-            if !given.rest.is_empty() {
-                return wrong("this command takes options only");
-            }
+            let known: &[_] = &[
+                "--binary",
+                "--out",
+                "--sign-with",
+                "--notarise-with",
+                "--keychain",
+            ];
+            let known = &known[..if image { 5 } else { 3 }];
+            let mut given = Given::read(args, known, &["--do-not-start"])?.without_rest()?;
             let order = macos::Order {
                 binary: given.needed("--binary")?,
                 out: given.needed("--out")?,
                 sign_with: given.text("--sign-with")?,
+                do_not_start: given.one("--do-not-start")?.is_some(),
             };
             if image {
+                let keychain = given.one("--keychain")?.map(PathBuf::from);
+                let notarise_with = match given.text("--notarise-with")? {
+                    Some(profile) => Some(Notary { profile, keychain }),
+                    None if keychain.is_some() => {
+                        return wrong("--keychain is where the profile of --notarise-with is");
+                    }
+                    None => None,
+                };
                 Command::MacosImage {
                     order,
-                    notarise_with: given.text("--notarise-with")?,
+                    notarise_with,
                 }
             } else {
                 Command::MacosApp(order)
@@ -346,12 +406,27 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
             };
             format!("{}{signed}", setup.display())
         }
+        Command::WindowsPrograms(order) => {
+            windows::programs(order)?;
+            format!(
+                "What the installer is made of is in {}. Nothing of it is signed.",
+                order.out.display()
+            )
+        }
+        Command::WindowsInstaller {
+            programs,
+            out,
+            publisher,
+        } => {
+            let setup = windows::installer(programs, out, publisher.as_deref())?;
+            format!("{}\nIt is not signed.", setup.display())
+        }
         Command::MacosApp(order) => macos::bundle(order)?.to_string(),
         Command::MacosImage {
             order,
             notarise_with,
         } => {
-            let image = macos::image(order, notarise_with.as_deref())?;
+            let image = macos::image(order, notarise_with.as_ref())?;
             let seen = if notarise_with.is_some() {
                 ""
             } else {
@@ -399,203 +474,4 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn read(args: &[&str]) -> Result<Command, CliError> {
-        parse(args.iter().map(OsString::from))
-    }
-
-    #[test]
-    fn every_command_is_read() {
-        let key = parties_update::ReleaseSecret::generate()
-            .expect("a key")
-            .public();
-        let digits = key.to_string();
-        assert_eq!(
-            read(&["keygen", "e/release.key"]),
-            Ok(Command::Keygen("e/release.key".into()))
-        );
-        assert_eq!(
-            read(&["public-key", "release.key"]),
-            Ok(Command::PublicKey("release.key".into()))
-        );
-        assert_eq!(
-            read(&["macos-app", "--out", "out", "--binary", "parties"]),
-            Ok(Command::MacosApp(macos::Order {
-                binary: "parties".into(),
-                out: "out".into(),
-                sign_with: None,
-            }))
-        );
-        assert_eq!(
-            read(&[
-                "macos-image",
-                "--notarise-with",
-                "profile",
-                "--sign-with",
-                "identity",
-                "--out",
-                "out",
-                "--binary",
-                "parties",
-            ]),
-            Ok(Command::MacosImage {
-                order: macos::Order {
-                    binary: "parties".into(),
-                    out: "out".into(),
-                    sign_with: Some("identity".to_owned()),
-                },
-                notarise_with: Some("profile".to_owned()),
-            })
-        );
-        assert_eq!(
-            read(&[
-                "windows",
-                "--feed",
-                "https://u.example",
-                "--out",
-                "out",
-                "--key",
-                &digits,
-                "--sign-with",
-                "sign.cmd",
-                "--publisher",
-                "Parties",
-            ]),
-            Ok(Command::Windows(Order {
-                out: "out".into(),
-                feed: Some("https://u.example".to_owned()),
-                key: Some(digits.clone()),
-                publisher: Some("Parties".to_owned()),
-                sign_with: Some("sign.cmd".into()),
-                without_updates: false,
-            }))
-        );
-        assert_eq!(
-            read(&[
-                "manifest",
-                "--secret",
-                "release.key",
-                "--channel",
-                "stable",
-                "--channel",
-                "beta",
-                "--rollout",
-                "5",
-                "--out",
-                "feed",
-                "setup.exe",
-            ]),
-            Ok(Command::Manifest {
-                secret: "release.key".into(),
-                out: "feed".into(),
-                channels: vec![Channel::Stable, Channel::Beta],
-                rollout: 5,
-                packages: vec!["setup.exe".into()],
-            })
-        );
-        assert_eq!(
-            read(&["verify", "feed", "--key", &digits]),
-            Ok(Command::Verify {
-                key,
-                folder: "feed".into()
-            })
-        );
-        assert_eq!(
-            read(&["licences", "server", "--out", "dist"]),
-            Ok(Command::Licences {
-                product: Product::Server,
-                target: None,
-                out: "dist".into(),
-            })
-        );
-        assert_eq!(
-            read(&["licences", "client", "--target", "a-b-c", "--out", "dist"]),
-            Ok(Command::Licences {
-                product: Product::Client,
-                target: Some("a-b-c".to_owned()),
-                out: "dist".into(),
-            })
-        );
-        assert_eq!(read(&["--help"]), Ok(Command::Help));
-    }
-
-    #[test]
-    fn a_command_line_that_is_not_one_does_nothing() {
-        for args in [
-            &[][..],
-            &["release"],
-            &["keygen"],
-            &["keygen", "one", "two"],
-            &["keygen", "--print", "one"],
-            &["macos-app", "--out", "out"],
-            &["macos-app", "--out", "out", "--binary", "one", "two"],
-            &[
-                "macos-app",
-                "--out",
-                "out",
-                "--binary",
-                "one",
-                "--notarise-with",
-                "two",
-            ],
-            &["macos-image", "--out", "out"],
-            &["windows"],
-            &["windows", "--out"],
-            &["windows", "--out", "one", "--out", "two"],
-            &["windows", "--out", "one", "two"],
-            &["manifest", "--secret", "s", "--out", "o", "p"],
-            &[
-                "manifest",
-                "--secret",
-                "s",
-                "--out",
-                "o",
-                "--channel",
-                "nightly",
-                "p",
-            ],
-            &[
-                "manifest",
-                "--secret",
-                "s",
-                "--out",
-                "o",
-                "--channel",
-                "beta",
-            ],
-            &[
-                "manifest",
-                "--secret",
-                "s",
-                "--out",
-                "o",
-                "--channel",
-                "beta",
-                "--rollout",
-                "101",
-                "p",
-            ],
-            &["licences", "--out", "dist"],
-            &["licences", "server"],
-            &["licences", "toaster", "--out", "dist"],
-            &["verify", "feed"],
-            &["verify", "feed", "--key", "00"],
-        ] {
-            assert!(read(args).is_err(), "{args:?}");
-        }
-    }
-
-    #[test]
-    fn the_key_is_never_said() {
-        let temp = tempfile::tempdir().expect("a directory");
-        let path = temp.path().join("release.key");
-        let said = run(&Command::Keygen(path.clone())).expect("a key");
-        let file = std::fs::read_to_string(&path).expect("read");
-        let secret = file.lines().nth(1).expect("the key");
-        assert!(!said.contains(secret));
-        let public = run(&Command::PublicKey(path)).expect("the public half");
-        assert!(said.contains(&public) && public != secret);
-    }
-}
+mod tests;

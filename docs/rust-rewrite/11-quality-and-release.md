@@ -64,7 +64,8 @@ wants it to.
   system and state of `Cargo.lock` (`.github/scripts/deps-cache.sh`). The
   cache of the actions holds 10 GB for a repository, which the four systems
   and the C++ build outgrow. Only builds of this repository write it; a
-  pull request from a fork reads it.
+  pull request from a fork reads it. The packages of the client are built
+  without it (section 5.7): a pull request can write to it.
 
 ## 2. Test strategy
 
@@ -222,7 +223,11 @@ It prints the public half, which is not a secret: every build is given it.
 **For every release:**
 
 1. Set `version` in the `Cargo.toml` of the workspace, run
-   `cargo update --workspace` so that `Cargo.lock` follows, commit, tag.
+   `cargo update --workspace` so that `Cargo.lock` follows, commit, and tag it
+   `client-v<version>`. The tag makes the signed packages on GitHub (section
+   5.7), and then steps 2 and 3 are done: fetch the three artifacts of the run,
+   compare the files with the digests on its page and go on with step 4. By
+   hand they are:
 2. On the Windows build machine, which never sees the release key:
 
    ```powershell
@@ -231,6 +236,7 @@ It prints the public half, which is not a secret: every build is given it.
 
    It puts the installer into `dist`, and beside it the bills of materials
    of the client and of the installer (`*.cdx.json`), to publish with it.
+   Without `--sign-with` nothing is signed (see "Authenticode" below).
 
 3. On a Mac of each kind there is a client for, which never sees the release
    key either: build the client with the settings of its updater, and make the
@@ -238,11 +244,13 @@ It prints the public half, which is not a secret: every build is given it.
 
    ```sh
    PARTIES_UPDATE_FEED=https://<host>/<folder> PARTIES_UPDATE_KEY=<public key> \
-     cargo build --release --locked -p parties-desktop
+     MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --locked -p parties-desktop
    cargo run --release -p parties-release -- macos-image --binary target/release/parties --out dist
    ```
 
-   The feed and the key are the ones of step 2. `PARTIES_UPDATE_PUBLISHER`,
+   `MACOSX_DEPLOYMENT_TARGET` is the oldest macOS the `Info.plist` names;
+   without it the C code in the client is compiled for the macOS of the build
+   machine. The feed and the key are the ones of step 2. `PARTIES_UPDATE_PUBLISHER`,
    the identifier of the developer team (`AB12CD34EF`), goes with them once
    the image is signed with `--sign-with`: a client built with it takes no
    update without that signature, on the image and on the bundle in it. The
@@ -300,14 +308,21 @@ as a manifest names it, and never replace one under the same name.
 without a signature. The certificate exists: the releases of 1.x are signed
 with it, by a service that takes an executable over HTTPS and returns it
 signed (`.github/workflows/release.yml`, with secrets of the repository). The
-releases of 2.0 are not connected to it yet, because the workflow that makes
-the packages of the client is still to come, and signing a client of 2.0 was
-not tried. `--sign-with <program>` names a script that signs the file it is
-called with; the function `authenticode` of `apps/parties-release/src/windows.rs`
-is the one place that calls it, for the client, the uninstaller and the
-installer. `--publisher <name>` then makes the client expect that name of
+workflow of section 5.7 has the client of 2.0 signed by the same service. By
+hand, `--sign-with <program>` names a script that signs the file it is
+called with, for the client, the uninstaller and the installer.
+`--publisher <name>` makes the client expect that name of
 every later update: a client built with it cannot be updated by an installer
-without a signature, or with a certificate in another name.
+without a signature, or with a certificate in another name. After every
+signature, by hand and in the workflow, Windows has to find it valid, with a
+time stamp and in that name; both ask through
+`apps/parties-release/res/signer.ps1`.
+
+**In two stages.** `windows-programs` builds the client and the uninstaller
+into a folder, `windows-installer` packs what lies there, signed by then, into
+the installer. `windows` is the two with the signatures in between, on one
+machine. They are apart for the workflow, where whatever compiles may not see
+the credentials of the signing service.
 
 **Not done yet:** the client has no "About" page, so the notices are reached
 in its folder only.
@@ -403,12 +418,117 @@ notarisation serve both. The image of the
 client was 19 MB (2026-12-22). With an identity it is signed as well, and with
 `--notarise-with <PROFILE>` Apple looks at it and its ticket is stapled to it.
 The profile is made once with `xcrun notarytool store-credentials`, so no
-password is on a command line. The certificate, a Developer ID, and the
-credentials for the notarisation exist as secrets of the repository, and the
-releases of 1.x are signed and notarised with them. The releases of 2.0 are not
-connected to them yet: the workflow that makes the image is still to come.
-Signing and notarising a client of 2.0 was not tried. How such a client updates
-itself is in section 6.1.
+password is on a command line. `--keychain <FILE>` names the keychain with the
+profile when it is not the usual one, and `--do-not-start` leaves out the
+question for the version, for a machine where the client must not run beside the
+key (section 5.7). The certificate, a Developer ID, and the
+credentials for the notarisation exist as secrets of the repository: the
+releases of 1.x are signed and notarised with them, and the workflow of section
+5.7 uses the same ones. Signing and notarising a client of 2.0 was not tried. How
+such a client updates itself is in section 6.1.
+
+### 5.7 Client packages
+
+`.github/workflows/client-packages.yml` makes the signed packages of the client
+on a tag `client-v<version>` and publishes nothing: the results are artifacts of
+the run, one for each system, with the package, the bills of materials and
+SHA-256 checksums. The feed is not signed there, because the release key is not
+on GitHub; the page of the run says what to do next (step 4 of section 5.2).
+
+**State 2026-12-23: written, never run on GitHub, and never tried with the real
+certificates, the signing service or Apple.** What was tried is below.
+
+| Job | What it does | Compiles | Secrets |
+|---|---|---|---|
+| `version` | Tries two of the scripts; fails when the tag names another version than the `Cargo.toml` or a variable is not what it should be, and decides whether the client gets an updater (`.github/scripts/client-release.sh`) | no | none |
+| `windows-programs` | Builds the client and the uninstaller; `parties-release windows-programs` | yes | none |
+| `windows-programs-signed` | Has both signed (`.github/scripts/sign-windows.ps1`) | no | the signing service |
+| `windows-installer` | Looks at both signatures again and builds the installer around them; `parties-release windows-installer` | yes | none |
+| `windows` | Has the installer signed, adds the checksums | no | the signing service |
+| `macos-client` | On a Mac of each kind: builds the client and asks it for its version | yes | none |
+| `macos-release-command` | On a Mac of each kind: builds `parties-release` and nothing else | yes | none |
+| `macos` | `parties-release macos-image --do-not-start`: packs, signs, has Apple look at it; then asks whether the signature, the notarisation and the ticket are good (`.github/scripts/check-mac-image.sh`) | no | the certificate, then the credentials for Apple |
+| `next` | Writes the page of the run, with the digests of the packages | no | none |
+
+A compiler runs the build scripts and macros of hundreds of crates, so no job
+that compiles has a secret in its environment, and a secret is named in the one
+step that needs it. The jobs hand over what they made as artifacts `handover-*`
+that are gone after a day. They are unpacked outside the checkout, whose scripts
+get the secrets, and on the Mac only when the two steps with secrets are done.
+All of it is built from nothing.
+
+No job that signs starts the client. What does run beside the open keychain, next
+to the programs of the system and of the Rust toolchain, is the release command.
+It is built in a job of its own, where the client's 370 or so crates are not
+compiled, only the 58 it is made of (60 on Intel, our own six among them).
+
+**Who could have replaced a hand-over since.** Every job of the run: an artifact
+belongs to the run and not to the job that made it, and another one can be put in
+its place under the same name. So a job gives the digest of its files as an
+output, which is its own, and whoever takes them compares first and stops when
+they differ, when one is missing or too many, or when there is no digest
+(`.github/scripts/handover.sh`). That goes for each of the five hand-overs: the
+Windows programs, the signed ones, the installer, the client for the Mac and the
+release command. Without it the build of the client for the Mac could have put a
+release command of its own beside the key. The finished packages go to a person,
+so their digests are on the page of the run, written by the last job from the
+outputs of the two that sign. Those lines count, and not the files `SHA256SUMS-*`
+in the artifacts: whoever replaces a package there replaces them with it.
+
+**What stays open.**
+
+- A job can put anything into what it makes itself. What the building jobs compile
+  becomes the client, the uninstaller, the installer and the release command, and
+  is signed: a signature says who made a package, not that it is good.
+- Whatever gets into the release command through its own crates runs beside the
+  keychain, and can have `codesign` sign other things and use the profile of
+  `notarytool`. `codesign` alone is on the list of programs that may use the key,
+  and the keychain is deleted in every outcome. The list is what protects the key.
+  It is imported with `-x`, as one that is not to be exported, but on macOS 26.7.3
+  that changed nothing: the key was still marked as extractable, and a program on
+  the list could export it.
+- Every job may write a part of the page of the run, so a building job could show
+  digests of its own there. The right ones are under the name `next`, and in the
+  log of that job.
+- That another job can replace an artifact and cannot write an output is taken from
+  the documentation of GitHub. Neither was tried.
+- The actions are named by their version and not by their commit, as in the other
+  workflows.
+
+`spctl` is asked only where `spctl --status` says that assessments are on, which
+is not known of the machines of GitHub; the log says when it was not asked. The
+proof does not hang on it: `codesign` has to find the image and the client
+notarised, and `stapler` the ticket in the image.
+
+The secrets are the ones of 1.x: `HOME_CODE_SIGN_URL`, `HOME_CODE_SIGN_TOKEN`,
+`HOME_CF_ACCESS_CLIENT_ID`, `HOME_CF_ACCESS_CLIENT_SECRET`,
+`MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_APPLE_ID`,
+`MACOS_APP_PASSWORD`, `MACOS_TEAM_ID`. **Before the first run** these variables of
+the repository have to be set, which are no secrets:
+
+| Variable | What it is | Without it |
+|---|---|---|
+| `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` | The address of the feed and the public release key | A version such as `2.0.1` is refused. A test version (`2.0.1-beta.1`) is built without an updater, and the page of the run says so |
+| `PARTIES_WINDOWS_PUBLISHER` | The name in the certificate for Windows, as Windows shows it and not the whole subject | Nothing is built |
+| `PARTIES_MAC_PUBLISHER` | The identifier of the developer team, ten capital letters and digits | Nothing is built |
+
+One that is set and is not such a value stops the run before anything is built.
+What the look at the form does not see, such as 64 digits that are no key, the
+release command refuses when it builds for Windows, and nothing for a Mac is
+signed before that.
+
+A signature by anybody else than these two fails the run, and a client with an
+updater takes updates from them alone.
+
+| Tried on 2026-12-23 | With what |
+|---|---|
+| `sign-windows.ps1`: a good answer, one after two bad ones, an error, a refusal, a redirect, an empty answer, text, the executable as it was, one cut off, another signer, no answer, nobody there, an address without a scheme | With the `curl` of Git for Windows, which the releases of 1.x use, on Windows against a stand-in for the service on the same machine (`.github/scripts/test_sign_windows.py`, which the workflow runs too) |
+| `client-release.sh` | Tags of this version and of others, versions with and without a pre-release part, variables that are missing or are not what they should be (`.github/scripts/test-client-release.sh`, which the workflow runs too) |
+| `handover.sh`: the right files, a changed one, one more, one less, another name, an empty folder, nothing there, no digest, a part of one | On Windows and on the MacBook (`.github/scripts/test-handover.sh`, which the workflow runs too, on Linux) |
+| The two stages of the installer | On a Windows PC, once, with a made-up version, feed and publisher and without a signature: the second refuses the programs while a publisher is named, packs them without one, and `parties-release manifest` and `verify` take the result. The installer was not started |
+| `signing-keychain.sh`: making the keychain, a wrong password, putting credentials into it that Apple was not asked about, deleting it; and that a key imported with `-x` still signs, for a small program on its list | On a MacBook, with a certificate made for the trial. Not tried: the step that puts it on the list of the user, and `codesign` with a key in it, because that certificate is one no Mac trusts |
+| `check-mac-image.sh` | On the MacBook: it refuses an image without a signature and with an ad hoc one, and its checks of a bundle accept an application of somebody else that is notarised and refuse it for another team. With stand-ins for the programs of the system: the way with and without `spctl`. Not tried: an image that is notarised |
+| The two jobs of the Mac, without a certificate | On the MacBook, by hand: the client is built for macOS 13.0 with its C code, and packed by a release command that was built before. That `--do-not-start` starts nothing is a test. Not tried: a Mac with an Intel processor |
 
 ## 6. Update channel
 

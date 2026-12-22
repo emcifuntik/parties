@@ -58,9 +58,9 @@ impl Inner {
         });
     }
 
-    /// Whether the user is in a voice room.
+    /// Whether the user is in a voice room: the same answer the question
+    /// before a restart goes by, so that whoever was asked has agreed.
     pub(super) fn is_in_call(&self) -> bool {
-        self.model()
-            .is_some_and(|model| model.snapshot().me.room.is_some())
+        self.core().is_some_and(|core| core.is_in_call())
     }
 }

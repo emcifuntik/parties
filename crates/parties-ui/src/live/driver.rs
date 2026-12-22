@@ -189,6 +189,7 @@ use crate::{l10n, msg};
 use lurq::images::ImageData;
 
 mod thumbnails;
+mod updates;
 
 pub use self::thumbnails::ThumbnailCounters;
 use self::thumbnails::WantedThumbnail;
@@ -1609,11 +1610,6 @@ impl Shared {
     /// The window is on the screen, or it is not any more.
     pub(super) fn set_shown(self: &Arc<Self>, model: &ShellModel, shown: bool) {
         self.background(model, Input::Shown(shown));
-    }
-
-    /// What the updater does or found.
-    pub(super) fn set_updates(self: &Arc<Self>, model: &ShellModel, state: UpdateState) {
-        self.background(model, Input::Updates(state));
     }
 
     /// The shell put `link` into the address field of the join dialog for

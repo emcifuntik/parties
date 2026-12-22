@@ -71,7 +71,10 @@ pub fn run(command: &mut Command, limit: Duration) -> Result<(), ToolError> {
 }
 
 /// Waits for the end of `child`; `None` when it still runs after `limit`.
-fn wait(child: &mut Child, limit: Duration) -> io::Result<Option<std::process::ExitStatus>> {
+pub(super) fn wait(
+    child: &mut Child,
+    limit: Duration,
+) -> io::Result<Option<std::process::ExitStatus>> {
     let end = Instant::now() + limit;
     loop {
         if let Some(status) = child.try_wait()? {

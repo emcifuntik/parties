@@ -10,6 +10,17 @@ use super::VERSION;
 use crate::feed::package_name;
 use crate::{ReleaseError, file};
 
+/// Whether a client was asked for its version before it was packed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VersionCheck {
+    /// It was, and it is the one of the workspace.
+    Passed,
+    /// It is for another kind of Mac, and does not run on this one.
+    DoesNotRun,
+    /// The order was not to start it.
+    NotStarted,
+}
+
 /// The kind of Mac an executable is built for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Processor {
@@ -58,9 +69,8 @@ impl Processor {
 }
 
 /// Asks the executable `client` for its version, which has to be the one of
-/// the workspace. `false` when it is for another kind of Mac and does not run
-/// on this one: then nobody knows.
-pub fn ask_version(client: &Path, processor: Processor) -> Result<bool, ReleaseError> {
+/// the workspace.
+pub fn ask_version(client: &Path, processor: Processor) -> Result<VersionCheck, ReleaseError> {
     // Never one of that name somewhere else.
     let client = client.canonicalize().map_err(file(client))?;
     let answer = Command::new(&client)
@@ -69,13 +79,13 @@ pub fn ask_version(client: &Path, processor: Processor) -> Result<bool, ReleaseE
         .output();
     let output = match answer {
         Ok(output) => output,
-        Err(_) if processor.platform() != PLATFORM => return Ok(false),
+        Err(_) if processor.platform() != PLATFORM => return Ok(VersionCheck::DoesNotRun),
         Err(error) => return Err(file(&client)(error)),
     };
     let said = String::from_utf8_lossy(&output.stdout);
     let wanted = format!("Parties {VERSION}");
     if said.trim() == wanted {
-        return Ok(true);
+        return Ok(VersionCheck::Passed);
     }
     Err(ReleaseError::refused(format!(
         "{} is not the client of this version: asked for it, it says \"{}\" and not \"{wanted}\"",

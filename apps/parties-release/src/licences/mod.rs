@@ -78,6 +78,16 @@ impl Product {
         }
     }
 
+    /// The names of the bills of materials of its programs, in `version` for
+    /// `target`.
+    #[must_use]
+    pub fn bill_names(self, version: &str, target: &str) -> Vec<String> {
+        let programs = self.builds(target).iter().copied().flatten();
+        programs
+            .map(|program| bill_name(program, version, target))
+            .collect()
+    }
+
     /// Its programs for `target`, in the groups they are built in: cargo
     /// turns on the features of a crate that any program of one build asks
     /// for.
@@ -109,6 +119,11 @@ impl Product {
             ]],
         }
     }
+}
+
+/// The file of the bill of materials of `program`.
+fn bill_name(program: &Program, version: &str, target: &str) -> String {
+    format!("{}-{version}-{target}.cdx.json", program.binary)
 }
 
 /// Whether programs for `target` run on a system of Apple's.
@@ -145,7 +160,7 @@ pub fn papers(product: Product, target: &str) -> Result<Papers, ReleaseError> {
             let parts = collect::parts(&of_program, &toolchain)?;
             let version = of_program.version_of(program.package)?;
             boms.push((
-                format!("{}-{version}-{target}.cdx.json", program.binary),
+                bill_name(program, version, target),
                 sbom::write(program, target, &of_program, &parts)?,
             ));
         }

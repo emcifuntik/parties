@@ -23,6 +23,7 @@ use parties_ui::model::{Onboarding, Prompt, ShellState, UpdateChannel, UpdateSta
 use parties_update::feed::{Feed, FeedError};
 use parties_update::{Channel, Manifest, Package, ReleaseSecret, SignedAt, parse_version};
 use sha2::{Digest as _, Sha256};
+use support::scripted::ScriptedServer;
 use support::{TestServer, Wire, settled, setup, shows, soon, start, until};
 
 const PLATFORM: &str = "test-platform";
@@ -463,6 +464,53 @@ async fn a_call_is_ended_by_the_user_alone() {
     assert_eq!(fakes.installer.started().len(), 1);
     soon(shell.stop()).await;
     server.shutdown().await;
+}
+
+/// The server has let the user into the room, and has not said yet that they
+/// are in it: the window shows no room, and asks about the call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_agreed_to_leave_a_room_that_is_not_on_show_yet_has_agreed() {
+    support::log_dir();
+    let server = ScriptedServer::start();
+    let releases = Releases::new();
+    releases.publish(Channel::Stable, "2.0.1");
+    let data = tempfile::tempdir().expect("a directory");
+    let fakes = Fakes::new();
+    let shell = start(releases.setup(data.path()), &fakes).await;
+    let model = shell.model();
+    let link = server.link.clone();
+    join_a_party(&shell, &link).await;
+    let mut session = server.session().await;
+    shows_update(&shell, &ready("2.0.1")).await;
+
+    model.dispatch(Command::JoinRoom(model.snapshot().voice_rooms[0].id));
+    session.let_into_the_room().await;
+    let core = shell.core().expect("the shell is running");
+    until("the call", || core.is_in_call()).await;
+    assert!(model.snapshot().me.room.is_none());
+    assert_eq!(shell.handover(Handover::Close), Answer::Busy);
+
+    fakes.installer.held.store(true, Ordering::Release);
+    model.dispatch(Command::RestartToUpdate);
+    shows(&model, "the question", |state| {
+        matches!(state.prompt, Some(Prompt::Confirm(_)))
+    })
+    .await;
+    model.dispatch(Command::AcceptPrompt);
+    until("the installation", || fakes.installer.is_busy()).await;
+    // The room shows while the update is being installed. It is the one the
+    // user was asked about, and not one they joined since.
+    session.say_who_is_in_the_room().await;
+    shows(&model, "the room", |state| state.me.room.is_some()).await;
+    fakes.installer.held.store(false, Ordering::Release);
+    until("the client ends", || {
+        shell.run_ui();
+        fakes.window.has_quit()
+    })
+    .await;
+    assert_eq!(fakes.installer.started().len(), 1);
+    drop(core);
+    soon(shell.stop()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

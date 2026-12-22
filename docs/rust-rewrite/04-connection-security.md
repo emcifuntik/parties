@@ -426,9 +426,11 @@ address is compiled in and redirects are not followed. The package is
 fetched into a private directory, and the installer is hashed again through
 a handle that keeps others from writing it, and started while that handle
 is held. A build that names a publisher asks Windows on the same file who
-signed it, and whether the certificate was revoked. No build names one
-yet: the certificates of 1.x exist, and the releases of 2.0 are not
-connected to them (decision D-17).
+signed it, and whether the certificate was revoked. The workflow that makes
+the packages names the publisher in every client with an updater, and signs
+with the certificates of 1.x, in jobs that compile nothing and do not start
+the client ([11](11-quality-and-release.md) section 5.7, which also says what
+is left of that risk). It was never run.
 
 **The macOS client of 2.0** keeps the same rules with the same manifest and
 the same key. A Mac has no handle that keeps others from writing a file, so

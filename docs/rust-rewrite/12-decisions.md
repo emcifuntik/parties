@@ -344,11 +344,11 @@ on 2026-12-22 and has not decided. The proposal before it was Sparkle.
 - **Trust.** The manifest is signed with an Ed25519 release key that is
   separate from code signing; its public half is compiled into the client.
   Every rule of [11](11-quality-and-release.md) section 6 holds.
-- **Authenticode and the Developer ID are not connected yet.** The
-  certificates and the secrets exist: the releases of 1.x are signed with them
-  on both systems. The workflow that makes the packages of the 2.0 client is
-  still to come, and signing and notarising such a client was not tried. The
-  signature has one place in the release command, and a client checks
+- **Authenticode and the Developer ID are those of 1.x.** The workflow
+  `client-packages.yml` signs with the same certificates and secrets on both
+  systems, and never in a job that compiles
+  ([11](11-quality-and-release.md) section 5.7). It is written and was never
+  run: signing and notarising a 2.0 client was not tried. A client checks
   the publisher only when its build names the one it expects: the name in the
   certificate, or on a Mac the developer team.
 - **Settings of a build.** The address of the feed and the public release
