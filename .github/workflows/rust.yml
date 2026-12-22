@@ -37,6 +37,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+defaults:
+  run:
+    # With `pipefail`, on every system.
+    shell: bash
+
 jobs:
   format:
     runs-on: ubuntu-latest
@@ -80,8 +85,16 @@ jobs:
           key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: rust-${{ matrix.os }}-
       - name: Clippy
-        run: cargo clippy ${{ matrix.packages }} --all-targets --locked --keep-going -- -D warnings
+        id: clippy
+        run: cargo clippy ${{ matrix.packages }} --all-targets --locked --keep-going -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
+      - name: What clippy found
+        if: ${{ failure() && steps.clippy.outcome == 'failure' }}
+        run: python3 .github/scripts/annotate.py Clippy "$RUNNER_TEMP/clippy.log"
       # Also when clippy found something: one run says all there is to fix.
       - name: Test
         if: ${{ !cancelled() }}
-        run: cargo test ${{ matrix.packages }} --locked --no-fail-fast
+        id: test
+        run: cargo test ${{ matrix.packages }} --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: What the tests found
+        if: ${{ failure() && steps.test.outcome == 'failure' }}
+        run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/test.log"

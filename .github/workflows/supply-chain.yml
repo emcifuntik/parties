@@ -47,4 +47,9 @@ jobs:
       - name: cargo-deny
         if: steps.tool.outputs.cache-hit != 'true'
         run: cargo install cargo-deny --version 0.22.3 --locked
-      - run: cargo deny --locked check
+      - name: Check
+        shell: bash
+        run: cargo deny --locked check 2>&1 | tee "$RUNNER_TEMP/deny.log"
+      - name: What it found
+        if: failure()
+        run: python3 .github/scripts/annotate.py cargo-deny "$RUNNER_TEMP/deny.log"
