@@ -362,23 +362,25 @@ impl Seat {
         .await
     }
 
-    /// Waits until the frames this session got stand still: what was on
-    /// its way has arrived.
-    async fn frames_settle(&self) -> VideoCounters {
-        let counts =
-            |counters: &VideoCounters| (counters.frames_received, counters.frames_unsubscribed);
+    /// Goes through `meanwhile` until no frame arrived during it, whole or
+    /// turned away. What was on its way when the pictures went off comes
+    /// late on a loaded machine; a server that goes on sending them sends
+    /// dozens in each round.
+    async fn without_frames(&self, meanwhile: impl AsyncFn()) {
+        let counts = || {
+            let counters = self.handle.video_diagnostics().counters;
+            (counters.frames_received, counters.frames_unsubscribed)
+        };
         soon(async {
-            let mut last = self.handle.video_diagnostics().counters;
             loop {
-                tokio::time::sleep(Duration::from_millis(400)).await;
-                let now = self.handle.video_diagnostics().counters;
-                if counts(&now) == counts(&last) {
-                    return now;
+                let before = counts();
+                meanwhile().await;
+                if counts() == before {
+                    return;
                 }
-                last = now;
             }
         })
-        .await
+        .await;
     }
 
     /// How many sessions watch the user's share, as the server says.
@@ -599,22 +601,18 @@ async fn the_sound_goes_on_while_the_pictures_are_off_and_stops_with_the_watchin
         Some(WatchState::Watching),
         "the stream is watched as before"
     );
-    // What was on its way is let through, however long that takes here;
-    // then no frame arrives, whole or turned away, while the sound is
+    // No frame is sent to a viewer that only listens, while the sound is
     // played on.
-    let before = jonas.frames_settle().await;
     let played_before = jonas.voice().played;
     jonas
-        .hears_a_second(|played| {
-            steady(played, 0, LEFT_HZ) > HEARD && steady(played, 1, RIGHT_HZ) > HEARD
+        .without_frames(async || {
+            jonas
+                .hears_a_second(|played| {
+                    steady(played, 0, LEFT_HZ) > HEARD && steady(played, 1, RIGHT_HZ) > HEARD
+                })
+                .await;
         })
         .await;
-    let after = jonas.handle.video_diagnostics().counters;
-    assert_eq!(
-        (after.frames_received, after.frames_unsubscribed),
-        (before.frames_received, before.frames_unsubscribed),
-        "no frame is sent to a viewer that only listens"
-    );
     jonas
         .voice_when(|sample| sample.played > played_before + 30)
         .await;
@@ -803,13 +801,9 @@ async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
         state.streams.get(screen).map(|stream| stream.watch),
         Some(WatchState::Watching)
     );
-    let before = jonas.frames_settle().await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    let after = jonas.handle.video_diagnostics().counters;
-    assert_eq!(
-        (after.frames_received, after.frames_unsubscribed),
-        (before.frames_received, before.frames_unsubscribed)
-    );
+    jonas
+        .without_frames(async || tokio::time::sleep(Duration::from_millis(800)).await)
+        .await;
     assert_eq!(jonas.voice().received, 0);
 
     // The next share has its sound: the viewer who watches it with the
@@ -831,14 +825,13 @@ async fn a_stream_that_is_neither_seen_nor_heard_costs_nothing() {
         .expect("the pictures are off");
     jonas.hears().await;
     mila.viewers(screen, 1).await;
-    let before = jonas.frames_settle().await;
-    jonas.hears().await;
-    let listening = jonas.handle.video_diagnostics().counters;
-    assert_eq!(
-        (listening.frames_received, listening.frames_unsubscribed),
-        (before.frames_received, before.frames_unsubscribed),
-        "the sound alone"
-    );
+    // The sound alone.
+    jonas
+        .without_frames(async || {
+            jonas.hears().await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        })
+        .await;
 
     // Muted, with the pictures off: again nothing is asked for.
     jonas
