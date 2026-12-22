@@ -148,8 +148,12 @@ tauri-winrt-notification = "0.7"
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.
 parties-l10n-build = { path = "../../crates/parties-l10n-build" }
+# The version resource and the icon of the executable on Windows.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
 
 [dev-dependencies]
+# Reads those resources back from the executable.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
 # The digests of the releases the updater's test publishes.
 sha2 = { version = "0.11", default-features = false }
 # The wiring test runs the composition against a real server in the same

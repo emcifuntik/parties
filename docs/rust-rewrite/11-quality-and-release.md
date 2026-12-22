@@ -126,6 +126,7 @@ and runs in every test run from then on.
 | Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover; a schedule against the lockfile of the last release is still to be added when there is one |
 | Dependency review | New direct dependencies are justified in the change that adds them; prefer widely used crates; avoid build scripts that download |
 | Build provenance | Release builds run only from protected tags in an isolated job; actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
+| Licence notices and bill of materials | Made from the crates that are linked, for every package and program: section 5.4. A crate without its licence text fails the tests of `parties-release` |
 | Embedded dependency list | Release binaries embed their dependency versions so an installed binary can be audited |
 | Reproducibility | The server binary and container image aim to be reproducible from the tag |
 
@@ -153,6 +154,7 @@ One file, `Parties-<version>-windows-x86_64-setup.exe`
 |---|---|
 | Where | `%LOCALAPPDATA%\Programs\Parties`, for one user, without elevation |
 | What it registers | A start menu shortcut, the `parties://` scheme, an entry in "Installed apps". Starting with the system is the client's own setting: the installer passes the choice on |
+| What is installed | The client, `uninstall.exe`, the icon, `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt` |
 | While the client runs | It asks the client to close through the single-instance pipe and waits. It never ends a process; a client in a call refuses, and the installer says so |
 | Interrupted | Every new file is first written next to its place and checked. Then each takes its place in one step of the file system, the client itself last, so that at any moment either the old or the new client is there whole. Running the installer again finishes what was interrupted |
 | Removal | `uninstall.exe`, from "Installed apps". It removes what was installed. The user's data (identity, parties, settings) stays unless the user says otherwise |
@@ -181,6 +183,9 @@ It prints the public half, which is not a secret: every build is given it.
    ```powershell
    cargo run --release -p parties-release -- windows --out dist --feed https://<host>/<folder> --key <public key>
    ```
+
+   It puts the installer into `dist`, and beside it the bills of materials
+   of the client and of the installer (`*.cdx.json`), to publish with it.
 
 3. Where the release key is, sign the manifests. The program and the
    installer are all this needs, not the sources. A release for everybody
@@ -230,8 +235,8 @@ installer. `--publisher <name>` then makes the client expect that name of
 every later update: a client built with it cannot be updated by an installer
 without a signature, or with a certificate in another name.
 
-**Not done yet:** the licence notices of the Rust dependencies are not put
-into the package (section 10); only the project's own licence is.
+**Not done yet:** the client has no "About" page, so the notices are reached
+in its folder only.
 
 ### 5.3 Server packages
 
@@ -242,17 +247,59 @@ by hand) and publishes nothing: the results are artifacts of the run. State
 | Job | What it does |
 |---|---|
 | `version` | Fails when the tag names another version than the workspace's `Cargo.toml`, so that a package and `parties-server --version` agree |
-| `linux` | On x86-64 and arm64, in a Debian 12 container (the oldest glibc the packages are for): tests, builds, `cargo-deb` and `cargo-generate-rpm` (pinned; their metadata is in `apps/parties-serverd/Cargo.toml`), checksums |
+| `linux` | On x86-64 and arm64, in a Debian 12 container (the oldest glibc the packages are for): tests, builds, the licence notices and bills of materials (section 5.4), `cargo-deb` and `cargo-generate-rpm` (pinned; their metadata is in `apps/parties-serverd/Cargo.toml`), checksums |
 | `debian-package` | Installs the `.deb` on a machine with systemd, runs the server under its unit, manages it with `partiesctl --local`, runs the offline commands as `root`, installs again, removes, purges |
 | `fedora-package` | Installs and removes the `.rpm` in a Fedora container, without systemd |
 | `container` | Builds the image, runs it read-only and without capabilities until its health check passes, stops it, saves it as a file |
 | `windows` | Tests and builds with the C runtime linked in (no Visual C++ redistributable is needed), and makes the zip with a checksum |
 
+Every one of them carries `LICENSE` (the `.deb` as its `copyright` file) and
+`THIRD-PARTY-NOTICES.txt`; the bills of materials are among the results, in
+the checksums too. The container image has one library of Debian beside the
+programs, `libasound`, under the LGPL 2.1: its notice, the licence and the
+address of its source package are in `/usr/share/doc/libasound2`.
+
 Still missing from the table above: signatures (Authenticode for the zip, a
-key for packages and image), a place to publish to, the software bill of
-materials, and the licence notices of the dependencies in the packages. The
-actions are named by version as in the other workflows, not pinned by
-commit as section 4 asks.
+key for packages and image) and a place to publish to. The actions are named
+by version as in the other workflows, not pinned by commit as section 4
+asks.
+
+### 5.4 Licence notices and bills of materials
+
+```sh
+cargo run -p parties-release -- licences <client|server> --out <folder> [--target <triple>]
+```
+
+writes `THIRD-PARTY-NOTICES.txt` for the package and
+`<program>-<version>-<target>.cdx.json` for each program in it, a software
+bill of materials in the form of CycloneDX 1.6. The command `windows` does it
+by itself, before it builds; the workflow and the `Dockerfile` of the server
+call it. It needs cargo, the sources cargo has, and nothing else.
+
+| Question | Answer |
+|---|---|
+| Which crates | What `cargo tree` says is linked into the programs of the package, for the target, with the features of that build. Not what only a test, a build script or a macro needs. `cargo metadata` alone would name more, because it puts the features of the whole workspace together |
+| Which texts | Every licence, copyright, notice and patent file in the sources of the crate, those of C code it compiles in included; without its tests and examples, and without the GPL where a permissive licence is offered beside it. A text that several share stands once |
+| When a text is missing | The text is recognised, not the name of its file. When the texts of a crate do not cover the licence it declares, the command fails and names the crate |
+| What helps then | The table `WITHOUT_TEXT` in `apps/parties-release/src/licences/known.rs`: the standard text of one of the declared licences, with the copyright line of the project's repository, or its authors where it has none. An entry that is no longer needed fails too |
+| What no crate declares | The table `WORKS` beside it: SQLite, OpenH264, Opus, BoringSSL, the code that was translated to Rust, the vendor headers, the icons, the word list, the sounds. **Whoever adds a crate or a file that brings in something of others adds a line there**: nothing finds it out |
+| The standard library of Rust | From the statement that comes with the toolchain (`COPYRIGHT-library.html`), which covers it on every system |
+| The same twice | No time, no serial number, everything sorted: the same lockfile and toolchain give the same bytes |
+
+The tests of `parties-release` make the files of every package and check
+them, the structure of the bills of materials included, so a change of the
+dependencies that lacks a text fails there and not in a release.
+
+### 5.5 What Windows shows about an executable
+
+`parties.exe`, `parties-setup.exe` (also as `uninstall.exe`),
+`parties-server.exe` and `partiesctl.exe` have a version resource: product,
+description, version of the workspace, the copyright line of `LICENSE`,
+original file name. The client and its installer have the icon
+`apps/parties-setup/res/parties.ico`. The build scripts put them in through
+`crates/parties-resources-build`, which writes the compiled resource file
+itself, so no resource compiler is needed. The test `resources` of each
+program reads the built executable back.
 
 ## 6. Update channel
 

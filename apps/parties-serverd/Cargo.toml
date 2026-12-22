@@ -45,7 +45,13 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 # `widestring`, all of them permissive too).
 windows-service = "0.8.1"
 
+[build-dependencies]
+# The version resource of the executable on Windows.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+
 [dev-dependencies]
+# Reads that resource back from the executable.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
 # The test of `partiesctl --local` against this executable reads what
 # `partiesctl --json` prints (MIT OR Apache-2.0).
 serde_json = { version = "1", default-features = false, features = ["std"] }
@@ -54,7 +60,8 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 # .github/workflows/server-packages.yml, from binaries that are built
 # already. The files are in packaging/server; paths are relative to this
 # file, but for the two scripts of the .rpm, which are relative to the
-# directory the tool runs in.
+# directory the tool runs in. The notices in target/licences are made first:
+#   cargo run -p parties-release -- licences server --out target/licences
 [package.metadata.deb]
 name = "parties-server"
 maintainer = "The Parties project <https://github.com/emcifuntik/parties/issues>"
@@ -78,6 +85,7 @@ assets = [
     # Under /etc, so a file whose changes an upgrade keeps.
     ["../../packaging/server/server.toml", "etc/parties/server.toml", "644"],
     ["../../docs/self-hosting.md", "usr/share/doc/parties-server/", "644"],
+    ["../../target/licences/THIRD-PARTY-NOTICES.txt", "usr/share/doc/parties-server/", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -96,4 +104,5 @@ assets = [
     { source = "../../packaging/server/server.toml", dest = "/etc/parties/server.toml", mode = "644", config = "noreplace" },
     { source = "../../docs/self-hosting.md", dest = "/usr/share/doc/parties-server/self-hosting.md", mode = "644", doc = true },
     { source = "../../LICENSE", dest = "/usr/share/licenses/parties-server/LICENSE", mode = "644" },
+    { source = "../../target/licences/THIRD-PARTY-NOTICES.txt", dest = "/usr/share/licenses/parties-server/THIRD-PARTY-NOTICES.txt", mode = "644" },
 ]

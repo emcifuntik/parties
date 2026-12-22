@@ -4,6 +4,8 @@
 *
 !Cargo.toml
 !Cargo.lock
+!LICENSE
 !apps
 !crates
+!l10n
 !sounds

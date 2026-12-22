@@ -39,7 +39,13 @@ getrandom = { version = "0.4", default-features = false }
 # Typed errors.
 thiserror = { version = "2", default-features = false, features = ["std"] }
 
+[build-dependencies]
+# The version resource of the executable on Windows.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+
 [dev-dependencies]
+# Reads that resource back from the executable.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
 # The real server, in process: the end-to-end tests run against what a
 # server really answers.
 parties-server = { path = "../../crates/parties-server" }

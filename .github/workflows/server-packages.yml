@@ -72,9 +72,15 @@ jobs:
         run: |
           cargo install cargo-deb --version 3.8.0 --locked
           cargo install cargo-generate-rpm --version 0.21.1 --locked
-      - name: Packages
+      # The licences of what is compiled in, for the packages, and a software
+      # bill of materials for each program, to publish beside them.
+      - name: Licences
         run: |
           mkdir -p dist
+          cargo run --locked -p parties-release -- licences server --out target/licences
+          cp target/licences/*.cdx.json dist/
+      - name: Packages
+        run: |
           cargo deb -p parties-serverd --no-build --no-strip --output dist/
           cargo generate-rpm -p apps/parties-serverd --output dist/
           cd dist
@@ -105,6 +111,7 @@ jobs:
           name: parties-server-linux-${{ matrix.arch }}
       - name: Install
         run: |
+          dpkg-deb --contents ./*.deb | grep -F /usr/share/doc/parties-server/THIRD-PARTY-NOTICES.txt
           sudo apt-get update
           sudo apt-get install -y ./*.deb
           systemd-analyze verify /usr/lib/systemd/system/parties-server.service
@@ -160,6 +167,7 @@ jobs:
         with:
           name: parties-server-linux-x86_64
       - run: |
+          rpm -qlp ./*.rpm | grep -F /usr/share/licenses/parties-server/THIRD-PARTY-NOTICES.txt
           dnf install -y ./*.rpm
           id parties
           test "$(stat -c '%U %a' /var/lib/parties)" = "parties 700"
@@ -198,6 +206,10 @@ jobs:
           test "$state" = healthy
           docker exec server partiesctl --version
           docker exec server parties-server backup
+          docker cp server:/usr/share/doc - | tar -t > documents
+          for file in parties-server/THIRD-PARTY-NOTICES.txt libasound2/copyright libasound2/LGPL-2.1; do
+            grep -F "$file" documents
+          done
           docker stop server
           test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
       - run: docker save "$IMAGE" | gzip > parties-server-image-${{ matrix.arch }}.tar.gz
@@ -222,6 +234,8 @@ jobs:
         run: cargo test --locked -p parties-serverd -p partiesctl
       - name: Build
         run: cargo build --release --locked -p parties-serverd -p partiesctl
+      - name: Licences
+        run: cargo run --locked -p parties-release -- licences server --out target/licences
       # Not signed: the certificate is not in this workflow.
       - name: Zip
         shell: pwsh
@@ -229,11 +243,15 @@ jobs:
           $name = "parties-server-${{ needs.version.outputs.version }}-windows-x86_64"
           New-Item -ItemType Directory -Path "dist/$name" | Out-Null
           Copy-Item target/release/parties-server.exe, target/release/partiesctl.exe,
-            packaging/server/server.toml, docs/self-hosting.md, LICENSE "dist/$name"
+            packaging/server/server.toml, docs/self-hosting.md, LICENSE,
+            target/licences/THIRD-PARTY-NOTICES.txt "dist/$name"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
           Remove-Item -Recurse "dist/$name"
-          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Out-File -Encoding ascii "dist/SHA256SUMS-windows"
+          Copy-Item target/licences/*.cdx.json dist
+          $sums = Get-ChildItem dist | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          }
+          $sums | Out-File -Encoding ascii "dist/SHA256SUMS-windows"
       - uses: actions/upload-artifact@v7
         with:
           name: parties-server-windows-x86_64

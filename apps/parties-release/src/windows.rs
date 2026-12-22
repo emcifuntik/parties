@@ -4,8 +4,10 @@
 //! 2. The program that removes it is built: the installer without a
 //!    package.
 //! 3. Both are signed ([`authenticode`]).
-//! 4. They are packed, with the icon and the licence.
+//! 4. They are packed, with the icon, the licence and the notices of what
+//!    other people wrote ([`crate::licences`]).
 //! 5. The installer is built around the package, and signed.
+//! 6. The bills of materials are put beside it.
 //!
 //! The executables carry the C runtime: a machine without the Visual C++
 //! redistributable runs them.
@@ -23,9 +25,11 @@ use parties_update::manifest::MAX_PACKAGE_LEN;
 use parties_update::{UpdateConfig, Version};
 
 use crate::feed::package_name;
-use crate::{ReleaseError, file};
+use crate::licences::{self, NOTICES_FILE, Product};
+use crate::{ReleaseError, cargo, file, source_root};
 
-const TARGET: &str = "x86_64-pc-windows-msvc";
+/// The target the client is built for.
+pub const TARGET: &str = "x86_64-pc-windows-msvc";
 const PLATFORM: &str = "windows-x86_64";
 /// Names the package to the build script of the installer.
 const PACKAGE_VARIABLE: &str = "PARTIES_SETUP_PACKAGE";
@@ -101,13 +105,7 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
             "the Windows installer is built on Windows",
         ));
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .canonicalize()
-        .map_err(file(Path::new(env!("CARGO_MANIFEST_DIR"))))?;
-    // `cmd` and some tools do not take the long form of a path.
-    let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+    let root = source_root()?;
     let target =
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let target = std::path::absolute(&target).map_err(file(&target))?;
@@ -121,10 +119,9 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
         (KEY_VARIABLE, given(&order.key)),
         (PUBLISHER_VARIABLE, given(&order.publisher)),
     ];
-    let cargo = |package: &str, variables: &[(&str, OsString)]| -> Result<(), ReleaseError> {
-        let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    let build = |package: &str, variables: &[(&str, OsString)]| -> Result<(), ReleaseError> {
+        let mut command = cargo(&root);
         command
-            .current_dir(&root)
             .args(["build", "--locked", "--release", "--package", package])
             // With a target named, the flags below are not those of build
             // scripts and macros.
@@ -139,7 +136,10 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
         run(&mut command)
     };
 
-    cargo(
+    // Before the hours of building: a crate without its licence text ends it.
+    let papers = licences::papers(Product::Client, TARGET)?;
+
+    build(
         "parties-desktop",
         &updater
             .iter()
@@ -148,7 +148,7 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
     )?;
     let client = work.join(CLIENT_EXE);
     copy(&built(CLIENT_EXE), &client)?;
-    cargo("parties-setup", &[])?;
+    build("parties-setup", &[])?;
     let uninstall = work.join(UNINSTALL_EXE);
     copy(&built("parties-setup.exe"), &uninstall)?;
     authenticode(order, &client)?;
@@ -166,6 +166,7 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
                 &read(&root.join("apps/parties-setup/res/parties.ico"))?,
             ),
             ("LICENSE.txt", &read(&root.join("LICENSE"))?),
+            (NOTICES_FILE, papers.notices.as_bytes()),
         ],
     )
     .map_err(|error| ReleaseError::refused(error.to_string()))?;
@@ -177,7 +178,7 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
     let package_file = work.join("package");
     fs::write(&package_file, package).map_err(file(&package_file))?;
 
-    cargo(
+    build(
         "parties-setup",
         &[(PACKAGE_VARIABLE, package_file.into_os_string())],
     )?;
@@ -190,6 +191,10 @@ pub fn build(order: &Order) -> Result<PathBuf, ReleaseError> {
         return Err(ReleaseError::refused(format!(
             "the installer has {length} bytes: more than a client fetches"
         )));
+    }
+    for (name, bill) in &papers.boms {
+        let path = order.out.join(name);
+        fs::write(&path, bill).map_err(file(&path))?;
     }
     Ok(setup)
 }

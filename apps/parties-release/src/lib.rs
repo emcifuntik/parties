@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `keygen`, `public-key` | [`key`] | On the machine that keeps the release key |
 //! | `windows` | [`windows`] | On a Windows build machine, without the release key |
+//! | `licences` | [`licences`] | Where the sources are: a workflow, or an image being built |
 //! | `manifest`, `verify` | [`feed`] | Where the release key is; `verify` anywhere |
 //!
 //! The release key and the build do not meet: the build needs the public
@@ -14,9 +15,11 @@
 pub mod cli;
 pub mod feed;
 pub mod key;
+pub mod licences;
 pub mod windows;
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Why a command did not do what it was asked.
 #[derive(Debug, thiserror::Error)]
@@ -44,4 +47,26 @@ impl ReleaseError {
 fn file(path: &Path) -> impl FnOnce(std::io::Error) -> ReleaseError {
     let path = path.to_owned();
     move |error| ReleaseError::File { path, error }
+}
+
+/// The root of the source tree this program was built from.
+fn source_root() -> Result<PathBuf, ReleaseError> {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = here
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .map_err(file(here))?;
+    // `cmd` and some tools do not take the long form of a path.
+    Ok(PathBuf::from(
+        root.to_string_lossy().trim_start_matches(r"\\?\"),
+    ))
+}
+
+/// The cargo this program was started by, or the one on the path, at work
+/// in `root`.
+fn cargo(root: &Path) -> Command {
+    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.current_dir(root);
+    command
 }

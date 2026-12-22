@@ -66,6 +66,7 @@ crates/
   parties-ui/              views and view models
   parties-l10n/            the texts at run time: the language in use, the formatting
   parties-l10n-build/      for build scripts: checks the Fluent files, makes a function per message
+  parties-resources-build/ for build scripts: version and icon of a Windows executable
   parties-update/          signed releases: manifest, channels, download, installer package
   parties-server/          server library: admission, world state, SFU, storage, audit
   parties-testkit/         headless bot client, impairment socket, fixtures
@@ -73,7 +74,7 @@ crates/
 apps/
   parties-desktop/         Windows and macOS executable
   parties-setup/           Windows installer and uninstaller of the client
-  parties-release/         release command: installer build, release key, update manifests
+  parties-release/         release command: installer build, release key, update manifests, licence notices
   parties-ios/             static library plus the Xcode host project
   parties-serverd/         server executable (`parties-server`)
   partiesctl/              admin command-line client
@@ -100,6 +101,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-ui` | `parties-core`, lurq; beside the core, what the core's own interface names: `parties-store`, `parties-identity`, `parties-proto`, `parties-perm`, `parties-transport` (the reasons of a refusal only), tokio, `image` (the codecs lurq draws pictures with, to cut and encode the user's own picture) | Forbidden | Decision D-04. Everything but lurq and `parties-perm` is behind the feature `live`: without it the crate is the window on fixture data |
 | `parties-l10n` | fluent-bundle, unic-langid | Forbidden | Shared by the window, the desktop shell and the installer. Decision D-40 |
 | `parties-l10n-build` | fluent-syntax | Forbidden | A build dependency only; reads `l10n/` |
+| `parties-resources-build` | None | Forbidden | A build dependency; a test of each program reads the executable back with it. [11](11-quality-and-release.md) section 5.5 |
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer and the release command. Depends on no workspace crate. Decision D-17 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |

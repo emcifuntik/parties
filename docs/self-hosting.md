@@ -8,6 +8,12 @@ over.
 Nothing is published yet. The packages are results of the workflow
 `Server packages`; the container image is built from the source.
 
+The licences of the software of others that is in the server are in
+`THIRD-PARTY-NOTICES.txt`: in the zip, in `/usr/share/doc/parties-server`
+(`.deb` and container image) or in `/usr/share/licenses/parties-server`
+(`.rpm`). The files `*.cdx.json` beside the packages list every component of
+each program, for tools that look for known vulnerabilities.
+
 ## What you need
 
 - A computer that is on when your people want to talk: Windows 10 or later,

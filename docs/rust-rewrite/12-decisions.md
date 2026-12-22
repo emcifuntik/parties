@@ -359,7 +359,8 @@ headers carry an MIT notice, which `parties-amf` reproduces next to the
 declarations it derives from them; the same notice says that AMD grants no
 licence to the codec standards themselves. The three
 NVIDIA headers each carry the MIT licence, limited to that header; the notice
-ships with the wrapper (`crates/parties-nvcodec/LICENSE-NVIDIA`). Still to
+ships with the wrapper (`crates/parties-nvcodec/LICENSE-NVIDIA`, and
+`crates/parties-amf/LICENSE-AMD` for the other). Still to
 confirm before `parties-nvcodec` is published: the parts of the newer SDK
 that were added to `cuviddec.h` by hand, and the CUDA driver subset, which
 restates names and layouts of a header under NVIDIA's CUDA licence.
@@ -382,6 +383,25 @@ asks; the last is **for the owner to confirm**:
 | `to_method` | CC0-1.0 | `rav1d`, the AV1 decoder of the client |
 | `target-lexicon` | Apache-2.0 WITH LLVM-exception | Only while building the client on Linux, which is not shipped |
 | `option-ext` | MPL-2.0 (weak copyleft, for changes of its own files) | `tray-icon` on Linux only: a client that is not shipped |
+
+Every package carries the licence texts of what is in it, and each program
+has a bill of materials: [11](11-quality-and-release.md) section 5.4. What
+that work found on 2026-12-22, **for the owner to confirm**:
+
+- **Sounds.** Two of the twelve cues are exactly what the synthesiser of
+  `sounds/generate.py` makes. The other ten were made another way; the script
+  names the Fluid (R3) SoundFont (MIT) as its default instruments, so the
+  notices name it. Which one was used is written nowhere.
+- **`parties.ico`.** Taken as the project's own work; nothing in the
+  repository says who drew it.
+- **AV1.** The patent licence of the Alliance for Open Media asks to be given
+  with every implementation, and is in the notices with the decoder.
+- **`libasound` in the container image** is under the LGPL 2.1. The image
+  names the source package at Debian; whether that is enough, or the project
+  must offer the source itself, is open. It goes away when `partiesctl` is
+  built without the audio devices, which it does not use.
+- **Fonts.** None is built into the client but the icon font of lurq, which
+  its author draws and gives under the MIT licence with the toolkit.
 
 ### D-19 — Codec negotiation
 **Proposed:** participants advertise what they can decode; the publisher

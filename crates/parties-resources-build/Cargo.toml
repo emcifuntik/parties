@@ -1,0 +1,11 @@
+[package]
+name = "parties-resources-build"
+description = "Puts the version resource and the icon into a Windows executable, in the build script of the program, and reads them back in its tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

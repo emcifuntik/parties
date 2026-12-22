@@ -22,7 +22,10 @@ COPY . .
 
 # What the runtime image gets is laid out in /out. libasound is the one
 # library of partiesctl that the runtime image does not have; it goes where
-# the image keeps the libraries of its architecture.
+# the image keeps the libraries of its architecture. It is under the LGPL,
+# which asks for its notice, its licence and a way to its source. The
+# licences of what is compiled into the two programs are in
+# THIRD-PARTY-NOTICES.txt.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     set -eu; \
@@ -32,7 +35,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     library="$(ldd target/release/partiesctl | awk '$1 == "libasound.so.2" { print $3 }')"; \
     directory="/out/usr/lib/$(gcc -print-multiarch)"; \
     mkdir -p "$directory"; \
-    cp -L "$library" "$directory/libasound.so.2"
+    cp -L "$library" "$directory/libasound.so.2"; \
+    documents=/out/usr/share/doc; \
+    mkdir -p "$documents/libasound2"; \
+    cp -L /usr/share/doc/libasound2/copyright /usr/share/common-licenses/LGPL-2.1 "$documents/libasound2/"; \
+    dpkg-query -W -f 'https://snapshot.debian.org/package/${source:Package}/${source:Version}/\n' libasound2 \
+        > "$documents/libasound2/source.txt"; \
+    cargo run --locked -p parties-release -- licences server --out /tmp/licences; \
+    mkdir -p "$documents/parties-server"; \
+    cp LICENSE /tmp/licences/THIRD-PARTY-NOTICES.txt "$documents/parties-server/"
 
 # glibc, the C runtime and CA certificates; no shell and no package manager.
 FROM gcr.io/distroless/cc-debian12:nonroot

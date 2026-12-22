@@ -3544,6 +3544,7 @@ dependencies = [
  "parties-l10n",
  "parties-l10n-build",
  "parties-proto",
+ "parties-resources-build",
  "parties-server",
  "parties-store",
  "parties-transport",
@@ -3704,11 +3705,17 @@ version = "0.0.0"
 dependencies = [
  "parties-setup",
  "parties-update",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.1+spec-1.1.0",
  "zeroize",
 ]
+
+[[package]]
+name = "parties-resources-build"
+version = "0.0.0"
 
 [[package]]
 name = "parties-server"
@@ -3739,6 +3746,7 @@ version = "0.0.0"
 dependencies = [
  "parties-identity",
  "parties-proto",
+ "parties-resources-build",
  "parties-server",
  "parties-transport",
  "serde_json",
@@ -3757,6 +3765,7 @@ version = "0.0.0"
 dependencies = [
  "parties-l10n",
  "parties-l10n-build",
+ "parties-resources-build",
  "parties-update",
  "tempfile",
  "thiserror 2.0.21",
@@ -3880,6 +3889,7 @@ dependencies = [
  "parties-identity",
  "parties-perm",
  "parties-proto",
+ "parties-resources-build",
  "parties-server",
  "parties-serverd",
  "parties-store",

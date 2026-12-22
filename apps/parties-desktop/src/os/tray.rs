@@ -14,8 +14,7 @@
 //!
 //! The entries say what they do, not what state the user is in, so the
 //! menu never has to be told about the engine. The icon is drawn here, a
-//! plain violet disc: the product's icon comes with the packaging of the
-//! executable.
+//! plain violet disc; the icon of the executable (`build.rs`) is another.
 
 use std::cell::RefCell;
 use std::sync::Arc;

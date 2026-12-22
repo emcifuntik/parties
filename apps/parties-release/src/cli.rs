@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use parties_update::{Channel, ReleaseKey, SignedAt};
 
+use crate::licences::{self, Product};
 use crate::windows::Order;
 use crate::{ReleaseError, feed, key, windows};
 
@@ -32,6 +33,13 @@ Makes a release of the Parties client.
         --publisher  The name in that certificate; the client then installs
                      nothing that is signed by another
 
+  parties-release licences <client|server> --out <DIR> [--target <TRIPLE>]
+      Write what a package has to say about the work of other people:
+      THIRD-PARTY-NOTICES.txt with the licences of all of it, and a software
+      bill of materials (CycloneDX) for each program. It fails, and names
+      the crate, when a licence has no text. The target is this machine's
+      unless another is named. The command `windows` does this by itself.
+
   parties-release manifest --secret <FILE> --out <DIR>
                            --channel <stable|beta> [--channel ...]
                            [--rollout <PERCENT>] <PACKAGE>...
@@ -54,6 +62,15 @@ pub enum Command {
     PublicKey(PathBuf),
     /// `windows`.
     Windows(Order),
+    /// `licences`.
+    Licences {
+        /// What is shipped.
+        product: Product,
+        /// What it is built for; this machine when not given.
+        target: Option<String>,
+        /// The folder the files are put into.
+        out: PathBuf,
+    },
     /// `manifest`.
     Manifest {
         /// The file of the release key.
@@ -197,6 +214,19 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
                 without_updates: given.one("--without-updates")?.is_some(),
             })
         }
+        "licences" => {
+            let mut given = Given::read(args, &["--target", "--out"], &[])?;
+            let (target, out) = (given.text("--target")?, given.needed("--out")?);
+            let name = given.only("product")?;
+            let Some(product) = name.to_str().and_then(Product::from_name) else {
+                return wrong("the product is client or server");
+            };
+            Command::Licences {
+                product,
+                target,
+                out,
+            }
+        }
         "manifest" => {
             let mut given =
                 Given::read(args, &["--secret", "--out", "--channel", "--rollout"], &[])?;
@@ -272,6 +302,17 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
                 "\nIt has no Authenticode signature: Windows warns whoever starts it."
             };
             format!("{}{signed}", setup.display())
+        }
+        Command::Licences {
+            product,
+            target,
+            out,
+        } => {
+            let target = target.clone().map_or_else(licences::host, Ok)?;
+            let papers = licences::papers(*product, &target)?;
+            let written = licences::write(&papers, out)?;
+            let written = written.iter().map(|path| path.display().to_string());
+            written.collect::<Vec<_>>().join("\n")
         }
         Command::Manifest {
             secret,
@@ -376,6 +417,22 @@ mod tests {
                 folder: "feed".into()
             })
         );
+        assert_eq!(
+            read(&["licences", "server", "--out", "dist"]),
+            Ok(Command::Licences {
+                product: Product::Server,
+                target: None,
+                out: "dist".into(),
+            })
+        );
+        assert_eq!(
+            read(&["licences", "client", "--target", "a-b-c", "--out", "dist"]),
+            Ok(Command::Licences {
+                product: Product::Client,
+                target: Some("a-b-c".to_owned()),
+                out: "dist".into(),
+            })
+        );
         assert_eq!(read(&["--help"]), Ok(Command::Help));
     }
 
@@ -423,6 +480,9 @@ mod tests {
                 "101",
                 "p",
             ],
+            &["licences", "--out", "dist"],
+            &["licences", "server"],
+            &["licences", "toaster", "--out", "dist"],
             &["verify", "feed"],
             &["verify", "feed", "--key", "00"],
         ] {

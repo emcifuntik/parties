@@ -1,6 +1,6 @@
 //! Makes the functions of the module `texts` from the Fluent files, puts
-//! the package of a release into the installer, and the manifest every
-//! Windows program with a task dialog needs.
+//! the package of a release into the installer, with the version, the icon
+//! and the manifest every Windows program with a task dialog needs.
 //!
 //! `PARTIES_SETUP_PACKAGE` names the file of the package
 //! (`parties_update::bundle`). Without it the executable carries none: that
@@ -10,12 +10,18 @@
 use std::path::Path;
 use std::{env, fs};
 
+use parties_resources_build::Program;
+
 const PACKAGE: &str = "PARTIES_SETUP_PACKAGE";
 
 fn main() {
     parties_l10n_build::generate("setup");
+    parties_resources_build::embed(&Program {
+        file: "parties-setup.exe",
+        description: "Parties Setup",
+        icon: Some("res/parties.ico"),
+    });
     println!("cargo:rerun-if-env-changed={PACKAGE}");
-    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=res/setup.manifest");
     let out = env::var_os("OUT_DIR").expect("cargo names the directory");
     let package = match env::var_os(PACKAGE).filter(|path| !path.is_empty()) {

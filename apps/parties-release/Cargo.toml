@@ -1,6 +1,6 @@
 [package]
 name = "parties-release"
-description = "Makes a release of the Parties 2.0 client: builds the Windows installer, makes the release key, and signs the update manifest."
+description = "Makes a release of Parties 2.0: the licence notices and bills of materials of every package, the Windows installer of the client, the release key, and the signed update manifest."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,6 +16,12 @@ workspace = true
 parties-update = { path = "../../crates/parties-update" }
 # What an installer takes as its package.
 parties-setup = { path = "../parties-setup" }
+# What `cargo metadata` answers, and the bills of materials (MIT OR
+# Apache-2.0).
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# `Cargo.lock`, for the digests of the crates (MIT OR Apache-2.0), with the
+# parser the server reads its configuration with.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # The digest of a package, the one of `parties-update` (MIT OR Apache-2.0).
 sha2 = { version = "0.11", default-features = false }
 # Typed errors (MIT OR Apache-2.0).

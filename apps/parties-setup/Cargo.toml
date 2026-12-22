@@ -66,7 +66,11 @@ windows = { version = "0.62", default-features = false, features = [
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.
 parties-l10n-build = { path = "../../crates/parties-l10n-build" }
+# The version resource and the icon of the executable on Windows.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
 
 [dev-dependencies]
+# Reads those resources back from the executable.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
 # A directory per test for the folders of the user.
 tempfile = "3"
