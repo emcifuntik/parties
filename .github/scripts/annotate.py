@@ -17,11 +17,21 @@ COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 # the list of the tests that failed.
 START = re.compile(r"^(error\b|---- .* stdout ----|test .* FAILED$|\s+\S+ \(signal|failures:$)")
 
+# A build script that failed says why some paragraphs further down, among
+# what it told cargo. It ends where cargo goes on.
+SCRIPT = "error: failed to run custom build command"
+TOLD = re.compile(r"^\s*(cargo:|[A-Z0-9_a-z]+ = (None|Some))")
+ON = re.compile(r"^(error|warning: build failed|\s+(Compiling|Checking|Building|Finished) )")
+
 
 def blocks(lines):
     """The paragraphs that begin with an error."""
     block = []
     for line in lines:
+        if block and block[0].startswith(SCRIPT) and not ON.match(line):
+            if line.strip() and not TOLD.match(line):
+                block.append(line)
+            continue
         if START.match(line):
             if block:
                 yield block
@@ -44,7 +54,14 @@ def main():
     title, path = sys.argv[1:3]
     with open(path, encoding="utf-8", errors="replace") as log:
         lines = [COLOUR.sub("", line.rstrip("\r\n")) for line in log]
-    found = list(dict.fromkeys("\n".join(block)[:LONGEST] for block in blocks(lines)))
+    found = []
+    for block in blocks(lines):
+        # The reason of a build script is at its end.
+        if len(block) > 45:
+            block = block[:5] + ["..."] + block[-40:]
+        text = "\n".join(block)[:LONGEST]
+        if text not in found:
+            found.append(text)
     if not found:
         found = ["\n".join(lines[-40:])[-LONGEST:]]
     pages = [""]

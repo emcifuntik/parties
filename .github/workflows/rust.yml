@@ -84,6 +84,18 @@ jobs:
             target
           key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: rust-${{ matrix.os }}-
+      # lurq 0.85 does not compile for macOS with its `image` feature: its
+      # renderer moves to a thread of its own and holds a CoreVideo texture,
+      # which nothing says may move. It may: a CoreFoundation object is
+      # released on any thread. Goes with the lurq that says so itself.
+      - name: lurq on macOS
+        if: runner.os == 'macOS'
+        run: |
+          cargo fetch --locked
+          file=$(ls ~/.cargo/registry/src/*/lurq-0.85.0/src/app/wgpu_render/mod.rs)
+          grep -q 'unsafe impl Send for CvMetalTexture' "$file" || printf '%s\n' \
+            '#[cfg(all(feature = "raster", any(target_os = "macos", target_os = "ios")))]' \
+            'unsafe impl Send for CvMetalTexture {}' >> "$file"
       - name: Clippy
         id: clippy
         run: cargo clippy ${{ matrix.packages }} --all-targets --locked --keep-going -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
