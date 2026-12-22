@@ -1,7 +1,7 @@
 //! Headless tests of the watched stream on the whole screen: the stream is
 //! all the window draws, what lies on it comes and goes with the pointer
 //! (fading, and with the pointer of the mouse itself), the cursor parking
-//! slot hides it all at once, and Escape and the button of the bar go
+//! slot hides it all for a pointer that rests there, and Escape and the button of the bar go
 //! back into the window.
 //!
 //! Making the window as large as its screen is the shell's part; what is
@@ -15,7 +15,7 @@ use common::{HEIGHT, Harness, WIDTH};
 use lurq::{layout::quad::QuadContent, node::CursorIcon};
 use parties_ui::{
     Command,
-    components::stream_view::FULLSCREEN_BAR_LINGER,
+    components::stream_view::{FULLSCREEN_BAR_LINGER, PARKING_REST},
     fixtures::{self, Pictures},
     model::{StreamSource, UserId},
 };
@@ -90,12 +90,8 @@ fn the_stream_fills_the_window_and_the_panels_are_gone() {
     // bar with its volume, diagnostics and the way back, and the
     // card that was open. All of it inside the window.
     assert_eq!(shell.text("stream-view-owner"), "ivan");
-    // The bar ends where the cursor parking slot begins.
     let bar = shell.bounds("stream-bar");
-    let slot = shell.bounds("cursor-parking-slot");
-    assert_eq!(bar.0, 12.0);
-    assert_eq!(bar.0 + bar.2 + 8.0, slot.0);
-    assert_eq!(slot.0 + slot.2, WIDTH as f32);
+    assert_eq!((bar.0, bar.2), (12.0, WIDTH as f32 - 24.0));
     assert_eq!(bar.1 + bar.3, HEIGHT as f32 - 12.0);
     for id in [
         "stream-volume",
@@ -285,7 +281,7 @@ fn slot_middle(shell: &mut Harness) -> (f32, f32) {
 }
 
 #[test]
-fn the_cursor_parking_slot_is_a_faint_square_beside_the_bar() {
+fn the_cursor_parking_slot_is_the_middle_of_the_bar() {
     // In the window there is none: the pointer has the rest of the
     // window to go to.
     let mut windowed = Harness::stream();
@@ -295,48 +291,93 @@ fn the_cursor_parking_slot_is_a_faint_square_beside_the_bar() {
     let mut shell = fullscreen();
     let slot = shell.bounds("cursor-parking-slot");
     let bar = shell.bounds("stream-bar");
-    // The corner of the screen from the top of the bar on, clear of the
-    // bar and of the middle of the picture. A pointer thrown into the
-    // corner is in it.
-    assert_eq!(slot.2, slot.3);
-    assert_eq!(slot.1, bar.1);
-    assert_eq!(
-        (slot.0 + slot.2, slot.1 + slot.3),
-        (WIDTH as f32, HEIGHT as f32)
-    );
-    assert!(slot.0 >= bar.0 + bar.2, "beside the bar: {slot:?} {bar:?}");
-    assert!(slot.0 > WIDTH as f32 * 0.9 && slot.1 > HEIGHT as f32 * 0.9);
-    // The square that is drawn stands a little off the edges.
+    // The middle of the screen, from the top of the bar to the edge: a
+    // pointer thrown down there is in it.
+    assert_eq!(slot.0 + slot.2 / 2.0, WIDTH as f32 / 2.0);
+    assert_eq!((slot.1, slot.1 + slot.3), (bar.1, HEIGHT as f32));
+    // What is drawn of it is level with the bar, above and below, and
+    // nothing shows through it.
     let mark = shell.bounds("cursor-parking-mark");
-    assert_eq!((mark.0, mark.1), (slot.0, slot.1));
-    assert_eq!((mark.2, mark.3), (slot.2 - 4.0, slot.3 - 4.0));
-    // It says what it is, in words that fit it.
+    assert_eq!((mark.0, mark.2), (slot.0, slot.2));
+    assert_eq!((mark.1, mark.3), (bar.1, bar.3));
     let quads = shell.quads();
-    let words: Vec<(String, f32, f32, u8)> = quads
+    assert!(
+        quads.iter().any(|quad| {
+            (quad.x, quad.y, quad.width, quad.height) == mark
+                && matches!(&quad.content, QuadContent::Rect { color, .. } if color.a() == 0xFF)
+        }),
+        "an opaque ground"
+    );
+    // It says what it is, in words that fit it.
+    let words: Vec<(String, f32, f32)> = quads
         .iter()
         .filter_map(|quad| match &quad.content {
-            QuadContent::Text { text, style, .. } if quad.x >= mark.0 && quad.y >= mark.1 => {
-                Some((text.clone(), quad.x, quad.width, style.color.a()))
+            QuadContent::Text { text, .. }
+                if quad.x >= mark.0 && quad.x < mark.0 + mark.2 && quad.y >= mark.1 =>
+            {
+                Some((text.clone(), quad.x, quad.width))
             }
             _ => None,
         })
         .collect();
-    let said: Vec<&str> = words.iter().map(|word| word.0.as_str()).collect();
-    assert_eq!(said, ["Cursor", "parking", "slot"]);
-    for (word, x, width, alpha) in &words {
-        assert!(
-            *x >= mark.0 + 2.0 && x + width <= mark.0 + mark.2 - 2.0,
-            "{word} inside the square"
-        );
-        assert!(*alpha < 0x60, "{word} is barely there: {alpha:#x}");
-    }
+    let [(said, x, width)] = words.as_slice() else {
+        panic!("one line: {words:?}");
+    };
+    assert_eq!(said, "Cursor parking slot");
+    assert!(*x >= mark.0 + 8.0 && x + width <= mark.0 + mark.2 - 8.0);
 
-    // The mark comes and goes with the bar; the square stays for the
+    // The mark comes and goes with the bar; the slot stays for the
     // pointer to rest in.
     linger(&mut shell);
     assert!(!shell.exists("stream-bar"));
     assert!(!shell.exists("cursor-parking-mark"));
     assert_eq!(shell.bounds("cursor-parking-slot"), slot);
+}
+
+/// Lets the pointer rest for as long as the slot asks, and not for as long
+/// as the bar lingers.
+fn rest(shell: &mut Harness) {
+    shell
+        .tree
+        .tick_timers_at(Instant::now() + PARKING_REST + Duration::from_millis(50));
+    shell.pass();
+}
+
+/// The controls keep clear of the slot on every width, also with the
+/// button of a camera among them.
+#[test]
+fn the_controls_leave_the_middle_of_the_bar_to_the_slot() {
+    let mut shell = fullscreen();
+    for width in [1920, 1440, 1024, 800, 640] {
+        shell.tree.resize(width, 720);
+        shell.pass();
+        shell.tree.mouse_move(width as f32 / 2.0, 100.0);
+        shell.pass();
+        let mark = shell.bounds("cursor-parking-mark");
+        assert_eq!(mark.0 + mark.2 / 2.0, width as f32 / 2.0, "at {width}");
+        for id in ["stream-back", "stream-mute", "stream-volume"] {
+            let part = shell.bounds(id);
+            assert!(part.0 + part.2 <= mark.0, "{id} at {width}: {part:?}");
+        }
+        for id in ["stream-diagnostics-toggle", "stream-fullscreen"] {
+            let part = shell.bounds(id);
+            assert!(part.0 >= mark.0 + mark.2, "{id} at {width}: {part:?}");
+        }
+    }
+}
+
+#[test]
+fn a_pointer_that_crosses_the_parking_slot_is_not_parked() {
+    let mut shell = fullscreen();
+    let (x, y) = slot_middle(&mut shell);
+    for step in [-200.0, -40.0, 0.0, 40.0, 200.0] {
+        shell.tree.mouse_move(x + step, y);
+        shell.pass();
+        assert!(shell.exists("stream-bar") && !hidden(&shell), "at {step}");
+    }
+    // The rest it did not take in the slot does not count outside.
+    rest(&mut shell);
+    assert!(shell.exists("stream-bar") && !hidden(&shell));
 }
 
 #[test]
@@ -345,12 +386,13 @@ fn a_pointer_in_the_parking_slot_hides_itself_and_what_lies_on_the_stream() {
     assert!(!hidden(&shell), "the pointer shows as it opens");
     let (x, y) = slot_middle(&mut shell);
 
-    // Into the slot: everything goes at once, without the wait.
+    // It rests in the slot: everything goes, without the long wait.
     shell.tree.mouse_move(x - 200.0, y);
     shell.pass();
     assert!(shell.exists("stream-bar"));
     shell.tree.mouse_move(x, y);
     shell.pass();
+    rest(&mut shell);
     assert!(!shell.exists("stream-bar"));
     assert!(!shell.exists("stream-view-owner"));
     assert!(!shell.exists("cursor-parking-mark"));

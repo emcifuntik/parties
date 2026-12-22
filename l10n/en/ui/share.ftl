@@ -69,7 +69,7 @@ room-visible-to = { $count ->
    *[other] Visible to { $count } people
 }
 
-# A small square in the corner that hides the pointer. Three short words, each on a line of its own.
+# The place in the middle of the bar that hides a pointer resting in it. One short line.
 stream-parking-slot = Cursor parking slot
 
 room-speaking = Speaking

@@ -1008,9 +1008,10 @@ fn whole_screen_controls(world: &World, b: &Client) -> Res<()> {
     let slot = layout.by_id("cursor-parking-slot").map(|slot| slot.rect);
     let words = layout.text_in("cursor-parking-mark");
     world.report.add(
-        "a stream on the whole screen has a cursor parking slot in its corner, and says so",
+        "a stream on the whole screen has a cursor parking slot in the middle of its bar, and says so",
         if slot.is_some_and(|slot| {
-            slot.x + slot.w >= layout.width - 1.0 && slot.y + slot.h >= layout.height - 1.0
+            (slot.center().0 - layout.width / 2.0).abs() <= 1.0
+                && slot.y + slot.h >= layout.height - 1.0
         }) && words.split_whitespace().collect::<Vec<_>>() == ["Cursor", "parking", "slot"]
         {
             Outcome::Pass
@@ -1036,7 +1037,7 @@ fn whole_screen_controls(world: &World, b: &Client) -> Res<()> {
         return Ok(());
     };
 
-    // Parked: the pointer and everything on the picture leave at once.
+    // Parked: the pointer and everything on the picture leave.
     let (slot_x, slot_y) = slot.center();
     b.hover_at(slot_x, slot_y)?;
     let leaving = screen::watch(b, "stream-bar", false, Duration::from_secs(2))?;

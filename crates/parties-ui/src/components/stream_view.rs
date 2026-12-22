@@ -22,11 +22,12 @@
 //! pointer of the mouse is hidden with it; Escape and the button of the
 //! bar go back into the window.
 //!
-//! Beside the right end of the bar, in the corner of the screen, is the
-//! *cursor parking slot*: a faint dashed square. A pointer that comes to
-//! rest in it is hidden at once, and so is everything on the picture,
-//! without the wait; it all comes back when the pointer leaves the square.
-//! The slot reaches into the very corner, so a pointer thrown there lands
+//! In the middle of the bar, as high as the bar, is the *cursor parking
+//! slot*. A pointer that comes to rest in it ([`PARKING_REST`]) is hidden,
+//! and so is everything on the picture, without the long wait; it all comes
+//! back when the pointer leaves the slot. A pointer on its way from one end
+//! of the bar to the other goes through it and parks nowhere. The slot
+//! reaches down to the edge of the screen, so a pointer thrown there lands
 //! in it.
 //!
 //! A stream that was moved to a window of its own
@@ -122,16 +123,12 @@ const CAMERA_MARGINS: InsetMargins = InsetMargins {
 /// pointer last moved: who shares it, and the bar of controls.
 pub const FULLSCREEN_BAR_LINGER: Duration = Duration::from_secs(3);
 
-/// Between the bar of controls and the cursor parking slot beside it.
-const SLOT_GAP: f32 = 8.0;
-/// Between the dashed square of the slot and the edges of the screen.
-const SLOT_EDGE: f32 = 4.0;
-/// The corner the slot takes the pointer in: from the top of the bar to
-/// the edges of the screen. It lies in the band the bar has along the
-/// bottom, which the small picture of a camera keeps clear of.
-const SLOT_CORNER: f32 = BAR + INSET;
-/// The dashed square drawn in that corner.
-const SLOT: f32 = SLOT_CORNER - SLOT_EDGE;
+/// How long a pointer stands still in the cursor parking slot until it is
+/// parked: longer than one that only crosses the slot ever does.
+pub const PARKING_REST: Duration = Duration::from_millis(200);
+
+/// Width of the cursor parking slot in the middle of the bar.
+const SLOT_WIDTH: f32 = 168.0;
 /// What the cursor parking slot does when the pointer comes into it and
 /// when it leaves again. Only a stream on the whole screen has the slot.
 pub(crate) struct Parking {
@@ -293,7 +290,7 @@ pub(crate) fn stream_view(
 /// the chip of who shares it and the bar of controls are left out: on the
 /// whole screen they come and go with the pointer, and fade as they do.
 /// The diagnostics card stays while it is open: it was asked for. With
-/// `parking`, the bar ends in the cursor parking slot. `size` is the size
+/// `parking`, the bar has the cursor parking slot in its middle. `size` is the size
 /// of the picture: what lies on it fits itself in.
 fn picture(
     tokens: &Tokens,
@@ -382,7 +379,7 @@ fn picture(
         .child(Spacer::new().flex(1.0));
     let mut bar_place = Stack::new().flex(1.0).height(BAR).keeps_leaving();
     if overlays {
-        let mut bar = control_bar(tokens, model, stream, view);
+        let mut bar = control_bar(tokens, model, stream, view, parking.is_some());
         if let Some(parking) = parking {
             let (came, left) = (Arc::clone(&parking.keyboard), Arc::clone(&parking.keyboard));
             bar = bar
@@ -395,17 +392,13 @@ fn picture(
                 .leaving(motion, Exit::Linger),
         );
     }
-    let mut bottom = Row::new().width(FILL).height(BAR).child(bar_place);
-    if parking.is_some() {
-        // The bar ends before the corner the slot has.
-        bottom = bottom.child(Spacer::new().width(SLOT_GAP + SLOT_CORNER - INSET));
-    }
+    let bottom = Row::new().width(FILL).height(BAR).child(bar_place);
     let stack = stack.child(layer.child(bottom));
     let stack = match parking {
         Some(parking) => stack.child(
             Column::new()
                 .absolute(0.0, 0.0, FILL, FILL)
-                .align_items(Alignment::End)
+                .align_items(Alignment::Center)
                 .justify(Justify::End)
                 .hit_test(HitTestBehavior::ContentOnly)
                 .child(parking_slot(tokens, parking, overlays)),
@@ -430,39 +423,41 @@ fn picture(
     }
 }
 
-/// The cursor parking slot: the corner of the screen beside the bar, which
-/// hides the pointer, and everything on the picture, while the pointer is
-/// in it.
+/// The cursor parking slot: the middle of the bar, down to the edge of the
+/// screen, which hides the pointer, and everything on the picture, while
+/// the pointer rests in it.
 ///
-/// The corner itself is always there and takes the pointer, or a parked
+/// The slot itself is always there and takes the pointer, or a parked
 /// pointer would be under nothing and count as gone. What is drawn of it
-/// (a dashed square and three faint words) is shown with the bar,
-/// `marked`, and fades with it.
+/// is a part of the bar, as high as the bar and without a hole in it:
+/// it is shown with the bar, `marked`, and fades with it.
 fn parking_slot(tokens: &Tokens, parking: &Parking, marked: bool) -> Stack {
     let (enter, leave) = (Arc::clone(&parking.enter), Arc::clone(&parking.leave));
     let slot = Stack::new()
         .id("cursor-parking-slot")
-        .size(SLOT_CORNER, SLOT_CORNER)
+        .size(SLOT_WIDTH, BAR + INSET)
         .keeps_leaving()
         .on_mouse_enter(move || enter())
         .on_mouse_leave(move || leave());
     if !marked {
         return slot;
     }
-    let mut words = Column::new()
-        .id("cursor-parking-mark")
-        .absolute(0.0, 0.0, SLOT, SLOT)
-        .align_items(Alignment::Center)
-        .justify(Justify::Center)
-        .rounded(RADIUS_CONTROL)
-        .border(Border::new(1.0, tokens.parking_line, BorderPlacement::Inside).dashed())
-        .entering(tokens.motion, Enter::Fade)
-        .leaving(tokens.motion, Exit::Linger);
-    // A word to a line.
-    for word in msg::stream_parking_slot().split_whitespace() {
-        words = words.child(text(TextRole::Micro, tokens.parking_label, word));
-    }
-    slot.child(words)
+    slot.child(
+        Row::new()
+            .id("cursor-parking-mark")
+            .absolute(0.0, 0.0, SLOT_WIDTH, BAR)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center)
+            .background(tokens.parking)
+            .border(Border::new(1.0, tokens.parking_line, BorderPlacement::Inside).dashed())
+            .entering(tokens.motion, Enter::Fade)
+            .leaving(tokens.motion, Exit::Linger)
+            .child(fixed(
+                TextRole::Caption,
+                tokens.text_muted,
+                msg::stream_parking_slot(),
+            )),
+    )
 }
 
 /// What stands where the stream would be while it is in a window of its
@@ -801,7 +796,16 @@ fn sound_controls(
 
 /// The bar along the bottom: volume, who watches, and the buttons. A
 /// stream is watched as it is sent, so nothing here chooses a quality.
-fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &StreamView) -> Row {
+///
+/// With `slotted` its two halves are equally wide and leave the middle to
+/// the cursor parking slot, which is drawn over it.
+fn control_bar(
+    tokens: &Tokens,
+    model: &ShellModel,
+    stream: &RoomStream,
+    view: &StreamView,
+    slotted: bool,
+) -> Row {
     let (track, fill, thumb) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
     let watching = super::room_stage::watching_label(stream);
     let diagnostics = bar_button(tokens, Icon::Speaking, view.diagnostics_open)
@@ -815,96 +819,110 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
     .expanded(view.diagnostics_open)
     .named(msg::control_diagnostics());
 
-    // The volume and who watches take what the buttons leave and give
-    // way inside their own row, so the buttons stand at the right edge
-    // whatever went. On a narrow picture the count of who watches is the
-    // first to go (it is the one thing here that stands at the right, and
-    // a row that had to give way does not grow a space again), and the
-    // volume after it.
-    let mut beside_buttons = Row::new()
-        .flex(1.0)
-        .spacing(10.0)
-        .align_items(Alignment::Center)
-        .child(sound_controls(tokens, model, view, (track, fill, thumb)))
-        .child(Spacer::new().flex(1.0));
-    // How many watch, where the party told: it tells the one who shares.
-    if let Some(watching) = &watching {
-        beside_buttons = beside_buttons.child(
-            Row::new()
-                .spacing(10.0)
-                .align_items(Alignment::Center)
-                .flex_shrink(1.0)
-                .shrink_order(-2)
-                .shrink_limit(ShrinkLimit::Drop)
-                .child(icon(Icon::Watching, 14.0, tokens.text_muted))
-                .child(
-                    fixed(TextRole::Caption, tokens.text_secondary, watching).id("stream-watching"),
-                ),
-        );
-    }
-    let bar = surfaced!(
-        Row::new()
-            .id("stream-bar")
-            .width(FILL)
-            .height(BAR)
-            .padding_left(14.0)
-            .padding_right(6.0)
-            .spacing(10.0)
-            .align_items(Alignment::Center),
-        Surface {
-            radius: RADIUS_BLOCK,
-            ..tokens.overlay_panel
-        }
-    )
     // Back to the tiles of the room: the stream is not watched any more.
-    .child(
-        bar_button(tokens, Icon::Back, false)
-            .id("stream-back")
-            .on_click(model.command(Command::CloseStream))
-            .named(msg::control_back_to_room()),
-    )
-    .child(beside_buttons);
+    let back = bar_button(tokens, Icon::Back, false)
+        .id("stream-back")
+        .on_click(model.command(Command::CloseStream))
+        .named(msg::control_back_to_room());
+    let sound = sound_controls(tokens, model, view, (track, fill, thumb));
+    // How many watch, where the party told: it tells the one who shares.
+    let watching = watching.map(|watching| {
+        Row::new()
+            .spacing(10.0)
+            .align_items(Alignment::Center)
+            .flex_shrink(1.0)
+            .shrink_order(-2)
+            .shrink_limit(ShrinkLimit::Drop)
+            .child(icon(Icon::Watching, 14.0, tokens.text_muted))
+            .child(fixed(TextRole::Caption, tokens.text_secondary, &watching).id("stream-watching"))
+    });
+    let mut buttons = Vec::with_capacity(4);
     // The camera of the one who shares: lit while its small picture is on
     // the stream; a press puts it away, or brings it back.
-    let bar = match view.camera {
-        Some(inset) => {
-            let shown = !inset.hidden;
-            let glyph = if shown { Icon::Camera } else { Icon::CameraOff };
-            let toggle = bar_button(tokens, glyph, shown)
-                .id("stream-camera-toggle")
-                .on_click(model.command(Command::SetStreamCameraShown(inset.hidden)));
-            bar.child(
-                if shown { toggle.class("on") } else { toggle }
-                    .switched(shown)
-                    .named(msg::control_show_camera()),
-            )
-        }
-        None => bar,
-    };
-    let bar = bar.child(diagnostics);
+    if let Some(inset) = view.camera {
+        let shown = !inset.hidden;
+        let glyph = if shown { Icon::Camera } else { Icon::CameraOff };
+        let toggle = bar_button(tokens, glyph, shown)
+            .id("stream-camera-toggle")
+            .on_click(model.command(Command::SetStreamCameraShown(inset.hidden)));
+        buttons.push(
+            if shown { toggle.class("on") } else { toggle }
+                .switched(shown)
+                .named(msg::control_show_camera()),
+        );
+    }
+    buttons.push(diagnostics);
     // A window of its own is not for a stream that fills the screen.
-    let bar = if view.fullscreen {
-        bar
-    } else {
-        bar.child(
+    if !view.fullscreen {
+        buttons.push(
             bar_button(tokens, Icon::PopOut, false)
                 .id("stream-pop-out")
                 .on_click(model.command(Command::PopOutStream))
                 .named(msg::control_pop_out()),
-        )
-    };
+        );
+    }
     // The same button leaves the whole screen again.
     let (glyph, name) = if view.fullscreen {
         (Icon::FullscreenExit, msg::control_leave_fullscreen())
     } else {
         (Icon::Fullscreen, msg::control_fullscreen())
     };
-    bar.child(
+    buttons.push(
         bar_button(tokens, glyph, false)
             .id("stream-fullscreen")
             .on_click(model.command(Command::SetStreamFullscreen(!view.fullscreen)))
             .named(name),
-    )
+    );
+
+    let row = || Row::new().spacing(10.0).align_items(Alignment::Center);
+    let bar = surfaced!(
+        row().id("stream-bar").width(FILL).height(BAR),
+        Surface {
+            radius: RADIUS_BLOCK,
+            ..tokens.overlay_panel
+        }
+    );
+    if slotted {
+        let left = row()
+            .flex(1.0)
+            .padding_left(14.0)
+            .child(back)
+            .child(sound)
+            .child(Spacer::new().flex(1.0));
+        let mut right = row()
+            .flex(1.0)
+            .padding_right(6.0)
+            .child(Spacer::new().flex(1.0));
+        if let Some(watching) = watching {
+            right = right.child(watching);
+        }
+        for button in buttons {
+            right = right.child(button);
+        }
+        return bar
+            .child(left)
+            .child(Spacer::new().width(SLOT_WIDTH))
+            .child(right);
+    }
+    // The volume and who watches take what the buttons leave and give
+    // way inside their own row, so the buttons stand at the right edge
+    // whatever went. On a narrow picture the count of who watches is the
+    // first to go (it is the one thing here that stands at the right, and
+    // a row that had to give way does not grow a space again), and the
+    // volume after it.
+    let mut beside_buttons = row().flex(1.0).child(sound).child(Spacer::new().flex(1.0));
+    if let Some(watching) = watching {
+        beside_buttons = beside_buttons.child(watching);
+    }
+    let mut bar = bar
+        .padding_left(14.0)
+        .padding_right(6.0)
+        .child(back)
+        .child(beside_buttons);
+    for button in buttons {
+        bar = bar.child(button);
+    }
+    bar
 }
 
 /// The watched stream on the whole screen: all the window draws.
@@ -912,8 +930,8 @@ fn control_bar(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &
 /// Mounted by the shell in place of every panel while
 /// [`ShellModel::stream_fullscreen`] holds. Who shares the stream and the
 /// bar of controls are there when it opens, fade in whenever the pointer
-/// moves, and fade out [`FULLSCREEN_BAR_LINGER`] after it stopped, or at
-/// once when it comes to rest in the cursor parking slot. Tab brings them
+/// moves, and fade out [`FULLSCREEN_BAR_LINGER`] after it stopped, or
+/// [`PARKING_REST`] after it stopped in the cursor parking slot. Tab brings them
 /// back as well, with the keyboard on the first of them, and they stay for
 /// as long as it is among them. Escape goes
 /// back into the window, unless a dialog or a list is open over the
@@ -930,7 +948,11 @@ pub(crate) struct StreamFullscreen {
     overlays: Signal<bool>,
     /// Hides it again.
     hide: Timeout,
-    /// The pointer rests in the cursor parking slot.
+    /// The pointer is in the cursor parking slot.
+    in_slot: Arc<AtomicBool>,
+    /// Parks a pointer that stands still in the slot.
+    park: Timeout,
+    /// It came to rest there.
     parked: Arc<AtomicBool>,
     /// Where the pointer last was.
     pointer: Arc<PointerPlace>,
@@ -974,12 +996,23 @@ impl Component for StreamFullscreen {
             let overlays = overlays.clone();
             move || overlays.set(false)
         });
+        let park = ctx.create_timeout(PARKING_REST, {
+            let (overlays, hide) = (overlays.clone(), hide.clone());
+            let parked = Arc::clone(&parked);
+            move || {
+                parked.store(true, Ordering::Release);
+                hide.cancel();
+                overlays.set(false);
+            }
+        });
         // They are there when the stream opens, to say how to get back.
         hide.start();
         Self {
             model,
             overlays,
             hide,
+            in_slot: Arc::default(),
+            park,
             parked,
             pointer: Arc::default(),
             bar: ElementRef::new(),
@@ -1017,21 +1050,23 @@ impl Component for StreamFullscreen {
         };
         let parking = Parking {
             enter: Arc::new({
-                let (overlays, hide) = (self.overlays.clone(), self.hide.clone());
-                let parked = Arc::clone(&self.parked);
+                let (in_slot, park) = (Arc::clone(&self.in_slot), self.park.clone());
                 move || {
-                    parked.store(true, Ordering::Release);
-                    hide.cancel();
-                    overlays.set(false);
+                    in_slot.store(true, Ordering::Release);
+                    park.restart();
                 }
             }),
             leave: Arc::new({
                 let (overlays, linger) = (self.overlays.clone(), linger.clone());
+                let (in_slot, park) = (Arc::clone(&self.in_slot), self.park.clone());
                 let parked = Arc::clone(&self.parked);
                 move || {
-                    parked.store(false, Ordering::Release);
-                    overlays.set(true);
-                    linger();
+                    in_slot.store(false, Ordering::Release);
+                    park.cancel();
+                    if parked.swap(false, Ordering::AcqRel) {
+                        overlays.set(true);
+                        linger();
+                    }
                 }
             }),
             bar: self.bar.clone(),
@@ -1071,6 +1106,7 @@ impl Component for StreamFullscreen {
         };
         let overlays = self.overlays.clone();
         let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
+        let (in_slot, park) = (Arc::clone(&self.in_slot), self.park.clone());
         let (key_overlays, enters) = (self.overlays.clone(), Arc::clone(&self.enters));
         stage
             .width(FILL)
@@ -1092,6 +1128,9 @@ impl Component for StreamFullscreen {
                     overlays.set(true);
                 }
                 linger();
+                if in_slot.load(Ordering::Acquire) {
+                    park.restart();
+                }
             })
     }
 }

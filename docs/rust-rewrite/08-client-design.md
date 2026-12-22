@@ -2600,8 +2600,8 @@ has four parts, three of them pure:
   itself while it fills the screen is not kept as its place. Seen in
   the window on 2026-11-16: the button, the end of the share and Escape
   each brought the window back to its place and size. The pointer is
-  hidden with the controls, and at once in the cursor parking slot
-  (section 6.5). Open: a window that did not have the focus when it went
+  hidden with the controls, and soon after it rests in the cursor parking
+  slot (section 6.5). Open: a window that did not have the focus when it went
   full screen stays behind the windows above it.
 - **Sharing.** A row of the Stream menu stops a share that runs. The
   "Screen" row otherwise opens the share dialog, for which the engine
@@ -3091,15 +3091,17 @@ What is not animated, and why:
 of the mouse is hidden together with the controls: three seconds after it
 last moved, and again shown by the move that brings them back. For a
 pointer that should go at once there is a place to put it: the *cursor
-parking slot*, a dashed square with the faint words "Cursor parking slot"
-in the bottom right corner, beside the bar (the bar ends 8 px before it).
-The slot takes the pointer from the top of the bar to the very corner of
-the screen, so a pointer thrown into the corner lands in it. While the
-pointer is in the slot it is hidden and everything on the picture fades
-out, without the wait, and small moves inside the slot bring nothing
-back; leaving the slot brings both back. The square is drawn only while
-the controls are: it fades with them, at 22% white for the line and 32%
-for the words. The pointer is also shown again when it leaves the window,
+parking slot*, 168 px wide in the middle of the bar, level with it above
+and below, on an opaque ground with a dashed line and the words "Cursor
+parking slot" (the owner's wish of 2026-12-22; it was a faint square in the
+bottom right corner, and stood out of the line of the bar). The controls
+keep to the two halves beside it. The slot takes the pointer from the top of
+the bar to the edge of the screen, so a pointer thrown down lands in it.
+A pointer that stands still in the slot for 200 ms is hidden and everything
+on the picture fades out, and small moves inside the slot bring nothing
+back; leaving the slot brings both back. The 200 ms are for the pointer that
+crosses the slot on its way from the volume to the buttons. The slot is
+drawn only while the controls are, and fades with them. The pointer is also shown again when it leaves the window,
 and when the stream leaves the whole screen. It is the toolkit that hides
 it: while the controls are away the picture asks for no pointer
 (`CursorIcon::None`), and so does what stays on it and has a pointer of

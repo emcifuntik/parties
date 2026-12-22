@@ -277,11 +277,10 @@ pub struct Tokens {
     pub meter_above: Color,
     /// The thumb of a slider. Its track is `switch_track`, its fill the accent.
     pub slider_thumb: Color,
-    /// The cursor parking slot of a stream on the whole screen: its dashed
-    /// line and its words. Barely there: it lies on a picture somebody is
-    /// watching.
+    /// The cursor parking slot of a stream on the whole screen: what fills
+    /// it, which nothing shows through, and its dashed line.
+    pub parking: Color,
     pub parking_line: Color,
-    pub parking_label: Color,
 
     /// The colours a role can take, in the order of the swatches of the
     /// role editor: amber, pink, blue, violet, teal, green, red, grey. The
@@ -435,8 +434,8 @@ impl Tokens {
             meter_below: accent.alpha(0x73),
             meter_above: accent.opaque(),
             slider_thumb: rgba(0xF4F4_F6FF),
+            parking: rgba(0x1A1D_24FF),
             parking_line: rgba(0xFFFF_FF38),
-            parking_label: rgba(0xFFFF_FF52),
 
             role_colors: [
                 rgba(0xF5B9_42FF),
