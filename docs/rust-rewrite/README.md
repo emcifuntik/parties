@@ -156,7 +156,7 @@ the work, then the topic documents as needed.
 | Trust | Server identity keys pinned through join codes, which name the key; no silent trust on first use |
 | Permissions | Discord's model plus numeric role limits; one authorization gate that every request must pass |
 | Management | Same connection, same permission gate; client UI and a CLI over the same requests |
-| Client | Headless core, thin UI built with lurq (decided); zero-copy video display on Metal, an iOS shell and accessibility are work items in lurq |
+| Client | Headless core, thin UI built with lurq (decided); accessibility is a work item in lurq |
 | Codecs | Rust wrappers for AMF and NVIDIA's codec SDK, and a full port of `encdec` on top of them (decided); no C++ bridge |
 | Performance | A requirement (decided): zero-copy media paths, no leaks, memory ceilings, all checked in CI |
 | Access | Single-use join codes admit a new identity; access is bound to the member's public key (D-34) |

@@ -5,7 +5,9 @@ name: Rust
 
 on:
   push:
-    branches: [main]
+    # The branch of the rewrite until it is merged: the only place where it is
+    # built for macOS and Linux.
+    branches: [main, feature/rust-rewrite]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -53,13 +55,21 @@ jobs:
             packages: --workspace
           - os: macos-latest
             packages: --workspace
-          # The client UI targets Windows, macOS and iOS; the server targets
-          # Windows and Linux. Linux therefore skips the UI crate.
+          # The client targets Windows, macOS and iOS; the server targets
+          # Windows and Linux. Linux therefore skips the client and what
+          # drives it.
           - os: ubuntu-latest
-            packages: --workspace --exclude parties-ui
+            packages: --workspace --exclude parties-ui --exclude parties-desktop --exclude parties-e2e
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
+      # `partiesctl` plays sound through ALSA.
+      - name: Libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libasound2-dev pkg-config
       - run: rustup show
       - uses: actions/cache@v4
         with:
@@ -70,6 +80,8 @@ jobs:
           key: rust-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: rust-${{ matrix.os }}-
       - name: Clippy
-        run: cargo clippy ${{ matrix.packages }} --all-targets --locked -- -D warnings
+        run: cargo clippy ${{ matrix.packages }} --all-targets --locked --keep-going -- -D warnings
+      # Also when clippy found something: one run says all there is to fix.
       - name: Test
-        run: cargo test ${{ matrix.packages }} --locked
+        if: ${{ !cancelled() }}
+        run: cargo test ${{ matrix.packages }} --locked --no-fail-fast
