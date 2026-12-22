@@ -393,7 +393,13 @@ mod tests {
         left.sort();
         assert_eq!(left.len(), 3, "{left:?}");
         assert_eq!(left[0], APP);
-        assert!(left[1].ends_with(".cdx.json") && left[2].ends_with(".dmg"));
+        // Which of the two comes first depends on the name of the processor.
+        for ending in [".cdx.json", ".dmg"] {
+            assert!(
+                left[1..].iter().any(|name| name.ends_with(ending)),
+                "{left:?}"
+            );
+        }
 
         // Opened where nobody sees it: in no list of volumes.
         let volume = temp.path().join("volume");

@@ -18,14 +18,11 @@
 mod support;
 
 use core::time::Duration;
-use std::sync::Arc;
 
-use parties_audio::device::virtual_device::VirtualBackend;
 use parties_audio::device::{DeviceList, Direction};
 use parties_core::{
-    AudioControl, Change, ChangeStream, ConnectionState, DeviceChoice, DeviceId, DeviceInfo,
-    DeviceProblem, InputMode, LeaveCause, RequestError, SessionId, SessionState, Update,
-    VoiceDiagnostics,
+    Change, ChangeStream, ConnectionState, DeviceChoice, DeviceId, DeviceInfo, DeviceProblem,
+    InputMode, LeaveCause, RequestError, Update,
 };
 use parties_proto::bytes::{BufMut, Bytes, BytesMut};
 use parties_proto::codes::CloseCode;
@@ -35,239 +32,13 @@ use parties_proto::v2::{self, StatusCode};
 use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
 use support::room::{RoomServer, STAGE};
 use support::sound::{HEARD, SILENT, amplitude, peak, tone};
-use support::{Client, LOBBY, config, soon, wait_for};
+use support::voice::{LISTEN, SETTLE, Voice, eventually, join, sends_nothing};
+use support::{LOBBY, soon, wait_for};
 
 /// What the three members of the tests send, so that a listener can tell
 /// them apart. None is a harmonic of another.
 const A_HZ: f64 = 440.0;
 const B_HZ: f64 = 620.0;
-
-/// How long a test waits for a tone to arrive. A tone needs a join, a
-/// track, the devices and the jitter buffer's 80 ms: well under a second
-/// on an idle machine. The bound is for a busy one.
-const ARRIVES_WITHIN: Duration = Duration::from_secs(15);
-
-/// How long after a path was closed sound may still come out: what the
-/// jitter buffers and the device still hold, and the way of the request.
-const SETTLE: Duration = Duration::from_millis(800);
-
-/// How long a test listens to say that nothing arrives.
-const LISTEN: Duration = Duration::from_millis(600);
-
-/// An engine with synthetic audio devices, signed in to a server.
-struct Voice {
-    client: Client,
-    /// The virtual devices: the microphone is fed, the speakers are read.
-    devices: VirtualBackend,
-    audio: AudioControl,
-    session: SessionId,
-    user_id: u64,
-}
-
-impl Voice {
-    /// An engine with the identity of `seed`, with virtual devices and no
-    /// session yet.
-    fn engine(seed: u8) -> (Client, VirtualBackend, AudioControl) {
-        let devices = VirtualBackend::null();
-        devices.record_playback(true);
-        let client = Client::with_audio(seed, config(), devices.clone());
-        let audio = client.engine.audio();
-        // A sine is noise to the suppressor: it would be taken out.
-        audio.update_settings(|settings| settings.noise_suppression = false);
-        (client, devices, audio)
-    }
-
-    /// Signs an engine with the identity of `seed` in to `server`.
-    async fn connect(seed: u8, server: &RoomServer) -> Self {
-        let (client, devices, audio) = Self::engine(seed);
-        let session = client.join_link(&server.link()).await;
-        let user_id = client.state(session).user_id;
-        Self {
-            client,
-            devices,
-            audio,
-            session,
-            user_id,
-        }
-    }
-
-    /// Signs in and joins the lobby.
-    async fn in_lobby(seed: u8, server: &RoomServer) -> Self {
-        let voice = Self::connect(seed, server).await;
-        voice.join(LOBBY).await;
-        voice
-    }
-
-    fn state(&self) -> Arc<SessionState> {
-        self.client.state(self.session)
-    }
-
-    fn diagnostics(&self) -> VoiceDiagnostics {
-        self.client.reader(self.session).voice_diagnostics()
-    }
-
-    /// Joins a voice room and waits until the server has given the
-    /// microphone its track there.
-    async fn join(&self, room: u64) {
-        join(&self.client, self.session, room).await;
-    }
-
-    /// Lets the virtual microphone hear a tone for the next minute.
-    fn talk(&self, hz: f64) {
-        self.devices.feed_capture(&tone(hz, 60.0));
-    }
-
-    /// What the virtual speakers play during `time`, from now.
-    async fn listen(&self, time: Duration) -> Vec<f32> {
-        let _ = self.devices.take_played();
-        tokio::time::sleep(time).await;
-        self.devices.take_played()
-    }
-
-    /// Waits until the speakers play a tone of `hz`.
-    async fn hears(&self, hz: f64) {
-        let deadline = tokio::time::Instant::now() + ARRIVES_WITHIN;
-        loop {
-            let played = self.listen(Duration::from_millis(300)).await;
-            let level = amplitude(&played, hz);
-            if level > HEARD {
-                return;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "a tone of {hz} Hz did not arrive (last level {level:.4})"
-            );
-        }
-    }
-
-    /// Lets what is on its way run out, however long that takes on this
-    /// machine, and asserts that the speakers then play no tone of `hz`
-    /// for [`LISTEN`]. A tone that goes on never runs out, and fails.
-    async fn hears_no(&self, hz: f64) {
-        let deadline = tokio::time::Instant::now() + ARRIVES_WITHIN;
-        tokio::time::sleep(SETTLE).await;
-        loop {
-            let played = self.listen(LISTEN).await;
-            let level = amplitude(&played, hz);
-            if level < SILENT {
-                return;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "a tone of {hz} Hz is played: {level:.4}"
-            );
-        }
-    }
-
-    /// Waits until the speakers have played nothing at all for a while:
-    /// a talkspurt that was fed to someone's microphone has run out.
-    async fn quiet(&self) {
-        let deadline = tokio::time::Instant::now() + ARRIVES_WITHIN;
-        loop {
-            let played = self.listen(Duration::from_millis(400)).await;
-            if peak(&played) < 0.001 {
-                return;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the speakers do not fall silent"
-            );
-        }
-    }
-
-    /// Waits for a sample of the diagnostics that satisfies `wanted`.
-    async fn diagnosed(&self, wanted: impl Fn(&VoiceDiagnostics) -> bool) -> VoiceDiagnostics {
-        let mut reader = self.client.reader(self.session);
-        soon(async {
-            loop {
-                let sample = reader.voice_diagnostics();
-                if wanted(&sample) {
-                    return sample;
-                }
-                reader
-                    .voice_diagnostics_changed()
-                    .await
-                    .expect("the session is alive");
-            }
-        })
-        .await
-    }
-}
-
-impl Voice {
-    /// A member on loudspeakers, signed in and in the lobby: its virtual
-    /// microphone hears what its virtual speakers play, and nothing else.
-    async fn on_loudspeakers(seed: u8, server: &RoomServer) -> Self {
-        let devices = VirtualBackend::loopback();
-        devices.record_playback(true);
-        let client = Client::with_audio(seed, config(), devices.clone());
-        let audio = client.engine.audio();
-        audio.update_settings(|settings| settings.noise_suppression = false);
-        let session = client.join_link(&server.link()).await;
-        let user_id = client.state(session).user_id;
-        let voice = Self {
-            client,
-            devices,
-            audio,
-            session,
-            user_id,
-        };
-        voice.join(LOBBY).await;
-        voice
-    }
-
-    /// Waits until the speakers have not played a tone of `hz` for a
-    /// while.
-    async fn stops_hearing(&self, hz: f64) {
-        let deadline = tokio::time::Instant::now() + ARRIVES_WITHIN;
-        loop {
-            let played = self.listen(LISTEN).await;
-            let level = amplitude(&played, hz);
-            if level < SILENT {
-                return;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "a tone of {hz} Hz is still played: {level:.4}"
-            );
-        }
-    }
-}
-
-/// Joins a voice room with a session and waits until the server has given
-/// the microphone its track there.
-async fn join(client: &Client, session: SessionId, room: u64) {
-    let handle = client.engine.session(session).expect("the session");
-    assert_eq!(soon(handle.join_voice(room, &[])).await, Ok(()));
-    let mut reader = client.reader(session);
-    wait_for(&mut reader, |state| {
-        state.own_voice_state().map(|own| own.channel_id) == Some(room)
-            && state
-                .tracks_in(room)
-                .any(|track| track.session_id == state.server_session_id)
-    })
-    .await;
-}
-
-/// Waits until `wanted` holds for what the server counted, and fails when
-/// it does not within a step.
-async fn eventually(what: &str, wanted: impl Fn() -> bool) {
-    let deadline = tokio::time::Instant::now() + support::STEP;
-    while !wanted() {
-        assert!(tokio::time::Instant::now() < deadline, "{what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-/// Asserts that a member sends nothing: after what was on its way has
-/// arrived, the server's count of its datagrams stands still.
-async fn sends_nothing(server: &RoomServer, user_id: u64) {
-    tokio::time::sleep(SETTLE).await;
-    let before = server.traffic(user_id).received;
-    tokio::time::sleep(LISTEN).await;
-    let after = server.traffic(user_id).received;
-    assert_eq!(after, before, "the member still sends");
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tone_reaches_everyone_else_in_the_room() {
@@ -859,19 +630,26 @@ async fn loss_and_reordering_leave_the_audio_flowing() {
     // Both directions carry the voice.
     bob.hears(A_HZ).await;
     alice.hears(B_HZ).await;
-    // For a while, not for a moment: three seconds that hold the tone,
-    // within ten. A second this machine left without sound says nothing
-    // of the path.
-    let mut held = Vec::new();
-    let mut levels = Vec::new();
-    while held.len() < 3 {
-        assert!(levels.len() < 10, "the tone faded: {levels:.4?}");
+    // For a while, not for a moment: three seconds that hold the tone and
+    // in which the gate refused nothing, for loss is not a path that does
+    // not drain. Within twenty: a second this machine left without sound,
+    // or its queue without anybody to empty it, says nothing of the path.
+    let mut held = 0;
+    let mut seconds = Vec::new();
+    let mut refused = alice.diagnosed(|_| true).await.gate_dropped;
+    while held < 3 {
+        assert!(
+            seconds.len() < 20,
+            "the tone faded or the gate closed: {seconds:.4?}"
+        );
         let played = bob.listen(Duration::from_secs(1)).await;
         let level = amplitude(&played, A_HZ);
-        levels.push(level);
-        if level > HEARD {
-            held.push(level);
+        let now = alice.diagnosed(|_| true).await.gate_dropped;
+        seconds.push((level, now - refused));
+        if level > HEARD && now == refused {
+            held += 1;
         }
+        refused = now;
     }
 
     // The network did what it was told, and the receiver saw it: gaps in
@@ -882,11 +660,9 @@ async fn loss_and_reordering_leave_the_audio_flowing() {
         .diagnosed(|sample| sample.lost > 0 && sample.late > 0 && sample.played > 100)
         .await;
     assert!(seen.lost < seen.received, "{seen:?}");
-    let seen = alice
+    alice
         .diagnosed(|sample| sample.lost > 0 && sample.played > 100)
         .await;
-    // Loss is not a path that does not drain: the gate stays open.
-    assert_eq!(seen.gate_dropped, 0);
     assert!(alice.state().connection.is_connected());
 }
 

@@ -7,18 +7,16 @@
 //! | [`chat`] | [`chat::ChatServer`]: a server with a chat, files and pictures that answers by itself, and can be made to misbehave |
 //! | [`real`] | [`real::RealServer`]: the real server (`parties-server`), in process, over a world in a temporary directory |
 //! | [`sound`] | Tones for a virtual microphone, and how much of a tone the virtual speakers played |
+//! | [`voice`] | [`voice::Voice`]: a member with a virtual microphone and speakers in a voice room |
 //! | [`greedy`] | [`greedy::greedy_host`]: a video host whose encoder makes more than its target, so that a real server refuses frames of a share |
 //!
-//! [`TestServer`] is the transport's server
-//! endpoint and handshake with a script in place of a world: it admits a
-//! session with the snapshot the test gave it, and hands the test a
-//! [`Peer`] for every admitted session. Through the peer the test reads the
-//! client's requests, answers them, pushes events and closes the connection
-//! with a close code of its choice.
+//! [`TestServer`] is the transport's server endpoint and handshake with a script in place of a world: it
+//! admits a session with the snapshot the test gave it, and hands the test a [`Peer`] for every admitted
+//! session. Through the peer the test reads the client's requests, answers them, pushes events and closes
+//! the connection with a close code of its choice.
 //!
-//! Both ends run in one process over the loopback interface, on ports the
-//! operating system picks. Every wait is bounded by [`soon`], so a defect
-//! fails a test instead of hanging it.
+//! Both ends run in one process over the loopback interface, on ports the operating system picks. Every
+//! wait is bounded by [`soon`], so a defect fails a test instead of hanging it.
 
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
@@ -29,6 +27,7 @@ pub mod query;
 pub mod real;
 pub mod room;
 pub mod sound;
+pub mod voice;
 
 use core::future::Future;
 use core::net::SocketAddr;
