@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use parties_identity::LinkError;
+use parties_update::desktop::{FORGET_IDENTITY_OPTION, START_WITH_SYSTEM_OPTION};
 
 use crate::links;
 
@@ -58,6 +59,14 @@ Options:
                           the only thing on the command line: a link comes
                           from a web page, and nothing a page appends to it
                           is taken as an option.
+  --start-with-system     Turn the setting \"Start with the system\" on. The
+                          installer passes it when the user chose that.
+  --forget-identity       Remove the keys of the identity of this data
+                          directory from the credential store, and end,
+                          without a window. The uninstaller passes it when
+                          the user removes their data as well. An identity
+                          that is removed comes back only with its recovery
+                          phrase or its key.
   --verbose               Log at debug level.
   --renderer <wgpu|dx12>  Which of the toolkit's renderers draws the window.
                           `dx12` is its own Direct3D 12 renderer (Windows
@@ -159,6 +168,10 @@ pub struct Options {
     pub no_autostart_change: bool,
     /// `--autostart`.
     pub autostart: bool,
+    /// `--start-with-system`.
+    pub start_with_system: bool,
+    /// `--forget-identity`.
+    pub forget_identity: bool,
     /// `--verbose`.
     pub verbose: bool,
     /// `--renderer`.
@@ -186,6 +199,8 @@ impl core::fmt::Debug for Options {
             .field("no_notifications", &self.no_notifications)
             .field("no_autostart_change", &self.no_autostart_change)
             .field("autostart", &self.autostart)
+            .field("start_with_system", &self.start_with_system)
+            .field("forget_identity", &self.forget_identity)
             .field("verbose", &self.verbose)
             .field("renderer", &self.renderer)
             .field("log_memory", &self.log_memory)
@@ -348,6 +363,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
             "--no-notifications" => options.no_notifications = true,
             "--no-autostart-change" => options.no_autostart_change = true,
             "--autostart" => options.autostart = true,
+            START_WITH_SYSTEM_OPTION => options.start_with_system = true,
+            FORGET_IDENTITY_OPTION => options.forget_identity = true,
             "--verbose" => options.verbose = true,
             "--log-memory" => options.log_memory = true,
             "--mcp" => options.mcp = true,
@@ -439,6 +456,19 @@ mod tests {
     #[test]
     fn no_argument_is_a_plain_run() {
         assert_eq!(options(&[]), Options::default());
+    }
+
+    #[test]
+    fn what_the_installer_passes_is_read() {
+        let options = options(&["--start-with-system"]);
+        assert!(options.start_with_system && !options.forget_identity);
+        let options = self::options(&["--forget-identity"]);
+        assert!(options.forget_identity && !options.start_with_system);
+        for option in ["--start-with-system", "--forget-identity"] {
+            assert!(HELP.contains(option), "{option}");
+            // A link from the system comes alone, whatever it holds.
+            assert!(run(&["--open-link", &link(), option]).is_err());
+        }
     }
 
     #[test]

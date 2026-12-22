@@ -60,7 +60,8 @@
 //! of a popped-out stream needs of the system (above the other windows,
 //! no focus when it opens, its proportions while it is resized); and,
 //! in the module below it ([`os::windows::win32::webauthn`]), the
-//! passkeys and security keys of the system. Every
+//! passkeys and security keys of the system, and in another
+//! ([`os::windows::win32::authenticode`]) who signed an executable. Every
 //! other module is checked to hold none (`unsafe_code = "deny"` in the
 //! crate's lint table).
 
@@ -69,6 +70,7 @@ pub mod cues;
 #[cfg(feature = "mcp")]
 pub mod driven;
 pub mod facts;
+pub mod forget;
 pub mod hotkeys;
 pub mod instance;
 pub mod keystore_file;
@@ -81,3 +83,4 @@ pub mod policy;
 pub mod services;
 pub mod share_sound;
 pub mod shell;
+pub mod updates;

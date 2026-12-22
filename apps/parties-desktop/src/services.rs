@@ -18,12 +18,15 @@
 //! | [`CueSink`] | Play an interface sound | An output stream of `parties-audio` |
 //! | [`FileManager`] | Show a folder | Explorer |
 //! | [`TimeZone`] | The user's offset from UTC at an instant | The `time` crate |
+//! | [`Installer`] | Start the installer of an update, and say who signed it | `CreateProcess`, `WinVerifyTrust` |
 //! | [`WindowControl`] | Show, hide and end the main window, and make it fill its screen | lurq and three Win32 calls |
 //!
 //! The tray is not here: its icon lives on the window's thread and is made
 //! by `main` ([`crate::os::tray`]); what it reports is a [`TrayEvent`] for
 //! [`crate::shell::Shell::tray_event`].
 
+use std::ffi::OsString;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -256,6 +259,20 @@ pub enum TrayEvent {
     Quit,
 }
 
+/// The installer of an update ([`crate::updates`]).
+pub trait Installer: Send + Sync {
+    /// Whether the executable `file`, which is open and lies at `path`, is
+    /// signed by `publisher`, with a certificate the system trusts.
+    fn is_signed_by(&self, file: &File, path: &Path, publisher: &str) -> bool;
+
+    /// Starts the installer `setup`, and does not wait for it.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn start(&self, setup: &Path, args: &[OsString]) -> Result<(), ServiceError>;
+}
+
 /// Everything the shell asks of the system.
 pub struct Services {
     /// The clipboard.
@@ -278,6 +295,8 @@ pub struct Services {
     pub time_zone: Arc<dyn TimeZone>,
     /// The main window.
     pub window: Arc<dyn WindowControl>,
+    /// The installer of an update.
+    pub installer: Arc<dyn Installer>,
     /// The passkeys and the security keys of the system; `None` on a
     /// system that has none, where the window says so.
     pub authenticator: Option<Arc<dyn Authenticator>>,
@@ -689,6 +708,41 @@ pub mod fake {
         }
     }
 
+    /// An installer that is started only in name.
+    #[derive(Debug, Default)]
+    pub struct FakeInstaller {
+        /// Who signed every installer; `None` is nobody.
+        pub signed_by: Mutex<Option<String>>,
+        /// The system refuses to start it.
+        pub refuses: AtomicBool,
+        started: Mutex<Vec<(PathBuf, Vec<OsString>)>>,
+    }
+
+    impl FakeInstaller {
+        /// The installers that were started, with their arguments.
+        pub fn started(&self) -> Vec<(PathBuf, Vec<OsString>)> {
+            lock(&self.started).clone()
+        }
+    }
+
+    impl Installer for FakeInstaller {
+        fn is_signed_by(&self, _file: &File, _path: &Path, publisher: &str) -> bool {
+            lock(&self.signed_by).as_deref() == Some(publisher)
+        }
+
+        fn start(&self, setup: &Path, args: &[OsString]) -> Result<(), ServiceError> {
+            // It is still held: nobody can have changed it.
+            if cfg!(windows) {
+                assert!(std::fs::OpenOptions::new().write(true).open(setup).is_err());
+            }
+            if self.refuses.load(Ordering::Acquire) {
+                return Err(ServiceError::Failed("refused".to_owned()));
+            }
+            lock(&self.started).push((setup.to_owned(), args.to_vec()));
+            Ok(())
+        }
+    }
+
     /// The fake services, each with a handle for the test.
     #[derive(Clone, Default)]
     pub struct Fakes {
@@ -710,6 +764,8 @@ pub mod fake {
         pub files: Arc<FakeFiles>,
         /// The main window.
         pub window: Arc<FakeWindow>,
+        /// The installer of an update.
+        pub installer: Arc<FakeInstaller>,
         /// The passkeys and the security keys: credentials in memory,
         /// and no dialog.
         pub authenticator: FakeAuthenticator,
@@ -737,6 +793,7 @@ pub mod fake {
                 files: self.files.clone(),
                 time_zone: Arc::new(FixedZone(offset_seconds)),
                 window: self.window.clone(),
+                installer: self.installer.clone(),
                 authenticator: Some(Arc::new(self.authenticator.clone())),
             }
         }

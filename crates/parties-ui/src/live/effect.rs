@@ -118,6 +118,9 @@ pub enum Effect {
     /// Remove the identity from this device: "Use another identity". The
     /// sessions end first.
     RemoveIdentity,
+    /// Close the client and start the update that is ready
+    /// ([`LiveOptions::restart_to_update`](super::LiveOptions::restart_to_update)).
+    RestartToUpdate,
     /// Put a text on the clipboard, and say so with `said` once it is
     /// there. Nothing happens when the shell gave the core no clipboard.
     Copy { text: String, said: String },

@@ -8,7 +8,8 @@ use parties_store::settings::{
     AccountSettings, AppSettings, AppearanceSettings, CameraResolution, Chord, CodecChoice,
     FrameRate, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, Key, Light, Modifiers,
     PICTURE_CACHE_RANGE_MIB, PUSH_TO_TALK_RELEASE_RANGE, SENSITIVITY_RANGE, SHARE_BITRATE_RANGE,
-    ShareScale, StorageSettings, VOLUME_RANGE, VideoSettings, VoiceSettings, defaults,
+    ShareScale, StorageSettings, UpdateChannel, VOLUME_RANGE, VideoSettings, VoiceSettings,
+    defaults,
 };
 use parties_store::{Settings, Store, StoreError, TextProblem};
 use rusqlite::Connection;
@@ -87,6 +88,7 @@ fn changed() -> Settings {
             close_to_tray: false,
             language: Some("de".to_owned()),
             diagnostics_overlay: true,
+            update_channel: UpdateChannel::Beta,
             recent_emoji: vec!["\u{1f525}".to_owned(), "\u{1f44d}\u{1f3fd}".to_owned()],
         },
         appearance: AppearanceSettings {
@@ -107,7 +109,7 @@ const ROWS: [(&str, i64); 7] = [
     ("voice", 12),
     ("video", 8),
     ("hotkeys", 7),
-    ("app", 12),
+    ("app", 13),
     ("appearance", 4),
     ("storage", 1),
 ];
@@ -163,6 +165,7 @@ fn the_defaults_are_the_documented_ones() {
     assert_eq!(app.notification_sound, "soft-chime");
     assert_eq!(app.notification_volume, 100);
     assert!(!app.start_with_system);
+    assert_eq!(app.update_channel, UpdateChannel::Stable);
     assert!(!app.start_minimised);
     assert!(app.close_to_tray);
     assert_eq!(app.language, None);

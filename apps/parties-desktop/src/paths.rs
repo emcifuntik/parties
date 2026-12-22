@@ -87,6 +87,13 @@ impl DataDir {
         self.root.join("cache").join("pictures")
     }
 
+    /// The folder updates are fetched into and verified in, before they
+    /// are installed ([`crate::updates`]).
+    #[must_use]
+    pub fn updates(&self) -> PathBuf {
+        self.root.join(parties_update::desktop::UPDATES_DIR)
+    }
+
     /// Makes the directory and its log folder.
     ///
     /// # Errors

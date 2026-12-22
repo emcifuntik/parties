@@ -64,14 +64,17 @@ crates/
   parties-store/           client database and OS keystore
   parties-core/            client engine: sessions, state store, commands
   parties-ui/              views and view models
+  parties-update/          signed releases: manifest, channels, download, installer package
   parties-server/          server library: admission, world state, SFU, storage, audit
   parties-testkit/         headless bot client, impairment socket, fixtures
 apps/
   parties-desktop/         Windows and macOS executable
+  parties-setup/           Windows installer and uninstaller of the client
+  parties-release/         release command: installer build, release key, update manifests
   parties-ios/             static library plus the Xcode host project
   parties-serverd/         server executable (`parties-server`)
   partiesctl/              admin command-line client
-xtask/                     packaging, signing, iOS archive, schema checks
+xtask/                     packaging of the other products, iOS archive, schema checks
 ```
 
 ### Crate responsibilities
@@ -90,6 +93,7 @@ xtask/                     packaging, signing, iOS archive, schema checks
 | `parties-store` | rusqlite, keyring | Forbidden | |
 | `parties-core` | all client crates except UI | Forbidden | Headless-capable |
 | `parties-ui` | `parties-core`, lurq; beside the core, what the core's own interface names: `parties-store`, `parties-identity`, `parties-proto`, `parties-perm`, `parties-transport` (the reasons of a refusal only), tokio, `image` (the codecs lurq draws pictures with, to cut and encode the user's own picture) | Forbidden | Decision D-04. Everything but lurq and `parties-perm` is behind the feature `live`: without it the crate is the window on fixture data |
+| `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer and the release command. Depends on no workspace crate. Decision D-17 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
 
@@ -152,7 +156,7 @@ policy (see [11](11-quality-and-release.md)).
 | Tray, menus, hotkeys | Win32, AppKit | `tray-icon` with `muda`; shortcuts by polling the state of the keys | A registered hotkey (`global-hotkey`) gives neither a bare key nor its release; see [08](08-client-design.md) section 7 |
 | File dialogs | `GetOpenFileNameA` | `rfd` | Fixes the Apple attachment gap |
 | Secret storage | Plain SQLite | `keyring` (DPAPI / Keychain) | |
-| Updates | Custom WinHTTP, Sparkle | See [11](11-quality-and-release.md) | D-17 |
+| Updates | Custom WinHTTP, Sparkle | `parties-update` with `ureq` on rustls; Sparkle on macOS. See [11](11-quality-and-release.md) | D-17 |
 | Tests | Hand-rolled programs | `cargo nextest`, `proptest`, `cargo-fuzz`, `insta` | |
 
 ## 5. Server runtime model

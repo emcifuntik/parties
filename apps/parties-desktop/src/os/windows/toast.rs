@@ -12,7 +12,9 @@
 
 use tauri_winrt_notification::{Duration, Toast};
 
-use super::registry::{APP_USER_MODEL_ID, register_notification_name};
+use parties_update::desktop::APP_USER_MODEL_ID;
+
+use super::registry::register_notification_name;
 use crate::services::{Notification, Notifier, ServiceError};
 
 /// The toasts of the current user.

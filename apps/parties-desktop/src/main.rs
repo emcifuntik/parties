@@ -25,6 +25,7 @@ use parties_desktop::paths::{self, DataDir};
 use parties_desktop::platform::{AudioChoice, KeystoreChoice, VideoChoice};
 use parties_desktop::policy::{self, Start};
 use parties_desktop::shell::{Setup, Shell};
+use parties_desktop::updates::UpdateSetup;
 use parties_desktop::{logging, services::TrayEvent};
 use parties_ui::window::{Host, Renderer, StartOptions};
 
@@ -121,6 +122,14 @@ fn run(options: Options) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     cli::allow_mcp(options.mcp, cfg!(feature = "mcp")).map_err(|error| error.to_string())?;
     let data = data_dir(&options)?;
+    let keystore = match options.keystore {
+        KeystoreArg::Os => KeystoreChoice::Os,
+        KeystoreArg::File => KeystoreChoice::File,
+    };
+    if options.forget_identity {
+        return parties_desktop::forget::forget_identity(&data, &keystore)
+            .map_err(|error| format!("the identity could not be removed: {error}"));
+    }
     data.create()
         .map_err(|error| format!("the data directory could not be made: {error}"))?;
 
@@ -169,6 +178,7 @@ fn run(options: Options) -> Result<(), String> {
 
     let executable = std::env::current_exe().ok();
     let may_register = policy::may_register(data.is_default(), options.no_autostart_change);
+    let updates = UpdateSetup::of_this_build(executable.as_deref(), may_register);
     #[cfg_attr(not(feature = "mcp"), expect(unused_mut, reason = "changed for --mcp"))]
     let (mut services, window) = os::system(&SystemOptions {
         hotkeys: !options.no_hotkeys,
@@ -187,11 +197,7 @@ fn run(options: Options) -> Result<(), String> {
         .unzip();
     let setup = Setup {
         data,
-
-        keystore: match options.keystore {
-            KeystoreArg::Os => KeystoreChoice::Os,
-            KeystoreArg::File => KeystoreChoice::File,
-        },
+        keystore,
         audio: match options.audio {
             AudioArg::System => AudioChoice::System,
             AudioArg::Speakers => AudioChoice::Speakers,
@@ -206,6 +212,8 @@ fn run(options: Options) -> Result<(), String> {
             with_link: options.link.is_some(),
         },
         may_register,
+        start_with_system: options.start_with_system,
+        updates,
         engine: EngineConfig::default(),
     };
     // A driven client that was told to leave the devices of the machine

@@ -105,6 +105,8 @@ impl AdminCore {
                 None
             }
             Prompt::Confirm(confirm) => match confirm.action {
+                // The shell restarts the client.
+                ConfirmAction::RestartToUpdate => None,
                 ConfirmAction::LeaveParty => {
                     leave_party(state);
                     None

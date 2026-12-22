@@ -21,7 +21,7 @@ use crate::{
         PartyLink, PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity,
         RestoreMethod, RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState,
         StorageSettings, StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog,
-        TrustKind, UserId, View, VoiceBlockMenu,
+        TrustKind, UpdateState, UserId, View, VoiceBlockMenu,
     },
 };
 
@@ -493,6 +493,29 @@ impl FixtureCore {
             Command::SetHotkey(action, keys) => state.hotkeys.set(action, keys),
             Command::ResetHotkeys => state.hotkeys = Hotkeys::defaults(),
             Command::SetAppSwitch(switch, on) => state.app.set(switch, on),
+            Command::SetUpdateChannel(channel) => {
+                if let Some(updates) = &mut state.app.updates {
+                    updates.channel = channel;
+                }
+            }
+            Command::CheckForUpdates => {
+                if let Some(updates) = &mut state.app.updates {
+                    updates.state = UpdateState::Checking;
+                }
+            }
+            // The restart is not the window's; in a call it asks first.
+            Command::RestartToUpdate => {
+                let ready = state
+                    .app
+                    .updates
+                    .as_ref()
+                    .and_then(|updates| updates.state.ready());
+                if let Some(version) = ready
+                    && state.me.room.is_some()
+                {
+                    state.prompt = Some(Prompt::Confirm(Confirm::restart_in_a_call(version)));
+                }
+            }
             // The log folder opens outside the window.
             Command::OpenLogsFolder => {}
             Command::CycleLight => state.light = state.light.next(),

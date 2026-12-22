@@ -23,6 +23,11 @@
 //! another account ([`ClaimError::Foreign`]) is handed nothing, and the
 //! client starts as the first of its own account, without the check.
 //!
+//! The installer uses the same pipe to ask a client to close before it
+//! replaces its files ([`Handover::Close`],
+//! [`parties_update::desktop::ask_to_close`]). It is a request: a client
+//! whose user is in a call says so ([`Answer::Busy`]) and stays.
+//!
 //! The first client answers each handover with one byte: taken, or
 //! "leaving" once its window closed and it is on its way out. A client
 //! that is ending still owns the pipe for a while, and a start that handed
@@ -37,13 +42,14 @@
 //! macOS shell will use a socket in the data directory behind the same
 //! three functions.
 
-use std::path::Path;
 use std::time::Duration;
 
-use crate::links;
+pub use parties_update::desktop::pipe_name;
+use parties_update::desktop::{
+    ANSWER_BUSY, ANSWER_LEAVING, ANSWER_TAKEN, CLOSE_MESSAGE, HANDOVER_MAGIC as MAGIC,
+};
 
-/// The first line of a message: what this is, and its version.
-const MAGIC: &str = "PARTIES-HANDOVER 1";
+use crate::links;
 
 /// The longest message a client reads: the two lines around a link of
 /// `parties_identity::MAX_LINK_LEN` bytes, with room.
@@ -61,18 +67,15 @@ pub const TAKEOVER_TIMEOUT: Duration = Duration::from_secs(15);
 /// How often a start that waits for a client that is ending looks again.
 pub const TAKEOVER_RETRY: Duration = Duration::from_millis(50);
 
-/// The answer of the first client to a handover it took.
-const TAKEN: u8 = b'+';
-/// The answer of the first client that is ending: it took nothing.
-const LEAVING: u8 = b'-';
-
-/// What a second start hands to the first.
+/// What a second start hands to the first, or an installer asks of it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Handover {
     /// Come to the front: the user started the client again.
     Activate,
     /// Open this join link. It was checked: it is a join link.
     Link(String),
+    /// Close: an installer is about to replace or remove the program.
+    Close,
 }
 
 /// The link stays out of logs.
@@ -81,7 +84,29 @@ impl core::fmt::Debug for Handover {
         f.write_str(match self {
             Self::Activate => "Activate",
             Self::Link(_) => "Link(...)",
+            Self::Close => "Close",
         })
+    }
+}
+
+/// What the first client says to a handover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// It took it.
+    Taken,
+    /// It is ending and takes nothing.
+    Leaving,
+    /// It does not close now: the user is in a call.
+    Busy,
+}
+
+impl Answer {
+    const fn byte(self) -> u8 {
+        match self {
+            Self::Taken => ANSWER_TAKEN,
+            Self::Leaving => ANSWER_LEAVING,
+            Self::Busy => ANSWER_BUSY,
+        }
     }
 }
 
@@ -124,6 +149,7 @@ pub fn encode(handover: &Handover) -> Vec<u8> {
     match handover {
         Handover::Activate => format!("{MAGIC}\nactivate\n"),
         Handover::Link(link) => format!("{MAGIC}\nlink {link}\n"),
+        Handover::Close => format!("{MAGIC}\n{CLOSE_MESSAGE}\n"),
     }
     .into_bytes()
 }
@@ -147,35 +173,13 @@ pub fn decode(bytes: &[u8]) -> Result<Handover, HandoverError> {
     if body == "activate" {
         return Ok(Handover::Activate);
     }
+    if body == CLOSE_MESSAGE {
+        return Ok(Handover::Close);
+    }
     let link = body.strip_prefix("link ").ok_or(HandoverError::Malformed)?;
     links::check(link)
         .map(Handover::Link)
         .map_err(|_| HandoverError::NotALink)
-}
-
-/// The name of the pipe of the client whose data directory is `root`:
-/// `\\.\pipe\parties-` and sixteen hexadecimal digits made of the
-/// directory's path. The same directory gives the same name in every
-/// process and every version of the client.
-#[must_use]
-pub fn pipe_name(root: &Path) -> String {
-    // The path as the file system resolves it, so that two spellings of
-    // one directory are one client; as given when it does not exist yet.
-    let path = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
-    let mut text = path.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        // Windows paths do not tell upper from lower case.
-        text = text.to_lowercase();
-    }
-    format!(r"\\.\pipe\parties-{:016x}", fnv1a(text.as_bytes()))
-}
-
-/// FNV-1a, 64 bits: a hash that is the same in every build, which the one
-/// of the standard library does not promise.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 /// Why the pipe could not be claimed or reached.
@@ -269,8 +273,8 @@ mod platform {
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 
     use super::{
-        Claim, ClaimError, Delivery, HANDOVER_TIMEOUT, Handover, LEAVING, MAX_HANDOVER_LEN, TAKEN,
-        complete, decode, encode,
+        ANSWER_TAKEN, Answer, Claim, ClaimError, Delivery, HANDOVER_TIMEOUT, Handover,
+        MAX_HANDOVER_LEN, complete, decode, encode,
     };
     use crate::os::windows::win32::pipe_server_is_this_user;
 
@@ -343,7 +347,7 @@ mod platform {
             // ended before it could take anything.
             let mut answer = [0_u8; 1];
             let delivery = match client.read(&mut answer).await {
-                Ok(1) if answer[0] == TAKEN => Delivery::Taken,
+                Ok(1) if answer[0] == ANSWER_TAKEN => Delivery::Taken,
                 Ok(_) => Delivery::Leaving,
                 Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Delivery::Leaving,
                 Err(error) => return Err(error),
@@ -360,11 +364,10 @@ mod platform {
 
     impl Listener {
         /// Takes handovers until the task is dropped: each one that reads
-        /// as a handover goes to `on`, which says whether it took it (a
-        /// client that is ending takes nothing), and the start that sent
-        /// it is told; anything else is dropped. One client is served at
+        /// as a handover goes to `on`, and who sent it is told what that
+        /// answered; anything else is dropped. One client is served at
         /// a time, each within [`HANDOVER_TIMEOUT`].
-        pub async fn serve(mut self, on: impl Fn(Handover) -> bool + Send + Sync) {
+        pub async fn serve(mut self, on: impl Fn(Handover) -> Answer + Send + Sync) {
             loop {
                 if self.server.connect().await.is_err() {
                     tracing::warn!("the single-instance pipe stopped listening");
@@ -387,7 +390,7 @@ mod platform {
                         Ok(bytes) if bytes.is_empty() => {}
                         Ok(bytes) => match decode(&bytes) {
                             Ok(handover) => {
-                                let answer = if on(handover) { TAKEN } else { LEAVING };
+                                let answer = on(handover).byte();
                                 // A start that went away meanwhile needs
                                 // no answer.
                                 let _ = connected.write_all(&[answer]).await;
@@ -428,7 +431,7 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
-    use super::{Claim, ClaimError, Delivery, Handover};
+    use super::{Answer, Claim, ClaimError, Delivery, Handover};
 
     /// The listening end of the first client. Never made on this system.
     #[derive(Debug)]
@@ -454,7 +457,7 @@ mod platform {
 
     impl Listener {
         /// Never called: there is no listener on this system.
-        pub async fn serve(self, _on: impl Fn(Handover) -> bool + Send + Sync) {}
+        pub async fn serve(self, _on: impl Fn(Handover) -> Answer + Send + Sync) {}
     }
 }
 
@@ -470,7 +473,7 @@ mod tests {
 
     #[test]
     fn a_handover_reads_back() {
-        for handover in [Handover::Activate, Handover::Link(link())] {
+        for handover in [Handover::Activate, Handover::Link(link()), Handover::Close] {
             assert_eq!(decode(&encode(&handover)), Ok(handover));
         }
     }
@@ -486,6 +489,7 @@ mod tests {
             b"PARTIES-HANDOVER 1\nactivate\n\n",
             b"PARTIES-HANDOVER 1\nactivate\nlink x\n",
             b"PARTIES-HANDOVER 1\nquit\n",
+            b"PARTIES-HANDOVER 1\nclose now\n",
             b"PARTIES-HANDOVER 1\n\xff\n",
         ] {
             assert_eq!(decode(bytes), Err(HandoverError::Malformed), "{bytes:?}");
@@ -516,33 +520,6 @@ mod tests {
         assert_eq!(printed, "Link(...)");
     }
 
-    #[test]
-    fn a_directory_has_one_name_and_two_have_two() {
-        let temp = tempfile::tempdir().expect("a directory");
-        let one = temp.path().join("one");
-        let two = temp.path().join("two");
-        std::fs::create_dir_all(&one).expect("made");
-        std::fs::create_dir_all(&two).expect("made");
-        let name = pipe_name(&one);
-        assert!(name.starts_with(r"\\.\pipe\parties-"), "{name}");
-        assert_eq!(name.len(), r"\\.\pipe\parties-".len() + 16);
-        assert_eq!(name, pipe_name(&one));
-        assert_eq!(name, pipe_name(&one.join("..").join("one")));
-        assert_ne!(name, pipe_name(&two));
-        if cfg!(windows) {
-            let shouting = one.to_string_lossy().to_uppercase();
-            assert_eq!(name, pipe_name(Path::new(&shouting)));
-        }
-    }
-
-    #[test]
-    fn the_hash_is_the_published_one() {
-        // Test vectors of FNV-1a 64.
-        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
-        assert_eq!(fnv1a(b"foobar"), 0x85944171f73967e8);
-    }
-
     #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_second_start_reaches_the_first_through_the_pipe() {
@@ -565,7 +542,7 @@ mod tests {
             listener.serve(move |handover| {
                 got.lock().expect("the list").push(handover);
                 let _ = seen.send(());
-                true
+                Answer::Taken
             })
         });
 
@@ -630,12 +607,12 @@ mod tests {
         }
     }
 
-    /// A first client on its own pipe whose `on` answers `takes`, with
+    /// A first client on its own pipe that answers `answer`, with
     /// what it was handed and the task that serves it.
     #[cfg(windows)]
     fn first_client(
         name: &str,
-        takes: bool,
+        answer: Answer,
     ) -> (
         std::sync::Arc<std::sync::Mutex<Vec<Handover>>>,
         tokio::task::JoinHandle<()>,
@@ -650,7 +627,7 @@ mod tests {
             let got = Arc::clone(&got);
             listener.serve(move |handover| {
                 got.lock().expect("the list").push(handover);
-                takes
+                answer
             })
         });
         (got, serving)
@@ -661,7 +638,7 @@ mod tests {
     async fn a_start_hands_over_to_a_client_that_takes_it() {
         let temp = tempfile::tempdir().expect("a directory");
         let name = pipe_name(temp.path());
-        let (got, serving) = first_client(&name, true);
+        let (got, serving) = first_client(&name, Answer::Taken);
         let start = claim_or_hand_over(&name, &Handover::Link(link()), TAKEOVER_TIMEOUT)
             .await
             .expect("an outcome");
@@ -677,7 +654,7 @@ mod tests {
         let name = pipe_name(temp.path());
         // The window of the first client closed: it takes nothing, and it
         // lets the pipe go a while later.
-        let (got, serving) = first_client(&name, false);
+        let (got, serving) = first_client(&name, Answer::Leaving);
         let ending = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(400)).await;
             serving.abort();
@@ -703,7 +680,7 @@ mod tests {
     async fn a_client_that_neither_takes_a_start_nor_ends_is_not_waited_for_forever() {
         let temp = tempfile::tempdir().expect("a directory");
         let name = pipe_name(temp.path());
-        let (_got, serving) = first_client(&name, false);
+        let (_got, serving) = first_client(&name, Answer::Leaving);
         let limit = Duration::from_millis(300);
         let outcome = claim_or_hand_over(&name, &Handover::Activate, limit).await;
         assert!(
@@ -711,5 +688,47 @@ mod tests {
             "{outcome:?}"
         );
         serving.abort();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_installer_asks_and_the_client_answers() {
+        use parties_update::desktop::{Asked, ask_to_close};
+
+        for (answer, asked) in [
+            (Answer::Taken, Asked::Closing),
+            (Answer::Leaving, Asked::Closing),
+            (Answer::Busy, Asked::InCall),
+        ] {
+            let temp = tempfile::tempdir().expect("a directory");
+            let name = pipe_name(temp.path());
+            let (got, serving) = first_client(&name, answer);
+            let heard =
+                tokio::task::spawn_blocking(move || ask_to_close(&name, Duration::from_secs(10)))
+                    .await
+                    .expect("asked");
+            assert_eq!(heard, asked);
+            assert_eq!(*got.lock().expect("the list"), [Handover::Close]);
+            serving.abort();
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_installer_does_not_wait_forever_for_a_client_that_hangs() {
+        use parties_update::desktop::{Asked, ask_to_close};
+
+        let temp = tempfile::tempdir().expect("a directory");
+        let name = pipe_name(temp.path());
+        // The pipe is there and nobody reads it.
+        let Claim::Primary(listener) = claim(&name).expect("claimed") else {
+            panic!("nobody else has this directory");
+        };
+        let heard =
+            tokio::task::spawn_blocking(move || ask_to_close(&name, Duration::from_millis(200)))
+                .await
+                .expect("asked");
+        assert_eq!(heard, Asked::Nobody);
+        drop(listener);
     }
 }

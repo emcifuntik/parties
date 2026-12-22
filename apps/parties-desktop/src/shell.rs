@@ -20,7 +20,9 @@
 //! 3. The shortcuts stored in the database are shown on the Hotkeys page
 //!    and registered; the autostart entry and the link handler are brought
 //!    in line, where this client may touch them.
-//! 4. A task follows the engine for cues and notifications.
+//! 4. A task follows the engine for cues and notifications, and another
+//!    looks for updates, in a client that has an updater
+//!    ([`crate::updates`]).
 //!
 //! # Threads
 //!
@@ -28,7 +30,7 @@
 //! |---|---|
 //! | The window's | The commands of the user, and with them the observer; what the tray reports; every job of the [`UiQueue`] |
 //! | Runtime workers | The engine, the driver of `live`, the follower, the listener of the second instance |
-//! | The blocking pool | File dialogs, the file manager, the registry, the database |
+//! | The blocking pool | File dialogs, the file manager, the registry, the database, the check for updates and their download |
 //! | `parties-hotkeys` | Reading the keys |
 //! | `parties-cues` | The output of the interface sounds |
 //!
@@ -56,7 +58,9 @@ use std::time::{Duration, Instant};
 use parties_core::{
     AudioControl, Engine, EngineConfig, EngineError, PlatformServices, StateReader,
 };
-use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
+use parties_store::settings::{
+    Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, UpdateChannel,
+};
 use parties_store::{KeystoreError, Store, StoreError, Window, WindowState};
 use parties_ui::live::{FileRequest, LiveCore, LiveError, LiveOptions};
 use parties_ui::model::{self, AppSwitch, KeyDialog, Onboarding, RestoreMethod, StreamSource};
@@ -68,7 +72,7 @@ use zeroize::Zeroizing;
 
 use crate::facts::{self, Facts, NotifyFor};
 use crate::hotkeys::{self, HotkeyEvent, HotkeyService, HotkeySignal};
-use crate::instance::Handover;
+use crate::instance::{Answer, Handover};
 use crate::paths::DataDir;
 use crate::platform::{AudioChoice, DesktopPlatform, KeystoreChoice, VideoChoice};
 use crate::policy::{self, AutostartStep, Close, Start};
@@ -76,6 +80,7 @@ use crate::services::{
     Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notifier, Services,
     TrayEvent, WindowControl,
 };
+use crate::updates::{UpdateSetup, Updater};
 
 /// The most jobs that may wait for the window's thread. One more is
 /// dropped and logged: the window's thread is not running.
@@ -115,6 +120,12 @@ pub struct Setup {
     /// Whether this client may write the autostart entry and the link
     /// handler ([`policy::may_register`]).
     pub may_register: bool,
+    /// Turn the setting "start with the system" on: the user said so to
+    /// the installer.
+    pub start_with_system: bool,
+    /// The updater; `None` in a client that has none
+    /// ([`UpdateSetup::of_this_build`]).
+    pub updates: Option<UpdateSetup>,
     /// The configuration of the engine. Where it names no folder for the
     /// pictures kept on disk, they go to the data directory
     /// ([`DataDir::picture_cache`]).
@@ -283,6 +294,8 @@ struct Inner {
     stopping: AtomicBool,
     /// The window closed: the client is ending.
     window_gone: AtomicBool,
+    /// The updater, in a client that has one.
+    updater: OnceLock<Arc<Updater>>,
     follower: Mutex<Option<JoinHandle<()>>>,
     /// The task that tells `live` whether somebody looks at the window.
     attention: Mutex<Option<JoinHandle<()>>>,
@@ -373,6 +386,19 @@ impl Inner {
                 self.register();
             }
             Command::SetAppSwitch(AppSwitch::StartWithSystem, on) => self.set_autostart(*on),
+            Command::CheckForUpdates => {
+                if let Some(updater) = self.updater.get() {
+                    updater.check_now();
+                }
+            }
+            Command::SetUpdateChannel(channel) => {
+                if let Some(updater) = self.updater.get() {
+                    updater.set_channel(match channel {
+                        model::UpdateChannel::Stable => UpdateChannel::Stable,
+                        model::UpdateChannel::Beta => UpdateChannel::Beta,
+                    });
+                }
+            }
             // A stream on the whole screen hides the pointer with its
             // controls. This is the window's thread, the one the system
             // keeps the pointer's state for.
@@ -474,6 +500,27 @@ impl Inner {
                 );
             }
         });
+    }
+
+    // ----- Updates -----
+
+    /// The user restarts into the update that is ready: its installer is
+    /// started, and the client ends for it. Whatever is wrong with the
+    /// update, the client stays.
+    fn restart_to_update(self: &Arc<Self>) {
+        let Some(updater) = self.updater.get().cloned() else {
+            return;
+        };
+        let inner = Arc::clone(self);
+        self.runtime
+            .spawn_blocking(move || match updater.install() {
+                Ok(false) => {}
+                Ok(true) => {
+                    let ui = Arc::clone(&inner);
+                    inner.ui.post(move || ui.window.quit());
+                }
+                Err(error) => inner.notice(true, &error.to_string()),
+            });
     }
 
     // ----- Shortcuts -----
@@ -969,10 +1016,16 @@ impl Shell {
         // blocking pool.
         let opened = {
             let path = setup.data.database();
+            let start_with_system = setup.start_with_system;
             runtime
                 .spawn_blocking(move || -> Result<_, StoreError> {
-                    let store = Store::open(path)?;
-                    let settings = store.settings()?;
+                    let mut store = Store::open(path)?;
+                    let mut settings = store.settings()?;
+                    if start_with_system && !settings.app.start_with_system {
+                        // The entry itself follows the setting, below.
+                        settings.app.start_with_system = true;
+                        store.set_app_settings(&settings.app)?;
+                    }
                     let place = store.window_state(Window::Main)?;
                     Ok((store, settings, place))
                 })
@@ -1007,6 +1060,7 @@ impl Shell {
             files,
             time_zone,
             window,
+            installer,
             authenticator,
         } = services;
         let inner = Arc::new(Inner {
@@ -1051,6 +1105,7 @@ impl Shell {
             full_screen: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             window_gone: AtomicBool::new(false),
+            updater: OnceLock::new(),
             follower: Mutex::new(None),
             attention: Mutex::new(None),
         });
@@ -1107,6 +1162,14 @@ impl Shell {
                     }
                 })
             }),
+            restart_to_update: Some({
+                let inner = Arc::downgrade(&inner);
+                Arc::new(move || {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.restart_to_update();
+                    }
+                })
+            }),
             #[cfg(windows)]
             card: parties_ui::live::video::CardOpener::new(crate::os::windows::win32::card_frames),
             ..LiveOptions::default()
@@ -1142,6 +1205,25 @@ impl Shell {
             let _ = runtime
                 .spawn_blocking(move || inner.register_with_system(start_with_system))
                 .await;
+        }
+
+        // The updates. It holds the shell weakly: a download that is under
+        // way does not keep the client from stopping.
+        if let Some(updates) = setup.updates {
+            let weak = Arc::downgrade(&inner);
+            let updater = Arc::new(Updater::new(
+                updates,
+                setup.data.updates(),
+                settings.app.update_channel,
+                installer,
+                Box::new(move |state| {
+                    if let Some(core) = weak.upgrade().and_then(|inner| inner.core()) {
+                        core.set_updates(state);
+                    }
+                }),
+            ));
+            tokio::spawn(Arc::clone(&updater).run());
+            let _ = inner.updater.set(updater);
         }
 
         *lock(&inner.follower) = Some(tokio::spawn(follow(Arc::downgrade(&inner), state)));
@@ -1292,14 +1374,16 @@ impl Shell {
         self.inner.open_link(link);
     }
 
-    /// What a second start handed over. From any thread. Says whether it
-    /// was taken: once the window closed the client is ending, and takes
-    /// nothing (the start then waits for it to end and runs itself).
-    pub fn handover(&self, handover: Handover) -> bool {
+    /// What a second start handed over, or an installer asked. From any
+    /// thread. Once the window closed the client is ending, and takes
+    /// nothing (the start then waits for it to end and runs itself). A
+    /// client whose user is in a voice room does not close because an
+    /// installer asked: a call is the user's to end.
+    pub fn handover(&self, handover: Handover) -> Answer {
         if self.inner.window_gone.load(Ordering::Acquire)
             || self.inner.stopping.load(Ordering::Acquire)
         {
-            return false;
+            return Answer::Leaving;
         }
         match handover {
             Handover::Activate => {
@@ -1307,8 +1391,14 @@ impl Shell {
                 self.inner.ui.post(move || inner.window.show(true));
             }
             Handover::Link(link) => self.open_link(link),
+            Handover::Close if self.model().snapshot().me.room.is_some() => return Answer::Busy,
+            Handover::Close => {
+                tracing::info!("an installer asked the client to close");
+                let inner = Arc::clone(&self.inner);
+                self.inner.ui.post(move || inner.window.quit());
+            }
         }
-        true
+        Answer::Taken
     }
 
     /// Stops the client: see the module documentation. A second call does
@@ -1322,6 +1412,9 @@ impl Shell {
             return;
         }
         inner.ui.detach();
+        if let Some(updater) = inner.updater.get() {
+            updater.stop();
+        }
         let hotkeys = lock(&inner.hotkeys).take();
         if let Some(service) = hotkeys {
             // Joins a thread that sleeps a few milliseconds at most.

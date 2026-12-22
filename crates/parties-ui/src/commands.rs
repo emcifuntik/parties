@@ -12,7 +12,7 @@ use crate::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
         HotkeyAction, InputMode, KeyHome, ListField, MemberFilter, MentionQuery, MessageId,
         OverrideState, PartyId, PartySettingsPage, Presence, RestoreMethod, RoleColor, RoleId,
-        RoomId, SettingsPage, ShareKind, StreamSource, UserId, View,
+        RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -223,6 +223,14 @@ pub enum Command {
     KeepHotkeyFor(HotkeyAction),
     /// Turn a setting of the App and notifications page on or off.
     SetAppSwitch(AppSwitch, bool),
+    /// Update to the releases of this channel from now on, and look for
+    /// one.
+    SetUpdateChannel(UpdateChannel),
+    /// Look for an update now.
+    CheckForUpdates,
+    /// Restart into the update that is ready. In a voice room it asks
+    /// first.
+    RestartToUpdate,
     /// Open the folder with the log files in the file manager.
     OpenLogsFolder,
     /// Switch to the next light of the table.

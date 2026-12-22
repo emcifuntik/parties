@@ -1,0 +1,399 @@
+//! The updater of the client: it looks for a newer version, fetches it in
+//! the background, and starts its installer when the user says so.
+//!
+//! What makes an update trustworthy is in `parties-update`, which this
+//! drives; here is when it happens and what the window is told.
+//!
+//! # When
+//!
+//! A check runs a moment after the start and every few hours from then on,
+//! when the user asks for one, and when they choose another channel. It
+//! runs on the blocking pool: the feed is plain blocking HTTPS. A check
+//! that fails is repeated sooner than the next one is due.
+//!
+//! # It never restarts by itself
+//!
+//! An update that is ready waits, for days if need be. The one way to its
+//! installation is [`Updater::install`], and the one caller of that is the
+//! button in the window, which asks a second time while the user is in a
+//! voice room (`parties_ui::live`, `RestartToUpdate`). The installer then
+//! waits until this client has ended; it does not end it.
+//!
+//! # Who has one
+//!
+//! [`UpdateSetup::of_this_build`]: a client that an installer put where it
+//! is, on the user's own data directory, built with the address of a feed
+//! and a release key. Any other has no updater, and its window says
+//! nothing about updates.
+
+use core::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use parties_store::settings::UpdateChannel;
+use parties_ui::model::UpdateState;
+use parties_update::check::{CheckError, Checker, Found};
+use parties_update::choice::Installation;
+use parties_update::desktop::is_installed;
+use parties_update::feed::{Feed, HttpsFeed};
+use parties_update::manifest::PLATFORM;
+use parties_update::staging::{StageError, Staged, Staging};
+use parties_update::{Channel, ReleaseKey, UpdateConfig, Version};
+use tokio::sync::Notify;
+
+use crate::services::Installer;
+
+/// The file the installer writes down what it did in, in the folder of
+/// the downloads.
+pub const SETUP_LOG: &str = "setup.log";
+
+/// When checks run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pace {
+    /// From the start of the client to the first check: the start itself
+    /// has more important things to do with the disk and the network.
+    pub first: Duration,
+    /// From one check to the next.
+    pub period: Duration,
+    /// From a check that failed to the next.
+    pub retry: Duration,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            first: Duration::from_secs(15),
+            period: Duration::from_secs(4 * 60 * 60),
+            retry: Duration::from_secs(20 * 60),
+        }
+    }
+}
+
+/// What an updater is made of.
+#[derive(Clone)]
+pub struct UpdateSetup {
+    /// Where updates come from.
+    pub feed: Arc<dyn Feed>,
+    /// Whose manifests count.
+    pub key: ReleaseKey,
+    /// Who must have signed the installer, in a build that expects one.
+    pub publisher: Option<String>,
+    /// The version that runs.
+    pub version: Version,
+    /// The platform, as a manifest names it.
+    pub platform: String,
+    /// When checks run.
+    pub pace: Pace,
+}
+
+impl fmt::Debug for UpdateSetup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateSetup")
+            .field("key", &self.key)
+            .field("publisher", &self.publisher)
+            .field("version", &self.version)
+            .field("platform", &self.platform)
+            .field("pace", &self.pace)
+            .finish_non_exhaustive()
+    }
+}
+
+impl UpdateSetup {
+    /// The updater of this build in the client that runs `executable`, if
+    /// it has one. `may_register` says that the client runs on the user's
+    /// own data directory ([`crate::policy::may_register`]): a trial does
+    /// not replace what is installed.
+    #[must_use]
+    pub fn of_this_build(executable: Option<&Path>, may_register: bool) -> Option<Self> {
+        let config = UpdateConfig::read(
+            option_env!("PARTIES_UPDATE_FEED"),
+            option_env!("PARTIES_UPDATE_KEY"),
+            option_env!("PARTIES_UPDATE_PUBLISHER"),
+        );
+        let config = match config {
+            Ok(config) => config?,
+            Err(error) => {
+                tracing::error!(%error, "this build cannot update itself");
+                return None;
+            }
+        };
+        if !may_register || !executable.is_some_and(is_installed) {
+            return None;
+        }
+        Some(Self {
+            feed: Arc::new(HttpsFeed::new(config.feed)),
+            key: config.key,
+            publisher: config.publisher,
+            version: parties_update::parse_version(env!("CARGO_PKG_VERSION"))?,
+            platform: PLATFORM.to_owned(),
+            pace: Pace::default(),
+        })
+    }
+}
+
+/// The channel of the setting.
+const fn channel_of(setting: UpdateChannel) -> Channel {
+    match setting {
+        UpdateChannel::Stable => Channel::Stable,
+        UpdateChannel::Beta => Channel::Beta,
+    }
+}
+
+/// Told what the updater does or found.
+pub type Say = Box<dyn Fn(UpdateState) + Send + Sync>;
+
+/// Why the installer was not started, in words for the user. The client
+/// goes on as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InstallError {
+    /// There is no update.
+    #[error("There is no update to install.")]
+    Nothing,
+    /// The file changed since it was fetched.
+    #[error("The update on the disk is damaged. Parties fetches it again.")]
+    Damaged,
+    /// It is not signed by the publisher this build expects.
+    #[error("The update is not signed by the publisher of Parties. It was not installed.")]
+    Publisher,
+    /// The system would not start it.
+    #[error("The update could not be started.")]
+    Start,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The updater of a client that runs.
+pub struct Updater {
+    setup: UpdateSetup,
+    staging: Staging,
+    installer: Arc<dyn Installer>,
+    say: Say,
+    channel: Mutex<Channel>,
+    /// A check is wanted now.
+    wanted: Notify,
+    /// What a restart installs.
+    ready: Mutex<Option<Staged>>,
+    /// The installer was started: this client is on its way out.
+    installing: AtomicBool,
+    stopping: AtomicBool,
+}
+
+impl fmt::Debug for Updater {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Updater")
+            .field("setup", &self.setup)
+            .field("staging", &self.staging)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Updater {
+    /// An updater that keeps its downloads in `folder`. Nothing happens
+    /// before [`Self::run`].
+    #[must_use]
+    pub fn new(
+        setup: UpdateSetup,
+        folder: PathBuf,
+        channel: UpdateChannel,
+        installer: Arc<dyn Installer>,
+        say: Say,
+    ) -> Self {
+        Self {
+            setup,
+            staging: Staging::new(folder),
+            installer,
+            say,
+            channel: Mutex::new(channel_of(channel)),
+            wanted: Notify::new(),
+            ready: Mutex::new(None),
+            installing: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+        }
+    }
+
+    /// Checks for updates until the updater is stopped.
+    pub async fn run(self: Arc<Self>) {
+        (self.say)(UpdateState::Checking);
+        let mut wait = self.setup.pace.first;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = self.wanted.notified() => {}
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                return;
+            }
+            let this = Arc::clone(&self);
+            let Ok(answered) = tokio::task::spawn_blocking(move || this.check()).await else {
+                return;
+            };
+            wait = if answered {
+                self.setup.pace.period
+            } else {
+                self.setup.pace.retry
+            };
+        }
+    }
+
+    /// Looks for an update now.
+    pub fn check_now(&self) {
+        self.wanted.notify_one();
+    }
+
+    /// Updates come from this channel from now on. A download from the
+    /// other one stops, and what it had ready is not offered any more,
+    /// whether or not the check that follows gets an answer.
+    pub fn set_channel(&self, channel: UpdateChannel) {
+        let channel = channel_of(channel);
+        if core::mem::replace(&mut *lock(&self.channel), channel) != channel {
+            *lock(&self.ready) = None;
+            self.wanted.notify_one();
+        }
+    }
+
+    /// Ends [`Self::run`], and a download at its next piece.
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+        self.wanted.notify_one();
+    }
+
+    /// One check. Blocks. Says whether it came to an answer.
+    fn check(&self) -> bool {
+        let channel = *lock(&self.channel);
+        // What is ready stays on show while the next check runs, and when
+        // that fails.
+        if lock(&self.ready).is_none() {
+            (self.say)(UpdateState::Checking);
+        }
+        let rollout = match self.staging.rollout_id() {
+            Ok(rollout) => rollout,
+            Err(error) => {
+                tracing::warn!(%error, "no update check: the system gives no random numbers");
+                (self.say)(UpdateState::Failed);
+                return false;
+            }
+        };
+        let installation = Installation {
+            version: self.setup.version.clone(),
+            platform: self.setup.platform.clone(),
+            rollout,
+        };
+        let downloading = AtomicBool::new(false);
+        let found = Checker {
+            feed: &*self.setup.feed,
+            key: &self.setup.key,
+            staging: &self.staging,
+            installation: &installation,
+        }
+        .check(channel, &|version| {
+            if !downloading.swap(true, Ordering::AcqRel) {
+                // The one before it, if any, is gone from the disk.
+                *lock(&self.ready) = None;
+                tracing::info!(%version, "fetching an update");
+                (self.say)(UpdateState::Downloading(version.to_string()));
+            }
+            !self.stopping.load(Ordering::Acquire) && *lock(&self.channel) == channel
+        });
+        if *lock(&self.channel) != channel {
+            // The answer of a channel the user left meanwhile.
+            return false;
+        }
+        let (ready, state) = match found {
+            Ok(Found::UpToDate) => (None, UpdateState::UpToDate),
+            Ok(Found::HeldBack(version)) => (None, UpdateState::HeldBack(version.to_string())),
+            Ok(Found::Ready(staged)) => {
+                let state = UpdateState::Ready(staged.version.to_string());
+                (Some(staged), state)
+            }
+            // The client ends.
+            Err(CheckError::Stage(StageError::Stopped)) => return false,
+            Err(error) => {
+                tracing::warn!(%error, "the update check failed");
+                if lock(&self.ready).is_none() {
+                    (self.say)(UpdateState::Failed);
+                }
+                return false;
+            }
+        };
+        tracing::info!(?state, "checked for updates");
+        *lock(&self.ready) = ready;
+        (self.say)(state);
+        true
+    }
+
+    /// Starts the installer of the update that is ready. Blocks. `true`
+    /// when it did: the caller then ends the client, which the installer
+    /// waits for. `false` when another call is at it already.
+    ///
+    /// The installer is verified once more, through a handle that keeps it
+    /// from being changed, and started while that handle is held.
+    ///
+    /// # Errors
+    ///
+    /// An [`InstallError`]: nothing was started.
+    pub fn install(&self) -> Result<bool, InstallError> {
+        let Some(staged) = lock(&self.ready).clone() else {
+            return Err(InstallError::Nothing);
+        };
+        if self.installing.swap(true, Ordering::AcqRel) {
+            // Pressed twice. The first one may still fail, so this says
+            // nothing about the client having to end.
+            return Ok(false);
+        }
+        let started = self.start(&staged);
+        if let Err(error) = started {
+            self.installing.store(false, Ordering::Release);
+            if error == InstallError::Damaged {
+                *lock(&self.ready) = None;
+                self.check_now();
+            }
+        }
+        started.map(|()| true)
+    }
+
+    fn start(&self, staged: &Staged) -> Result<(), InstallError> {
+        let locked = staged.lock().map_err(|error| {
+            tracing::warn!(%error, "the update is not what was fetched");
+            InstallError::Damaged
+        })?;
+        if let Some(publisher) = &self.setup.publisher
+            && !self
+                .installer
+                .is_signed_by(locked.file(), locked.path(), publisher)
+        {
+            tracing::error!("the update is not signed by the expected publisher");
+            return Err(InstallError::Publisher);
+        }
+        tracing::info!(version = %staged.version, "starting the installer of the update");
+        let args = [
+            "--update".into(),
+            "--log".into(),
+            self.staging.root().join(SETUP_LOG).into(),
+        ];
+        let started = self.installer.start(locked.path(), &args).map_err(|error| {
+            tracing::warn!(%error, "the installer could not be started");
+            InstallError::Start
+        });
+        // Held until the system has the program: from then on it keeps the
+        // file from being written itself.
+        drop(locked);
+        started
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_nobody_installed_does_not_update_itself() {
+        // Whatever this was built with: a test is no installed client.
+        let own = std::env::current_exe().expect("known");
+        assert!(UpdateSetup::of_this_build(Some(&own), true).is_none());
+        assert!(UpdateSetup::of_this_build(None, true).is_none());
+    }
+}

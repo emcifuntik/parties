@@ -286,6 +286,90 @@ pub struct AppSettings {
     pub version: String,
     /// What a bug report should quote: "Parties 0.8.0 · protocol 2.0".
     pub build: String,
+    /// The updater of this client. `None` in a build that has none, and in
+    /// a copy no installer put where it is: the window then says nothing
+    /// about updates.
+    pub updates: Option<Updates>,
+}
+
+/// What the window knows about updates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Updates {
+    /// Which releases the client updates to.
+    pub channel: UpdateChannel,
+    /// What the updater does or found.
+    pub state: UpdateState,
+}
+
+/// Which releases the client updates to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateChannel {
+    Stable,
+    /// Gets features earlier.
+    Beta,
+}
+
+impl UpdateChannel {
+    pub const ALL: [UpdateChannel; 2] = [Self::Stable, Self::Beta];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "Stable",
+            Self::Beta => "Beta",
+        }
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+}
+
+/// What the updater does or found. A version is ready to show: "0.8.1".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateState {
+    /// It asks the feed.
+    Checking,
+    /// There is nothing newer.
+    UpToDate,
+    /// There is a newer version, and its staged rollout has not reached
+    /// this computer.
+    HeldBack(String),
+    /// A newer version is on its way.
+    Downloading(String),
+    /// A newer version is on the disk, verified: a restart installs it.
+    Ready(String),
+    /// The last check came to no answer.
+    Failed,
+}
+
+impl UpdateState {
+    /// The version a restart installs.
+    pub fn ready(&self) -> Option<&str> {
+        match self {
+            Self::Ready(version) => Some(version),
+            _ => None,
+        }
+    }
+
+    /// What the Updates card says of it.
+    pub fn sentence(&self) -> String {
+        match self {
+            Self::Checking => "Looking for updates.".to_owned(),
+            Self::UpToDate => "This is the newest version.".to_owned(),
+            Self::HeldBack(version) => format!(
+                "Version {version} is being released in steps and has not reached this \
+                 computer yet."
+            ),
+            Self::Downloading(version) => format!("Downloading version {version}."),
+            Self::Ready(version) => {
+                format!("Version {version} is ready. Parties restarts to install it.")
+            }
+            Self::Failed => "Updates could not be checked. Parties tries again later.".to_owned(),
+        }
+    }
 }
 
 impl AppSettings {
@@ -407,6 +491,7 @@ mod tests {
             do_not_disturb: false,
             version: String::new(),
             build: String::new(),
+            updates: None,
         };
         assert!(app.is_on(AppSwitch::CloseToTray));
         app.set(AppSwitch::CloseToTray, true);

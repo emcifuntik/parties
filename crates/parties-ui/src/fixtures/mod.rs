@@ -295,6 +295,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             do_not_disturb: false,
             version: "0.8.0".to_owned(),
             build: "Parties 0.8.0 \u{b7} protocol 2.0".to_owned(),
+            updates: None,
         },
         storage: StorageSettings {
             picture_limit: StorageSettings::limit_label(256),

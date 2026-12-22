@@ -1,0 +1,65 @@
+[package]
+name = "parties-setup"
+description = "The Windows installer of the Parties 2.0 client, for one user and without elevation: installs, updates in place, removes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+# A platform program. What it needs of Windows and no safe wrapper gives is
+# in two modules, the only ones that allow `unsafe`: `src/windows.rs` (the
+# shortcut, a known folder, where libraries are loaded from) and
+# `src/dialog.rs` (the task dialog). Everything that decides anything is
+# in the rest of the crate, which reaches the system through the traits of
+# `src/system.rs`, so that a test never does.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+
+[[bin]]
+name = "parties-setup"
+path = "src/main.rs"
+# The task dialog is in version 6 of the common controls, which a program
+# gets only with the manifest `build.rs` links into it. A test executable
+# has no such manifest and would not start.
+test = false
+
+[dependencies]
+# The package this installer carries, the record it leaves, and the names,
+# keys and messages it shares with the client.
+parties-update = { path = "../../crates/parties-update" }
+# Typed errors (MIT OR Apache-2.0).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+# The registry through a safe interface (MIT OR Apache-2.0, by Microsoft),
+# as in the client.
+windows-registry = "0.6"
+# The shortcut (`IShellLinkW`, a COM interface), the folder of the start
+# menu and the task dialog (MIT OR Apache-2.0, by Microsoft). The version is
+# one the workspace already resolves to.
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# A directory per test for the folders of the user.
+tempfile = "3"

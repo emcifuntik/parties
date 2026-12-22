@@ -316,9 +316,36 @@ simulated room and records what was built. The listening test is still to
 be done.
 
 ### D-17 — Update mechanism
-**Proposed:** a manifest signed by a dedicated Ed25519 release key that is
-compiled into the client, in addition to platform code signing. Sparkle stays
-on macOS. The Windows installer and updater tooling is chosen in Phase 2.
+**Decided (2026-12-22), for Windows:** our own small installer and updater
+in Rust. Sparkle stays on macOS.
+
+- **Tooling.** `crates/parties-update` (what a release is and how it is
+  verified) is shared by the client, the installer (`apps/parties-setup`)
+  and the release command (`apps/parties-release`). No NSIS, Inno Setup or
+  WiX: verification, replacing the files and the restart have to be ours
+  either way, and what those tools add to that is a second language and a
+  tool on the build machine.
+- **Per user.** `%LOCALAPPDATA%\Programs\Parties`, without elevation. An
+  update needs no administrator, and nothing of the updater ever runs with
+  more rights than the client has.
+- **Trust.** The manifest is signed with an Ed25519 release key that is
+  separate from code signing; its public half is compiled into the client.
+  Every rule of [11](11-quality-and-release.md) section 6 holds.
+- **Authenticode comes later.** There is no certificate yet. The signature
+  has one place in the release command, and a client checks the publisher
+  only when its build names the one it expects.
+- **Settings of a build.** The address of the feed and the public release
+  key are given to the build. A build without them has no updater, and its
+  window says nothing about updates.
+- **The user chooses the moment.** The client downloads in the background
+  and shows that an update is ready. It never restarts by itself, and asks
+  a second time during a call.
+
+**Known limits.** A manifest does not expire: whoever controls the feed can
+hold clients on the version they have by serving an old manifest, and they
+cannot give them an older one. The key is replaced by a release that is
+signed with the old key and carries the new one; if the old key is lost,
+users have to install by hand.
 
 ### D-18 — Licensing
 **Proposed:** the project stays MIT. Dependencies must be permissively

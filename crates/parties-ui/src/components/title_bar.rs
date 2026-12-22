@@ -1,5 +1,5 @@
-//! The title bar: brand, switcher (Home, Settings, the parties, "+") and
-//! the window buttons. It sits inside lurq's window chrome, which makes the
+//! The title bar: brand, switcher (Home, Settings, the parties, "+"), the
+//! update that is ready, if any, and the window buttons. It sits inside lurq's window chrome, which makes the
 //! bar a drag region; every control here swallows its press so it does not
 //! start a drag.
 //!
@@ -53,8 +53,9 @@ impl Component for TitleBar {
         let switcher = model.switcher();
         let window = ctx.window();
 
-        // During the first run there is nowhere to switch to: the bar holds
-        // the brand and the window buttons.
+        // During the first run there is nowhere to switch to and nothing
+        // that would wait for a restart: the bar holds the brand and the
+        // window buttons.
         let first_run = model.onboarding_shown();
         let mut lead = Row::new()
             .padding_left(8.0)
@@ -64,16 +65,63 @@ impl Component for TitleBar {
         if !first_run {
             lead = lead.child(switcher_bar(&tokens, &model, &switcher));
         }
-        Row::new()
+        let mut bar = Row::new()
             .id("title-bar")
             .width(FILL)
             .height(TITLE_BAR_HEIGHT)
             .padding_horizontal(8.0)
             .align_items(Alignment::Center)
             .child(lead)
-            .child(Spacer::new().flex(1.0))
-            .child(window_buttons(&tokens, &model, &window))
+            .child(Spacer::new().flex(1.0));
+        if let Some(version) = model.update_ready().filter(|_| !first_run) {
+            bar = bar
+                .child(update_chip(&tokens, &model, &version))
+                .child(Spacer::new().width(7.0));
+        }
+        bar.child(window_buttons(&tokens, &model, &window))
     }
+}
+
+/// An update that is ready: what it is, and the button that restarts into
+/// it.
+fn update_chip(tokens: &Tokens, model: &ShellModel, version: &str) -> Row {
+    surfaced!(
+        Row::new()
+            .id("update-chip")
+            .height(36.0)
+            .padding_left(12.0)
+            .padding_right(4.0)
+            .spacing(10.0)
+            .align_items(Alignment::Center),
+        tokens.switcher
+    )
+    .child(icon(Icon::Update, 16.0, tokens.accent))
+    .child(
+        text(
+            TextRole::Label,
+            tokens.text,
+            &format!("Update {version} is ready"),
+        )
+        .id("update-text"),
+    )
+    .child(
+        Row::new()
+            .id("update-restart")
+            .height(ITEM)
+            .padding_horizontal(10.0)
+            .align_items(Alignment::Center)
+            .rounded(RADIUS_CHIP)
+            .background(tokens.accent)
+            .cursor(CursorIcon::Pointer)
+            .pressable()
+            .on_mouse_down(swallow_press)
+            .on_click(model.command(Command::RestartToUpdate))
+            .child(text(
+                TextRole::CaptionStrong,
+                tokens.on_accent,
+                "Restart to update",
+            )),
+    )
 }
 
 fn brand(tokens: &Tokens, model: &ShellModel) -> Row {

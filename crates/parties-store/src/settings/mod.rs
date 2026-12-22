@@ -202,6 +202,16 @@ choice! {
 }
 
 choice! {
+    /// Which releases the client updates to.
+    UpdateChannel {
+        /// The releases for everyone.
+        Stable => "stable",
+        /// Releases before they are for everyone.
+        Beta => "beta",
+    }
+}
+
+choice! {
     /// The light of the Glass design: the backdrop and the accent colour.
     Light {
         /// Night.
@@ -427,6 +437,9 @@ pub struct AppSettings {
     pub language: Option<String>,
     /// Show the diagnostics overlay.
     pub diagnostics_overlay: bool,
+    /// Which releases the client updates to. Kept by every build, and
+    /// without effect in one that has no updater.
+    pub update_channel: UpdateChannel,
     /// The emoji the user picked last, newest first: the first page of
     /// the emoji picker. At most [`MAX_RECENT_EMOJI`], each at most
     /// [`MAX_EMOJI_LEN`] bytes and without white space; what does not fit
@@ -497,6 +510,7 @@ impl Default for AppSettings {
             close_to_tray: defaults::CLOSE_TO_TRAY,
             language: None,
             diagnostics_overlay: defaults::DIAGNOSTICS_OVERLAY,
+            update_channel: defaults::UPDATE_CHANNEL,
             recent_emoji: Vec::new(),
         }
     }
@@ -531,6 +545,7 @@ impl Group for AppSettings {
             MAX_SETTING_TEXT_CHARS,
         );
         access.bool("diagnostics_overlay", &mut self.diagnostics_overlay);
+        access.choice("update_channel", &mut self.update_channel);
         access.parsed(
             "recent_emoji",
             &mut self.recent_emoji,

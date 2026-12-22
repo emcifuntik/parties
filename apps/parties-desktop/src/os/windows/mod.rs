@@ -2,6 +2,7 @@
 //! the system knows it, the registry, toasts, and passkeys and security
 //! keys.
 
+pub mod installer;
 pub mod keys;
 pub mod registry;
 pub mod toast;

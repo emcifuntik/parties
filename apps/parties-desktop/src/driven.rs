@@ -1472,6 +1472,8 @@ mod tests {
             video,
             start: crate::policy::Start::default(),
             may_register: false,
+            start_with_system: false,
+            updates: None,
             engine: parties_core::EngineConfig::default(),
         }
     }

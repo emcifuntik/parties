@@ -8,6 +8,9 @@
 
 mod support;
 
+use parties_desktop::forget::forget_identity;
+use parties_desktop::paths::DataDir;
+use parties_desktop::platform::KeystoreChoice;
 use parties_desktop::policy::Start;
 use parties_desktop::services::Services;
 use parties_desktop::services::fake::Fakes;
@@ -302,13 +305,19 @@ async fn jobs_wait_for_the_windows_thread_while_there_is_a_window() {
 
     // The window is gone: what waited runs, and what comes later runs
     // where it is asked for.
-    assert!(shell.handover(parties_desktop::instance::Handover::Activate));
+    assert_eq!(
+        shell.handover(parties_desktop::instance::Handover::Activate),
+        parties_desktop::instance::Answer::Taken
+    );
     assert!(!fakes.window.visible(), "it waits for the window's thread");
     shell.window_closed();
     assert!(fakes.window.visible(), "the job ran when the window went");
     // A client whose window closed is ending: a start is told that it
     // took nothing, and waits to run itself.
-    assert!(!shell.handover(parties_desktop::instance::Handover::Activate));
+    assert_eq!(
+        shell.handover(parties_desktop::instance::Handover::Activate),
+        parties_desktop::instance::Answer::Leaving
+    );
     shell.hide_window();
     assert!(!fakes.window.visible());
     soon(shell.stop()).await;
@@ -332,4 +341,59 @@ async fn a_database_that_is_not_one_stops_the_start_and_is_left_alone() {
     // Nothing of the system was touched on the way.
     assert_eq!(fakes.links.registered(), 0);
     assert_eq!(fakes.autostart.writes(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_installer_turns_the_start_with_the_system_on() {
+    support::log_dir();
+    let data = tempfile::tempdir().expect("a directory");
+    let fakes = Fakes::new();
+    let mut chosen = setup(data.path(), true);
+    chosen.start_with_system = true;
+    let shell = start(chosen, &fakes).await;
+    assert!(shell.model().app().is_on(AppSwitch::StartWithSystem));
+    assert!(fakes.autostart.enabled(), "the entry follows the setting");
+    soon(shell.stop()).await;
+
+    // It is the user's setting from then on.
+    let shell = start(setup(data.path(), true), &fakes).await;
+    assert!(shell.model().app().is_on(AppSwitch::StartWithSystem));
+    soon(shell.stop()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_uninstaller_can_have_the_identity_removed() {
+    support::log_dir();
+    let temp = tempfile::tempdir().expect("a directory");
+    let data = DataDir::custom(temp.path().join("data"));
+    // Where there is nothing, nothing is made.
+    forget_identity(&data, &KeystoreChoice::File).expect("nothing to do");
+    assert!(!data.root().exists());
+
+    let fakes = Fakes::new();
+    let shell = start(setup(data.root(), false), &fakes).await;
+    let model = shell.model();
+    model.onboarding_name_signal().set("Mila".to_owned());
+    model.dispatch(Command::CreateIdentity);
+    shows(&model, "the recovery phrase", |state| {
+        matches!(state.onboarding, Some(Onboarding::Backup(_)))
+    })
+    .await;
+    settled(&shell).await;
+    soon(shell.stop()).await;
+    let keys = || {
+        std::fs::read_dir(data.keystore())
+            .expect("the keystore")
+            .count()
+    };
+    assert!(keys() > 0, "the identity has a key");
+
+    forget_identity(&data, &KeystoreChoice::File).expect("removed");
+    assert_eq!(keys(), 0);
+    let shell = start(setup(data.root(), false), &fakes).await;
+    assert!(
+        shell.model().snapshot().onboarding.is_some(),
+        "there is no identity any more"
+    );
+    soon(shell.stop()).await;
 }

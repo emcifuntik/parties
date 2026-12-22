@@ -36,6 +36,9 @@
 //!   [`webauthn`] below this one, which has its own account of what it
 //!   relies on.
 //!
+//! - **Who signed an executable**: `WinVerifyTrust`, in the module
+//!   [`authenticode`] below this one, for the updater.
+//!
 //! Every function here is safe to call: it takes plain values, checks what
 //! it gets back, and keeps no handle. A window handle is used in the same
 //! function that found it; if the window is destroyed in between, the
@@ -92,6 +95,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WMSZ_BOTTOMRIGHT, WMSZ_LEFT, WMSZ_RIGHT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
 };
 
+pub mod authenticode;
 pub mod webauthn;
 
 /// The most top-level windows with the client's title that are looked at

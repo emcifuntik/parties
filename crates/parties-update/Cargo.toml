@@ -1,0 +1,52 @@
+[package]
+name = "parties-update"
+description = "Updates of the Parties desktop client: the signed manifest, the choice of an update, its download into a private directory, the package an installer carries, and what the client and its installer must agree on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The download over HTTPS (`https`). The client needs it; the installer
+# carries its package and never opens a connection.
+https = ["dep:rustls", "dep:ureq"]
+
+[dependencies]
+# The signature of the manifest (BSD-3-Clause), the crate the identity keys
+# use. `zeroize` wipes the release key after it signed.
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# The hash of a package and of the files in it (MIT OR Apache-2.0).
+sha2 = { version = "0.11", default-features = false }
+# Which of two versions is newer (MIT OR Apache-2.0).
+semver = { version = "1", default-features = false, features = ["std"] }
+# The compression of the files an installer carries (MIT OR Apache-2.0), in
+# Rust alone.
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# The random number that places an installation in a staged rollout, and a
+# new release key (MIT OR Apache-2.0).
+getrandom = { version = "0.4", default-features = false }
+# The text of a release key does not stay in memory (MIT OR Apache-2.0).
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# `https`: a small blocking HTTP client (MIT OR Apache-2.0): the check runs
+# a few times a day on a thread that may block. Certificates are checked by
+# the operating system (`platform-verifier`), so no list of certificate
+# authorities is compiled in and grows old. 3.5 is the last line that takes
+# the `rustls` the workspace is locked to; from 3.6 on it needs one in which
+# the `ring` provider of `parties-transport` is deprecated.
+ureq = { version = "~3.5", default-features = false, features = ["platform-verifier", "rustls-no-provider"], optional = true }
+# `https`: the TLS under it, with the cryptography `parties-transport`
+# already uses (Apache-2.0 OR ISC OR MIT).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+
+[dev-dependencies]
+# A directory per test.
+tempfile = "3"
+# The certificate of the HTTPS server the download is tested against, on
+# the loopback interface.
+rcgen = { version = "0.14", default-features = false }

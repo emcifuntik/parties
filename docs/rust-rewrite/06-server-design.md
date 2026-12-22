@@ -520,7 +520,7 @@ automatically after a backup. Downgrades across a schema migration are not
 supported and the server refuses to open a newer database.
 
 What an operator does is in [self-hosting.md](../self-hosting.md); how the
-artifacts are built is in [11](11-quality-and-release.md) section 5.1. The
+artifacts are built is in [11](11-quality-and-release.md) section 5.3. The
 files are in `packaging/server/`.
 
 ### 10.1 Windows service

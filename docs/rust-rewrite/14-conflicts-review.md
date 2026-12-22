@@ -261,7 +261,7 @@ streams. Where one of them conflicts with an older rule, it is listed.
 ### C-33. The Updates card says "up to date"; there is no updater
 
 - **Where:** `apps/parties-desktop/src/services.rs:254-265`.
-- **Decision:** the card says that updates are not built into this version and shows no controls, until the updater exists.
+- **Decision:** the card says that updates are not built into this version and shows no controls, until the updater exists. Since 2026-12-22 it exists (D-17): the card shows its real state, and a build without an updater has no card at all.
 - **Checked:** twice. **State:** fixed.
 
 ### C-34. Smaller ones

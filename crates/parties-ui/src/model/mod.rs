@@ -79,7 +79,7 @@ pub use self::{
     },
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage,
-        StorageSettings, VideoSettings, VoiceSettings,
+        StorageSettings, UpdateChannel, UpdateState, Updates, VideoSettings, VoiceSettings,
     },
     share::{ShareKind, SharePicker, ShareSource},
 };

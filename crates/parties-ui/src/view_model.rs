@@ -1396,6 +1396,12 @@ impl ShellModel {
         }
     }
 
+    /// The version a restart installs, when an update is ready.
+    pub fn update_ready(&self) -> Option<String> {
+        let updates = self.inner.signals.app.get().updates?;
+        updates.state.ready().map(str::to_owned)
+    }
+
     /// The volume of the sounds in percent. The slider edits it in place.
     pub fn sound_volume_signal(&self) -> Signal<i32> {
         self.inner.signals.sound_volume.clone()

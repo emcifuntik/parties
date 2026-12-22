@@ -12,9 +12,10 @@ use parties_ui::{
         self, CHANNEL_CLIPS, CHANNEL_OFF_TOPIC, NIGHT_SHIFT, PARTY_OLD_GUILD, Pictures, USER_TUXICK,
     },
     model::{
-        AppSwitch, CenterView, CodecChoice, HotkeyAction, InputMode, JoinHolds, JoinServer,
-        ListField, PartyLink, Presence, SettingsPage, StreamSource, TrustDialog, TrustKind, View,
-        VoiceBlockMenu, VoiceSettings,
+        AppSwitch, CenterView, CodecChoice, Confirm, HotkeyAction, InputMode, JoinHolds,
+        JoinServer, ListField, PartyLink, Presence, Prompt, SettingsPage, ShellState, StreamSource,
+        TrustDialog, TrustKind, UpdateChannel, UpdateState, Updates, View, VoiceBlockMenu,
+        VoiceSettings,
     },
     theme::{LightId, Tokens},
 };
@@ -512,16 +513,118 @@ fn a_party_at_whose_address_another_server_answers_has_its_own_row() {
     assert!(!shell.exists("party-check-2"));
 }
 
+/// A window whose client has an updater that did or found `state`.
+fn updating(mut state: ShellState, update: UpdateState) -> Harness {
+    state.app.updates = Some(Updates {
+        channel: UpdateChannel::Stable,
+        state: update,
+    });
+    Harness::with(state)
+}
+
+fn ready() -> UpdateState {
+    UpdateState::Ready("0.8.1".to_owned())
+}
+
 #[test]
-fn the_title_bar_offers_no_update() {
-    // The client has no updater: nothing in the bar says there is one.
-    for mut shell in [Harness::home(), Harness::new()] {
+fn the_title_bar_offers_an_update_that_is_ready_and_no_other() {
+    // A client without an updater, and one whose updater has nothing that
+    // a restart would install: nothing in the bar says so.
+    let mut shells = vec![Harness::home(), Harness::new()];
+    for state in [
+        UpdateState::Checking,
+        UpdateState::UpToDate,
+        UpdateState::HeldBack("0.8.1".to_owned()),
+        UpdateState::Downloading("0.8.1".to_owned()),
+        UpdateState::Failed,
+    ] {
+        shells.push(updating(fixtures::glass_home(&Pictures::none()), state));
+    }
+    for mut shell in shells {
         assert!(!shell.exists("update-chip"));
         let (x, _, width, _) = shell.bounds("switcher");
         let (buttons_x, _, _, _) = shell.bounds("window-minimise");
         assert!(x + width < buttons_x);
     }
+    // An update that is ready: between the switcher and the buttons.
+    for state in [
+        fixtures::glass_home(&Pictures::none()),
+        fixtures::glass_shell(&Pictures::none()),
+    ] {
+        let mut shell = updating(state, ready());
+        assert_eq!(shell.text("update-text"), "Update 0.8.1 is ready");
+        let (x, _, width, height) = shell.bounds("update-chip");
+        let (switcher_x, _, switcher_width, _) = shell.bounds("switcher");
+        let (buttons_x, _, _, _) = shell.bounds("window-minimise");
+        assert_eq!(height, 36.0);
+        assert!(switcher_x + switcher_width < x && x + width < buttons_x);
+        // In the smallest window too.
+        shell.tree.resize(
+            parties_ui::theme::metrics::WINDOW_MIN_WIDTH,
+            parties_ui::theme::metrics::WINDOW_MIN_HEIGHT,
+        );
+        shell.pass();
+        let (x, _, width, _) = shell.bounds("update-chip");
+        let (switcher_x, _, switcher_width, _) = shell.bounds("switcher");
+        let (buttons_x, _, _, _) = shell.bounds("window-minimise");
+        assert!(
+            switcher_x + switcher_width < x && x + width < buttons_x,
+            "{} {x} {width} {buttons_x}",
+            switcher_x + switcher_width
+        );
+    }
+    // Nothing is restarted during the first run.
+    let mut state = fixtures::glass_home(&Pictures::none());
+    state.onboarding = fixtures::glass_welcome(&Pictures::none()).onboarding;
+    assert!(!updating(state, ready()).exists("update-chip"));
 }
+
+#[test]
+fn the_button_of_an_update_asks_before_it_ends_a_call() {
+    // The fixture is in a voice room.
+    let mut shell = updating(fixtures::glass_shell(&Pictures::none()), ready());
+    shell.click("update-restart");
+    assert_eq!(
+        shell.model.snapshot().prompt,
+        Some(Prompt::Confirm(Confirm::restart_in_a_call("0.8.1")))
+    );
+    shell.click("prompt-cancel");
+    let state = shell.model.snapshot();
+    assert_eq!(state.prompt, None);
+    assert!(state.me.room.is_some(), "still in the call");
+}
+
+#[test]
+fn the_updates_card_follows_the_updater() {
+    let page = |update| {
+        updating(
+            fixtures::glass_settings(&Pictures::none(), SettingsPage::AppAndNotifications),
+            update,
+        )
+    };
+    let mut shell = page(UpdateState::UpToDate);
+    let (x, y, width, _) = shell.bounds("settings-updates");
+    assert_eq!((x, y, width), (288.0, 583.0, 564.0));
+    assert!(shell.has_class("app-channel-stable", "current"));
+    shell.click("app-channel-beta");
+    assert_eq!(
+        shell.model.app().updates.map(|updates| updates.channel),
+        Some(UpdateChannel::Beta)
+    );
+    assert!(shell.has_class("app-channel-beta", "current"));
+    shell.click("app-check-now");
+    assert_eq!(
+        shell.model.app().updates.map(|updates| updates.state),
+        Some(UpdateState::Checking)
+    );
+    assert!(!shell.exists("app-restart-to-update"));
+    // The button is the one that goes with what was found.
+    let mut shell = page(ready());
+    assert!(!shell.exists("app-check-now"));
+    shell.click("app-restart-to-update");
+    assert!(shell.model.snapshot().prompt.is_some(), "it is in a call");
+}
+
 /// A clipboard of the test's own: the OS clipboard is never read.
 struct Clipboard(&'static str);
 
@@ -987,8 +1090,6 @@ fn the_app_page_stands_in_two_columns_of_cards() {
         shell.bounds("settings-notifications"),
         (288.0, 160.0, 564.0, 411.0)
     );
-    let (x, y, width, _) = shell.bounds("settings-updates");
-    assert_eq!((x, y, width), (288.0, 583.0, 564.0));
     assert_eq!(
         shell.bounds("settings-start-up"),
         (864.0, 160.0, 564.0, 267.0)
@@ -1001,18 +1102,8 @@ fn the_app_page_stands_in_two_columns_of_cards() {
     // A list is 200 x 44 at the end of its setting.
     assert_eq!(shell.bounds("app-sound"), (624.0, 431.0, 200.0, 44.0));
     assert_eq!(shell.text("app-build"), "Parties 0.8.0 \u{b7} protocol 2.0");
-    // Updates: the version, and that there is no updater; no control.
-    assert_eq!(shell.text("app-version"), "0.8.0");
-    assert_eq!(
-        shell.text("app-no-updater"),
-        "Updates are not built into this version."
-    );
-    for gone in [
-        "app-check-now",
-        "app-channel-beta",
-        "app-whats-new",
-        "app-install-updates",
-    ] {
+    // A client without an updater says nothing about updates.
+    for gone in ["settings-updates", "app-check-now", "app-channel-beta"] {
         assert!(!shell.exists(gone), "{gone}");
     }
 }

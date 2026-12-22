@@ -18,35 +18,20 @@
 //! `--open-link`, and the command line takes nothing else when it sees
 //! that option ([`crate::cli::parse`]): a start with anything more on the
 //! line is refused.
+//!
+//! The installer writes the same link handler before the client has run
+//! once, and removes all of it with the client, so the keys and the
+//! commands are in the crate both use ([`parties_update::desktop`]).
 
 use std::path::Path;
 
+use parties_update::desktop::{
+    APP_USER_MODEL_KEY, RUN_KEY, RUN_VALUE, SCHEME_COMMAND_KEY, SCHEME_KEY, autostart_command,
+    link_command,
+};
 use windows_registry::CURRENT_USER;
 
 use crate::services::{Autostart, LinkHandler, ServiceError};
-
-/// The key of the programs that start at sign-in.
-const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-/// The name of the client's value in it.
-const RUN_VALUE: &str = "Parties";
-/// The key of the `parties:` scheme.
-const SCHEME_KEY: &str = r"Software\Classes\parties";
-/// The identifier notifications are shown under.
-pub const APP_USER_MODEL_ID: &str = "Parties.Client";
-
-/// The command of the autostart entry: the executable, and the flag that
-/// says the system started it.
-#[must_use]
-pub fn autostart_command(executable: &Path) -> String {
-    format!("\"{}\" --autostart", executable.display())
-}
-
-/// The command of the link handler: the executable, and the link as the
-/// one argument of `--open-link`.
-#[must_use]
-pub fn link_command(executable: &Path) -> String {
-    format!("\"{}\" --open-link \"%1\"", executable.display())
-}
 
 /// The autostart entry of the current user.
 #[derive(Clone, Debug)]
@@ -119,7 +104,7 @@ impl LinkHandler for SchemeHandler {
             // read.
             scheme.set_string("URL Protocol", "")?;
             CURRENT_USER
-                .create(format!(r"{SCHEME_KEY}\shell\open\command"))?
+                .create(SCHEME_COMMAND_KEY)?
                 .set_string("", &self.command)
         };
         register().map_err(ServiceError::failed)
@@ -134,27 +119,7 @@ impl LinkHandler for SchemeHandler {
 /// What the registry reports.
 pub fn register_notification_name() -> Result<(), ServiceError> {
     CURRENT_USER
-        .create(format!(
-            r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"
-        ))
+        .create(APP_USER_MODEL_KEY)
         .and_then(|key| key.set_string("DisplayName", "Parties"))
         .map_err(ServiceError::failed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_commands_quote_the_executable_and_the_link() {
-        let executable = Path::new(r"C:\Program Files\Parties\parties.exe");
-        assert_eq!(
-            autostart_command(executable),
-            r#""C:\Program Files\Parties\parties.exe" --autostart"#
-        );
-        assert_eq!(
-            link_command(executable),
-            r#""C:\Program Files\Parties\parties.exe" --open-link "%1""#
-        );
-    }
 }

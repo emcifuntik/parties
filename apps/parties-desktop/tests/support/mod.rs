@@ -174,6 +174,8 @@ pub fn setup(data: &Path, may_register: bool) -> Setup {
         video: VideoChoice::Synthetic,
         start: Start::default(),
         may_register,
+        start_with_system: false,
+        updates: None,
         engine: quick_engine(),
     }
 }

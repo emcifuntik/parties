@@ -181,7 +181,8 @@ use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
 use crate::model::{
-    FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture, UserId,
+    FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture, UpdateState,
+    UserId,
 };
 use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
 use lurq::images::ImageData;
@@ -315,6 +316,8 @@ pub(super) enum Input {
     Attended(bool),
     /// The window is on the screen, or it is not any more.
     Shown(bool),
+    /// What the updater of the shell does or found.
+    Updates(UpdateState),
     /// The shell put this text into the address field of the join dialog
     /// for a link that was opened outside the window.
     OutsideLink(String),
@@ -916,6 +919,10 @@ impl Shared {
             }
             Input::Shown(shown) => {
                 core.view.shown = shown;
+                Vec::new()
+            }
+            Input::Updates(state) => {
+                core.view.updates = Some(state);
                 Vec::new()
             }
             Input::OutsideLink(link) => {
@@ -1590,6 +1597,11 @@ impl Shared {
     /// The window is on the screen, or it is not any more.
     pub(super) fn set_shown(self: &Arc<Self>, model: &ShellModel, shown: bool) {
         self.background(model, Input::Shown(shown));
+    }
+
+    /// What the updater does or found.
+    pub(super) fn set_updates(self: &Arc<Self>, model: &ShellModel, state: UpdateState) {
+        self.background(model, Input::Updates(state));
     }
 
     /// The shell put `link` into the address field of the join dialog for
@@ -3261,6 +3273,12 @@ impl Shared {
             }
             Effect::RemoveKey { key } => {
                 Some(Outcome::KeyRemoved(self.remove_key(model, key).await))
+            }
+            Effect::RestartToUpdate => {
+                if let Some(restart) = &self.options.restart_to_update {
+                    restart();
+                }
+                None
             }
             Effect::RemoveIdentity => {
                 // No session goes on with a key that is about to be gone.

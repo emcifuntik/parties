@@ -80,7 +80,89 @@ The existing pipeline already handles macOS notarisation, Sparkle signing
 with appcast validation, symbol upload and the container image; those steps
 are carried over, not redesigned.
 
-### 5.1 Server packages
+### 5.1 The Windows client
+
+One file, `Parties-<version>-windows-x86_64-setup.exe`
+(`apps/parties-setup`): the installer with the client packed inside.
+
+| Property | How |
+|---|---|
+| Where | `%LOCALAPPDATA%\Programs\Parties`, for one user, without elevation |
+| What it registers | A start menu shortcut, the `parties://` scheme, an entry in "Installed apps". Starting with the system is the client's own setting: the installer passes the choice on |
+| While the client runs | It asks the client to close through the single-instance pipe and waits. It never ends a process; a client in a call refuses, and the installer says so |
+| Interrupted | Every new file is first written next to its place and checked. Then each takes its place in one step of the file system, the client itself last, so that at any moment either the old or the new client is there whole. Running the installer again finishes what was interrupted |
+| Removal | `uninstall.exe`, from "Installed apps". It removes what was installed. The user's data (identity, parties, settings) stays unless the user says otherwise |
+| Without a window | `--silent`; `--update` starts the client again as well; `--log <file>`. The exit code says what happened: 0 done, 1 failed, 2 wrong command line, 3 the client still runs, 4 a newer version is installed, 5 cancelled |
+
+### 5.2 Making a release
+
+The command is `apps/parties-release`; `--help` lists everything.
+
+**Once:** make the release key on an offline machine or medium, and keep a
+second copy. The key is never printed, and a file inside a Git work tree is
+refused.
+
+```powershell
+cargo run --release -p parties-release -- keygen E:\parties-release.key
+```
+
+It prints the public half, which is not a secret: every build is given it.
+
+**For every release:**
+
+1. Set `version` in the `Cargo.toml` of the workspace, run
+   `cargo update --workspace` so that `Cargo.lock` follows, commit, tag.
+2. On the Windows build machine, which never sees the release key:
+
+   ```powershell
+   cargo run --release -p parties-release -- windows --out dist --feed https://<host>/<folder> --key <public key>
+   ```
+
+3. Where the release key is, sign the manifests. The program and the
+   installer are all this needs, not the sources. A release for everybody
+   goes to both channels; a test version (`2.1.0-beta.1`) goes to `beta`
+   alone, and `stable` refuses it.
+
+   ```powershell
+   parties-release manifest --secret E:\parties-release.key --channel stable --channel beta --rollout 10 --out feed dist\Parties-2.0.1-windows-x86_64-setup.exe
+   ```
+
+4. Check the folder, then put it on the server: the packages first, the
+   manifests last.
+
+   ```powershell
+   parties-release verify --key <public key> feed
+   ```
+
+5. Offer it to more users by signing again with a larger `--rollout`.
+   `--rollout 0` stops offering it. Clients that have it already keep it: a
+   mistake is corrected with a higher version.
+
+The feed is a folder of plain files on an HTTPS server that answers without
+redirects:
+
+```text
+<feed>/stable.manifest
+<feed>/beta.manifest
+<feed>/Parties-2.0.1-windows-x86_64-setup.exe
+```
+
+Serve the manifests with a short cache lifetime. Keep a package for as long
+as a manifest names it, and never replace one under the same name.
+
+**Authenticode.** There is no certificate yet, and Windows warns whoever
+starts a downloaded installer without one. When there is one,
+`--sign-with <program>` names a script that signs the file it is called
+with; the function `authenticode` of `apps/parties-release/src/windows.rs`
+is the one place that calls it, for the client, the uninstaller and the
+installer. `--publisher <name>` then makes the client expect that name of
+every later update: a client built with it cannot be updated by an installer
+without a signature, or with a certificate in another name.
+
+**Not done yet:** the licence notices of the Rust dependencies are not put
+into the package (section 10); only the project's own licence is.
+
+### 5.3 Server packages
 
 `.github/workflows/server-packages.yml` builds them on a tag `server-v*` (or
 by hand) and publishes nothing: the results are artifacts of the run. State
@@ -113,7 +195,7 @@ sequenceDiagram
     Note over C: Refuse if version is not newer
     C->>F: download package
     Note over C: Verify size and SHA-256 from the manifest
-    Note over C: Verify platform signature and expected publisher
+    Note over C: Verify platform signature and expected publisher, if the build names one
     Note over C: Install exactly the verified bytes
 ```
 
@@ -125,9 +207,30 @@ sequenceDiagram
 | Stable and beta channels; staged rollout by percentage | A bad release reaches few users first |
 | The server does not update itself | Operators decide when. The client tells members with `ManageServer` when their server is behind |
 
-Tooling is decision D-17: keep Sparkle on macOS, where it already satisfies
-these rules; on Windows either adopt an installer-and-update framework or
-write a small updater around the signed manifest.
+Tooling is decision D-17: Sparkle on macOS, where it already satisfies these
+rules; on Windows our own updater around the signed manifest:
+
+- **Manifest.** At most 16 KiB of text with one way to write it: channel,
+  version, percentage, and for each platform the size, the SHA-256 and the
+  file name of the package. The signature covers a context string and the
+  exact bytes. The channel is inside, so the manifest of one channel is not
+  accepted for the other.
+- **Rollout.** Every installation has a random number of its own that never
+  leaves it. With the version it gives a place from 0 to 99, and a release
+  is offered to the places below its percentage. The feed learns nothing
+  from a request.
+- **Version.** The same or an older one is never offered, whatever is
+  signed.
+- **Download.** HTTPS only, checked against the certificates the system
+  trusts, no redirects, no more bytes than the manifest names. It goes into
+  `updates` in the client's data directory, and gets its name when its size
+  and digest are right.
+- **When.** Shortly after the start, then every four hours, on request, and
+  when the user changes the channel. It installs when the user says so.
+- **Settings of a build.** `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` and,
+  optionally, `PARTIES_UPDATE_PUBLISHER`, which the release command sets. A
+  build without them has no updater, and neither has a client that no
+  installer put in its place, or that runs on a data directory of its own.
 
 ## 7. Versioning and compatibility
 

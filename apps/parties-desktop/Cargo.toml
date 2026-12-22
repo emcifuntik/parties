@@ -15,7 +15,8 @@ publish.workspace = true
 # others, without the focus and in proportion. They are a handful of
 # Win32 calls in
 # `src/os/windows/win32.rs`, the only module that allows `unsafe` (with
-# `win32/webauthn.rs` below it, the calls into the system's passkeys); so the
+# `win32/webauthn.rs` below it, the calls into the system's passkeys, and
+# `win32/authenticode.rs`, who signed an executable); so the
 # crate cannot take the workspace table, which forbids it. Its own table
 # denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
 # adds the ones that keep `unsafe` honest.
@@ -78,6 +79,10 @@ parties-ui = { path = "../../crates/parties-ui" }
 parties-identity = { path = "../../crates/parties-identity", default-features = false, features = ["os-rng"] }
 # What the client says about itself in the handshake.
 parties-transport = { path = "../../crates/parties-transport" }
+# Updates: what a release is and how it is verified, and (`https`) the way
+# to the feed; and the names, the registry keys and the messages this
+# client shares with its installer.
+parties-update = { path = "../../crates/parties-update", features = ["https"] }
 # The kinds of track, to tell a stream that started from a microphone.
 parties-proto = { path = "../../crates/parties-proto" }
 # The runtime the engine and the driver run on (MIT), and the named pipe a
@@ -124,8 +129,11 @@ cap = { version = "0.1", optional = true }
 # (`Win32_Networking_WindowsWebServices`) and the two calls that load that
 # library when it is first needed (`Win32_System_LibraryLoader`), so that
 # a system without it still starts the client.
+# For the updater, `src/os/windows/win32/authenticode.rs`: who signed an
+# executable (`Win32_Security_WinTrust`, with the two features its
+# structures need).
 # The version is one the workspace already resolves to.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
 # the per-user autostart entry and the `parties://` link handler.
 windows-registry = "0.6"
@@ -133,6 +141,8 @@ windows-registry = "0.6"
 tauri-winrt-notification = "0.7"
 
 [dev-dependencies]
+# The digests of the releases the updater's test publishes.
+sha2 = { version = "0.11", default-features = false }
 # The wiring test runs the composition against a real server in the same
 # process, on the loopback interface.
 parties-server = { path = "../../crates/parties-server" }

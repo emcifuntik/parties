@@ -2765,9 +2765,14 @@ has four parts, three of them pure:
   the profile picture ask for, whether somebody looks at the window
   (what arrives in the chat is read only then), whether the window is on
   the screen at all (the saved parties are asked how they are only then),
-  and the user's time zone for dates. The client has no updater: the
-  Updates card of the App page says so and has no control. The clipboard
-  was the first such hook.
+  and the user's time zone for dates. The clipboard was the first such
+  hook.
+- **Updates.** The shell tells the window what its updater does, and the
+  window tells the shell when to restart. An update that is ready is a chip
+  in the title bar, beside the window's buttons, on every view; the Updates
+  card of the App page holds the state, the channel, "Check now" and the
+  same restart. During a call the restart is a question first. A client
+  without an updater has neither chip nor card.
 
 ### 6.5 Motion
 
@@ -3084,8 +3089,9 @@ inside an unchanged window is not something lurq offers yet.
 | Secrets | DPAPI-backed credential | Keychain | Keychain |
 | Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
 
-`apps/parties-desktop` is the Windows column, without sleep inhibit and
-updates. Passkeys and hardware keys are written and have not met a real
+`apps/parties-desktop` is the Windows column, without sleep inhibit. Its
+updater is `src/updates.rs`, and its installer `apps/parties-setup`
+([11](11-quality-and-release.md) sections 5 and 6). Passkeys and hardware keys are written and have not met a real
 authenticator yet ([13](13-profiles-access-and-hardware-keys.md) section
 7.5). Everything of the operating system is
 behind small traits in it, so the macOS column is a second set of

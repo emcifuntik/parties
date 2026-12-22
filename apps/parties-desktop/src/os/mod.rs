@@ -26,8 +26,8 @@ use parties_ui::window::{Host, PopOutPlatform};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::services::{
-    Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification, Notifier,
-    ServiceError, Services, TimeZone, WindowControl, suggested_file_name,
+    Autostart, Clipboard, CueSink, FileDialogs, FileManager, Installer, LinkHandler, Notification,
+    Notifier, ServiceError, Services, TimeZone, WindowControl, suggested_file_name,
 };
 
 pub mod tray;
@@ -305,6 +305,16 @@ impl LinkHandler for Unsupported {
     }
 }
 
+impl Installer for Unsupported {
+    fn is_signed_by(&self, _file: &std::fs::File, _path: &Path, _publisher: &str) -> bool {
+        false
+    }
+
+    fn start(&self, _setup: &Path, _args: &[std::ffi::OsString]) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+}
+
 impl Notifier for Unsupported {
     fn notify(&self, _notification: &Notification) -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)
@@ -385,6 +395,11 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
     #[cfg(not(windows))]
     let authenticator: Option<Arc<dyn Authenticator>> = None;
 
+    #[cfg(windows)]
+    let installer: Arc<dyn Installer> = Arc::new(windows::installer::SystemInstaller);
+    #[cfg(not(windows))]
+    let installer: Arc<dyn Installer> = Arc::new(Unsupported);
+
     let services = Services {
         clipboard: Arc::new(SystemClipboard),
         dialogs: Arc::new(SystemDialogs),
@@ -396,6 +411,7 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         files: Arc::new(SystemFiles),
         time_zone: Arc::new(SystemZone),
         window: Arc::clone(&window) as Arc<dyn WindowControl>,
+        installer,
         authenticator,
     };
     (services, window)

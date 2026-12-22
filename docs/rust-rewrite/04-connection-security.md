@@ -416,6 +416,15 @@ reaches every user at once.
 
 Details and tooling: [11-quality-and-release.md](11-quality-and-release.md).
 
+**Finding F17 in the Windows client of 2.0.** The update is trusted because
+of the release key alone, whatever its Authenticode signature says. The
+address is compiled in and redirects are not followed. The package is
+fetched into a private directory, and the installer is hashed again through
+a handle that keeps others from writing it, and started while that handle
+is held. A build that names a publisher asks Windows on the same file who
+signed it, and whether the certificate was revoked. There is no
+certificate yet, so no build names one (decision D-17).
+
 ## 12. Logging and privacy
 
 - Logs never contain keys, tokens, join codes, message text or recovery
@@ -439,7 +448,7 @@ fixes are small and worth making in the C++ code now, in this order:
 | 3 | Close the connection on a failed login and delay the address | F5 | Open |
 | 4 | Add a server challenge: the client signs a server nonce and the certificate fingerprint it observed | F1 | Done in protocol 1.5 |
 | 5 | Check the permission bits that exist, or correct the defaults; require a permission for pin/unpin; refuse downloads of deleted attachments | F7, F8, F9 | Open |
-| 6 | Pin the expected publisher in the Windows updater and verify the installed bytes | F17 | Open |
+| 6 | Pin the expected publisher in the Windows updater and verify the installed bytes | F17 | Open in 1.x; closed by design in 2.0 (section 11) |
 | 7 | Correct the README's encryption wording; delete the stale default config; run the container as non-root | §10, F20, F19 | Open |
 
 What protocol 1.5 does (2026-11-10), as described in `docs/protocol.md`:

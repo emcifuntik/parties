@@ -211,11 +211,27 @@ impl Confirm {
             accept: "Remove my key".to_owned(),
         }
     }
+
+    /// "Restart to update" while the user is in a voice room: a restart
+    /// ends the call, and only they decide that.
+    pub fn restart_in_a_call(version: &str) -> Self {
+        Self {
+            action: ConfirmAction::RestartToUpdate,
+            title: "Leave the call and update?".to_owned(),
+            body: format!(
+                "Parties closes to install version {version} and opens again. You leave the \
+                 voice room you are in."
+            ),
+            accept: "Leave and restart".to_owned(),
+        }
+    }
 }
 
 /// What a [`Confirm`] goes through with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmAction {
+    /// Restart into the update that is ready, out of a call.
+    RestartToUpdate,
     /// Remove the identity from this device: "Use another identity".
     RemoveIdentity,
     /// Take a passkey or a hardware key out of the identity's keys.

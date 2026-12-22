@@ -55,7 +55,7 @@ use crate::model::{
     KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Nickname,
     NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence,
     Prompt, RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage,
-    TrustDialog, TrustKind, View, VoiceBlockMenu,
+    TrustDialog, TrustKind, UpdateChannel, UpdateState, View, VoiceBlockMenu,
 };
 
 /// The first step of the first run. The key lives on this device until
@@ -682,6 +682,10 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
             ..
         }) => return vec![Effect::RemoveIdentity],
         Prompt::Confirm(Confirm {
+            action: ConfirmAction::RestartToUpdate,
+            ..
+        }) => return vec![Effect::RestartToUpdate],
+        Prompt::Confirm(Confirm {
             action: ConfirmAction::RemoveKey(key),
             ..
         }) => return vec![Effect::RemoveKey { key }],
@@ -780,6 +784,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
             // Handled before the party in front was looked for.
             ConfirmAction::ForgetParty(_)
             | ConfirmAction::RemoveIdentity
+            | ConfirmAction::RestartToUpdate
             | ConfirmAction::RemoveKey(_) => Vec::new(),
             ConfirmAction::Kick(user) => vec![ask(
                 party,
@@ -1885,6 +1890,24 @@ pub fn route(
                 AppSwitch::DiagnosticsOverlay => &mut app.diagnostics_overlay,
             } = on;
         }),
+        Command::SetUpdateChannel(channel) => save(sources, |settings| {
+            settings.app.update_channel = match channel {
+                UpdateChannel::Stable => stored::UpdateChannel::Stable,
+                UpdateChannel::Beta => stored::UpdateChannel::Beta,
+            };
+        }),
+        Command::RestartToUpdate => {
+            let Some(version) = view.updates.as_ref().and_then(UpdateState::ready) else {
+                return Vec::new();
+            };
+            // A restart ends a call: only a second word does that.
+            if sources.microphone_session().is_some() {
+                view.prompt = Some(Prompt::Confirm(Confirm::restart_in_a_call(version)));
+                Vec::new()
+            } else {
+                vec![Effect::RestartToUpdate]
+            }
+        }
         Command::ToggleMembersPanel => {
             view.members_panel_open = !view.members_panel_open;
             Vec::new()
@@ -2011,6 +2034,8 @@ pub fn route(
         | Command::ChooseKeyFile
         | Command::SaveRecoveryPhrase
         | Command::OpenLogsFolder
+        // The updater is the shell's.
+        | Command::CheckForUpdates
         // The pointer on the screen belongs to the shell too.
         | Command::SetPointerHidden(_) => Vec::new(),
     }

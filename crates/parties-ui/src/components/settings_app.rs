@@ -17,16 +17,17 @@ use super::{
     icon::Icon,
     list_popup::opens_list,
     settings::{card, switch},
-    settings_voice::{device_field, icon_text_button, slider},
+    settings_voice::{device_field, icon_text_button, radio_mark, slider},
     split,
-    surface::FILL,
+    surface::{FILL, surfaced},
 };
 use crate::{
     commands::Command,
-    model::{AppSettings, AppSwitch, ListField},
+    model::{AppSettings, AppSwitch, ListField, UpdateChannel, UpdateState, Updates},
     theme::{
-        Animated, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         metrics::PANEL_GAP,
+        tokens::RADIUS_CONTROL,
         typography::{fixed, paragraph, text},
     },
     view_model::ShellModel,
@@ -38,6 +39,7 @@ const ROW: f32 = 36.0;
 /// the size of such a control.
 pub(crate) const TALL_ROW: f32 = 44.0;
 const LIST_WIDTH: f32 = 200.0;
+const CHOICE_WIDTH: f32 = 104.0;
 /// Space above and below the hairline between two settings.
 const DIVIDER_GAP: (f32, f32) = (15.0, 16.0);
 
@@ -48,6 +50,13 @@ pub(crate) type Setting = (Element, f32);
 /// for them, under each other where it does not.
 pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Column {
     let app = model.app();
+    let mut first = Column::new()
+        .spacing(PANEL_GAP)
+        .overflow_visible()
+        .child(notifications(tokens, model, &app));
+    if let Some(state) = &app.updates {
+        first = first.child(updates(tokens, model, &app, state));
+    }
     // lurq clips a container's children to it; the shadow of a card reaches
     // past the column the card stands in.
     Column::new()
@@ -58,11 +67,7 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Column {
             tokens,
             PANEL_GAP,
             [
-                Column::new()
-                    .spacing(PANEL_GAP)
-                    .overflow_visible()
-                    .child(notifications(tokens, model, &app))
-                    .child(updates(tokens, &app)),
+                first,
                 Column::new()
                     .spacing(PANEL_GAP)
                     .overflow_visible()
@@ -230,35 +235,95 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
     )
 }
 
-/// What the card says while the client has no updater.
-pub(crate) const NO_UPDATER: &str = "Updates are not built into this version.";
+/// One update channel, as a small card with a radio mark.
+fn channel_choice(
+    tokens: &Tokens,
+    model: &ShellModel,
+    channel: UpdateChannel,
+    current: bool,
+) -> Row {
+    let surface = if current {
+        Surface {
+            radius: RADIUS_CONTROL,
+            ..tokens.block_lit
+        }
+    } else {
+        tokens.card
+    };
+    let choice = surfaced!(
+        Row::new()
+            .id(format!("app-channel-{}", channel.slug()))
+            .size(CHOICE_WIDTH, TALL_ROW)
+            .padding_horizontal(12.0)
+            .spacing(10.0)
+            .align_items(Alignment::Center)
+            .cursor(CursorIcon::Pointer)
+            .pressable()
+            .on_click(model.command(Command::SetUpdateChannel(channel))),
+        surface
+    )
+    .child(radio_mark(tokens, current))
+    .child(text(TextRole::Label, tokens.text, channel.label()));
+    if current {
+        choice.class("current")
+    } else {
+        choice
+    }
+}
 
-/// "Updates": the version that runs, and that this version has no updater.
-/// No control: nothing could carry one out.
-fn updates(tokens: &Tokens, app: &AppSettings) -> Stack {
-    let row = Row::new()
-        .id("app-updates")
-        .width(FILL)
-        .min_height(ROW)
-        .spacing(16.0)
-        .align_items(Alignment::Center)
-        .child(
-            Column::new()
-                .flex(1.0)
-                .spacing(3.0)
-                .child(text(TextRole::Label, tokens.text, "Current version"))
-                .child(
-                    paragraph(TextRole::Caption, tokens.text_muted, NO_UPDATER)
-                        .id("app-no-updater")
-                        .width(FILL),
-                ),
-        )
-        .child(fixed(TextRole::Code, tokens.text_secondary, &app.version).id("app-version"));
+/// "Updates": which releases the client updates to, the version that runs
+/// and what is known about a newer one, and the button that goes with it.
+/// A client without an updater has no such card.
+fn updates(tokens: &Tokens, model: &ShellModel, app: &AppSettings, updates: &Updates) -> Stack {
+    let mut channels = Row::new().spacing(8.0);
+    for channel in UpdateChannel::ALL {
+        channels = channels.child(channel_choice(
+            tokens,
+            model,
+            channel,
+            channel == updates.channel,
+        ));
+    }
+    let button = match updates.state {
+        UpdateState::Ready(_) => icon_text_button(tokens, Icon::Update, "Restart to update")
+            .id("app-restart-to-update")
+            .on_click(model.command(Command::RestartToUpdate)),
+        _ => icon_text_button(tokens, Icon::Refresh, "Check now")
+            .id("app-check-now")
+            .on_click(model.command(Command::CheckForUpdates)),
+    };
     settings_card(
         tokens,
         "settings-updates",
         "Updates",
-        vec![(row.into(), ROW)],
+        vec![
+            (
+                setting(
+                    tokens,
+                    ("Channel", "Beta gets features earlier."),
+                    TextRole::Caption,
+                    channels,
+                    TALL_ROW,
+                )
+                .into(),
+                TALL_ROW,
+            ),
+            (
+                setting(
+                    tokens,
+                    (
+                        &format!("Version {}", app.version),
+                        &updates.state.sentence(),
+                    ),
+                    TextRole::Caption,
+                    button,
+                    ROW,
+                )
+                .id("app-updates")
+                .into(),
+                ROW,
+            ),
+        ],
     )
 }
 
