@@ -4,8 +4,9 @@
 //! parts as an owner sees them, and ask for captures that are refused
 //! before a device is touched.
 //!
-//! The ignored tests are the real capture, on Windows with process loopback
-//! (Windows 10 2004 or later) and a running audio service:
+//! The ignored tests are the real capture: on Windows with process loopback
+//! (Windows 10 2004 or later) and a running audio service, on macOS where the
+//! user lets the program that runs them record the screen:
 //!
 //! ```text
 //! cargo test -p parties-audio --test system_capture -- --ignored --nocapture --test-threads 1
@@ -17,7 +18,12 @@
 //! - `the_exit_of_the_target_ends_the_capture` starts a console process
 //!   without a window and waits for it to exit. It plays nothing.
 //! - `a_tone_this_process_plays_is_what_its_process_tree_gives` **plays a
-//!   quiet tone on the default speakers for about two seconds.**
+//!   quiet tone on the default speakers for about two seconds.** Windows.
+//! - `another_program_is_heard_and_this_one_is_not` **plays two quiet tones
+//!   there for about two seconds.** macOS.
+//! - `an_application_is_heard_until_it_exits` listens to the application
+//!   with the process id `PARTIES_SOUND_OF`, which plays a tone of 440 Hz
+//!   and then exits. macOS.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -130,7 +136,7 @@ fn a_device_at_another_rate_feeds_the_sink_48_khz() {
 #[test]
 fn process_zero_is_refused() {
     let result = system_capture::start(CaptureScope::ProcessTree { process_id: 0 }, |_| {});
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         assert_eq!(
             result.map(|_| ()),
             Err(SystemCaptureError::NoSuchProcess { process_id: 0 })
@@ -144,10 +150,11 @@ fn process_zero_is_refused() {
 }
 
 /// No audio device is opened: the process is looked for first.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn a_process_that_does_not_exist_is_refused() {
-    // Process ids are small multiples of four; this one is neither.
+    // Process ids are small, and multiples of four on Windows; this one is
+    // neither.
     let process_id = u32::MAX - 2;
     let result = system_capture::start(CaptureScope::ProcessTree { process_id }, |_| {});
     assert_eq!(
@@ -164,10 +171,11 @@ fn support_is_answered_without_a_device() {
             process_id: std::process::id(),
         },
     ] {
-        let on_windows = cfg!(windows);
+        let built = cfg!(any(windows, target_os = "macos"));
         match system_capture::support(scope) {
-            Ok(()) => assert!(on_windows, "only Windows can"),
-            Err(Unsupported::Platform) => assert!(!on_windows, "Windows is built for it"),
+            Ok(()) => assert!(built, "nothing is built for this system"),
+            Err(Unsupported::Platform) => assert!(!built, "something is built for it"),
+            Err(Unsupported::NotAllowed) if cfg!(target_os = "macos") => {}
             Err(Unsupported::WindowsBuild { build, needed }) => assert!(build < needed),
             Err(other) => panic!("unexpected: {other}"),
         }
@@ -206,7 +214,7 @@ impl Counted {
 /// Runs a capture of `scope` for a second and checks what does not depend
 /// on what the system plays. Returns the counts.
 fn run_for_a_second(scope: CaptureScope) -> (system_capture::CaptureStats, Arc<Counted>) {
-    system_capture::support(scope).expect("this Windows has process loopback");
+    system_capture::support(scope).expect("this system can");
 
     let counted = Arc::new(Counted::default());
     let ended = Arc::new(AtomicBool::new(false));
@@ -261,7 +269,7 @@ fn run_for_a_second(scope: CaptureScope) -> (system_capture::CaptureStats, Arc<C
 }
 
 #[test]
-#[ignore = "needs Windows with process loopback and a running audio service"]
+#[ignore = "listens to the system: run on purpose"]
 fn the_system_scope_runs_for_a_second() {
     let (stats, _) = run_for_a_second(CaptureScope::System);
     // What the system played is nobody's business here: only how much the
@@ -272,6 +280,7 @@ fn the_system_scope_runs_for_a_second() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 #[ignore = "needs Windows with process loopback and a running audio service"]
 fn the_own_process_tree_runs_for_a_second_in_silence() {
@@ -479,4 +488,178 @@ fn a_tone_this_process_plays_is_what_its_process_tree_gives() {
         assert!(rms <= played * 1.1, "rms {rms}");
         assert!(rms >= played * 0.01, "rms {rms}");
     }
+}
+
+/// How loud the sine of `hertz` is in one side of `samples`.
+#[cfg(target_os = "macos")]
+fn level_of(hertz: f64, samples: &[f32], side: usize) -> f64 {
+    let (mut sine, mut cosine, mut frames) = (0.0_f64, 0.0_f64, 0_u32);
+    for frame in samples.chunks_exact(CHANNELS) {
+        let angle = core::f64::consts::TAU * hertz * f64::from(frames) / f64::from(SAMPLE_RATE);
+        sine += f64::from(frame[side]) * angle.sin();
+        cosine += f64::from(frame[side]) * angle.cos();
+        frames += 1;
+    }
+    2.0 * sine.hypot(cosine) / f64::from(frames.max(1))
+}
+
+/// Another program plays one tone on the left and another on the right, and
+/// this one plays a third: the system without this program gives the first
+/// two, each on its side, and not the third.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "plays two quiet tones on the default speakers for two seconds, and listens to the system"]
+fn another_program_is_heard_and_this_one_is_not() {
+    use std::sync::Mutex;
+
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+    const LEFT_HZ: f64 = 440.0;
+    const RIGHT_HZ: f64 = 550.0;
+    const OWN_HZ: f64 = 660.0;
+    const LEVEL: f64 = 0.03;
+
+    // Two seconds of 16-bit stereo for the player of the system.
+    let rate = f64::from(SAMPLE_RATE);
+    let sound: Vec<u8> = (0..SAMPLE_RATE * 2)
+        .flat_map(|n| [LEFT_HZ, RIGHT_HZ].map(|hertz| (n, hertz)))
+        .flat_map(|(n, hertz)| {
+            let sample = LEVEL * (core::f64::consts::TAU * hertz * f64::from(n) / rate).sin();
+            ((sample * 32_767.0) as i16).to_le_bytes()
+        })
+        .collect();
+    let mut wave = Vec::from(*b"RIFF");
+    wave.extend((36 + sound.len() as u32).to_le_bytes());
+    wave.extend(*b"WAVEfmt ");
+    wave.extend(16_u32.to_le_bytes());
+    wave.extend([1_u16, 2].map(u16::to_le_bytes).concat());
+    wave.extend(
+        [SAMPLE_RATE, SAMPLE_RATE * 4]
+            .map(u32::to_le_bytes)
+            .concat(),
+    );
+    wave.extend([4_u16, 16].map(u16::to_le_bytes).concat());
+    wave.extend(*b"data");
+    wave.extend((sound.len() as u32).to_le_bytes());
+    wave.extend(sound);
+    let file = std::env::temp_dir().join(format!("parties-tone-{}.wav", std::process::id()));
+    std::fs::write(&file, wave).expect("the sound is written");
+
+    let captured = Arc::new(Mutex::new(Vec::<f32>::new()));
+    let capture = {
+        let captured = Arc::clone(&captured);
+        system_capture::start(CaptureScope::System, move |block| {
+            captured
+                .lock()
+                .expect("no lock is held")
+                .extend_from_slice(block);
+        })
+        .expect("the capture starts")
+    };
+    let device = cpal::default_host()
+        .default_output_device()
+        .expect("a default output device");
+    let config = device
+        .default_output_config()
+        .expect("its configuration")
+        .config();
+    let channels = usize::from(config.channels).max(1);
+    let step = core::f64::consts::TAU * OWN_HZ / f64::from(config.sample_rate);
+    let mut phase = 0.0_f64;
+    let own = device
+        .build_output_stream(
+            config,
+            move |output: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                for frame in output.chunks_mut(channels) {
+                    frame.fill((phase.sin() * LEVEL) as f32);
+                    phase = (phase + step) % core::f64::consts::TAU;
+                }
+            },
+            |_| {},
+            None,
+        )
+        .expect("the output stream is built");
+    own.play().expect("the own tone plays");
+    let played = std::process::Command::new("/usr/bin/afplay")
+        .arg(&file)
+        .status();
+    drop(own);
+    let _ = std::fs::remove_file(&file);
+    assert!(played.expect("the player starts").success());
+    let stats = capture.stats();
+    drop(capture);
+
+    let samples = captured.lock().expect("the capture is gone");
+    println!(
+        "{} frames in {} blocks, {} breaks, {} delivered",
+        stats.frames_captured,
+        stats.packets,
+        stats.discontinuities,
+        samples.len() / CHANNELS,
+    );
+    // Half a second in the middle of what was heard.
+    let middle = samples.len() / CHANNELS / 2 * CHANNELS;
+    let half = SAMPLE_RATE as usize / 4 * CHANNELS;
+    let middle = &samples[middle - half..middle + half];
+    for (side, own, other) in [(0, LEFT_HZ, RIGHT_HZ), (1, RIGHT_HZ, LEFT_HZ)] {
+        let levels = [own, other, OWN_HZ].map(|hertz| level_of(hertz, middle, side));
+        println!("side {side}: {levels:.4?}");
+        assert!(
+            (LEVEL * 0.5..LEVEL * 1.5).contains(&levels[0]),
+            "{levels:?}"
+        );
+        assert!(levels[1] < LEVEL * 0.2, "{levels:?}");
+        assert!(levels[2] < LEVEL * 0.2, "{levels:?}");
+    }
+}
+
+/// The sound of one application holds what it plays, and ends with it.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "listens to the application named by PARTIES_SOUND_OF"]
+fn an_application_is_heard_until_it_exits() {
+    use std::sync::{Mutex, mpsc};
+
+    let Some(process_id) = std::env::var("PARTIES_SOUND_OF")
+        .ok()
+        .and_then(|id| id.parse().ok())
+    else {
+        println!("no application is named");
+        return;
+    };
+    let captured = Arc::new(Mutex::new(Vec::<f32>::new()));
+    let (events, received) = mpsc::channel();
+    let capture = {
+        let captured = Arc::clone(&captured);
+        system_capture::start_with_events(
+            CaptureScope::ProcessTree { process_id },
+            move |block| {
+                captured
+                    .lock()
+                    .expect("no lock is held")
+                    .extend_from_slice(block);
+            },
+            move |event| {
+                let _ = events.send(event);
+            },
+        )
+        .expect("the capture starts")
+    };
+    let ended = CaptureEvent::Ended(system_capture::EndReason::TargetExited);
+    let patience = std::time::Instant::now();
+    while received
+        .recv_timeout(Duration::from_secs(20))
+        .expect("it exits")
+        != ended
+    {
+        assert!(patience.elapsed() < Duration::from_secs(20));
+    }
+    println!("{:?}", capture.stats());
+    drop(capture);
+    let samples = captured.lock().expect("the capture is gone");
+    let second = SAMPLE_RATE as usize * CHANNELS;
+    let level = level_of(440.0, &samples[second / 2..second * 3 / 2], 0);
+    let other = level_of(550.0, &samples[second / 2..second * 3 / 2], 0);
+    println!("the tone {level:.4}, beside it {other:.4}");
+    assert!(level > 0.01 && other < level / 10.0);
 }

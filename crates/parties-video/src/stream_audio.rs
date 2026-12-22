@@ -6,8 +6,8 @@
 //! of one process tree for a window share. The capture itself is audio
 //! work of a platform, not video: WASAPI process loopback
 //! (`ActivateAudioInterfaceAsync` with
-//! `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`) lives with the audio
-//! crate. **It is not implemented here.** Neither are the encoder and the
+//! `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`), or ScreenCaptureKit on
+//! macOS, lives with the audio crate. **It is not implemented here.** Neither are the encoder and the
 //! jitter buffer: the engine encodes what a capture hands it
 //! (`parties_audio::auxiliary`), and a viewer plays it through the
 //! playback chain of the audio crate.

@@ -119,14 +119,24 @@
 //! capture compared with a tone that is played, the exit of a target, a
 //! restart of the audio service, any Windows 10.
 //!
+//! # What the system does (macOS)
+//!
+//! ScreenCaptureKit gives the sound of the system without that of this
+//! process, or the sound of one application, in the wanted format. The
+//! contract above is the same, and so is all that decides something. A
+//! program without a window is no application to the system:
+//! [`SystemCaptureError::NoSuchProcess`]. It
+//! takes the permission to record the screen; without it [`start`] answers
+//! [`activation::Unsupported::NotAllowed`] and asks nobody.
+//!
 //! # `unsafe`
 //!
-//! The WASAPI calls are in the Windows part of this module, the only place
-//! of the crate that may use `unsafe`. Everything else here is safe code
-//! that runs and is tested on every platform: [`activation`], [`mod@format`],
-//! [`silence`], [`state`], [`pipeline`].
+//! The calls of the system are in the Windows and the macOS part of this
+//! module. Everything else here is safe code that runs and is tested on
+//! every platform: [`activation`], [`mod@format`], [`silence`], [`state`],
+//! [`pipeline`].
 //!
-//! Elsewhere than Windows, [`start`] answers
+//! On any other system, [`start`] answers
 //! [`activation::Unsupported::Platform`].
 
 use std::sync::Arc;
@@ -143,7 +153,11 @@ pub mod state;
 #[path = "windows.rs"]
 mod platform;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod platform;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 #[path = "unsupported.rs"]
 mod platform;
 
@@ -249,8 +263,9 @@ impl core::fmt::Display for Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Error)]
 #[non_exhaustive]
 pub enum SystemCaptureError {
-    /// This system cannot capture the sound of the system: it is not
-    /// Windows, or its Windows is too old. Trying again will not help.
+    /// This system cannot capture the sound of the system: nothing is built
+    /// for it, its Windows is too old, or the user of a Mac does not let
+    /// the program record the screen. Trying again will not help.
     #[error("the sound of the system cannot be captured here: {0}")]
     Unsupported(#[from] Unsupported),
     /// The process whose tree was to be captured does not exist, or has
@@ -261,11 +276,13 @@ pub enum SystemCaptureError {
         process_id: u32,
     },
     /// The system can do it, and it failed.
-    #[error("capturing the sound of the system failed while {stage}: HRESULT {hresult:#010x}")]
+    #[error(
+        "capturing the sound of the system failed while {stage}: code {hresult} ({hresult:#010x})"
+    )]
     Failed {
         /// The step that failed.
         stage: Stage,
-        /// What it answered.
+        /// What it answered: an `HRESULT`, or the code of an error of macOS.
         hresult: i32,
     },
     /// The capture thread could not be started, or died while it started.
@@ -278,6 +295,24 @@ pub enum SystemCaptureError {
 struct Shared {
     lifecycle: Lifecycle,
     counters: Arc<Counters>,
+}
+
+/// Marks the capture as ended if its thread unwinds: a callback of the
+/// owner panicked.
+#[cfg(any(windows, target_os = "macos"))]
+struct EndOnPanic<'a>(&'a Shared);
+
+#[cfg(any(windows, target_os = "macos"))]
+impl Drop for EndOnPanic<'_> {
+    fn drop(&mut self) {
+        /// `E_UNEXPECTED`.
+        const UNEXPECTED: i32 = 0x8000_FFFF_u32 as i32;
+        if std::thread::panicking() {
+            self.0.lifecycle.apply(Transition::Ended(EndReason::Failed {
+                hresult: UNEXPECTED,
+            }));
+        }
+    }
 }
 
 /// The sink of a capture, as the capture thread owns it.
@@ -430,12 +465,12 @@ mod tests {
         };
         assert_eq!(
             failed.to_string(),
-            "capturing the sound of the system failed while naming the format: HRESULT 0x88890008"
+            "capturing the sound of the system failed while naming the format: code -2004287480 (0x88890008)"
         );
         let unsupported = SystemCaptureError::from(Unsupported::Platform);
         assert_eq!(
             unsupported.to_string(),
-            "the sound of the system cannot be captured here: only Windows is built for it"
+            "the sound of the system cannot be captured here: nothing is built for this system"
         );
         assert_eq!(
             SystemCaptureError::NoSuchProcess { process_id: 7 }.to_string(),
@@ -447,7 +482,7 @@ mod tests {
     fn process_zero_is_refused_before_anything_is_opened() {
         let result = start(CaptureScope::ProcessTree { process_id: 0 }, |_| {});
         match result {
-            // Elsewhere than Windows the platform is the first answer.
+            // Where nothing is built the platform is the first answer.
             Err(
                 SystemCaptureError::NoSuchProcess { process_id: 0 }
                 | SystemCaptureError::Unsupported(Unsupported::Platform),
@@ -456,9 +491,9 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
-    fn only_windows_is_supported() {
+    fn no_other_system_is_supported() {
         assert_eq!(support(CaptureScope::System), Err(Unsupported::Platform));
         assert_eq!(
             start(CaptureScope::System, |_| {}).map(|_| ()),

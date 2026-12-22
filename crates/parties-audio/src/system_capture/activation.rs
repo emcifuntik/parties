@@ -102,9 +102,13 @@ pub const fn activation_target(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Error)]
 #[non_exhaustive]
 pub enum Unsupported {
-    /// Not Windows: only WASAPI process loopback is built.
-    #[error("only Windows is built for it")]
+    /// Neither Windows nor macOS.
+    #[error("nothing is built for this system")]
     Platform,
+    /// The user of a Mac does not let the program record the screen, which
+    /// its sound is a part of.
+    #[error("the user does not let this program record the screen")]
+    NotAllowed,
     /// A Windows older than the first with process loopback.
     #[error("Windows build {build} is older than build {needed}, the first with process loopback")]
     WindowsBuild {

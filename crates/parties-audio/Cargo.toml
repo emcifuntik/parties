@@ -10,8 +10,8 @@ publish.workspace = true
 # A platform crate may declare its own lint table to allow `unsafe`
 # (docs/rust-rewrite/02-target-architecture.md section 2, principle 5). This
 # one does, for three modules: the capture of the system's sound calls WASAPI
-# directly (`src/system_capture/windows.rs`), as no dependency wraps process
-# loopback, and on macOS the audio worker asks for real time
+# and ScreenCaptureKit directly (`src/system_capture/windows.rs`, `macos.rs`),
+# as no dependency wraps either, and on macOS the audio worker asks for real time
 # (`src/priority.rs`) and the user is asked for the microphone
 # (`src/device/permission.rs`). The table is the workspace table with `unsafe_code` lowered from
 # `forbid` to `deny`, because a `forbid` cannot be lifted for one module.
@@ -74,6 +74,15 @@ mach2 = "0.6"
 # them.)
 objc2 = "0.6"
 block2 = "0.6"
+# ScreenCaptureKit for the sound of a shared screen or window
+# (`src/system_capture/macos.rs`), with the versions `parties-video` brings.
+# (Zlib OR Apache-2.0 OR MIT; `libc` is MIT OR Apache-2.0.)
+libc = "0.2"
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGWindow"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2", "objc2-core-audio-types"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSObject"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCError", "SCShareableContent", "SCStream", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioApplication", "block2"] }
 
 # WASAPI process loopback for the sound of a shared screen or window

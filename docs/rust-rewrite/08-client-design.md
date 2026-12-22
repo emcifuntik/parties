@@ -758,7 +758,7 @@ frame at its place in that count, less the look-ahead of the encoder
 | When frame 0 was captured | The earliest "hand-over minus frames so far" of the last half second | A hand-over is never early and often late (the capturing thread was not scheduled at once). The best one of fifty blocks is late by well under a millisecond |
 | Follows the two clocks | Once per half second, and at once when a block says "earlier" | The sound device and the clock of the pictures are two crystals: an estimate that only went down would be wrong after an hour |
 | A gap | 100 ms later than expected: the stamps jump there | The capture of Windows hands nothing over while there is nothing to hear; a thread that was only late is put right by the next block |
-| The error of a stamp | Never early; late by what the platform holds a block back, under one block (10 ms on Windows) | The capture knows no more than when it got a block. A capture that stamps its blocks can say so (`StreamAudioSink::push_at`); the one of Windows does not yet, and what it delivers was not compared with a played tone |
+| The error of a stamp | Never early; late by what the platform holds a block back, under one block (10 ms on Windows, 20 ms on macOS) | The capture knows no more than when it got a block. A capture that stamps its blocks can say so (`StreamAudioSink::push_at`); the one of Windows does not yet, and what it delivers was not compared with a played tone |
 
 The capture of a share's sound exists on Windows (2026-11-16):
 `parties_audio::system_capture` reads WASAPI process loopback, the system
@@ -781,6 +781,17 @@ window on 2026-11-16 (section 5.2.1). It is made only for a client that
 runs on the machine's screens and on its audio (`--audio system` or
 `--audio speakers`): with `--audio none` nothing of the system's sound is
 read.
+
+On a Mac the same module reads ScreenCaptureKit (2026-12-22), under the
+permission the share itself has: the system without the client's own sound
+for a screen, one application for a window. The system counts the helpers
+of an application as that application; a program without a window is no
+application to it, and is refused. Compared on an Apple M5 (macOS 26) with
+tones another program played: each came on its side at its level, the
+client's own tone was not in it, no block was lost, and the capture of an
+application ended with it. Blocks are 20 ms, and quiet ones come while
+nothing plays. The sound of a real share from one client to another was not
+heard yet.
 
 ### 5.2 Receiving
 

@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{
-    CloseHandle, E_NOINTERFACE, E_OUTOFMEMORY, E_UNEXPECTED, ERROR_INVALID_PARAMETER, HANDLE,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, E_NOINTERFACE, E_OUTOFMEMORY, ERROR_INVALID_PARAMETER, HANDLE, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
@@ -55,8 +55,8 @@ use super::format::{FORMAT_LADDER, Input, SourceFormat};
 use super::pipeline::Pipeline;
 use super::state::{EndReason, Lifecycle, Transition, Wake};
 use super::{
-    ACTIVATION_TIMEOUT_MS, CaptureEvent, CaptureScope, Events, MAX_PACKETS_PER_WAKE, Shared, Sink,
-    Stage, SystemCaptureError, WAIT_TIMEOUT_MS,
+    ACTIVATION_TIMEOUT_MS, CaptureEvent, CaptureScope, EndOnPanic, Events, MAX_PACKETS_PER_WAKE,
+    Shared, Sink, Stage, SystemCaptureError, WAIT_TIMEOUT_MS,
 };
 
 /// The buffer asked of the device, in units of 100 ns: 20 ms, as the C++
@@ -287,20 +287,6 @@ impl Drop for Apartment {
         // same thread; every COM object of the thread was released before,
         // because `run` declares the apartment first and so drops it last.
         unsafe { CoUninitialize() };
-    }
-}
-
-/// Marks the capture as ended if the thread unwinds: a callback of the
-/// owner panicked.
-struct EndOnPanic<'a>(&'a Shared);
-
-impl Drop for EndOnPanic<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0.lifecycle.apply(Transition::Ended(EndReason::Failed {
-                hresult: E_UNEXPECTED.0,
-            }));
-        }
     }
 }
 

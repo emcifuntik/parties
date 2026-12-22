@@ -1,5 +1,6 @@
 //! The sound of a shared screen or window: the capture of the system
-//! (`parties_audio::system_capture`, WASAPI process loopback on Windows)
+//! (`parties_audio::system_capture`: WASAPI process loopback on Windows,
+//! ScreenCaptureKit on macOS)
 //! joined to the seam the engine starts and stops with a share
 //! (`parties_video::stream_audio`).
 //!
@@ -39,7 +40,11 @@ pub struct SystemStreamAudio;
 
 impl StreamAudioProvider for SystemStreamAudio {
     fn backend(&self) -> &'static str {
-        "WASAPI process loopback"
+        if cfg!(target_os = "macos") {
+            "ScreenCaptureKit"
+        } else {
+            "WASAPI process loopback"
+        }
     }
 
     fn start(
