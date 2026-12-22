@@ -15,7 +15,7 @@
 //! | Camera | `windows::camera` | Windows | Media Foundation; written and compiled, never run (it needs a camera) |
 //! | What can be shared | [`targets`], `windows::enumerate` | Windows | The picker's lists; the filters are pure and tested on scripted lists, the enumeration itself ran once on a real machine and has no test that runs |
 //! | Small pictures of what can be shared | [`thumbnail`], `windows::thumbnail` | Windows | GDI: the desktop's picture for a display, `PrintWindow` for a window, the window's icon. The sizes and the pixel arithmetic are pure and tested; the GDI path is tested on a bitmap in memory; taking a picture of the real screen or of a real window is `#[ignore]`d and was not run |
-//! | Camera | `macos::camera` | macOS | AVFoundation; the choices are tested, no camera was opened yet |
+//! | Camera | `macos::camera` | macOS | AVFoundation; tried on a MacBook Air with an M5 |
 //! | The lists, pictures and icons of the picker | `macos::enumerate`, `macos::thumbnail` | macOS | ScreenCaptureKit; tried with the capture |
 //!
 //! The sound of a shared screen or window is not captured here: see

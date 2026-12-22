@@ -1698,8 +1698,12 @@ the three. Without the device it had answered OpenH264 for each, which is
 how the need for the device was found. Not run on real hardware yet: the
 listing of a real camera's modes and a preview of a real camera. The
 tests use cameras with scripted modes that open as test patterns, and
-encoders and probes of their own. On an Apple M5 the modes of three real
-cameras were listed (2026-12-22); no picture of one was taken yet.
+encoders and probes of their own. On a MacBook Air with an M5 the modes of
+three real cameras were listed, and its own camera gave 1280 x 720 and
+1920 x 1080 (2026-12-22): 30 pictures a second, already of BT.709, handed
+over 37 ms after they were taken, the first after two seconds with a cold
+camera and 0.4 s with a warm one. In a window and a room it was not tried
+yet.
 
 ## 6. User interface
 
@@ -3388,7 +3392,7 @@ implementations. What the table leaves open and the shell settles:
 | Gap today | Plan |
 |---|---|
 | Push-to-talk and hotkeys on macOS | Written (section 7), to be tried with the permission given |
-| Camera on macOS and iOS | Written for macOS with AVFoundation (section 5.8), to be tried with a real camera; iOS in Phase 6 |
+| Camera on macOS and iOS | Written for macOS with AVFoundation (section 5.8), to be tried in a room; iOS in Phase 6 |
 | Multi-stream viewing on Apple | Same grid as Windows, Phase 3 |
 | Chat attachments on Apple | Cross-platform file dialogs and the iOS document picker, Phase 4 |
 | In-app share picker on macOS | Done with ScreenCaptureKit (section 5.1) |
