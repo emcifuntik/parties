@@ -6,3 +6,5 @@
 packaging/server/** text eol=lf
 # Compiled into the notices, which are the same wherever they are made
 apps/parties-release/licences/*.txt text eol=lf
+# Run on a Mac
+packaging/macos/** text eol=lf

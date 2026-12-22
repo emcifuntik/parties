@@ -93,24 +93,16 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-2-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-2-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/macos/patch-lurq.sh') }}
           restore-keys: rust-2-${{ matrix.os }}-
       # The assembly of the AV1 decoder, on x86 only.
       - name: Assembler
         if: matrix.os == 'macos-15-intel'
         run: brew install nasm
-      # lurq 0.85 does not compile for macOS with its `image` feature: its
-      # renderer moves to a thread of its own and holds a CoreVideo texture,
-      # which nothing says may move. It may: a CoreFoundation object is
-      # released on any thread. Goes with the lurq that says so itself.
+      # lurq 0.85 does not compile for macOS, and more: the script says what.
       - name: lurq on macOS
         if: runner.os == 'macOS'
-        run: |
-          cargo fetch --locked
-          file=$(ls ~/.cargo/registry/src/*/lurq-0.85.0/src/app/wgpu_render/mod.rs)
-          grep -q 'unsafe impl Send for CvMetalTexture' "$file" || printf '%s\n' \
-            '#[cfg(all(feature = "raster", any(target_os = "macos", target_os = "ios")))]' \
-            'unsafe impl Send for CvMetalTexture {}' >> "$file"
+        run: sh packaging/macos/patch-lurq.sh
       # The tests of the server come from many loopback addresses; only
       # 127.0.0.1 exists on macOS.
       - name: Loopback addresses
