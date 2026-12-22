@@ -174,15 +174,17 @@ async fn nothing_is_sampled_until_a_diagnostics_view_is_on_show() {
     assert_eq!(heard.user_id, alice.user_id);
     assert!(!heard.stream);
     assert_eq!(heard.lost, 0);
-    // The bytes go on counting from one sample to the next.
-    let later = bob
-        .sampled_when(|sample| sample.samples > counted.samples)
-        .await;
-    let (before, after) = (
-        counted.link.expect("connected"),
-        later.link.expect("connected"),
-    );
-    assert!(after.stats.received_bytes > before.stats.received_bytes);
+    // The bytes go on counting in the samples after it. Not always in the
+    // very next one: on a machine that stood still for a moment two samples
+    // follow each other with nothing received between them.
+    let before = counted.link.expect("connected").stats.received_bytes;
+    bob.sampled_when(|sample| {
+        sample.samples > counted.samples
+            && sample
+                .link
+                .is_some_and(|link| link.stats.received_bytes > before)
+    })
+    .await;
     // And the audio worker says what its jitter buffer did with them.
     let playout = bob
         .played_when(|playout| {

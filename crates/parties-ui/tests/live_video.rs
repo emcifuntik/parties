@@ -292,7 +292,11 @@ async fn a_share_the_party_refuses_is_one_notice() {
         .until("the refusal", |state| !state.toasts.is_empty())
         .await;
     jonas.settled().await;
-    let state_after = jonas.state();
+    // The answer to the command and the state of the session come by two
+    // ways: the notice may be there a moment before the share is gone.
+    let state_after = jonas
+        .until("no share any more", |state| !state.me.streams.screen)
+        .await;
     assert_eq!(
         failures(&state_after),
         ["Could not share your screen. You need the permission \"Share screen\" for that."],
@@ -301,7 +305,6 @@ async fn a_share_the_party_refuses_is_one_notice() {
     );
     let refusal = state_after.toasts[0].id;
     assert_eq!(state_after.share, None, "the dialog closed with the try");
-    assert!(!state_after.me.streams.screen);
     assert!(own_room(&state_after).is_some_and(|room| room.streams.is_empty()));
     assert!(jonas.model.stream_surfaces().is_empty());
     assert!(
