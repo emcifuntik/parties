@@ -5,10 +5,8 @@
 //! the file dialogs, the time zone, the tray); the rest is in
 //! [`windows`], the passkeys and security keys of the system among it
 //! (`windows::webauthn`; another system has none yet, and the window says
-//! so when one is asked for). On another system the Windows-only ones answer
-//! [`ServiceError::Unsupported`], which the shell logs and lives with:
-//! adding macOS means writing those implementations, nothing above this
-//! module changes.
+//! so when one is asked for), and in `macos`. What a system lacks answers
+//! [`ServiceError::Unsupported`], which the shell logs and lives with.
 //!
 //! **Nothing in this module has run in a test.** Every item here reaches
 //! the user's desktop (the clipboard, a dialog, the registry, the tray, a
@@ -28,11 +26,14 @@ use parties_ui::window::{HoldShape, Host};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::l10n::msg;
+use crate::policy::Awake;
 use crate::services::{
     Autostart, Clipboard, CueSink, FileDialogs, FileManager, Installer, LinkHandler, Notification,
-    Notifier, ServiceError, Services, TimeZone, WindowControl, suggested_file_name,
+    Notifier, ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
 };
 
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod tray;
 #[cfg(windows)]
 pub mod windows;
@@ -120,6 +121,38 @@ impl FileManager for SystemFiles {
     }
 }
 
+/// Keeps the computer awake as the system lets a program ask for it.
+#[derive(Debug, Default)]
+pub struct SystemWakefulness {
+    #[cfg(any(windows, target_os = "macos"))]
+    asked: Mutex<Option<native::StayAwake>>,
+}
+
+#[cfg(target_os = "macos")]
+use macos::native;
+#[cfg(windows)]
+use windows::win32 as native;
+
+impl Wakefulness for SystemWakefulness {
+    #[cfg(any(windows, target_os = "macos"))]
+    fn stay(&self, awake: Awake) -> Result<(), ServiceError> {
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        // The new one is asked for before the old one ends.
+        let new = match awake {
+            Awake::No => None,
+            Awake::System => Some(native::StayAwake::ask(false)?),
+            Awake::Screen => Some(native::StayAwake::ask(true)?),
+        };
+        *asked = new;
+        Ok(())
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn stay(&self, _awake: Awake) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+}
+
 /// The time zone the system is set to.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemZone;
@@ -177,6 +210,10 @@ impl WindowControl for SystemWindow {
         if activate {
             host.when_drawn(windows::win32::bring_to_front);
         }
+        #[cfg(target_os = "macos")]
+        if activate {
+            macos::app::bring_to_front();
+        }
     }
 
     fn hide(&self) {
@@ -192,7 +229,7 @@ impl WindowControl for SystemWindow {
         }
         #[cfg(not(windows))]
         {
-            true
+            self.host().is_some_and(|host| host.is_focused())
         }
     }
 
@@ -203,7 +240,7 @@ impl WindowControl for SystemWindow {
         }
         #[cfg(not(windows))]
         {
-            true
+            self.host().is_some_and(|host| host.is_shown())
         }
     }
 
@@ -220,7 +257,11 @@ impl WindowControl for SystemWindow {
         {
             windows::win32::point_on_monitor(x, y)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            macos::app::point_on_screen(x, y)
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (x, y);
             false
@@ -336,7 +377,9 @@ pub struct SystemOptions {
 fn languages() -> Vec<String> {
     #[cfg(windows)]
     return windows::win32::preferred_languages();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return macos::app::preferred_languages();
+    #[cfg(not(any(windows, target_os = "macos")))]
     Vec::new()
 }
 
@@ -382,7 +425,28 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         };
         (keys, autostart, links, notifier)
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let (keys, autostart, links, notifier) = {
+        let keys: Option<Box<dyn crate::hotkeys::KeySource>> = options
+            .hotkeys
+            .then(|| Box::new(macos::keys::SystemKeys::new()) as _);
+        let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+        let autostart: Arc<dyn Autostart> = match (&options.executable, home) {
+            (Some(executable), Some(home)) => Arc::new(macos::launch_agent::LaunchAgent::new(
+                Path::new(&home),
+                executable,
+            )),
+            _ => Arc::new(Unsupported),
+        };
+        let links: Arc<dyn LinkHandler> = Arc::new(macos::app::BundleLinks);
+        let notifier: Arc<dyn Notifier> = if options.notifications {
+            Arc::new(macos::notifications::SystemNotifier::default())
+        } else {
+            Arc::new(NoNotifications)
+        };
+        (keys, autostart, links, notifier)
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
     let (keys, autostart, links, notifier) = {
         let autostart: Arc<dyn Autostart> = Arc::new(Unsupported);
         let links: Arc<dyn LinkHandler> = Arc::new(Unsupported);
@@ -413,6 +477,7 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         notifier,
         cues,
         files: Arc::new(SystemFiles),
+        wakefulness: Arc::new(SystemWakefulness::default()),
         time_zone: Arc::new(SystemZone),
         window: Arc::clone(&window) as Arc<dyn WindowControl>,
         installer,
@@ -436,6 +501,15 @@ mod tests {
         assert!((-18 * 3600..=18 * 3600).contains(&offset), "{offset}");
         assert_eq!(SystemZone.offset_seconds(i64::MAX), 0);
         assert_eq!(SystemZone.offset_seconds(i64::MIN), 0);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_system_takes_every_wish_to_stay_awake() {
+        let system = SystemWakefulness::default();
+        for awake in [Awake::System, Awake::Screen, Awake::System, Awake::No] {
+            assert_eq!(system.stay(awake), Ok(()), "{awake:?}");
+        }
     }
 
     #[test]
@@ -463,9 +537,8 @@ mod tests {
         window.show(true);
         window.hide();
         window.quit();
-        // Where the system can say, a window that is not there is not in
-        // front and not on the screen.
-        assert_eq!(window.is_in_front(), !cfg!(windows));
-        assert_eq!(window.is_visible(), !cfg!(windows));
+        // A window that is not there is not in front and not on the screen.
+        assert!(!window.is_in_front());
+        assert!(!window.is_visible());
     }
 }

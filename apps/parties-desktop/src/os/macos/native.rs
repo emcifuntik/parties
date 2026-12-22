@@ -1,0 +1,146 @@
+//! The calls into macOS that have no safe wrapper: the only `unsafe` of
+//! this crate on this system.
+//!
+//! - **The screens in use** (`CGGetActiveDisplayList`), which writes into
+//!   memory of the caller ([`active_displays`]).
+//! - **The return of the application**
+//!   (`NSApplicationDidBecomeActiveNotification`): the user clicked the
+//!   client in the Dock or went to it with the keyboard
+//!   ([`on_became_active`]).
+//! - **Staying awake** during a call (`NSProcessInfo`'s activities), which
+//!   also keeps the system from slowing a client down that has no window
+//!   on the screen ([`StayAwake`]).
+//! - **The memory of the process** as the Activity Monitor counts it
+//!   (`proc_pid_rusage`), which the diagnostics overlay shows
+//!   ([`memory_footprint`]).
+//!
+//! Every function here is safe to call.
+
+#![allow(unsafe_code)]
+
+use core::mem::MaybeUninit;
+use core::ptr::NonNull;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2_app_kit::NSApplicationDidBecomeActiveNotification;
+use objc2_core_graphics::{CGDirectDisplayID, CGError, CGGetActiveDisplayList};
+use objc2_foundation::{
+    NSActivityOptions, NSNotification, NSNotificationCenter, NSProcessInfo, NSString,
+};
+
+use crate::services::ServiceError;
+
+/// The most screens that are asked for.
+const MAX_DISPLAYS: u32 = 16;
+
+/// The screens in use; none when the system does not say.
+#[must_use]
+pub fn active_displays() -> Vec<CGDirectDisplayID> {
+    let mut displays = [0; MAX_DISPLAYS as usize];
+    let mut count = 0_u32;
+    // SAFETY: the array has room for the `MAX_DISPLAYS` numbers the call
+    // may write, and both pointers are to live variables of this function.
+    let result =
+        unsafe { CGGetActiveDisplayList(MAX_DISPLAYS, displays.as_mut_ptr(), &raw mut count) };
+    if result != CGError::Success {
+        return Vec::new();
+    }
+    displays[..count.min(MAX_DISPLAYS) as usize].to_vec()
+}
+
+/// Calls `then` each time the client becomes the application in front, on
+/// the main thread, for as long as the process lives.
+pub fn on_became_active(then: impl Fn() + Send + Sync + 'static) {
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| then());
+    // SAFETY: no object and no queue are given, so nothing can be of a
+    // wrong type; the block may be sent to another thread, because what it
+    // holds may (`Send + Sync`); and it is copied by the center. AppKit
+    // posts this notification on the main thread, and without a queue the
+    // block runs where it is posted.
+    let observer = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSApplicationDidBecomeActiveNotification),
+            None,
+            None,
+            &block,
+        )
+    };
+    // Never taken back: the center keeps the observer.
+    drop(observer);
+}
+
+/// The computer stays awake for as long as this lives.
+#[derive(Debug)]
+pub struct StayAwake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+// SAFETY: the object is a token that nothing but `endActivity:` is asked
+// with, and `NSProcessInfo` may be used from any thread.
+unsafe impl Send for StayAwake {}
+
+impl StayAwake {
+    /// Asks for it; with `screen`, the screen stays on as well.
+    ///
+    /// # Errors
+    ///
+    /// None on this system.
+    pub fn ask(screen: bool) -> Result<Self, ServiceError> {
+        // A call is work the user waits for, and sound is late at once: the
+        // system then neither sleeps, nor puts the client to rest, nor
+        // gathers its timers.
+        let mut options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
+        if screen {
+            options |= NSActivityOptions::IdleDisplaySleepDisabled;
+        }
+        let reason = NSString::from_str("In a voice room");
+        let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &reason);
+        Ok(Self(token))
+    }
+}
+
+impl Drop for StayAwake {
+    fn drop(&mut self) {
+        // SAFETY: the token is the one `beginActivityWithOptions:reason:`
+        // returned, and it is ended here and nowhere else.
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+    }
+}
+
+/// The memory the process holds, in bytes: its physical footprint, which is
+/// what the Activity Monitor shows. `None` when the system does not say.
+#[must_use]
+pub fn memory_footprint() -> Option<u64> {
+    let mut usage = MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    let own = libc::c_int::try_from(std::process::id()).ok()?;
+    // SAFETY: the flavour says that the memory is a `rusage_info_v2`, which
+    // is what it is; the call writes no more than that.
+    let result = unsafe {
+        libc::proc_pid_rusage(
+            own,
+            libc::RUSAGE_INFO_V2,
+            usage.as_mut_ptr().cast::<libc::rusage_info_t>(),
+        )
+    };
+    // SAFETY: all of it was zero, which is a value of each of its numbers,
+    // whether the call wrote it or not.
+    let usage = unsafe { usage.assume_init() };
+    (result == 0).then_some(usage.ri_phys_footprint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_process_holds_a_likely_amount_of_memory() {
+        let bytes = memory_footprint().expect("macOS says");
+        assert!((1 << 20..1 << 40).contains(&bytes), "{bytes} bytes");
+    }
+
+    #[test]
+    fn the_screens_can_be_asked_for() {
+        // A machine without a screen, as in CI, has none.
+        assert!(active_displays().len() <= MAX_DISPLAYS as usize);
+    }
+}

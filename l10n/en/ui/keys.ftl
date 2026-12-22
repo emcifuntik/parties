@@ -3,6 +3,8 @@
 key-use-another = Use another key
 key-passkey-title = Keep your key in a passkey
 key-passkey-intro = Windows Hello or your password manager keeps a copy of your key, so you cannot lose it. Parties asks for it once on each device.
+# The same on a Mac.
+key-passkey-intro-mac = iCloud Keychain or your password manager keeps a copy of your key, so you cannot lose it. Parties asks for it once on each device.
 key-passkey-synced = A synced passkey brings your identity to your other devices.
 key-passkey-confirm = Confirm with your face, fingerprint or PIN the first time on each device.
 key-passkey-deleted = Deleting the passkey deletes this copy. Keep a recovery phrase or a second key.

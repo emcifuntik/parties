@@ -301,6 +301,17 @@ original file name. The client and its installer have the icon
 itself, so no resource compiler is needed. The test `resources` of each
 program reads the built executable back.
 
+### 5.6 The macOS client
+
+`parties-release macos-app --binary <FILE> --out <DIR>` puts a built client
+into `Parties.app` with its `Info.plist` and icon
+(`apps/parties-release/res`) and signs it with the hardened runtime and two
+entitlements, the microphone and the camera. The identifier is the one of
+the 1.x client, `org.parties.client`. Without `--sign-with <IDENTITY>` the
+signature is an ad hoc one, for the machine it is made on: enough to try the
+client, and no release. Still to come are the disk image, the
+notarisation, the updates and the licence notices for this target.
+
 ## 6. Update channel
 
 ```mermaid

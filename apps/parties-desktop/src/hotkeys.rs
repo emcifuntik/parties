@@ -759,7 +759,11 @@ mod tests {
                 &[G, Key::Mouse(4)]
             ))
             .label(),
-            "Alt + Win + G + Mouse 4"
+            if cfg!(target_os = "macos") {
+                "Option + Cmd + G + Mouse 4"
+            } else {
+                "Alt + Win + G + Mouse 4"
+            }
         );
     }
 

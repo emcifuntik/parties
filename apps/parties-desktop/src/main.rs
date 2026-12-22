@@ -106,6 +106,18 @@ fn main() -> ExitCode {
     }
 }
 
+/// Brings a window that was closed to the menu bar back when the user goes
+/// to the client: with a click in the Dock, or from the keyboard.
+#[cfg(target_os = "macos")]
+fn follow_the_dock(host: &Host) {
+    let host = host.clone();
+    os::macos::native::on_became_active(move || {
+        if host.is_hidden() {
+            host.show(true);
+        }
+    });
+}
+
 /// The data directory of this start: the one the command line names, made
 /// absolute so that it means the same to a second start from another
 /// folder, or the per-user default.
@@ -238,16 +250,22 @@ fn run(options: Options) -> Result<(), String> {
         runtime.spawn(listener.serve(move |handover| shell.handover(handover)))
     });
 
-    // The tray icon belongs to this thread, which runs the window.
-    let tray = !options.no_tray && {
+    // The tray icon belongs to this thread, which runs the window. On
+    // macOS it is made when the window's loop runs for the first time, and
+    // counts as there until then.
+    let make_tray = {
         let shell = shell.clone();
-        os::tray::create(Arc::new(move |event: TrayEvent| shell.tray_event(event)))
-            .inspect_err(|error| {
-                tracing::warn!(%error, "no tray icon: closing the window quits");
-            })
-            .is_ok()
+        move || {
+            let events = shell.clone();
+            os::tray::create(Arc::new(move |event: TrayEvent| events.tray_event(event)))
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "no tray icon: closing the window quits");
+                })
+                .is_ok()
+        }
     };
-    shell.set_tray_available(tray);
+    let tray_later = cfg!(target_os = "macos") && !options.no_tray;
+    shell.set_tray_available(tray_later || (!options.no_tray && make_tray()));
     if let Some(link) = options.link {
         shell.open_link(link);
     }
@@ -260,7 +278,21 @@ fn run(options: Options) -> Result<(), String> {
         hidden: shell.starts_hidden(),
         on_close: Some(Arc::new({
             let shell = shell.clone();
-            move || shell.close_requested()
+            move || {
+                // "Quit" of the Dock, or the end of the session.
+                #[cfg(target_os = "macos")]
+                if !os::macos::app::closed_by_hand() {
+                    return true;
+                }
+                shell.close_requested()
+            }
+        })),
+        on_link: Some(Arc::new({
+            let shell = shell.clone();
+            move |link: String| match parties_desktop::links::check(&link) {
+                Ok(link) => shell.open_link(link),
+                Err(error) => tracing::warn!(%error, "the system gave a link that is none"),
+            }
         })),
         on_start: Some(Box::new({
             let shell = shell.clone();
@@ -295,12 +327,25 @@ fn run(options: Options) -> Result<(), String> {
                     }));
                 }
                 window.attach(host.clone());
+                #[cfg(target_os = "macos")]
+                follow_the_dock(&host);
+                // The first run of `on_wake` makes the tray icon.
+                if tray_later {
+                    host.wake();
+                }
                 shell.window_started(Arc::new(move || host.wake()));
             }
         })),
         on_wake: Some(Arc::new({
             let shell = shell.clone();
+            let tray_waits = std::sync::atomic::AtomicBool::new(tray_later);
             move || {
+                if tray_waits.swap(false, std::sync::atomic::Ordering::Relaxed) && !make_tray() {
+                    shell.set_tray_available(false);
+                    // It may have started hidden, with nothing that would
+                    // bring it back.
+                    shell.tray_event(TrayEvent::Open);
+                }
                 shell.run_ui();
                 // The shell wakes the window when the language changed.
                 os::tray::follow_language();

@@ -63,6 +63,8 @@ key-home-passkey = In a passkey
 key-home-device = On this device
 key-home-hardware = On a hardware key
 key-home-passkey-hint = Windows Hello or your password manager keeps it, so you cannot lose it.
+# The same on a Mac.
+key-home-passkey-hint-mac = iCloud Keychain or your password manager keeps it, so you cannot lose it.
 key-home-device-hint = Simple. Back it up with a recovery phrase.
 key-home-hardware-hint = Strongest. Needs a YubiKey or another FIDO2 key.
 key-home-recommended = Recommended

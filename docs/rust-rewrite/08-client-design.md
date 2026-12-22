@@ -3198,21 +3198,26 @@ at 200%.
 |---|---|---|---|
 | Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Xcode project with a small Swift host linking the Rust static library, on the custom lurq shell |
 | Tray / status item, menus | Yes | Yes | — |
-| Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | Event tap; the client guides the user through the Input Monitoring permission | — |
+| Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | The state of the keys, polled in the same way (`CGEventSource`); while another application is in front it needs the Input Monitoring permission, which the system asks for | — |
 | Deep links (`parties://`) | Registry registration | Bundle URL scheme | URL scheme and universal links |
-| Single instance | Yes; second launch forwards its link | Yes; tested by the build only | — |
+| Single instance | Yes; second launch forwards its link | Yes: a socket and the lock of a file | — |
 | Sleep inhibit during voice | Yes | Yes | Idle timer disabled |
 | Notifications | Toasts | User notifications | Local now; push after launch through a relay (see [09](09-feature-parity.md)) |
 | Updates | See [11](11-quality-and-release.md) | Sparkle or equivalent | App Store / TestFlight |
-| Secrets | DPAPI-backed credential | Login keychain (written; tested by the build only) | Keychain |
+| Secrets | DPAPI-backed credential | Login keychain | Keychain |
 | Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
 
-`apps/parties-desktop` is the Windows column, without sleep inhibit. Its
+`apps/parties-desktop` is the Windows column, without sleep inhibit, and of
+the macOS column what `src/os/macos` has: the menu bar icon, the keys, the
+links, the start at sign-in, the notifications and the keychain. The
+window, its lights and the pages up to the settings were looked at on a Mac
+once (2026-12-22); the menu bar icon, the Dock, the keys, the links, the
+notifications and the microphone were not yet. The Windows
 updater is `src/updates.rs`, and its installer `apps/parties-setup`
 ([11](11-quality-and-release.md) sections 5 and 6). Passkeys and hardware keys are written and have not met a real
 authenticator yet ([13](13-profiles-access-and-hardware-keys.md) section
 7.5). Everything of the operating system is
-behind small traits in it, so the macOS column is a second set of
+behind small traits in it, and the macOS column is a second set of
 implementations. What the table leaves open and the shell settles:
 
 - **One client per data directory.** The first client owns a named pipe
@@ -3236,6 +3241,35 @@ implementations. What the table leaves open and the shell settles:
   and by no other. The handler passes the link as the only argument of
   `--open-link`, and a command line with that option and anything else is
   refused: a link is text of a web page.
+- **What macOS does in its own way.**
+  - *A bundle.* The microphone, the notifications and the links belong to
+    `Parties.app`, by the identifier and the `Info.plist` of it
+    ([11](11-quality-and-release.md) section 5.6). A bare executable
+    has none of the three and says so in the log.
+  - *The buttons of the window* are the system's three lights at the left
+    end of the title bar, put by the toolkit where the bar marks its
+    buttons. In full screen the bar has none.
+  - *Closing and quitting.* The red light closes the window, to the menu
+    bar when that is set. Command+Q, "Quit" in the Dock and the end of the
+    session end the client. The toolkit reports the light, the Dock and the
+    end of the session as one request; what tells them apart is whether
+    the last event of the application is a click or a key of the last
+    second. The toolkit also answers the end of the session with "not
+    now" before it closes, so the user may have to sign out twice; that
+    is its to change.
+  - *The Dock.* Going to the client, in the Dock or from the keyboard,
+    brings a window back that was closed to the menu bar.
+  - *The icon in the menu bar* is made once the event loop runs, because
+    the system takes none before.
+  - *The start at sign-in* is a launch agent, a file in
+    `~/Library/LaunchAgents`, listed under "Login Items" in the system's
+    settings.
+  - *The words.* A text that names a thing of Windows has a second one for
+    the Mac, whose name ends in `-mac` (the menu bar for the tray, Option
+    and Cmd for Alt and Win, iCloud Keychain for Windows Hello).
+  - *The codes of the keys* are those of Windows on both systems, so the
+    names, the first chords and the check for a shortcut in the window
+    are the same code; one table says which key of a Mac has which.
 - **"Start minimised" is for a start by the system.** The autostart entry
   passes `--autostart`; only such a start goes straight to the tray, and
   only when there is a tray icon. The window is then made without being
@@ -3292,7 +3326,7 @@ implementations. What the table leaves open and the shell settles:
 
 | Gap today | Plan |
 |---|---|
-| Push-to-talk and hotkeys on macOS | Event-tap backend in the shell, Phase 2 |
+| Push-to-talk and hotkeys on macOS | Written (section 7), to be tried with the permission given |
 | Camera on macOS and iOS | AVFoundation capture, Phase 3 (macOS) and Phase 6 (iOS) |
 | Multi-stream viewing on Apple | Same grid as Windows, Phase 3 |
 | Chat attachments on Apple | Cross-platform file dialogs and the iOS document picker, Phase 4 |

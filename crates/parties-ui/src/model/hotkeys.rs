@@ -3,7 +3,7 @@
 use lurq::app::events::KeyboardEvent;
 
 use super::InputMode;
-use crate::msg;
+use crate::{ON_A_MAC, msg};
 
 /// What the Hotkeys page shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,7 +233,9 @@ impl KeyName {
             Self::Code(code) => return msg::key_code(code),
             Self::Ctrl => msg::key_ctrl(),
             Self::Shift => msg::key_shift(),
+            Self::Alt if ON_A_MAC => msg::key_alt_mac(),
             Self::Alt => msg::key_alt(),
+            Self::Meta if ON_A_MAC => msg::key_meta_mac(),
             Self::Meta => msg::key_meta(),
             Self::LeftClick => msg::key_left_click(),
             Self::RightClick => msg::key_right_click(),

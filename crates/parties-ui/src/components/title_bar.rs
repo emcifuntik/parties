@@ -8,12 +8,17 @@
 //! it. The toolkit gives a press beside a menu to what it landed on only
 //! when that is something a popup is declared for, so each button
 //! declares one that never opens ([`ShellModel::closed_list_signal`]).
+//!
+//! On macOS the window buttons are at the left end, and are the system's
+//! own three lights: the toolkit puts those where the bar marks its
+//! buttons, which then draws none. In full screen there are none at all:
+//! the system brings its own bar down at the top of the screen.
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent, window::WindowHandle},
     components::{Button, Popup, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, color::Color},
+    node::{CursorIcon, Element, WindowControl, color::Color},
 };
 
 use super::{
@@ -29,7 +34,10 @@ use crate::{
     model::{PartyIcon, PartyTab, Switcher, View},
     msg,
     theme::{
-        Animated, Enter, TextRole, Tokens, metrics::TITLE_BAR_HEIGHT, motion, tokens::RADIUS_CHIP,
+        Animated, Enter, TextRole, Tokens,
+        metrics::{TITLE_BAR_HEIGHT, WINDOW_BUTTONS_LEFT},
+        motion,
+        tokens::RADIUS_CHIP,
         typography::text,
     },
     view_model::{ShellModel, WindowButton},
@@ -39,6 +47,11 @@ use crate::{
 const ITEM: f32 = 28.0;
 /// Size of a window button.
 const WINDOW_BUTTON: (f32, f32) = (40.0, 36.0);
+/// Size of the place of a light of macOS: as far from the next as the
+/// system has them.
+const LIGHT: (f32, f32) = (22.0, 36.0);
+/// From the padding of the bar to the lights.
+const LIGHTS_INSET: f32 = 6.0;
 
 pub(crate) struct TitleBar;
 
@@ -60,7 +73,7 @@ impl Component for TitleBar {
         // window buttons.
         let first_run = model.onboarding_shown();
         let mut lead = Row::new()
-            .padding_left(8.0)
+            .padding_left(if WINDOW_BUTTONS_LEFT { 14.0 } else { 8.0 })
             .spacing(14.0)
             .align_items(Alignment::Center)
             .child(brand(&tokens, &model));
@@ -72,13 +85,20 @@ impl Component for TitleBar {
             .width(FILL)
             .height(TITLE_BAR_HEIGHT)
             .padding_horizontal(8.0)
-            .align_items(Alignment::Center)
-            .child(lead)
-            .child(Spacer::new().flex(1.0));
+            .align_items(Alignment::Center);
+        if WINDOW_BUTTONS_LEFT && !window.is_full_screen {
+            bar = bar
+                .child(Spacer::new().width(LIGHTS_INSET))
+                .child(window_lights(&tokens, &model, &window));
+        }
+        bar = bar.child(lead).child(Spacer::new().flex(1.0));
         if let Some(version) = model.update_ready().filter(|_| !first_run) {
             bar = bar
                 .child(update_chip(&tokens, &model, &version))
                 .child(Spacer::new().width(7.0));
+        }
+        if WINDOW_BUTTONS_LEFT {
+            return bar;
         }
         bar.child(window_buttons(&tokens, &model, &window))
     }
@@ -324,69 +344,113 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
 }
 
 fn window_buttons(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) -> Row {
+    let [minimise, maximise, close] = each_window_button(tokens, model, window, WINDOW_BUTTON);
+    Row::new()
+        .align_items(Alignment::Center)
+        .arrows()
+        .child(minimise)
+        .child(maximise)
+        .child(close)
+}
+
+/// The buttons as macOS has them: close first. Where the system draws them
+/// itself, only their places; without it (a window that is not shown yet, a
+/// test) they are drawn as on the other systems.
+fn window_lights(tokens: &Tokens, model: &ShellModel, window: &WindowHandle) -> Row {
+    let marks = [
+        ("window-close", WindowControl::Close),
+        ("window-minimise", WindowControl::Minimize),
+        ("window-maximise", WindowControl::Maximize),
+    ];
+    let row = Row::new().align_items(Alignment::Center);
+    if window.native_controls {
+        return marks.into_iter().fold(row, |row, (id, control)| {
+            row.child(
+                Stack::new()
+                    .id(id)
+                    .size(LIGHT.0, LIGHT.1)
+                    .window_control(control),
+            )
+        });
+    }
+    let [minimise, maximise, close] = each_window_button(tokens, model, window, LIGHT);
+    row.arrows().child(close).child(minimise).child(maximise)
+}
+
+/// The buttons that minimise, maximise and close the window, each `size`
+/// large.
+fn each_window_button(
+    tokens: &Tokens,
+    model: &ShellModel,
+    window: &WindowHandle,
+    size: (f32, f32),
+) -> [Element; 3] {
     let button = |which: WindowButton, glyph: Icon, icon_size: f32, hover: Color| {
         // Each takes presses, and leaves the keyboard where it is.
         let anchor = model.window_button(which);
-        icon_button(
+        let button = icon_button(
             tokens,
             glyph,
             icon_size,
             tokens.text_secondary,
-            WINDOW_BUTTON,
+            size,
             RADIUS_CHIP,
             hover,
         )
         .cursor(CursorIcon::Default)
         .on_mouse_down(swallow_press)
         .ref_element(anchor.clone())
-        .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()))
+        .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()));
+        if !WINDOW_BUTTONS_LEFT {
+            return button;
+        }
+        // Where the toolkit puts the lights of the system. On Windows the
+        // mark means something else (the system takes the presses).
+        button.window_control(match which {
+            WindowButton::Minimise => WindowControl::Minimize,
+            WindowButton::Maximise => WindowControl::Maximize,
+            WindowButton::Close => WindowControl::Close,
+        })
     };
     let maximized = window.is_maximized;
     let (minimise, maximise, close) = (window.clone(), window.clone(), window.clone());
-    Row::new()
-        .align_items(Alignment::Center)
-        .arrows()
-        .child(
-            button(
-                WindowButton::Minimise,
-                Icon::Minimise,
-                14.0,
-                tokens.tile.fill,
-            )
-            .id("window-minimise")
-            .on_click(move |_: MouseEvent| minimise.set_minimized(true))
-            .named(msg::control_minimise()),
+    [
+        button(
+            WindowButton::Minimise,
+            Icon::Minimise,
+            14.0,
+            tokens.tile.fill,
         )
-        .child(
-            button(
-                WindowButton::Maximise,
-                if maximized {
-                    Icon::Restore
-                } else {
-                    Icon::Maximise
-                },
-                13.0,
-                tokens.tile.fill,
-            )
-            .id("window-maximise")
-            .on_click(move |_: MouseEvent| maximise.set_maximized(!maximized))
-            .named(if maximized {
-                msg::control_restore()
+        .id("window-minimise")
+        .on_click(move |_: MouseEvent| minimise.set_minimized(true))
+        .named(msg::control_minimise()),
+        button(
+            WindowButton::Maximise,
+            if maximized {
+                Icon::Restore
             } else {
-                msg::control_maximise()
-            }),
+                Icon::Maximise
+            },
+            13.0,
+            tokens.tile.fill,
         )
-        .child(
-            button(
-                WindowButton::Close,
-                Icon::Close,
-                14.0,
-                tokens.control_danger.border,
-            )
-            .id("window-close")
-            // `request_close` lets a close handler veto it (unsent text,
-            // an active call); `close` would not ask.
-            .on_click(move |_: MouseEvent| close.request_close())
-            .named(msg::common_close()),
+        .id("window-maximise")
+        .on_click(move |_: MouseEvent| maximise.set_maximized(!maximized))
+        .named(if maximized {
+            msg::control_restore()
+        } else {
+            msg::control_maximise()
+        }),
+        button(
+            WindowButton::Close,
+            Icon::Close,
+            14.0,
+            tokens.control_danger.border,
         )
+        .id("window-close")
+        // `request_close` lets a close handler veto it (unsent text,
+        // an active call); `close` would not ask.
+        .on_click(move |_: MouseEvent| close.request_close())
+        .named(msg::common_close()),
+    ]
 }

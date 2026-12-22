@@ -119,11 +119,13 @@ async fn a_click_reaches_the_server_and_its_answer_reaches_the_elements() {
 
     // The session signs in; the driver applies the party's state from its
     // own thread, and the tree draws it on its next pass.
-    let mut peer = server.peer().await;
+    // Waited for first at the window, which says what it shows if the
+    // party never comes: seen a few times, and never while looked at.
     live.until("the party", |state| {
         matches!(state.switcher.view, View::Party(_)) && !state.party.name.is_empty()
     })
     .await;
+    let mut peer = server.peer().await;
     window.pass();
     assert!(!window.exists("join-continue"), "the dialog is closed");
     assert_eq!(window.text("chat-title"), "general");

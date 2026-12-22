@@ -56,6 +56,9 @@ impl Fit {
 
 /// Height of the custom title bar.
 pub const TITLE_BAR_HEIGHT: f32 = 52.0;
+/// Whether the buttons of a window are at the left end of its title bar,
+/// close first, as macOS has them.
+pub const WINDOW_BUTTONS_LEFT: bool = crate::ON_A_MAC;
 /// Space between the window edge and the panels, and between panels.
 pub const PANEL_GAP: f32 = 12.0;
 /// Width of the left panel and of the members panel.

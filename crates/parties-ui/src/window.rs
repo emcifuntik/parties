@@ -36,8 +36,9 @@ use lurq::{
         app_state::WindowOptions,
         component::Component,
         ctx::{Ctx, Timeout},
+        menu::{ApplicationMenu, MenuBar},
         wgpu_render::WgpuRenderEngine,
-        window::WindowHandle,
+        window::{AppEvent, WindowHandle},
         winit_shell::WinitWindow,
     },
     core::{Locale, effect::Effect},
@@ -378,6 +379,9 @@ pub type OnWake = Arc<dyn Fn() + Send + Sync>;
 /// The host's answer to a close: `true` closes the window.
 pub type OnClose = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Given a link the system opens the application with.
+pub type OnLink = Arc<dyn Fn(String) + Send + Sync>;
+
 /// What a host (the platform shell) gives the main window when it starts
 /// it. The default is what [`run`] does.
 #[derive(Default)]
@@ -397,6 +401,11 @@ pub struct StartOptions {
     /// which ends [`run_with`]; `false` keeps it open, for a host that
     /// hides it in a tray instead. Without it a close closes.
     pub on_close: Option<OnClose>,
+    /// Given each link the system opens the running application with, on
+    /// the window's thread: on macOS, where such a link is an event of the
+    /// application and not an argument of a new process. The link that
+    /// started the application comes this way too.
+    pub on_link: Option<OnLink>,
     /// Called once on the window's thread, before the window opens, with
     /// what the host needs of it.
     pub on_start: Option<Box<dyn FnOnce(Host)>>,
@@ -441,6 +450,8 @@ impl core::fmt::Debug for StartOptions {
 pub struct Host {
     window: WindowHandle,
     wake: OnWake,
+    /// Whether the window was last told to be hidden, by this host.
+    hidden: Arc<AtomicBool>,
 }
 
 impl Host {
@@ -461,6 +472,7 @@ impl Host {
     pub fn show(&self, activate: bool) {
         // The toolkit shows a window that never takes the focus without
         // activating it, and has no other way to say so for one showing.
+        self.hidden.store(false, Ordering::Release);
         if !activate {
             self.window.set_no_activate(true);
         }
@@ -473,7 +485,28 @@ impl Host {
 
     /// Hides the window: it leaves the screen and the taskbar.
     pub fn hide(&self) {
+        self.hidden.store(true, Ordering::Release);
         self.window.set_visible(false);
+    }
+
+    /// Whether the window is hidden: by [`Self::hide`], or from the start
+    /// ([`StartOptions::hidden`]).
+    #[must_use]
+    pub fn is_hidden(&self) -> bool {
+        self.hidden.load(Ordering::Acquire)
+    }
+
+    /// Whether the window is on the screen as far as the toolkit knows:
+    /// not hidden and not minimised. Another window may cover it.
+    #[must_use]
+    pub fn is_shown(&self) -> bool {
+        !self.is_hidden() && !self.window.info().is_minimized
+    }
+
+    /// Whether the window has the keyboard: it is the one in front.
+    #[must_use]
+    pub fn is_focused(&self) -> bool {
+        self.is_shown() && self.window.info().is_focused
     }
 
     /// Runs `work` with the system's handle of the window in the next
@@ -518,6 +551,9 @@ struct HostedProps {
     model: ShellModel,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
+    on_link: Option<OnLink>,
+    /// Whether the window starts hidden.
+    hidden: bool,
     hold_shape: Option<HoldShape>,
     host: HostSlot,
 }
@@ -565,6 +601,13 @@ impl Component for Hosted {
                 // A request that is dropped keeps the window open.
             });
         }
+        if let Some(on_link) = props.on_link {
+            window.on_app_event(move |event| {
+                if let AppEvent::OpenUrl(link) = event {
+                    on_link(link.clone());
+                }
+            });
+        }
         let wake: OnWake = {
             let timer = timer.clone();
             Arc::new(move || timer.start())
@@ -576,7 +619,11 @@ impl Component for Hosted {
             let model = props.model.clone();
             Effect::new(move || app.set_locale(Locale::for_tag(l10n::tag(model.language()))))
         };
-        *props.host.lock().unwrap_or_else(PoisonError::into_inner) = Some(Host { window, wake });
+        *props.host.lock().unwrap_or_else(PoisonError::into_inner) = Some(Host {
+            window,
+            wake,
+            hidden: Arc::new(AtomicBool::new(props.hidden)),
+        });
         Self {
             _wake: timer,
             _speaks: speaks,
@@ -596,6 +643,26 @@ impl Component for Hosted {
     }
 }
 
+/// Gives the application its name in the menu bar of macOS, and "Quit"
+/// there its meaning: the application ends, where a close of its window may
+/// only hide it. No other system draws this menu.
+fn name_the_menu(app: &App, host: Host) {
+    let menu = ApplicationMenu {
+        name: l10n::APP.into(),
+        ..ApplicationMenu::default()
+    };
+    let quit = menu.quit.id.clone();
+    app.set_menu_bar(MenuBar {
+        application: menu,
+        menus: Vec::new(),
+    });
+    app.menu_controller().on_activate(move |item| {
+        if *item == *quit {
+            host.close();
+        }
+    });
+}
+
 /// Opens the main window on `model` as a host wants it, and runs until it
 /// is closed. It is [`run`] with what a platform shell adds: a place on
 /// the screen, a start that leaves the focus where it is, a say in whether
@@ -612,6 +679,8 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
             model,
             on_wake: options.on_wake,
             on_close: options.on_close,
+            on_link: options.on_link,
+            hidden: options.hidden,
             hold_shape: options.hold_shape,
             host: Arc::clone(&slot),
         },
@@ -626,12 +695,19 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
             eprintln!("parties: the MCP endpoint could not start");
         }
     }
+    if let Some(host) = &host {
+        name_the_menu(&app, host.clone());
+    }
     if let (Some(host), Some(on_start)) = (host, options.on_start) {
         on_start(host);
     }
 
     let mut window = frameless(WinitWindow::new(app, tree))
-        .with_start_without_focus(options.without_focus)
+        // A hidden macOS application that took the focus would leave the
+        // user in front of nothing.
+        .with_start_without_focus(
+            options.without_focus || (options.hidden && cfg!(target_os = "macos")),
+        )
         .with_visible(!options.hidden);
     if let Some((width, height)) = options.size {
         window = window.with_size(width, height);

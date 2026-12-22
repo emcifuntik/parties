@@ -8,7 +8,7 @@ use parties_update::{Channel, ReleaseKey, SignedAt};
 
 use crate::licences::{self, Product};
 use crate::windows::Order;
-use crate::{ReleaseError, feed, key, windows};
+use crate::{ReleaseError, feed, key, macos, windows};
 
 /// What `parties-release` says about itself.
 pub const HELP: &str = "\
@@ -32,6 +32,11 @@ Makes a release of the Parties client.
         --sign-with  A program that signs the executable it is called with
         --publisher  The name in that certificate; the client then installs
                      nothing that is signed by another
+
+  parties-release macos-app --binary <FILE> --out <DIR>
+                            [--sign-with <IDENTITY>]
+      Put the built client FILE into the bundle Parties.app in DIR and sign
+      it: with an identity of the keychain, or for this machine only.
 
   parties-release licences <client|server> --out <DIR> [--target <TRIPLE>]
       Write what a package has to say about the work of other people:
@@ -62,6 +67,8 @@ pub enum Command {
     PublicKey(PathBuf),
     /// `windows`.
     Windows(Order),
+    /// `macos-app`.
+    MacosApp(macos::Order),
     /// `licences`.
     Licences {
         /// What is shipped.
@@ -214,6 +221,17 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
                 without_updates: given.one("--without-updates")?.is_some(),
             })
         }
+        "macos-app" => {
+            let mut given = Given::read(args, &["--binary", "--out", "--sign-with"], &[])?;
+            if !given.rest.is_empty() {
+                return wrong("this command takes options only");
+            }
+            Command::MacosApp(macos::Order {
+                binary: given.needed("--binary")?,
+                out: given.needed("--out")?,
+                sign_with: given.text("--sign-with")?,
+            })
+        }
         "licences" => {
             let mut given = Given::read(args, &["--target", "--out"], &[])?;
             let (target, out) = (given.text("--target")?, given.needed("--out")?);
@@ -303,6 +321,7 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
             };
             format!("{}{signed}", setup.display())
         }
+        Command::MacosApp(order) => macos::bundle(order)?.display().to_string(),
         Command::Licences {
             product,
             target,
@@ -363,6 +382,14 @@ mod tests {
         assert_eq!(
             read(&["public-key", "release.key"]),
             Ok(Command::PublicKey("release.key".into()))
+        );
+        assert_eq!(
+            read(&["macos-app", "--out", "out", "--binary", "parties"]),
+            Ok(Command::MacosApp(macos::Order {
+                binary: "parties".into(),
+                out: "out".into(),
+                sign_with: None,
+            }))
         );
         assert_eq!(
             read(&[
@@ -444,6 +471,8 @@ mod tests {
             &["keygen"],
             &["keygen", "one", "two"],
             &["keygen", "--print", "one"],
+            &["macos-app", "--out", "out"],
+            &["macos-app", "--out", "out", "--binary", "one", "two"],
             &["windows"],
             &["windows", "--out"],
             &["windows", "--out", "one", "--out", "two"],

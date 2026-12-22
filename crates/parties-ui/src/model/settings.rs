@@ -3,7 +3,7 @@
 //! page, and its switch for the images of a chat, are fields of
 //! [`ShellState`](super::ShellState).
 
-use crate::msg;
+use crate::{ON_A_MAC, msg};
 
 /// The pages of Settings, in the order of its navigation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -457,6 +457,7 @@ impl AppSwitch {
             Self::NotifyStreams => msg::app_notify_streams(),
             Self::StartWithSystem => msg::app_start_with_system(),
             Self::StartMinimised => msg::app_start_minimised(),
+            Self::CloseToTray if ON_A_MAC => msg::app_close_to_tray_mac(),
             Self::CloseToTray => msg::app_close_to_tray(),
             Self::DiagnosticsOverlay => msg::app_overlay(),
         }
@@ -469,6 +470,7 @@ impl AppSwitch {
             Self::NotifyRoomJoins => msg::app_notify_joins_hint(),
             Self::NotifyStreams => msg::app_notify_streams_hint(),
             Self::StartWithSystem => msg::app_start_with_system_hint(),
+            Self::StartMinimised if ON_A_MAC => msg::app_start_minimised_hint_mac(),
             Self::StartMinimised => msg::app_start_minimised_hint(),
             Self::CloseToTray => msg::app_close_to_tray_hint(),
             Self::DiagnosticsOverlay => msg::app_overlay_hint(),

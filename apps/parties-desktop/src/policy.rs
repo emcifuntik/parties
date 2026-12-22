@@ -28,6 +28,31 @@ pub const fn on_close(close_to_tray: bool, tray_available: bool) -> Close {
     }
 }
 
+/// What the client keeps the computer from doing by itself. The user can
+/// still do it: close the lid, or choose "Sleep".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Awake {
+    /// Nothing: it sleeps when it is left alone.
+    #[default]
+    No,
+    /// Going to sleep. The screen may turn itself off.
+    System,
+    /// Going to sleep, and turning the screen off.
+    Screen,
+}
+
+/// What the client keeps awake: the computer while its user is in a voice
+/// room, who may listen for an hour without a touch of the keyboard, and
+/// the screen too while they watch a stream.
+#[must_use]
+pub const fn stays_awake(in_room: bool, watching: bool) -> Awake {
+    match (in_room, watching) {
+        (_, true) => Awake::Screen,
+        (true, false) => Awake::System,
+        (false, false) => Awake::No,
+    }
+}
+
 /// How the client was started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Start {
@@ -90,6 +115,14 @@ mod tests {
         assert_eq!(on_close(true, false), Close::Quit);
         assert_eq!(on_close(false, true), Close::Quit);
         assert_eq!(on_close(false, false), Close::Quit);
+    }
+
+    #[test]
+    fn a_call_keeps_the_computer_awake_and_a_stream_the_screen() {
+        assert_eq!(stays_awake(false, false), Awake::No);
+        assert_eq!(stays_awake(true, false), Awake::System);
+        assert_eq!(stays_awake(true, true), Awake::Screen);
+        assert_eq!(stays_awake(false, true), Awake::Screen);
     }
 
     #[test]

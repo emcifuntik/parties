@@ -1,6 +1,6 @@
 [package]
 name = "parties-desktop"
-description = "The Parties 2.0 client executable for Windows (macOS to follow): puts the engine, the client database, the audio devices and the window together, and gives them the operating system."
+description = "The Parties 2.0 client executable for Windows and macOS: puts the engine, the client database, the audio devices and the window together, and gives them the operating system."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,9 +14,10 @@ publish.workspace = true
 # process's own, and keeping the window of a popped-out stream above the
 # others, without the focus and in proportion. They are a handful of
 # Win32 calls in
-# `src/os/windows/win32.rs`, the only module that allows `unsafe` (with
+# `src/os/windows/win32.rs`, the only module that allows `unsafe` there (with
 # `win32/webauthn.rs` below it, the calls into the system's passkeys, and
-# `win32/authenticode.rs`, who signed an executable); so the
+# `win32/authenticode.rs`, who signed an executable). On macOS it is
+# `src/os/macos/native.rs`, with three calls. So the
 # crate cannot take the workspace table, which forbids it. Its own table
 # denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
 # adds the ones that keep `unsafe` honest.
@@ -138,12 +139,28 @@ cap = { version = "0.1", optional = true }
 # executable (`Win32_Security_WinTrust`, with the two features its
 # structures need).
 # The version is one the workspace already resolves to.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
 # the per-user autostart entry and the `parties://` link handler.
 windows-registry = "0.6"
 # Toast notifications (MIT OR Apache-2.0).
 tauri-winrt-notification = "0.7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The system through the bindings the tray and the file dialogs already
+# bring (MIT, or Zlib OR Apache-2.0 OR MIT), for `src/os/macos`: the
+# application among the others, the languages and whether this is a bundle;
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSLocale", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication"] }
+# the keys that are down, and the screens;
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
+# the notifications of the system, and the callbacks they answer through;
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+block2 = "0.6"
+# and the memory of the process, for the diagnostics overlay (MIT OR
+# Apache-2.0).
+libc = "0.2"
 
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.

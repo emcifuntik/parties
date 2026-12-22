@@ -77,10 +77,10 @@ use crate::instance::{Answer, Handover};
 use crate::l10n::msg;
 use crate::paths::DataDir;
 use crate::platform::{AudioChoice, DesktopPlatform, KeystoreChoice, VideoChoice};
-use crate::policy::{self, AutostartStep, Close, Start};
+use crate::policy::{self, AutostartStep, Awake, Close, Start};
 use crate::services::{
     Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notifier, Services,
-    TrayEvent, WindowControl,
+    TrayEvent, Wakefulness, WindowControl,
 };
 use crate::updates::{UpdateSetup, Updater};
 
@@ -259,6 +259,7 @@ struct Inner {
     notifier: Arc<dyn Notifier>,
     cues: Arc<dyn CueSink>,
     files: Arc<dyn FileManager>,
+    wakefulness: Arc<dyn Wakefulness>,
     window: Arc<dyn WindowControl>,
     /// The engine's audio: push to talk sets it.
     audio: AudioControl,
@@ -908,12 +909,15 @@ const ATTENTION_PERIOD: Duration = Duration::from_millis(500);
 /// only while Home is on show in a window somebody can see. A window in
 /// the tray, or a minimised one, asks nobody anything; one that is on a
 /// second monitor without the focus still does.
+///
+/// And it keeps the computer awake during a call ([`policy::stays_awake`]).
 async fn attend(inner: Weak<Inner>) {
     let mut tick = tokio::time::interval(ATTENTION_PERIOD);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // What the core assumes until it is told.
     let mut attended = true;
     let mut shown = true;
+    let mut awake = Awake::No;
     loop {
         tick.tick().await;
         let Some(inner) = inner.upgrade() else {
@@ -937,6 +941,15 @@ async fn attend(inner: Weak<Inner>) {
         {
             shown = visible;
             core.set_shown(visible);
+        }
+        if let Some(model) = inner.model() {
+            let now = policy::stays_awake(model.me().room.is_some(), model.stream_view().is_some());
+            if now != awake {
+                awake = now;
+                if let Err(error) = inner.wakefulness.stay(now) {
+                    tracing::warn!(%error, ?now, "the computer may go to sleep");
+                }
+            }
         }
     }
 }
@@ -1063,6 +1076,7 @@ impl Shell {
             notifier,
             cues,
             files,
+            wakefulness,
             time_zone,
             window,
             installer,
@@ -1081,6 +1095,7 @@ impl Shell {
             notifier,
             cues,
             files,
+            wakefulness,
             window,
             audio,
             core: Mutex::new(None),

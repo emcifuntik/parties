@@ -34,6 +34,7 @@ use std::path::Path;
 
 use parties_audio::sounds::Cue;
 use parties_desktop::instance::{self, Handover};
+use parties_desktop::policy::Awake;
 use parties_desktop::services::fake::Fakes;
 use parties_desktop::services::{Notification, TrayEvent, WindowControl};
 use parties_desktop::shell::{PHRASE_FILE_NAME, Shell};
@@ -197,6 +198,13 @@ fn shown_keys(shell: &Shell, action: model::HotkeyAction) -> Option<String> {
         .and_then(|shortcut| shortcut.keys.as_ref().map(model::KeyChord::label))
 }
 
+/// The shortcut of Alt and G as the page shows it.
+const ALT_G: &str = if cfg!(target_os = "macos") {
+    "Option + G"
+} else {
+    "Alt + G"
+};
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_first_run_a_voice_room_and_a_second_run() {
     support::log_dir();
@@ -352,9 +360,14 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
 
     // ----- 3. A voice room and the shortcuts -----
     let room = state.voice_rooms.first().expect("a voice room").id;
+    assert_eq!(fakes.wakefulness.told(), [], "it may sleep");
     model.dispatch(Command::JoinRoom(room));
     shows(&model, "the user in the room", |state| {
         state.me.room.is_some()
+    })
+    .await;
+    until("the computer stays awake", || {
+        fakes.wakefulness.told() == [Awake::System]
     })
     .await;
     until("the sound of the room", || {
@@ -441,7 +454,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     assert!(!model.snapshot().me.deafened, "a capture fires nothing");
     let_go(&fakes).await;
     until("the captured chord on the page", || {
-        shown_keys(&shell, model::HotkeyAction::ToggleDeafen).as_deref() == Some("Alt + G")
+        shown_keys(&shell, model::HotkeyAction::ToggleDeafen).as_deref() == Some(ALT_G)
     })
     .await;
     assert_eq!(model.hotkeys().capturing, None);
@@ -743,7 +756,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
     assert_eq!(model.voice().input_mode, model::InputMode::PushToTalk);
     assert_eq!(
         shown_keys(&shell, model::HotkeyAction::ToggleDeafen).as_deref(),
-        Some("Alt + G")
+        Some(ALT_G)
     );
     assert_eq!(
         shown_keys(&shell, model::HotkeyAction::ToggleScreenShare),

@@ -25,6 +25,10 @@
 //! parties_ui::window::run(model);
 //! ```
 
+/// Whether the client runs on a Mac, where some things have another name
+/// (the menu bar for the tray, Option for Alt) and another place.
+pub const ON_A_MAC: bool = cfg!(target_os = "macos");
+
 pub mod commands;
 pub mod components;
 pub mod fixtures;

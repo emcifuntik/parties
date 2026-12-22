@@ -34,6 +34,7 @@ use parties_audio::sounds::Cue;
 use parties_ui::live::authenticator::Authenticator;
 
 use crate::hotkeys::KeySource;
+use crate::policy::Awake;
 
 /// Why the system did not do what was asked. The text is the system's own
 /// description, for the log; it holds nothing of the user.
@@ -215,6 +216,17 @@ pub trait FileManager: Send + Sync {
     fn open_folder(&self, path: &Path) -> Result<(), ServiceError>;
 }
 
+/// Keeps the computer awake.
+pub trait Wakefulness: Send + Sync {
+    /// From now on the computer is kept from doing this by itself, until
+    /// the next call or the end of the process.
+    ///
+    /// # Errors
+    ///
+    /// What the system reports.
+    fn stay(&self, awake: Awake) -> Result<(), ServiceError>;
+}
+
 /// The time zone of the user.
 pub trait TimeZone: Send + Sync {
     /// How far the user's clock is ahead of UTC at an instant, in seconds;
@@ -294,6 +306,8 @@ pub struct Services {
     pub cues: Arc<dyn CueSink>,
     /// The file manager.
     pub files: Arc<dyn FileManager>,
+    /// What keeps the computer awake.
+    pub wakefulness: Arc<dyn Wakefulness>,
     /// The time zone.
     pub time_zone: Arc<dyn TimeZone>,
     /// The main window.
@@ -599,6 +613,26 @@ pub mod fake {
         }
     }
 
+    /// A computer that keeps what it was told.
+    #[derive(Debug, Default)]
+    pub struct FakeWakefulness {
+        told: Mutex<Vec<Awake>>,
+    }
+
+    impl FakeWakefulness {
+        /// Everything it was told, oldest first.
+        pub fn told(&self) -> Vec<Awake> {
+            lock(&self.told).clone()
+        }
+    }
+
+    impl Wakefulness for FakeWakefulness {
+        fn stay(&self, awake: Awake) -> Result<(), ServiceError> {
+            lock(&self.told).push(awake);
+            Ok(())
+        }
+    }
+
     /// A time zone with one offset all year.
     #[derive(Clone, Copy, Debug, Default)]
     pub struct FixedZone(pub i32);
@@ -757,6 +791,8 @@ pub mod fake {
         pub cues: Arc<FakeCues>,
         /// The file manager.
         pub files: Arc<FakeFiles>,
+        /// What keeps the computer awake.
+        pub wakefulness: Arc<FakeWakefulness>,
         /// The main window.
         pub window: Arc<FakeWindow>,
         /// The installer of an update.
@@ -786,6 +822,7 @@ pub mod fake {
                 notifier: self.notifier.clone(),
                 cues: self.cues.clone(),
                 files: self.files.clone(),
+                wakefulness: self.wakefulness.clone(),
                 time_zone: Arc::new(FixedZone(offset_seconds)),
                 window: self.window.clone(),
                 installer: self.installer.clone(),

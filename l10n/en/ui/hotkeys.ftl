@@ -7,8 +7,12 @@
 key-ctrl = Ctrl
 key-shift = Shift
 key-alt = Alt
+# The same key on the keyboard of a Mac.
+key-alt-mac = Option
 # The key with the Windows sign.
 key-meta = Win
+# The key in its place on the keyboard of a Mac.
+key-meta-mac = Cmd
 
 ## The mouse
 

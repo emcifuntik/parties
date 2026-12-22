@@ -300,6 +300,15 @@ mod tests {
     }
 
     #[test]
+    fn the_code_of_every_port_makes_a_server() {
+        for port in 1..=u16::MAX {
+            let text = code("127.0.0.1", port, None).to_code().to_string();
+            assert!(holds(&text).is_party(), "{port}: {text}");
+            assert!(server_ref(&target(&text)).is_ok(), "{port}: {text}");
+        }
+    }
+
+    #[test]
     fn a_code_alone_makes_a_server() {
         let whole = code("night.example.org", 7800, Some("7KQ2M-9X01T"));
         let mut joined = target(&format!(" {} ", whole.to_code().as_str()));

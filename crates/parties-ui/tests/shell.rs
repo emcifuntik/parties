@@ -526,6 +526,36 @@ fn ready() -> UpdateState {
     UpdateState::Ready("0.8.1".to_owned())
 }
 
+/// Where the room of the title bar ends on the right: at the buttons of the
+/// window, or at its edge where they are on the left.
+fn right_end(shell: &mut Harness) -> f32 {
+    if parties_ui::theme::metrics::WINDOW_BUTTONS_LEFT {
+        let (x, _, width, _) = shell.bounds("title-bar");
+        x + width
+    } else {
+        shell.bounds("window-minimise").0
+    }
+}
+
+#[test]
+fn the_buttons_of_the_window_are_where_the_system_has_them() {
+    let mut shell = Harness::new();
+    let mut from = |id: &str| shell.bounds(id).0;
+    let (close, minimise, maximise) = (
+        from("window-close"),
+        from("window-minimise"),
+        from("window-maximise"),
+    );
+    if parties_ui::theme::metrics::WINDOW_BUTTONS_LEFT {
+        // As far apart as the lights of the system, before everything else.
+        assert_eq!((minimise - close, maximise - minimise), (22.0, 22.0));
+        assert!(maximise + 22.0 < from("brand-mark"));
+    } else {
+        assert!(from("switcher") < minimise);
+        assert!(minimise < maximise && maximise < close);
+    }
+}
+
 #[test]
 fn the_title_bar_offers_an_update_that_is_ready_and_no_other() {
     // A client without an updater, and one whose updater has nothing that
@@ -543,7 +573,7 @@ fn the_title_bar_offers_an_update_that_is_ready_and_no_other() {
     for mut shell in shells {
         assert!(!shell.exists("update-chip"));
         let (x, _, width, _) = shell.bounds("switcher");
-        let (buttons_x, _, _, _) = shell.bounds("window-minimise");
+        let buttons_x = right_end(&mut shell);
         assert!(x + width < buttons_x);
     }
     // An update that is ready: between the switcher and the buttons.
@@ -555,7 +585,7 @@ fn the_title_bar_offers_an_update_that_is_ready_and_no_other() {
         assert_eq!(shell.text("update-text"), "Update 0.8.1 is ready");
         let (x, _, width, height) = shell.bounds("update-chip");
         let (switcher_x, _, switcher_width, _) = shell.bounds("switcher");
-        let (buttons_x, _, _, _) = shell.bounds("window-minimise");
+        let buttons_x = right_end(&mut shell);
         assert_eq!(height, 36.0);
         assert!(switcher_x + switcher_width < x && x + width < buttons_x);
         // In the smallest window too.
@@ -566,7 +596,7 @@ fn the_title_bar_offers_an_update_that_is_ready_and_no_other() {
         shell.pass();
         let (x, _, width, _) = shell.bounds("update-chip");
         let (switcher_x, _, switcher_width, _) = shell.bounds("switcher");
-        let (buttons_x, _, _, _) = shell.bounds("window-minimise");
+        let buttons_x = right_end(&mut shell);
         assert!(
             switcher_x + switcher_width < x && x + width < buttons_x,
             "{} {x} {width} {buttons_x}",

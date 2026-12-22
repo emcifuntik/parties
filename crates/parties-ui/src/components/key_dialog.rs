@@ -20,6 +20,7 @@ use super::{
     surface::{FILL, sentence, surfaced},
 };
 use crate::{
+    ON_A_MAC,
     commands::Command,
     model::{
         HardwareKeyName, KeyDialog, KeyFault, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyWait,
@@ -309,7 +310,11 @@ fn passkey_intro(tokens: &Tokens, model: &ShellModel, column: Column) -> Column 
             paragraph(
                 TextRole::Detail,
                 tokens.text_secondary,
-                msg::key_passkey_intro(),
+                if ON_A_MAC {
+                    msg::key_passkey_intro_mac()
+                } else {
+                    msg::key_passkey_intro()
+                },
             )
             .width(FILL)
             .min_height(40.0),

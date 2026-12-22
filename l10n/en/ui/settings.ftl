@@ -275,12 +275,16 @@ app-notify-streams = A stream started
 app-start-with-system = Start with the system
 app-start-minimised = Start minimised
 app-close-to-tray = Close to tray
+# On a Mac the icon is in the menu bar.
+app-close-to-tray-mac = Close to menu bar
 app-overlay = Show overlay
 app-notify-mentions-hint = When someone @mentions you.
 app-notify-joins-hint = A sound in voice, a notice in the background.
 app-notify-streams-hint = A sound in voice, a notice in the background.
 app-start-with-system-hint = Open Parties when you sign in.
 app-start-minimised-hint = Open straight to the tray.
+# On a Mac the icon is in the menu bar.
+app-start-minimised-hint-mac = Open straight to the menu bar.
 app-close-to-tray-hint = Closing the window keeps you in voice.
 app-overlay-hint = Traffic, packet loss and freezes, live.
 

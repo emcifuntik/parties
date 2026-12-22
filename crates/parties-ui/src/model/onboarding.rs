@@ -2,7 +2,7 @@
 //! the recovery phrase of a key that lives on this device.
 
 use super::{KeyKind, Picture};
-use crate::msg;
+use crate::{ON_A_MAC, msg};
 
 /// How many words a recovery phrase has.
 pub const PHRASE_WORDS: usize = 12;
@@ -52,6 +52,7 @@ impl KeyHome {
     /// not a stronger lock, and the words say so.
     pub fn hint(self) -> &'static str {
         match self {
+            Self::Passkey if ON_A_MAC => msg::key_home_passkey_hint_mac(),
             Self::Passkey => msg::key_home_passkey_hint(),
             Self::Device => msg::key_home_device_hint(),
             Self::HardwareKey => msg::key_home_hardware_hint(),

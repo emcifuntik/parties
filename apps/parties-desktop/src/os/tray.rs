@@ -1,8 +1,10 @@
 //! The tray icon and its menu.
 //!
 //! The icon belongs to the thread that made it, and that thread must run
-//! the window's event loop: `main` makes it right before the window. What
-//! the user does with it comes back as a [`TrayEvent`], on that thread.
+//! the window's event loop: `main` makes it right before the window, and
+//! on macOS once the loop runs, because the menu bar takes no icon before.
+//! What the user does with it comes back as a [`TrayEvent`], on that
+//! thread.
 //!
 //! | The user | The event |
 //! |---|---|
