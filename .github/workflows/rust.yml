@@ -95,6 +95,10 @@ jobs:
             target
           key: rust-2-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: rust-2-${{ matrix.os }}-
+      # The assembly of the AV1 decoder, on x86 only.
+      - name: Assembler
+        if: matrix.os == 'macos-15-intel'
+        run: brew install nasm
       # lurq 0.85 does not compile for macOS with its `image` feature: its
       # renderer moves to a thread of its own and holds a CoreVideo texture,
       # which nothing says may move. It may: a CoreFoundation object is

@@ -929,8 +929,9 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Engine {
     /// Stops the engine and waits until it has stopped: every session ends,
-    /// as when the engine is dropped, and then the write-ahead log of the
-    /// client database is merged into its file.
+    /// as when the engine is dropped, audio settings that changed a moment
+    /// ago are written, and then the write-ahead log of the client database
+    /// is merged into its file.
     ///
     /// Dropping the engine only tells the sessions to end. The database
     /// stays open for as long as anything of the engine is held (a
@@ -943,6 +944,7 @@ impl Engine {
     /// for: what they write later stays in the log, which the next start
     /// reads.
     pub async fn close(&self) {
+        crate::audio::write_unsaved(&self.shared).await;
         self.shared.shutdown.send_replace(true);
         self.shared.audio.shutdown();
         let mut state = self.shared.state.subscribe();

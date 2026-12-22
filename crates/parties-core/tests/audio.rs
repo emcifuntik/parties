@@ -562,6 +562,23 @@ async fn settings_are_reported_and_kept_in_the_client_database() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_setting_changed_right_before_the_end_is_kept() {
+    let (client, _devices, audio) = engine();
+    audio.update_settings(|settings| {
+        settings.input_mode = InputMode::PushToTalk;
+        settings.output_volume = 0.5;
+    });
+    // Closed at once, long before the write that follows a change.
+    soon(client.engine.close()).await;
+    let stored = client
+        .store(|store| store.voice_settings())
+        .await
+        .expect("the row is read");
+    assert_eq!(stored.input_mode, InputMode::PushToTalk);
+    assert_eq!(stored.output_volume, 50);
+}
+
 /// Waits until the virtual output plays a tone of `hz`.
 async fn hears(devices: &VirtualBackend, hz: f64) {
     soon(async {

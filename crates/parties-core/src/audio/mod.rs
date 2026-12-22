@@ -758,23 +758,32 @@ impl AudioControl {
         let engine = Arc::clone(&self.engine);
         self.engine.runtime.spawn(async move {
             tokio::time::sleep(SETTINGS_PERSIST_DELAY).await;
-            let audio = Arc::clone(&engine);
-            let written = engine
-                .with_store(move |store, _| {
-                    // Read while the store is held: of two writes, the one
-                    // that comes second carries the newer settings.
-                    let (settings, input, output) = audio.audio.saved();
-                    let mut voice = store.voice_settings()?;
-                    settings.to_store(&mut voice);
-                    voice.input_device = input;
-                    voice.output_device = output;
-                    store.set_voice_settings(&voice)
-                })
-                .await;
-            if let Some(Err(error)) = written {
-                tracing::warn!(%error, "the audio settings were not written");
-            }
+            write_unsaved(&engine).await;
         });
+    }
+}
+
+/// Writes what the client database does not have yet of the audio
+/// settings. The engine does it as it closes, too: a change made right
+/// before the program ends is kept.
+pub(crate) async fn write_unsaved(engine: &Arc<Shared>) {
+    let audio = Arc::clone(engine);
+    let written = engine
+        .with_store(move |store, _| {
+            // Read while the store is held: of two writes, the one that
+            // comes second carries the newer settings.
+            let Some((settings, input, output)) = audio.audio.take_unsaved() else {
+                return Ok(());
+            };
+            let mut voice = store.voice_settings()?;
+            settings.to_store(&mut voice);
+            voice.input_device = input;
+            voice.output_device = output;
+            store.set_voice_settings(&voice)
+        })
+        .await;
+    if let Some(Err(error)) = written {
+        tracing::warn!(%error, "the audio settings were not written");
     }
 }
 

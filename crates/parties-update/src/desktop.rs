@@ -267,11 +267,11 @@ mod tests {
         let name = pipe_name(&one);
         if cfg!(windows) {
             assert!(name.starts_with(r"\\.\pipe\parties-"), "{name}");
+            assert_eq!(name.len(), r"\\.\pipe\parties-".len() + 16);
         } else {
             // What the path of a socket has room for on macOS.
             assert!(name.ends_with(".sock") && name.len() < 104, "{name}");
         }
-        assert_eq!(name.len(), r"\\.\pipe\parties-".len() + 16);
         assert_eq!(name, pipe_name(&one));
         assert_eq!(name, pipe_name(&one.join("..").join("one")));
         assert_ne!(name, pipe_name(&two));

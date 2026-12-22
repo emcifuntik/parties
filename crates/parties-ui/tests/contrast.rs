@@ -13,6 +13,7 @@ use std::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use common::screens::{drawn, screens};
@@ -372,6 +373,7 @@ fn every_text_and_icon_stands_out() {
             if !BRIGHTEST.contains(&light) {
                 continue;
             }
+            let mut clock = Instant::now();
             for quad in &still {
                 let is_text = matches!(quad.content, QuadContent::Text { .. });
                 if !is_text && quad.content.rich_spans().is_none() {
@@ -379,6 +381,12 @@ fn every_text_and_icon_stands_out() {
                 }
                 let at = (quad.x + quad.width / 2.0, quad.y + quad.height / 2.0);
                 tree.mouse_move(at.0, at.1);
+                // The first pass finds what the pointer is on; a second
+                // later it is lit, and what the pointer left is not.
+                tree.set_animation_clock(Some(clock));
+                tree.pass_headless(&mut app);
+                clock += Duration::from_secs(1);
+                tree.set_animation_clock(Some(clock));
                 tree.pass_headless(&mut app);
                 faint.look(&quads(&tree), &screen.name, &tokens, Some(at));
             }

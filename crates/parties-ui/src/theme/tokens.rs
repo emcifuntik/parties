@@ -352,7 +352,7 @@ impl Tokens {
             text_secondary: rgba(0xCDCD_D0FF),
             text_muted: rgba(0xA8A8_ADFF),
             text_faint: rgba(0x9F9F_A5FF),
-            text_offline: rgba(0x8989_8FFF),
+            text_offline: rgba(0x9292_98FF),
 
             online: rgba(0x59D4_99FF),
             idle: rgba(0xFFC5_33FF),

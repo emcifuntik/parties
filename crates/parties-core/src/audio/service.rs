@@ -719,17 +719,20 @@ impl AudioService {
     }
 
     /// What the client database keeps: the settings and the names of the
-    /// two devices. Ends the mark of [`AudioService::begin_persist`]: a
-    /// change after this call starts a write of its own.
-    pub(crate) fn saved(&self) -> (AudioSettings, Option<String>, Option<String>) {
-        self.inner.persisting.store(false, Ordering::Release);
+    /// two devices; `None` when all of it was written. Ends the mark of
+    /// [`AudioService::begin_persist`]: a change after this call starts a
+    /// write of its own.
+    pub(crate) fn take_unsaved(&self) -> Option<(AudioSettings, Option<String>, Option<String>)> {
+        if !self.inner.persisting.swap(false, Ordering::AcqRel) {
+            return None;
+        }
         let wanted = lock(&self.inner.wanted);
         let state = self.inner.state.borrow();
-        (
+        Some((
             wanted.settings,
             wanted.input.saved_name(&state.input),
             wanted.output.saved_name(&state.output),
-        )
+        ))
     }
 
     // -----------------------------------------------------------------
@@ -992,7 +995,9 @@ mod tests {
         // Nothing may be sent before a session says so, and what is kept
         // is what was read.
         assert!(!service.may_send());
-        let (settings, input, output) = service.saved();
+        assert_eq!(service.take_unsaved(), None, "nothing waits to be written");
+        assert!(service.begin_persist());
+        let (settings, input, output) = service.take_unsaved().expect("a write was begun");
         assert_eq!(settings, state.settings);
         assert_eq!((input.as_deref(), output), (Some("Headset"), None));
     }
@@ -1034,7 +1039,8 @@ mod tests {
             before
         );
         // What the engine writes back holds them.
-        let (saved, _, _) = service.saved();
+        assert!(service.begin_persist());
+        let (saved, _, _) = service.take_unsaved().expect("a write was begun");
         assert!(saved.echo_cancellation && saved.automatic_gain);
         // And one of them off again.
         assert!(service.set_settings(AudioSettings {
