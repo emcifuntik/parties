@@ -245,6 +245,9 @@ capture-closed = What was shared is not there any more.
 capture-device-lost = The capture device was lost.
 capture-unavailable = It cannot be captured on this device.
 capture-refused = The system did not start the capture.
+
+# A capture that ran.
+capture-broken-off = The system ended the capture.
 capture-failed = It could not be captured.
 
 # On a Mac: the path is the one of its System Settings.

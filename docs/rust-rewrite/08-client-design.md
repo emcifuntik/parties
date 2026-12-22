@@ -793,6 +793,23 @@ application ended with it. Blocks are 20 ms, and quiet ones come while
 nothing plays. The sound of a real share from one client to another was not
 heard yet.
 
+**A real share on a Mac.** Two clients on an Apple M5 shared and watched
+through a local server (2026-12-22), H.265 by VideoToolbox on both sides:
+
+| | A window, 2880 x 1654 | The display, 2940 x 1912 |
+|---|---|---|
+| Sent, shown to the viewer | 60 and 60 pictures a second | 30 to 40, and 28 to 59 |
+| Lost on the way | none | none |
+| Encoding, decoding a picture | 5.7 ms, 1.9 ms | 9.0 ms, 2.3 ms |
+| Processor, of one core | 28 % the sharer, 34 % the viewer | 22 %, 30 % |
+
+The display itself changed fewer than 60 times a second, and at the 2 Mbit/s
+a new client starts with the encoder left some of its pictures out. A share
+that is stopped is gone from the viewer's room too. When the window that
+is shared closes, the system says that the capture failed before the client
+looks for the window; it said "the system did not start the capture" then,
+and now looks before it speaks.
+
 ### 5.2 Receiving
 
 Frame streams → ported receive router and reorder buffer → one decoder per

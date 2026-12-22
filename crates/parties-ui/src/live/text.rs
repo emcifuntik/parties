@@ -516,6 +516,8 @@ pub fn share_ended_text(kind: VideoKind, reason: &ShareEnd) -> Option<String> {
         ShareEnd::LeftRoom(_) => return None,
         ShareEnd::Disconnected => msg::ended_disconnected(),
         ShareEnd::Unpublished => msg::ended_by_party(),
+        // It ran, so it is not that the system did not start it.
+        ShareEnd::Source(SourceError::Platform { .. }) => msg::capture_broken_off(),
         ShareEnd::Source(error) => source_error_text(error),
         ShareEnd::Limit(limit) => limit_text(*limit),
     };
@@ -1087,6 +1089,14 @@ mod tests {
             "Could not share your screen. The system did not start the capture."
         );
         assert!(!text.contains("CreateForMonitor"));
+        // The same of a share that ran.
+        let VideoError::Source(error) = source else {
+            unreachable!("made above");
+        };
+        assert_eq!(
+            share_ended_text(VideoKind::Screen, &ShareEnd::Source(error)).as_deref(),
+            Some("Your screen share ended. The system ended the capture.")
+        );
         let refused = VideoError::Request(RequestError::Invalid {
             message: "TEXT OF A SERVER".to_owned(),
         });

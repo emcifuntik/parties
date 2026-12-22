@@ -20,7 +20,9 @@
 //! a new size is told to the system once it has stayed the same between two
 //! looks, for an edge that is being dragged is another size each time, and
 //! a window or a display that is gone ends the share
-//! ([`SourceError::Closed`]). The user can end it too, in the menu bar,
+//! ([`SourceError::Closed`]). The system often says first that the capture
+//! failed, with a code that does not tell a closed window from a fault, so
+//! the source looks for the target then as well. The user can end it too, in the menu bar,
 //! where macOS shows that the screen is recorded
 //! ([`SourceError::Stopped`]).
 
@@ -67,6 +69,31 @@ pub const BUFFERS: isize = 6;
 /// How often the source looks whether its window or display is still there
 /// and of what size it is.
 pub const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// How long a target may still be listed after the system ended its
+/// capture, and how often it is looked for in that time.
+const LINGERS: (Duration, Duration) = (LOOK_EVERY, Duration::from_millis(25));
+
+/// Why a capture that ran is over: `closed` when its target is gone or goes
+/// in the next moments, and what the system said otherwise.
+fn why_it_ended(
+    said: SourceError,
+    closed: SourceError,
+    is_there: impl Fn() -> bool,
+) -> SourceError {
+    if !matches!(said, SourceError::Platform { .. }) {
+        return said;
+    }
+    let until = Instant::now() + LINGERS.0;
+    while is_there() {
+        if Instant::now() >= until {
+            return said;
+        }
+        std::thread::sleep(LINGERS.1);
+    }
+    tracing::info!(%said, "what was shared is gone");
+    closed
+}
 
 define_class!(
     // SAFETY: the superclass has no requirements of its own, and the class
@@ -429,7 +456,11 @@ impl VideoSource for ScreenSource {
             self.look()?;
             // However long the caller waits, the target is looked at.
             let left = deadline.saturating_duration_since(Instant::now());
-            if let Some((buffer, detail)) = self.inbox.take(left.min(LOOK_EVERY))? {
+            let taken = self.inbox.take(left.min(LOOK_EVERY)).map_err(|said| {
+                let closed = SourceError::Closed(self.what());
+                why_it_ended(said, closed, || size_of(self.target).is_some())
+            })?;
+            if let Some((buffer, detail)) = taken {
                 if let Some(session) = &mut self.session {
                     session.detail = detail;
                 }
@@ -457,5 +488,37 @@ impl VideoSource for ScreenSource {
     fn stop(&mut self) {
         self.session = None;
         self.inbox.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn a_capture_that_fails_because_its_window_closed_says_so() {
+        let closed = SourceError::Closed(SourceKind::Window);
+        let fault = SourceError::Platform {
+            operation: "SCStream",
+            code: -3815,
+        };
+        // Gone at once, or a moment after the system ended the capture.
+        for lingers in [0, 3] {
+            let looks = Cell::new(0);
+            let is_there = || looks.replace(looks.get() + 1) < lingers;
+            assert_eq!(
+                why_it_ended(fault.clone(), closed.clone(), is_there),
+                closed
+            );
+        }
+        // A fault with the window still there stays a fault, and what the
+        // user did is not looked into.
+        assert_eq!(why_it_ended(fault.clone(), closed.clone(), || true), fault);
+        assert_eq!(
+            why_it_ended(SourceError::Stopped, closed, || false),
+            SourceError::Stopped
+        );
     }
 }

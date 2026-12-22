@@ -2363,6 +2363,13 @@ impl SessionTask {
             self.video.viewers.remove(&track);
         }
         if let Some(reason) = reason {
+            tracing::info!(
+                session = self.id.get(),
+                share = share_name(kind),
+                track,
+                ?reason,
+                "a share ended"
+            );
             self.batch.push(Change::ShareEnded { kind, reason });
         }
         self.video.stale = true;
