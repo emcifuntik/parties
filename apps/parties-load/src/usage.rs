@@ -16,6 +16,10 @@ pub struct Usage {
 
 /// Whose usage to read.
 pub enum Process<'a> {
+    #[cfg_attr(
+        not(any(windows, target_os = "linux")),
+        expect(dead_code, reason = "nothing is read on this system")
+    )]
     Child(&'a Child),
     Myself,
 }

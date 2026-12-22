@@ -103,6 +103,18 @@ jobs:
           grep -q 'unsafe impl Send for CvMetalTexture' "$file" || printf '%s\n' \
             '#[cfg(all(feature = "raster", any(target_os = "macos", target_os = "ios")))]' \
             'unsafe impl Send for CvMetalTexture {}' >> "$file"
+      # The tests of the server come from many loopback addresses; only
+      # 127.0.0.1 exists on macOS.
+      - name: Loopback addresses
+        if: runner.os == 'macOS'
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2
+          for host in $(seq 1 100); do sudo ifconfig lo0 alias "127.0.1.$host"; done
+      # Without this a thread that sleeps for 2 ms is woken with others, up
+      # to 95 ms later, and the tests in real time fail.
+      - name: Timers that keep their time
+        if: runner.os == 'macOS'
+        run: sudo sysctl kern.timer.coalescing_enabled=0 || true
       - name: Clippy
         id: clippy
         run: cargo clippy ${{ matrix.packages }} --all-targets --locked --keep-going -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"

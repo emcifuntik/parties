@@ -45,9 +45,9 @@
 use std::time::Duration;
 
 pub use parties_update::desktop::pipe_name;
-use parties_update::desktop::{
-    ANSWER_BUSY, ANSWER_LEAVING, ANSWER_TAKEN, CLOSE_MESSAGE, HANDOVER_MAGIC as MAGIC,
-};
+#[cfg(windows)]
+use parties_update::desktop::{ANSWER_BUSY, ANSWER_LEAVING, ANSWER_TAKEN};
+use parties_update::desktop::{CLOSE_MESSAGE, HANDOVER_MAGIC as MAGIC};
 
 use crate::links;
 
@@ -100,6 +100,7 @@ pub enum Answer {
     Busy,
 }
 
+#[cfg(windows)]
 impl Answer {
     const fn byte(self) -> u8 {
         match self {
@@ -216,6 +217,7 @@ pub use platform::{Listener, claim, hand_over};
 /// Whether the bytes read so far hold a whole handover: its two lines
 /// ended. The pipe stays open for the answer, so the end of the message
 /// is not the end of the stream.
+#[cfg(any(windows, test))]
 fn complete(bytes: &[u8]) -> bool {
     bytes.iter().filter(|byte| **byte == b'\n').count() >= 2
 }

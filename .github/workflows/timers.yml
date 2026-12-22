@@ -8,7 +8,12 @@ permissions:
   contents: read
 jobs:
   measure:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Whichever gets a runner.
+        os: [macos-latest, macos-26, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6

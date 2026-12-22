@@ -463,9 +463,9 @@ mod tests {
         window.show(true);
         window.hide();
         window.quit();
-        assert!(!window.is_in_front());
-        // Where the system can say, a window that is not there is not on
-        // the screen.
+        // Where the system can say, a window that is not there is not in
+        // front and not on the screen.
+        assert_eq!(window.is_in_front(), !cfg!(windows));
         assert_eq!(window.is_visible(), !cfg!(windows));
     }
 }

@@ -494,7 +494,7 @@ pub(crate) fn content(
                 .child(labelled(
                     tokens,
                     msg::share_frame_rate(),
-                    108.0,
+                    120.0,
                     list(
                         "share-frame-rate",
                         ListField::PickerFrameRate,
