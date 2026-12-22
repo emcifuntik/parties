@@ -360,7 +360,7 @@ fn download_name(data: &[u8]) -> Reached {
     assert_eq!(services::suggested_file_name(&name), name, "cleaning twice");
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     assert!(
-        !["CON", "PRN", "AUX", "NUL", "COM1", "LPT1"]
+        !["CON", "PRN", "AUX", "NUL", "COM1", "LPT1", "COM²", "CONIN$"]
             .iter()
             .any(|device| stem.eq_ignore_ascii_case(device)),
         "the name of a device"

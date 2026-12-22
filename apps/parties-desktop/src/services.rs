@@ -129,11 +129,19 @@ pub fn suggested_file_name(name: &str) -> String {
         .unwrap_or("")
         .trim_end()
         .to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || matches!(
-            stem.as_bytes(),
-            [b'C', b'O', b'M', b'0'..=b'9'] | [b'L', b'P', b'T', b'0'..=b'9']
-        );
+    let mut number = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .unwrap_or("")
+        .chars();
+    // Windows takes the superscript digits of Latin-1 for digits here.
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || matches!(
+        (number.next(), number.next()),
+        (Some('0'..='9' | '¹' | '²' | '³'), None)
+    );
     if trimmed.is_empty() || device {
         FALLBACK_NAME.to_owned()
     } else {
@@ -835,11 +843,24 @@ mod tests {
     #[test]
     fn a_device_or_nothing_becomes_download() {
         for name in [
-            "", "   ", "...", "CON", "nul", "NUL.txt", "com1", "LPT9.log", "aux .",
+            "",
+            "   ",
+            "...",
+            "CON",
+            "nul",
+            "NUL.txt",
+            "com1",
+            "LPT9.log",
+            "aux .",
+            "COM¹",
+            "lpt³.txt",
+            "conin$",
+            "CONOUT$.log",
         ] {
             assert_eq!(suggested_file_name(name), "download", "{name:?}");
         }
         assert_eq!(suggested_file_name("COM10"), "COM10");
+        assert_eq!(suggested_file_name("COM"), "COM");
         assert_eq!(suggested_file_name("console.log"), "console.log");
     }
 

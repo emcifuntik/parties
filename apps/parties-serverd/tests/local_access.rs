@@ -9,6 +9,8 @@
 //!
 //! Everything is in a temporary directory and on loopback.
 
+mod ports;
+
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::path::{Path, PathBuf};
@@ -47,10 +49,7 @@ impl Drop for TempDir {
 /// A configuration on loopback with its data directory in `root`, read
 /// without the environment of whoever runs the tests.
 fn configuration(root: &Path) -> Config {
-    let port = std::net::UdpSocket::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .expect("a port")
-        .port();
+    let port = ports::free_udp_port();
     let text = format!(
         "[listen]\naddresses = [\"127.0.0.1\"]\nport = {port}\n\n[log]\nlevel = \"warn\"\n\n[backup]\ninterval_hours = 0\n"
     );

@@ -70,6 +70,8 @@ pub fn free_udp_port() -> u16 {
 }
 
 /// A TCP port on loopback that nothing listens on.
+// Not every test of a server also needs its metrics.
+#[allow(dead_code)]
 pub fn free_tcp_port() -> u16 {
     next(|port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok())
 }
