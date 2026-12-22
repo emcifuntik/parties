@@ -52,7 +52,14 @@ if ($Package) {
 }
 foreach ($run in $Test) {
   $arguments = $run -split '\s+'
-  Invoke-Step "test $run" { cargo test --locked @arguments }
+  Invoke-Step "test $run" {
+    cargo test --locked @arguments | Tee-Object -Variable said
+    # A name that fits no test would pass otherwise.
+    if ($LASTEXITCODE -eq 0 -and -not ($said -match '^test result: ok\. [1-9]')) {
+      Write-Host 'no test ran: check the name'
+      $global:LASTEXITCODE = 1
+    }
+  }
 }
 if (-not $Test) { $summary += 'not run tests: none named; GitHub runs them all after the push' }
 
