@@ -151,7 +151,10 @@ fn no_text_is_written_in_the_code() {
     sources(&root, &mut files);
     let mut loose = Vec::new();
     for file in &files {
-        let source = fs::read_to_string(file).expect("a source file");
+        // A checkout on Windows may end its lines with CRLF.
+        let source = fs::read_to_string(file)
+            .expect("a source file")
+            .replace("\r\n", "\n");
         for (line, literal, before) in literals(&source) {
             // The log takes sentences over several arguments, so the
             // statement they are in is looked for.
