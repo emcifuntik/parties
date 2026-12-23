@@ -24,6 +24,7 @@ import urllib.parse
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
+TYPED = ("VERSION", "CHANNEL", "CHANNELS", "ROLLOUT", "SEEN")
 ENDS = {
     "windows-x86_64-setup.exe": "x86_64-pc-windows-msvc",
     "macos-arm64.dmg": "aarch64-apple-darwin",
@@ -45,7 +46,7 @@ class Depot:
     """Depot, and the issuer of tokens it believes."""
 
     def __init__(self, storage, release_key):
-        self.lock = threading.Lock()
+        self.lock, self.commit = threading.Lock(), COMMIT
         self.program = subprocess.Popen(
             ["node", "tests/local/service.mjs", storage],
             cwd=ROOT / "apps/parties-depot",
@@ -64,7 +65,7 @@ class Depot:
         claims = {
             "iss": self.issuers, "aud": self.address, "exp": now + 300, "nbf": now - 10,
             "repository": "octo/parties", "repository_id": "74", "event_name": "workflow_dispatch",
-            "environment": "release", "ref": "refs/heads/main", "sha": COMMIT, "run_number": "12",
+            "environment": "release", "ref": "refs/heads/main", "sha": self.commit, "run_number": "12",
             "workflow_ref": "octo/parties/.github/workflows/release.yml@refs/heads/main",
         }
         line = {"key": "github", "header": {"alg": "RS256", "kid": "github"}, "claims": claims}
@@ -148,6 +149,12 @@ class Release(unittest.TestCase):
         self.here = pathlib.Path(folder.name)
         self.front.audiences, self.front.brought = [], []
         self.front.kept, self.front.failures = {}, []
+        self.front.depot = self.depot
+
+    def new_depot(self):
+        """A Depot with nothing in it, for a test that uses `stable` and `beta`."""
+        self.front.depot = Depot(self.here / "storage", self.public)
+        self.addCleanup(self.front.depot.stop)
 
     # What the steps of the workflow do.
 
@@ -156,13 +163,14 @@ class Release(unittest.TestCase):
         out = self.here / "outputs"
         out.write_text("", encoding="utf-8")
         environment = {
-            **{name: value for name, value in os.environ.items() if name not in ("VERSION", "CHANNEL", "CHANNELS")},
+            **{name: value for name, value in os.environ.items() if name not in TYPED},
             "PARTIES_UPDATE_FEED": f"{self.origin}/client/",
             "PARTIES_UPDATE_KEY": self.public,
             "RELEASE_COMMAND": self.command,
             "ACTIONS_ID_TOKEN_REQUEST_URL": f"{self.origin}/token?api-version=2.0",
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "of the run",
             "GITHUB_OUTPUT": str(out),
+            "GITHUB_STEP_SUMMARY": str(self.here / "page"),
             "PAUSE": "0.05",
             **more,
         }
@@ -191,6 +199,34 @@ class Release(unittest.TestCase):
     def plan(self, version, channel, rollout="", **more):
         shutil.rmtree(self.here / "plan", ignore_errors=True)
         return self.script("plan", self.here / "plan", VERSION=version, CHANNEL=channel, ROLLOUT=rollout, **more)
+
+    def look_again(self, first, channel, packages):
+        """The second look of the run whose first one said `first`."""
+        shutil.rmtree(self.here / "plan", ignore_errors=True)
+        names = ("version", "channels", "rollout", "seen")
+        more = {name.upper(): first[name] for name in names}
+        return self.step(
+            sys.executable, str(HERE / "depot.py"), "look-again", str(self.here / "plan"), str(packages),
+            CHANNEL=channel, **more,
+        )
+
+    def take_back(self, version, channel):
+        """All of that run."""
+        first = self.works(self.plan(version, channel, "0"))
+        nothing = self.here / "nothing"
+        self.works(self.look_again(first, channel, nothing))
+        time.sleep(1.1)
+        self.works(self.sign(nothing, first))
+        self.publish(first)
+        return first
+
+    def shares(self):
+        """What each channel offers to how many."""
+        manifests = {name: self.served(f"{name}/manifest")[1].decode() for name in ("stable", "beta")}
+        return {
+            name: (text.split("\nversion ")[1].split("\n")[0], text.split("\nrollout ")[1].split("\n")[0])
+            for name, text in manifests.items()
+        }
 
     def packages(self, version, channel, folder="packages"):
         """What the building jobs hand over."""
@@ -227,7 +263,7 @@ class Release(unittest.TestCase):
         return packages
 
     def served(self, path):
-        connection = http.client.HTTPConnection(urllib.parse.urlsplit(self.depot.address).netloc, timeout=60)
+        connection = http.client.HTTPConnection(urllib.parse.urlsplit(self.front.depot.address).netloc, timeout=60)
         connection.request("GET", f"/client/{path}")
         answer = connection.getresponse()
         said = answer.status, answer.read()
@@ -237,6 +273,7 @@ class Release(unittest.TestCase):
     # The tests.
 
     def test_a_stable_release_from_its_plan_to_its_end(self):
+        self.new_depot()
         packages = self.release("2.0.1", "stable", "10")
         for channel in ("stable", "beta"):
             status, manifest = self.served(f"{channel}/manifest")
@@ -276,8 +313,8 @@ class Release(unittest.TestCase):
             self.assertIn(b"\nrollout 0\n", self.served(f"{channel}/manifest")[1])
 
     def test_a_try_that_ended_half_way_is_finished(self):
-        plan = self.works(self.plan("2.0.1", "half-way", "20"))
-        planned = {f"PLANNED_{name.upper()}": plan[name] for name in ("build", "channels", "rollout")}
+        first = self.works(self.plan("2.0.1", "half-way", "20"))
+        self.assertEqual(first["seen"], "half-way:none")
         packages = self.packages("2.0.1", "half-way")
         # The server fails now and then: that needs no second try.
         self.front.failures = [503, 502]
@@ -288,18 +325,128 @@ class Release(unittest.TestCase):
         self.works(self.script("upload", some, CHANNELS="half-way"))
         # The job ended there, and all of it is done once more.
         for _ in range(2):
-            again = self.works(self.plan("2.0.1", "half-way", "20", **planned))
-            self.works(self.sign(packages, again))
+            self.works(self.look_again(first, "half-way", packages))
+            self.works(self.sign(packages, first))
             self.works(self.script("upload", packages, CHANNELS="half-way"))
-            self.publish(again)
+            self.publish(first)
             time.sleep(1.1)
         self.assertEqual(self.served("half-way/manifest")[0], 200)
+        # The same version and share with other packages is not of this run.
+        other = self.here / "other"
+        shutil.copytree(packages, other)
+        with (other / "Parties-2.0.1-macos-arm64.dmg").open("ab") as file:
+            file.write(b"x")
+        self.refused(self.look_again(first, "half-way", other), "2.0.1 is out there, offered to 20 %")
         # Another run published something meanwhile: nobody agreed to that.
         self.release("2.0.2", "half-way")
-        self.refused(self.plan("2.0.1", "half-way", "20", **planned), "2.0.2 is out on half-way")
-        self.refused(self.plan("2.0.3", "half-way", "30", **planned), "something else was published")
-        not_built = {**planned, "PLANNED_BUILD": "false"}
-        self.refused(self.plan("2.0.3", "half-way", "20", **not_built), "something else was published")
+        self.refused(self.look_again(first, "half-way", packages), "2.0.2 is out on half-way")
+        next_one = {**first, "version": "2.0.3"}
+        self.refused(self.look_again(next_one, "half-way", packages), "2.0.2 is out there, offered to 100 %")
+
+    def test_what_was_taken_back_stays_so_whoever_tries_again(self):
+        self.new_depot()
+        first = self.works(self.plan("2.0.1", "stable"))
+        self.assertEqual(first["channels"], "stable beta")
+        packages = self.packages("2.0.1", "stable")
+        # It ends between the two channels, and is finished.
+        self.works(self.look_again(first, "stable", packages))
+        self.works(self.sign(packages, first))
+        self.works(self.script("upload", packages, CHANNELS="stable beta"))
+        self.works(self.script("publish", self.here / "plan/feed", CHANNELS="stable"))
+        self.assertEqual(self.served("beta/manifest")[0], 404)
+        time.sleep(1.1)
+        self.works(self.look_again(first, "stable", packages))
+        self.works(self.sign(packages, first))
+        self.publish(first)
+        self.assertEqual(self.shares(), {"stable": ("2.0.1", "100"), "beta": ("2.0.1", "100")})
+        # Its look back failed, somebody took the release back, and the run
+        # that is still red is tried again.
+        self.take_back("2.0.1", "stable")
+        said = self.refused(self.look_again(first, "stable", packages), "stable was changed since this run began")
+        self.assertIn("2.0.1 is out there, and was taken back", said)
+        self.assertEqual({share for _, share in self.shares().values()}, {"0"})
+
+        # A run for `stable` waits, and `beta` is taken back.
+        self.release("2.0.2", "beta")
+        waits = self.works(self.plan("2.0.3", "stable"))
+        self.assertEqual(waits["channels"], "stable beta")
+        self.take_back("2.0.2", "beta")
+        packages = self.packages("2.0.3", "stable", "packages-waits")
+        self.refused(self.look_again(waits, "stable", packages), "beta was changed", "2.0.2 is out there")
+        self.assertEqual(self.shares(), {"stable": ("2.0.1", "0"), "beta": ("2.0.2", "0")})
+        # A new run, which has seen it, may go on.
+        self.works(self.look_again(self.works(self.plan("2.0.3", "stable")), "stable", packages))
+
+    def test_another_run_that_is_quicker_by_seconds_is_not_replaced(self):
+        first = self.works(self.plan("2.0.1", "quicker"))
+        packages = self.packages("2.0.1", "quicker")
+        self.works(self.look_again(first, "quicker", packages))
+        self.works(self.script("upload", packages, CHANNELS="quicker"))
+        shutil.move(self.here / "plan", self.here / "kept")
+        # It has signed nothing yet when the other one publishes.
+        self.release("2.0.2", "quicker")
+        higher = self.served("quicker/manifest")
+        shutil.rmtree(self.here / "plan")
+        shutil.move(self.here / "kept", self.here / "plan")
+        time.sleep(1.1)
+        self.works(self.sign(packages, first))
+        feed = self.here / "plan/feed"
+        self.front.brought.clear()
+        self.refused(self.script("publish", feed, CHANNELS="quicker"), "2.0.2 is out there, offered to 100 %")
+        self.assertEqual(self.front.brought, [])
+        self.assertEqual(self.served("quicker/manifest"), higher)
+
+    def test_a_look_back_that_is_overtaken_says_so(self):
+        plan = self.works(self.plan("2.0.1", "overtaken"))
+        packages = self.packages("2.0.1", "overtaken")
+        self.works(self.sign(packages, plan))
+        self.works(self.script("upload", packages, CHANNELS="overtaken"))
+        self.works(self.script("publish", self.here / "plan/feed", CHANNELS="overtaken"))
+        shutil.move(self.here / "plan", self.here / "kept")
+        self.take_back("2.0.1", "overtaken")
+        result = self.script("read-back", self.here / "kept/feed", CHANNELS="overtaken", LONGEST_WAIT="5")
+        self.refused(result, "another run has published since: 2.0.1 is out there, and was taken back")
+
+    def test_the_page_says_what_a_taking_back_comes_to(self):
+        now = self.here / "now"
+        for channel, version, rollout in (("stable", "2.0.1", 25), ("beta", "2.1.0-beta.1", 100)):
+            (now / channel).mkdir(parents=True)
+            text = f"PARTIES-UPDATE 1\n00\nsigned 2026-12-22T10:20:30Z\nversion {version}\nrollout {rollout}\n"
+            (now / channel / "manifest").write_text(text, encoding="ascii", newline="\n")
+        self.works(self.script("say-taken-back", self.here, VERSION="2.0.1", CHANNELS="stable"))
+        page = (self.here / "page").read_text(encoding="utf-8")
+        for line in (
+            "## Parties 2.0.1 will be taken back",
+            "- stable: 2.0.1 is out there, offered to 25 % of the users. Nobody will be offered it any more",
+            "- beta is left as it is: 2.1.0-beta.1 is out there, offered to 100 % of the users",
+        ):
+            self.assertIn(f"{line}\n", page)
+
+    def test_the_commit_is_the_one_it_was_built_from(self):
+        self.new_depot()
+        # A later run finished what an earlier one began: Depot has its commit
+        # for `beta`.
+        later = "ab" * 20
+        first = self.works(self.plan("2.0.9", "stable"))
+        packages = self.packages("2.0.9", "stable")
+        self.works(self.sign(packages, first))
+        self.works(self.script("upload", packages, CHANNELS="stable beta"))
+        self.works(self.script("publish", self.here / "plan/feed", CHANNELS="stable"))
+        self.front.depot.commit = later
+        time.sleep(1.1)
+        again = self.works(self.plan("2.0.9", "stable"))
+        self.works(self.sign(packages, again))
+        self.works(self.script("upload", packages, CHANNELS="stable beta"))
+        self.publish(again)
+        commits = {
+            name: json.loads(self.served(f"{name}/releases.json")[1])["releases"][0]["commit"]
+            for name in ("stable", "beta")
+        }
+        self.assertEqual(commits, {"stable": COMMIT, "beta": later})
+        for number, channels in enumerate(("stable beta", "beta")):
+            more = {"VERSION": "2.0.9", "CHANNELS": channels, "FILES": again["files"]}
+            said = self.works(self.script("fetch", self.here / f"fetched-{number}", **more))
+            self.assertEqual(said["commit"], COMMIT)
 
     def test_a_version_that_is_out_is_not_replaced(self):
         self.release("2.0.1", "taken")

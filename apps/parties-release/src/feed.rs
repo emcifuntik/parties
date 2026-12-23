@@ -67,9 +67,11 @@ pub(crate) fn check_channel(channel: &Channel, version: &Version) -> Result<(), 
     Ok(())
 }
 
-/// Reads a share of the users in percent.
+/// Reads a share of the users in percent. There is one way to write each: the
+/// release workflow knows a taking back by the text `0`.
 pub(crate) fn parse_rollout(text: &str) -> Option<u8> {
-    text.parse().ok().filter(|percent| *percent <= 100)
+    let percent = text.parse::<u8>().ok()?;
+    (percent <= 100 && percent.to_string() == text).then_some(percent)
 }
 
 /// The size and the digest of a file.

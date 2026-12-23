@@ -3966,6 +3966,7 @@ dependencies = [
 name = "parties-release"
 version = "0.0.0"
 dependencies = [
+ "parties-resources-build",
  "parties-setup",
  "parties-update",
  "serde_json",

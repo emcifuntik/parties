@@ -80,6 +80,13 @@ pub fn plan(wish: &Wish, key: &ReleaseKey, feed: &Path) -> Result<Plan, ReleaseE
             "{version} is not a version of this client: they begin with 2"
         ));
     }
+    if !parties_resources_build::takes_version(&wish.version) {
+        return refuse(format!(
+            "{version} has a number above {}, and Windows takes none for a program: type \
+             smaller ones",
+            u16::MAX
+        ));
+    }
     check_channel(&channel, &version)?;
 
     let there = read_manifest(feed, &channel, key)?;

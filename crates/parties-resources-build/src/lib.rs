@@ -80,6 +80,13 @@ pub fn embed(program: &Program<'_>) {
     println!("cargo:rustc-link-arg-bins={}", out.display());
 }
 
+/// Whether an executable can carry `version`: Windows has 16 bits for each of
+/// its three numbers.
+#[must_use]
+pub fn takes_version(version: &str) -> bool {
+    version::Numbers::parse(version).is_some()
+}
+
 /// The line of a licence file that says whose it is.
 #[must_use]
 pub fn copyright(licence: &str) -> Option<&str> {

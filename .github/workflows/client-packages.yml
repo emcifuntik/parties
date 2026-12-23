@@ -25,7 +25,8 @@ name: Client packages
 #
 # An artifact can be replaced by any job of the run that knows its name. So a
 # job gives the digest of what it made as an output, which is its own, and
-# whoever takes the files compares them first (handover.sh).
+# whoever takes the files compares them first (handover.sh). That is why a job
+# that is tried again may put its artifact in the place of the one before.
 # Every job builds from nothing: the kept dependencies of the other
 # workflows (deps-cache.sh) can be written from a pull request.
 #
@@ -52,13 +53,15 @@ on:
         type: string
         required: false
 
-run-name: Parties ${{ inputs.version }} on ${{ inputs.channel }}
+run-name: Parties ${{ inputs.version }} on ${{ inputs.channel }}${{ inputs.rollout && format(', {0} %', inputs.rollout) || '' }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: client-packages-${{ inputs.version }}-${{ inputs.channel }}
+  # A taking back does not wait for a run of the same version: nobody may have
+  # agreed to that one yet. That one sees it before it publishes.
+  group: client-packages-${{ inputs.version }}-${{ inputs.channel }}${{ inputs.rollout == '0' && '-back' || '' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -80,6 +83,7 @@ jobs:
       rollout: ${{ steps.plan.outputs.rollout }}
       data: ${{ steps.plan.outputs.data }}
       files: ${{ steps.plan.outputs.files }}
+      seen: ${{ steps.plan.outputs.seen }}
       command: ${{ steps.digest.outputs.command }}
     env:
       VERSION: ${{ inputs.version }}
@@ -106,6 +110,12 @@ jobs:
         env:
           COMMIT: ${{ github.sha }}
         run: python3 .github/scripts/github_release.py look
+      # Everything else has its page written by the job `packages`.
+      - name: What there is to agree to
+        if: steps.plan.outputs.rollout == '0'
+        env:
+          CHANNELS: ${{ steps.plan.outputs.channels }}
+        run: python3 .github/scripts/depot.py say-taken-back "$RUNNER_TEMP/plan"
       # The scripts of the later jobs. The ones that need Depot are tried in
       # rust.yml, and the one for Windows below.
       - run: |
@@ -122,6 +132,7 @@ jobs:
           name: handover-release-command
           path: ${{ env.RELEASE_COMMAND }}
           if-no-files-found: error
+          overwrite: true
           retention-days: 30
 
   # -------------------------------------------------------------------------
@@ -166,6 +177,7 @@ jobs:
           name: handover-windows-programs-not-signed
           path: programs/
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   windows-programs-signed:
@@ -207,6 +219,7 @@ jobs:
           name: handover-windows-programs
           path: ${{ runner.temp }}/signed/
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   windows-installer:
@@ -243,6 +256,7 @@ jobs:
           name: handover-windows-installer-not-signed
           path: installer/
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   windows:
@@ -283,6 +297,7 @@ jobs:
           name: parties-client-windows-x86_64
           path: ${{ runner.temp }}/dist/
           if-no-files-found: error
+          overwrite: true
 
   # -------------------------------------------------------------------------
   # macOS: build; then pack, sign and notarise.
@@ -345,6 +360,7 @@ jobs:
           name: handover-macos-client-${{ matrix.arch }}-not-signed
           path: target/release/parties
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   # The command that packs and signs. It runs beside the certificate, so it is
@@ -382,6 +398,7 @@ jobs:
           name: handover-macos-release-command-${{ matrix.arch }}
           path: target/release/parties-release
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   macos:
@@ -472,6 +489,7 @@ jobs:
           name: parties-client-macos-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
+          overwrite: true
 
   # -------------------------------------------------------------------------
   # The packages of the release, built above or fetched from Depot.
@@ -539,6 +557,7 @@ jobs:
           name: handover-packages
           path: ${{ runner.temp }}/packages/
           if-no-files-found: error
+          overwrite: true
           retention-days: 30
       - name: What there is to agree to
         env:
@@ -614,14 +633,12 @@ jobs:
       - name: Packages to Depot
         if: needs.version.outputs.rollout != '0'
         run: python3 .github/scripts/depot.py upload "$RUNNER_TEMP/packages"
-      # Somebody else may have published since this run began.
+      # Somebody may have published or taken back since this run began.
       - name: What is out now
         env:
           CHANNEL: ${{ inputs.channel }}
-          PLANNED_BUILD: ${{ needs.version.outputs.build }}
-          PLANNED_CHANNELS: ${{ needs.version.outputs.channels }}
-          PLANNED_ROLLOUT: ${{ needs.version.outputs.rollout }}
-        run: python3 .github/scripts/depot.py plan "$RUNNER_TEMP/plan"
+          SEEN: ${{ needs.version.outputs.seen }}
+        run: python3 .github/scripts/depot.py look-again "$RUNNER_TEMP/plan" "$RUNNER_TEMP/packages"
       - name: Sign the manifests
         env:
           DATA: ${{ needs.packages.outputs.data }}

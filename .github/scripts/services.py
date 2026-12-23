@@ -105,6 +105,12 @@ def output(name, value):
         file.write(f"{name}={value}\n")
 
 
+def page(text):
+    """Writes on the page of the run."""
+    with open(setting("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8", newline="\n") as file:
+        file.write(text)
+
+
 def run(commands, arguments):
     """Runs the command the arguments name, and ends the program badly when it
     is refused."""

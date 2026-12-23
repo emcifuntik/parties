@@ -217,7 +217,7 @@ what it does, and what has to be set up once.
 
    | Field | What to type |
    |---|---|
-   | Version | One that is higher than the last on that channel: `2.1.0`, or a test version, `2.1.0-beta.1`. Nothing is changed in the repository for it |
+   | Version | One that is higher than the last on that channel: `2.1.0`, or a test version, `2.1.0-beta.1`. No number above 65535: Windows takes none. Nothing is changed in the repository for it |
    | Channel | `beta` is filled in. `stable` has to be typed. Any other name is a feature |
    | Percent | Empty for everybody, or a number such as `10` |
 
@@ -230,7 +230,7 @@ what it does, and what has to be set up once.
 |---|---|
 | Offer it to more users | The same again, with the same version and channel and a larger percentage. Nothing is built |
 | Take it back | The same with `0`. Clients that have it already keep it: a mistake is corrected with a higher version. The page "Releases" is not touched: delete the release there by hand if nobody is to find it |
-| Go on after a failure | "Re-run failed jobs" on the page of the run, or a new run with the same version and channel. What is out is never replaced |
+| Go on after a failure | "Re-run failed jobs" on the page of the run, or a new run with the same version and channel. What is out is never replaced, and what another run published or took back meanwhile is not undone: the run ends and says what is out now |
 
 A version goes to one place first. What is out on `beta` cannot be typed for `stable` later: that is another
 build, with a number of its own.
@@ -515,11 +515,12 @@ signing service, Apple, Depot on Cloudflare or the API of GitHub.** What was tri
 | `macos-release-command` | On a Mac of each kind: builds `parties-release` and nothing else | yes | none |
 | `macos` | `parties-release macos-image --do-not-start`: packs, signs, has Apple look at it; then asks whether the signature, the notarisation and the ticket are good (`check-mac-image.sh`) | no | the certificate, then the credentials for Apple |
 | `packages` | Compares the packages with the digests of the jobs that made them, and the versions of the data (`gather-packages.sh`). For a version that is out it fetches them from Depot instead (`depot.py fetch`). Writes on the page of the run what there is to agree to | no | none |
-| `publish` | **Waits for the approval.** Packages to Depot, a second look at what is out, the signature, the manifests, reading back | no | `id-token: write`, and the release key in the one step that signs (`sign-release.sh`) |
+| `publish` | **Waits for the approval.** Packages to Depot, a second look at what is out (`depot.py look-again`), the signature, the manifests, reading back | no | `id-token: write`, and the release key in the one step that signs (`sign-release.sh`) |
 | `github` | The release on GitHub (`github_release.py`); none for a feature | no | `contents: write` |
 
 The scripts are in `.github/scripts`. For a version that is out, everything between `version` and
-`packages` is left out, and with the percentage 0 `packages` as well.
+`packages` is left out, and with the percentage 0 `packages` as well: then `version` writes what
+there is to agree to.
 
 **The version** is in no commit. The repository says 0.0.0, and each job that builds puts the typed
 one into `Cargo.toml` and `Cargo.lock` after its checkout (`set_version.py`), which leaves
@@ -536,12 +537,32 @@ a signed manifest among the artifacts, which anybody with an account may downloa
 its time. What can write into the repository is in a job of its own, which has neither. The key goes to
 the command through a pipe: it is on no command line and in no file.
 
+**Between the first look and the publication** days may pass, and other runs. So `version` hands
+over the digest of the manifest that is out on each channel, or that there is none, and `publish`
+looks again right before it signs. A channel has to be as it was, or to offer exactly what this run
+was to publish: this version, this share, these packages. That is what a try leaves that ended
+between two channels, and it is finished. Anything else ends the run, which says what is out now. So
+a red run that is tried again does not bring back what was taken back since. A taking back does not
+wait for a run of the same version that nobody has agreed to: it has a concurrency group of its own.
+
+**What is left of that.** Right before each manifest is brought, the job looks once more. Between
+that look and the arrival of the manifest lies about a second (estimated, not measured). What
+another run publishes in it is lost only if that one signed before this one did: Depot refuses a
+manifest that is older than the one it has. Looking goes through the cache like everything else. If
+Depot could not empty it after a publication, which it says, the look may show the state before for
+up to 15 minutes, and a run that is tried again just then could undo a taking back.
+
 **Reading back.** Depot empties its cache after a publication, and says so when it could not; then
 an old manifest may stay for 15 minutes. So the step asks until the manifest that is served is the
 signed one, byte for byte, and for 17 minutes at the most. Then it downloads every package and
 checks all of it as a client does (`parties-release verify`). If the old manifest is still there
 after that time, the job fails and says so: it is published then, but nobody has seen that clients
-get it.
+get it. If another run has published since, it ends at once and says what is out now.
+
+**Which commit.** The tag goes to the commit the version was built from, which a run that builds
+nothing asks Depot for. When a run from a later commit finishes a `stable` release that ended half
+way, Depot names the later commit for `beta`, on `/admin` and in `releases.json`. The one of
+`stable` is right, because a version goes there first, and it is the one that is taken.
 
 **The release on GitHub.** `stable` makes a release that becomes the latest one, `beta` a
 pre-release, which never does. The tag is `client-v<version>` on the commit that was built. It has
@@ -559,7 +580,7 @@ the version out in Depot, and its message has the two commands that make the tag
 
 #### Setting it up
 
-Once, by hand, by the owner of the repository. Depot comes first, but for its last look:
+Once, by hand, by the owner of the repository, in this order. What is done at Cloudflare is written out in
 [17](17-depot.md) section 7.
 
 1. **The release key.** On your own computer, onto a medium that is kept offline:
@@ -569,9 +590,15 @@ Once, by hand, by the owner of the repository. Depot comes first, but for its la
    ```
 
    It prints the public half, 64 digits, which is no secret. Make a second copy of the file. If both
-   are lost, and the secret of step 2 with them, no client can be updated any more.
+   are lost, and the secret of step 4 with them, no client can be updated any more.
 
-2. **The environment.** Settings → Environments → New environment: `release`, with exactly this
+2. **Depot, before it is deployed:** the tools, the bucket, the namespace, the door to `/admin` and
+   the settings, `RELEASE_KEY` with the 64 digits among them. [17](17-depot.md) section 7, steps 1
+   to 5.
+
+3. **Depot is deployed,** and answers as it should. The same section, steps 6 and 7.
+
+4. **The environment.** Settings → Environments → New environment: `release`, with exactly this
    name. Make it before the first run: GitHub makes one that is missing by itself, and that one lets
    everybody through.
 
@@ -584,7 +611,7 @@ Once, by hand, by the owner of the repository. Depot comes first, but for its la
 
    The secret belongs to the environment and not to the repository: only there it waits for the approval.
 
-3. **The variables.** Settings → Secrets and variables → Actions → Variables → New repository variable:
+5. **The variables.** Settings → Secrets and variables → Actions → Variables → New repository variable:
 
    | Variable | Value |
    |---|---|
@@ -595,12 +622,12 @@ Once, by hand, by the owner of the repository. Depot comes first, but for its la
 
    All four are needed: without one, or with one that has another form, nothing is built.
 
-4. **The secrets for signing** are the ones of 1.x and are there: `HOME_CODE_SIGN_URL`,
+6. **The secrets for signing** are the ones of 1.x and are there: `HOME_CODE_SIGN_URL`,
    `HOME_CODE_SIGN_TOKEN`, `HOME_CF_ACCESS_CLIENT_ID`, `HOME_CF_ACCESS_CLIENT_SECRET`,
    `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_APPLE_ID`, `MACOS_APP_PASSWORD`,
    `MACOS_TEAM_ID`.
 
-5. **The button.** GitHub shows "Run workflow" only for a workflow whose file is on the default
+7. **The button.** GitHub shows "Run workflow" only for a workflow whose file is on the default
    branch; a run can then be started for any branch that has the file too. Its documentation does
    not say whose fields are shown, so both files have the same. Until version 2 is there, `main`
    needs this small file as `.github/workflows/client-packages.yml`. It does nothing but send people
@@ -638,6 +665,13 @@ Once, by hand, by the owner of the repository. Depot comes first, but for its la
              echo "::error::Version 2 is not on this branch: choose feature/rust-rewrite at 'Use workflow from'"
              exit 1
    ```
+
+   The documentation also says "Once a workflow has run at least once, you can dispatch it against
+   any branch". So if the branch cannot be chosen, run the small file on `main` once, with any
+   version. It fails with the sentence that sends you to the branch, and that is all right.
+
+8. **The first beta:** section 5.2, with the branch `feature/rust-rewrite`, a version such as
+   `2.0.0-beta.1` and the channel `beta`. Then look at `https://depot.parties.app/admin`: it shows the release.
 
 **At the cutover** the real file comes to `main` with everything else. Then `feature/rust-rewrite`
 goes from `GITHUB_BRANCHES` in `apps/parties-depot/wrangler.toml` (and `wrangler deploy`), and from
@@ -710,9 +744,9 @@ them alone.
 |---|---|
 | `sign-windows.ps1`: a good answer, one after two bad ones, an error, a refusal, a redirect, an empty answer, text, the executable as it was, one cut off, another signer, no answer, nobody there, an address without a scheme | With the `curl` of Git for Windows, which the releases of 1.x use, on Windows against a stand-in for the service on the same machine (`.github/scripts/test_sign_windows.py`, which the workflow runs too) |
 | `client-release.sh` | Variables that are missing or are not what they should be, and branches Depot does not take (`test-client-release.sh`, which the workflow runs too) |
-| What is typed: wrong versions and channels, with markup and the characters of a shell, a lower version, one that is out elsewhere, 0 for one that is not out | The release command and `depot.py` (`apps/parties-release/src/plan/tests.rs`, `test_depot.py`) |
+| What is typed: wrong versions and channels, with markup and the characters of a shell, numbers Windows does not take, a lower version, one that is out elsewhere, 0 for one that is not out | The release command and `depot.py` (`apps/parties-release/src/plan/tests.rs`, `test_depot.py`) |
 | `set_version.py`: only the versions of our own crates change, with either end of lines; `cargo --locked` takes the result, and refuses it without the change of the lock file | On Windows, with the files of the repository and with a small workspace (`test_set_version.py`, which the workflow runs too) |
-| `depot.py`, `sign-release.sh`: a release from its plan to the look back; more users, taking back, fetching; a job that ends half way, a server that fails now and then, a second try; another run that was quicker; a wrong key; a cache with the old manifest, also for ever; other bytes behind the manifest | On Windows, with Depot itself in the local runtime of Cloudflare, tokens that were made for the test and stand-ins for the packages (`test_depot.py`, which the job `depot` of `rust.yml` runs too) |
+| `depot.py`, `sign-release.sh`: a release from its plan to the look back; more users, taking back, fetching; a job that ends half way, a server that fails now and then, a second try; one that ended between two channels; a red run that is tried again after the release was taken back, and a run for `stable` that waits while `beta` is taken back; another run that was quicker, by days or by seconds; a wrong key; a cache with the old manifest, also for ever; other bytes behind the manifest | On Windows, with Depot itself in the local runtime of Cloudflare, tokens that were made for the test and stand-ins for the packages (`test_depot.py`, which the job `depot` of `rust.yml` runs too) |
 | `github_release.py`: each kind of release, uploads that fail, a second and a third try, files of another build, a tag by hand, a refused tag | On Windows, with a stand-in for the API made after its documentation (`test_github_release.py`, which the workflow runs too) |
 | `gather-packages.sh`, `client-says.sh`: the right packages, a changed one, one more, one less, clients that differ in their data | On Windows, with made-up files (`test-gather-packages.sh`, which the workflow runs too) |
 | `handover.sh`: the right files, a changed one, one more, one less, another name, an empty folder, nothing there, no digest, a part of one | On Windows and on the MacBook (`.github/scripts/test-handover.sh`, which the workflow runs too, on Linux) |

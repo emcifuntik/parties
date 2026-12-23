@@ -66,6 +66,26 @@ impl Out {
 }
 
 #[test]
+fn a_version_windows_cannot_carry_is_refused_before_it_is_built() {
+    let out = Out::with(&[]);
+    for version in [
+        "2.1.65536",
+        "2.1.70000",
+        "2.1.20261223",
+        "2.1.12345678901",
+        "2.70000.0-beta.1",
+        "70000.0.0",
+    ] {
+        let said = out.refusal(version, "beta", None);
+        assert!(said.contains("a number above 65535"), "{version}: {said}");
+    }
+    let beta = ("beta".to_owned(), true, 100);
+    assert_eq!(out.comes_to("2.65535.65535", "beta", None), beta);
+    // The number of a test version is a text there.
+    assert_eq!(out.comes_to("2.1.0-beta.70000", "beta", None), beta);
+}
+
+#[test]
 fn what_was_typed_is_read_strictly_and_never_repeated() {
     let out = Out::with(&[]);
     for version in [
@@ -104,7 +124,9 @@ fn what_was_typed_is_read_strictly_and_never_repeated() {
         assert!(said.contains("such as new-mixer"), "{channel}: {said}");
         assert!(!said.contains('$') && !said.contains('<') && !said.contains('\n'));
     }
-    for rollout in ["", "101", "-1", "10%", "1e1", "256", "$(id)", " 10"] {
+    for rollout in [
+        "", "101", "-1", "00", "+5", "010", "10%", "1e1", "256", "$(id)", " 10",
+    ] {
         let said = out.refusal("2.0.1", "beta", Some(rollout));
         assert!(said.contains("from 0 to 100"), "{rollout}: {said}");
     }

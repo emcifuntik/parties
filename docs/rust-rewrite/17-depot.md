@@ -238,7 +238,9 @@ The Worker is 1.3 MB of WebAssembly (351 kB compressed) and 29 kB of JavaScript.
 
 ## 7. Setting it up
 
-Once, by hand, by whoever owns the domain. Every value goes into `[vars]` of
+Once, by hand, by whoever owns the domain. **The order of everything, with the release key before this
+and GitHub after it, is in [11](11-quality-and-release.md) section 5.7, "Setting it up":** steps 1 to 5
+here are its step 2, and steps 6 and 7 its step 3. Every value goes into `[vars]` of
 `apps/parties-depot/wrangler.toml` and is committed. None of them is a secret.
 
 1. **The tools.** [Node](https://nodejs.org) 24, Rust, and:
@@ -284,18 +286,14 @@ Once, by hand, by whoever owns the domain. Every value goes into `[vars]` of
    | `GITHUB_REPOSITORY_ID`, `GITHUB_WORKFLOW` | Filled in | They change only with another repository or file |
    | `GITHUB_BRANCHES` | Filled in: `main,feature/rust-rewrite` | The branches a release may be made from, with a comma and no space. The second one goes at the cutover, when version 2 is on `main` |
 
-6. **On GitHub:** the environment `release`, with you as its reviewer and the branches of `GITHUB_BRANCHES`,
-   the release key and the variables: [11](11-quality-and-release.md) section 5.7, "Setting it up".
-   Only a job in this environment may upload.
-
-7. **Deploy.** The domain `depot.parties.app` and its certificate are made with it.
+6. **Deploy.** The domain `depot.parties.app` and its certificate are made with it.
    `parties.app` has to be a zone of the same account, without a record of that name.
 
    ```sh
    npx wrangler deploy
    ```
 
-8. **See that it works.**
+7. **See that it works.**
 
    ```sh
    curl -i https://depot.parties.app/client/features         # 200 and one line
@@ -363,6 +361,9 @@ If the release key itself was stolen, Depot cannot help: a client trusts that ke
   cache (`Cloudflare-Workers-Version-Key`, `X-Forwarded-Host`, `Forwarded` and others, on Cloudflare's page
   "Cache keys"). Whoever sends another value each time gets the Worker each time: one list of R2 for the
   features, one or two reads for anything else. Some proxies add such headers, so they are not refused;
+- one thing that is known and left as it is: when a run from a later commit finishes a `stable` release that
+  ended half way, `beta` is listed with the later commit, though it is the same build. The commit of
+  `stable` is the right one ([11](11-quality-and-release.md) section 5.7);
 - tokens of the real GitHub and of the real Access. The tests make keys of their own and serve them;
 - the limits of processor time and of writes, how long KV takes, the domain, an upload over a real line;
 - every step of section 7.
