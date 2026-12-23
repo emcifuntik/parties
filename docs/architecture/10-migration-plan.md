@@ -159,6 +159,8 @@ Scope: the Xcode host, audio session, voice processing and CallKit, the
 mobile layout, video receive with the grid, camera publishing, chat and
 attachments, local notifications, the TestFlight pipeline.
 
+The survey, the steps and the open questions are in [18](18-ios-client.md).
+
 Exit: a TestFlight build; an hour of background voice without a drop; the
 App Store review checklist is satisfied.
 
