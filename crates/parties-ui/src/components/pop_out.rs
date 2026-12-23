@@ -74,15 +74,21 @@ const CONTROL: f32 = 30.0;
 const CONTROL_INSET: f32 = 10.0;
 
 /// A window as the system knows it: on Windows its `HWND`, as the number it
-/// is.
+/// is; on macOS the address of the `NSView` it draws into, to find the
+/// window by and not to be followed.
 pub type NativeWindow = isize;
 
 /// The system's handle of `window`; `None` before the system has made the
 /// window, once it is closed, and on a system whose windows have no such
 /// number.
 pub(crate) fn native(window: &WindowHandle) -> Option<NativeWindow> {
-    match window.raw_window_handle()? {
+    number_of(window.raw_window_handle()?)
+}
+
+fn number_of(handle: RawWindowHandle) -> Option<NativeWindow> {
+    match handle {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        RawWindowHandle::AppKit(handle) => Some(handle.ns_view.as_ptr() as NativeWindow),
         _ => None,
     }
 }
@@ -539,4 +545,30 @@ fn resize_zones(window: &WindowHandle, width: f32, height: f32) -> Vec<Element> 
                 .into()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use core::num::NonZeroIsize;
+    use core::ptr::NonNull;
+
+    use lurq::raw_window_handle::{
+        AppKitWindowHandle, RawWindowHandle, Win32WindowHandle, XlibWindowHandle,
+    };
+
+    use super::number_of;
+
+    #[test]
+    fn a_window_has_the_number_its_system_knows_it_by() {
+        let window = NonZeroIsize::new(0x1234).expect("not zero");
+        let windows = RawWindowHandle::Win32(Win32WindowHandle::new(window));
+        assert_eq!(number_of(windows), Some(0x1234));
+        // macOS: the view the window draws into.
+        let view = NonNull::from(&windows);
+        let macos = RawWindowHandle::AppKit(AppKitWindowHandle::new(view.cast()));
+        assert_eq!(number_of(macos), Some(view.as_ptr() as isize));
+        // A system the shell does nothing for.
+        let other = RawWindowHandle::Xlib(XlibWindowHandle::new(1));
+        assert_eq!(number_of(other), None);
+    }
 }

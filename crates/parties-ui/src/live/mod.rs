@@ -689,7 +689,7 @@
 //! | The server's view of the connection (`Overlay::server`, "loss down") on a server that does not answer `LinkReport` in time | Dashes | Nothing |
 //! | The diagnostics of several sessions at once | The overlay is about one: the session whose room is played, else the party in front | A choice of the session in the overlay |
 //! | What echo cancellation and automatic gain do while they run (the delay found, the gain applied) | The overlay says whether each is on | Numbers of the audio worker the engine does not publish |
-//! | The proportions of the window of a popped-out stream while an edge is dragged | Without the host's `window::HoldShape` the window takes any shape, and the picture gets bars. The desktop shell on Windows keeps them | An aspect ratio for a window in the toolkit |
+//! | The proportions of the window of a popped-out stream while an edge is dragged | Without the host's `window::HoldShape` the window takes any shape, and the picture gets bars. The desktop shell on Windows and macOS keeps them | An aspect ratio for a window in the toolkit |
 //! | The place of the window of a popped-out stream, the corner of the camera's small picture and whether it was put away, in the next run | Remembered while the client runs; a new run starts from the bottom right corner | Rows in the client database |
 //! | A preview in the camera menu | None: the menu lists names. The Video and sharing page previews a camera | A place for the picture in the menu; the engine has the preview |
 //! | `SetStreamFullscreen` without [`LiveOptions::full_screen`] | The window draws the stream alone, at the size the window has | Nothing in the window: the window on the screen is the shell's |

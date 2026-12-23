@@ -7,6 +7,9 @@
 //!   (`NSApplicationDidBecomeActiveNotification`): the user clicked the
 //!   client in the Dock or went to it with the keyboard
 //!   ([`on_became_active`]).
+//! - **The resizing of a window** (`NSWindowDidResizeNotification`, and the
+//!   ends of a drag of an edge), where the window of a popped-out stream is
+//!   told its proportions again ([`on_resizing`]).
 //! - **Staying awake** during a call (`NSProcessInfo`'s activities), which
 //!   also keeps the system from slowing a client down that has no window
 //!   on the screen ([`StayAwake`]).
@@ -28,10 +31,14 @@ use core::ptr::NonNull;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2_app_kit::NSApplicationDidBecomeActiveNotification;
+use objc2_app_kit::{
+    NSApplicationDidBecomeActiveNotification, NSWindow, NSWindowDidEndLiveResizeNotification,
+    NSWindowDidResizeNotification, NSWindowWillStartLiveResizeNotification,
+};
 use objc2_core_graphics::{CGDirectDisplayID, CGError, CGGetActiveDisplayList};
 use objc2_foundation::{
-    NSActivityOptions, NSNotification, NSNotificationCenter, NSProcessInfo, NSString,
+    NSActivityOptions, NSNotification, NSNotificationCenter, NSNotificationName, NSProcessInfo,
+    NSString,
 };
 
 use parties_core::video::{CoreVideoBuffer, PixelBuffer};
@@ -70,25 +77,76 @@ pub fn drawn_buffer(picture: &PixelBuffer) -> Option<DrawnBuffer> {
     Some(unsafe { DrawnBuffer::retain(buffer.as_ptr().cast()) })
 }
 
-/// Calls `then` each time the client becomes the application in front, on
-/// the main thread, for as long as the process lives.
-pub fn on_became_active(then: impl Fn() + Send + Sync + 'static) {
-    let block = RcBlock::new(move |_: NonNull<NSNotification>| then());
+/// Calls `then` with each notification called `name`, on the thread that
+/// posts it, until the observer that is returned is taken back.
+fn observe(
+    name: &NSNotificationName,
+    then: impl Fn(&NSNotification) + Send + Sync + 'static,
+) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+    let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
+        // SAFETY: the center gives the block a notification that lives for
+        // the length of the call, and nothing keeps the reference.
+        then(unsafe { notification.as_ref() });
+    });
     // SAFETY: no object and no queue are given, so nothing can be of a
     // wrong type; the block may be sent to another thread, because what it
-    // holds may (`Send + Sync`); and it is copied by the center. AppKit
-    // posts this notification on the main thread, and without a queue the
-    // block runs where it is posted.
-    let observer = unsafe {
+    // holds may (`Send + Sync`); and it is copied by the center.
+    unsafe {
         NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(NSApplicationDidBecomeActiveNotification),
+            Some(name),
             None,
             None,
             &block,
         )
-    };
+    }
+}
+
+/// Calls `then` each time the client becomes the application in front, on
+/// the main thread, where AppKit posts this, for as long as the process
+/// lives.
+pub fn on_became_active(then: impl Fn() + Send + Sync + 'static) {
+    // SAFETY: a constant of AppKit, set before the program starts and never
+    // changed.
+    let name = unsafe { NSApplicationDidBecomeActiveNotification };
     // Never taken back: the center keeps the observer.
-    drop(observer);
+    drop(observe(name, move |_| then()));
+}
+
+/// Something that is called with notifications for as long as this lives.
+pub struct Observer(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        // SAFETY: the object is the one the center returned for its
+        // observer, and it is taken back here and nowhere else.
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver((*self.0).as_ref()) };
+    }
+}
+
+/// Calls `then` with a window of the client as the user takes hold of one
+/// of its edges, each time its size has changed, and as they let go. AppKit
+/// posts all of it on the main thread. It tells its observers in the order
+/// they came: those of a window that is there already, its delegate among
+/// them, before this one.
+#[must_use = "the windows are watched for as long as the observers live"]
+pub fn on_resizing(then: fn(&NSWindow)) -> [Observer; 3] {
+    // SAFETY: three constants of AppKit, set before the program starts and
+    // never changed.
+    let names = unsafe {
+        [
+            NSWindowWillStartLiveResizeNotification,
+            NSWindowDidResizeNotification,
+            NSWindowDidEndLiveResizeNotification,
+        ]
+    };
+    names.map(|name| {
+        Observer(observe(name, move |notification| {
+            let window = notification.object();
+            if let Some(window) = window.as_deref().and_then(|it| it.downcast_ref()) {
+                then(window);
+            }
+        }))
+    })
 }
 
 /// The computer stays awake for as long as this lives.

@@ -10,6 +10,7 @@
 //! | [`notifications`] | The notifications of the system |
 //! | [`native`] | The few calls that have no safe wrapper |
 //! | [`relaunch`] | The start of the new client once this one has ended |
+//! | [`stream_window`] | The window of a popped-out stream, kept in the proportions of its picture |
 //! | [`tools`] | Running a program of the system, with an end to the waiting |
 //!
 //! Some of it is the system's to give to a **bundle** (`Parties.app`) only:
@@ -26,4 +27,5 @@ pub mod launch_agent;
 pub mod native;
 pub mod notifications;
 pub mod relaunch;
+pub mod stream_window;
 pub mod tools;

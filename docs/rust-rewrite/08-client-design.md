@@ -2432,11 +2432,13 @@ has four parts, three of them pure:
   (`WindowOptions::always_on_top`, `no_activate`, `position`); once it
   is open, a press on it is a press on any window and may give it the
   focus. A resize by an edge keeps no proportions in the toolkit, so
-  that one thing is the platform shell's (`window::HoldShape`, on
-  Windows in `apps/parties-desktop/src/os/windows/win32.rs`): a second
+  that one thing is the platform shell's (`window::HoldShape`). On
+  Windows (`apps/parties-desktop/src/os/windows/win32.rs`) a second
   window procedure answers `WM_SIZING` in the proportions of the
-  picture. **Not seen in a window**: built, and tested as far as a tree
-  without a window and a message-only window go.
+  picture. **Not seen in a window** there: built, and tested as far as a
+  tree without a window and a message-only window go. On macOS
+  (`src/os/macos/stream_window.rs`) AppKit keeps the proportions, and
+  the shell tells them to it again at every step of a drag (section 7).
 - **The pictures of a stream that is not in view are not taken; the
   stream stays watched.** The wish has two parts
   (`route::video::stream_wish`). The stream on show is watched for as
@@ -3302,7 +3304,8 @@ at 200%.
 
 `apps/parties-desktop` is the Windows column, without sleep inhibit, and of
 the macOS column what `src/os/macos` has: the menu bar icon, the keys, the
-links, the start at sign-in, the notifications and the keychain. The
+links, the start at sign-in, the notifications, the keychain and the
+proportions of a popped-out stream. The
 window, its lights and the pages up to the settings were looked at on a Mac
 once (2026-12-22); the menu bar icon, the Dock, the keys, the links, the
 notifications and the microphone were not yet. The updater of both is
@@ -3351,6 +3354,27 @@ implementations. What the table leaves open and the shell settles:
     second. The toolkit also answers the end of the session with "not
     now" before it closes, so the user may have to sign out twice; that
     is its to change.
+  - *The window of a popped-out stream* keeps its proportions through
+    `contentAspectRatio`, `contentMinSize` and `contentMaxSize`, which are
+    about the picture and leave a title bar out. AppKit forgets the first
+    of them whenever the toolkit's window sets its steps of resizing or
+    its style, and winit does one or the other as a drag begins, at each
+    step of it and as it ends; so the shell says all three again at each
+    of these. The narrowest and the widest width are pixels, as on
+    Windows, and become points by the scale of the screen the window is
+    on. AppKit makes whole points of a size, so the proportions are right
+    to within a point. A window pulled by its right edge grows upwards and
+    downwards alike, and so for each edge; on Windows its top stays.
+    Tried on a Mac with a screen of two pixels to a point (2026-12-23,
+    [spike 002](../spikes/002-macos-window-proportions.md)): the client's
+    own window, dragged by AppKit's own loop with events the program sent
+    to itself. **Not tried**: a drag with the pointer of a user, a screen
+    of one pixel to a point, a move between two screens, and Macs of
+    Intel. AppKit took hold of the right edge of such a window up to three
+    points inside of it. The zones the window draws for its edges are six
+    points wide and start nothing themselves on macOS, where the toolkit
+    has no way to: by the code, a press on their inner half does nothing,
+    under a pointer that says it would.
   - *The Dock.* Going to the client, in the Dock or from the keyboard,
     brings a window back that was closed to the menu bar.
   - *The icon in the menu bar* is made once the event loop runs, because

@@ -13,8 +13,10 @@
 //! toast, the speakers), and the tests of this crate do not. What is pure
 //! in them (the commands of the registry, the mapping of keys, the menu's
 //! events, the picture of the icon) is tested next to it. The exceptions are
-//! what macOS starts at sign-in and how it installs an update: both work on
-//! files, and their tests give them files of their own.
+//! three of macOS: what it starts at sign-in and how it installs an update,
+//! which work on files, and their tests give them files of their own; and
+//! the window of a popped-out stream, whose test (`tests/stream_window.rs`)
+//! puts windows of its own on the desktop, wholly transparent.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -283,12 +285,16 @@ impl WindowControl for SystemWindow {
 /// `None` on a system that has no such thing yet.
 #[must_use]
 pub fn hold_shape() -> Option<HoldShape> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
+        #[cfg(target_os = "macos")]
+        use macos::stream_window as shell;
         use parties_ui::model::PopOutPlace;
+        #[cfg(windows)]
+        use windows::win32 as shell;
         Some(Arc::new(|window, proportions| {
             window.is_some_and(|window| {
-                if !windows::win32::hold_shape(
+                if !shell::hold_shape(
                     window,
                     proportions,
                     PopOutPlace::MIN_WIDTH,
@@ -300,7 +306,7 @@ pub fn hold_shape() -> Option<HoldShape> {
             })
         }))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         None
     }

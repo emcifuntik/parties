@@ -39,6 +39,12 @@ missing_safety_doc = "deny"
 name = "parties"
 path = "src/main.rs"
 
+# AppKit gives a window to the main thread only, where the test harness runs
+# nothing.
+[[test]]
+name = "stream_window"
+harness = false
+
 [features]
 default = ["av1-asm"]
 # The assembly routines of the software AV1 decoder. Without them a
@@ -149,10 +155,11 @@ tauri-winrt-notification = "0.7"
 [target.'cfg(target_os = "macos")'.dependencies]
 # The system through the bindings the tray and the file dialogs already
 # bring (MIT, or Zlib OR Apache-2.0 OR MIT), for `src/os/macos`: the
-# application among the others, the languages and whether this is a bundle;
+# application among the others, the window of a popped-out stream, the
+# languages and whether this is a bundle;
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSLocale", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "block2"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSGeometry", "NSLocale", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "block2", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "objc2-core-foundation"] }
 # the keys that are down, and the screens;
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
 # the notifications of the system, and the callbacks they answer through;
@@ -185,3 +192,8 @@ parties-server = { path = "../../crates/parties-server" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # A directory per test for the data directory and the server's data.
 tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# What the test of the stream's window makes its windows and its drags with.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSScreen"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSRunLoop"] }
