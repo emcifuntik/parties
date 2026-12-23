@@ -20,30 +20,19 @@
 //! ([`mention_rows`]), and turns a message that is being changed back
 //! into what the composer shows ([`composed`]).
 //!
-//! # Pictures
-//!
-//! A file of a message that says it is an image, and is short enough
-//! ([`preview_candidate`]), is drawn as a picture once the driver has made
-//! a small copy of it ([`Previews`](super::super::source::Previews)); until
-//! then its frame is empty, and a file that turned out to be no picture is
-//! a file card like any other file. Only the newest images of a chat are
-//! candidates ([`preview_hashes`]).
-//!
-//! That is what "Show images in chat" does while it is on. Off, an image
-//! is a file card that offers to show it, and only the images the user
-//! asked for are pictures ([`ImagePolicy`]).
+//! The pictures of images are in [`images`].
 
-use std::collections::BTreeSet;
+mod images;
 
 use parties_core::{
-    ChatError, ChatMessage, ChatReaction, Delivery as Sent, PictureHash, TransferKind,
-    TransferStatus,
+    ChatError, ChatMessage, ChatReaction, Delivery as Sent, TransferKind, TransferStatus,
 };
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, system_notice};
 
+use self::images::{DrawnImages, attachment_row};
+pub(in crate::live) use self::images::{ImagePolicy, preview_candidate, preview_files};
 use super::super::effect::Draft;
-use super::super::limits::{MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PREVIEWS};
 use super::super::source::{ChatData, PartyData, Sources, TransferData};
 use super::super::text;
 use super::super::view::{Drawer, Picked, ViewState};
@@ -51,10 +40,10 @@ use super::admin::resolve;
 use super::party::PartyView;
 use crate::l10n::{Part, split_stressed, stressed};
 use crate::model::{
-    Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind,
-    MentionPicker, MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction,
-    ReplyDraft, ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload, UserId,
-    mention_order, name_matches,
+    Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind, MentionPicker,
+    MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction, ReplyDraft,
+    ReplyReference, RoleId, SystemLine, SystemPart, Transfer, Upload, UserId, mention_order,
+    name_matches,
 };
 use crate::msg;
 
@@ -62,13 +51,6 @@ use crate::msg;
 /// protocol gives it no place of its own: the flag of the message is what
 /// notifies.
 pub(in crate::live) const EVERYONE_TEXT: &str = "@everyone";
-
-/// The media types whose files the window shows as pictures: the ones a
-/// server finds in the content of a file, and the ones the window can
-/// decode. What the file really is, is read from its bytes once they are
-/// here.
-pub(in crate::live) const PREVIEW_MEDIA_TYPES: [&str; 4] =
-    ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// The reactions of a message the window draws, in the order they were
 /// first used: every one somebody still holds, whatever its emoji. A
@@ -323,125 +305,6 @@ pub(in crate::live) fn mention_rows(
     rows
 }
 
-/// The hash a file of a message is known by when the window may show it
-/// as a picture: it says it is an image of a kind the window decodes, it
-/// is not longer than the window fetches by itself, and its record names
-/// a file. What the server says about the file decides only whether it is
-/// fetched; what it is, is read from its bytes.
-pub(in crate::live) fn preview_candidate(attachment: &v2::Attachment) -> Option<PictureHash> {
-    let image = PREVIEW_MEDIA_TYPES.contains(&attachment.media_type.as_str());
-    let fits = attachment.size != 0 && attachment.size <= MAX_PREVIEW_FILE_BYTES;
-    (image && fits && attachment.id != 0)
-        .then(|| PictureHash::from_slice(&attachment.sha512))
-        .flatten()
-}
-
-/// Which images of a party the window shows as pictures: all of them, by
-/// themselves, as "Show images in chat" has it, or only the ones the user
-/// asked for.
-#[derive(Clone, Copy, Debug)]
-pub(in crate::live) struct ImagePolicy<'a> {
-    /// The setting is on: an image is fetched and shown without being
-    /// asked for.
-    pub by_themselves: bool,
-    /// The party the chat is in.
-    pub party: u64,
-    /// What the user asked to see ([`ViewState::revealed`]).
-    pub asked: &'a [(u64, PictureHash)],
-}
-
-impl<'a> ImagePolicy<'a> {
-    /// The policy for the chats of `party`, from the setting and from what
-    /// the user asked to see.
-    pub fn of(sources: &Sources, view: &'a ViewState, party: u64) -> Self {
-        Self {
-            by_themselves: sources.client.settings.appearance.show_chat_images,
-            party,
-            asked: &view.revealed,
-        }
-    }
-
-    /// Whether the image with this hash is shown as a picture.
-    fn shows(&self, hash: &PictureHash) -> bool {
-        self.by_themselves || self.asked.contains(&(self.party, *hash))
-    }
-}
-
-/// The images of a chat that are shown as pictures, newest first, each
-/// file once: at most [`MAX_SHOWN_PREVIEWS`].
-pub(in crate::live) fn preview_files<'a>(
-    chat: &'a ChatData,
-    policy: &ImagePolicy<'_>,
-) -> Vec<(PictureHash, &'a v2::Attachment)> {
-    let mut seen = BTreeSet::new();
-    chat.newest_first()
-        .flat_map(|row| &row.attachments)
-        .filter_map(|file| Some((preview_candidate(file)?, file)))
-        .filter(|(hash, _)| policy.shows(hash))
-        .filter(|(hash, _)| seen.insert(*hash))
-        .take(MAX_SHOWN_PREVIEWS)
-        .collect()
-}
-
-/// The hashes of [`preview_files`].
-fn preview_hashes(chat: &ChatData, policy: &ImagePolicy<'_>) -> BTreeSet<PictureHash> {
-    preview_files(chat, policy)
-        .into_iter()
-        .map(|(hash, _)| hash)
-        .collect()
-}
-
-/// A file of a message as the panel draws it: a picture when it is one of
-/// the images that are shown (`shown`) and its picture is there or on its
-/// way; a file card otherwise. `offered` says that images are not shown by
-/// themselves: the card of one that could be shown then offers to.
-fn attachment_row(
-    data: &PartyData,
-    attachment: &v2::Attachment,
-    shown: &BTreeSet<PictureHash>,
-    offered: bool,
-) -> Attachment {
-    let id = attachment.id;
-    let name = attachment.name.clone();
-    let size = text::size(attachment.size);
-    let download = download_of(data, id).map_or(Transfer::Idle, transfer_state);
-    let candidate = preview_candidate(attachment);
-    let picture = candidate
-        .filter(|hash| shown.contains(hash))
-        .map(|hash| data.previews.get(&hash));
-    match picture {
-        // On its way: the frame is there, so that nothing moves when the
-        // picture arrives.
-        Some(None) => Attachment::Image {
-            id,
-            name,
-            size,
-            picture: None,
-            download,
-        },
-        Some(Some(Some(picture))) => Attachment::Image {
-            id,
-            name,
-            size,
-            picture: Some(picture.clone()),
-            download,
-        },
-        // No image, too long, too old, not asked for, or not what it said
-        // it was.
-        None | Some(Some(None)) => Attachment::File {
-            id,
-            // What the party found in the file, before its name.
-            kind: FileKind::of(&name, &attachment.media_type),
-            name,
-            size,
-            download,
-            // One that was asked for and turned out to be no picture is
-            // not offered again.
-            can_show: offered && candidate.is_some() && picture.is_none(),
-        },
-    }
-}
-
 /// How far a file is, as the window says it.
 fn transfer_state(transfer: &TransferData) -> Transfer {
     match &transfer.status {
@@ -596,14 +459,13 @@ pub(in crate::live) fn why_not_sent(
     text::not_sent_text(error, slow_mode, timed_out)
 }
 
-/// One message of the window as the panel draws it. `shown` are the
-/// images of the chat that are drawn as pictures, and `offered` says that
-/// the others offer to be. `why` says why one was not delivered.
+/// One message of the window as the panel draws it. `images` are the
+/// images of the chat that are drawn as pictures. `why` says why one was
+/// not delivered.
 fn message_row(
     data: &PartyData,
     message: &ChatMessage,
-    shown: &BTreeSet<PictureHash>,
-    offered: bool,
+    images: &DrawnImages,
     why: &dyn Fn(&ChatError) -> String,
 ) -> Message {
     let author = author_name(data, message.author_id);
@@ -620,7 +482,7 @@ fn message_row(
         attachments: message
             .attachments
             .iter()
-            .map(|attachment| attachment_row(data, attachment, shown, offered))
+            .map(|attachment| attachment_row(data, attachment, &message.delivery, images))
             .collect(),
         reactions: shown_reactions(message)
             .map(|reaction| Reaction {
@@ -659,7 +521,7 @@ pub(in crate::live) fn items(
     now_ms: i64,
 ) -> Vec<ChatItem> {
     let mut items = Vec::with_capacity(chat.messages.len() + 4);
-    let shown = preview_hashes(chat, images);
+    let images = DrawnImages::of(chat, images);
     let mut day = None;
     let mut ruled = read_line.is_none();
     for message in chat.messages.values() {
@@ -668,13 +530,9 @@ pub(in crate::live) fn items(
                 Some(line) => ChatItem::System(line),
                 None => continue,
             },
-            None => ChatItem::from(message_row(
-                data,
-                message,
-                &shown,
-                !images.by_themselves,
-                &|error| why_not_sent(data, chat.channel_id, error, now_ms),
-            )),
+            None => ChatItem::from(message_row(data, message, &images, &|error| {
+                why_not_sent(data, chat.channel_id, error, now_ms)
+            })),
         };
         let at = sent_at(message);
         if day != Some(text::day_of(at)) {

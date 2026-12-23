@@ -5,20 +5,13 @@
 | Version | |
 |---|---|
 | 2.x | The latest release gets security fixes. So far there are only test versions (`-beta`): the newest of them gets the fixes |
-| 0.1.x, in the branch `legacy` | Replaced by 2.0 |
-
-> **For the owner to fill in before the first release:** whether 0.1.x still
-> gets security fixes, and until when.
+| 0.1.x, in the branch `legacy` | No security fixes. Replaced by 2.0 |
 
 ## Reporting a vulnerability
 
 Please do not open a public issue. Report it privately on GitHub: the
 **Security** tab of this repository, then **Report a vulnerability**. Only
 the maintainers see the report.
-
-> **For the owner:** this works once private vulnerability reporting is
-> switched on (Settings → Advanced Security). Until then the button is
-> missing.
 
 What helps:
 
@@ -32,13 +25,10 @@ other people, and do not read or keep their data.
 
 ## What to expect
 
-We read the report, tell you whether we can reproduce it, and discuss the fix
-and the publication with you in the report itself. A fixed vulnerability is
-published as a security advisory of this repository, with your name if you
-want it there. There is no bug bounty.
-
-> **For the owner to fill in, or to remove:** within how many days a report is
-> answered. No time has been agreed on, so none is promised.
+We answer a report within 7 days. We tell you whether we can reproduce it, and
+discuss the fix and the publication with you in the report itself. A fixed
+vulnerability is published as a security advisory of this repository, with
+your name if you want it there. There is no bug bounty.
 
 ## What is in scope
 

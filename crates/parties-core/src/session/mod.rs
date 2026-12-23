@@ -831,12 +831,12 @@ impl SessionHandle {
     /// [`MAX_INLINE_LEN`](crate::limits::MAX_INLINE_LEN) bytes is fetched
     /// this way; anything longer is [`InlineLookup::Unavailable`] at once,
     /// and so is a record without an id or a SHA-512. The bytes handed out
-    /// are the whole file with the hash of the record. What they are is
-    /// for the caller to find out from the bytes: the media type and the
-    /// name of the record are what a server says.
+    /// are the whole file with the hash of the record; what they are, the
+    /// caller finds out from them and not from what the record says.
     ///
-    /// Asking fetches. A caller asks only for what is on show, so that
-    /// nothing is fetched for a channel nobody looks at.
+    /// Asking fetches. A caller asks only for what is on show, and only once
+    /// a message of the server names it: until then the server refuses it,
+    /// and that is remembered ([`INLINE_RETRY_AFTER`](crate::limits::INLINE_RETRY_AFTER)).
     #[must_use]
     pub fn inline_attachment(&self, attachment: &v2::Attachment) -> InlineLookup {
         let Some(hash) = PictureHash::from_slice(&attachment.sha512) else {

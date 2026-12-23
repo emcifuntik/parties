@@ -541,4 +541,4 @@ Known limits of the 1.5 fixes, left for the rewrite or a later patch:
 | Pre-authentication abuse tests with the test kit: connection floods, slow handshakes, oversize frames, stream floods | Phase 1 |
 | Dependency audit and licence checks in CI (`deny.toml`, `.github/workflows/supply-chain.yml`) | Phase 0 onward |
 | Independent security review of protocol and server | Before public launch |
-| Published disclosure policy (`SECURITY.md`) | Written 2026-12-22; three lines in it are the owner's to fill in before public launch |
+| Published disclosure policy (`SECURITY.md`) | Written 2026-12-22, completed by the owner 2026-12-23: 0.1.x gets no security fixes, reports come in privately on GitHub and are answered within 7 days |

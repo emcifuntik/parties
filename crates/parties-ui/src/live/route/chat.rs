@@ -41,10 +41,10 @@
 //! # The pictures of images
 //!
 //! Which images the window wants pictures of is a wish the driver follows
-//! ([`wanted_previews`]): the newest images of the chat on show, and none
-//! while the chat is not what the window draws or the window is not on the
-//! screen. Asking for a picture makes the engine fetch the file, so
-//! nothing is fetched for a channel nobody looks at.
+//! ([`wanted_previews`]): the newest images of the chat on show that the
+//! party has a message for, and none while the window does not draw the
+//! chat or is not on the screen. Asking for a picture makes the engine
+//! fetch the file: nothing is fetched for a channel nobody looks at.
 //!
 //! With "Show images in chat" off the wish holds only the images the user
 //! asked to see ([`Command::ShowImage`], [`ViewState::revealed`]): nothing
@@ -124,11 +124,11 @@ fn drawn(view: &ViewState, data: &PartyData) -> bool {
 }
 
 /// The images whose pictures the window wants: the newest images of the
-/// chat on show, newest first, each file once; with "Show images in chat"
-/// off, only those of them the user asked to see. None while the chat is
-/// not what the window draws, or the window is not on the screen: nothing
-/// is fetched for what nobody can see. A window behind another one is on
-/// the screen.
+/// chat on show that a delivered message names, newest first, each file
+/// once; with "Show images in chat" off, only those the user asked to see.
+/// None while the chat is not what the window draws, or the window is not
+/// on the screen (behind another one it is): nothing is fetched for what
+/// nobody can see.
 pub fn wanted_previews(view: &ViewState, sources: &Sources) -> Vec<WantedPreview> {
     let Some((chat, session, Some(window))) = shown(view, sources) else {
         return Vec::new();
