@@ -1,0 +1,465 @@
+//! "Join a party": the dialog that Home opens for a join code.
+//!
+//! It lies over the window in the layer of [`super::dialog`], and is as
+//! high as what it shows ([`size`]): no room is kept for a line that is
+//! not there.
+//!
+//! The dialog has the one field of the window a join code is pasted into:
+//! a join code, or the `parties://` link that is another spelling of one.
+//! Home's "Join with a code" opens it empty, with the caret in the field.
+//! A join code holds the party's address, the hash of its key and the
+//! secret that admits, so there is nothing else to type. Under the field
+//! the dialog says what the text holds, read from the text alone and
+//! before anything is sent ([`JoinHolds`]): where it leads, and that a
+//! server with another key is refused; or what is wrong with it, a typing
+//! mistake above all. Then, once the party answered, that it did; and its
+//! name, when a key the client trusts signed the answer. Asking the party
+//! is the work of the client core: the fixture core only accepts or
+//! refuses the code.
+
+use lurq::{
+    components::{Column, Rect, Row, Spacer},
+    layout::{Alignment, layout_kind::Justify},
+};
+
+use super::{
+    control::{Said, control, filled},
+    icon::{Icon, icon},
+    surface::{FILL, sentence, surfaced},
+};
+use crate::{
+    commands::Command,
+    model::{JoinDialog, JoinHolds, JoinServer},
+    msg,
+    theme::{
+        Animated, TextRole, Tokens,
+        tokens::RADIUS_CONTROL,
+        typography::{paragraph, text, text_input},
+    },
+    view_model::ShellModel,
+};
+
+/// Width of the dialog.
+const WIDTH: f32 = 500.0;
+/// The dot in front of the line of the party, and the gap after it.
+const SERVER_DOT: f32 = 8.0;
+const SERVER_DOT_GAP: f32 = 8.0;
+/// Padding inside the dialog.
+const PADDING: f32 = 24.0;
+/// Height of a field and of a button.
+const FIELD: f32 = 40.0;
+const BUTTON: f32 = 36.0;
+/// A line of what the code holds: where it leads, the line about the key,
+/// the hint under an empty field.
+const HOLDS_LINE: f32 = 17.0;
+/// A sentence of what the code holds that may take two lines of caption
+/// text (16 px each): what is wrong with the text, and what a code without
+/// a secret does.
+const HOLDS_PARAGRAPH: f32 = 32.0;
+/// The line of the party, and the two lines of a refusal.
+const SERVER_LINE: f32 = 16.0;
+const REFUSAL_LINE: f32 = 17.0;
+const REFUSAL: f32 = 2.0 * REFUSAL_LINE;
+/// The space above the line of the party and above a refusal, each of
+/// which is only there when it says something.
+const OPTIONAL_GAP: f32 = 8.0;
+/// Heights of the lines and spaces that are always there, from the top
+/// padding to the bottom one: the title (20) and the line under it (17),
+/// the label (16) and field of the code, what the code holds (counted
+/// apart), the label and field of the name, the line about codes (16) and
+/// the buttons, with the spaces between them.
+const ALWAYS: f32 = PADDING
+    + 20.0
+    + 8.0
+    + 17.0
+    + 21.0
+    + 16.0
+    + 6.0
+    + FIELD
+    + 10.0
+    + 14.0
+    + 16.0
+    + 6.0
+    + FIELD
+    + 18.0
+    + 16.0
+    + 20.0
+    + BUTTON
+    + PADDING;
+
+/// The size of the dialog for `dialog`: as high as the lines it shows.
+pub(crate) fn size(dialog: &JoinDialog) -> (f32, f32) {
+    let server = if shows_server(&dialog.server) {
+        OPTIONAL_GAP + SERVER_LINE
+    } else {
+        0.0
+    };
+    let refusal = if dialog.error.is_some() {
+        OPTIONAL_GAP + REFUSAL
+    } else {
+        0.0
+    };
+    (
+        WIDTH,
+        ALWAYS + holds_height(&dialog.holds) + server + refusal,
+    )
+}
+
+/// Height of what the code holds: one line for an empty field and an
+/// unfinished code, the sentence of what is wrong, and for a whole code the
+/// line of where it leads and the one about the key, with the sentence of a
+/// code without a secret under them.
+fn holds_height(holds: &JoinHolds) -> f32 {
+    match holds {
+        JoinHolds::Nothing | JoinHolds::Unfinished => HOLDS_LINE,
+        JoinHolds::Invalid { .. } => HOLDS_PARAGRAPH,
+        JoinHolds::Party { admits: true, .. } => 2.0 * HOLDS_LINE,
+        JoinHolds::Party { admits: false, .. } => 2.0 * HOLDS_LINE + HOLDS_PARAGRAPH,
+    }
+}
+
+/// Whether the line of the party says something: not before the field
+/// names a party.
+const fn shows_server(server: &JoinServer) -> bool {
+    !matches!(server, JoinServer::Unknown)
+}
+
+fn label(tokens: &Tokens, content: &str) -> Row {
+    Row::new()
+        .height(16.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Control, tokens.text_secondary, content))
+}
+
+/// A text field of the dialog over `value`, with the ids of the field and
+/// of its text input, and its label.
+fn field(
+    tokens: &Tokens,
+    (id, input_id, label): (&'static str, &'static str, &str),
+    glyph: Option<Icon>,
+    role: TextRole,
+    placeholder: &str,
+    value: lurq::core::Signal<String>,
+) -> Row {
+    let mut field = surfaced!(
+        Row::new()
+            .id(id)
+            .width(FILL)
+            .height(FIELD)
+            .padding_horizontal(12.0)
+            .spacing(10.0)
+            .align_items(Alignment::Center),
+        tokens.field
+    );
+    if let Some(glyph) = glyph {
+        field = field.child(icon(glyph, 15.0, tokens.text_muted));
+    }
+    let text_input = text_input(role, tokens.text, tokens.text_faint, value)
+        .id(input_id)
+        .called(label)
+        // The dialog opens to have a code pasted into it.
+        .autofocus(id == "join-code")
+        .placeholder(placeholder)
+        .caret_color(tokens.accent)
+        .selection_color(tokens.accent_line)
+        .flex(1.0);
+    field.child(text_input)
+}
+
+/// One line of what the code holds: a glyph and a sentence.
+fn holds_line(tokens: &Tokens, id: &'static str, glyph: Icon, content: &str) -> Row {
+    Row::new()
+        .width(FILL)
+        .min_height(HOLDS_LINE)
+        .spacing(8.0)
+        .align_items(Alignment::Center)
+        .child(icon(glyph, 13.0, tokens.text_muted))
+        .child(
+            paragraph(TextRole::Caption, tokens.text_secondary, content)
+                .id(id)
+                .flex(1.0),
+        )
+}
+
+/// What the text in the field holds, read from the text alone: shown
+/// before anything is sent.
+fn holds(tokens: &Tokens, holds: &JoinHolds) -> Column {
+    let column = Column::new()
+        .id("join-holds")
+        .width(FILL)
+        .min_height(holds_height(holds));
+    match holds {
+        JoinHolds::Nothing => column.child(sentence(
+            HOLDS_LINE,
+            paragraph(TextRole::Caption, tokens.text_muted, msg::join_code_hint()).id("join-hint"),
+        )),
+        JoinHolds::Unfinished => column.child(sentence(
+            HOLDS_LINE,
+            paragraph(TextRole::Caption, tokens.text_muted, msg::join_unfinished()).id("join-hint"),
+        )),
+        JoinHolds::Invalid { reason } => column.child(
+            Row::new()
+                .width(FILL)
+                .min_height(HOLDS_PARAGRAPH)
+                .spacing(7.0)
+                .child(
+                    Row::new()
+                        .height(HOLDS_LINE)
+                        .align_items(Alignment::Center)
+                        .child(icon(Icon::Warning, 13.0, tokens.danger_icon)),
+                )
+                .child(
+                    paragraph(TextRole::Caption, tokens.danger_label, reason)
+                        .id("join-invalid")
+                        .flex(1.0),
+                ),
+        ),
+        JoinHolds::Party { address, admits } => {
+            let column = column
+                .child(holds_line(
+                    tokens,
+                    "join-leads",
+                    Icon::Globe,
+                    &msg::join_leads_to(address),
+                ))
+                .child(holds_line(
+                    tokens,
+                    "join-key",
+                    Icon::ShieldCheck,
+                    JoinHolds::key_line(),
+                ));
+            if *admits {
+                column
+            } else {
+                column.child(
+                    Row::new()
+                        .width(FILL)
+                        .min_height(HOLDS_PARAGRAPH)
+                        .spacing(8.0)
+                        .child(
+                            Row::new()
+                                .height(HOLDS_LINE)
+                                .align_items(Alignment::Center)
+                                .child(icon(Icon::Info, 13.0, tokens.text_muted)),
+                        )
+                        .child(
+                            paragraph(
+                                TextRole::Caption,
+                                tokens.text_secondary,
+                                JoinHolds::address_only_line(),
+                            )
+                            .id("join-address-only")
+                            .flex(1.0),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+/// What the party the code names answered, in one line: that somebody
+/// answers; and the party's name, when its pinned key signed the answer.
+/// `None` before the field names a party: the line is not there.
+fn server_line(tokens: &Tokens, server: &JoinServer) -> Option<Row> {
+    let row = Row::new()
+        .height(SERVER_LINE)
+        .spacing(SERVER_DOT_GAP)
+        .align_items(Alignment::Center);
+    let (dot, line) = match server {
+        // No party is named yet: the line is not there.
+        JoinServer::Unknown => return None,
+        JoinServer::NotAsked => (tokens.text_faint, msg::join_nothing_sent().to_owned()),
+        JoinServer::Looking => (tokens.idle, msg::join_looking().to_owned()),
+        // Nobody vouches for what was answered: none of it is shown. The
+        // code names its key by a hash, which the handshake of "Join"
+        // checks before anything is sent.
+        JoinServer::Answers => (tokens.idle, msg::join_answers().to_owned()),
+        JoinServer::Found {
+            name,
+            online,
+            needs_code,
+        } => (
+            // Only an answer the pinned key of a saved party signed gets
+            // here.
+            tokens.online,
+            [
+                Some(name.clone()),
+                // A party may keep how many are there to its members.
+                online.map(msg::home_online_count),
+                needs_code.then(|| msg::join_needs_code().to_owned()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" \u{b7} "),
+        ),
+        JoinServer::Unreachable => (tokens.do_not_disturb, msg::join_unreachable().to_owned()),
+    };
+    Some(
+        row.child(
+            Rect::new(SERVER_DOT, SERVER_DOT)
+                .rounded(SERVER_DOT / 2.0)
+                .background(dot),
+        )
+        .child(text(TextRole::Caption, tokens.text_secondary, &line).id("join-server")),
+    )
+}
+
+/// The two lines of a refusal: why, and what to do about it.
+fn refusal(tokens: &Tokens, error: &str) -> Column {
+    Column::new()
+        .id("join-error")
+        .width(FILL)
+        .height(REFUSAL)
+        .child(
+            Row::new()
+                .height(REFUSAL_LINE)
+                .spacing(7.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Warning, 13.0, tokens.danger_icon))
+                .child(text(TextRole::Caption, tokens.danger_label, error).id("join-error-text")),
+        )
+        .child(
+            Row::new()
+                .height(REFUSAL_LINE)
+                .align_items(Alignment::Center)
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_muted,
+                    msg::join_ask_for_new(),
+                )),
+        )
+}
+
+/// What the dialog holds.
+pub(crate) fn content(tokens: &Tokens, model: &ShellModel, dialog: &JoinDialog) -> Column {
+    let hover = tokens.control_hover.fill;
+    let mut column = Column::new()
+        .width(FILL)
+        .padding(PADDING)
+        .child(text(TextRole::HeadingPage, tokens.text, msg::join_title()))
+        .child(Spacer::new().height(8.0))
+        .child(
+            Row::new()
+                .height(17.0)
+                .align_items(Alignment::Center)
+                .child(text(TextRole::Detail, tokens.text_muted, msg::join_hint())),
+        )
+        .child(Spacer::new().height(21.0))
+        .child(label(tokens, msg::join_code_label()))
+        .child(Spacer::new().height(6.0))
+        .child(field(
+            tokens,
+            ("join-code", "join-code-input", msg::join_code_label()),
+            Some(Icon::Ticket),
+            TextRole::CodeBody,
+            msg::join_placeholder(),
+            model.join_code_dialog_signal(),
+        ))
+        .child(Spacer::new().height(10.0))
+        .child(holds(tokens, &dialog.holds));
+    // The line of the party and a refusal are there only when they say
+    // something; no room is kept for them otherwise.
+    if let Some(line) = server_line(tokens, &dialog.server) {
+        column = column.child(Spacer::new().height(OPTIONAL_GAP)).child(line);
+    }
+    if let Some(error) = dialog.error.as_deref() {
+        column = column
+            .child(Spacer::new().height(OPTIONAL_GAP))
+            .child(refusal(tokens, error));
+    }
+    column
+        .child(Spacer::new().height(14.0))
+        .child(label(tokens, msg::join_name_label()))
+        .child(Spacer::new().height(6.0))
+        .child(field(
+            tokens,
+            ("join-name", "join-name-input", msg::join_name_label()),
+            None,
+            TextRole::Body,
+            msg::join_name_placeholder(),
+            model.join_name_signal(),
+        ))
+        .child(Spacer::new().height(18.0))
+        .child(
+            Row::new()
+                .height(16.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Info, 13.0, tokens.text_muted))
+                .child(text(
+                    TextRole::Caption,
+                    tokens.text_secondary,
+                    msg::join_no_code(),
+                ))
+                .id("join-no-code"),
+        )
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .spacing(8.0)
+                .justify(Justify::End)
+                .child(
+                    surfaced!(
+                        control(tokens)
+                            .id("join-cancel")
+                            .height(BUTTON)
+                            .padding_horizontal(14.0)
+                            .align_items(Alignment::Center)
+                            .hover_tint(hover)
+                            .on_click(model.command(Command::CancelJoin)),
+                        tokens.control
+                    )
+                    .child(text(
+                        TextRole::LabelStrong,
+                        tokens.text,
+                        msg::common_cancel(),
+                    )),
+                )
+                .child(
+                    filled(tokens)
+                        .id("join-continue")
+                        .height(BUTTON)
+                        .padding_horizontal(16.0)
+                        .align_items(Alignment::Center)
+                        .rounded(RADIUS_CONTROL)
+                        .on_click(model.command(Command::ContinueJoin))
+                        .child(text(
+                            TextRole::LabelStrong,
+                            tokens.on_accent,
+                            msg::join_accept(),
+                        )),
+                ),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A join code is one piece of base64url with no groups and no fixed
+    /// start a person could go by: the field and the hint under it say
+    /// what to do and how long a code is, and show no pattern.
+    #[test]
+    fn the_empty_field_says_what_belongs_there_and_shows_no_pattern() {
+        assert_eq!(msg::join_placeholder(), "Paste a join code");
+        assert_eq!(
+            msg::join_code_hint(),
+            "A join code is about fifty characters long. Capitals matter."
+        );
+        for text in [
+            msg::join_placeholder(),
+            msg::join_code_hint(),
+            msg::join_unfinished(),
+            msg::join_answers(),
+        ] {
+            assert!(!text.contains("XXXX") && !text.contains("starts with"));
+            assert!(!text.contains("eighty") && !text.contains("groups"));
+        }
+        assert_eq!(
+            msg::join_answers(),
+            "A server answers at this address. Its key is checked when you join."
+        );
+    }
+}

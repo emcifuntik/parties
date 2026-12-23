@@ -1,8 +1,58 @@
-name: Client packages
+name: Release
 
-# Version 2 is on the branch feature/rust-rewrite, with the real file. GitHub
-# shows the button "Run workflow" only for a file on the default branch.
+# The file keeps its name, client-packages.yml, whatever it releases: Depot takes
+# a release from the workflow in this file alone (GITHUB_WORKFLOW in its
+# wrangler.toml), and the button for it hangs on the file of the same name on the
+# default branch.
+#
+# A release of Parties 2 (docs/architecture), started by hand: the client and the
+# server, of one version, with one approval and at the same time
+# (docs/architecture/11-quality-and-release.md, sections 5.2, 5.3 and 5.7).
+#
+# | What | Where it goes |
+# |---|---|
+# | The client: a signed installer for Windows, a signed and notarised disk image for each kind of Mac | Into Depot, where the clients update themselves from |
+# | The client and the server, under one tag, v<version> | Onto the page "Releases" |
+# | The image of the server | Into the registry of images |
+#
+# Nothing goes out before all of it is built: the packages of the server and its
+# image too, which the job `server` makes (server-packages.yml). The exception is
+# a feature, a client for whoever wants to try something: it goes into Depot
+# alone, and has no server.
+#
+# | What was typed | What happens |
+# |---|---|
+# | A version that is not out | It is built, signed, published |
+# | One that is out | It is not built: it is offered to another share of the users, and what an earlier run left undone in Depot is finished |
+# | One that is out, and the rollout 0 | It is taken back |
+#
+# The page "Releases" and the image that an earlier run left undone come only by
+# "Re-run failed jobs" of that run: it has the files.
+#
+# Whatever compiles runs the code of hundreds of dependencies, and whatever
+# signs has the certificates. So no job does both: the ones that build have
+# no secret, and hand over what they made as artifacts of the run. In the
+# ones that sign, a secret is in the environment of the step that needs it,
+# and what was handed over lies outside the checkout, whose scripts get the
+# secrets. The client is started in no job that signs.
+#
+# The release key is in the environment `release`, which the job `publish`
+# alone is in: nothing of it is there before a person agreed.
+#
+# An artifact can be replaced by any job of the run that knows its name. So a
+# job gives the digest of what it made as an output, which is its own, and
+# whoever takes the files compares them first (handover.sh). That is why a job
+# that is tried again may put its artifact in the place of the one before.
+# Every job builds from nothing: the kept dependencies of the other
+# workflows (deps-cache.sh) can be written from a pull request.
+#
+# What was typed is a text of anybody who may start this. It goes to the
+# scripts in the environment, and behind the job `version` only as the release
+# command read it.
+
 on:
+  # The file on the default branch has these inputs too, with the same names
+  # (section 5.7 of the document has it).
   workflow_dispatch:
     inputs:
       version:
@@ -19,12 +69,790 @@ on:
         type: string
         required: false
 
-permissions: {}
+run-name: Parties ${{ inputs.version }} on ${{ inputs.channel }}${{ inputs.rollout && format(', {0} %', inputs.rollout) || '' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  # A taking back does not wait for a run of the same version: nobody may have
+  # agreed to that one yet. That one sees it before it publishes.
+  group: client-packages-${{ inputs.version }}-${{ inputs.channel }}${{ inputs.rollout == '0' && '-back' || '' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    # With `pipefail`, on every system.
+    shell: bash
 
 jobs:
-  another-branch:
+  version:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      channels: ${{ steps.plan.outputs.channels }}
+      build: ${{ steps.plan.outputs.build }}
+      rollout: ${{ steps.plan.outputs.rollout }}
+      data: ${{ steps.plan.outputs.data }}
+      files: ${{ steps.plan.outputs.files }}
+      seen: ${{ steps.plan.outputs.seen }}
+      command: ${{ steps.digest.outputs.command }}
+    env:
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      ROLLOUT: ${{ inputs.rollout }}
+      PARTIES_UPDATE_FEED: ${{ vars.PARTIES_UPDATE_FEED }}
+      PARTIES_UPDATE_KEY: ${{ vars.PARTIES_UPDATE_KEY }}
+      RELEASE_COMMAND: target/release/parties-release
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - env:
+          PARTIES_WINDOWS_PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+          PARTIES_MAC_PUBLISHER: ${{ vars.PARTIES_MAC_PUBLISHER }}
+        run: bash .github/scripts/client-release.sh
+      # It judges what was typed, and signs the manifest later on. It is built
+      # where none of the client's crates is compiled, only its own few.
+      - run: rustup show
+      - run: cargo build --release --locked -p parties-release
+      - id: plan
+        run: python3 .github/scripts/depot.py plan "$RUNNER_TEMP/plan"
+      - name: The tag
+        if: steps.plan.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
+        env:
+          COMMIT: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 .github/scripts/github_release.py look
+      # Everything else has its page written by the job `packages`.
+      - name: What there is to agree to
+        if: steps.plan.outputs.rollout == '0'
+        env:
+          CHANNELS: ${{ steps.plan.outputs.channels }}
+        run: python3 .github/scripts/depot.py say-taken-back "$RUNNER_TEMP/plan"
+      # The scripts of the later jobs. What needs Depot itself is tried in
+      # rust.yml, and the one for Windows below.
       - run: |
-          echo "::error::Version 2 is not on this branch: choose feature/rust-rewrite at 'Use workflow from'"
-          exit 1
+          bash .github/scripts/test-client-release.sh
+          bash .github/scripts/test-handover.sh
+          bash .github/scripts/test-gather-packages.sh
+          python3 .github/scripts/test_set_version.py
+          python3 .github/scripts/test_github_release.py
+          python3 .github/scripts/test_look_again.py
+      - id: digest
+        run: bash .github/scripts/handover.sh digest command "$RELEASE_COMMAND"
+      # As long as a run may wait for whoever agrees.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-release-command
+          path: ${{ env.RELEASE_COMMAND }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # -------------------------------------------------------------------------
+  # Windows: build, sign, build the installer around it, sign that.
+  # -------------------------------------------------------------------------
+
+  windows-programs:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 180
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+      data: ${{ steps.says.outputs.data }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python .github/scripts/set_version.py "$VERSION"
+      # rust-toolchain.toml selects the toolchain and its components.
+      - run: rustup show
+      # What signs in the next jobs, against a stand-in, before the long build.
+      - run: python .github/scripts/test_sign_windows.py
+      - name: Client and the program that removes it
+        env:
+          CHANNELS: ${{ needs.version.outputs.channels }}
+          FEED: ${{ vars.PARTIES_UPDATE_FEED }}
+          KEY: ${{ vars.PARTIES_UPDATE_KEY }}
+          PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+        # The first channel is the one that was asked for.
+        run: |
+          cargo run --locked -p parties-release -- windows-programs --out programs \
+            --feed "$FEED" --key "$KEY" --channel "${CHANNELS%% *}" --publisher "$PUBLISHER"
+      - id: says
+        run: bash .github/scripts/client-says.sh programs/parties.exe data
+      - id: digest
+        run: bash .github/scripts/handover.sh digest digest programs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-windows-programs-not-signed
+          path: programs/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  windows-programs-signed:
+    needs: windows-programs
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-windows-programs-not-signed
+          path: ${{ runner.temp }}/programs
+      - env:
+          DIGEST: ${{ needs.windows-programs.outputs.digest }}
+        run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/programs"
+      - name: Sign
+        shell: pwsh
+        env:
+          HOME_CODE_SIGN_URL: ${{ secrets.HOME_CODE_SIGN_URL }}
+          HOME_CODE_SIGN_TOKEN: ${{ secrets.HOME_CODE_SIGN_TOKEN }}
+          HOME_CF_ACCESS_CLIENT_ID: ${{ secrets.HOME_CF_ACCESS_CLIENT_ID }}
+          HOME_CF_ACCESS_CLIENT_SECRET: ${{ secrets.HOME_CF_ACCESS_CLIENT_SECRET }}
+          PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+        run: |
+          .github/scripts/sign-windows.ps1 -From $env:RUNNER_TEMP/programs -To $env:RUNNER_TEMP/signed `
+            -Publisher $env:PUBLISHER
+      # The notices and the bills of materials go with them.
+      - run: |
+          rm "$RUNNER_TEMP"/programs/*.exe
+          cp "$RUNNER_TEMP"/programs/* "$RUNNER_TEMP/signed/"
+      - id: digest
+        run: bash .github/scripts/handover.sh digest digest "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-windows-programs
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  windows-installer:
+    needs: [version, windows-programs-signed]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python .github/scripts/set_version.py "$VERSION"
+      - run: rustup show
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-windows-programs
+          path: ${{ runner.temp }}/programs
+      - env:
+          DIGEST: ${{ needs.windows-programs-signed.outputs.digest }}
+        run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/programs"
+      # It looks at the signatures again: this is what users get.
+      - env:
+          PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+        run: |
+          cargo run --locked -p parties-release -- \
+            windows-installer --programs "$RUNNER_TEMP/programs" --out installer --publisher "$PUBLISHER"
+      - id: digest
+        run: bash .github/scripts/handover.sh digest digest installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-windows-installer-not-signed
+          path: installer/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  windows:
+    needs: windows-installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-windows-installer-not-signed
+          path: ${{ runner.temp }}/installer
+      - env:
+          DIGEST: ${{ needs.windows-installer.outputs.digest }}
+        run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/installer"
+      - name: Sign
+        shell: pwsh
+        env:
+          HOME_CODE_SIGN_URL: ${{ secrets.HOME_CODE_SIGN_URL }}
+          HOME_CODE_SIGN_TOKEN: ${{ secrets.HOME_CODE_SIGN_TOKEN }}
+          HOME_CF_ACCESS_CLIENT_ID: ${{ secrets.HOME_CF_ACCESS_CLIENT_ID }}
+          HOME_CF_ACCESS_CLIENT_SECRET: ${{ secrets.HOME_CF_ACCESS_CLIENT_SECRET }}
+          PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+        run: |
+          .github/scripts/sign-windows.ps1 -From $env:RUNNER_TEMP/installer -To $env:RUNNER_TEMP/dist `
+            -Publisher $env:PUBLISHER
+      - name: Bills of materials and checksums
+        id: sums
+        run: |
+          cp "$RUNNER_TEMP"/installer/*.cdx.json "$RUNNER_TEMP/dist/"
+          bash .github/scripts/handover.sh sums sums "$RUNNER_TEMP/dist/SHA256SUMS-windows-x86_64" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parties-client-windows-x86_64
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          overwrite: true
+
+  # -------------------------------------------------------------------------
+  # macOS: build; then pack, sign and notarise.
+  # -------------------------------------------------------------------------
+
+  macos-client:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-latest
+          - arch: x86_64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    # One for each kind of Mac: every leg writes the outputs of the job.
+    outputs:
+      arm64: ${{ steps.digest.outputs.arm64 }}
+      x86_64: ${{ steps.digest.outputs.x86_64 }}
+      data-arm64: ${{ steps.says.outputs.data-arm64 }}
+      data-x86_64: ${{ steps.says.outputs.data-x86_64 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/set_version.py "$VERSION"
+      - run: rustup show
+      # The assembly of the AV1 decoder, on x86 only.
+      - name: Assembler
+        if: matrix.arch == 'x86_64'
+        run: brew install nasm
+      # lurq 0.85 does not compile for macOS, and more: the script says what.
+      - name: lurq on macOS
+        run: sh packaging/macos/patch-lurq.sh
+      - name: Client
+        env:
+          CHANNELS: ${{ needs.version.outputs.channels }}
+          PARTIES_UPDATE_FEED: ${{ vars.PARTIES_UPDATE_FEED }}
+          PARTIES_UPDATE_KEY: ${{ vars.PARTIES_UPDATE_KEY }}
+          PARTIES_UPDATE_PUBLISHER: ${{ vars.PARTIES_MAC_PUBLISHER }}
+        run: |
+          # The first channel is the one that was asked for.
+          export PARTIES_UPDATE_CHANNEL="${CHANNELS%% *}"
+          # The code in C too is for the oldest macOS the bundle names, and
+          # not for the one of this machine.
+          MACOSX_DEPLOYMENT_TARGET="$(plutil -extract LSMinimumSystemVersion raw apps/parties-release/res/Info.plist)"
+          export MACOSX_DEPLOYMENT_TARGET
+          cargo build --release --locked -p parties-desktop
+      - id: says
+        run: bash .github/scripts/client-says.sh target/release/parties data-${{ matrix.arch }}
+      - id: digest
+        run: bash .github/scripts/handover.sh digest ${{ matrix.arch }} target/release/parties
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-macos-client-${{ matrix.arch }}-not-signed
+          path: target/release/parties
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # The command that packs and signs. It runs beside the certificate, so it is
+  # built where none of the client's crates is compiled, only its own few. The
+  # digest keeps it that way: the client's build could replace the artifact.
+  macos-release-command:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-latest
+          - arch: x86_64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    outputs:
+      arm64: ${{ steps.digest.outputs.arm64 }}
+      x86_64: ${{ steps.digest.outputs.x86_64 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/set_version.py "$VERSION"
+      - run: rustup show
+      - run: cargo build --release --locked -p parties-release
+      - id: digest
+        run: bash .github/scripts/handover.sh digest ${{ matrix.arch }} target/release/parties-release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-macos-release-command-${{ matrix.arch }}
+          path: target/release/parties-release
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  macos:
+    # No client is signed before the one for Windows was built too. Wrong
+    # settings of the updater end the build of either.
+    needs: [version, macos-client, macos-release-command, windows-programs]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-latest
+          - arch: x86_64
+            os: macos-15-intel
+    # The system the release command was built on: it knows the source tree by
+    # the path it was built in.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    outputs:
+      arm64: ${{ steps.sums.outputs.arm64 }}
+      x86_64: ${{ steps.sums.outputs.x86_64 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/set_version.py "$VERSION"
+      # For the licences in the bundle: the toolchain has those of the
+      # standard library, the sources of the crates have theirs. Nothing of
+      # it is compiled or run.
+      - run: rustup show
+      - run: cargo fetch --locked
+      # The two steps with secrets come before anything that was handed over is
+      # on this machine.
+      - name: Keychain with the certificate
+        id: keychain
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: bash .github/scripts/signing-keychain.sh create
+      - name: Credentials for the notarisation
+        env:
+          MACOS_APPLE_ID: ${{ secrets.MACOS_APPLE_ID }}
+          MACOS_APP_PASSWORD: ${{ secrets.MACOS_APP_PASSWORD }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: bash .github/scripts/signing-keychain.sh credentials parties
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-macos-release-command-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release-command
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-macos-client-${{ matrix.arch }}-not-signed
+          path: ${{ runner.temp }}/client
+      - name: What was handed over
+        env:
+          COMMAND: ${{ needs.macos-release-command.outputs[matrix.arch] }}
+          CLIENT: ${{ needs.macos-client.outputs[matrix.arch] }}
+        run: |
+          bash .github/scripts/handover.sh check "$COMMAND" "$RUNNER_TEMP/release-command"
+          bash .github/scripts/handover.sh check "$CLIENT" "$RUNNER_TEMP/client"
+      - name: Image, signed and notarised
+        env:
+          KEYCHAIN: ${{ steps.keychain.outputs.keychain }}
+          IDENTITY: ${{ steps.keychain.outputs.identity }}
+        run: |
+          # An artifact keeps no permissions of files.
+          chmod +x "$RUNNER_TEMP/release-command/parties-release"
+          "$RUNNER_TEMP/release-command/parties-release" macos-image \
+            --binary "$RUNNER_TEMP/client/parties" --do-not-start --out dist \
+            --sign-with "$IDENTITY" --notarise-with parties --keychain "$KEYCHAIN"
+      - name: The keychain goes
+        if: always()
+        run: bash .github/scripts/signing-keychain.sh delete
+      - name: What a Mac says of it
+        env:
+          TEAM: ${{ vars.PARTIES_MAC_PUBLISHER }}
+        run: bash .github/scripts/check-mac-image.sh dist/*.dmg "$TEAM"
+      - name: Checksums
+        id: sums
+        run: |
+          # It is in the image.
+          rm -r dist/Parties.app
+          bash .github/scripts/handover.sh sums ${{ matrix.arch }} dist/SHA256SUMS-macos-${{ matrix.arch }} dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parties-client-macos-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+
+  # -------------------------------------------------------------------------
+  # The server of the same version, beside the client. A feature has none, and
+  # the one of a version that is out was built with its client.
+  # -------------------------------------------------------------------------
+
+  server:
+    needs: version
+    if: needs.version.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
+    uses: ./.github/workflows/server-packages.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets:
+      HOME_CODE_SIGN_URL: ${{ secrets.HOME_CODE_SIGN_URL }}
+      HOME_CODE_SIGN_TOKEN: ${{ secrets.HOME_CODE_SIGN_TOKEN }}
+      HOME_CF_ACCESS_CLIENT_ID: ${{ secrets.HOME_CF_ACCESS_CLIENT_ID }}
+      HOME_CF_ACCESS_CLIENT_SECRET: ${{ secrets.HOME_CF_ACCESS_CLIENT_SECRET }}
+
+  # -------------------------------------------------------------------------
+  # The release, whole: what was built above, or the client fetched from Depot.
+  # Without this job there is nothing to agree to, so all that has to be built
+  # before anything goes out is in its `if`.
+  # -------------------------------------------------------------------------
+
+  packages:
+    needs: [version, windows-programs, windows, macos-client, macos, server]
+    # What builds is left out for a version that is out, the server for a
+    # feature, and nothing at all is needed to take one back. `server` is a
+    # success when all of its packages and both images are.
+    if: >-
+      !cancelled() && needs.version.result == 'success' && needs.version.outputs.rollout != '0' &&
+      (needs.version.outputs.build == 'false' || (needs.windows.result == 'success' && needs.macos.result == 'success' &&
+      (needs.server.result == 'success' || !(inputs.channel == 'stable' || inputs.channel == 'beta'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+      data: ${{ steps.gather.outputs.data || needs.version.outputs.data }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      CHANNELS: ${{ needs.version.outputs.channels }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        if: needs.version.outputs.build == 'true'
+        with:
+          pattern: parties-client-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/packages
+      - id: gather
+        if: needs.version.outputs.build == 'true'
+        env:
+          WINDOWS: ${{ needs.windows.outputs.sums }}
+          ARM64: ${{ needs.macos.outputs.arm64 }}
+          X86_64: ${{ needs.macos.outputs.x86_64 }}
+          DATA: >-
+            ${{ needs.windows-programs.outputs.data }}
+            ${{ needs.macos-client.outputs.data-arm64 }}
+            ${{ needs.macos-client.outputs.data-x86_64 }}
+        run: bash .github/scripts/gather-packages.sh "$RUNNER_TEMP/packages"
+      # In a folder of their own: the other one goes into Depot.
+      - uses: actions/download-artifact@v7
+        if: needs.server.result == 'success'
+        with:
+          name: handover-server-packages
+          path: ${{ runner.temp }}/server-packages
+      - uses: actions/download-artifact@v7
+        if: needs.server.result == 'success'
+        with:
+          pattern: handover-server-image-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      # The images too, though `server-image` compares them again: a digest that
+      # is missing there would be found when the client is out.
+      - name: Whether client and server are whole
+        if: needs.server.result == 'success'
+        env:
+          DIGEST: ${{ needs.server.outputs.packages }}
+          X86_64: ${{ needs.server.outputs.image-x86_64 }}
+          ARM64: ${{ needs.server.outputs.image-arm64 }}
+        run: |
+          bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/server-packages"
+          bash .github/scripts/handover.sh check "$X86_64" "$RUNNER_TEMP/images/parties-server-image-x86_64.tar"
+          bash .github/scripts/handover.sh check "$ARM64" "$RUNNER_TEMP/images/parties-server-image-arm64.tar"
+          python3 .github/scripts/github_release.py check "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-packages"
+      - uses: actions/download-artifact@v7
+        if: needs.version.outputs.build == 'false'
+        with:
+          name: handover-release-command
+          path: ${{ runner.temp }}/release-command
+      - id: fetch
+        if: needs.version.outputs.build == 'false'
+        env:
+          DIGEST: ${{ needs.version.outputs.command }}
+          FILES: ${{ needs.version.outputs.files }}
+          PARTIES_UPDATE_FEED: ${{ vars.PARTIES_UPDATE_FEED }}
+          PARTIES_UPDATE_KEY: ${{ vars.PARTIES_UPDATE_KEY }}
+          RELEASE_COMMAND: ${{ runner.temp }}/release-command/parties-release
+        run: |
+          bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/release-command"
+          # An artifact keeps no permissions of files.
+          chmod +x "$RELEASE_COMMAND"
+          python3 .github/scripts/depot.py fetch "$RUNNER_TEMP/packages"
+      - id: digest
+        run: bash .github/scripts/handover.sh digest digest "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-packages
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      - name: What there is to agree to
+        env:
+          BUILD: ${{ needs.version.outputs.build }}
+          ROLLOUT: ${{ needs.version.outputs.rollout }}
+          COMMIT: ${{ steps.fetch.outputs.commit || github.sha }}
+          HAS_SERVER: ${{ needs.server.result == 'success' }}
+        run: |
+          folders=("$RUNNER_TEMP/packages") artifacts="\`handover-packages\`"
+          if [ "$HAS_SERVER" = true ]; then
+            folders+=("$RUNNER_TEMP/server-packages") artifacts+=" and \`handover-server-packages\`"
+          fi
+          {
+            if [ "$BUILD" = true ]; then
+              echo "## Parties $VERSION is built and signed, and not published yet"
+            else
+              echo "## Parties $VERSION is out already, and will be published once more"
+            fi
+            echo
+            echo "- Channels: $CHANNELS"
+            echo "- Offered to $ROLLOUT % of the users"
+            echo "- Built from $COMMIT"
+            if [ "$HAS_SERVER" = true ]; then
+              echo "- The server goes out with it, as packages and as an image. Both images are built and tried"
+            else
+              echo "- The client alone, in Depot: this run changes no server and no page \"Releases\""
+            fi
+            echo
+            echo "Try the packages from $artifacts below, and then agree to the job \`publish\`."
+            echo
+            echo "\`\`\`text"
+            for folder in "${folders[@]}"; do (cd "$folder" && sha256sum -- *); done
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # -------------------------------------------------------------------------
+  # Out. This job waits for a person, compiles nothing, and is the only one
+  # with the release key and with tokens for Depot. The jobs behind it bring out
+  # the rest with the same approval, beside each other.
+  # -------------------------------------------------------------------------
+
+  publish:
+    needs: [version, packages]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.packages.result == 'success' || needs.version.outputs.rollout == '0')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNELS: ${{ needs.version.outputs.channels }}
+      ROLLOUT: ${{ needs.version.outputs.rollout }}
+      PARTIES_UPDATE_FEED: ${{ vars.PARTIES_UPDATE_FEED }}
+      PARTIES_UPDATE_KEY: ${{ vars.PARTIES_UPDATE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-release-command
+          path: ${{ runner.temp }}/release-command
+      - uses: actions/download-artifact@v7
+        if: needs.version.outputs.rollout != '0'
+        with:
+          name: handover-packages
+          path: ${{ runner.temp }}/packages
+      - name: What was handed over
+        env:
+          COMMAND: ${{ needs.version.outputs.command }}
+          PACKAGES: ${{ needs.packages.outputs.digest }}
+        run: |
+          bash .github/scripts/handover.sh check "$COMMAND" "$RUNNER_TEMP/release-command"
+          chmod +x "$RUNNER_TEMP/release-command/parties-release"
+          echo "RELEASE_COMMAND=$RUNNER_TEMP/release-command/parties-release" >> "$GITHUB_ENV"
+          if [ "$ROLLOUT" != 0 ]; then
+            bash .github/scripts/handover.sh check "$PACKAGES" "$RUNNER_TEMP/packages"
+          fi
+      # The first job looked at it, days ago perhaps. Were it on another commit
+      # now, the client and the image would go out and the page would be refused.
+      # It reads the tags as anybody may, so it needs nothing this job has.
+      - name: The tag, once more
+        if: needs.version.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          COMMIT: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 .github/scripts/github_release.py look
+      - name: Packages to Depot
+        if: needs.version.outputs.rollout != '0'
+        run: python3 .github/scripts/depot.py upload "$RUNNER_TEMP/packages"
+      # Somebody may have published or taken back since this run began. When what
+      # this run built is out with another share, that stays, and the steps that
+      # sign and publish are left out.
+      - name: What is out now
+        id: now
+        env:
+          BUILD: ${{ needs.version.outputs.build }}
+          CHANNEL: ${{ inputs.channel }}
+          SEEN: ${{ needs.version.outputs.seen }}
+        run: python3 .github/scripts/depot.py look-again "$RUNNER_TEMP/plan" "$RUNNER_TEMP/packages"
+      - name: Sign the manifests
+        if: steps.now.outputs.left != 'true'
+        env:
+          DATA: ${{ needs.packages.outputs.data }}
+          PARTIES_RELEASE_KEY: ${{ secrets.PARTIES_RELEASE_KEY }}
+        run: bash .github/scripts/sign-release.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/plan/feed"
+      - name: Publish
+        if: steps.now.outputs.left != 'true'
+        env:
+          SEEN: ${{ steps.now.outputs.seen }}
+        run: python3 .github/scripts/depot.py publish "$RUNNER_TEMP/plan/feed"
+      - name: What clients get
+        if: steps.now.outputs.left != 'true'
+        run: python3 .github/scripts/depot.py read-back "$RUNNER_TEMP/plan/feed"
+      - name: What was done
+        if: steps.now.outputs.left != 'true'
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          {
+            if [ "$ROLLOUT" = 0 ]; then
+              echo "## Parties $VERSION is taken back"
+              echo
+              echo "Nobody is offered it on: $CHANNELS. Whoever has it keeps it, and gets the next higher version."
+              case $CHANNEL in
+              stable | beta)
+                echo "The page \"Releases\" and the image of the server are as they were: delete them by hand if nobody is to find them."
+                ;;
+              esac
+            else
+              echo "## Parties $VERSION is out"
+              echo
+              echo "Channels: $CHANNELS. Offered to $ROLLOUT % of the users. To offer it to more, or to take it back,"
+              echo "start this workflow again with the same version and channel and another rollout."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # -------------------------------------------------------------------------
+  # The page "Releases", for people, and the image: only after a run that built
+  # the server, so neither for a feature nor for a version that was out. The two
+  # jobs are not in the environment, and have nothing of it. They are here and
+  # not in server-packages.yml, because a workflow that is called may ask for no
+  # permission its caller does not give to all of it.
+  # -------------------------------------------------------------------------
+
+  github:
+    needs: [version, packages, server, publish]
+    if: "!cancelled() && needs.server.result == 'success' && needs.publish.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # This job may be tried again when the version was taken back long ago.
+      - id: depot
+        env:
+          PARTIES_UPDATE_FEED: ${{ vars.PARTIES_UPDATE_FEED }}
+        run: python3 .github/scripts/depot.py offered
+      - uses: actions/download-artifact@v7
+        if: steps.depot.outputs.offered == 'true'
+        with:
+          name: handover-packages
+          path: ${{ runner.temp }}/packages
+      - uses: actions/download-artifact@v7
+        if: steps.depot.outputs.offered == 'true'
+        with:
+          name: handover-server-packages
+          path: ${{ runner.temp }}/server-packages
+      - if: steps.depot.outputs.offered == 'true'
+        env:
+          CLIENT: ${{ needs.packages.outputs.digest }}
+          SERVER: ${{ needs.server.outputs.packages }}
+        run: |
+          bash .github/scripts/handover.sh check "$CLIENT" "$RUNNER_TEMP/packages"
+          bash .github/scripts/handover.sh check "$SERVER" "$RUNNER_TEMP/server-packages"
+      - if: steps.depot.outputs.offered == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NEWEST: ${{ steps.depot.outputs.newest }}
+        run: python3 .github/scripts/github_release.py publish "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-packages"
+
+  server-image:
+    needs: [version, server, publish]
+    if: "!cancelled() && needs.server.result == 'success' && needs.publish.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    # One after another, whatever version they bring: each looks which version
+    # is the highest before it moves `beta` and `latest`. Nobody is left out of
+    # the queue, as the one before the last would be without `max`.
+    concurrency:
+      group: server-image
+      queue: max
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-image-x86_64
+          path: ${{ runner.temp }}/images
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-image-arm64
+          path: ${{ runner.temp }}/images
+      - env:
+          X86_64: ${{ needs.server.outputs.image-x86_64 }}
+          ARM64: ${{ needs.server.outputs.image-arm64 }}
+        run: |
+          bash .github/scripts/handover.sh check "$X86_64" "$RUNNER_TEMP/images/parties-server-image-x86_64.tar"
+          bash .github/scripts/handover.sh check "$ARM64" "$RUNNER_TEMP/images/parties-server-image-arm64.tar"
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/server_image.py publish "$RUNNER_TEMP/images"

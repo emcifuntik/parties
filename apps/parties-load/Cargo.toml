@@ -1,0 +1,32 @@
+[package]
+name = "parties-load"
+description = "Load test of the Parties server: real protocol clients on loopback, without devices, decoders or windows. A development tool; it is not shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# As the workspace lints, but `unsafe_code` is denied instead of forbidden:
+# `usage.rs` asks Windows for the processor time and the memory of a process.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+# What a client is made of: the wire formats, keys and the transport. Not
+# `parties-core`: this measures the server, not the client engine.
+parties-proto = { path = "../../crates/parties-proto" }
+parties-identity = { path = "../../crates/parties-identity" }
+parties-transport = { path = "../../crates/parties-transport" }
+# The command line (MIT OR Apache-2.0), as `partiesctl` uses it.
+clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context"] }
+# The runtime of the clients (MIT).
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+# Processor time and memory of the server process (MIT OR Apache-2.0).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

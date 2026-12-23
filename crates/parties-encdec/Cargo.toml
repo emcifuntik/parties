@@ -1,0 +1,141 @@
+[package]
+name = "parties-encdec"
+description = "Video codec library of Parties 2.0: encoder and decoder traits, backend selection, rate control, decoder policies, bitstream helpers, software H.264 and AV1, and on Windows Media Foundation, NVIDIA NVENC and NVDEC, and AMD AMF."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# This is one of the platform crates that may use `unsafe`
+# (docs/architecture/11-quality-and-release.md section 3), so it declares its
+# own lint table instead of `workspace = true`: the workspace table with
+# `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it
+# carries `#[allow(unsafe_code)]` and a `SAFETY:` comment that states the
+# invariant; `undocumented_unsafe_blocks` keeps the comment mandatory. The
+# blocks are listed in the `unsafe` section of `src/lib.rs`.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+# OpenH264's build archives objects of the same name from several
+# directories (`dct.o`, `vaa.o`, ...), and the MSVC linker says so on every
+# link of a test binary (LNK4255). The message is about the dependency's
+# archive, not this crate.
+linker_messages = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[features]
+default = ["software-av1", "software-h264"]
+# The software H.264 encoder and decoder (`backends::openh264`): Cisco's
+# OpenH264, built from source by `openh264-sys2` with the C++ compiler cargo
+# finds. When `nasm` is on the PATH at build time its build script also
+# assembles OpenH264's x86 assembly, and silently leaves it out otherwise
+# (set `OPENH264_NO_ASM` to leave it out on purpose): that switch belongs to
+# the dependency, so this crate has no feature for it.
+software-h264 = ["dep:openh264-sys2"]
+# The software AV1 decoder (`backends::software_av1`). Without it the crate
+# has no `unsafe` at all and no decoder to register.
+software-av1 = ["dep:rav1d", "dep:libc"]
+# The hand-written assembly of the software AV1 decoder. Off by default
+# because it needs tools outside cargo at build time: `nasm` on x86 and a C
+# toolchain on ARM. The desktop client turns it on
+# (`av1-asm` in `apps/parties-desktop`).
+#
+# `rav1d/bitdepth_16` comes with it only because `rav1d` 1.1 does not link
+# with the assembly and 8-bit alone (its 16-bit tables reference assembly
+# that is then not built). The decoder here still refuses streams of more
+# than 8 bits; it just does so one step later.
+software-av1-asm = ["software-av1", "rav1d/asm", "rav1d/bitdepth_16"]
+
+[dependencies]
+# The codec numbers of the wire (`media::VideoCodecId`, `v2::VideoCodec`) and
+# the limit on one encoded frame, so that this crate and the wire schema
+# cannot drift. Nothing of it appears in the seams toward the vendor
+# wrappers.
+parties-proto = { path = "../parties-proto" }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# Software AV1 decoding: the Rust port of dav1d (BSD-2-Clause). Only 8-bit
+# decoding is compiled in by default, which is all the encoders of Parties
+# produce; the assembly is behind `software-av1-asm`.
+rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8"], optional = true }
+# `EAGAIN`, the "try again" result of the dav1d interface that `rav1d`
+# exposes. `rav1d` depends on it already.
+libc = { version = "0.2", default-features = false, optional = true }
+# Software H.264 (BSD-2-Clause): the bindings to OpenH264 and the build of its
+# C++ sources. The `source` feature is the only one used: no library is
+# downloaded or loaded at run time.
+openh264-sys2 = { version = "0.9", default-features = false, features = ["source"], optional = true }
+
+# The Windows backends (MIT OR Apache-2.0): Direct3D 11 and 12, DXGI and
+# Media Foundation. The version is the one `parties-nvcodec` and
+# `parties-amf` use, so that the interface types they take are the ones this
+# crate holds.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+]
+
+# The vendor wrappers under the NVIDIA and AMD backends (`backends::nvidia`,
+# `backends::amf`). Both load their runtime at run time, so a machine without
+# the vendor's driver builds and runs the same binary. Windows only: the
+# backends that use them take Direct3D surfaces.
+[target.'cfg(windows)'.dependencies]
+parties-nvcodec = { path = "../parties-nvcodec" }
+parties-amf = { path = "../parties-amf" }
+
+# VideoToolbox (`src/backends/video_toolbox`), and the CoreMedia and
+# CoreVideo objects it takes and gives. (Zlib OR Apache-2.0 OR MIT)
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTBase", "VTCompressionProperties", "VTCompressionSession", "VTDecompressionSession", "VTErrors", "VTSession", "objc2-core-media", "objc2-core-video"] }
+
+[dev-dependencies]
+# Generates the AV1 bitstreams of the decoder tests in code (BSD-2-Clause):
+# no test clip is stored in the repository. Without its assembly, binaries
+# and threading it builds with cargo alone.
+rav1e = { version = "0.8", default-features = false }
+
+# The GPU tests of the Windows backends (ignored by default) make their own
+# Direct3D devices and textures: the same crate and version as above, with
+# Direct3D 11 on 12 for the device-loss test (ID3D12Device5::RemoveDevice),
+# and the system's counters (PDH, the process's memory) for the measurements
+# of `tests/decoder_memory.rs`.
+[target.'cfg(windows)'.dev-dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D11on12",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+]

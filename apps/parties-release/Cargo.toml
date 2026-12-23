@@ -1,0 +1,37 @@
+[package]
+name = "parties-release"
+description = "Makes a release of Parties 2.0: the licence notices and bills of materials of every package, the Windows installer of the client, the release key, and the signed update manifest."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The manifest, its signature and the package: what the client reads is
+# what this writes.
+parties-update = { path = "../../crates/parties-update" }
+# Which versions an executable for Windows can carry. `parties-setup` brings it
+# along either way.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+# What an installer takes as its package.
+parties-setup = { path = "../parties-setup" }
+# What `cargo metadata` answers, and the bills of materials (MIT OR
+# Apache-2.0).
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# `Cargo.lock`, for the digests of the crates (MIT OR Apache-2.0), with the
+# parser the server reads its configuration with.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# The digest of a package, the one of `parties-update` (MIT OR Apache-2.0).
+sha2 = { version = "0.11", default-features = false }
+# Typed errors (MIT OR Apache-2.0).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# Wipes the text of the key file from memory (MIT OR Apache-2.0).
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+# A directory per test for the key and the feed.
+tempfile = "3"

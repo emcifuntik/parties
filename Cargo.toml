@@ -1,0 +1,81 @@
+# The Cargo workspace of Parties: docs/architecture/02-target-architecture.md,
+# section 3.
+
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+# vendor/ may hold a local clone of a dependency that is a workspace of its
+# own (lurq, through a [patch] in .cargo/config.toml); it must not be taken
+# for a member of this one.
+exclude = ["fuzz", "vendor"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+# Crates opt in with `[lints] workspace = true`. The platform crates that are
+# allowed to use `unsafe` (audio, video, codec wrappers, OS shells) declare
+# their own lint table instead.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+# After 1.1.0, the newest on crates.io, and before the next: a tile that
+# cannot be decoded ended the whole program there (any sharer could do that to
+# their viewers), and the package lacks a header the ARM assembly needs.
+# `fuzz/Cargo.toml` says the same. Goes with the next release.
+[patch.crates-io]
+rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }
+
+# The build the end-to-end runner drives (`apps/parties-e2e`): optimised, so
+# that the window presents frames at the rate a user sees and a recorded
+# animation has its frames; with the debug assertions a trial start needs
+# (`--keystore file` is refused without them); without debug information,
+# which keeps the build directory small.
+[profile.e2e]
+inherits = "dev"
+opt-level = 2
+debug = false
+incremental = false
+
+# The signal processing of voice, optimized even in a debug build: echo
+# cancellation, noise suppression, their FFTs and Opus. Unoptimized, one
+# 10 ms step of the audio worker (three voices in, the microphone out)
+# cost 3.7 ms, which leaves a debug client little margin before its
+# speakers run dry; optimized, 0.3 ms. They build once, in about 20 s, and
+# are not edited here.
+[profile.dev.package.sonora]
+opt-level = 2
+[profile.dev.package.sonora-aec3]
+opt-level = 2
+[profile.dev.package.sonora-agc2]
+opt-level = 2
+[profile.dev.package.sonora-common-audio]
+opt-level = 2
+[profile.dev.package.sonora-ns]
+opt-level = 2
+[profile.dev.package.sonora-simd]
+opt-level = 2
+[profile.dev.package.sonora-fft]
+opt-level = 2
+[profile.dev.package.nnnoiseless]
+opt-level = 2
+[profile.dev.package.easyfft]
+opt-level = 2
+[profile.dev.package.rustfft]
+opt-level = 2
+[profile.dev.package.realfft]
+opt-level = 2
+[profile.dev.package.opus]
+opt-level = 2
+[profile.dev.package.opusic-sys]
+opt-level = 2

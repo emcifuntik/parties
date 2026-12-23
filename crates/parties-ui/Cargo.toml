@@ -1,0 +1,144 @@
+[package]
+name = "parties-ui"
+description = "Views and view models of the Parties client, built with lurq."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["window", "live"]
+# The window shell: winit event loop, the wgpu renderer and, on Windows,
+# lurq's own Direct3D 12 renderer (`window::Renderer`), and pasting from
+# the clipboard of the system into text inputs. Without it the
+# crate only builds element trees, which is all the headless tests need.
+window = ["lurq/winit", "lurq/wgpu", "lurq/dx12", "lurq/clipboard"]
+# The client core behind the window (the module `live`): the engine's state
+# becomes the window's state, and the user's commands become requests.
+# Without it the window only shows fixture data.
+live = [
+    "dep:parties-core",
+    "dep:parties-store",
+    "dep:parties-identity",
+    "dep:parties-transport",
+    "dep:tokio",
+    "dep:image",
+]
+# The window as a test drives it: lurq's embedded MCP server (screenshots,
+# the element tree, synthetic input, on 127.0.0.1 behind a token) with the
+# tools of the module `mcp` on top: frames recorded into a contact sheet,
+# the state as JSON, the layout audit. Off by default and never in a build
+# that ships: `apps/parties-desktop` refuses it in a release build. The
+# end-to-end runner (`apps/parties-e2e`) is what it is for.
+# `lurq/perf_profile` is the toolkit's recorder of presented frames, which
+# the contact sheet is made from.
+mcp = ["window", "lurq/mcp", "lurq/perf_profile", "dep:serde_json", "dep:image", "dep:tokio"]
+
+[dependencies]
+# The texts: which language is in use, and the formatting of a message.
+parties-l10n = { path = "../parties-l10n" }
+# The permission sets of roles and channel overrides, and the catalogue
+# the party settings list them from.
+parties-perm = { path = "../parties-perm" }
+# What a feature is called, which channel an installation follows, and the
+# list of features of the feed. Without its HTTPS: the shell does the
+# fetching.
+parties-update = { path = "../parties-update" }
+# 0.85: windows draw on lurq's own render thread on Windows. Without the
+# default set: the crate needs no file dialog, forms, router or queries of
+# lurq's. `canvas` draws the SVG icons, `image` decodes the pictures.
+lurq = { version = "0.85", default-features = false, features = ["canvas", "image"] }
+# Phosphor icons as SVG source strings (MIT). Only the icons named in
+# `components/icon.rs` end up in the binary.
+phosphor-svgs = "0.5"
+# QR codes (MIT OR Apache-2.0): a join link as a picture a phone can scan.
+# Without its image output: the window draws the modules itself.
+qrcode = { version = "0.14", default-features = false }
+# The emoji of the Unicode standard with their names, their groups and the
+# short names people type (MIT OR Apache-2.0, its table under Unicode-3.0):
+# what the emoji picker lists and searches. The standard has some 1900
+# emoji in ten groups and adds to them every year; a table kept by hand
+# would be wrong from the first release on. No features: without serde.
+emojis = "0.9"
+# `live`: the client engine. Its sessions, their state and its typed
+# requests are what the window is fed from.
+parties-core = { path = "../parties-core", optional = true }
+# `live`: the client database the engine owns (parties, identity keys,
+# settings), read for Home and Settings and written when the user changes
+# them.
+parties-store = { path = "../parties-store", optional = true }
+# `live`: a new identity and its recovery phrase, join links and codes, the
+# six words of a server key.
+parties-identity = { path = "../parties-identity", optional = true }
+# The bounds of the wire schema that the views check too (the length of a
+# party's description), and, for `live`, its messages: the rows of a
+# session's state and the requests.
+parties-proto = { path = "../parties-proto" }
+# `live`: the reasons a server refuses a sign-in with, to put them into
+# words.
+parties-transport = { path = "../parties-transport", optional = true }
+# `live`: the runtime the driver runs on (MIT): its task, the bounded queue
+# of effects, the timer of the notices.
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "sync", "time"], optional = true }
+# `live`: cuts the picture the user chose down to the square that is kept
+# and encodes it, and makes the small copy of an image of a message that
+# the chat draws (MIT OR Apache-2.0). lurq decodes pictures with the same
+# crate and the same four codecs, so this adds nothing to the build.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+# `mcp`: what the tools answer with (MIT OR Apache-2.0). lurq's MCP server
+# brings the crate already.
+serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../parties-l10n-build" }
+
+[dev-dependencies]
+# The made-up language of the tests, which finds a text that did not come
+# out of `l10n/` and a control that has no room for a longer one.
+parties-l10n = { path = "../parties-l10n", features = ["pseudo"] }
+# The example saves frames (`--capture`), prints frame timings (`--profile`)
+# and can draw with lurq's own Direct3D 12 renderer (`--renderer dx12`).
+lurq = { version = "0.85", default-features = false, features = ["screenshot", "perf_profile", "dx12"] }
+# The tests of `live` run the engine against a scripted server in one
+# process, on several worker threads so that the two ends really run
+# concurrently.
+tokio = { version = "1.44", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# The synthetic audio devices the tests of `live` run on: a microphone a
+# test feeds and speakers nobody hears. No device of the machine is opened.
+parties-audio = { path = "../parties-audio" }
+# The real server, in process: the tests of the chat, of files, of pictures
+# and of the ownership claim run against what it answers.
+parties-server = { path = "../parties-server" }
+# Makes the picture file a test hands to the "choose a picture" hook, and
+# lays the frames of the example's recording out on one sheet (`--record`).
+# The crate is in the build already.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# The video the tests of `live` run on: small test patterns that carry
+# their number in every picture, and the software codecs. No screen, no
+# camera and no graphics card is opened. Both crates are in the build
+# already, behind `parties-core`.
+parties-video = { path = "../parties-video" }
+parties-encdec = { path = "../parties-encdec" }
+# The impaired UDP relay: the tests of the diagnostics put loss, an outage
+# and a narrow link between a client and the server, so that the numbers
+# they read are not all zero.
+parties-testkit = { path = "../parties-testkit" }
+# `examples/memory_baseline.rs` opens a bare window with a wgpu surface,
+# without lurq, to measure the client's memory against. The versions are the
+# ones lurq builds with, so they add nothing to the build.
+wgpu = "=31.0.1"
+winit = "0.30"
+pollster = "0.4"
+
+[[example]]
+name = "glass_shell"
+required-features = ["window"]
+
+[[example]]
+name = "memory_baseline"
+required-features = ["window"]

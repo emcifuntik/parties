@@ -1,0 +1,10 @@
+# What the build of the server needs, and nothing else. BuildKit reads this
+# file because it stands beside the Dockerfile and has its name.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!apps
+!crates
+!l10n
+!sounds

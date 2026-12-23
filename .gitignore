@@ -1,7 +1,3 @@
-/build/
-/build-*/
 /.*/
-out/
-vcpkg_installed/
-CMakeUserPresets.json
 .DS_Store
+/target/

@@ -1,0 +1,160 @@
+{
+  "about": "Keys, fingerprints and key derivations of parties-identity, computed by generate.py with hashlib and OpenSSL, independently of the Rust code. Binary values are hex. 'keys': Ed25519 seed to public key, its text form (unpadded base64url), its fingerprint (colon-separated SHA-256) and the six words of a server identity (first 66 bits of the fingerprint as BIP-39 words). 'v2': BIP-39 phrase of the entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). 'passkey': entropy = HKDF-SHA256(no salt, prf_output, 'parties/passkey/identity/v1', 16), then as v2. 'passkey_prf': what an authenticator does before that: hmac_secret_salt = SHA-256('WebAuthn PRF' || 0x00 || prf_input), prf_output = HMAC-SHA256(credential_secret, hmac_secret_salt), then as 'passkey'.",
+  "keys": [
+    {
+      "seed": "0707070707070707070707070707070707070707070707070707070707070707",
+      "public_key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+      "public_key_text": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+      "fingerprint": "fe:81:2c:12:f3:ab:4c:e6:ac:5d:b6:9a:c3:52:f9:06:cb:1b:11:ef:43:fb:33:e2:52:ef:7f:f5:52:26:38:89",
+      "six_words": "write annual again trap regular infant"
+    },
+    {
+      "seed": "0000000000000000000000000000000000000000000000000000000000000000",
+      "public_key": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
+      "public_key_text": "O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik",
+      "fingerprint": "13:9e:39:40:e6:4b:54:91:72:20:88:d9:a0:d7:41:62:8f:c8:26:e0:94:75:d3:41:a7:80:ac:de:3c:4b:80:70",
+      "six_words": "bean vault expand smart relief emerge"
+    },
+    {
+      "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "public_key": "76a1592044a6e4f511265bca73a604d90b0529d1df602be30a19a9257660d1f5",
+      "public_key_text": "dqFZIESm5PURJlvKc6YE2QsFKdHfYCvjChmpJXZg0fU",
+      "fingerprint": "af:82:29:58:f2:d7:5a:fb:91:f8:a8:f4:da:25:32:30:d6:3b:eb:f8:c3:ce:8f:a9:a2:e2:75:c2:cd:35:45:6e",
+      "six_words": "question bacon file toss interest lava"
+    },
+    {
+      "seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+      "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "public_key_text": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "fingerprint": "21:fe:31:df:a1:54:a2:61:62:6b:f8:54:04:6f:d2:27:1b:7b:ed:4b:6a:be:45:aa:58:87:7e:f4:7f:97:21:b9",
+      "six_words": "capable various jewel dress enforce cost"
+    },
+    {
+      "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "public_key_text": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+      "fingerprint": "56:47:5a:a7:54:63:47:4c:02:85:df:5d:bf:2b:ca:b7:3d:a6:51:35:88:39:e9:b7:74:81:b2:ea:b1:07:70:8c",
+      "six_words": "film depart prefer potato crucial plastic"
+    }
+  ],
+  "v2": [
+    {
+      "entropy": "00000000000000000000000000000000",
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "bip39_seed": "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4",
+      "seed": "f25ddf969b71e40384855ab7fb008a4de3a3764457277bb937b795f145290386",
+      "public_key": "7172dc11f0589fb3027dd1182b0208bea95fe88761d5c06826f91bd7146947e5",
+      "fingerprint": "0e:bd:5a:62:b7:4f:70:bb:ab:ea:85:2f:c7:77:e9:dc:4c:63:62:19:ee:9c:87:c0:e6:4d:49:70:63:b0:df:6f"
+    },
+    {
+      "entropy": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+      "phrase": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "bip39_seed": "878386efb78845b3355bd15ea4d39ef97d179cb712b77d5c12b6be415fffeffe5f377ba02bf3f8544ab800b955e51fbff09828f682052a20faa6addbbddfb096",
+      "seed": "79349336e515ea402f5bef10641933a95f866e8e53fac1c8ff8d9752d671020d",
+      "public_key": "59ff00222240735e8fceafaf809828f1f93a4a2a41b8950ce9877d16dc7ca753",
+      "fingerprint": "1d:0b:46:28:fb:32:26:8e:de:45:12:46:f6:74:43:30:78:a1:4d:09:84:bb:d9:f2:9e:eb:87:5c:4b:45:df:c6"
+    },
+    {
+      "entropy": "80808080808080808080808080808080",
+      "phrase": "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+      "bip39_seed": "77d6be9708c8218738934f84bbbb78a2e048ca007746cb764f0673e4b1812d176bbb173e1a291f31cf633f1d0bad7d3cf071c30e98cd0688b5bcce65ecaceb36",
+      "seed": "ac333ae95823167ee657b085e9fa6f9a292ba9858aa09018053f9095d75da5b2",
+      "public_key": "5325a3cc5c3465d19df56bc2b7af79346dfb4a7fadf98fb4bf5ce2c3e365e168",
+      "fingerprint": "47:94:7c:6b:5f:90:54:8b:22:92:d0:05:87:c0:56:9a:55:4e:06:17:05:98:21:90:32:e5:ae:93:46:74:9a:47"
+    },
+    {
+      "entropy": "ffffffffffffffffffffffffffffffff",
+      "phrase": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+      "bip39_seed": "b6a6d8921942dd9806607ebc2750416b289adea669198769f2e15ed926c3aa92bf88ece232317b4ea463e84b0fcd3b53577812ee449ccc448eb45e6f544e25b6",
+      "seed": "19daf651ab12c1eb067d76e13801008bb02e4f1609e5aac35a784d9d22a87b66",
+      "public_key": "2b7f31769e471374342b76d33a8334d3d18ec373a7e9bf4c398dce7612df7ce7",
+      "fingerprint": "2e:f6:b6:c4:17:df:cc:6e:87:f1:f1:d1:ed:f9:8f:cd:3b:c3:2b:fe:70:dc:c7:6e:a4:e9:93:0e:f0:fb:1d:f8"
+    },
+    {
+      "entropy": "9e885d952ad362caeb4efe34a8e91bd2",
+      "phrase": "ozone drill grab fiber curtain grace pudding thank cruise elder eight picnic",
+      "bip39_seed": "e2f88a043776c828063d4c3c97173944d32cf847a925b6e40b0b8bd0b4bead3ba734bdda5250d4698b310a71c9934e1a48e562315ce22bf85f89459df0e73a6c",
+      "seed": "32c362ed41f5ec022c5f16dc5871a3c4e0e27106455a56f28d53d35f3bc572d3",
+      "public_key": "741cfca34fa912f5c72e0c65586f8b3d22889edf35210c38e4131f76b35aaea3",
+      "fingerprint": "e6:19:ed:06:38:56:e1:2f:2e:58:90:8c:5d:6a:37:5d:2c:93:89:62:7c:33:74:5d:0c:5a:36:35:ee:5e:0d:2d"
+    },
+    {
+      "entropy": "000102030405060708090a0b0c0d0e0f",
+      "phrase": "abandon amount liar amount expire adjust cage candy arch gather drum buyer",
+      "bip39_seed": "3779b041fab425e9c0fd55846b2a03e9a388fb12784067bd8ebdb464c2574a05bcc7a8eb54d7b2a2c8420ff60f630722ea5132d28605dbc996c8ca7d7a8311c0",
+      "seed": "92885d6a92da81c905af6a4de54fedf24aa53c46b87c40e1171b176cfaac2314",
+      "public_key": "508270c390302ef0867650f1bdc73051944b5118aaa6e0d4137aa7894b50b32c",
+      "fingerprint": "f5:1e:6c:de:44:3e:25:d5:de:29:e9:49:12:05:c7:c2:8c:69:19:d4:8f:de:43:c5:47:a8:f7:2c:9d:43:40:81"
+    },
+    {
+      "entropy": "0000000000000000000000000000000000000000000000000000000000000000",
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+      "bip39_seed": "408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf705489c6fc77dbd4e3dc1dd8cc6bc9f043db8ada1e243c4a0eafb290d399480840",
+      "seed": "dc9db85d1c85b3e7d0ce21c25d6633011c12eac3c3f367049dfe59303c5e3aa9",
+      "public_key": "213390981ccac99fef31c50b38b0c30d1d4b13e83000b5b66744c8541aa5af9e",
+      "fingerprint": "f3:33:bf:7c:8f:9a:00:95:a1:9c:5d:53:c0:82:f1:1e:3d:eb:36:14:a7:5f:ab:cc:d6:d4:b3:bc:08:44:ce:a4"
+    },
+    {
+      "entropy": "f585c11aec520db57dd353c69554b21a89b20fb0650966fa0a9d6f74fd989d8f",
+      "phrase": "void come effort suffer camp survey warrior heavy shoot primary clutch crush open amazing screen patrol group space point ten exist slush involve unfold",
+      "bip39_seed": "b873212f885ccffbf4692afcb84bc2e55886de2dfa07d90f5c3c239abc31c0a6ce047e30fd8bf6a281e71389aa82d73df74c7bbfb3b06b4639a5cee775cccd3c",
+      "seed": "0b9a7f1f8561e05c7e73e375ef983fb599b73bc6efb068f012d36fada629416c",
+      "public_key": "5849d25e9d6c5cadcb15643490e9cf0415c8dc7df1677acbe5402d0f0ab74852",
+      "fingerprint": "e7:bd:cb:b1:f6:5c:91:08:ef:3c:b4:97:4b:70:82:9b:63:04:f3:ed:9f:91:47:1f:33:30:9e:83:7b:d8:99:6f"
+    }
+  ],
+  "passkey": [
+    {
+      "prf_output": "0000000000000000000000000000000000000000000000000000000000000000",
+      "entropy": "478ae4e60d1860369a05d72803f9afde",
+      "phrase": "elegant fire define boss maid brave gym road chimney cabin hip royal",
+      "public_key": "c19aa66b23b09f7ca77b5c1c3437178b8b80d355b8ccfdf4f6e0be676d509302",
+      "fingerprint": "a2:a4:99:dc:4f:96:38:7b:9a:7a:d0:cf:14:92:3c:4d:70:a8:2c:67:e2:cb:28:db:2b:1c:a8:15:58:ef:2c:61"
+    },
+    {
+      "prf_output": "4242424242424242424242424242424242424242424242424242424242424242",
+      "entropy": "acccbeff24f94b56868d4fa8fcbbc1a5",
+      "phrase": "proud grass save enemy net prize boss prepare pottery total vacant energy",
+      "public_key": "8c0741f3083fe1131ed130d326a98f41ac25a8339a3ec29511d0a84488240a01",
+      "fingerprint": "7e:61:4b:45:12:15:e2:85:73:a0:a2:30:87:4c:b7:33:69:90:5b:ca:e6:21:b0:1b:e9:e2:83:f0:4b:02:53:f9"
+    },
+    {
+      "prf_output": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "entropy": "4a1f26927f4bcfc90bd3b992062aa420",
+      "phrase": "energy weird pig write rude tonight consider jaguar must course poverty donkey",
+      "public_key": "6f9ce4fb69554b319504b87dbfca9fef166aa978de5e8dd9d68c45bd5dd3550e",
+      "fingerprint": "fe:d0:a0:a6:98:36:35:37:26:ca:2a:78:ca:fc:ce:3b:f8:8c:0a:15:36:ea:4f:b5:b2:91:a0:07:14:9d:03:2c"
+    },
+    {
+      "prf_output": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "entropy": "d023d4f4ef24f14f990f18d425f61a44",
+      "phrase": "south burger diamond tattoo excuse pond goddess toast stage cook make mean",
+      "public_key": "7292447aaccb41d82259c1c3081188a61d85405b02fd054cdf58e6c9fe805883",
+      "fingerprint": "af:72:bb:0d:f2:46:70:0d:a4:3c:43:2b:18:28:de:a6:e2:29:40:7a:08:a3:e5:56:80:85:7f:91:ba:d5:0e:62"
+    }
+  ],
+  "passkey_prf": {
+    "prf_input": "parties/passkey/prf-input/v1",
+    "hmac_secret_salt": "0c0d9daf5ea4f599c3d0f74da16c0859be08d5d172bc72fc44593f667b91670d",
+    "credentials": [
+      {
+        "credential_secret": "0000000000000000000000000000000000000000000000000000000000000000",
+        "prf_output": "0dfa48966b9121a915882874a7254ec6cdc35b2301b0a532b59694d8e4b5cc9d",
+        "public_key": "86bc5afa6460a0e36fe4502341c0534890fc2d6063e6fec4cd0274677598bb65",
+        "fingerprint": "d0:67:44:95:95:fd:83:1d:02:7d:f9:49:a5:1b:eb:36:52:b9:d2:19:4a:92:9b:76:82:48:a6:84:5d:82:24:d3"
+      },
+      {
+        "credential_secret": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "prf_output": "564f6d98b96895c9384de134e05bcf31b3d2e11e7039faaf735456408cb81310",
+        "public_key": "e4a65b5dddc32f9a99d542d8740d99736e05e36ec73019c13611e8bca8ba80d7",
+        "fingerprint": "60:55:9b:dc:c2:62:47:8e:c0:b6:6f:31:e5:a5:ed:20:15:10:35:77:e3:6d:53:ca:11:fe:01:f4:42:c9:8f:38"
+      },
+      {
+        "credential_secret": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "prf_output": "f813d10c7776819d41886ac45838b293ebfd9f31c3ee9dcad247485e6c9334f3",
+        "public_key": "fb25ac7dd7d4fd3d6ac158c6a47cc5dc6642e01bc657ddb2aef6c95771e1c3b9",
+        "fingerprint": "f2:cd:09:24:c5:01:5e:ec:f6:e5:a2:8e:da:41:13:64:17:fe:b1:f3:0a:40:74:f9:8c:34:87:c7:d7:43:ed:0e"
+      }
+    ]
+  }
+}

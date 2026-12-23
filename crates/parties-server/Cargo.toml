@@ -1,0 +1,74 @@
+[package]
+name = "parties-server"
+description = "Server library of Parties 2.0: storage and the world (members, roles, channels, chat, moderation, admission, authorization, visibility, the routing table) as plain values, and the network part that serves them over QUIC."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Opens internals to the harnesses of `parties-fuzz`; never in a product.
+fuzzing = []
+
+[dependencies]
+# The wire schema: requests, responses, events, the state snapshot and how it
+# is split into frames, the pages of bulk requests, the rules for text, limits.
+parties-proto = { path = "../parties-proto" }
+# Every authorization decision: resolution, hierarchy rules, limits.
+parties-perm = { path = "../parties-perm" }
+# Keys, the password proof, join codes, the identity level, key links. The
+# random-number generator is needed for new join codes.
+parties-identity = { path = "../parties-identity" }
+# Only its types, no socket: the verified login the handshake hands over
+# (`AdmissionRequest`) and the refusals (`Refusal`).
+parties-transport = { path = "../parties-transport" }
+# SQLite (MIT). `bundled` compiles SQLite itself with the C compiler of the
+# host, so a server needs no system library; `cache` keeps prepared
+# statements between calls; `backup` is SQLite's online backup, for the
+# scheduled copies of the database; `hooks` has the progress handler, which
+# ends a search that takes too long.
+rusqlite = { version = "0.42", default-features = false, features = ["backup", "bundled", "cache", "hooks"] }
+# SHA-256 and SHA-512 (MIT OR Apache-2.0): the stored form of a join code and
+# of an ownership claim token, and the check of a profile picture against the
+# hash it was announced with.
+sha2 = { version = "0.11", default-features = false }
+# JSON (MIT OR Apache-2.0): the limits column of a role, the caps of a
+# channel, the `changes` of an audit entry, the mentions of a message.
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# Random bytes from the operating system (MIT OR Apache-2.0): upload tokens,
+# the seed of the server's identity key and the local token.
+getrandom = { version = "0.4", default-features = false }
+# Comparison in constant time (BSD-3-Clause): the local token against what
+# a login presents. The version `parties-identity` compares join codes with.
+subtle = { version = "2.6", default-features = false }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# The network part (`net`): the backlog gates of datagrams and video, the
+# token buckets of rate limits and the rate estimators, as pure state
+# machines.
+parties-media = { path = "../parties-media" }
+# The network part's tasks (MIT): the world's own thread runs a
+# current-thread runtime, the connections run on the caller's; `fs` and
+# `io-util` stream transfers to and from disk.
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+# Structured logs (MIT): never message text, tokens or keys.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The end-to-end tests: a real client (`Engine`) joins the server over
+# loopback, and the transport's client speaks the wire directly.
+parties-core = { path = "../parties-core" }
+parties-store = { path = "../parties-store" }
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
+# Property tests: no sequence of requests makes storage and world disagree,
+# and no event reaches a session that may not see its channel.
+proptest = { version = "1", default-features = false, features = ["std"] }
+# A second connection to a database file, to make a write of the world fail.
+rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
+# The impaired relay of the workspace's test kit: a member whose packets stop
+# coming, without a close (`tests/net_damage.rs`).
+parties-testkit = { path = "../parties-testkit" }

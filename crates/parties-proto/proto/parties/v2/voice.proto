@@ -1,0 +1,167 @@
+// Area "Voice": voice channels, tracks and subscriptions
+// (docs/architecture/03-protocol-v2.md sections 5.4, 5.5 and 6).
+
+syntax = "proto3";
+
+package parties.v2;
+
+import "parties/v2/state.proto";
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+// Joins a voice channel. A session that is in another voice channel leaves
+// it first.
+message JoinVoice {
+  uint64 channel_id = 1;
+  // The video codecs this participant can decode (section 6.3).
+  repeated VideoCodec decode_codecs = 2;
+  // The voice state the session starts with.
+  bool self_muted = 3;
+  bool self_deafened = 4;
+}
+
+// Leaves the voice channel. The session's tracks and subscriptions end.
+message LeaveVoice {}
+
+// Changes the session's own voice state. A field that is not set stays as
+// it is.
+message SetVoiceState {
+  optional bool self_muted = 1;
+  optional bool self_deafened = 2;
+}
+
+// Publishes a track in the session's voice channel. Every kind is published
+// this way, the microphone included.
+message PublishTrack {
+  TrackKind kind = 1;
+  // Screen audio: the screen track it belongs to.
+  uint32 linked_track_id = 2;
+  // Video tracks: the codec and the encoded size. All 0 when the encoder
+  // does not exist yet; `UpdateTrack` follows.
+  VideoCodec codec = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+}
+
+// Result of `PublishTrack`.
+message PublishTrackResult {
+  // The published track, with the id the server assigned.
+  Track track = 1;
+}
+
+// Replaces the video description of a track the session publishes: the
+// encoder settled on a codec or a size, or switched at a keyframe.
+message UpdateTrack {
+  uint32 track_id = 1;
+  VideoCodec codec = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+}
+
+// Ends a track the session publishes.
+message UnpublishTrack {
+  uint32 track_id = 1;
+}
+
+// Asks for the frames of a video track, and for the audio of the screen
+// audio track linked to it. Voice and auxiliary audio need no subscription.
+// Sent for a track the session subscribes to already, it changes what the
+// subscription carries: nothing else about it changes, and nobody is told.
+message Subscribe {
+  uint32 track_id = 1;
+  // The session takes the linked audio only: no frame of the track is
+  // forwarded to it until it subscribes again without this (section 6.2).
+  // For a viewer whose window does not show the stream right now and who
+  // goes on hearing it. The publisher counts it as a subscriber either way.
+  bool audio_only = 2;
+}
+
+// Ends a subscription.
+message Unsubscribe {
+  uint32 track_id = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+// A session joined, moved, left or changed its voice state. `channel_id` 0
+// says the session is in no voice channel the receiver may view.
+message VoiceStateUpdated {
+  VoiceState state = 1;
+}
+
+// A track was published.
+message TrackPublished {
+  Track track = 1;
+}
+
+// The description of a track changed.
+message TrackUpdated {
+  Track track = 1;
+}
+
+// A track ended: its publisher unpublished it, left the channel or lost the
+// permission to publish it.
+message TrackUnpublished {
+  uint32 track_id = 1;
+}
+
+// The server holds a new preview picture of a video track (section 6.6):
+// its publisher sent one. Sent to every session that sees the track. The
+// event names the picture and does not carry it: a session that may watch
+// the track fetches it with `FetchTrackPreview` when it wants to show it.
+message TrackPreviewChanged {
+  uint32 track_id = 1;
+  // Counts the previews the server accepted for the track, from 1. It is
+  // `Track.preview_version` from now on.
+  uint32 version = 2;
+}
+
+// Someone subscribed to or unsubscribed from a track. Sent to the session
+// that publishes the track.
+message SubscriberChanged {
+  uint32 track_id = 1;
+  // The subscriber.
+  uint64 user_id = 2;
+  uint64 session_id = 3;
+  // True after a subscribe, false after an unsubscribe.
+  bool subscribed = 4;
+}
+
+// Why the server refused a frame of a video track (section 6.3).
+enum FrameRefusalReason {
+  // A reason this version of the schema does not name. It says nothing:
+  // a publisher decides by what it sent itself.
+  FRAME_REFUSAL_REASON_UNSPECIFIED = 0;
+  // Over the bitrate the publisher's roles allow in the channel.
+  FRAME_REFUSAL_REASON_BITRATE = 1;
+  // Over the frame rate the roles allow.
+  FRAME_REFUSAL_REASON_FRAME_RATE = 2;
+  // Higher than the roles allow.
+  FRAME_REFUSAL_REASON_HEIGHT = 3;
+  // Another codec than the track announced, or larger than it announced.
+  FRAME_REFUSAL_REASON_ANNOUNCED = 4;
+}
+
+// The server refused frames of a video track for a limit of its
+// publisher's roles: each had its stream stopped with LIMIT_EXCEEDED, and
+// none reached a viewer. After a refusal the server refuses every delta
+// frame of the track until a keyframe passes. Sent to the session that
+// publishes the track, at most once a second per track (section 9): the
+// stop of a stream reaches a publisher only while the frame is not
+// acknowledged whole, this event always.
+message FramesRefused {
+  uint32 track_id = 1;
+  // Why the first of these frames was refused. The ones after it are
+  // mostly delta frames of a track that waits for a keyframe.
+  FrameRefusalReason reason = 2;
+  // How many frames were refused since the last such event for the track;
+  // at least 1.
+  uint32 count = 3;
+  // The `frame_seq` of the newest of them: a publisher that has sent a
+  // keyframe with a later number since has answered these already.
+  uint32 last_frame_seq = 4;
+}

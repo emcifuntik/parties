@@ -1,0 +1,293 @@
+// Area "Chat": messages, reactions, pins, read markers, typing, and the
+// announcement of an upload
+// (docs/architecture/03-protocol-v2.md sections 5.4, 5.5 and 5.6).
+//
+// Every text channel has a chat, and so has every voice channel. History,
+// search and the list of pins are bulk requests (bulk.proto); the bytes of
+// an attachment travel on streams of their own (transfer.proto).
+
+syntax = "proto3";
+
+package parties.v2;
+
+// ---------------------------------------------------------------------------
+// State: what a message is made of
+// ---------------------------------------------------------------------------
+
+// A file attached to a message. This record is what a message carries; the
+// bytes are fetched on a download stream (section 7).
+message Attachment {
+  uint64 id = 1;
+  // The file name the uploader gave, cleaned by the server. It is metadata
+  // only: it names no file on the server, and a client never uses it as a
+  // path without asking the user.
+  string name = 2;
+  // The length of the file in bytes.
+  uint64 size = 3;
+  // The media type the server found in the content, for example
+  // "image/png". Never the type the uploader claimed.
+  string media_type = 4;
+  // SHA-512 of the file. A client checks what it downloaded against it.
+  bytes sha512 = 5;
+  // Images and video: the size in pixels as the uploader stated it; 0 when
+  // unknown. A hint for laying out a preview before the file is there, not
+  // a fact the server checked.
+  uint32 width = 6;
+  uint32 height = 7;
+}
+
+// Who a message notifies. The server never parses the text of a message:
+// what counts as a mention is what these lists say. In the text, the place
+// of a mention is written `<@id>` for a member and `<@&id>` for a role, with
+// the id in decimal, so that a client can show the current name.
+message Mentions {
+  // The members mentioned by name.
+  repeated uint64 user_ids = 1;
+  // The roles mentioned. A role that is not `mentionable` needs
+  // `MentionEveryone`.
+  repeated uint64 role_ids = 2;
+  // Everyone who may view the channel. Needs `MentionEveryone`.
+  bool everyone = 3;
+}
+
+// The message a reply answers, as much of it as the line above the reply
+// shows. It is a copy made when the reply is sent to the client, so a
+// client can draw it without holding the original.
+message ReplyReference {
+  uint64 message_id = 1;
+  // The author of the original; 0 when the account no longer exists.
+  uint64 author_id = 2;
+  // The start of the original's text, at most 100 characters.
+  string excerpt = 3;
+  // The original was deleted. The other fields are then empty.
+  bool deleted = 4;
+  // The original has attachments, which is all there is to show when its
+  // text is empty.
+  bool has_attachments = 5;
+}
+
+// One emoji on a message and how many members reacted with it.
+message Reaction {
+  // The emoji: a Unicode emoji sequence, at most 32 bytes.
+  string emoji = 1;
+  // How many members reacted with it; never 0.
+  uint32 count = 2;
+  // The receiving member is one of them.
+  bool me = 3;
+}
+
+// A member joined the server.
+message MemberJoinedNotice {
+  uint64 user_id = 1;
+  // The member whose join code they used; 0 when they joined without one
+  // (docs/architecture/13-profiles-access-and-hardware-keys.md section 5.3).
+  uint64 join_code_creator_id = 2;
+}
+
+// What a message written by the server says. A kind this version does not
+// know reads as no kind; a client then shows nothing for the message.
+message SystemNotice {
+  oneof kind {
+    MemberJoinedNotice member_joined = 1;
+  }
+}
+
+// A chat message. Its id is time-sortable, so it also says when the message
+// was sent, and messages of a channel sort by id in the order they were
+// sent.
+//
+// A deleted message is never sent again: not in history, not in search, not
+// among the pins. The only trace of it a client sees is the `deleted` mark
+// of a `ReplyReference`.
+message Message {
+  uint64 id = 1;
+  uint64 channel_id = 2;
+  // The member who wrote it. 0 for a message written by the server
+  // (`system` is set) and for a message whose author deleted their account.
+  uint64 author_id = 3;
+  // The text as the author wrote it. Empty for a message that has only
+  // attachments, and for a system message.
+  string text = 4;
+  // Set when the message answers another one.
+  ReplyReference reply_to = 5;
+  // At most 10.
+  repeated Attachment attachments = 6;
+  // At most 20 different emoji, in the order they were first used.
+  repeated Reaction reactions = 7;
+  Mentions mentions = 8;
+  // When the text was last edited; 0 when it never was.
+  uint64 edited_at_ms = 9;
+  // The message is pinned in its channel.
+  bool pinned = 10;
+  // Set for a message written by the server.
+  SystemNotice system = 11;
+}
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+// Posts a message in the chat of a channel. It needs `SendMessages`, and
+// `AttachFiles` when it has attachments; the channel's slow mode applies
+// unless the member has `BypassSlowMode`. A message has text that is not
+// only white space, or at least one attachment.
+message SendMessage {
+  uint64 channel_id = 1;
+  string text = 2;
+  // The message this one answers, in the same channel; 0 for none.
+  uint64 reply_to_id = 3;
+  // The finished uploads to attach, at most 10. Each was announced with
+  // `BeginUpload` for this channel by this member, and belongs to no
+  // message yet.
+  repeated uint64 attachment_ids = 4;
+  Mentions mentions = 5;
+}
+
+// Replaces the text of the member's own message. The attachments, the
+// reply reference and the reactions stay. Mentions an edit adds are shown
+// but do not count as unread mentions.
+message EditMessage {
+  uint64 message_id = 1;
+  string text = 2;
+  // Replaces the mentions of the message.
+  Mentions mentions = 3;
+}
+
+// Result of `SendMessage` and `EditMessage`: the message as it is now.
+message MessageResult {
+  Message message = 1;
+}
+
+// Deletes a message: the member's own, or with `ManageMessages` anyone's.
+// Its attachments can no longer be downloaded.
+message DeleteMessage {
+  uint64 message_id = 1;
+}
+
+// Reacts to a message with an emoji. An emoji nobody used on that message
+// yet needs `AddReactions`. Reacting twice with the same emoji changes
+// nothing.
+message AddReaction {
+  uint64 message_id = 1;
+  string emoji = 2;
+}
+
+// Takes a reaction back.
+message RemoveReaction {
+  uint64 message_id = 1;
+  string emoji = 2;
+  // The member whose reaction is removed; 0 for one's own. Someone else's
+  // needs `ManageMessages`.
+  uint64 user_id = 3;
+}
+
+// Pins a message in its channel. A channel has at most 50 pins.
+message PinMessage {
+  uint64 message_id = 1;
+}
+
+// Removes a pin.
+message UnpinMessage {
+  uint64 message_id = 1;
+}
+
+// Moves the member's read marker of a channel forward to a message. A
+// marker never moves back, and it stops at the newest message of the
+// channel.
+message AckRead {
+  uint64 channel_id = 1;
+  uint64 message_id = 2;
+}
+
+// Says that the member is typing in a channel. A client repeats it every
+// five seconds while the user keeps typing.
+message Typing {
+  uint64 channel_id = 1;
+}
+
+// Announces a file the member wants to attach to a message in a channel
+// (section 7). It needs `AttachFiles`, and the size must be within the
+// member's upload limit and daily quota. The bytes follow on an upload
+// stream; the message is sent afterwards and names the finished attachment.
+message BeginUpload {
+  uint64 channel_id = 1;
+  // The file name; the server cleans it and never builds a path from it.
+  string name = 2;
+  // The exact length of the file in bytes. The upload stream carries this
+  // many bytes, not one more.
+  uint64 size = 3;
+  // What the client takes the file for. A hint: the server finds the media
+  // type in the content.
+  string media_type = 4;
+  // SHA-512 of the file. The server checks what it received against it,
+  // and a resumed upload continues the same file.
+  bytes sha512 = 5;
+  // Images and video: the size in pixels; 0 when unknown. Copied into the
+  // attachment as a layout hint.
+  uint32 width = 6;
+  uint32 height = 7;
+}
+
+// Result of `BeginUpload`.
+message BeginUploadResult {
+  // The 16 bytes that open the upload stream. A token is good until its
+  // upload is complete or cancelled, or until ten minutes have passed with
+  // no stream carrying it.
+  bytes token = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+// A message was posted. Sent to every session that may view the channel.
+// The `me` marks of its reactions are not set: a new message has none.
+message MessageCreated {
+  Message message = 1;
+}
+
+// The text of a message, replaced.
+message MessageEdit {
+  string text = 1;
+  Mentions mentions = 2;
+  uint64 edited_at_ms = 3;
+}
+
+// A message changed: it was edited, pinned or unpinned. The event names
+// what changed and is the same for every recipient; a client that does not
+// hold the message ignores it.
+message MessageUpdated {
+  uint64 channel_id = 1;
+  uint64 message_id = 2;
+  // Set when the text was edited.
+  MessageEdit edit = 3;
+  // Set when the message was pinned (true) or unpinned (false).
+  optional bool pinned = 4;
+}
+
+// A message was deleted.
+message MessageDeleted {
+  uint64 channel_id = 1;
+  uint64 message_id = 2;
+}
+
+// A member added or took back a reaction.
+message ReactionChanged {
+  uint64 channel_id = 1;
+  uint64 message_id = 2;
+  string emoji = 3;
+  // The member whose reaction changed.
+  uint64 user_id = 4;
+  // True when the reaction was added, false when it was removed.
+  bool added = 5;
+  // How many members now react with this emoji; 0 removes it from the
+  // message.
+  uint32 count = 6;
+}
+
+// A member is typing in a channel. A client shows it for ten seconds, or
+// until a message of that member arrives.
+message TypingStarted {
+  uint64 channel_id = 1;
+  uint64 user_id = 2;
+}

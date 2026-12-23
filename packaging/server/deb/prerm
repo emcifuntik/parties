@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+
+# An upgrade leaves the server running until the new files are there.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl disable --now parties-server.service || true
+fi

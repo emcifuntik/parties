@@ -1,0 +1,104 @@
+//! What `--open` and the step `open:` show: the dialogs, menus and cards the
+//! example can start with.
+
+use parties_ui::{
+    Command, ShellModel,
+    commands::AdminCommand,
+    fixtures::{self, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
+    model::{AdminChannel, AppSwitch, ListField, StreamSource, UserId},
+};
+
+use crate::usage;
+
+/// Opens what `--open` names, the way a person would: with commands.
+pub fn open_at_start(model: &ShellModel, what: &str) {
+    let typed = |name: &str| model.prompt_name_signal().set(name.to_owned());
+    match what {
+        "party-menu" => model.dispatch(Command::TogglePartyMenu),
+        "create-room" => {
+            model.dispatch(Command::AskCreateChannel { voice: true });
+            typed("Strategy");
+        }
+        "create-channel" => {
+            model.dispatch(Command::AskCreateChannel { voice: false });
+            typed("strategy-notes");
+        }
+        "rename" => model.dispatch(Command::AskRenameChannel(AdminChannel::Voice(
+            ROOM_LATE_NIGHT,
+        ))),
+        // The dialog that asks about a new code, and the code it made.
+        "join-code-ask" => model.dispatch(Command::CreatePartyJoinCode),
+        "join-code" => {
+            model.dispatch(Command::CreatePartyJoinCode);
+            model.dispatch(Command::AcceptPrompt);
+        }
+        "profile" => model.dispatch(Command::ToggleProfileCard(UserId(2))),
+        "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(
+            ROOM_LATE_NIGHT,
+        ))),
+        "kick" => model.dispatch(Command::Admin(AdminCommand::KickMember(UserId(5)))),
+        // The join dialog as Home's button opens it: its field empty.
+        "join" => model.dispatch(Command::JoinWithCode),
+        "crop" => {
+            model.dispatch(Command::ChangePicture);
+            model.crop_zoom_signal().set(160);
+            model.crop_center_signal().set((0.5, 0.45));
+        }
+        "phrase" => model.dispatch(Command::ShowRecoveryPhrase),
+        // The link of the code the Join codes page just created.
+        "qr" => model.dispatch(Command::Admin(AdminCommand::ShowJoinQr)),
+        "list" => model.dispatch(Command::OpenList(ListField::InputDevice)),
+        "pick-holder" => model.dispatch(Command::Admin(AdminCommand::AddRoleHolder)),
+        "pick-roles" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberRoles(UserId(4)))),
+        "nickname" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberNickname(UserId(
+            4,
+        )))),
+        "message-menu" => model.dispatch(Command::OpenMessageMenu(MESSAGE_SARA)),
+        "pinned" => model.dispatch(Command::TogglePinned),
+        "search" => {
+            model.dispatch(Command::ToggleSearch);
+            model.chat_search_signal().set("the".to_owned());
+            model.dispatch(Command::RunSearch);
+        }
+        // The composer answering a message, with two files attached.
+        "reply" => {
+            model.dispatch(Command::ReplyTo(MESSAGE_SARA));
+            model.dispatch(Command::AttachFile);
+            model.dispatch(Command::AttachFile);
+            model
+                .draft_signal()
+                .set("Both are in the pins now".to_owned());
+        }
+        // The card of the stream the user watches: ivan's screen.
+        "diagnostics" => {
+            model.dispatch(Command::WatchStream(UserId(4), StreamSource::Screen));
+            model.dispatch(Command::SetStreamDiagnostics(true));
+        }
+        // The card of the user's own screen share, over the tiles.
+        "share-diagnostics" => {
+            let mut now = model.snapshot();
+            fixtures::diagnostics::open_share(&mut now);
+            model.apply(now);
+        }
+        // The overlay, as the switch of the App page and the hotkey show it.
+        "overlay" => model.dispatch(Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, true)),
+        // "key-unlock", "key-pin" and the others: a dialog about a key.
+        key if key.starts_with("key-") => {
+            let name = &key["key-".len()..];
+            match fixtures::glass_key_dialog(&Pictures::none(), name) {
+                Some(state) => {
+                    let mut now = model.snapshot();
+                    now.key_dialog = state.key_dialog;
+                    model.apply(now);
+                }
+                None => usage(&format!("unknown dialog about a key: {name}")),
+            }
+        }
+        other if fixtures::app::show_updates(model, other) => {}
+        other => usage(&format!(
+            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, \
+             join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, \
+             message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
+        )),
+    }
+}

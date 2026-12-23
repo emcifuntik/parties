@@ -1,0 +1,57 @@
+[package]
+name = "partiesctl"
+description = "The admin command-line client of Parties 2.0: every management request of the protocol as a command, for scripts and for servers without a desktop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The client engine this program drives: it signs in like any client and
+# sends the same requests the window sends.
+parties-core = { path = "../../crates/parties-core" }
+# The messages of the requests and their results.
+parties-proto = { path = "../../crates/parties-proto" }
+# The permission catalogue: the names a command line uses for permissions.
+parties-perm = { path = "../../crates/parties-perm" }
+# Keys, fingerprints, the six words of a server, join links and codes; the
+# random-number generator makes a new identity key (`identity new`).
+parties-identity = { path = "../../crates/parties-identity" }
+# The client database the engine keeps its pins and its identity in, and the
+# keystore behind it.
+parties-store = { path = "../../crates/parties-store" }
+# What a client says about itself, and why a server refused a sign-in.
+parties-transport = { path = "../../crates/parties-transport" }
+# The command-line grammar (MIT OR Apache-2.0). The builder interface only:
+# no derive macros, no colours, no terminal-size probing. It gives `--help`
+# on every level and the error texts people know.
+clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "error-context", "suggestions"] }
+# The `--json` output (MIT OR Apache-2.0).
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# The runtime of the engine (MIT).
+tokio = { version = "1.44", default-features = false, features = ["rt", "rt-multi-thread", "time"] }
+# The random salt of a new join password (MIT OR Apache-2.0).
+getrandom = { version = "0.4", default-features = false }
+# Typed errors.
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[build-dependencies]
+# The version resource of the executable on Windows.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+
+[dev-dependencies]
+# Reads that resource back from the executable.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+# The real server, in process: the end-to-end tests run against what a
+# server really answers.
+parties-server = { path = "../../crates/parties-server" }
+# The server's executable as a library, for the tests of `--local` only: the
+# default data directory this program must agree with, and a server that
+# keeps a data directory the way the executable does. Never a dependency of
+# the program itself, which is a client.
+parties-serverd = { path = "../parties-serverd" }
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "rt-multi-thread", "time"] }

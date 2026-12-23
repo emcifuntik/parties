@@ -1,0 +1,321 @@
+[package]
+name = "parties-fuzz-targets"
+description = "The harnesses of parties-fuzz as cargo-fuzz targets."
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# cargo-fuzz needs a nightly compiler, so this crate is outside the workspace
+# and outside its lock file. How to run it: docs/architecture/11-quality-and-release.md
+# section 2.1.
+[workspace]
+
+[features]
+# The parsers of the client; on Linux their crates need the system packages of
+# the client's window library.
+client = ["parties-fuzz/client"]
+
+[dependencies]
+# MIT OR Apache-2.0, and NCSA for libFuzzer itself.
+libfuzzer-sys = "0.4"
+parties-fuzz = { path = "../crates/parties-fuzz", default-features = false }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "varint"
+path = "fuzz_targets/varint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "client_frame"
+path = "fuzz_targets/client_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_frame"
+path = "fuzz_targets/server_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "client_handshake"
+path = "fuzz_targets/client_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_handshake"
+path = "fuzz_targets/server_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bulk_answer"
+path = "fuzz_targets/bulk_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transfer_header"
+path = "fuzz_targets/transfer_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "datagram"
+path = "fuzz_targets/datagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "video_header"
+path = "fuzz_targets/video_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_query"
+path = "fuzz_targets/server_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_rules"
+path = "fuzz_targets/text_rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "join_link"
+path = "fuzz_targets/join_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "join_code"
+path = "fuzz_targets/join_code.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "join_code_fields"
+path = "fuzz_targets/join_code_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "key_texts"
+path = "fuzz_targets/key_texts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recovery_phrase"
+path = "fuzz_targets/recovery_phrase.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_statements"
+path = "fuzz_targets/server_statements.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opus_packet"
+path = "fuzz_targets/opus_packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "voice_stream"
+path = "fuzz_targets/voice_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wav"
+path = "fuzz_targets/wav.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "picture_header"
+path = "fuzz_targets/picture_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server_config"
+path = "fuzz_targets/server_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "metrics_request"
+path = "fuzz_targets/metrics_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "operator_files"
+path = "fuzz_targets/operator_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "operator_values"
+path = "fuzz_targets/operator_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chat_message"
+path = "fuzz_targets/chat_message.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "video_stream"
+path = "fuzz_targets/video_stream.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "annexb"
+path = "fuzz_targets/annexb.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "av1_obu"
+path = "fuzz_targets/av1_obu.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "h264_decoder"
+path = "fuzz_targets/h264_decoder.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "av1_decoder"
+path = "fuzz_targets/av1_decoder.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "drawn_picture"
+path = "fuzz_targets/drawn_picture.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "client_files"
+path = "fuzz_targets/client_files.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "handover"
+path = "fuzz_targets/handover.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "download_name"
+path = "fuzz_targets/download_name.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
+name = "chat_search"
+path = "fuzz_targets/chat_search.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_manifest"
+path = "fuzz_targets/update_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_features"
+path = "fuzz_targets/update_features.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_package"
+path = "fuzz_targets/update_package.rs"
+test = false
+doc = false
+bench = false
+
+# As in the workspace.
+[patch.crates-io]
+rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }

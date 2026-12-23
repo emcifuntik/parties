@@ -1,0 +1,22 @@
+[package]
+name = "parties-media"
+description = "Media-transport logic of Parties 2.0: backlog gates, video reorder buffer, playout clock, receive router and send controller. Pure state machines, no I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Nothing but the wire schema on purpose: the logic here takes time and
+# transport events as arguments and knows no QUIC library, clock or thread.
+[dependencies]
+# `TrackId`, the video frame header and the rate classes.
+parties-proto = { path = "../parties-proto" }
+
+[dev-dependencies]
+# Property tests: wrap-safe sequence arithmetic, the bounds of the reorder
+# buffer, the limits of the send controller and of the backlog gates.
+proptest = { version = "1", default-features = false, features = ["std"] }

@@ -1,0 +1,94 @@
+[package]
+name = "parties-core"
+description = "Client engine of Parties 2.0: one session per server, a mirror of each server's state, typed requests, server trust, reconnect, voice, video, and the chat with its files and pictures. Headless: no UI toolkit."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Opens internals to the harnesses of `parties-fuzz`; never in a product.
+fuzzing = []
+
+[dependencies]
+# The wire schema: messages, the request table, limits, close codes.
+parties-proto = { path = "../parties-proto" }
+# Permission bits and resolution, for the permissions the server does not
+# send and for previews.
+parties-perm = { path = "../parties-perm" }
+# Keys, fingerprints, join links and codes. Nothing here generates a key, so
+# the random-number generator is left out.
+parties-identity = { path = "../parties-identity", default-features = false }
+# QUIC endpoints, pinning, the handshake, typed streams.
+parties-transport = { path = "../parties-transport" }
+# The client database (parties and their pins, identity keys, the audio
+# settings) and the keystore trait.
+parties-store = { path = "../parties-store" }
+# The voice path: devices behind a trait, the audio worker with its capture
+# and playback chains, and the lock-free queues to and from it.
+parties-audio = { path = "../parties-audio" }
+# The datagram backlog gate: voice datagrams are refused while the
+# transport's send queue does not drain.
+parties-media = { path = "../parties-media" }
+# The video of a stream: the send and receive pipelines, capture sources,
+# the latest-frame slot a renderer reads, per-stream statistics.
+parties-video = { path = "../parties-video" }
+# The codec library: the codecs a share prefers and a room can decode, the
+# picture type of a frame, the device handle a capture hands its encoder.
+parties-encdec = { path = "../parties-encdec" }
+# The runtime of the session tasks (MIT): tasks, timers, the channels between
+# a session and its callers, name resolution of a party's address, and the
+# files of uploads and downloads, which are read and written on the blocking
+# pool.
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+# SHA-512 (MIT OR Apache-2.0): the hash of an upload, the check of a download
+# against its attachment and of a profile picture against the hash it was
+# asked for by.
+sha2 = { version = "0.11", default-features = false }
+# The operating system's random numbers (MIT OR Apache-2.0): the token of a
+# server query, which ties an answer to its request, and the nonce of every
+# picture file the cache seals. Nothing here makes a key with it.
+getrandom = { version = "0.4", default-features = false }
+# AES-256-GCM, HKDF-SHA-256 and HMAC-SHA-256 (Apache-2.0 AND ISC): the
+# pictures kept on disk are sealed with keys derived from the key a server
+# gives at sign-in (docs/architecture/08-client-design.md section 6.4).
+# Already in the tree: it is what QUIC's TLS runs on, so this adds no code
+# to the client and no second implementation of AES.
+ring = { version = "0.17.14", default-features = false }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# Structured logging (MIT), as section 7 of the same document asks: failures
+# that do not end an operation (a record the database refused, a frame of
+# the server that this version ignores).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The tests run a scripted server and the engine in one process, on several
+# worker threads so that the two ends really run concurrently. The paused
+# clock (`test-util`) times the stagger of a name's addresses exactly.
+tokio = { version = "1.44", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+# SHA-512 (MIT OR Apache-2.0): the scripted chat server checks what it is
+# sent against the hash it was announced with, as a real server does.
+sha2 = { version = "0.11", default-features = false }
+# The impaired UDP relay: the voice tests put loss and reordering between
+# an engine and the test server.
+parties-testkit = { path = "../parties-testkit" }
+# The real server, in process: the tests of the ownership claim and of the
+# chat run against what a server really answers, next to the scripted ones.
+parties-server = { path = "../parties-server" }
+# A global allocator that counts the allocations made inside a marked
+# region (MIT): the check that a voice packet allocates nothing on the
+# session's side. `warn_debug` makes it count instead of aborting.
+assert_no_alloc = { version = "1.1", features = ["warn_debug"] }
+# Property tests: the bound and the order of the cache on disk, for every
+# sequence of writes, reads and limits (MIT OR Apache-2.0).
+proptest = { version = "1", default-features = false, features = ["std"] }
+# HKDF and HMAC of another make (MIT OR Apache-2.0), both in the tree
+# already: the tests derive the cache's keys and names a second time with
+# them, so a mistake in how the first is called does not pass unseen.
+hkdf = "0.13"
+hmac = "0.13"

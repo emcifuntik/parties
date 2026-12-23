@@ -1,0 +1,133 @@
+### The chat of a channel: its messages, search, pins and the field to write in.
+
+chat-nothing-pinned = Nothing is pinned in this channel yet
+chat-pinned-messages = Pinned messages
+
+# In the empty search field.
+chat-search-placeholder = Search this channel
+
+chat-search-nothing = No messages found
+
+# In the empty field a message is written in.
+chat-write-message = Write a message
+
+# $author (String) - who wrote the message
+chat-replying-to = Replying to { $author }
+
+chat-editing = Editing your message
+
+# Beside a file whose upload failed. Tight.
+chat-file-not-sent = not sent
+
+emoji-search-placeholder = Search emoji
+emoji-try-another = Try another name.
+emoji-recent-empty = The emoji you use will be here.
+
+# After the size of a file that was downloaded. Tight.
+chat-file-here = on this device
+
+# After the size of a file whose download failed. Tight.
+chat-file-not-saved = not saved
+
+# The rule above the first message that was not read.
+chat-new-messages = New messages
+
+chat-load-older = Load older messages
+
+# Beside a message that was changed after it was sent. Tight.
+chat-edited = edited
+
+# Under a message that did not reach the party.
+chat-not-sent = Not sent
+
+# $reason (String) - why, a whole sentence
+chat-not-sent-why = Not sent. { $reason }
+
+chat-show-image = Show image
+
+# The menu of a message.
+message-menu-react = Add reaction
+
+message-menu-reply = Reply
+message-menu-thumbs-up = Thumbs up
+message-menu-fire = Fire
+message-menu-copy = Copy text
+message-menu-edit = Edit
+message-menu-unpin = Unpin
+message-menu-pin = Pin
+message-menu-delete = Delete message
+
+# $name (String) - the person who types
+chat-typing-one = { $name } is typing…
+
+# $first (String) - one person
+# $second (String) - the other person
+chat-typing-two = { $first } and { $second } are typing…
+
+chat-typing-many = Several people are typing…
+
+# The pages of the emoji picker.
+emoji-recent = Recently used
+
+emoji-smileys = Smileys and emotion
+emoji-people = People and body
+emoji-nature = Animals and nature
+emoji-food = Food and drink
+emoji-travel = Travel and places
+emoji-activities = Activities
+emoji-objects = Objects
+emoji-symbols = Symbols
+emoji-flags = Flags
+
+# $query (String) - what the user searched for
+emoji-none-called = No emoji is called "{ $query }"
+
+# $query (String) - what the user searched for
+emoji-called = Emoji called "{ $query }"
+
+# A sentence with the reason follows each of these.
+message-not-sent = Your message was not sent.
+
+file-not-uploaded = A file was not uploaded.
+file-not-saved = A file was not saved.
+
+# A sentence with the reason follows each of these.
+the-file-not-attached = The file was not attached.
+
+the-file-not-saved = The file was not saved.
+file-saved = File saved
+message-copied = Message copied
+delete-message-title = Delete this message?
+delete-message-body = It is deleted for everyone in the channel. This cannot be undone.
+chat-found-nothing = Nothing found. The search looks for whole words.
+message-pinned = Message pinned
+message-unpinned = Message unpinned
+
+# A message without text, where another one quotes it.
+# $count (Number) - files
+chat-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
+
+# Written by the party itself between the messages. The names are in bold.
+# $member (String) - who joined
+chat-joined = { $member } joined
+
+# $member (String) - who joined
+# $creator (String) - who made the join code
+chat-joined-with-code = { $member } joined with a join code from { $creator }
+
+# The author of a message who is not a member any more, or not known here.
+chat-former-member = Former member
+
+chat-unknown-member = Unknown member
+
+# What a mention is of, under its name.
+mention-role = Role
+
+mention-everyone = Everyone in this channel
+chat-quoted-deleted = The message was deleted
+
+# In place of the text of a message that is only a file.
+chat-quoted-file = A file

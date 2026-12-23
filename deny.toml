@@ -1,0 +1,73 @@
+# What `cargo deny check` holds the dependencies to
+# (docs/architecture/11-quality-and-release.md section 4). It runs in
+# .github/workflows/supply-chain.yml.
+
+[graph]
+# What is built and shipped.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "aarch64-apple-ios",
+]
+all-features = true
+
+[advisories]
+# A vulnerability always fails. "Unmaintained" and "unsound" fail for what
+# this project names itself; deeper down there is nothing here to change.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "deny"
+# An entry needs a `reason` that says why the advisory does not concern this
+# project, and goes when the dependency is updated.
+ignore = []
+
+[licenses]
+# The allow-list. Any other licence needs an exception for the one crate
+# below, and that exception a line in decision D-18
+# (docs/architecture/12-decisions.md).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]
+
+[[licenses.exceptions]]
+name = "clipboard-win"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+name = "error-code"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+name = "to_method"
+allow = ["CC0-1.0"]
+
+[[licenses.exceptions]]
+name = "target-lexicon"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
+[[licenses.exceptions]]
+name = "option-ext"
+allow = ["MPL-2.0"]
+
+[bans]
+# Two versions of a crate are a matter of size, not of safety.
+multiple-versions = "allow"
+wildcards = "deny"
+# The crates of the workspace name each other by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# rav1d: a fix that no release on crates.io has yet (`[patch.crates-io]` in
+# Cargo.toml). The commit is pinned there.
+allow-git = ["https://github.com/memorysafety/rav1d"]

@@ -1,0 +1,494 @@
+//! The check of a party's key: what the client shows before it trusts a
+//! party it has not connected to before, and what it shows when a party it
+//! knows presents another key.
+//!
+//! A changed key has no "trust it anyway" here: the connection is refused and
+//! the only way on is Disconnect, as `docs/architecture/04-connection-security.md`
+//! section 4 asks. Trusting a new key is a deliberate act: a new join code
+//! from the party's owner, pasted into the join dialog, which then asks
+//! whether to trust the key it names (the third form of this dialog).
+
+use lurq::{
+    components::{Button, Column, Row, Spacer},
+    layout::{Alignment, layout_kind::Justify},
+    node::{Element, color::Color, padding::Padding},
+};
+
+use super::{
+    control::{Role, Said, control, filled},
+    icon::{Icon, icon},
+    settings::check_mark,
+    surface::{FILL, surfaced},
+};
+use crate::{
+    commands::Command,
+    model::{TrustDialog, TrustKind},
+    msg,
+    theme::{
+        Animated, Surface, TextRole, Tokens,
+        tokens::RADIUS_CONTROL,
+        typography::{paragraph, text},
+    },
+    view_model::ShellModel,
+};
+
+/// Width of the dialog, and its height in each of its two forms.
+const WIDTH: f32 = 480.0;
+const FIRST_CONTACT_HEIGHT: f32 = 432.0;
+/// Both forms with two keys.
+const TWO_KEYS_HEIGHT: f32 = 458.0;
+/// Padding inside the dialog.
+const PADDING: f32 = 24.0;
+/// Side of the tile next to the title.
+const TILE: f32 = 40.0;
+/// Height of the box a fingerprint stands in.
+const KEY_BOX: f32 = 50.0;
+/// Height of a paragraph of two lines.
+const PARAGRAPH: f32 = 40.0;
+/// Height of a button.
+const BUTTON: f32 = 36.0;
+
+/// The size of the dialog for `trust`.
+pub(crate) const fn size(trust: &TrustDialog) -> (f32, f32) {
+    match trust.kind {
+        TrustKind::FirstContact { .. } => (WIDTH, FIRST_CONTACT_HEIGHT),
+        TrustKind::KeyChanged { .. } | TrustKind::NewKeyInCode { .. } => (WIDTH, TWO_KEYS_HEIGHT),
+    }
+}
+
+/// The tile and the title at the top of the dialog.
+fn header(tokens: &Tokens, tile: Surface, glyph: Icon, color: Color, title: &str) -> Row {
+    Row::new()
+        .width(FILL)
+        .height(TILE)
+        .spacing(12.0)
+        .align_items(Alignment::Center)
+        .child(
+            surfaced!(
+                Row::new()
+                    .size(TILE, TILE)
+                    .align_items(Alignment::Center)
+                    .justify(Justify::Center),
+                Surface {
+                    radius: RADIUS_CONTROL,
+                    ..tile
+                }
+            )
+            .child(icon(glyph, 20.0, color)),
+        )
+        .child(text(TextRole::HeadingPage, tokens.text, title).id("trust-title"))
+}
+
+fn two_lines(tokens: &Tokens, content: &str) -> Element {
+    paragraph(TextRole::Detail, tokens.text_secondary, content)
+        .width(FILL)
+        .min_height(PARAGRAPH)
+        .into()
+}
+
+/// A label on the left and a note on the right, on one line.
+fn label_line(tokens: &Tokens, label: &str, note: impl Into<Element>) -> Row {
+    Row::new()
+        .width(FILL)
+        .height(16.0)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Control, tokens.text_secondary, label))
+        .child(Spacer::new().flex(1.0))
+        .child(note)
+}
+
+/// A fingerprint in its box.
+fn key_box(surface: Surface, color: Color, id: &'static str, fingerprint: &str) -> Row {
+    key_box_in(surface, color, TextRole::CodeLarge, id, fingerprint)
+}
+
+/// A key in its box, in `role`: the hash of a key is longer than the
+/// words of a fingerprint.
+fn key_box_in(surface: Surface, color: Color, role: TextRole, id: &'static str, key: &str) -> Row {
+    surfaced!(
+        Row::new()
+            .width(FILL)
+            .height(KEY_BOX)
+            .align_items(Alignment::Center)
+            .justify(Justify::Center),
+        surface
+    )
+    .child(text(role, color, key).id(id))
+}
+
+/// A button that takes the accent: the one the dialog recommends.
+fn primary(tokens: &Tokens, id: &'static str, label: &str) -> Button {
+    filled(tokens)
+        .id(id)
+        .height(BUTTON)
+        .padding_horizontal(16.0)
+        .align_items(Alignment::Center)
+        .rounded(RADIUS_CONTROL)
+        .child(text(TextRole::LabelStrong, tokens.on_accent, label))
+}
+
+/// What the dialog holds, for either form.
+pub(crate) fn content(tokens: &Tokens, model: &ShellModel, trust: &TrustDialog) -> Column {
+    let bottom = match &trust.kind {
+        TrustKind::FirstContact { .. } => PADDING,
+        // The dialog with two keys is a pixel lower than its content with
+        // the whole padding under it.
+        TrustKind::KeyChanged { .. } | TrustKind::NewKeyInCode { .. } => PADDING - 1.0,
+    };
+    let column = Column::new().width(FILL).padding_custom(
+        Padding::new()
+            .top(PADDING)
+            .right(PADDING)
+            .bottom(bottom)
+            .left(PADDING),
+    );
+    match &trust.kind {
+        TrustKind::FirstContact {
+            fingerprint,
+            matches_link,
+            remember,
+        } => first_contact(
+            tokens,
+            model,
+            trust,
+            column,
+            fingerprint,
+            *matches_link,
+            *remember,
+        ),
+        TrustKind::KeyChanged {
+            known,
+            trusted_since,
+            presented,
+        } => key_changed(
+            tokens,
+            model,
+            trust,
+            column,
+            known,
+            trusted_since,
+            presented,
+        ),
+        TrustKind::NewKeyInCode { known, named } => {
+            new_key_in_code(tokens, model, trust, column, known, named)
+        }
+    }
+}
+
+fn first_contact(
+    tokens: &Tokens,
+    model: &ShellModel,
+    trust: &TrustDialog,
+    column: Column,
+    fingerprint: &str,
+    matches_link: bool,
+    remember: bool,
+) -> Column {
+    let hover = tokens.control_hover.fill;
+    let copy = control(tokens)
+        .id("trust-copy")
+        .spacing(6.0)
+        .align_items(Alignment::Center)
+        .on_click(model.command(Command::CopyPartyKey))
+        .child(icon(Icon::Copy, 13.0, tokens.accent_text))
+        .child(text(
+            TextRole::Control,
+            tokens.accent_text,
+            msg::common_copy(),
+        ));
+    let (match_surface, match_icon, match_color, match_text) = if matches_link {
+        (
+            tokens.positive,
+            Icon::CheckCircle,
+            tokens.online,
+            msg::trust_matches_link(),
+        )
+    } else {
+        (
+            tokens.card,
+            Icon::Info,
+            tokens.text_secondary,
+            msg::trust_no_link(),
+        )
+    };
+    let remember_row = control(tokens)
+        .role(Role::Checkbox)
+        .checked(remember)
+        .id("trust-remember")
+        .height(20.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .on_click(model.command(Command::SetRememberKey(!remember)))
+        .child(check_mark(tokens, remember))
+        .child(text(TextRole::Label, tokens.text, msg::trust_remember()));
+    let remember_row = if remember {
+        remember_row.class("on")
+    } else {
+        remember_row
+    };
+
+    column
+        .child(header(
+            tokens,
+            tokens.tile_party,
+            Icon::ShieldCheck,
+            tokens.accent,
+            &msg::trust_title(&trust.party_name),
+        ))
+        .child(Spacer::new().height(15.0))
+        .child(two_lines(tokens, &msg::trust_first_time(&trust.address)))
+        .child(Spacer::new().height(16.0))
+        .child(label_line(tokens, msg::trust_key_fingerprint(), copy))
+        .child(Spacer::new().height(7.0))
+        .child(key_box(
+            tokens.field,
+            tokens.text,
+            "trust-fingerprint",
+            fingerprint,
+        ))
+        .child(Spacer::new().height(18.0))
+        .child(
+            surfaced!(
+                Row::new()
+                    .id("trust-match")
+                    .width(FILL)
+                    .height(36.0)
+                    .padding_horizontal(13.0)
+                    .spacing(10.0)
+                    .align_items(Alignment::Center),
+                Surface {
+                    radius: RADIUS_CONTROL,
+                    ..match_surface
+                }
+            )
+            .child(icon(match_icon, 15.0, match_color))
+            .child(text(TextRole::Label, match_color, match_text)),
+        )
+        .child(Spacer::new().height(16.0))
+        .child(two_lines(tokens, msg::trust_compare()))
+        .child(Spacer::new().height(15.0))
+        .child(remember_row)
+        .child(Spacer::new().height(19.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .spacing(8.0)
+                .justify(Justify::End)
+                .child(
+                    surfaced!(
+                        control(tokens)
+                            .id("trust-cancel")
+                            .autofocus(true)
+                            .height(BUTTON)
+                            .padding_horizontal(14.0)
+                            .align_items(Alignment::Center)
+                            .hover_tint(hover)
+                            .on_click(model.command(Command::CancelTrust)),
+                        tokens.control
+                    )
+                    .child(text(
+                        TextRole::LabelStrong,
+                        tokens.text,
+                        msg::common_cancel(),
+                    )),
+                )
+                .child(
+                    primary(tokens, "trust-join", msg::trust_join())
+                        .on_click(model.command(Command::TrustParty)),
+                ),
+        )
+}
+
+fn key_changed(
+    tokens: &Tokens,
+    model: &ShellModel,
+    trust: &TrustDialog,
+    column: Column,
+    known: &str,
+    trusted_since: &str,
+    presented: &str,
+) -> Column {
+    column
+        .child(header(
+            tokens,
+            tokens.control_danger,
+            Icon::ShieldWarning,
+            tokens.danger_icon,
+            &msg::trust_changed(&trust.party_name),
+        ))
+        .child(Spacer::new().height(15.0))
+        .child(two_lines(
+            tokens,
+            &msg::trust_changed_body(&trust.address, &trust.party_name),
+        ))
+        .child(Spacer::new().height(16.0))
+        .child(label_line(
+            tokens,
+            msg::trust_known_key(),
+            text(
+                TextRole::Caption,
+                tokens.text_muted,
+                // No day on record (a key that was never pinned here):
+                // say nothing rather than half a sentence.
+                &if trusted_since.is_empty() {
+                    String::new()
+                } else {
+                    msg::trust_known_since(trusted_since)
+                },
+            ),
+        ))
+        .child(Spacer::new().height(7.0))
+        .child(key_box(
+            tokens.field,
+            tokens.text_secondary,
+            "trust-known",
+            known,
+        ))
+        .child(Spacer::new().height(17.0))
+        .child(label_line(
+            tokens,
+            msg::trust_presented_now(),
+            text(
+                TextRole::Control,
+                tokens.danger_label,
+                msg::trust_does_not_match(),
+            ),
+        ))
+        .child(Spacer::new().height(7.0))
+        .child(key_box(
+            tokens.control_danger,
+            tokens.danger_label,
+            "trust-presented",
+            presented,
+        ))
+        .child(Spacer::new().height(17.0))
+        .child(
+            surfaced!(
+                Row::new()
+                    .id("trust-warning")
+                    .width(FILL)
+                    .height(64.0)
+                    .padding_horizontal(14.0)
+                    .spacing(10.0)
+                    .align_items(Alignment::Center),
+                tokens.control_danger
+            )
+            .child(icon(Icon::Warning, 16.0, tokens.danger_icon))
+            .child(
+                paragraph(TextRole::Detail, tokens.text, msg::trust_intercepted())
+                    .id("trust-warning-text")
+                    .flex(1.0),
+            ),
+        )
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .spacing(8.0)
+                .justify(Justify::End)
+                .child(
+                    primary(tokens, "trust-disconnect", msg::trust_disconnect())
+                        .autofocus(true)
+                        .on_click(model.command(Command::CancelTrust)),
+                ),
+        )
+}
+
+/// A join code the user pasted names another key than the one this device
+/// trusts for the party at its address. Nothing was sent; the user may
+/// trust the code's key instead.
+fn new_key_in_code(
+    tokens: &Tokens,
+    model: &ShellModel,
+    trust: &TrustDialog,
+    column: Column,
+    known: &str,
+    named: &str,
+) -> Column {
+    let hover = tokens.control_hover.fill;
+    column
+        .child(header(
+            tokens,
+            tokens.control_danger,
+            Icon::ShieldWarning,
+            tokens.danger_icon,
+            &msg::trust_new_title(&trust.party_name),
+        ))
+        .child(Spacer::new().height(15.0))
+        .child(two_lines(tokens, &msg::trust_new_body(&trust.address)))
+        .child(Spacer::new().height(16.0))
+        .child(label_line(tokens, msg::trust_trusted_key(), Spacer::new()))
+        .child(Spacer::new().height(7.0))
+        .child(key_box(
+            tokens.field,
+            tokens.text_secondary,
+            "trust-known",
+            known,
+        ))
+        .child(Spacer::new().height(17.0))
+        .child(label_line(
+            tokens,
+            msg::trust_in_code(),
+            text(
+                TextRole::Control,
+                tokens.danger_label,
+                msg::trust_does_not_match(),
+            ),
+        ))
+        .child(Spacer::new().height(7.0))
+        .child(key_box_in(
+            tokens.control_danger,
+            tokens.danger_label,
+            TextRole::CodeBody,
+            "trust-named",
+            named,
+        ))
+        .child(Spacer::new().height(17.0))
+        .child(
+            surfaced!(
+                Row::new()
+                    .id("trust-warning")
+                    .width(FILL)
+                    .height(64.0)
+                    .padding_horizontal(14.0)
+                    .spacing(10.0)
+                    .align_items(Alignment::Center),
+                tokens.control_danger
+            )
+            .child(icon(Icon::Warning, 16.0, tokens.danger_icon))
+            .child(
+                paragraph(TextRole::Detail, tokens.text, msg::trust_new_warning())
+                    .id("trust-warning-text")
+                    .flex(1.0),
+            ),
+        )
+        .child(Spacer::new().height(20.0))
+        .child(
+            Row::new()
+                .width(FILL)
+                .spacing(8.0)
+                .justify(Justify::End)
+                .child(
+                    surfaced!(
+                        control(tokens)
+                            .id("trust-cancel")
+                            .autofocus(true)
+                            .height(BUTTON)
+                            .padding_horizontal(14.0)
+                            .align_items(Alignment::Center)
+                            .hover_tint(hover)
+                            .on_click(model.command(Command::CancelTrust)),
+                        tokens.control
+                    )
+                    .child(text(
+                        TextRole::LabelStrong,
+                        tokens.text,
+                        msg::common_cancel(),
+                    )),
+                )
+                .child(
+                    primary(tokens, "trust-new-key", msg::trust_new_key())
+                        .on_click(model.command(Command::TrustParty)),
+                ),
+        )
+}

@@ -1,0 +1,121 @@
+[package]
+name = "parties-video"
+description = "Video of Parties 2.0: capture sources, the send and receive pipelines around the codec library and the flow control, frames for display and per-stream statistics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# This is one of the platform crates that may use `unsafe`
+# (docs/architecture/02-target-architecture.md section 3,
+# docs/architecture/11-quality-and-release.md section 3), so it declares its
+# own lint table instead of `workspace = true`: the workspace table with
+# `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it is
+# in the capture modules of Windows and macOS or in the list of display
+# adapters (`encoder_probe`), carries `#[allow(unsafe_code)]` and a
+# `SAFETY:` comment that states the invariant; `undocumented_unsafe_blocks`
+# keeps the comment mandatory. The pipelines themselves have none.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+# OpenH264's build (through `parties-encdec`) archives objects of the same
+# name from several directories, and the MSVC linker says so on every link of
+# a test binary (LNK4255). The message is about the dependency's archive.
+linker_messages = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+# The codec library: encoder and decoder traits, frames, the registry.
+parties-encdec = { path = "../parties-encdec" }
+# The flow control: the send controller, the receive router with its
+# reorder buffers and playout clocks.
+parties-media = { path = "../parties-media" }
+# The wire: the video stream header, keyframe requests, track ids, limits.
+parties-proto = { path = "../parties-proto" }
+# Reference-counted byte buffers: an encoded frame goes to the transport and
+# a received one to the decoder without a copy (the transport's own type).
+bytes = { version = "1", default-features = false, features = ["std"] }
+# The PNG encoder (MIT OR Apache-2.0) of the still picture of a stream
+# (`still`): what the members of a room see of a stream before they watch
+# it. Pure Rust; the version the window's image decoder already brings in.
+png = { version = "0.18", default-features = false }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# Structured logging (MIT), as section 7 of the same document asks: which
+# video decoder a stream got, what could not be made before it, and a
+# decoder left out after failing.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+# The lock-free single-producer single-consumer ring buffer (MIT OR
+# Apache-2.0) between the thread that captures the sound of a share and the
+# one that encodes it (`stream_audio`): the capturing thread never waits.
+# The crate `parties-audio` builds its rings on.
+rtrb = "0.4"
+
+# Capture on Windows (MIT OR Apache-2.0): Windows Graphics Capture for screens
+# and windows, Media Foundation for cameras, the window list for the picker,
+# GDI and `PrintWindow` (which the bindings file under Storage_Xps) for the
+# picker's thumbnails.
+# The version is the one `parties-encdec` uses, so that the Direct3D 11
+# texture a capture hands over is the type its encoders take.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "std",
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Performance",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# Capture on macOS (Zlib OR Apache-2.0 OR MIT): ScreenCaptureKit for screens
+# and windows, VideoToolbox to scale its pictures, AppKit for the icons of
+# the applications. The bindings are the ones `parties-encdec` uses, so that
+# a captured buffer is the type its encoder takes.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "alloc", "objc2"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphicsContext", "NSImage", "NSImageRep", "NSRunningApplication", "libc", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureVideoDataOutput", "AVMediaFormat", "block2", "dispatch2", "objc2-core-media"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "objc2"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDirectDisplay", "CGError", "CGGeometry", "CGImage", "CGWindow", "objc2"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMFormatDescription", "CMSampleBuffer", "CMSync", "CMTime", "objc2", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSString", "NSValue", "objc2-core-foundation"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCError", "SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTPixelTransferProperties", "VTPixelTransferSession", "VTSession", "objc2-core-video"] }
+
+[dev-dependencies]
+# Makes the AV1 bitstreams of the AV1 round trip in code (BSD-2-Clause), as
+# `parties-encdec`'s tests do: no software AV1 encoder is registered, and
+# none touches a GPU. Without its assembly, binaries and threading it builds
+# with cargo alone.
+rav1e = { version = "0.8", default-features = false }

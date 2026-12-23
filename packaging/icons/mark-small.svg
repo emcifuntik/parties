@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<!-- The mark for 16 and 20 pixels: a whole cone and three bits, drawn on the pixels of the smallest icon. -->
+<path d="M6.3,4.3L11.7,9.7A0.8,0.8,0,0,1,11.4,11L3.2,14A0.85,0.85,0,0,1,2.1,12.9L4.95,4.65A0.8,0.8,0,0,1,6.3,4.3Z"/>
+<path d="M8,2h1v2h-1zM11,3h2v2h-2zM12,7h2v1h-2z"/>
+</svg>

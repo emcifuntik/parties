@@ -1,0 +1,108 @@
+[package]
+name = "parties-serverd"
+description = "The server of Parties: voice, video, screen sharing and chat"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "parties-server"
+path = "src/main.rs"
+
+[dependencies]
+# The server: storage, the world and the network part.
+parties-server = { path = "../../crates/parties-server" }
+# The server's identity key (kept in the database), the owner key of the
+# configuration, the join link printed at the first start.
+parties-identity = { path = "../../crates/parties-identity" }
+# The transport's configuration of the server endpoint.
+parties-transport = { path = "../../crates/parties-transport" }
+# The default port.
+parties-proto = { path = "../../crates/parties-proto" }
+# The configuration file (MIT OR Apache-2.0). The parser and its value
+# types (`serde` is what exposes `Table` and `Value`; no derive): the file is
+# read into a table and checked key by key, so every error names its key.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# Logs to the console, as text or JSON (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "json"] }
+# The runtime of the network part, Ctrl-C, and the metrics listener (MIT).
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+# Wipes the text of a join code that makes an owner after use (MIT OR
+# Apache-2.0).
+zeroize = { version = "1", default-features = false }
+# Typed errors.
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+# The service manager of Windows, through a safe interface: this crate
+# holds no `unsafe` (MIT OR Apache-2.0; on `windows-sys`, `bitflags` and
+# `widestring`, all of them permissive too).
+windows-service = "0.8.1"
+
+[build-dependencies]
+# The version resource of the executable on Windows.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+
+[dev-dependencies]
+# Reads that resource back from the executable.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+# The test of `partiesctl --local` against this executable reads what
+# `partiesctl --json` prints (MIT OR Apache-2.0).
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+# The packages of the server for Linux, with `partiesctl` in them. Built by
+# .github/workflows/server-packages.yml, from binaries that are built
+# already. The files are in packaging/server; paths are relative to this
+# file, but for the two scripts of the .rpm, which are relative to the
+# directory the tool runs in. The notices in target/licences are made first:
+#   cargo run -p parties-release -- licences server --out target/licences
+[package.metadata.deb]
+name = "parties-server"
+maintainer = "The Parties project <https://github.com/Parties-App/parties/issues>"
+copyright = "2026 Yauhen Pahrabniak"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Self-hosted voice, video, screen sharing and chat. The server forwards what
+its members send to each other over one UDP port (7800) and keeps its data in
+/var/lib/parties. The package holds partiesctl too, which manages a server
+from a terminal."""
+section = "net"
+priority = "optional"
+# The second makes the account where there is no systemd (a container).
+depends = "$auto, systemd | systemd-standalone-sysusers"
+maintainer-scripts = "../../packaging/server/deb"
+assets = [
+    ["target/release/parties-server", "usr/bin/", "755"],
+    ["target/release/partiesctl", "usr/bin/", "755"],
+    ["../../packaging/server/linux/parties-server.service", "usr/lib/systemd/system/", "644"],
+    ["../../packaging/server/linux/parties-server.sysusers.conf", "usr/lib/sysusers.d/parties-server.conf", "644"],
+    # Under /etc, so a file whose changes an upgrade keeps.
+    ["../../packaging/server/server.toml", "etc/parties/server.toml", "644"],
+    ["../../docs/self-hosting.md", "usr/share/doc/parties-server/", "644"],
+    ["../../target/licences/THIRD-PARTY-NOTICES.txt", "usr/share/doc/parties-server/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "parties-server"
+summary = "The server of Parties: voice, video, screen sharing and chat"
+# What it needs beside the libraries, which the tool finds: systemd-sysusers.
+requires = { systemd = "*" }
+post_install_script = "packaging/server/deb/postinst"
+pre_uninstall_script = "packaging/server/rpm/preun.sh"
+post_uninstall_script = "packaging/server/rpm/postun.sh"
+assets = [
+    { source = "target/release/parties-server", dest = "/usr/bin/parties-server", mode = "755" },
+    { source = "target/release/partiesctl", dest = "/usr/bin/partiesctl", mode = "755" },
+    { source = "../../packaging/server/linux/parties-server.service", dest = "/usr/lib/systemd/system/parties-server.service", mode = "644" },
+    { source = "../../packaging/server/linux/parties-server.sysusers.conf", dest = "/usr/lib/sysusers.d/parties-server.conf", mode = "644" },
+    { source = "../../packaging/server/server.toml", dest = "/etc/parties/server.toml", mode = "644", config = "noreplace" },
+    { source = "../../docs/self-hosting.md", dest = "/usr/share/doc/parties-server/self-hosting.md", mode = "644", doc = true },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/parties-server/LICENSE", mode = "644" },
+    { source = "../../target/licences/THIRD-PARTY-NOTICES.txt", dest = "/usr/share/licenses/parties-server/THIRD-PARTY-NOTICES.txt", mode = "644" },
+]

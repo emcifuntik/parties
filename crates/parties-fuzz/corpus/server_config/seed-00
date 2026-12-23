@@ -1,0 +1,54 @@
+# The configuration of a Parties server.
+#
+# The server reads this file at its start; restart it after a change, and
+# check the file first with: parties-server check-config
+# A key or a section the server does not know is an error.
+#
+# Every key that is commented out here has the value shown, or none: remove
+# the "#" to change it. What is not in this file (the name of the server, who
+# may join, limits, roles) is set from the client or with partiesctl.
+
+[public]
+# The address people reach this server at: a host name, an IPv4 address or an
+# IPv6 address, without a port. Every join code carries it. Without it the
+# server makes no join codes, and so gets no owner.
+#address = "voice.example.org"
+# Only when the port people use is not the one under [listen], as behind a
+# router that forwards another one.
+#port = 7800
+
+[listen]
+#addresses = ["0.0.0.0", "::"]
+# UDP. Open it in the firewall and forward it in the router.
+#port = 7800
+
+[log]
+# "error", "warn", "info", "debug" or "trace"
+#level = "info"
+# "text" or "json"
+#format = "text"
+
+# Limits of this computer. Nobody can go beyond them from a client.
+[ceilings]
+#max_connections = 2000
+#max_unauthenticated = 200
+# All attachments together; 0 is no limit.
+#max_file_storage_gb = 50
+
+# Copies of the database into backups/ in the data directory, while the
+# server runs.
+[backup]
+# 0 is never.
+#interval_hours = 24
+# How many of these copies are kept.
+#keep = 7
+
+# Numbers for Prometheus at /metrics, and /health for
+# "parties-server healthcheck". Off unless an address is set.
+[metrics]
+#listen = "127.0.0.1:9187"
+
+# The owner by identity key, for a server that has none yet. Without it,
+# whoever joins with the first join code becomes the owner.
+#[owner]
+#key = "<43 characters: partiesctl identity show --identity admin.key>"

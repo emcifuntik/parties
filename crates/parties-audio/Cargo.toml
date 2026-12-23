@@ -1,0 +1,133 @@
+[package]
+name = "parties-audio"
+description = "The client's voice path of Parties 2.0: devices, noise suppression, gate, Opus, jitter buffers and mixers, and the audio worker that drives them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# A platform crate may declare its own lint table to allow `unsafe`
+# (docs/architecture/02-target-architecture.md section 2, principle 5). This
+# one does, for three modules: the capture of the system's sound calls WASAPI
+# and ScreenCaptureKit directly (`src/system_capture/windows.rs`, `macos.rs`),
+# as no dependency wraps either, and on macOS the audio worker asks for real time
+# (`src/priority.rs`) and the user is asked for the microphone
+# (`src/device/permission.rs`). The table is the workspace table with `unsafe_code` lowered from
+# `forbid` to `deny`, because a `forbid` cannot be lifted for one module.
+# Those modules alone allow `unsafe_code`; every block in them has a
+# `SAFETY:` comment that states the invariant, and
+# `undocumented_unsafe_blocks` keeps the comment mandatory. Everywhere else
+# in the crate `unsafe` is an error: devices, the codec and the
+# rings go through safe APIs of dependencies.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[features]
+default = ["aec3"]
+# The echo canceller: AEC3 of the WebRTC audio processing module, through
+# `sonora` (docs/architecture/12-decisions.md, decision D-32). Without the
+# feature the crate has no canceller and the switch for echo cancellation
+# changes nothing.
+aec3 = ["dep:sonora"]
+
+[dependencies]
+# `TrackId`, the header of the audio datagram and the limits of the media
+# plane.
+parties-proto = { path = "../parties-proto" }
+# libopus: the encoder, the decoder with in-band FEC and concealment. The
+# crate builds libopus 1.5 from the C sources it bundles (through
+# `opusic-sys`); that needs CMake and a C compiler on the build machine.
+opus = "0.4"
+# RNNoise in pure Rust: the noise suppressor and its speech probability. No
+# default features: they pull in a command-line tool.
+nnnoiseless = { version = "0.5", default-features = false }
+# The audio processing module of WebRTC, ported to Rust: its echo canceller
+# (AEC3) is the one of `aec3.rs`. BSD-3-Clause, like the C++ it is a port
+# of; Rust only, so nothing but the Rust toolchain builds it.
+sonora = { version = "0.3", optional = true }
+# Audio devices: WASAPI on Windows, CoreAudio on Apple systems.
+cpal = "0.18"
+# The lock-free single-producer single-consumer ring buffer between a device
+# callback and the audio worker.
+rtrb = "0.4"
+# Raises the priority of the audio worker and of the device callback
+# threads.
+thread-priority = "3"
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# The Mach calls of a thread of real time (`src/priority.rs`).
+# (BSD-2-Clause OR MIT OR Apache-2.0; `cpal` brings it.)
+[target.'cfg(target_os = "macos")'.dependencies]
+mach2 = "0.6"
+# Whether the user lets the program hear the microphone
+# (`src/device/permission.rs`). (Zlib OR Apache-2.0 OR MIT; `cpal` brings
+# them.)
+objc2 = "0.6"
+block2 = "0.6"
+# ScreenCaptureKit for the sound of a shared screen or window
+# (`src/system_capture/macos.rs`), with the versions `parties-video` brings.
+# (Zlib OR Apache-2.0 OR MIT; `libc` is MIT OR Apache-2.0.)
+libc = "0.2"
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGWindow"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2", "objc2-core-audio-types"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSObject"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCError", "SCShareableContent", "SCStream", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioApplication", "block2"] }
+
+# WASAPI process loopback for the sound of a shared screen or window
+# (`src/system_capture`), which `cpal` does not offer (MIT OR Apache-2.0).
+# The version is the one `cpal` and `parties-video` already bring, so that
+# nothing is built twice.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+default-features = false
+features = [
+    "std",
+    # Handles and wait results.
+    "Win32_Foundation",
+    # `IAudioClient`, `IAudioCaptureClient`, `ActivateAudioInterfaceAsync`.
+    "Win32_Media_Audio",
+    # `CreateEventW` takes security attributes.
+    "Win32_Security",
+    # The apartment of the capture thread, and `BLOB`.
+    "Win32_System_Com",
+    # `PROPVARIANT`, which carries the activation parameters.
+    "Win32_System_Com_StructuredStorage",
+    # `OSVERSIONINFOW`, for the build of Windows.
+    "Win32_System_SystemInformation",
+    # Events, waiting, the handle of the target process.
+    "Win32_System_Threading",
+    # `VT_BLOB`.
+    "Win32_System_Variant",
+    # `RtlGetVersion`: the build of Windows, whatever the manifest of the
+    # executable says.
+    "Wdk_System_SystemServices",
+]
+
+# The part of `windows` that its `implement` macro names by its own crate
+# name in the code it generates (`::windows_core`), for the completion
+# handler of the activation. Already built as a dependency of `windows`;
+# `cpal` declares it for the same reason.
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "0.62"
+default-features = false
+features = ["std"]
+
+[dev-dependencies]
+# Property tests of the jitter buffer.
+proptest = { version = "1", default-features = false, features = ["std"] }
+# A global allocator that counts the allocations made inside a marked
+# region: the check that the per-frame path does not allocate
+# (`tests/no_alloc.rs`). `warn_debug` makes it count instead of aborting.
+assert_no_alloc = { version = "1.1", features = ["warn_debug"] }

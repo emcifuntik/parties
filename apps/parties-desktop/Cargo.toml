@@ -1,0 +1,203 @@
+[package]
+name = "parties-desktop"
+description = "The Parties 2.0 client executable for Windows and macOS: puts the engine, the client database, the audio devices and the window together, and gives them the operating system."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# A platform shell (docs/architecture/08-client-design.md section 1: "the
+# shell knows the operating system"). Four things it needs have no safe
+# wrapper: the state of a key while another program has the focus,
+# showing or hiding its own window, the memory the system counts as the
+# process's own, and keeping the window of a popped-out stream above the
+# others, without the focus and in proportion. They are a handful of
+# Win32 calls in
+# `src/os/windows/win32.rs`, the only module that allows `unsafe` there (with
+# `win32/webauthn.rs` below it, the calls into the system's passkeys, and
+# `win32/authenticode.rs`, who signed an executable). On macOS it is
+# `src/os/macos/native.rs`, with a handful too. So the
+# crate cannot take the workspace table, which forbids it. Its own table
+# denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
+# adds the ones that keep `unsafe` honest.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every `unsafe` block states the invariant it relies on.
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+
+[[bin]]
+name = "parties"
+path = "src/main.rs"
+
+# AppKit gives a window to the main thread only, where the test harness runs
+# nothing.
+[[test]]
+name = "stream_window"
+harness = false
+
+[features]
+default = ["av1-asm"]
+# The assembly routines of the software AV1 decoder. Without them a
+# stream in AV1 that no hardware decodes is decoded far slower than it
+# arrives: measured on a 4K screen share at 8 Mbit/s, six seconds a frame
+# and six processor cores busy. They need `nasm` at build time; a machine
+# without it builds with `--no-default-features`.
+av1-asm = ["parties-encdec/software-av1-asm"]
+# Counts the bytes on the heap, for `--log-memory`: a build to measure
+# with, not one to ship (every allocation pays an atomic add).
+heap-count = ["dep:cap"]
+# The window serves lurq's embedded MCP server when started with `--mcp`:
+# a test drives the running client through it (`apps/parties-e2e`). Never
+# in a build that ships: a release build with this feature does not
+# compile (`src/main.rs`).
+mcp = ["parties-ui/mcp", "dep:serde_json"]
+
+[dependencies]
+# Named here only to turn on its assembly (see `av1-asm` above): the
+# engine brings the codecs.
+parties-encdec = { path = "../../crates/parties-encdec" }
+# The engine: sessions, the mirror of each server's state, voice.
+parties-core = { path = "../../crates/parties-core" }
+# The client database, the keystore trait and its operating-system
+# implementation.
+parties-store = { path = "../../crates/parties-store" }
+# The audio devices of the machine (cpal), the synthetic ones, the cues, and
+# the capture of the system's sound for a share.
+parties-audio = { path = "../../crates/parties-audio" }
+# The seam between a share and its sound, which `share_sound` joins that
+# capture to. The engine brings the crate already.
+parties-video = { path = "../../crates/parties-video" }
+# The texts outside of the window (the tray, the notifications), and which
+# language is in use.
+parties-l10n = { path = "../../crates/parties-l10n" }
+# The window, and `live`, which feeds it from the engine.
+parties-ui = { path = "../../crates/parties-ui" }
+# Join links: a `parties://` link from the command line or from a second
+# instance is checked before it reaches the join dialog. And what a
+# passkey or a hardware key is asked with: the relying party, the input of
+# the PRF, and (`os-rng`) the challenge of a request.
+parties-identity = { path = "../../crates/parties-identity", default-features = false, features = ["os-rng"] }
+# What the client says about itself in the handshake.
+parties-transport = { path = "../../crates/parties-transport" }
+# Updates: what a release is and how it is verified, and (`https`) the way
+# to the feed; and the names, the registry keys and the messages this
+# client shares with its installer.
+parties-update = { path = "../../crates/parties-update", features = ["https"] }
+# The kinds of track, to tell a stream that started from a microphone.
+parties-proto = { path = "../../crates/parties-proto" }
+# The runtime the engine and the driver run on (MIT), and the named pipe a
+# second instance hands its link over through.
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# Logs, to a rotating file in the data directory (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# Wipes the copies of a secret the file keystore and the recovery-phrase
+# file hold for a moment (MIT OR Apache-2.0).
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+# The offset of the user's time zone at an instant, for the dates the window
+# shows (MIT OR Apache-2.0). Already in the workspace's dependency tree.
+time = { version = "0.3", default-features = false, features = ["std", "local-offset"] }
+# The clipboard (MIT OR Apache-2.0). Text only: no image support.
+arboard = { version = "3.6", default-features = false }
+# The system's file dialogs (MIT), as
+# docs/architecture/02-target-architecture.md section 4 names them. No
+# default features: they choose a Linux back end.
+rfd = { version = "0.15", default-features = false }
+# The tray icon and its menu (MIT OR Apache-2.0), as the same section names
+# them. `muda`, the menu crate, comes re-exported by it.
+tray-icon = { version = "0.21", default-features = false }
+# `mcp`: what the tools of a driven client answer with (MIT OR
+# Apache-2.0). The toolkit's MCP server brings the crate already.
+serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
+# `heap-count`: the system allocator with a count of the bytes it holds
+# (MIT OR Apache-2.0), so that the counting needs no `unsafe` here.
+cap = { version = "0.1", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# The Win32 calls of `src/os/windows/win32.rs` (MIT OR Apache-2.0): the
+# state of a key, finding, showing and hiding the client's own window,
+# whether a point is on a monitor, and which account owns the other end of
+# the single-instance pipe; and for the window of a popped-out stream the
+# hook that keeps it from taking the focus when it opens, its place above
+# the other windows, and (`Win32_UI_Shell`, the subclassing helpers of
+# comctl32) the procedure that keeps its proportions while an edge is
+# dragged; and (`Win32_System_ProcessStatus`) the memory of the process,
+# for the diagnostics overlay; and for passkeys and security keys
+# (`src/os/windows/win32/webauthn.rs`) the structures of `webauthn.dll`
+# (`Win32_Networking_WindowsWebServices`) and the two calls that load that
+# library when it is first needed (`Win32_System_LibraryLoader`), so that
+# a system without it still starts the client.
+# The languages of the user, to show the window in one of them:
+# `Win32_Globalization`. The size of an icon in the tray at the scaling of
+# the taskbar: `Win32_UI_HiDpi`.
+# For the updater, `src/os/windows/win32/authenticode.rs`: who signed an
+# executable (`Win32_Security_WinTrust`, with the two features its
+# structures need).
+# The version is one the workspace already resolves to.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
+# the per-user autostart entry and the `parties://` link handler.
+windows-registry = "0.6"
+# Toast notifications (MIT OR Apache-2.0).
+tauri-winrt-notification = "0.7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The system through the bindings the tray and the file dialogs already
+# bring (MIT, or Zlib OR Apache-2.0 OR MIT), for `src/os/macos`: the
+# application among the others, the window of a popped-out stream, the
+# languages and whether this is a bundle;
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSGeometry", "NSLocale", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "block2", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "objc2-core-foundation"] }
+# the keys that are down, and the screens;
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
+# the notifications of the system, and the callbacks they answer through;
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+block2 = "0.6"
+# the memory of the process, for the diagnostics overlay (MIT OR
+# Apache-2.0);
+libc = "0.2"
+# and for an update: two bundles that change places in one step, whether a
+# volume can be written to, and the number of the user, all without `unsafe`
+# here (MIT, among others). The version is one the workspace already
+# resolves to.
+rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../../crates/parties-l10n-build" }
+# The version resource and the icon of the executable on Windows.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+# Reads the settings of the updater as the client does. Without `https`: no
+# connection is made here.
+parties-update = { path = "../../crates/parties-update" }
+
+[dev-dependencies]
+# Reads those resources back from the executable.
+parties-resources-build = { path = "../../crates/parties-resources-build" }
+# The digests of the releases the updater's test publishes.
+sha2 = { version = "0.11", default-features = false }
+# The wiring test runs the composition against a real server in the same
+# process, on the loopback interface.
+parties-server = { path = "../../crates/parties-server" }
+# The worker threads the two ends run on.
+tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# A directory per test for the data directory and the server's data.
+tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# What the test of the stream's window makes its windows and its drags with.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphics", "NSScreen"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSRunLoop"] }

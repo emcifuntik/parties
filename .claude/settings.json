@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -iE '\\\\.\\(cpp|h|hpp|cc|cxx|rml|rcss\\)$')",
+      "PowerShell(cmake --build --preset default --target parties_client 2>&1)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "& \"$env:CLAUDE_PROJECT_DIR/.claude/hooks/limits-hook.ps1\"; exit $LASTEXITCODE",
+            "timeout": 30,
+            "statusMessage": "Checking 150/600 limits"
+          }
+        ]
+      }
+    ]
+  }
+}

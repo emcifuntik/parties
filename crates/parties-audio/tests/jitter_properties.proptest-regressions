@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 43f540c31ef1f2e9b951f6023af9507ea21605f5b1d8051094d917a7f40f72fc # shrinks to base = 0, gap = 1
+cc 8a1554823fac984e8150fcb688f52dfa89a494cc356616e799c95f33759b329d # shrinks to ops = [Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Frame, Frame, Push { seq: 182, len: 0 }, Push { seq: 65533, len: 0 }, Push { seq: 30, len: 0 }, Frame, Push { seq: 63, len: 0 }, Frame, Push { seq: 96, len: 0 }, Push { seq: 65500, len: 0 }, Frame, Push { seq: 65500, len: 0 }, Push { seq: 32799, len: 0 }, Frame, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Frame, Push { seq: 32865, len: 0 }, Frame, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 2706, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 32726, len: 0 }, Push { seq: 65500, len: 0 }, Push { seq: 184, len: 0 }, Push { seq: 217, len: 0 }, Push { seq: 65500, len: 0 }, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Frame, Push { seq: 65500, len: 0 }, Frame]

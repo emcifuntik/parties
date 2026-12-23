@@ -1,0 +1,216 @@
+// Area "Server": the runtime settings, join codes and the statistics
+// (docs/architecture/03-protocol-v2.md sections 5.4 and 5.5,
+// docs/architecture/07-server-management.md sections 2 and 3,
+// docs/architecture/13-profiles-access-and-hardware-keys.md section 5).
+// `ListSessions` is not part of the first version (decision D-30); its
+// number is reserved in the envelope. The first owner of a server joins with
+// the join code the server prints at its start (decision D-34).
+
+syntax = "proto3";
+
+package parties.v2;
+
+import "parties/v2/state.proto";
+
+// ---------------------------------------------------------------------------
+// Server settings
+// ---------------------------------------------------------------------------
+
+// A new join password, as the verifier the server stores. The password
+// itself never crosses the wire: the client derives the key and sends the
+// parameters it used.
+message JoinPassword {
+  PasswordKdf kdf = 1;
+  // The key derived from the password with `kdf`.
+  bytes key = 2;
+}
+
+// Changes the runtime settings. A field that is not set stays as it is. The
+// fields have the numbers of the same settings in `ServerSettings`.
+message UpdateServerSettings {
+  // The revision of the settings the change was based on. When they changed
+  // in between, the response has the status CONFLICT and carries the
+  // current settings.
+  uint64 base_revision = 1;
+  optional string name = 2;
+  optional string description = 3;
+  optional uint64 default_channel_id = 4;
+  optional JoinPolicy join_policy = 7;
+  // Sets or replaces the join password.
+  JoinPassword join_password = 8;
+  optional uint32 min_identity_level = 9;
+  // Replaces the whole policy.
+  NewMemberPolicy new_members = 10;
+  optional uint32 max_members = 11;
+  optional uint32 max_sessions = 12;
+  optional uint32 max_sessions_per_member = 13;
+  optional QueryVisibility query_visibility = 14;
+  // Replaces all server-wide caps.
+  LimitCaps limit_caps = 15;
+  optional uint32 speaker_limit = 16;
+  optional bool pictures_enabled = 17;
+  optional bool show_last_seen = 18;
+  optional uint32 max_join_code_lifetime_seconds = 19;
+  optional uint32 max_unused_join_codes_per_member = 20;
+  // SHA-512 of the new picture of the server; empty removes the picture.
+  // A server that does not hold the picture with this hash changes nothing
+  // yet and answers with `picture_wanted`: the picture becomes the
+  // server's when its bytes arrive.
+  optional bytes picture_sha512 = 21;
+  optional uint32 max_message_chars = 32;
+  optional uint32 default_slow_mode_seconds = 33;
+  optional uint32 message_retention_days = 34;
+  optional uint32 file_retention_days = 35;
+  optional uint32 file_storage_quota = 36;
+  optional uint32 audit_retention_days = 37;
+}
+
+// Result of `UpdateServerSettings`: the settings as they are now.
+message UpdateServerSettingsResult {
+  ServerSettings settings = 1;
+  // The server does not hold the picture with the new hash and asks for its
+  // bytes on a picture upload stream. The settings carry the new hash once
+  // the picture arrived, and `ServerUpdated` says so.
+  bool picture_wanted = 2;
+}
+
+// The runtime settings changed, or the server got its owner.
+message ServerUpdated {
+  // The settings as they are now. Not set when only the owner changed.
+  ServerSettings settings = 1;
+  // The owner of the server, when an ownership claim just set it; 0
+  // otherwise.
+  uint64 owner_id = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Statistics (docs/architecture/07-server-management.md section 3)
+// ---------------------------------------------------------------------------
+
+// Asks for the live figures of the statistics page. Needs `ManageServer`.
+message FetchServerStats {}
+
+// What the host is configured to do. Shown read-only: none of it can be
+// changed through the protocol
+// (docs/architecture/07-server-management.md section 8).
+message HostConfiguration {
+  // The addresses the server listens on, as text.
+  repeated string listen_addresses = 1;
+  uint32 port = 2;
+  // The ceilings of docs/architecture/06-server-design.md section 8.
+  uint32 max_connections = 3;
+  uint32 max_unauthenticated = 4;
+  // In MiB.
+  uint32 max_file_storage = 5;
+  // The address every join code of this server carries: an IPv4 address,
+  // an IPv6 address in square brackets or a host name. Empty when the host
+  // configured none; the server makes no join codes then.
+  string public_address = 6;
+  // The port that goes with `public_address`.
+  uint32 public_port = 7;
+}
+
+// Result of `FetchServerStats`.
+message FetchServerStatsResult {
+  // The version of the server software.
+  string server_version = 1;
+  // When the server process started.
+  uint64 started_at_ms = 2;
+
+  // Connections.
+  // Sessions that are signed in.
+  uint32 sessions = 3;
+  // Connections that have not authenticated yet.
+  uint32 unauthenticated_connections = 4;
+  uint32 members = 5;
+  // Members with at least one session.
+  uint32 members_online = 6;
+
+  // Voice.
+  // Voice channels with at least one participant.
+  uint32 active_voice_channels = 7;
+  uint32 voice_participants = 8;
+  uint32 audio_tracks = 9;
+  uint32 video_tracks = 10;
+
+  // Bandwidth, in bits per second over the last ten seconds.
+  uint64 ingress_bps = 11;
+  uint64 egress_bps = 12;
+
+  // Storage.
+  uint64 message_count = 13;
+  uint64 database_bytes = 14;
+  uint64 attachment_count = 15;
+  uint64 attachment_bytes = 16;
+
+  HostConfiguration host = 17;
+}
+
+// ---------------------------------------------------------------------------
+// Join codes
+// ---------------------------------------------------------------------------
+
+// Whether a join code can still be redeemed.
+enum JoinCodeState {
+  JOIN_CODE_STATE_UNSPECIFIED = 0;
+  // It can be redeemed.
+  JOIN_CODE_STATE_ACTIVE = 1;
+  // Every use is spent.
+  JOIN_CODE_STATE_SPENT = 2;
+  // It expired unused.
+  JOIN_CODE_STATE_EXPIRED = 3;
+  // Someone revoked it.
+  JOIN_CODE_STATE_REVOKED = 4;
+}
+
+// A join code as its creator and members with `ManageJoinCodes` see it. The
+// code itself is stored hashed and is not part of this record.
+message JoinCode {
+  // The id is time-sortable, so it also says when the code was created.
+  uint64 id = 1;
+  // Free text for the creator, for example who the code is for.
+  string label = 2;
+  uint64 creator_id = 3;
+  uint32 max_uses = 4;
+  uint32 uses = 5;
+  uint64 expires_at_ms = 6;
+  // The roles a member who redeems the code gets.
+  repeated uint64 role_ids = 7;
+  JoinCodeState state = 8;
+  // The members who redeemed the code.
+  repeated uint64 redeemed_by = 9;
+}
+
+// Creates a join code.
+message CreateJoinCode {
+  string label = 1;
+  // How often the code can be redeemed; 0 for once. More than once needs
+  // `ManageJoinCodes`.
+  uint32 max_uses = 2;
+  // How long the code is valid; 0 for the server's default of seven days.
+  uint32 lifetime_seconds = 3;
+  // The roles to grant, limited to roles the creator could assign.
+  repeated uint64 role_ids = 4;
+}
+
+// Result of `CreateJoinCode`.
+message CreateJoinCodeResult {
+  JoinCode join_code = 1;
+  // The whole join code, without separators: the address the host
+  // configured as the server's public one, the port, the secret and the
+  // server's key, in the text form of
+  // docs/architecture/13-profiles-access-and-hardware-keys.md section 5.2.
+  // Shown once; the server keeps only a hash of the secret.
+  string code = 2;
+}
+
+// Revokes a join code that is still active.
+message RevokeJoinCode {
+  uint64 join_code_id = 1;
+}
+
+// A join code was created, redeemed, revoked or expired. Sent to its
+// creator and to members with `ManageJoinCodes`.
+message JoinCodeChanged {
+  JoinCode join_code = 1;
+}
