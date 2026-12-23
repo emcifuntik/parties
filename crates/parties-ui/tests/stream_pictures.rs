@@ -272,6 +272,27 @@ fn a_surface_is_the_picture_of_its_tile_and_of_the_stream_view() {
 }
 
 #[test]
+fn a_picture_that_is_announced_asks_for_no_pass_of_the_main_window() {
+    // The toolkit draws the main window for a new picture by itself: the
+    // announcement is for the window of a popped-out stream alone.
+    for mut shell in [Harness::stream(), Harness::room()] {
+        let image = picture(320, 180);
+        shell
+            .model
+            .set_stream_surfaces(vec![surface(4, StreamSource::Screen, &image)]);
+        // The second pass is the one the toolkit asks for after it
+        // rendered a component in the first.
+        shell.pass();
+        shell.pass();
+        the_painted(&shell);
+        assert!(!shell.tree.needs_redraw(), "at rest");
+        image.set_nv12(vec![16; 320 * 180 * 3 / 2]);
+        shell.model.announce_pictures(1);
+        assert!(!shell.tree.needs_redraw() && !shell.tree.has_active_timeline());
+    }
+}
+
+#[test]
 fn a_surface_belongs_to_one_stream_of_one_member() {
     // Two screens and two cameras, the user's own camera (1) among them.
     let mut shell = Harness::with(fixtures::glass_streams(&Pictures::none()));
