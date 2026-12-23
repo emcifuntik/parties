@@ -4,7 +4,6 @@ use crate::Target;
 
 #[cfg(feature = "client")]
 pub mod client;
-pub mod depot;
 pub mod identity;
 pub mod media;
 pub mod operator;
@@ -16,7 +15,6 @@ pub const ALL: &[&[Target]] = &[
     identity::TARGETS,
     media::TARGETS,
     operator::TARGETS,
-    depot::TARGETS,
     #[cfg(feature = "client")]
     client::TARGETS,
 ];

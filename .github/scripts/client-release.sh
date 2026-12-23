@@ -39,8 +39,9 @@ if ! [[ $PARTIES_MAC_PUBLISHER =~ ^[A-Z0-9]{10}$ ]]; then
     refuse "The variable PARTIES_MAC_PUBLISHER is not the identifier of a developer team: ten capital letters and digits"
 fi
 
-depot="$(dirname "$0")/../../apps/parties-depot/wrangler.toml"
-branches="$(sed -n 's/^GITHUB_BRANCHES = "\([^"]*\)".*$/\1/p' "$depot")"
+# GITHUB_BRANCHES in the wrangler.toml of Depot, which lives in another
+# repository. test_depot.py compares the two.
+branches="main,feature/rust-rewrite"
 branch=${GITHUB_REF:-}
 if [[ $branch != refs/heads/* || $branch == *,* || ,$branches, != *",${branch#refs/heads/},"* ]]; then
     refuse "Depot takes releases from the branches $branches alone: choose one of them where the run is started"

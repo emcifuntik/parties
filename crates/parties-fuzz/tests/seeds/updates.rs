@@ -1,5 +1,4 @@
-//! What a client and its installer read of a release, and the update service
-//! of a request.
+//! What a client and its installer read of a release.
 
 use super::{Seeds, text};
 
@@ -7,39 +6,12 @@ use super::{Seeds, text};
 #[path = "../../../../apps/parties-release/src/testing.rs"]
 mod testing;
 
-pub fn all() -> [(&'static str, Seeds); 4] {
+pub fn all() -> [(&'static str, Seeds); 3] {
     [
         ("update_manifest", manifests()),
         ("update_features", features()),
         ("update_package", packages()),
-        ("depot_request", requests()),
     ]
-}
-
-/// Requests with a token that reads well, and one with the keys of an issuer.
-fn requests() -> Seeds {
-    // {"alg":"RS256","kid":"k"} and {}
-    let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ.e30.AAAA";
-    let run = r#"{
-        "iss": "https://issuer.example.org", "aud": "https://depot.example.org",
-        "exp": 1900000000, "nbf": 1700000000, "repository_id": "74",
-        "repository": "octo/parties", "event_name": "workflow_dispatch",
-        "ref": "refs/heads/main", "environment": "release", "run_number": "12",
-        "workflow_ref": "octo/parties/.github/workflows/release.yml@refs/heads/main",
-        "sha": "0123456789abcdef0123456789abcdef01234567"
-    }"#;
-    let person =
-        r#"{"iss":"https://issuer.example.org","aud":["depot"],"exp":1900000000,"nbf":1700000000}"#;
-    let keys = format!(
-        r#"{{"keys":[{{"kid":"k","kty":"RSA","alg":"RS256","use":"sig","n":"{}","e":"AQAB"}}]}}"#,
-        "A".repeat(342)
-    );
-    text(&[
-        &format!("PUT /client/video/Parties-2.0.1-macos-arm64.dmg\n{token}\n{run}"),
-        &format!("DELETE /admin/channels/video\n{token}\n{person}"),
-        &format!("GET /client/stable/latest/macos-arm64\n\n{keys}"),
-        "GET /client/features",
-    ])
 }
 
 fn manifests() -> Seeds {

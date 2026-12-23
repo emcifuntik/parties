@@ -41,8 +41,8 @@ ureq = { version = "~3.5", default-features = false, features = ["platform-verif
 # already uses (Apache-2.0 OR ISC OR MIT).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 
-# Not for Depot (`apps/parties-depot`), which has no installation and makes no
-# key: it reads names and manifests, on a target without a system.
+# Not for Depot (docs/rust-rewrite/17-depot.md), which has no installation and
+# makes no key: it reads names and manifests, on a target without a system.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The random number that places an installation in a staged rollout, and a
 # new release key (MIT OR Apache-2.0).

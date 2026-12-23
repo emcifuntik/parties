@@ -166,42 +166,50 @@ jobs:
         if: ${{ failure() && (steps.build.outcome == 'failure' || steps.test.outcome == 'failure' || steps.keystore.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
         run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/$([ -f "$RUNNER_TEMP/test.log" ] && echo test.log || echo build.log)"
 
-  # The service the updates come from (docs/rust-rewrite/17-depot.md), as the
-  # Worker it is, in the local runtime of Cloudflare. Its rules are tested
-  # with the rest of the workspace. Nothing goes to Cloudflare here.
+  # What client-packages.yml publishes a release with, tried against Depot
+  # itself (docs/rust-rewrite/17-depot.md) in the local runtime of Cloudflare.
+  # Nothing goes to Cloudflare here.
   depot:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      # Which Depot. To raise it: the commit on the branch `main` of
+      # https://github.com/Parties-App/depot that is deployed, all 40 digits.
+      DEPOT_COMMIT: "f0302848b1d53a142e954f7e1f07b97a96ff3c86"
+      # Where the scripts look for it.
+      PARTIES_DEPOT: ${{ github.workspace }}/depot
       WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # `submodules` and not `recursive`: it needs a crate of this repository,
+      # and nothing of its submodules.
+      - uses: actions/checkout@v6
+        with:
+          repository: Parties-App/depot
+          ref: ${{ env.DEPOT_COMMIT }}
+          path: depot
+          submodules: true
+          persist-credentials: false
       - run: rustup show
-      - run: rustup target add wasm32-unknown-unknown
+      # With the toolchain that Depot names, which may be another one.
+      - run: rustup show && rustup target add wasm32-unknown-unknown
+        working-directory: depot
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Clippy
-        run: cargo clippy -p parties-depot --target wasm32-unknown-unknown --locked -- -D warnings
-      # In the versions of the crates `worker` and `wasm-bindgen` in Cargo.lock:
-      # apps/parties-depot/build.mjs asks for exactly these, and nothing is
-      # downloaded while it builds.
+      # In the versions its build.mjs asks for: it says so when they are others.
       - name: Tools
         run: |
           cargo install worker-build --version 0.9.0 --locked
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          npm ci --prefix apps/parties-depot
-      - name: Tests in the local runtime
-        id: local
-        run: cargo test -p parties-depot --test local --locked -- --ignored 2>&1 | tee "$RUNNER_TEMP/depot.log"
-      # What client-packages.yml publishes a release with.
+          npm ci --prefix depot
       - name: Scripts of the release
         id: scripts
         run: python3 .github/scripts/test_depot.py 2>&1 | tee "$RUNNER_TEMP/depot.log"
       - name: What the tests found
-        if: ${{ failure() && (steps.local.outcome == 'failure' || steps.scripts.outcome == 'failure') }}
+        if: ${{ failure() && steps.scripts.outcome == 'failure' }}
         run: python3 .github/scripts/annotate.py Depot "$RUNNER_TEMP/depot.log"
 
   # Three states of the dependencies for each of the four systems.

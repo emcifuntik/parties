@@ -1,2 +1,0 @@
-#![no_main]
-parties_fuzz_targets::target!("depot_request");

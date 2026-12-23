@@ -4,7 +4,6 @@
 
 [graph]
 # What is built and shipped.
-# The update service is checked by itself, for WebAssembly: supply-chain.yml.
 targets = [
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",

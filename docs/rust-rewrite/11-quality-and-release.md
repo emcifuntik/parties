@@ -117,7 +117,6 @@ encoding gives its input back; memory is bounded by the length of the input
 | What a second start hands to the first, command lines from links | Local program | `handover` |
 | Words of a search: every text a member can send is one, and none takes seconds in a small database | Peer | `chat_search` |
 | The manifest of an update, unsigned and behind a good signature; the list of features; the package an installer carries, and the channel that a client, an installer and a disk image say they were made for | Download, and what the release command signs | `update_manifest`, `update_features`, `update_package` |
-| A request to the update service: its method and path, its token, the claims of that, and the keys of an issuer | Anyone, unauthenticated | `depot_request` |
 | `server.toml` with the environment, files and values of `partiesctl`, metrics requests | Operator | `server_config`, `operator_files`, `operator_values`, `metrics_request` |
 
 Not covered, and why:
@@ -592,7 +591,7 @@ the version out in Depot, and its message has the two commands that make the tag
 #### Setting it up
 
 Once, by hand, by the owner of the repository, in this order. What is done at Cloudflare is written
-out in [17](17-depot.md) section 7.
+out in the [document of Depot][depot] section 7, in the repository of Depot.
 
 1. **The release key.** On your own computer, onto a medium that is kept offline:
 
@@ -603,11 +602,12 @@ out in [17](17-depot.md) section 7.
    It prints the public half, 64 digits, which is no secret. Make a second copy of the file. If both
    are lost, and the secret of step 4 with them, no client can be updated any more.
 
-2. **Depot, before it is deployed:** the tools, the bucket, the namespace, the door to `/admin` and
-   the settings, `RELEASE_KEY` with the 64 digits among them. [17](17-depot.md) section 7, steps 1
-   to 5.
+2. **Depot, before it is deployed:** the bucket, the namespace, the door to `/admin`, the settings,
+   `RELEASE_KEY` with the 64 digits among them, and the token its workflow deploys with. The
+   [document of Depot][depot] section 7, steps 1 to 4.
 
-3. **Depot is deployed,** and answers as it should. The same section, steps 6 and 7.
+3. **Depot is deployed,** by the button "Run workflow" of its own workflow, and answers as it should.
+   The same section, steps 5 and 6.
 
 4. **The environment.** Settings → Environments → New environment: `release`, with exactly this
    name. Make it before the first run: GitHub makes one that is missing by itself, and that one lets
@@ -700,8 +700,11 @@ out in [17](17-depot.md) section 7.
      failed jobs". Then the version is on the page "Releases" too.
 
 **At the cutover** the real file comes to `main` with everything else. Then `feature/rust-rewrite`
-goes from `GITHUB_BRANCHES` in `apps/parties-depot/wrangler.toml` (and `wrangler deploy`), and from
-the branches of the environment.
+goes from the branches of the environment and from `branches` in `.github/scripts/client-release.sh`,
+and in the repository of Depot from `GITHUB_BRANCHES` in `wrangler.toml`, which has to be deployed,
+and from the links at the end of `docs/depot.md`.
+
+[depot]: https://github.com/Parties-App/depot/blob/main/docs/depot.md
 
 #### Who could do what
 

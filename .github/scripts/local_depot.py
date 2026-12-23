@@ -1,6 +1,9 @@
 """Depot in the local runtime of Cloudflare, with what stands in front of it, for
-test_depot.py. It needs what the local tests of apps/parties-depot need, and
-listens on this machine alone.
+test_depot.py. It listens on this machine alone.
+
+Depot lives in a repository of its own, https://github.com/Parties-App/depot.
+PARTIES_DEPOT names the folder of a checkout with its submodule, and with the
+tools its own local tests need (its README).
 """
 
 import http.client
@@ -17,6 +20,18 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
+def checkout():
+    """The folder of Depot."""
+    named = os.environ.get("PARTIES_DEPOT")
+    if not named:
+        raise SystemExit("PARTIES_DEPOT is not set: it names the folder of a checkout of https://github.com/Parties-App/depot")
+    folder = pathlib.Path(named).resolve()
+    for file in ("wrangler.toml", "parties/Cargo.toml"):
+        if not (folder / file).is_file():
+            raise SystemExit(f"PARTIES_DEPOT is no checkout of Depot with its submodule: {folder} has no {file}")
+    return folder
+
+
 class Depot:
     """Depot, and the issuer of tokens it believes."""
 
@@ -24,7 +39,7 @@ class Depot:
         self.lock, self.commit = threading.Lock(), COMMIT
         self.program = subprocess.Popen(
             ["node", "tests/local/service.mjs", storage],
-            cwd=ROOT / "apps/parties-depot",
+            cwd=checkout(),
             env={**os.environ, "RELEASE_KEY": release_key},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

@@ -316,13 +316,6 @@ test = false
 doc = false
 bench = false
 
-[[bin]]
-name = "depot_request"
-path = "fuzz_targets/depot_request.rs"
-test = false
-doc = false
-bench = false
-
 # As in the workspace.
 [patch.crates-io]
 rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }

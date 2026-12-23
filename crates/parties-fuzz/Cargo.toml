@@ -33,7 +33,7 @@ client = [
     "dep:parties-video",
 ]
 
-# Every dependency but the last two is a crate of this workspace with a parser
+# Every dependency but the last is a crate of this workspace with a parser
 # in it. The feature `fuzzing` of a crate opens parsers that are private to it.
 [dependencies]
 parties-proto = { path = "../parties-proto" }
@@ -43,7 +43,6 @@ parties-audio = { path = "../parties-audio", default-features = false }
 parties-update = { path = "../parties-update" }
 parties-serverd = { path = "../../apps/parties-serverd" }
 partiesctl = { path = "../../apps/partiesctl" }
-parties-depot = { path = "../../apps/parties-depot" }
 parties-release = { path = "../../apps/parties-release" }
 parties-core = { path = "../parties-core", features = ["fuzzing"], optional = true }
 parties-store = { path = "../parties-store", features = ["fuzzing"], optional = true }
@@ -51,9 +50,6 @@ parties-encdec = { path = "../parties-encdec", optional = true }
 parties-video = { path = "../parties-video", optional = true }
 parties-ui = { path = "../parties-ui", optional = true }
 parties-desktop = { path = "../../apps/parties-desktop", optional = true }
-# Puts together the tokens of `depot_request`, as `parties-depot` takes them
-# apart.
-base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # Signs what `update_manifest` makes up, so that the text behind the
 # signature is reached. The same crate signs in `parties-update`.
 ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }

@@ -25,9 +25,9 @@
 //! | [`made_for`] | Which channel a client was made for, readable in its executable and in its package. Pure |
 //! | [`mac`] | What the client and the release command must agree on about `Parties.app`, and what a bundle has to meet to take its place. Pure |
 //!
-//! Depot (`apps/parties-depot`) uses the crate too, compiled for WebAssembly:
-//! what needs files or a random number ([`staging`], [`check`], a new release
-//! key) is not there.
+//! Depot (`docs/rust-rewrite/17-depot.md`), which lives in another repository,
+//! uses the crate too, compiled for WebAssembly: what needs files or a random
+//! number ([`staging`], [`check`], a new release key) is not there.
 //!
 //! # The chain of trust
 //!

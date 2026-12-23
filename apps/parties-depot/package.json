@@ -1,9 +1,0 @@
-{
-  "name": "parties-depot",
-  "private": true,
-  "type": "module",
-  "license": "MIT",
-  "devDependencies": {
-    "wrangler": "4.173.1"
-  }
-}

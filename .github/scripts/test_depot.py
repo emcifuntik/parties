@@ -1,5 +1,6 @@
 """Tries depot.py and sign-release.sh against Depot itself, in the local
-runtime of Cloudflare: `python3 test_depot.py`.
+runtime of Cloudflare: `PARTIES_DEPOT=<checkout> python3 test_depot.py`
+(local_depot.py says of what).
 
 The stand-in for the run of the workflow gives tokens that this Depot believes;
 the one for the cache in front of Depot keeps old answers, and lets requests
@@ -11,16 +12,18 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 import urllib.parse
 
-from local_depot import COMMIT, ROOT, Depot, Front
+from local_depot import COMMIT, ROOT, Depot, Front, checkout
 
 HERE = pathlib.Path(__file__).resolve().parent
 TYPED = ("VERSION", "CHANNEL", "CHANNELS", "ROLLOUT", "SEEN")
@@ -39,6 +42,14 @@ def build():
     messages = [json.loads(line) for line in done.stdout.splitlines()]
     programs = {one["target"]["name"]: one["executable"] for one in messages if one.get("executable")}
     return programs["parties-release"], programs["stand_in_package"]
+
+
+class Branches(unittest.TestCase):
+    def test_a_run_is_refused_early_from_the_branches_depot_refuses(self):
+        script = (HERE / "client-release.sh").read_text(encoding="utf-8")
+        ours = re.findall(r'(?m)^branches="(.*)"$', script)
+        settings = tomllib.loads((checkout() / "wrangler.toml").read_text(encoding="utf-8"))
+        self.assertEqual(ours, [settings["vars"]["GITHUB_BRANCHES"]])
 
 
 class Release(unittest.TestCase):
@@ -540,4 +551,6 @@ class Release(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # Before minutes of building.
+    checkout()
     unittest.main()

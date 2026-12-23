@@ -929,6 +929,12 @@ as well, for whoever finds the repository, but no client looks there. Channels a
 behind Zero Trust, where a feature is deleted with all its files. Nothing brings a client of 1.x
 over.
 
+**Decided by the owner (2026-12-23), later that day:** Depot and all of its sources live in a repository
+of their own, [Parties-App/depot](https://github.com/Parties-App/depot), and are deployed from there by a
+workflow that is started by hand. `parties-update`, the rules that Depot shares with the client, stays
+here and has no copy there: Depot has this repository as a submodule. The scripts of the release stay
+here too, and are tried against one commit of Depot.
+
 **Proposed and built; not deployed:**
 
 - A run shows who it is with the token GitHub signs for it (OIDC), so there is
@@ -948,7 +954,7 @@ over.
 - R2 is the truth, and every answer comes from it. KV may show an old value for a minute, and two
   writes of one key can overtake each other there, so it only stands by for when R2 fails.
 
-What it is, how it is set up and what was never tried: [17](17-depot.md).
+What this repository relies on, and where the rest is written: [17](17-depot.md).
 **Costs:** we depend on one provider. The feed is a folder of plain files, so another server can
 take its place, but clients that are out keep the address they were built with.
 
