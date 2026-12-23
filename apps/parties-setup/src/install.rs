@@ -35,6 +35,7 @@ use parties_update::desktop::{
 
 use crate::system::{StillRuns, System, lock_folder};
 use crate::texts::msg;
+use crate::version::check_version;
 
 /// The end of the name of a file that waits for its place.
 const NEW: &str = ".new";
@@ -171,7 +172,7 @@ pub fn check_contents(bundle: &Bundle<'_>) -> Result<(), InstallError> {
 
 /// Installs the package, over whatever version is there.
 ///
-/// `limit` is how long a client that runs is waited for.
+/// Over a newer one only when `allow_older`. `limit` is how long a client that runs is waited for.
 ///
 /// # Errors
 ///
@@ -179,6 +180,7 @@ pub fn check_contents(bundle: &Bundle<'_>) -> Result<(), InstallError> {
 pub fn install(
     system: &System<'_>,
     bundle: &Bundle<'_>,
+    allow_older: bool,
     limit: Duration,
 ) -> Result<Installed, InstallError> {
     let log = system.log;
@@ -189,11 +191,7 @@ pub fn install(
         .map_err(disk(Work::OpenFolder))?
         .ok_or(InstallError::Busy)?;
     let before = Record::of(folder);
-    if let Some(before) = &before
-        && before.version > bundle.version
-    {
-        return Err(InstallError::Newer(before.version.clone()));
-    }
+    check_version(before.as_ref(), bundle, allow_older)?;
     let names: Vec<&str> = bundle.names().collect();
     let placed = prepare(log, folder, bundle, &names)
         .and_then(|()| replace(system, bundle, before.as_ref(), &names, limit));
@@ -401,6 +399,7 @@ mod tests {
         install(
             &machine.system(),
             &Bundle::read(package).expect("a package"),
+            false,
             WAIT,
         )
     }

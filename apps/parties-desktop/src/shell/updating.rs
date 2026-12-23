@@ -1,13 +1,72 @@
 //! The updates, as the shell has them: the updater that runs beside the
 //! window, and the restart into what it fetched.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
-use parties_store::settings::UpdateChannel;
+use parties_store::settings::UpdateSettings;
+use parties_ui::live::updates::{self, follows};
+use parties_update::Follows;
 
 use super::Inner;
 use crate::l10n::msg;
-use crate::updates::{Installer, UpdateSetup, Updater};
+use crate::updates::{Installer, Said, UpdateSetup, Updater};
+
+/// The updater as the window asks things of it.
+pub(super) struct ShellUpdater {
+    shell: Weak<Inner>,
+    /// The feed is being asked for the features.
+    listing: Arc<AtomicBool>,
+}
+
+impl ShellUpdater {
+    pub(super) fn of(shell: &Arc<Inner>) -> Self {
+        Self {
+            shell: Arc::downgrade(shell),
+            listing: Arc::default(),
+        }
+    }
+}
+
+impl updates::Updater for ShellUpdater {
+    fn restart(&self) {
+        if let Some(shell) = self.shell.upgrade() {
+            shell.restart_to_update();
+        }
+    }
+
+    fn follow(&self, follows: Follows) {
+        if let Some(updater) = self
+            .shell
+            .upgrade()
+            .and_then(|it| it.updater.get().cloned())
+        {
+            updater.follow(follows);
+        }
+    }
+
+    fn list_features(&self) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        if self.listing.swap(true, Ordering::AcqRel) {
+            // Of a dialog that was closed: its answer is this one's.
+            return;
+        }
+        let (weak, listing) = (self.shell.clone(), Arc::clone(&self.listing));
+        let updater = shell.updater.get().cloned();
+        let runtime = shell.runtime.clone();
+        shell.runtime.spawn(async move {
+            let asked = runtime.spawn_blocking(move || updater?.features());
+            let features = asked.await.unwrap_or_default();
+            // Before the answer: a dialog that opens after it asks again.
+            listing.store(false, Ordering::Release);
+            if let Some(core) = weak.upgrade().and_then(|inner| inner.core()) {
+                core.set_features(features);
+            }
+        });
+    }
+}
 
 impl Inner {
     /// Starts looking for updates. The updater holds the shell weakly: a
@@ -15,21 +74,29 @@ impl Inner {
     pub(super) fn start_updater(
         self: &Arc<Self>,
         setup: UpdateSetup,
-        channel: UpdateChannel,
+        settings: &UpdateSettings,
         installer: Arc<dyn Installer>,
     ) {
         let weak = Arc::downgrade(self);
+        let build = setup.build.clone();
         let updater = Arc::new(Updater::new(
             setup,
             self.data.updates(),
-            channel,
+            follows(settings, &build),
             installer,
-            Box::new(move |state| {
-                if let Some(core) = weak.upgrade().and_then(|inner| inner.core()) {
-                    core.set_updates(state);
+            Box::new(move |said| {
+                let Some(core) = weak.upgrade().and_then(|inner| inner.core()) else {
+                    return;
+                };
+                match said {
+                    Said::State(state) => core.set_updates(state),
+                    Said::FeatureRemoved(feature) => core.feature_removed(feature),
                 }
             }),
         ));
+        if let Some(core) = self.core() {
+            core.set_updater(build);
+        }
         self.runtime.spawn(Arc::clone(&updater).run());
         let _ = self.updater.set(updater);
     }

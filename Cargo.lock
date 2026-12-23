@@ -3954,6 +3954,7 @@ dependencies = [
  "parties-store",
  "parties-testkit",
  "parties-transport",
+ "parties-update",
  "parties-video",
  "phosphor-svgs",
  "pollster",

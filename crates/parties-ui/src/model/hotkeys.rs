@@ -291,6 +291,13 @@ impl KeyName {
         .collect()
     }
 
+    /// Whether `event` is a letter pressed with Ctrl, or with Command on a
+    /// Mac, and with nothing else.
+    pub(crate) fn is_command(event: &KeyboardEvent, letter: char) -> bool {
+        let with = if ON_A_MAC { Self::Meta } else { Self::Ctrl };
+        Self::of(event) == Some(Self::Printed(letter)) && Self::modifiers(event) == [with]
+    }
+
     /// The key of `event`, where it is one a control of the window reacts
     /// to: the ones that press, that move, and that type. A letter goes by
     /// what it types in a Latin layout and by its place in another, as the

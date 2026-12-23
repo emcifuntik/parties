@@ -4,43 +4,8 @@ use sha2::{Digest as _, Sha256};
 
 use semver::Version;
 
+use crate::channel::Channel;
 use crate::manifest::{Manifest, Package};
-
-/// The releases an installation follows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Channel {
-    /// The releases for everybody.
-    #[default]
-    Stable,
-    /// The releases before they are for everybody.
-    Beta,
-}
-
-impl Channel {
-    /// Every channel.
-    pub const ALL: [Self; 2] = [Self::Stable, Self::Beta];
-
-    /// The name in a manifest and in the address of one.
-    #[must_use]
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Stable => "stable",
-            Self::Beta => "beta",
-        }
-    }
-
-    /// The channel of that name.
-    #[must_use]
-    pub fn from_slug(slug: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|channel| channel.slug() == slug)
-    }
-
-    /// The file of its manifest on the feed: "stable.manifest".
-    #[must_use]
-    pub fn manifest_name(self) -> String {
-        format!("{}.manifest", self.slug())
-    }
-}
 
 /// The number that places an installation in every staged rollout. It is
 /// random, made once, kept beside the downloads, and never sent anywhere:
@@ -72,6 +37,10 @@ impl RolloutId {
 pub struct Installation {
     /// The version that runs.
     pub version: Version,
+    /// The channel the client that runs was made for.
+    pub build: Channel,
+    /// The version of the user's data here.
+    pub data: u32,
     /// The platform it runs on ([`crate::manifest::PLATFORM`]).
     pub platform: String,
     /// Its place in rollouts.
@@ -83,6 +52,8 @@ pub struct Installation {
 pub enum Decision<'a> {
     /// The version is the one that runs, or an older one.
     NotNewer,
+    /// It could not open the data that is here.
+    DataTooNew,
     /// There is a newer version, and its rollout has not reached this
     /// installation.
     HeldBack,
@@ -93,12 +64,27 @@ pub enum Decision<'a> {
     Update(&'a Package),
 }
 
-/// Decides what `manifest` means for `installation`.
+/// Whether a client made for `build` that takes a release of `channel`
+/// becomes another build, and not only a newer one: into a feature, out of
+/// one, or from one to another. `stable` and `beta` are the same client at
+/// two times.
+fn changes_build(build: &Channel, channel: &Channel) -> bool {
+    build != channel && (build.is_feature() || channel.is_feature())
+}
+
+/// Decides what `manifest` means for `installation`, which follows the
+/// channel of the manifest.
+///
+/// | The step | Offered |
+/// |---|---|
+/// | Within a channel, or between `stable` and `beta` | Only a newer version, whoever signed an older one |
+/// | Into a feature, or out of one | What is there now, whatever its version: the user asked for that build |
+///
+/// In both, nothing that could not open the data that is here.
 #[must_use]
 pub fn decide<'a>(manifest: &'a Manifest, installation: &Installation) -> Decision<'a> {
-    // Before anything else: whoever signed it, an older version is never
-    // installed over a newer one.
-    if manifest.version <= installation.version {
+    let changes_build = changes_build(&installation.build, &manifest.channel);
+    if manifest.version <= installation.version && !changes_build {
         return Decision::NotNewer;
     }
     let Some(package) = manifest
@@ -108,6 +94,9 @@ pub fn decide<'a>(manifest: &'a Manifest, installation: &Installation) -> Decisi
     else {
         return Decision::NoPackage;
     };
+    if manifest.data < installation.data {
+        return Decision::DataTooNew;
+    }
     if installation.rollout.place(&manifest.version) >= manifest.rollout {
         return Decision::HeldBack;
     }
@@ -127,6 +116,7 @@ mod tests {
             channel: Channel::Stable,
             signed: crate::SignedAt::parse("2026-12-22T10:20:30Z").expect("a moment"),
             version: version(offered),
+            data: 3,
             rollout,
             packages: vec![Package {
                 platform: "windows-x86_64".to_owned(),
@@ -140,6 +130,8 @@ mod tests {
     fn installation(runs: &str, id: u8) -> Installation {
         Installation {
             version: version(runs),
+            build: Channel::Stable,
+            data: 3,
             platform: "windows-x86_64".to_owned(),
             rollout: RolloutId([id; 16]),
         }
@@ -168,6 +160,89 @@ mod tests {
             );
             assert_eq!(decision == Decision::NotNewer, !newer);
         }
+    }
+
+    #[test]
+    fn an_older_version_is_offered_only_with_a_change_of_build() {
+        let (stable, beta) = ("stable", "beta");
+        for (build, channel, any_version) in [
+            (stable, stable, false),
+            (beta, beta, false),
+            ("mixer", "mixer", false),
+            (stable, beta, false),
+            (beta, stable, false),
+            (stable, "mixer", true),
+            (beta, "mixer", true),
+            ("mixer", stable, true),
+            ("mixer", beta, true),
+            ("mixer", "tabs", true),
+        ] {
+            for (offered, higher) in [("2.0.9", false), ("2.1.0", false), ("2.1.1", true)] {
+                let channel = Channel::parse(channel).expect("a channel");
+                let manifest = Manifest {
+                    channel,
+                    ..manifest(offered, 100)
+                };
+                let runs = Installation {
+                    build: Channel::parse(build).expect("a channel"),
+                    ..installation("2.1.0", 1)
+                };
+                let expected = if higher || any_version {
+                    Decision::Update(&manifest.packages[0])
+                } else {
+                    Decision::NotNewer
+                };
+                let what = format!("{build} -> {} {offered}", manifest.channel);
+                assert_eq!(decide(&manifest, &runs), expected, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_cannot_open_the_data_is_never_offered() {
+        for build in ["stable", "beta", "mixer"] {
+            for channel in ["stable", "beta", "mixer", "tabs"] {
+                for offered in ["2.0.9", "2.1.0", "2.1.1"] {
+                    let manifest = |data| Manifest {
+                        channel: Channel::parse(channel).expect("a channel"),
+                        data,
+                        ..manifest(offered, 100)
+                    };
+                    let runs = Installation {
+                        build: Channel::parse(build).expect("a channel"),
+                        ..installation("2.1.0", 1)
+                    };
+                    let what = format!("{build} -> {channel} {offered}");
+                    // The data here is of version 3.
+                    let older = manifest(2);
+                    let decision = decide(&older, &runs);
+                    assert!(
+                        matches!(decision, Decision::DataTooNew | Decision::NotNewer),
+                        "{what}: {decision:?}"
+                    );
+                    // What opens newer data opens this, and is as good as
+                    // one that opens just this.
+                    let (same, newer) = (manifest(3), manifest(4));
+                    let offers = |manifest| matches!(decide(manifest, &runs), Decision::Update(_));
+                    assert_eq!(offers(&same), offers(&newer), "{what}");
+                    assert_eq!(offers(&same), decision == Decision::DataTooNew, "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_of_build_waits_for_its_rollout_and_its_platform() {
+        let runs = Installation {
+            build: Channel::parse("mixer").expect("a channel"),
+            ..installation("2.1.0", 1)
+        };
+        assert_eq!(decide(&manifest("2.0.9", 0), &runs), Decision::HeldBack);
+        let other = Installation {
+            platform: "macos-arm64".to_owned(),
+            ..runs
+        };
+        assert_eq!(decide(&manifest("2.0.9", 100), &other), Decision::NoPackage);
     }
 
     #[test]
@@ -207,15 +282,5 @@ mod tests {
             "who had it keeps it when the rollout grows"
         );
         assert_ne!(ten, reached("2.0.2", 10), "another version, other people");
-    }
-
-    #[test]
-    fn a_channel_has_one_name() {
-        for channel in Channel::ALL {
-            assert_eq!(Channel::from_slug(channel.slug()), Some(channel));
-            assert!(crate::names::is_file_name(&channel.manifest_name()));
-        }
-        assert_eq!(Channel::from_slug("Stable"), None);
-        assert_eq!(Channel::default(), Channel::Stable);
     }
 }

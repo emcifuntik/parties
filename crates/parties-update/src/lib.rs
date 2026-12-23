@@ -8,12 +8,15 @@
 //! | Module | What it holds |
 //! |---|---|
 //! | [`manifest`] | [`Manifest`]: what a release is, its signature, and reading it back. Pure |
-//! | [`choice`] | Whether a manifest offers this installation anything: channel, version, platform, staged rollout. Pure |
-//! | [`config`] | What a build is given: where the feed is, whose signature counts. Pure |
+//! | [`key`] | [`ReleaseKey`]: whose signature counts. Pure |
+//! | [`channel`] | [`Channel`]: `stable`, `beta` or a feature, and which of them an installation follows. Pure |
+//! | [`features`] | The list of features a user chooses from |
+//! | [`choice`] | Whether a manifest offers this installation anything: version, change of build, platform, data, staged rollout. Pure |
+//! | [`config`] | What a build is given: where the feed is, the channel, whose signature counts. Pure |
 //! | [`signed_at`] | When a manifest was signed. Pure |
 //! | [`names`] | The rule every file name from outside must keep. Pure |
 //! | [`bundle`] | The package an installer carries: the files of a release. Pure |
-//! | [`feed`] | Fetching from the feed, with a bound on every size |
+//! | [`feed`] | How the feed is laid out, and fetching from it with a bound on every size |
 //! | [`staging`] | The private directory a download is verified in, and the handle it is installed through |
 //! | [`check`] | One check for an update, from the manifest to a verified file |
 //! | [`desktop`] | What the client and its installer must agree on: names, registry keys, commands, the message that asks a client to close |
@@ -31,7 +34,8 @@
 //!    took from the same channel is refused, so that whoever holds the
 //!    feed cannot hand out one that was replaced
 //!    ([`staging::Staging::accept`]). A version that is not newer is
-//!    refused, whoever signed it.
+//!    refused, whoever signed it, but for a user who goes into a feature
+//!    or out of it ([`choice::decide`]).
 //! 4. The package is written into a directory only the user can enter,
 //!    bounded by the size the manifest gives, and hashed on the way
 //!    ([`staging::Staging::receive`]).
@@ -46,21 +50,26 @@
 //!    own place, after it checked that copy ([`mac`]).
 
 pub mod bundle;
+pub mod channel;
 pub mod check;
 pub mod choice;
 pub mod config;
 pub mod desktop;
+pub mod features;
 pub mod feed;
 mod hex;
+pub mod key;
 pub mod mac;
 pub mod manifest;
 pub mod names;
 pub mod signed_at;
 pub mod staging;
 
-pub use choice::{Channel, Decision};
+pub use channel::{Channel, FeatureName, Follows};
+pub use choice::Decision;
 pub use config::UpdateConfig;
-pub use manifest::{Manifest, Package, ReleaseKey, ReleaseSecret};
+pub use key::{ReleaseKey, ReleaseSecret};
+pub use manifest::{Manifest, Package};
 pub use semver::Version;
 pub use signed_at::SignedAt;
 

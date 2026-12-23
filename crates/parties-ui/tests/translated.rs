@@ -54,6 +54,12 @@ const SAMPLES: &[&str] = &[
     "Late night",
     "Quiet focus",
     "general",
+    // Features, by the names of their branches.
+    "video",
+    "new-mixer",
+    "vertical-tabs",
+    "screen-sharing-with-many-windows",
+    "try-",
     "clips-and-links",
     "off-topic",
     "Admin",
@@ -197,8 +203,8 @@ const SAME_EVERYWHERE: &[&str] = &[
 ];
 
 /// Whether `part` of a text needs no message: it is a sample, or has only
-/// numbers with their units, single letters (of a key, or for a picture)
-/// and the addresses of parties.
+/// numbers with their units, single letters (of a key, or for a picture),
+/// versions and the addresses of parties.
 fn is_exempt(part: &str) -> bool {
     let part = part.trim_start_matches(',').trim();
     // The parties of a long list have a number after their names.
@@ -211,6 +217,7 @@ fn is_exempt(part: &str) -> bool {
             SAME_EVERYWHERE.contains(&word)
                 || SAME_EVERYWHERE.contains(&unit)
                 || word.chars().count() == 1
+                || parties_update::parse_version(word).is_some()
                 || word.ends_with(".example.org:7800")
                 || !word.contains(|letter: char| letter.is_ascii_alphabetic())
         })
@@ -295,6 +302,11 @@ const TIGHT: &[&str] = &[
     "room-header",
     "settings-identity",
     "video-codec-automatic",
+    // The longest version there can be, of a feature: its line ends in an
+    // ellipsis, and "Build" has the whole of it.
+    "app-updates",
+    "update-chip",
+    "update-text",
 ];
 
 fn is_tight(place: &str) -> bool {

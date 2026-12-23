@@ -17,6 +17,7 @@ mod devices;
 mod lookup;
 mod picks;
 mod settle;
+mod updates;
 mod video;
 
 use parties_core::{AudioSettings, DeviceChoice, DeviceError, DeviceId, DeviceProblem};
@@ -32,6 +33,7 @@ pub use self::devices::{
 };
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
+pub use self::updates::{updates_told, updates_upkeep};
 pub(super) use self::video::camera_on_show;
 pub(super) use self::video::heard;
 pub use self::video::{
@@ -55,7 +57,7 @@ use crate::model::{
     KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Nickname,
     NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence,
     Prompt, RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage,
-    TrustDialog, TrustKind, UpdateChannel, UpdateState, View, VoiceBlockMenu,
+    TrustDialog, TrustKind, View, VoiceBlockMenu,
 };
 use crate::msg;
 
@@ -715,7 +717,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
         Prompt::Confirm(Confirm {
             action: ConfirmAction::RestartToUpdate,
             ..
-        }) => return vec![Effect::RestartToUpdate],
+        }) => return vec![Effect::Updater(super::updates::UpdaterAsk::Restart)],
         Prompt::Confirm(Confirm {
             action: ConfirmAction::RemoveKey(key),
             ..
@@ -1922,24 +1924,12 @@ pub fn route(
                 AppSwitch::DiagnosticsOverlay => &mut app.diagnostics_overlay,
             } = on;
         }),
-        Command::SetUpdateChannel(channel) => save(sources, |settings| {
-            settings.app.update_channel = match channel {
-                UpdateChannel::Stable => stored::UpdateChannel::Stable,
-                UpdateChannel::Beta => stored::UpdateChannel::Beta,
-            };
-        }),
-        Command::RestartToUpdate => {
-            let Some(version) = view.updates.as_ref().and_then(UpdateState::ready) else {
-                return Vec::new();
-            };
-            // A restart ends a call: only a second word does that.
-            if sources.microphone_session().is_some() {
-                view.prompt = Some(Prompt::Confirm(Confirm::restart_in_a_call(version)));
-                Vec::new()
-            } else {
-                vec![Effect::RestartToUpdate]
-            }
-        }
+        Command::SetUpdateChannel(channel) => updates::choose_channel(view, sources, channel),
+        Command::OpenFeatures => updates::open_features(view),
+        Command::LoadFeatures => updates::load_features(view),
+        Command::CloseFeatures => updates::close_features(view),
+        Command::FollowFeature(feature) => updates::follow_feature(view, sources, &feature),
+        Command::RestartToUpdate => updates::restart(view, sources),
         Command::ToggleMembersPanel => {
             view.members_panel_open = !view.members_panel_open;
             Vec::new()
@@ -2084,5 +2074,7 @@ mod key_tests;
 mod lookup_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod updates_tests;
 #[cfg(test)]
 mod video_tests;

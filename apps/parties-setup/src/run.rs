@@ -13,6 +13,7 @@ use crate::install::{InstallError, Installed, install};
 use crate::system::{StillRuns, System};
 use crate::texts::msg;
 use crate::uninstall::{UninstallError, uninstall};
+use crate::version::check_version;
 
 /// How long a client is waited for by somebody who looks at the screen.
 /// They are asked again after it.
@@ -113,10 +114,8 @@ fn put(system: &System<'_>, talk: &dyn Talk, args: &Args, package: &[u8]) -> Exi
     };
     let before = Record::of(&system.folders.install);
     // Said before the question, not after it.
-    if let Some(before) = &before
-        && before.version > bundle.version
-    {
-        return failed(&InstallError::Newer(before.version.clone()));
+    if let Err(error) = check_version(before.as_ref(), &bundle, args.allow_older) {
+        return failed(&error);
     }
     let mut start_with_system = args.start_with_system;
     if !args.silent {
@@ -129,7 +128,7 @@ fn put(system: &System<'_>, talk: &dyn Talk, args: &Args, package: &[u8]) -> Exi
         }
     }
     let installed: Installed = loop {
-        match install(system, &bundle, patience(args)) {
+        match install(system, &bundle, args.allow_older, patience(args)) {
             Ok(installed) => break installed,
             Err(InstallError::Running(runs)) if !args.silent => {
                 if !talk.still_runs(runs) {
@@ -211,6 +210,7 @@ mod tests {
     const SILENT: Args = Args {
         silent: true,
         update: false,
+        allow_older: false,
         start_with_system: false,
         uninstall: false,
         remove_data: false,
@@ -284,6 +284,36 @@ mod tests {
             assert_eq!(machine.version(), Some("2.0.0".to_owned()));
             assert_eq!(machine.programs.started(), [format!("{CLIENT_EXE} ")]);
         }
+    }
+
+    #[test]
+    fn an_older_one_is_installed_when_the_client_asks_for_it() {
+        let told = Args {
+            allow_older: true,
+            ..UPDATE
+        };
+        for (args, exit, version) in [
+            (&UPDATE, Exit::Newer, "2.1.0"),
+            (&told, Exit::Done, "2.0.9"),
+        ] {
+            let machine = Machine::with("2.1.0");
+            let talk = Answers::default();
+            let done = run(&machine.system(), &talk, args, &package("2.0.9"));
+            assert_eq!(done, exit, "{args:?}");
+            assert!(talk.heard().is_empty());
+            assert_eq!(machine.version().as_deref(), Some(version), "{args:?}");
+            assert_eq!(machine.programs.started(), [format!("{CLIENT_EXE} ")]);
+        }
+        // With it a newer one is as good as without.
+        let machine = Machine::with("2.0.0");
+        let done = run(
+            &machine.system(),
+            &Answers::default(),
+            &told,
+            &package("2.0.1"),
+        );
+        assert_eq!(done, Exit::Done);
+        assert_eq!(machine.version().as_deref(), Some("2.0.1"));
     }
 
     #[test]

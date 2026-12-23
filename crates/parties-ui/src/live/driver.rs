@@ -167,8 +167,9 @@ use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
     capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_screen,
     join_upkeep, kept_in_view, meter_effect, route, sessions_changed, settle, shown_streams,
-    slider_settings, stats_in_view, stream_upkeep, stream_wish, wanted_chat, wanted_lookup,
-    wanted_previews, wanted_stills, watch_effect, watch_steps, write_through,
+    slider_settings, stats_in_view, stream_upkeep, stream_wish, updates_told, updates_upkeep,
+    wanted_chat, wanted_lookup, wanted_previews, wanted_stills, watch_effect, watch_steps,
+    write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
@@ -176,13 +177,13 @@ use super::source::{
 };
 use super::target::server_ref;
 use super::text;
+use super::updates::Told;
 use super::video::{FreezeBook, Look, PictureCounters, PictureSource, Surface, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
 use crate::model::{
-    FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture, UpdateState,
-    UserId,
+    FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture, UserId,
 };
 use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
@@ -316,7 +317,7 @@ pub(super) enum Input {
     /// The window is on the screen, or it is not any more.
     Shown(bool),
     /// What the updater of the shell does or found.
-    Updates(UpdateState),
+    Updates(Told),
     /// The shell put this text into the address field of the join dialog
     /// for a link that was opened outside the window.
     OutsideLink(String),
@@ -920,10 +921,7 @@ impl Shared {
                 core.view.shown = shown;
                 Vec::new()
             }
-            Input::Updates(state) => {
-                core.view.updates = Some(state);
-                Vec::new()
-            }
+            Input::Updates(told) => updates_told(&mut core.view, &core.sources, told, now_ms),
             Input::OutsideLink(link) => {
                 // The field holds the link from this turn on, whichever
                 // of the two the shell did first: the word stands for
@@ -967,7 +965,8 @@ impl Shared {
         capture_upkeep(&mut core.view, place);
         // So do the microphone test and the camera preview, each with its
         // page; and the cameras are asked for when theirs comes into view.
-        let kept = devices_upkeep(&mut core.view, &core.sources);
+        let mut kept = devices_upkeep(&mut core.view, &core.sources);
+        kept.extend(updates_upkeep(&mut core.view, &core.sources));
         write_through(&mut core.sources, &kept);
         effects.extend(kept);
         // What the engine keeps on disk: read by every turn, which costs
@@ -3031,6 +3030,7 @@ impl Shared {
                         store.set_account_settings(&settings.account)?;
                         store.set_video_settings(&settings.video)?;
                         store.set_app_settings(&settings.app)?;
+                        store.set_update_settings(&settings.updates)?;
                         store.set_appearance_settings(&settings.appearance)?;
                         // The engine follows this row: when the limit of
                         // the pictures on disk went down, what is over it
@@ -3259,10 +3259,8 @@ impl Shared {
             Effect::RemoveKey { key } => {
                 Some(Outcome::KeyRemoved(self.remove_key(model, key).await))
             }
-            Effect::RestartToUpdate => {
-                if let Some(restart) = &self.options.restart_to_update {
-                    restart();
-                }
+            Effect::Updater(ask) => {
+                self.ask_updater(model, ask);
                 None
             }
             Effect::RemoveIdentity => {

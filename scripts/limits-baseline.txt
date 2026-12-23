@@ -1,5 +1,4 @@
 # lines over-long-lines file: what was over the limits when they came. Written by check-limits.ps1 -Tighten.
-743 0 apps/parties-desktop/src/cli.rs
 1588 0 apps/parties-desktop/src/driven.rs
 875 0 apps/parties-desktop/src/facts.rs
 1319 0 apps/parties-desktop/src/hotkeys.rs
@@ -7,7 +6,7 @@
 1365 0 apps/parties-desktop/src/os/windows/win32.rs
 755 0 apps/parties-desktop/src/os/windows/win32/webauthn.rs
 884 0 apps/parties-desktop/src/services.rs
-1531 0 apps/parties-desktop/src/shell.rs
+1514 0 apps/parties-desktop/src/shell.rs
 863 0 apps/parties-desktop/tests/wiring.rs
 700 1 apps/parties-e2e/src/audit.rs
 1337 0 apps/parties-e2e/src/client.rs
@@ -31,7 +30,7 @@
 739 0 apps/parties-serverd/src/service/mod.rs
 746 1 apps/parties-serverd/tests/local_process.rs
 714 1 apps/parties-serverd/tests/process.rs
-651 0 apps/parties-setup/src/install.rs
+650 0 apps/parties-setup/src/install.rs
 1688 7 apps/partiesctl/src/cli.rs
 641 0 apps/partiesctl/src/command.rs
 0 2 apps/partiesctl/src/connect.rs
@@ -119,7 +118,7 @@
 707 0 crates/parties-encdec/tests/software_av1.rs
 623 0 crates/parties-encdec/tests/software_h264.rs
 608 0 crates/parties-fuzz/src/targets/wire.rs
-976 0 crates/parties-fuzz/tests/corpus.rs
+947 0 crates/parties-fuzz/tests/corpus.rs
 654 0 crates/parties-identity/src/join.rs
 881 0 crates/parties-identity/src/join/code.rs
 944 0 crates/parties-identity/tests/join_code.rs
@@ -187,7 +186,7 @@
 1407 0 crates/parties-server/tests/visibility.rs
 896 0 crates/parties-store/src/identity.rs
 680 0 crates/parties-store/src/parties.rs
-733 0 crates/parties-store/src/settings/mod.rs
+726 0 crates/parties-store/src/settings/mod.rs
 707 0 crates/parties-store/tests/identity.rs
 1111 0 crates/parties-testkit/src/peer.rs
 1390 5 crates/parties-testkit/src/scenario.rs
@@ -216,21 +215,21 @@
 1002 0 crates/parties-ui/src/components/party_settings.rs
 786 0 crates/parties-ui/src/components/prompts.rs
 1040 0 crates/parties-ui/src/components/room_stage.rs
-711 0 crates/parties-ui/src/components/settings.rs
+699 0 crates/parties-ui/src/components/settings.rs
 1226 0 crates/parties-ui/src/components/stream_view.rs
-1375 0 crates/parties-ui/src/fixtures/core.rs
+1359 0 crates/parties-ui/src/fixtures/core.rs
 885 0 crates/parties-ui/src/fixtures/core/admin.rs
-1455 3 crates/parties-ui/src/fixtures/mod.rs
+1441 3 crates/parties-ui/src/fixtures/mod.rs
 607 0 crates/parties-ui/src/fixtures/party_admin.rs
-4865 0 crates/parties-ui/src/live/driver.rs
+4863 0 crates/parties-ui/src/live/driver.rs
 837 0 crates/parties-ui/src/live/effect.rs
 711 0 crates/parties-ui/src/live/lists.rs
-1222 0 crates/parties-ui/src/live/mod.rs
+1217 0 crates/parties-ui/src/live/mod.rs
 1023 0 crates/parties-ui/src/live/project/admin.rs
 798 0 crates/parties-ui/src/live/project/chat.rs
 1059 0 crates/parties-ui/src/live/project/diagnostics_tests.rs
 1504 0 crates/parties-ui/src/live/project/diagnostics.rs
-695 0 crates/parties-ui/src/live/project/mod.rs
+691 0 crates/parties-ui/src/live/project/mod.rs
 646 0 crates/parties-ui/src/live/project/share_limit.rs
 1787 0 crates/parties-ui/src/live/project/tests.rs
 1283 0 crates/parties-ui/src/live/project/video.rs
@@ -240,9 +239,9 @@
 832 0 crates/parties-ui/src/live/route/devices_tests.rs
 887 0 crates/parties-ui/src/live/route/key_tests.rs
 638 0 crates/parties-ui/src/live/route/lookup_tests.rs
-2088 0 crates/parties-ui/src/live/route/mod.rs
+2080 0 crates/parties-ui/src/live/route/mod.rs
 964 0 crates/parties-ui/src/live/route/settle.rs
-4747 0 crates/parties-ui/src/live/route/tests.rs
+4685 0 crates/parties-ui/src/live/route/tests.rs
 3327 0 crates/parties-ui/src/live/route/video_tests.rs
 1640 0 crates/parties-ui/src/live/route/video.rs
 1085 0 crates/parties-ui/src/live/source.rs
@@ -252,7 +251,6 @@
 0 1 crates/parties-ui/src/mcp/frames.rs
 1045 0 crates/parties-ui/src/mcp/sheet.rs
 776 0 crates/parties-ui/src/model/chat.rs
-672 0 crates/parties-ui/src/model/mod.rs
 1112 0 crates/parties-ui/src/model/party_admin.rs
 927 0 crates/parties-ui/src/theme/motion.rs
 2666 0 crates/parties-ui/src/view_model.rs
@@ -272,7 +270,7 @@
 626 0 crates/parties-ui/tests/motion.rs
 641 0 crates/parties-ui/tests/party_menu.rs
 908 0 crates/parties-ui/tests/party_settings.rs
-2477 0 crates/parties-ui/tests/shell.rs
+2475 0 crates/parties-ui/tests/shell.rs
 808 0 crates/parties-video/src/encoder_probe.rs
 786 0 crates/parties-video/src/pacing.rs
 841 0 crates/parties-video/src/preview.rs

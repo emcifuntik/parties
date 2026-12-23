@@ -13,7 +13,7 @@ use parties_ui::{
     fixtures::{
         self, CHANNEL_CLIPS, MESSAGE_SARA, Pictures, ROOM_GENERAL, glass_camera_menu, glass_crop,
         glass_join, glass_key_changed, glass_key_dialog, glass_music_menu, glass_share,
-        glass_stream, glass_trust,
+        glass_shell, glass_stream, glass_trust,
     },
     model::{
         AdminChannel, ChatItem, Dialog, HotkeyAction, Layer, MessageId, Popup, Prompt,
@@ -113,6 +113,11 @@ fn dialogs() -> Vec<(&'static str, Dialog, ShellState)> {
             "the music menu",
             Dialog::MusicMenu,
             glass_music_menu(&pictures),
+        ),
+        (
+            "the features",
+            Dialog::Features,
+            fixtures::app::with_updates(glass_shell(&pictures), "list").expect("a list"),
         ),
     ];
     for name in [

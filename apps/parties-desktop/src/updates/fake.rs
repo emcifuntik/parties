@@ -68,7 +68,7 @@ impl Installer for FakeInstaller {
         if !may_end() {
             return Err(StartError::InCall);
         }
-        lock(&self.started).push((setup.to_owned(), update.setup_args().to_vec()));
+        lock(&self.started).push((setup.to_owned(), update.setup_args()));
         Ok(())
     }
 

@@ -8,8 +8,8 @@ use parties_store::settings::{
     AccountSettings, AppSettings, AppearanceSettings, CameraResolution, Chord, CodecChoice,
     FrameRate, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, Key, Light, Modifiers,
     PICTURE_CACHE_RANGE_MIB, PUSH_TO_TALK_RELEASE_RANGE, SENSITIVITY_RANGE, SHARE_BITRATE_RANGE,
-    ShareScale, StorageSettings, UpdateChannel, VOLUME_RANGE, VideoSettings, VoiceSettings,
-    defaults,
+    ShareScale, StorageSettings, UpdateChannel, UpdateSettings, VOLUME_RANGE, VideoSettings,
+    VoiceSettings, defaults,
 };
 use parties_store::{Settings, Store, StoreError, TextProblem};
 use rusqlite::Connection;
@@ -92,8 +92,12 @@ fn changed() -> Settings {
             close_to_tray: false,
             language: Some("de".to_owned()),
             diagnostics_overlay: true,
-            update_channel: UpdateChannel::Beta,
             recent_emoji: vec!["\u{1f525}".to_owned(), "\u{1f44d}\u{1f3fd}".to_owned()],
+        },
+        updates: UpdateSettings {
+            channel: Some(UpdateChannel::Stable),
+            feature: Some("new-mixer".to_owned()),
+            removed_feature: Some("vertical-tabs".to_owned()),
         },
         appearance: AppearanceSettings {
             light: Light::Moss,
@@ -108,12 +112,13 @@ fn changed() -> Settings {
 }
 
 /// How many values each group has: one row each when none is the default.
-const ROWS: [(&str, i64); 7] = [
+const ROWS: [(&str, i64); 8] = [
     ("account", 1),
     ("voice", 12),
     ("video", 8),
     ("hotkeys", 8),
-    ("app", 13),
+    ("app", 12),
+    ("updates", 3),
     ("appearance", 4),
     ("storage", 1),
 ];
@@ -169,12 +174,16 @@ fn the_defaults_are_the_documented_ones() {
     assert_eq!(app.notification_sound, "soft-chime");
     assert_eq!(app.notification_volume, 100);
     assert!(!app.start_with_system);
-    assert_eq!(app.update_channel, UpdateChannel::Stable);
     assert!(!app.start_minimised);
     assert!(app.close_to_tray);
     assert_eq!(app.language, None);
     assert!(!app.diagnostics_overlay);
     assert!(app.recent_emoji.is_empty());
+
+    // Nobody chose: the build says what is followed.
+    assert_eq!(settings.updates.channel, None);
+    assert_eq!(settings.updates.feature, None);
+    assert_eq!(settings.updates.removed_feature, None);
 
     assert_eq!(settings.appearance.light, Light::Night);
     assert!(settings.appearance.backdrop_blur);
@@ -206,6 +215,7 @@ fn every_setting_survives_closing_and_opening_the_database() {
     assert_ne!(changed.video, default.video);
     assert_ne!(changed.hotkeys, default.hotkeys);
     assert_ne!(changed.app, default.app);
+    assert_ne!(changed.updates, default.updates);
     assert_ne!(changed.appearance, default.appearance);
     assert_ne!(changed.storage, default.storage);
 
@@ -221,6 +231,7 @@ fn every_setting_survives_closing_and_opening_the_database() {
     assert_eq!(store.video_settings().unwrap(), changed.video);
     assert_eq!(store.hotkey_settings().unwrap(), changed.hotkeys);
     assert_eq!(store.app_settings().unwrap(), changed.app);
+    assert_eq!(store.update_settings().unwrap(), changed.updates);
     assert_eq!(store.appearance_settings().unwrap(), changed.appearance);
     drop(store);
 
@@ -248,6 +259,7 @@ fn each_group_is_written_by_itself() {
     store.set_video_settings(&changed.video).unwrap();
     store.set_hotkey_settings(&changed.hotkeys).unwrap();
     store.set_app_settings(&changed.app).unwrap();
+    store.set_update_settings(&changed.updates).unwrap();
     store.set_appearance_settings(&changed.appearance).unwrap();
     store.set_storage_settings(&changed.storage).unwrap();
     assert_eq!(store.settings().unwrap(), changed);

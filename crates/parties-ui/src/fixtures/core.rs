@@ -20,8 +20,8 @@ use crate::{
         MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
         PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
         RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StorageSettings,
-        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UpdateState,
-        UserId, View, VoiceBlockMenu,
+        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
+        VoiceBlockMenu,
     },
     msg,
 };
@@ -497,29 +497,12 @@ impl FixtureCore {
             // The user of a fixture allows whatever they are asked.
             Command::AllowHotkeysEverywhere => state.hotkeys.held_back = false,
             Command::SetAppSwitch(switch, on) => state.app.set(switch, on),
-            Command::SetUpdateChannel(channel) => {
-                if let Some(updates) = &mut state.app.updates {
-                    updates.channel = channel;
-                }
-            }
-            Command::CheckForUpdates => {
-                if let Some(updates) = &mut state.app.updates {
-                    updates.state = UpdateState::Checking;
-                }
-            }
-            // The restart is not the window's; in a call it asks first.
-            Command::RestartToUpdate => {
-                let ready = state
-                    .app
-                    .updates
-                    .as_ref()
-                    .and_then(|updates| updates.state.ready());
-                if let Some(version) = ready
-                    && state.me.room.is_some()
-                {
-                    state.prompt = Some(Prompt::Confirm(Confirm::restart_in_a_call(version)));
-                }
-            }
+            Command::SetUpdateChannel(channel) => updates::choose_channel(state, channel),
+            Command::CheckForUpdates => updates::check(state),
+            Command::OpenFeatures | Command::LoadFeatures => updates::list_features(state),
+            Command::CloseFeatures => updates::close_features(state),
+            Command::FollowFeature(feature) => updates::follow_feature(state, feature),
+            Command::RestartToUpdate => updates::restart(state),
             // The log folder opens outside the window.
             Command::OpenLogsFolder => {}
             Command::CycleLight => state.light = state.light.next(),
@@ -1373,3 +1356,4 @@ pub(crate) mod chat;
 mod lists;
 #[cfg(test)]
 mod tests;
+mod updates;

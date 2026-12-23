@@ -414,7 +414,12 @@ reaches every user at once.
   the developer team.
 - Downloads are HTTPS from an allow-listed host; version downgrades are
   refused, and so is a manifest that was signed before one the client has
-  seen on that channel.
+  seen on that channel. The one exception is the user's own: who goes into a
+  feature or out of it gets the version that is there, signed for that channel
+  like any other ([11](11-quality-and-release.md) section 6). The feed cannot
+  bring it about, and no version is offered that cannot open the data that is here.
+- The list of features to choose from is not signed. It is read with a strict form
+  and bounds, and decides nothing about what is installed.
 - The server binary and container image are signed and ship with checksums
   and a software bill of materials.
 

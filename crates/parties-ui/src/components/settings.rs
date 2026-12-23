@@ -28,6 +28,7 @@ use super::{
     settings_voice::voice_cards,
     surface::{FILL, glass, scrollbar, surfaced},
     swapped, tokens,
+    updates_card::FeaturesPlace,
     voice_block::VoiceBlock,
 };
 use crate::{
@@ -124,7 +125,7 @@ impl Component for Settings {
             .spacing(PANEL_GAP)
             // The shadow of the last card reaches past the end of the column.
             .overflow_visible()
-            .child(page_header(&tokens, page, summary(page)));
+            .child(page_header(&tokens, page, page.summary()));
         match page {
             SettingsPage::VoiceAndAudio => {
                 for card in voice_cards(&tokens, &model) {
@@ -156,7 +157,8 @@ impl Component for Settings {
                 }
             }
             SettingsPage::AppAndNotifications => {
-                content = content.child(app_cards(&tokens, &model));
+                let features = ctx.mount::<FeaturesPlace>(model.clone());
+                content = content.child(app_cards(&tokens, &model, features));
             }
             SettingsPage::VideoAndSharing => {
                 for card in video_cards(&tokens, &model) {
@@ -221,20 +223,6 @@ const fn page_icon(page: SettingsPage) -> Icon {
         SettingsPage::AppAndNotifications => Icon::Bell,
         SettingsPage::Appearance => Icon::Palette,
         SettingsPage::Storage => Icon::Storage,
-    }
-}
-
-/// The line under a page's title.
-fn summary(page: SettingsPage) -> &'static str {
-    match page {
-        SettingsPage::VoiceAndAudio => msg::settings_voice_summary(),
-        SettingsPage::Appearance => msg::settings_appearance_summary(),
-        SettingsPage::AppAndNotifications => msg::settings_app_summary(),
-        SettingsPage::VideoAndSharing => msg::settings_video_summary(),
-        SettingsPage::Hotkeys => msg::settings_hotkeys_summary(),
-        SettingsPage::Profile => msg::settings_profile_summary(),
-        SettingsPage::Keys => msg::settings_keys_summary(),
-        SettingsPage::Storage => msg::settings_storage_summary(),
     }
 }
 

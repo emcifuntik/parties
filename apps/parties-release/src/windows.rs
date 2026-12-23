@@ -23,7 +23,7 @@ use std::process::Command;
 
 use parties_setup::install::check_contents;
 use parties_update::bundle::{Bundle, pack};
-use parties_update::config::{FEED_VARIABLE, KEY_VARIABLE, PUBLISHER_VARIABLE};
+use parties_update::config::{CHANNEL_VARIABLE, FEED_VARIABLE, KEY_VARIABLE, PUBLISHER_VARIABLE};
 use parties_update::desktop::{CLIENT_EXE, ICON_FILE, UNINSTALL_EXE};
 use parties_update::manifest::MAX_PACKAGE_LEN;
 use parties_update::{UpdateConfig, Version};
@@ -53,6 +53,8 @@ pub struct Order {
     pub feed: Option<String>,
     /// The public release key, as it was given.
     pub key: Option<String>,
+    /// The channel the client is made for, as it was given.
+    pub channel: Option<String>,
     /// The name in the certificate the executables are signed with, which
     /// the client then expects of every update.
     pub publisher: Option<String>,
@@ -87,6 +89,7 @@ fn check_updater(order: &Order, version: &Version) -> Result<(), ReleaseError> {
     let config = UpdateConfig::read(
         order.feed.as_deref(),
         order.key.as_deref(),
+        order.channel.as_deref(),
         order.publisher.as_deref(),
     )
     .map_err(|error| ReleaseError::refused(error.to_string()))?;
@@ -207,18 +210,24 @@ impl Build {
     }
 }
 
+/// What the client is built with. What the order does not name is empty and
+/// not left out: this program may have the variable itself.
+fn updater_settings(order: &Order) -> [(&'static str, OsString); 4] {
+    let given = |value: &Option<String>| value.as_deref().unwrap_or_default().trim().into();
+    [
+        (FEED_VARIABLE, given(&order.feed)),
+        (KEY_VARIABLE, given(&order.key)),
+        (CHANNEL_VARIABLE, given(&order.channel)),
+        (PUBLISHER_VARIABLE, given(&order.publisher)),
+    ]
+}
+
 /// Puts everything the installer is made of into `folder`, not signed yet.
 fn write_programs(build: &Build, order: &Order, folder: &Path) -> Result<(), ReleaseError> {
     // Before the hours of building: a crate without its licence text ends it.
     let papers = licences::papers(Product::Client, TARGET)?;
     licences::write(&papers, folder)?;
-    let given = |value: &Option<String>| value.as_deref().unwrap_or_default().trim().into();
-    let updater = [
-        (FEED_VARIABLE, given(&order.feed)),
-        (KEY_VARIABLE, given(&order.key)),
-        (PUBLISHER_VARIABLE, given(&order.publisher)),
-    ];
-    let client = build.program("parties-desktop", CLIENT_EXE, &updater)?;
+    let client = build.program("parties-desktop", CLIENT_EXE, &updater_settings(order))?;
     copy(&client, &folder.join(CLIENT_EXE))?;
     let uninstall = build.program("parties-setup", SETUP_EXE, &[])?;
     copy(&uninstall, &folder.join(UNINSTALL_EXE))
@@ -357,6 +366,11 @@ mod tests {
             ..order()
         };
         assert!(refusal(&plain, version.clone()).contains("https://"));
+        let no_channel = Order {
+            channel: Some("a/b".to_owned()),
+            ..order()
+        };
+        assert!(refusal(&no_channel, version.clone()).contains("PARTIES_UPDATE_CHANNEL"));
         let unsigned = Order {
             publisher: Some("Parties".to_owned()),
             ..order()
@@ -378,6 +392,32 @@ mod tests {
             ..order()
         };
         assert!(refusal(&both, version).contains("do not go together"));
+    }
+
+    #[test]
+    fn the_client_is_built_for_the_channel_of_the_order() {
+        let channel = |channel: Option<&str>| {
+            let order = Order {
+                channel: channel.map(str::to_owned),
+                ..order()
+            };
+            let settings = updater_settings(&order);
+            let read = |name| {
+                let (_, value) = settings.iter().find(|(known, _)| *known == name)?;
+                value.to_str()
+            };
+            let config = UpdateConfig::read(
+                read("PARTIES_UPDATE_FEED"),
+                read("PARTIES_UPDATE_KEY"),
+                read("PARTIES_UPDATE_CHANNEL"),
+                read("PARTIES_UPDATE_PUBLISHER"),
+            );
+            let config = config.expect("complete").expect("settings");
+            config.channel.to_string()
+        };
+        assert_eq!(channel(None), "stable");
+        assert_eq!(channel(Some("beta")), "beta");
+        assert_eq!(channel(Some("new-mixer")), "new-mixer");
     }
 
     #[cfg(windows)]

@@ -94,6 +94,8 @@ impl Component for TitleBar {
         bar = bar.child(lead).child(Spacer::new().flex(1.0));
         if let Some(version) = model.update_ready().filter(|_| !first_run) {
             bar = bar
+                // Also a chip that takes all the room keeps off the switcher.
+                .child(Spacer::new().width(8.0))
                 .child(update_chip(&tokens, &model, &version))
                 .child(Spacer::new().width(7.0));
         }
@@ -114,6 +116,8 @@ fn update_chip(tokens: &Tokens, model: &ShellModel, version: &str) -> Row {
             .padding_left(12.0)
             .padding_right(4.0)
             .spacing(10.0)
+            // The version of a feature may be long: its text gives way.
+            .flex_shrink(1.0)
             .align_items(Alignment::Center),
         tokens.switcher
     )

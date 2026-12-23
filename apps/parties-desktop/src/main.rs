@@ -91,6 +91,11 @@ fn main() -> ExitCode {
             println!("Parties {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        // Alone, for a script: `parties-release manifest --data`.
+        Ok(Invocation::DataVersion) => {
+            println!("{}", parties_store::SCHEMA_VERSION);
+            ExitCode::SUCCESS
+        }
         Ok(Invocation::Run(options)) => match run(*options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

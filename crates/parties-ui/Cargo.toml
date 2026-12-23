@@ -44,6 +44,10 @@ parties-l10n = { path = "../parties-l10n" }
 # The permission sets of roles and channel overrides, and the catalogue
 # the party settings list them from.
 parties-perm = { path = "../parties-perm" }
+# What a feature is called, which channel an installation follows, and the
+# list of features of the feed. Without its HTTPS: the shell does the
+# fetching.
+parties-update = { path = "../parties-update" }
 # 0.85: windows draw on lurq's own render thread on Windows. Without the
 # default set: the crate needs no file dialog, forms, router or queries of
 # lurq's. `canvas` draws the SVG icons, `image` decodes the pictures.

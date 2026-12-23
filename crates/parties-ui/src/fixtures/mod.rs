@@ -5,6 +5,7 @@
 //! Nothing here is product logic. When the client core exists it feeds the
 //! same [`ShellState`] and this module stays for tests and screenshots.
 
+pub mod app;
 mod core;
 pub mod diagnostics;
 mod party_admin;
@@ -15,22 +16,22 @@ pub use self::{
     core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
 };
-use crate::{l10n, msg};
+use crate::msg;
 use crate::{
     model::{
-        Access, AppSettings, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice,
-        CameraInset, CameraMenu, CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner,
-        CreateIdentity, Delivery, FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys,
-        IdentityCard, InputMode, JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome,
-        KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup,
-        MemberList, Message, MessageId, MusicChoice, MusicMenu, Onboarding, PHRASE_WORDS,
-        PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName,
-        PartySettingsPage, PartyTab, Picture, PictureCrop, Presence, Profile, Reaction,
-        Reconnecting, ReplyReference, RestoreIdentity, RoomActivity, RoomId, RoomMember,
-        RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind, SharePicker,
-        ShareSource, ShellState, StorageSettings, StreamSource, StreamStats, StreamView, Streams,
-        Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer, TrustDialog,
-        TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        Access, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice, CameraInset, CameraMenu,
+        CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner, CreateIdentity, Delivery,
+        FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode,
+        JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState,
+        KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message,
+        MessageId, MusicChoice, MusicMenu, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
+        PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
+        Picture, PictureCrop, Presence, Profile, Reaction, Reconnecting, ReplyReference,
+        RestoreIdentity, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
+        SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
+        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
+        TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UserId, VideoSettings,
+        View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -287,22 +288,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             share_audio: true,
         },
         hotkeys: glass_hotkeys(),
-        app: AppSettings {
-            switches: vec![
-                AppSwitch::NotifyMentions,
-                AppSwitch::NotifyRoomJoins,
-                AppSwitch::StartWithSystem,
-                AppSwitch::CloseToTray,
-            ],
-            language: (l10n::languages().len() > 1).then(|| l10n::name(parties_l10n::language())),
-            notification_sound: msg::app_sound_chime().to_owned(),
-            sounds: true,
-            sound_volume: 100,
-            do_not_disturb: false,
-            version: "0.8.0".to_owned(),
-            build: "Parties 0.8.0 \u{b7} protocol 2.0".to_owned(),
-            updates: None,
-        },
+        app: app::glass(),
         storage: StorageSettings {
             picture_limit: StorageSettings::limit_label(256),
             pictures_kept: msg::storage_pictures_kept(412, "38.2 MB"),

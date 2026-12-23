@@ -506,6 +506,7 @@ struct Inner {
     let_go: Signal<u64>,
     /// How much of it was carried out ([`ShellModel::lets_go`]).
     let_go_seen: AtomicU64,
+    updates: updates::UpdatesPlace,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -716,6 +717,7 @@ impl ShellModel {
                 layer_by_key: AtomicBool::new(false),
                 let_go: Signal::new(0),
                 let_go_seen: AtomicU64::new(0),
+                updates: updates::UpdatesPlace::new(),
             }),
         }
     }
@@ -1497,12 +1499,6 @@ impl ShellModel {
         }
     }
 
-    /// The version a restart installs, when an update is ready.
-    pub fn update_ready(&self) -> Option<String> {
-        let updates = self.inner.signals.app.get().updates?;
-        updates.state.ready().map(str::to_owned)
-    }
-
     /// The volume of the sounds in percent. The slider edits it in place.
     pub fn sound_volume_signal(&self) -> Signal<i32> {
         self.inner.signals.sound_volume.clone()
@@ -1547,6 +1543,7 @@ impl ShellModel {
             || signals.music_menu.with_untracked(Option::is_some)
             || signals.key_dialog.with_untracked(Option::is_some)
             || signals.crop.with_untracked(Option::is_some)
+            || self.features_open_untracked()
     }
 
     // --- The keys of the layers: one rule, `model::layer`. ---
@@ -1861,6 +1858,7 @@ impl ShellModel {
             || signals
                 .crop
                 .with(|crop: &Option<PictureCrop>| crop.is_some())
+            || self.features_open()
     }
 
     /// The list that is open under its field, if any.
@@ -2473,6 +2471,8 @@ impl ShellModel {
         set_unless_kept(&signals.home_menu_open, home_menu_open, home_menu_kept);
     }
 }
+
+mod updates;
 
 #[cfg(test)]
 mod apply_over_tests {

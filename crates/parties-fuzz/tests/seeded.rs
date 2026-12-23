@@ -118,6 +118,7 @@ targets! {
     operator_values
     chat_search
     update_manifest
+    update_features
     update_package
     #[cfg(feature = "client")] chat_message
     #[cfg(feature = "client")] video_stream

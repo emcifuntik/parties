@@ -59,9 +59,7 @@ use parties_core::{
     AudioControl, Engine, EngineConfig, EngineError, PlatformServices, StateReader,
 };
 use parties_l10n::Language;
-use parties_store::settings::{
-    Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode, UpdateChannel,
-};
+use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
 use parties_store::{KeystoreError, Store, StoreError, Window, WindowState};
 use parties_ui::live::{FileRequest, LiveCore, LiveError, LiveOptions};
 use parties_ui::model::{self, AppSwitch, KeyDialog, Onboarding, RestoreMethod, StreamSource};
@@ -405,14 +403,6 @@ impl Inner {
             Command::CheckForUpdates => {
                 if let Some(updater) = self.updater.get() {
                     updater.check_now();
-                }
-            }
-            Command::SetUpdateChannel(channel) => {
-                if let Some(updater) = self.updater.get() {
-                    updater.set_channel(match channel {
-                        model::UpdateChannel::Stable => UpdateChannel::Stable,
-                        model::UpdateChannel::Beta => UpdateChannel::Beta,
-                    });
                 }
             }
             _ => {}
@@ -1192,14 +1182,7 @@ impl Shell {
                     }
                 })
             }),
-            restart_to_update: Some({
-                let inner = Arc::downgrade(&inner);
-                Arc::new(move || {
-                    if let Some(inner) = inner.upgrade() {
-                        inner.restart_to_update();
-                    }
-                })
-            }),
+            updater: Some(Arc::new(updating::ShellUpdater::of(&inner))),
             #[cfg(windows)]
             card: parties_ui::live::video::CardOpener::new(crate::os::windows::win32::card_frames),
             #[cfg(target_os = "macos")]
@@ -1238,7 +1221,7 @@ impl Shell {
         }
 
         if let Some(updates) = setup.updates {
-            inner.start_updater(updates, settings.app.update_channel, installer);
+            inner.start_updater(updates, &settings.updates, installer);
         }
 
         *lock(&inner.follower) = Some(tokio::spawn(follow(Arc::downgrade(&inner), state)));

@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 use semver::Version;
 use sha2::{Digest as _, Sha256};
 
-use crate::choice::{Channel, RolloutId};
+use crate::channel::Channel;
+use crate::choice::RolloutId;
 use crate::hex;
 use crate::manifest::{MAX_PACKAGE_LEN, Package};
 use crate::signed_at::SignedAt;
@@ -115,12 +116,12 @@ impl Staging {
     /// was signed. A file that says something else says nothing: it is
     /// written anew with the next manifest.
     #[must_use]
-    pub fn newest(&self, channel: Channel) -> Option<SignedAt> {
+    pub fn newest(&self, channel: &Channel) -> Option<SignedAt> {
         SignedAt::parse(read_line(&self.newest_path(channel)).trim_end())
     }
 
-    fn newest_path(&self, channel: Channel) -> PathBuf {
-        self.root.join(format!("{NEWEST}{}", channel.slug()))
+    fn newest_path(&self, channel: &Channel) -> PathBuf {
+        self.root.join(format!("{NEWEST}{channel}"))
     }
 
     /// Takes a manifest of `channel` that was signed at `signed`, and
@@ -132,7 +133,7 @@ impl Staging {
     /// # Errors
     ///
     /// The disk: what cannot be remembered is not taken.
-    pub fn accept(&self, channel: Channel, signed: SignedAt) -> io::Result<Result<(), SignedAt>> {
+    pub fn accept(&self, channel: &Channel, signed: SignedAt) -> io::Result<Result<(), SignedAt>> {
         match self.newest(channel) {
             Some(newest) if newest > signed => return Ok(Err(newest)),
             Some(newest) if newest == signed => return Ok(Ok(())),
@@ -512,7 +513,7 @@ mod tests {
         let id = staging.rollout_id().expect("a number");
         let signed = SignedAt::parse("2026-12-22T10:20:30Z").expect("a moment");
         assert!(matches!(
-            staging.accept(Channel::Stable, signed),
+            staging.accept(&Channel::default(), signed),
             Ok(Ok(()))
         ));
         for name in ["2.0.0", "2.0.1", "notes"] {
@@ -526,7 +527,7 @@ mod tests {
         staging.keep_only(None);
         assert!(!left("2.0.1") && left("notes"));
         assert_eq!(staging.rollout_id(), Ok(id), "the number stays");
-        assert_eq!(staging.newest(Channel::Stable), Some(signed));
+        assert_eq!(staging.newest(&Channel::default()), Some(signed));
     }
 
     #[test]

@@ -116,7 +116,7 @@ encoding gives its input back; memory is bounded by the length of the input
 | Sealed picture cache, keystore entries | File | `client_files` |
 | What a second start hands to the first, command lines from links | Local program | `handover` |
 | Words of a search: every text a member can send is one, and none takes seconds in a small database | Peer | `chat_search` |
-| The manifest of an update, unsigned and behind a good signature; the package an installer carries | Download | `update_manifest`, `update_package` |
+| The manifest of an update, unsigned and behind a good signature; the list of features; the package an installer carries | Download | `update_manifest`, `update_features`, `update_package` |
 | `server.toml` with the environment, files and values of `partiesctl`, metrics requests | Operator | `server_config`, `operator_files`, `operator_values`, `metrics_request` |
 
 Not covered, and why:
@@ -204,7 +204,7 @@ One file, `Parties-<version>-windows-x86_64-setup.exe`
 | While the client runs | It asks the client to close through the single-instance pipe and waits. It never ends a process; a client in a call refuses, and the installer says so |
 | Interrupted | Every new file is first written next to its place and checked. Then each takes its place in one step of the file system, the client itself last, so that at any moment either the old or the new client is there whole. Running the installer again finishes what was interrupted |
 | Removal | `uninstall.exe`, from "Installed apps". It removes what was installed. The user's data (identity, parties, settings) stays unless the user says otherwise |
-| Without a window | `--silent`; `--update` starts the client again as well; `--log <file>`. The exit code says what happened: 0 done, 1 failed, 2 wrong command line, 3 the client still runs, 4 a newer version is installed, 5 cancelled |
+| Without a window | `--silent`; `--update` starts the client again as well; `--log <file>`; `--allow-older` puts an older version in the place of a newer one, which is refused otherwise: a client passes it whose user goes into a feature or out of one (section 6). The exit code says what happened: 0 done, 1 failed, 2 wrong command line, 3 the client still runs, 4 a newer version is installed, 5 cancelled |
 
 ### 5.2 Making a release
 
@@ -220,6 +220,15 @@ cargo run --release -p parties-release -- keygen E:\parties-release.key
 
 It prints the public half, which is not a secret: every build is given it.
 
+**Which channels.** A release for everybody goes to `stable` and `beta`, a test
+version (`2.1.0-beta.1`) to `beta` alone: `stable` takes none. Any other name is a
+**feature**: a build of something new for whoever wants to try it, in a channel of its
+own. A name of a feature has 1 to 32 of the letters `a` to `z`, digits and hyphens,
+begins and ends with a letter or a digit, and is not one of the words the feed needs
+itself (`crates/parties-update/src/channel.rs`). A client is **made** for a channel,
+`stable` if none is named: it is what a user follows who never chose. So the client of a
+feature is built for that feature and goes there alone.
+
 **For every release:**
 
 1. Set `version` in the `Cargo.toml` of the workspace, run
@@ -234,6 +243,7 @@ It prints the public half, which is not a secret: every build is given it.
    cargo run --release -p parties-release -- windows --out dist --feed https://<host>/<folder> --key <public key>
    ```
 
+   A client of `beta` or of a feature gets `--channel <name>` as well.
    It puts the installer into `dist`, and beside it the bills of materials
    of the client and of the installer (`*.cdx.json`), to publish with it.
    Without `--sign-with` nothing is signed (see "Authenticode" below).
@@ -250,11 +260,12 @@ It prints the public half, which is not a secret: every build is given it.
 
    `MACOSX_DEPLOYMENT_TARGET` is the oldest macOS the `Info.plist` names;
    without it the C code in the client is compiled for the macOS of the build
-   machine. The feed and the key are the ones of step 2. `PARTIES_UPDATE_PUBLISHER`,
+   machine. The feed and the key are the ones of step 2, and so is the channel,
+   which is `PARTIES_UPDATE_CHANNEL` here. `PARTIES_UPDATE_PUBLISHER`,
    the identifier of the developer team (`AB12CD34EF`), goes with them once
    the image is signed with `--sign-with`: a client built with it takes no
    update without that signature, on the image and on the bundle in it. The
-   three are read when the client is **built**; `macos-image` cannot add them,
+   four are read when the client is **built**; `macos-image` cannot add them,
    and a client built without them has no updater and says nothing about it.
    What it can check it does: it asks the client for its version
    (`--version`) and refuses one of another version than the workspace, which
@@ -262,15 +273,15 @@ It prints the public half, which is not a secret: every build is given it.
    may not run there; the command then says that it did not check.
 
 4. Where the release key is, sign the manifests. The program and the
-   installer are all this needs, not the sources. A release for everybody
-   goes to both channels; a test version (`2.1.0-beta.1`) goes to `beta`
-   alone, and `stable` refuses it. The packages of all systems are signed
+   installer are all this needs, not the sources. `--data` is the number the
+   client of the release prints with `parties --data-version`: the version of
+   the user's data it can open. The packages of all systems are signed
    **together**: a manifest replaces the one before it, and a system that is
    not named in it gets no update. They have to be of one version, and each
    has the name its command gave it.
 
    ```powershell
-   parties-release manifest --secret E:\parties-release.key --channel stable --channel beta --rollout 10 --out feed dist\Parties-2.0.1-windows-x86_64-setup.exe dist\Parties-2.0.1-macos-arm64.dmg
+   parties-release manifest --secret E:\parties-release.key --channel stable --channel beta --data 1 --rollout 10 --out feed dist\Parties-2.0.1-windows-x86_64-setup.exe dist\Parties-2.0.1-macos-arm64.dmg
    ```
 
 5. Check the folder, then put it on the server: the packages first, the
@@ -292,14 +303,22 @@ release (`--out`): the command then refuses to go back in time. `verify`
 prints the dates.
 
 The feed is a folder of plain files on an HTTPS server that answers without
-redirects:
+redirects. A channel is a folder in it, with its manifest and its packages:
 
 ```text
-<feed>/stable.manifest
-<feed>/beta.manifest
-<feed>/Parties-2.0.1-windows-x86_64-setup.exe
-<feed>/Parties-2.0.1-macos-arm64.dmg
+<feed>/features
+<feed>/stable/manifest
+<feed>/stable/Parties-2.0.1-windows-x86_64-setup.exe
+<feed>/stable/Parties-2.0.1-macos-arm64.dmg
+<feed>/beta/manifest
+<feed>/beta/...
+<feed>/video/manifest
+<feed>/video/Parties-2.1.0-video.3-windows-x86_64-setup.exe
 ```
+
+`features` lists what the dialog "Features" of the client offers (section 6).
+`parties-release` does not write it: it is made from the manifests by whatever
+serves the feed. A feed without it has no features to list.
 
 Serve the manifests with a short cache lifetime. Keep a package for as long
 as a manifest names it, and never replace one under the same name.
@@ -547,7 +566,8 @@ sequenceDiagram
     C->>F: fetch manifest for channel and platform
     Note over C: Verify Ed25519 signature with the release key compiled into the client
     Note over C: Refuse if signed before the newest manifest seen on this channel
-    Note over C: Refuse if version is not newer
+    Note over C: Refuse if version is not newer, except on the way into a feature or out of it
+    Note over C: Refuse if it cannot open the data that is here
     C->>F: download package
     Note over C: Verify size and SHA-256 from the manifest
     Note over C: Verify platform signature and expected publisher, if the build names one
@@ -559,7 +579,7 @@ sequenceDiagram
 | The release key is separate from the code-signing certificates and kept offline or in hardware | A stolen or mis-issued code-signing certificate alone cannot push an update (finding F17) |
 | The manifest lists every package with size and hash | The check covers the whole package, not one executable |
 | Verification and installation use the same file handle or a verified copy in a private directory | Closes the verify-then-copy gap |
-| Stable and beta channels; staged rollout by percentage | A bad release reaches few users first |
+| Stable and beta channels, and features for whoever chooses one; staged rollout by percentage | A bad release reaches few users first |
 | The server does not update itself | Operators decide when. The client tells members with `ManageServer` when their server is behind |
 
 Tooling is decision D-17: our own updater around the signed manifest. The
@@ -567,18 +587,44 @@ owner decided that for Windows. For macOS it is proposed, and built the same
 way, with one feed and one key:
 
 - **Manifest.** At most 16 KiB of text with one way to write it: channel,
-  time of the signature (UTC), version, percentage, and for each platform the size, the SHA-256 and the
+  time of the signature (UTC), version, version of the data, percentage, and
+  for each platform the size, the SHA-256 and the
   file name of the package. The signature covers a context string and the
   exact bytes. The channel is inside, so the manifest of one channel is not
-  accepted for the other.
+  accepted for another, a feature's neither.
+- **What a client follows.** `stable` or `beta`, as the user set it, and beside
+  that at most one feature, which goes first. To choose `stable` or `beta` leaves
+  the feature. Whoever never chose follows the channel the build was made for.
+- **The list of features.** `<feed>/features`: at most 128 KiB and 200 features,
+  with one way to write it: name, version, time of the signature, and the
+  platforms there is a package for. It is **not signed**: it says what there is to
+  choose from, and what is installed is decided by the signed manifest of the
+  chosen channel alone. Whoever holds the feed can hide a feature or name one that
+  is not there. The client shows the ones with a build for its system, and asks for
+  the list only when the user opens the dialog.
+- **A feature that is gone.** When the feed answers 404 or 410 for the manifest of
+  the followed feature, the client follows `stable` or `beta` again, as it was set,
+  and the App page says so once. Any other failure changes nothing of what is
+  followed. Nothing of the feature is removed from the computer: the build that
+  runs stays until `stable` or `beta` has a version for it.
 - **Rollout.** Every installation has a random number of its own that never
   leaves it. With the version it gives a place from 0 to 99, and a release
   is offered to the places below its percentage. The feed learns nothing
   from a request.
-- **Version.** The same or an older one is never offered, whatever is
-  signed.
+- **Version.** Within a channel, and between `stable` and `beta`, the same or an
+  older one is never offered, whatever is signed. The way into a feature and out of
+  it is a change of build and not an update: when the running client was made for
+  another channel than the one it follows, and one of the two is a feature, the
+  version that is there is offered whatever its number is
+  (`crates/parties-update/src/choice.rs`). The installer still refuses an older
+  version unless the client asks for exactly that (`--allow-older`); a double click
+  never does.
+- **Data.** The manifest names the version of the user's data its client can open
+  (`parties_store::SCHEMA_VERSION`). A client whose data is newer, because a feature
+  changed it, is not offered that release, whatever the channel: the card says so,
+  and the next release that can open it is offered.
 - **Replay.** The client remembers for each channel when the newest manifest
-  it took was signed (`updates/newest-<channel>`) and refuses an older one,
+  it took was signed (`updates/newest-<channel>`), features too, and refuses an older one,
   so that whoever holds the feed cannot bring back a release that was taken
   back. A manifest that is merely old is no error, because the release key
   is offline and nothing is signed without a release: from 90 days on the
@@ -589,9 +635,10 @@ way, with one feed and one key:
   `updates` in the client's data directory, and gets its name when its size
   and digest are right.
 - **When.** Shortly after the start, then every four hours, on request, and
-  when the user changes the channel. It installs when the user says so.
+  when the user follows another channel. It installs when the user says so.
 - **Settings of a build.** `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` and,
-  optionally, `PARTIES_UPDATE_PUBLISHER`: the release command sets them for
+  optionally, `PARTIES_UPDATE_CHANNEL` (`stable` without it) and
+  `PARTIES_UPDATE_PUBLISHER`: the release command sets them for
   Windows, and whoever builds for a Mac gives them to `cargo build` (section
   5.2). A build without them has no updater, and neither has a client that
   runs on a data directory of its own, or that is not where an update can

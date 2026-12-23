@@ -354,6 +354,14 @@ on 2026-12-22 and has not decided. The proposal before it was Sparkle.
 - **Settings of a build.** The address of the feed and the public release
   key are given to the build. A build without them has no updater, and its
   window says nothing about updates.
+- **Channels (decided by the owner, 2026-12-23).** `stable` and `beta` as before, and
+  beside them features: test builds with a name of their own, which a user finds in
+  the settings with Ctrl held (Command on a Mac), not by chance. **What follows from
+  that, built and not put to the owner one by one:** a client follows at most one
+  feature, before its `stable` or `beta`; to go in and out may lead to an older
+  version, never to one that cannot open the user's data; a feature that is removed
+  from the feed sends its users back to the channel they had set.
+  Rules: [11](11-quality-and-release.md) section 6.
 - **The user chooses the moment.** The client downloads in the background
   and shows that an update is ready. It never restarts by itself, and asks
   a second time during a call. A user who joins a call after they asked for
@@ -363,7 +371,9 @@ on 2026-12-22 and has not decided. The proposal before it was Sparkle.
 **Known limits.** A manifest does not expire: whoever controls the feed can
 hold clients on the version they have by serving the newest manifest those
 clients know, and they cannot give them an older one (it is dated since
-2026-12-22, and a client refuses one from before the newest it has seen). The key is replaced by a release that is
+2026-12-22, and a client refuses one from before the newest it has seen). The list of
+features is not signed: whoever controls the feed can hide one or name one that does not
+exist, and cannot have anything installed by it. The key is replaced by a release that is
 signed with the old key and carries the new one; if the old key is lost,
 users have to install by hand.
 

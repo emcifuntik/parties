@@ -81,7 +81,22 @@ pub fn screens() -> Vec<Screen> {
     let room = || fixtures::glass_room(&none);
     let admin = |page| fixtures::glass_party_settings(&none, page);
     let settings = |page| fixtures::glass_settings(&none, page);
+    let updates = |what: &str| {
+        let page = settings(SettingsPage::AppAndNotifications);
+        let state = fixtures::app::with_updates(page, what).expect("a state of the updates");
+        screen(&format!("updates, {what}"), state)
+    };
     let mut all = vec![
+        updates("none"),
+        updates("feature"),
+        updates("removed"),
+        updates("data"),
+        updates("long"),
+        updates("looking"),
+        updates("failed"),
+        updates("list-0"),
+        updates("list"),
+        updates("list-100"),
         screen("welcome", fixtures::glass_welcome(&none)),
         screen("restore", fixtures::glass_restore(&none)),
         screen("backup", fixtures::glass_backup(&none)),

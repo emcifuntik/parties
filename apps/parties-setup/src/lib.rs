@@ -12,6 +12,7 @@
 //! | [`run`] | What a start does: the questions, the exit code |
 //! | [`install`] | Installing and updating, so that an interruption leaves a client that works |
 //! | [`uninstall`] | Removing what was installed, and only that |
+//! | [`version`] | Which version may be installed over which |
 //! | [`texts`] | What the dialogs say |
 //! | [`system`] | What the two reach of the system, as traits |
 //! | `windows` | The implementation of those on Windows |
@@ -32,5 +33,6 @@ pub mod system;
 mod testing;
 pub mod texts;
 pub mod uninstall;
+pub mod version;
 #[cfg(windows)]
 pub mod windows;

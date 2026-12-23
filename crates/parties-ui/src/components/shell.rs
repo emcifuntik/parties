@@ -54,6 +54,8 @@ const TRANSPARENT: Color = Color::new(0, 0, 0, 0);
 pub struct Shell {
     /// Whether the toolkit was told to move less, for the user.
     still: AtomicBool,
+    /// Whether the window had the keyboard at the last render.
+    in_front: AtomicBool,
 }
 
 impl Component for Shell {
@@ -62,6 +64,7 @@ impl Component for Shell {
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
             still: AtomicBool::new(false),
+            in_front: AtomicBool::new(true),
         }
     }
 
@@ -87,6 +90,12 @@ impl Component for Shell {
         // the width of the window, and are rendered again only when it
         // crosses a width that changes a layout.
         let window = ctx.window();
+        // A key that is held as the window loses the keyboard comes up over
+        // another one, which this window does not hear.
+        let in_front = window.info().is_focused;
+        if self.in_front.swap(in_front, Ordering::Relaxed) && !in_front {
+            model.hold_features_key(false);
+        }
         let tokens = tokens
             .with_motion(motion)
             .with_fit(Fit::of_width(window.logical_width()))
@@ -107,9 +116,11 @@ impl Component for Shell {
         // dialog. The toolkit gives a key to the handlers from the root
         // down, so this one is asked before any field's.
         let keys = model.clone();
-        let press = model.clone();
+        let (released, moved, press) = (model.clone(), model.clone(), model.clone());
         let backdrop = backdrop
             .on_key_down(move |event: KeyboardEvent| layer_key(&keys, &event))
+            .on_key_up(move |event: KeyboardEvent| released.follow_features_key(&event, false))
+            .on_mouse_move(move |event: MouseEvent| moved.features_key_under(&event))
             .on_mouse_down(move |event: MouseEvent| press.pressed(&event));
         let root = if model.stream_fullscreen() {
             backdrop.child(ctx.mount::<StreamFullscreen>(model.clone()))
@@ -193,13 +204,22 @@ impl Component for LetGo {
 /// is nothing to the window while no text field has the keyboard: it does
 /// not press the button the keyboard is on ([`ShellModel::is_shortcut`]).
 /// Enter on a button is that button's, also in a dialog.
+///
+/// The key that shows "Features" is followed before any of that: also when
+/// it is part of a shortcut, it is held.
 fn layer_key(model: &ShellModel, event: &KeyboardEvent) {
     // A key of an input method's composition is the composition's.
     if event.composing {
         return;
     }
     model.key_pressed();
+    model.follow_features_key(event, true);
     if event.key != "Escape" && !event.text_input_focused && model.is_shortcut(event) {
+        event.prevent_default();
+        event.stop_propagation();
+        return;
+    }
+    if model.opens_features(event) {
         event.prevent_default();
         event.stop_propagation();
         return;

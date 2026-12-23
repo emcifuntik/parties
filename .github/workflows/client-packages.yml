@@ -449,10 +449,11 @@ jobs:
             sed 's/^/   /' <<< "$sums"
             echo "   \`\`\`"
             echo "2. Try the installer and the images."
-            echo "3. Sign the feed there, all three packages together, into the folder of the last release:"
+            echo "3. Sign the feed there, all three packages together, into the folder of the last release. The number"
+            echo "   for \`--data\` is what this client prints with \`parties --data-version\`:"
             echo
             echo "   \`\`\`sh"
-            echo "   parties-release manifest --secret <release key> $channels --rollout 10 --out feed \\"
+            echo "   parties-release manifest --secret <release key> $channels --data <number> --rollout 10 --out feed \\"
             echo "     Parties-$VERSION-windows-x86_64-setup.exe \\"
             echo "     Parties-$VERSION-macos-arm64.dmg Parties-$VERSION-macos-x86_64.dmg"
             echo "   parties-release verify --key <public key> feed"

@@ -7,9 +7,16 @@
 //! # When
 //!
 //! A check runs a moment after the start and every few hours from then on,
-//! when the user asks for one, and when they choose another channel. It
+//! when the user asks for one, and when they follow another channel. It
 //! runs on the blocking pool: the feed is plain blocking HTTPS. A check
 //! that fails is repeated sooner than the next one is due.
+//!
+//! # A feature that was removed
+//!
+//! The feed says that it does not have the feature the client follows: the
+//! client follows `stable` or `beta` again, tells the window, which says so
+//! and keeps it, and looks there at once. A feed that fails in any other way
+//! changes nothing of what is followed.
 //!
 //! # It never restarts by itself
 //!
@@ -36,14 +43,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use parties_store::settings::UpdateChannel;
 use parties_ui::model::UpdateState;
 use parties_update::check::{CheckError, Checker, Found};
 use parties_update::choice::Installation;
+use parties_update::features::{self, Feature};
 use parties_update::feed::{Feed, HttpsFeed};
 use parties_update::manifest::PLATFORM;
 use parties_update::staging::{StageError, Staged, Staging};
-use parties_update::{Channel, ReleaseKey, UpdateConfig, Version};
+use parties_update::{Channel, FeatureName, Follows, ReleaseKey, UpdateConfig, Version};
 use tokio::sync::Notify;
 
 use crate::l10n::msg;
@@ -94,6 +101,11 @@ pub struct UpdateSetup {
     pub publisher: Option<String>,
     /// The version that runs.
     pub version: Version,
+    /// The channel the client that runs was made for.
+    pub build: Channel,
+    /// The version of the data of this client: one that reads only an older
+    /// form of it is not offered.
+    pub data: u32,
     /// The platform, as a manifest names it.
     pub platform: String,
     /// When checks run.
@@ -106,6 +118,8 @@ impl fmt::Debug for UpdateSetup {
             .field("key", &self.key)
             .field("publisher", &self.publisher)
             .field("version", &self.version)
+            .field("build", &self.build)
+            .field("data", &self.data)
             .field("platform", &self.platform)
             .field("pace", &self.pace)
             .finish_non_exhaustive()
@@ -122,6 +136,7 @@ impl UpdateSetup {
         let config = UpdateConfig::read(
             option_env!("PARTIES_UPDATE_FEED"),
             option_env!("PARTIES_UPDATE_KEY"),
+            option_env!("PARTIES_UPDATE_CHANNEL"),
             option_env!("PARTIES_UPDATE_PUBLISHER"),
         );
         let config = match config {
@@ -139,22 +154,26 @@ impl UpdateSetup {
             key: config.key,
             publisher: config.publisher,
             version: parties_update::parse_version(env!("CARGO_PKG_VERSION"))?,
+            build: config.channel,
+            data: parties_store::SCHEMA_VERSION,
             platform: PLATFORM.to_owned(),
             pace: Pace::default(),
         })
     }
 }
 
-/// The channel of the setting.
-const fn channel_of(setting: UpdateChannel) -> Channel {
-    match setting {
-        UpdateChannel::Stable => Channel::Stable,
-        UpdateChannel::Beta => Channel::Beta,
-    }
+/// What the updater says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    /// What it does or found.
+    State(UpdateState),
+    /// The feature the client followed is not on the feed any more, and is
+    /// not followed any more.
+    FeatureRemoved(FeatureName),
 }
 
 /// Told what the updater does or found.
-pub type Say = Box<dyn Fn(UpdateState) + Send + Sync>;
+pub type Say = Box<dyn Fn(Said) + Send + Sync>;
 
 /// Why the update was not installed, in words for the user. The client
 /// goes on as it was.
@@ -205,7 +224,9 @@ pub struct Updater {
     staging: Staging,
     installer: Arc<dyn Installer>,
     say: Say,
-    channel: Mutex<Channel>,
+    /// What the client follows. [`Self::follow`] may be called by whoever
+    /// `say` waits for: nothing is said while this is locked.
+    follows: Mutex<Follows>,
     /// A check is wanted now.
     wanted: Notify,
     /// What a restart installs.
@@ -231,7 +252,7 @@ impl Updater {
     pub fn new(
         setup: UpdateSetup,
         folder: PathBuf,
-        channel: UpdateChannel,
+        follows: Follows,
         installer: Arc<dyn Installer>,
         say: Say,
     ) -> Self {
@@ -240,7 +261,7 @@ impl Updater {
             staging: Staging::new(folder),
             installer,
             say,
-            channel: Mutex::new(channel_of(channel)),
+            follows: Mutex::new(follows),
             wanted: Notify::new(),
             ready: Mutex::new(None),
             installing: AtomicBool::new(false),
@@ -248,9 +269,13 @@ impl Updater {
         }
     }
 
+    fn say_state(&self, state: UpdateState) {
+        (self.say)(Said::State(state));
+    }
+
     /// Checks for updates until the updater is stopped.
     pub async fn run(self: Arc<Self>) {
-        (self.say)(UpdateState::Checking);
+        self.say_state(UpdateState::Checking);
         let mut wait = self.setup.pace.first;
         let mut cleaned = false;
         loop {
@@ -286,14 +311,36 @@ impl Updater {
         self.wanted.notify_one();
     }
 
-    /// Updates come from this channel from now on. A download from the
-    /// other one stops, and what it had ready is not offered any more,
-    /// whether or not the check that follows gets an answer.
-    pub fn set_channel(&self, channel: UpdateChannel) {
-        let channel = channel_of(channel);
-        if core::mem::replace(&mut *lock(&self.channel), channel) != channel {
+    /// The client follows this from now on. When updates come from another
+    /// channel by it, a download from the one before stops, and what it had
+    /// ready is not offered any more, whether or not the check that follows
+    /// gets an answer.
+    pub fn follow(&self, follows: Follows) {
+        let mut followed = lock(&self.follows);
+        let changed = followed.channel() != follows.channel();
+        *followed = follows;
+        if changed {
             *lock(&self.ready) = None;
             self.wanted.notify_one();
+        }
+    }
+
+    fn channel(&self) -> Channel {
+        lock(&self.follows).channel()
+    }
+
+    /// The features with a build for this platform. Blocks. `None` when the
+    /// feed came to no answer.
+    pub fn features(&self) -> Option<Vec<Feature>> {
+        match features::fetch(&*self.setup.feed) {
+            Ok(mut listed) => {
+                listed.retain(|feature| feature.runs_on(&self.setup.platform));
+                Some(listed)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the features could not be listed");
+                None
+            }
         }
     }
 
@@ -309,22 +356,24 @@ impl Updater {
             // The folder of the version that is being installed stays.
             return true;
         }
-        let channel = *lock(&self.channel);
+        let channel = self.channel();
         // What is ready stays on show while the next check runs, and when
         // that fails.
         if lock(&self.ready).is_none() {
-            (self.say)(UpdateState::Checking);
+            self.say_state(UpdateState::Checking);
         }
         let rollout = match self.staging.rollout_id() {
             Ok(rollout) => rollout,
             Err(error) => {
                 tracing::warn!(%error, "no update check: the system gives no random numbers");
-                (self.say)(UpdateState::Failed);
+                self.say_state(UpdateState::Failed);
                 return false;
             }
         };
         let installation = Installation {
             version: self.setup.version.clone(),
+            build: self.setup.build.clone(),
+            data: self.setup.data,
             platform: self.setup.platform.clone(),
             rollout,
         };
@@ -335,19 +384,15 @@ impl Updater {
             staging: &self.staging,
             installation: &installation,
         }
-        .check(channel, &|version| {
+        .check(&channel, &|version| {
             if !downloading.swap(true, Ordering::AcqRel) {
                 // The one before it, if any, is gone from the disk.
                 *lock(&self.ready) = None;
                 tracing::info!(%version, "fetching an update");
-                (self.say)(UpdateState::Downloading(version.to_string()));
+                self.say_state(UpdateState::Downloading(version.to_string()));
             }
-            !self.stopping.load(Ordering::Acquire) && *lock(&self.channel) == channel
+            !self.stopping.load(Ordering::Acquire) && self.channel() == channel
         });
-        if *lock(&self.channel) != channel {
-            // The answer of a channel the user left meanwhile.
-            return false;
-        }
         let (ready, state) = match found {
             Ok(Found::UpToDate) => (None, UpdateState::UpToDate),
             Ok(Found::HeldBack(version)) => (None, UpdateState::HeldBack(version.to_string())),
@@ -355,27 +400,56 @@ impl Updater {
                 let state = UpdateState::Ready(staged.version.to_string());
                 (Some(staged), state)
             }
-            // The client ends.
+            Ok(Found::DataTooNew(version)) => (None, UpdateState::DataTooNew(version.to_string())),
+            // The client ends, or follows another channel.
             Err(CheckError::Stage(StageError::Stopped)) => return false,
+            Err(CheckError::FeatureGone(feature)) => {
+                self.leave_removed(feature, &channel);
+                return false;
+            }
             Err(error) => {
                 tracing::warn!(%error, "the update check failed");
-                if lock(&self.ready).is_none() {
-                    (self.say)(UpdateState::Failed);
+                if self.channel() == channel && lock(&self.ready).is_none() {
+                    self.say_state(UpdateState::Failed);
                 }
                 return false;
             }
         };
+        {
+            let followed = lock(&self.follows);
+            if followed.channel() != channel {
+                // The answer of a channel the user left meanwhile.
+                return false;
+            }
+            *lock(&self.ready) = ready;
+        }
         tracing::info!(?state, "checked for updates");
-        self.note_an_old_manifest(channel);
-        *lock(&self.ready) = ready;
-        (self.say)(state);
+        self.note_an_old_manifest(&channel);
+        self.say_state(state);
         true
+    }
+
+    /// The feature of `channel` is not on the feed: the client follows
+    /// `stable` or `beta` again, and looks there at once. Not when the user
+    /// left it meanwhile.
+    fn leave_removed(&self, feature: FeatureName, channel: &Channel) {
+        {
+            let mut followed = lock(&self.follows);
+            if followed.channel() != *channel {
+                return;
+            }
+            *followed = followed.without_feature();
+            *lock(&self.ready) = None;
+        }
+        tracing::info!(%feature, "the feature was removed from the feed");
+        (self.say)(Said::FeatureRemoved(feature));
+        self.wanted.notify_one();
     }
 
     /// Writes down that the feed had nothing new for a long time. It is no
     /// error: the release key is offline, and a manifest is signed when
     /// there is a release. It may also be a feed that somebody holds back.
-    fn note_an_old_manifest(&self, channel: Channel) {
+    fn note_an_old_manifest(&self, channel: &Channel) {
         if let Some(signed) = self.staging.newest(channel)
             && signed.age(SystemTime::now()) > OLD_MANIFEST
         {
@@ -433,6 +507,9 @@ impl Updater {
         let update = Update {
             package: locked.path(),
             version: &staged.version,
+            // Only a feature leads to an older version, and then it is what
+            // the user asked for.
+            allow_older: staged.version < self.setup.version,
             publisher: self.setup.publisher.as_deref(),
             downloads: self.staging.root(),
         };

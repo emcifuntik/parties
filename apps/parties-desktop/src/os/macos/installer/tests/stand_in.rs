@@ -135,6 +135,7 @@ impl World {
         Update {
             package: image,
             version: &NEW,
+            allow_older: false,
             publisher: None,
             downloads: &self.downloads,
         }

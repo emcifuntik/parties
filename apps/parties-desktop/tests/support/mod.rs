@@ -14,6 +14,7 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod releases;
 pub mod scripted;
 
 use core::future::Future;
@@ -38,8 +39,8 @@ use parties_transport::handshake::client::{
     Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
 use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, ServerTrust};
-use parties_ui::ShellModel;
-use parties_ui::model::ShellState;
+use parties_ui::model::{Onboarding, ShellState};
+use parties_ui::{Command, ShellModel};
 
 /// The longest any step of a test may take. Far above what loopback needs,
 /// so that a slow machine does not fail a test, and far below forever.
@@ -85,6 +86,19 @@ pub async fn shows(
         );
         tokio::time::sleep(POLL).await;
     }
+}
+
+/// Goes through the first start: a new identity, whose phrase was written down.
+pub async fn make_identity(shell: &Shell) {
+    let model = shell.model();
+    model.onboarding_name_signal().set("Mila".to_owned());
+    model.dispatch(Command::CreateIdentity);
+    shows(&model, "the recovery phrase", |state| {
+        matches!(state.onboarding, Some(Onboarding::Backup(_)))
+    })
+    .await;
+    model.dispatch(Command::SetPhraseWritten(true));
+    model.dispatch(Command::FinishBackup);
 }
 
 /// Waits until every effect the commands so far asked for has run.

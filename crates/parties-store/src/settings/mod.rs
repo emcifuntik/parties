@@ -7,6 +7,7 @@
 //! | [`VideoSettings`] | Video and sharing | `video.*` |
 //! | [`HotkeySettings`] | Hotkeys | `hotkeys.*` |
 //! | [`AppSettings`] | App and notifications | `app.*` |
+//! | [`UpdateSettings`] | App and notifications, the Updates card | `updates.*` |
 //! | [`AppearanceSettings`] | Appearance | `appearance.*` |
 //! | [`StorageSettings`] | Storage | `storage.*` |
 //!
@@ -84,9 +85,11 @@ macro_rules! choice {
 mod access;
 pub mod defaults;
 mod hotkeys;
+mod updates;
 
 use access::{Access, Group};
 pub use hotkeys::{Chord, HotkeyAction, HotkeyBinding, HotkeySettings, Key, Modifiers};
+pub use updates::{UpdateChannel, UpdateSettings};
 
 /// The range of every volume, in percent. 100 is unchanged; above it the
 /// sound is amplified.
@@ -198,16 +201,6 @@ choice! {
         Half => "half",
         /// A quarter of the width and the height.
         Quarter => "quarter",
-    }
-}
-
-choice! {
-    /// Which releases the client updates to.
-    UpdateChannel {
-        /// The releases for everyone.
-        Stable => "stable",
-        /// Releases before they are for everyone.
-        Beta => "beta",
     }
 }
 
@@ -437,9 +430,6 @@ pub struct AppSettings {
     pub language: Option<String>,
     /// Show the diagnostics overlay.
     pub diagnostics_overlay: bool,
-    /// Which releases the client updates to. Kept by every build, and
-    /// without effect in one that has no updater.
-    pub update_channel: UpdateChannel,
     /// The emoji the user picked last, newest first: the first page of
     /// the emoji picker. At most [`MAX_RECENT_EMOJI`], each at most
     /// [`MAX_EMOJI_LEN`] bytes and without white space; what does not fit
@@ -510,7 +500,6 @@ impl Default for AppSettings {
             close_to_tray: defaults::CLOSE_TO_TRAY,
             language: None,
             diagnostics_overlay: defaults::DIAGNOSTICS_OVERLAY,
-            update_channel: defaults::UPDATE_CHANNEL,
             recent_emoji: Vec::new(),
         }
     }
@@ -545,7 +534,6 @@ impl Group for AppSettings {
             MAX_SETTING_TEXT_CHARS,
         );
         access.bool("diagnostics_overlay", &mut self.diagnostics_overlay);
-        access.choice("update_channel", &mut self.update_channel);
         access.parsed(
             "recent_emoji",
             &mut self.recent_emoji,
@@ -638,6 +626,8 @@ pub struct Settings {
     pub hotkeys: HotkeySettings,
     /// App and notifications.
     pub app: AppSettings,
+    /// What the client updates to.
+    pub updates: UpdateSettings,
     /// Appearance.
     pub appearance: AppearanceSettings,
     /// Storage.
@@ -681,6 +671,7 @@ group_methods! {
     "the Video and sharing page": video_settings, set_video_settings => VideoSettings;
     "the Hotkeys page": hotkey_settings, set_hotkey_settings => HotkeySettings;
     "the App and notifications page": app_settings, set_app_settings => AppSettings;
+    "the Updates card": update_settings, set_update_settings => UpdateSettings;
     "the Appearance page": appearance_settings, set_appearance_settings => AppearanceSettings;
     "the Storage page": storage_settings, set_storage_settings => StorageSettings;
 }
@@ -715,6 +706,7 @@ pub(crate) fn save_all(conn: &rusqlite::Connection, settings: &Settings) -> Resu
     access::save(conn, &settings.video)?;
     access::save(conn, &settings.hotkeys)?;
     access::save(conn, &settings.app)?;
+    access::save(conn, &settings.updates)?;
     access::save(conn, &settings.appearance)?;
     access::save(conn, &settings.storage)
 }
@@ -727,6 +719,7 @@ pub(crate) fn load_all(conn: &rusqlite::Connection) -> Result<Settings, StoreErr
         video: access::load(conn)?,
         hotkeys: access::load(conn)?,
         app: access::load(conn)?,
+        updates: access::load(conn)?,
         appearance: access::load(conn)?,
         storage: access::load(conn)?,
     })

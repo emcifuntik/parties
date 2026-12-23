@@ -22,7 +22,7 @@
 //! scrim under a dialog asks the same rule
 //! ([`ShellModel::press_beside_dialog`](crate::view_model::ShellModel::press_beside_dialog)).
 
-use super::{CenterView, KeyDialog, Prompt, ShellState, UserId, View, VoiceBlockMenu};
+use super::{CenterView, FeatureList, KeyDialog, Prompt, ShellState, UserId, View, VoiceBlockMenu};
 use crate::commands::Command;
 use crate::msg;
 
@@ -59,6 +59,8 @@ pub enum Dialog {
     Share,
     CameraMenu,
     MusicMenu,
+    /// The features of the Updates card.
+    Features,
     Prompt,
 }
 
@@ -124,6 +126,11 @@ impl ShellState {
             && self.party_settings.is_none()
     }
 
+    /// The dialog of features, while it is open.
+    pub fn features(&self) -> Option<&FeatureList> {
+        self.app.updates.as_ref()?.features.as_ref()
+    }
+
     /// The dialog the dialog layer draws, if any: one at a time, in the
     /// layer's own order.
     pub fn dialog(&self) -> Option<Dialog> {
@@ -141,6 +148,8 @@ impl ShellState {
             Some(Dialog::CameraMenu)
         } else if self.music_menu.is_some() {
             Some(Dialog::MusicMenu)
+        } else if self.features().is_some() {
+            Some(Dialog::Features)
         } else if self.prompt.is_some() {
             Some(Dialog::Prompt)
         } else {
@@ -265,6 +274,7 @@ impl ShellState {
             Dialog::Share => Command::CancelShare,
             Dialog::CameraMenu => Command::CloseCameraMenu,
             Dialog::MusicMenu => Command::CloseMusicMenu,
+            Dialog::Features => Command::CloseFeatures,
             Dialog::Prompt => match &self.prompt {
                 // The code is gone with its dialog, and nothing brings it
                 // back: only the button that says so closes it.
@@ -312,6 +322,10 @@ impl ShellState {
                 .as_ref()
                 .is_some_and(|menu| menu.selected.is_some())
                 .then_some(Command::StartMusic),
+            // "Try again". A row is chosen by the control that is it.
+            Dialog::Features => {
+                (self.features() == Some(&FeatureList::Failed)).then_some(Command::LoadFeatures)
+            }
             Dialog::Prompt => match self.prompt.as_ref()? {
                 Prompt::CreateChannel(_) | Prompt::RenameChannel(_) | Prompt::Nickname(_) => {
                     Some(Command::AcceptPrompt)

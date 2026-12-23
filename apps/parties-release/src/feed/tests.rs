@@ -1,0 +1,275 @@
+use super::*;
+
+struct World {
+    temp: tempfile::TempDir,
+    secret: ReleaseSecret,
+}
+
+impl World {
+    fn new() -> Self {
+        Self {
+            temp: tempfile::tempdir().expect("a directory"),
+            secret: ReleaseSecret::generate().expect("a key"),
+        }
+    }
+
+    fn out(&self) -> PathBuf {
+        self.temp.path().join("feed")
+    }
+
+    fn package(&self, name: &str) -> PathBuf {
+        let path = self.temp.path().join(name);
+        fs::write(&path, format!("the bytes of {name}")).expect("written");
+        path
+    }
+
+    fn sign(
+        &self,
+        channels: &[&str],
+        rollout: u8,
+        packages: &[PathBuf],
+    ) -> Result<Vec<PathBuf>, ReleaseError> {
+        self.sign_at("2026-12-22T10:20:30Z", channels, rollout, packages)
+    }
+
+    fn sign_at(
+        &self,
+        signed: &str,
+        channels: &[&str],
+        rollout: u8,
+        packages: &[PathBuf],
+    ) -> Result<Vec<PathBuf>, ReleaseError> {
+        let signed = SignedAt::parse(signed).expect("a moment");
+        let channels = channels
+            .iter()
+            .map(|name| Channel::parse(name).expect("a channel"));
+        let terms = Terms {
+            channels: channels.collect(),
+            data: 1,
+            rollout,
+        };
+        sign(&self.secret, &terms, signed, packages, &self.out())
+    }
+}
+
+#[test]
+fn the_name_of_a_package_says_what_it_is() {
+    for (version, platform) in [
+        ("2.0.1", "windows-x86_64"),
+        ("2.1.0-beta.1", "windows-aarch64"),
+        ("2.1.0-rc-2.x", "windows-x86_64"),
+        ("2.0.1", "macos-arm64"),
+        ("2.1.0-beta.1", "macos-x86_64"),
+    ] {
+        let version = parties_update::parse_version(version).expect("a version");
+        let name = package_name(&version, platform).expect("a platform with packages");
+        assert_eq!(
+            read_package_name(&name),
+            Some((version, platform.to_owned())),
+            "{name}"
+        );
+    }
+    let name = |platform| package_name(&Version::new(2, 0, 1), platform);
+    assert_eq!(
+        name("macos-arm64").as_deref(),
+        Some("Parties-2.0.1-macos-arm64.dmg")
+    );
+    assert_eq!(
+        name("windows-x86_64").as_deref(),
+        Some("Parties-2.0.1-windows-x86_64-setup.exe")
+    );
+    assert_eq!(name("other"), None);
+    for name in [
+        // The ending of the other system.
+        "Parties-2.0.1-macos-arm64-setup.exe",
+        "Parties-2.0.1-windows-x86_64.dmg",
+        // A platform no client asks for.
+        "Parties-2.0.1-macos-aarch64.dmg",
+        "Parties-2.0.1-linux-x86_64-setup.exe",
+        // The name of the image before there were updates.
+        "parties-2.0.1-macos-arm64.dmg",
+        "Parties-2.0.1+1-macos-arm64.dmg",
+        "Parties-2.0.1macos-arm64.dmg",
+        "Parties-2.0.1-macos-arm64.dmg.exe",
+        "Parties-macos-arm64.dmg",
+        "Parties-windows-x86_64-setup.exe",
+        "Parties-2.0-windows-x86_64-setup.exe",
+        "Parties-2.0.1-setup.exe",
+        "setup.exe",
+    ] {
+        assert_eq!(read_package_name(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_release_is_signed_and_checked() {
+    let world = World::new();
+    let package = world.package("Parties-2.0.1-windows-x86_64-setup.exe");
+    let packages = std::slice::from_ref(&package);
+    // Two channels of one feed, each in a folder of its own.
+    let written = world.sign(&["stable", "beta"], 10, packages);
+    let place = |channel| world.out().join(channel).join("manifest");
+    assert_eq!(written.expect("signed"), ["stable", "beta"].map(place));
+    let lines = || verify(&world.secret.public(), &world.out()).expect("whole");
+    let said = lines();
+    assert_eq!(said.len(), 2);
+    assert!(said[0].starts_with("stable: 2.0.1 ") && said[0].contains(" 10 %"));
+    assert!(said[1].starts_with("beta: 2.0.1 "));
+
+    // The same package again, from the feed itself: how the share of
+    // the users is raised.
+    let package = package.file_name().expect("a name");
+    let package = world.out().join("stable").join(package);
+    world
+        .sign(&["stable"], 100, &[package])
+        .expect("signed again");
+    let said = lines();
+    assert!(said[0].contains(" 100 %") && said[1].contains(" 10 %"));
+}
+
+#[test]
+fn one_release_is_for_windows_and_for_the_mac() {
+    let world = World::new();
+    let names = [
+        "Parties-2.0.1-windows-x86_64-setup.exe",
+        "Parties-2.0.1-macos-x86_64.dmg",
+        "Parties-2.0.1-macos-arm64.dmg",
+    ];
+    let packages = names.map(|name| world.package(name));
+    let written = world.sign(&["stable"], 100, &packages).expect("signed");
+    let lines = verify(&world.secret.public(), &world.out()).expect("whole");
+    assert_eq!(lines.len(), 3);
+    // Every kind of client finds the file of its own system.
+    let sealed = fs::read(&written[0]).expect("there");
+    let manifest = Manifest::open(&sealed, &world.secret.public()).expect("signed");
+    let listed: Vec<_> = manifest
+        .packages
+        .iter()
+        .map(|package| (package.platform.as_str(), package.name.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("macos-arm64", names[2]),
+            ("macos-x86_64", names[1]),
+            ("windows-x86_64", names[0]),
+        ]
+    );
+}
+
+#[test]
+fn a_manifest_says_when_it_was_signed_and_never_goes_back() {
+    let world = World::new();
+    let package = world.package("Parties-2.0.1-windows-x86_64-setup.exe");
+    let packages = std::slice::from_ref(&package);
+    world
+        .sign_at("2026-12-22T10:20:30Z", &["stable"], 10, packages)
+        .expect("signed");
+    let lines = || verify(&world.secret.public(), &world.out()).expect("whole");
+    assert!(lines()[0].contains("signed 2026-12-22T10:20:30Z"));
+    // A clock that is behind: clients would refuse the result.
+    let refused = world
+        .sign_at("2026-12-22T10:20:29Z", &["stable"], 100, packages)
+        .expect_err("refused");
+    assert!(refused.to_string().contains("clock"), "{refused}");
+    assert!(lines()[0].contains("10 %"), "nothing was written");
+    world
+        .sign_at("2026-12-23T00:00:00Z", &["stable"], 100, packages)
+        .expect("signed");
+    assert!(lines()[0].contains("100 %"));
+}
+
+#[test]
+fn a_feed_that_is_not_what_was_signed_is_found_out() {
+    let world = World::new();
+    let package = world.package("Parties-2.0.1-windows-x86_64-setup.exe");
+    world.sign(&["mixer"], 100, &[package]).expect("signed");
+    let stranger = ReleaseSecret::generate().expect("a key").public();
+    assert!(verify(&stranger, &world.out()).is_err(), "another key");
+
+    // The folder of one channel in the place of another, and in one of
+    // none.
+    let mixer = world.out().join("mixer");
+    let stable = world.out().join("stable");
+    fs::rename(&mixer, &stable).expect("moved");
+    let error = verify(&world.secret.public(), &world.out()).expect_err("found out");
+    assert!(error.to_string().contains("another channel"), "{error}");
+    let none = world.out().join("Mixer 2");
+    fs::rename(&stable, &none).expect("moved");
+    let error = verify(&world.secret.public(), &world.out()).expect_err("found out");
+    assert!(error.to_string().contains("not named like"), "{error}");
+    fs::rename(&none, &mixer).expect("moved back");
+    // A folder without a manifest is no channel.
+    fs::create_dir(world.out().join("notes")).expect("made");
+    verify(&world.secret.public(), &world.out()).expect("whole");
+
+    fs::write(
+        mixer.join("Parties-2.0.1-windows-x86_64-setup.exe"),
+        "something else",
+    )
+    .expect("written");
+    assert!(verify(&world.secret.public(), &world.out()).is_err());
+    assert!(
+        verify(&world.secret.public(), world.temp.path()).is_err(),
+        "no manifest at all"
+    );
+}
+
+#[test]
+fn what_makes_no_release_is_refused_before_anything_is_written() {
+    let world = World::new();
+    let good = world.package("Parties-2.0.1-windows-x86_64-setup.exe");
+    let newer = world.package("Parties-2.0.2-windows-aarch64-setup.exe");
+    let other = world.package("setup.exe");
+    let newer_image = world.package("Parties-2.0.2-macos-arm64.dmg");
+    let wrong_ending = world.package("Parties-2.0.1-macos-arm64-setup.exe");
+    let test = world.package("Parties-2.1.0-rc.1-windows-x86_64-setup.exe");
+    let one = good.clone();
+    for (what, refused) in [
+        ("no package", world.sign(&["stable"], 100, &[])),
+        (
+            "more than everybody",
+            world.sign(&["stable"], 101, std::slice::from_ref(&good)),
+        ),
+        (
+            "two versions",
+            world.sign(&["stable"], 100, &[good.clone(), newer]),
+        ),
+        (
+            "an image of another version",
+            world.sign(&["stable"], 100, &[good.clone(), newer_image]),
+        ),
+        (
+            "an installer for a Mac",
+            world.sign(&["stable"], 100, &[good.clone(), wrong_ending]),
+        ),
+        (
+            "one platform twice",
+            world.sign(&["stable"], 100, &[good.clone(), good]),
+        ),
+        (
+            "no channel",
+            world.sign(&[], 100, std::slice::from_ref(&one)),
+        ),
+        (
+            "a feature for everybody",
+            world.sign(&["beta", "mixer"], 100, std::slice::from_ref(&one)),
+        ),
+        (
+            "a test version on stable",
+            world.sign(&["stable"], 100, std::slice::from_ref(&test)),
+        ),
+        (
+            "a test version on stable and beta",
+            world.sign(&["beta", "stable"], 100, std::slice::from_ref(&test)),
+        ),
+        ("an unknown name", world.sign(&["stable"], 100, &[other])),
+    ] {
+        assert!(refused.is_err(), "{what}");
+        assert!(!world.out().exists(), "{what}");
+    }
+    for channel in ["beta", "mixer"] {
+        let signed = world.sign(&[channel], 100, std::slice::from_ref(&test));
+        signed.expect("there it is right");
+    }
+}

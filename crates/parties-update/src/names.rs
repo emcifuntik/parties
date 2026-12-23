@@ -33,6 +33,17 @@ fn is_device(name: &str) -> bool {
             && stem.ends_with(|last: char| last.is_ascii_digit()))
 }
 
+/// The longest name of a platform, in bytes.
+const MAX_PLATFORM_LEN: usize = 32;
+
+/// Whether `name` can be the one of a platform
+/// ([`crate::manifest::PLATFORM`]).
+#[must_use]
+pub fn is_platform(name: &str) -> bool {
+    let is_plain = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_');
+    (1..=MAX_PLATFORM_LEN).contains(&name.len()) && name.bytes().all(is_plain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

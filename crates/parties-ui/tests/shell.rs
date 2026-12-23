@@ -14,8 +14,8 @@ use parties_ui::{
     model::{
         AppSwitch, CenterView, CodecChoice, Confirm, HotkeyAction, InputMode, JoinHolds,
         JoinServer, KeyChord, KeyName, ListField, PartyLink, Presence, Prompt, SettingsPage,
-        ShellState, StreamSource, TrustDialog, TrustKind, UpdateChannel, UpdateState, Updates,
-        View, VoiceBlockMenu, VoiceSettings,
+        ShellState, StreamSource, TrustDialog, TrustKind, UpdateChannel, UpdateState, View,
+        VoiceBlockMenu, VoiceSettings,
     },
     theme::{LightId, Tokens},
 };
@@ -515,10 +515,7 @@ fn a_party_at_whose_address_another_server_answers_has_its_own_row() {
 
 /// A window whose client has an updater that did or found `state`.
 fn updating(mut state: ShellState, update: UpdateState) -> Harness {
-    state.app.updates = Some(Updates {
-        channel: UpdateChannel::Stable,
-        state: update,
-    });
+    state.app.updates = Some(fixtures::app::updates(update));
     Harness::with(state)
 }
 
@@ -566,6 +563,7 @@ fn the_title_bar_offers_an_update_that_is_ready_and_no_other() {
         UpdateState::UpToDate,
         UpdateState::HeldBack("0.8.1".to_owned()),
         UpdateState::Downloading("0.8.1".to_owned()),
+        UpdateState::DataTooNew("0.8.1".to_owned()),
         UpdateState::Failed,
     ] {
         shells.push(updating(fixtures::glass_home(&Pictures::none()), state));

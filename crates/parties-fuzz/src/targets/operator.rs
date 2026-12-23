@@ -15,8 +15,9 @@ use parties_server::fuzzing::Searched;
 use parties_server::net::files::{SNIFF_LEN, check_picture, sniff_media_type};
 use parties_serverd::{config, http};
 use parties_update::bundle::Bundle;
+use parties_update::features::{self, MAX_FEATURES};
 use parties_update::manifest::{MAX_MANIFEST_LEN, MAX_PACKAGES, SIGNING_CONTEXT};
-use parties_update::{Manifest, ReleaseKey, names};
+use parties_update::{FeatureName, Manifest, ReleaseKey, names};
 use partiesctl::{identity, known, local, settings, text, values};
 
 use crate::alloc::bounded;
@@ -121,12 +122,31 @@ pub const TARGETS: &[Target] = &[
         words: &[
             b"channel stable\n",
             b"channel beta\n",
+            b"channel video\n",
+            b"signed 2026-12-22T19:30:05Z\n",
             b"version 2.0.1\n",
+            b"data 1\n",
             b"rollout 100\n",
             b"package windows-x86_64 1 ",
             b"-beta.1",
             b"+",
             b"536870913",
+        ],
+    },
+    Target {
+        name: "update_features",
+        run: update_features,
+        shape: Shape::Text,
+        max_len: 4096,
+        inputs: 20_000,
+        words: &[
+            b"PARTIES-FEATURES 1\n",
+            b"feature video ",
+            b"2.1.0-video.3 ",
+            b"2026-12-22T19:30:05Z ",
+            b"macos-arm64,windows-x86_64\n",
+            b"stable",
+            b"-",
         ],
     },
     Target {
@@ -215,6 +235,24 @@ fn update_manifest(data: &[u8]) -> Reached {
             Reached::at(("manifest", manifest.packages.len()))
         }
         Err(error) => Reached::at((discriminant(&arrived), error.to_string())),
+    }
+}
+
+/// The list of features as it arrives: nobody signs it.
+fn update_features(data: &[u8]) -> Reached {
+    match bounded(data.len() * 8 + 1024, || features::read(data)) {
+        Ok(listed) => {
+            assert!(listed.len() <= MAX_FEATURES);
+            for feature in &listed {
+                let name = feature.name.as_str();
+                assert_eq!(FeatureName::parse(name).as_ref(), Some(&feature.name));
+                assert!((1..=MAX_PACKAGES).contains(&feature.platforms.len()));
+            }
+            let written = features::write(&listed).expect("what was read");
+            assert_eq!(written.as_bytes(), data, "one way to write it");
+            Reached::at(("features", listed.len().min(8)))
+        }
+        Err(error) => Reached::at(error.to_string()),
     }
 }
 

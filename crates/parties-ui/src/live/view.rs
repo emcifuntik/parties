@@ -23,11 +23,12 @@ use parties_store::settings as stored;
 
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
+use super::updates::UpdatesView;
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Corner, Hotkeys, JoinDialog,
     KeyDialog, ListField, MAX_TOASTS, MemberFilter, MentionQuery, MentionTarget, NewJoinCode,
     Onboarding, PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId, SettingsPage,
-    ShareKind, ShellState, Toast, ToastKind, TrustDialog, UpdateState, View, VoiceBlockMenu,
+    ShareKind, ShellState, Toast, ToastKind, TrustDialog, View, VoiceBlockMenu,
 };
 
 /// The lists that hang from the header of a chat.
@@ -444,9 +445,8 @@ pub struct ViewState {
     /// its pictures are copied only while it is. The shell says so;
     /// without a shell that does, the window is always on the screen.
     pub shown: bool,
-    /// What the updater of the shell does or found. `None` in a client
-    /// that has none.
-    pub updates: Option<UpdateState>,
+    /// What the window has of the shell's updater, in a client that has one.
+    pub updates: Option<UpdatesView>,
     /// The stream of the room that is on show full size: the one stream
     /// the window watches, while its room is in view.
     pub stream: Option<StreamOnShow>,

@@ -47,6 +47,10 @@ pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Unin
 /// The option the installer starts a client with whose user wants it to
 /// start with the system: the client turns its own setting on.
 pub const START_WITH_SYSTEM_OPTION: &str = "--start-with-system";
+/// The option the client starts its update with when the user goes into a
+/// feature or out of it, and that build is of an older version: only then
+/// does the installer put an older version over a newer one.
+pub const ALLOW_OLDER_OPTION: &str = "--allow-older";
 /// The option that makes the client remove the identity of its data
 /// directory from the credential store and end, without a window.
 pub const FORGET_IDENTITY_OPTION: &str = "--forget-identity";

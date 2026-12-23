@@ -234,6 +234,7 @@ impl Machine {
         install(
             &machine.system(),
             &Bundle::read(&package(version)).expect("a package"),
+            false,
             Duration::ZERO,
         )
         .expect("installed");

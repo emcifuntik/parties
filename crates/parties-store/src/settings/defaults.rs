@@ -15,9 +15,7 @@
 //!
 //! [`HotkeyBinding::Default`]: super::HotkeyBinding::Default
 
-use super::{
-    CameraResolution, CodecChoice, FrameRate, InputMode, Light, ShareScale, UpdateChannel,
-};
+use super::{CameraResolution, CodecChoice, FrameRate, InputMode, Light, ShareScale};
 
 // --- Voice and audio ---
 
@@ -97,9 +95,6 @@ pub const CLOSE_TO_TRAY: bool = true;
 
 /// The diagnostics overlay is hidden, as in 1.x.
 pub const DIAGNOSTICS_OVERLAY: bool = false;
-
-/// The client updates to releases that are for everyone.
-pub const UPDATE_CHANNEL: UpdateChannel = UpdateChannel::Stable;
 
 // --- Appearance ---
 

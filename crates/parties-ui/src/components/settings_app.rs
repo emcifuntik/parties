@@ -8,40 +8,41 @@
 //! shows while it is on.
 
 use lurq::{
-    components::{Button, Column, Rect, Row, Spacer, Stack},
+    components::{Column, Rect, Row, Spacer, Stack},
     layout::Alignment,
     node::Element,
 };
 
 use super::{
-    control::{Grouped, Said, control},
+    control::{Said, control},
     icon::Icon,
     list_popup::opens_list,
     settings::{card, switch},
-    settings_voice::{device_field, icon_text_button, radio_mark, slider},
+    settings_voice::{device_field, icon_text_button, slider},
     split,
-    surface::{FILL, surfaced},
+    surface::FILL,
+    updates_card::updates_card,
 };
 use crate::{
     commands::Command,
-    model::{AppSettings, AppSwitch, ListField, UpdateChannel, UpdateState, Updates},
+    model::{AppSettings, AppSwitch, ListField},
     msg,
     theme::{
-        Surface, TextRole, Tokens,
+        TextRole, Tokens,
         metrics::PANEL_GAP,
-        tokens::RADIUS_CONTROL,
-        typography::{fixed, paragraph, text},
+        typography::{paragraph, text},
     },
     view_model::ShellModel,
 };
 
 /// Height of a setting: two lines of text.
-const ROW: f32 = 36.0;
+pub(crate) const ROW: f32 = 36.0;
 /// Height of a setting whose control is a list or a pair of choices, and
-/// the size of such a control.
+/// the width of a list.
 pub(crate) const TALL_ROW: f32 = 44.0;
 const LIST_WIDTH: f32 = 200.0;
-const CHOICE_WIDTH: f32 = 104.0;
+/// The most a line of the build takes: a version of a feature is longer.
+const BUILD_WIDTH: f32 = 250.0;
 /// Space above and below the hairline between two settings.
 const DIVIDER_GAP: (f32, f32) = (15.0, 16.0);
 
@@ -49,8 +50,9 @@ const DIVIDER_GAP: (f32, f32) = (15.0, 16.0);
 pub(crate) type Setting = (Element, f32);
 
 /// The cards of the page: in two columns where the window has the width
-/// for them, under each other where it does not.
-pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Column {
+/// for them, under each other where it does not. `features` is the place of
+/// the button over the Updates card.
+pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel, features: Element) -> Column {
     let app = model.app();
     let mut first = Column::new()
         .spacing(PANEL_GAP)
@@ -72,8 +74,8 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Column {
             )],
         ));
     }
-    if let Some(state) = &app.updates {
-        first = first.child(updates(tokens, model, &app, state));
+    if let Some(has) = &app.updates {
+        first = first.child(updates_card(tokens, model, &app.version, has, features));
     }
     // lurq clips a container's children to it; the shadow of a card reaches
     // past the column the card stands in.
@@ -96,7 +98,12 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel) -> Column {
 }
 
 /// A card that is a list of settings with a hairline between them.
-fn settings_card(tokens: &Tokens, id: &'static str, title: &str, settings: Vec<Setting>) -> Stack {
+pub(crate) fn settings_card(
+    tokens: &Tokens,
+    id: &'static str,
+    title: &str,
+    settings: Vec<Setting>,
+) -> Stack {
     described_settings_card(tokens, id, (title, None), settings)
 }
 
@@ -261,96 +268,6 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
     )
 }
 
-/// One update channel, as a small card with a radio mark.
-fn channel_choice(
-    tokens: &Tokens,
-    model: &ShellModel,
-    channel: UpdateChannel,
-    current: bool,
-) -> Button {
-    let surface = if current {
-        Surface {
-            radius: RADIUS_CONTROL,
-            ..tokens.block_lit
-        }
-    } else {
-        tokens.card
-    };
-    let choice = surfaced!(
-        control(tokens)
-            .radio(current)
-            .id(format!("app-channel-{}", channel.slug()))
-            .size(CHOICE_WIDTH, TALL_ROW)
-            .padding_horizontal(12.0)
-            .spacing(10.0)
-            .align_items(Alignment::Center)
-            .on_click(model.command(Command::SetUpdateChannel(channel))),
-        surface
-    )
-    .child(radio_mark(tokens, current))
-    .child(text(TextRole::Label, tokens.text, channel.label()));
-    if current {
-        choice.class("current")
-    } else {
-        choice
-    }
-}
-
-/// "Updates": which releases the client updates to, the version that runs
-/// and what is known about a newer one, and the button that goes with it.
-/// A client without an updater has no such card.
-fn updates(tokens: &Tokens, model: &ShellModel, app: &AppSettings, updates: &Updates) -> Stack {
-    let mut channels = Row::new().spacing(8.0).arrows();
-    for channel in UpdateChannel::ALL {
-        channels = channels.child(channel_choice(
-            tokens,
-            model,
-            channel,
-            channel == updates.channel,
-        ));
-    }
-    let button = match updates.state {
-        UpdateState::Ready(_) => {
-            icon_text_button(tokens, Icon::Update, msg::common_restart_to_update())
-                .id("app-restart-to-update")
-                .on_click(model.command(Command::RestartToUpdate))
-        }
-        _ => icon_text_button(tokens, Icon::Refresh, msg::app_check_now())
-            .id("app-check-now")
-            .on_click(model.command(Command::CheckForUpdates)),
-    };
-    settings_card(
-        tokens,
-        "settings-updates",
-        msg::app_updates(),
-        vec![
-            (
-                setting(
-                    tokens,
-                    (msg::app_update_channel(), msg::app_update_channel_hint()),
-                    TextRole::Caption,
-                    channels,
-                    TALL_ROW,
-                )
-                .into(),
-                TALL_ROW,
-            ),
-            (
-                setting(
-                    tokens,
-                    (&msg::app_version(&app.version), &updates.state.sentence()),
-                    TextRole::Caption,
-                    button,
-                    ROW,
-                )
-                .id("app-updates")
-                .into(),
-                ROW,
-            ),
-        ],
-    )
-}
-
 fn start_up(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
     settings_card(
         tokens,
@@ -389,7 +306,11 @@ fn diagnostics(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack 
                     tokens,
                     (msg::app_build(), msg::app_build_hint()),
                     TextRole::Caption,
-                    fixed(TextRole::Code, tokens.text_secondary, &app.build).id("app-build"),
+                    // Whole, on a second line where it has to be: a bug
+                    // report quotes it.
+                    paragraph(TextRole::Code, tokens.text_secondary, &app.build)
+                        .id("app-build")
+                        .max_width(BUILD_WIDTH),
                     ROW,
                 )
                 .into(),

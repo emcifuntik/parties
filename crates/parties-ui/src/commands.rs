@@ -6,6 +6,7 @@
 //! applying a new state to the view model.
 
 use parties_perm::Permissions;
+use parties_update::FeatureName;
 
 use crate::{
     model::{
@@ -222,8 +223,17 @@ pub enum Command {
     /// Turn a setting of the App and notifications page on or off.
     SetAppSwitch(AppSwitch, bool),
     /// Update to the releases of this channel from now on, and look for
-    /// one.
+    /// one. A feature that is followed is left.
     SetUpdateChannel(UpdateChannel),
+    /// Open the dialog of features and ask the feed for them.
+    OpenFeatures,
+    /// Ask for the features again, in the dialog.
+    LoadFeatures,
+    /// Close the dialog of features; what is followed stays.
+    CloseFeatures,
+    /// Follow this feature from now on, look for its build, and close the
+    /// dialog.
+    FollowFeature(FeatureName),
     /// Look for an update now.
     CheckForUpdates,
     /// Restart into the update that is ready. In a voice room it asks

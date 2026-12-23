@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use parties_update::{Channel, ReleaseKey, SignedAt};
 
+use crate::feed::Terms;
 use crate::licences::{self, Product};
 use crate::macos::Notary;
 use crate::windows::Order;
@@ -24,18 +25,22 @@ Makes a release of the Parties client.
       Print the public half of the release key in FILE.
 
   parties-release windows --out <DIR> --feed <URL> --key <HEX>
+                          [--channel <NAME>]
                           [--sign-with <PROGRAM> [--publisher <NAME>]]
   parties-release windows --out <DIR> --without-updates
                           [--sign-with <PROGRAM>]
       Build the Windows installer of the version in the workspace.
         --feed       The https:// folder the client looks for updates in
         --key        The public release key the client trusts
+        --channel    The channel the client is made for, `stable` if none is
+                     named: `stable`, `beta` or the name of a feature. It is
+                     what a client follows whose user chose nothing
         --sign-with  A program that signs the executable it is called with
         --publisher  The name in that certificate; the client then installs
                      nothing that is signed by another
 
   parties-release windows-programs --out <DIR> --feed <URL> --key <HEX>
-                                   [--publisher <NAME>]
+                                   [--channel <NAME>] [--publisher <NAME>]
   parties-release windows-programs --out <DIR> --without-updates
   parties-release windows-installer --programs <DIR> --out <DIR>
                                     [--publisher <NAME>]
@@ -71,13 +76,18 @@ Makes a release of the Parties client.
       unless another is named. The command `windows` does this by itself.
 
   parties-release manifest --secret <FILE> --out <DIR>
-                           --channel <stable|beta> [--channel ...]
+                           --channel <NAME> [--channel ...] --data <NUMBER>
                            [--rollout <PERCENT>] <PACKAGE>...
-      Sign a release: write the manifests into DIR, with the packages
-      beside them. A release for everybody goes to both channels. Run it
-      again with another percentage to offer it to more users; 0 stops it.
-      The manifests carry the time of this machine's clock, and clients
-      refuse one that is older than another they saw: the clock must be right.
+      Sign a release: write its manifest into the folder of each channel in
+      DIR, with the packages beside it. A release for everybody goes to
+      `stable` and `beta`; any other name is a feature, whose client is made
+      for it (`windows --channel`) and goes there alone. Run it again with
+      another percentage to offer it to more users; 0 stops it. The manifest
+      carries the time of this machine's clock, and clients refuse one that
+      is older than another they saw: the clock must be right.
+        --data  The version of the data the client opens, as
+                `parties --data-version` prints it. Nobody whose data is
+                newer is offered the release
 
   parties-release verify --key <HEX> <DIR>
       Check a feed on the disk the way a client will.
@@ -127,10 +137,8 @@ pub enum Command {
         secret: PathBuf,
         /// The folder of the feed.
         out: PathBuf,
-        /// The channels the release goes to.
-        channels: Vec<Channel>,
-        /// The share of the users it is offered to, in percent.
-        rollout: u8,
+        /// Where the release goes, and to whom.
+        terms: Terms,
         /// The packages.
         packages: Vec<PathBuf>,
     },
@@ -241,6 +249,40 @@ impl Given {
     }
 }
 
+/// Where a release goes, and to whom, out of the options of `manifest`.
+fn terms(given: &mut Given) -> Result<Terms, CliError> {
+    let mut channels = Vec::new();
+    for name in given.all("--channel") {
+        match name.to_str().and_then(Channel::parse) {
+            Some(channel) if !channels.contains(&channel) => channels.push(channel),
+            Some(_) => return wrong("--channel names one twice"),
+            None => return wrong("--channel is stable, beta or the name of a feature"),
+        }
+    }
+    if channels.is_empty() {
+        return wrong("--channel is missing");
+    }
+    let Some(data) = given.text("--data")? else {
+        return wrong("--data is missing: `parties --data-version` prints it");
+    };
+    let data = match data.parse() {
+        Ok(data) if data > 0 => data,
+        _ => return wrong("--data is a number from 1"),
+    };
+    let rollout = match given.text("--rollout")? {
+        None => 100,
+        Some(text) => match text.parse() {
+            Ok(percent) if percent <= 100 => percent,
+            _ => return wrong("--rollout is a number from 0 to 100"),
+        },
+    };
+    Ok(Terms {
+        channels,
+        data,
+        rollout,
+    })
+}
+
 /// Reads the arguments after the name of the program.
 ///
 /// # Errors
@@ -257,13 +299,21 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
         "public-key" => Command::PublicKey(Given::read(args, &[], &[])?.only("file")?),
         "windows" | "windows-programs" => {
             let whole = command == "windows";
-            let known: &[_] = &["--out", "--feed", "--key", "--publisher", "--sign-with"];
-            let known = &known[..if whole { 5 } else { 4 }];
+            let known: &[_] = &[
+                "--out",
+                "--feed",
+                "--key",
+                "--channel",
+                "--publisher",
+                "--sign-with",
+            ];
+            let known = &known[..if whole { 6 } else { 5 }];
             let mut given = Given::read(args, known, &["--without-updates"])?.without_rest()?;
             let order = Order {
                 out: given.needed("--out")?,
                 feed: given.text("--feed")?,
                 key: given.text("--key")?,
+                channel: given.text("--channel")?,
                 publisher: given.text("--publisher")?,
                 sign_with: given.one("--sign-with")?.map(PathBuf::from),
                 without_updates: given.one("--without-updates")?.is_some(),
@@ -331,26 +381,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
             }
         }
         "manifest" => {
-            let mut given =
-                Given::read(args, &["--secret", "--out", "--channel", "--rollout"], &[])?;
-            let mut channels = Vec::new();
-            for slug in given.all("--channel") {
-                match slug.to_str().and_then(Channel::from_slug) {
-                    Some(channel) if !channels.contains(&channel) => channels.push(channel),
-                    Some(_) => return wrong("--channel names one twice"),
-                    None => return wrong("--channel is stable or beta"),
-                }
-            }
-            if channels.is_empty() {
-                return wrong("--channel is missing");
-            }
-            let rollout = match given.text("--rollout")? {
-                None => 100,
-                Some(text) => match text.parse() {
-                    Ok(percent) if percent <= 100 => percent,
-                    _ => return wrong("--rollout is a number from 0 to 100"),
-                },
-            };
+            let known = &["--secret", "--out", "--channel", "--data", "--rollout"];
+            let mut given = Given::read(args, known, &[])?;
+            let terms = terms(&mut given)?;
             let (secret, out) = (given.needed("--secret")?, given.needed("--out")?);
             if given.rest.is_empty() {
                 return wrong("name the packages of the release");
@@ -358,8 +391,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
             Command::Manifest {
                 secret,
                 out,
-                channels,
-                rollout,
+                terms,
                 packages: given.rest,
             }
         }
@@ -448,21 +480,13 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
         Command::Manifest {
             secret,
             out,
-            channels,
-            rollout,
+            terms,
             packages,
         } => {
             let signed = SignedAt::of(SystemTime::now()).ok_or_else(|| {
                 ReleaseError::refused("the clock of this machine is wrong: a manifest is dated")
             })?;
-            feed::sign(
-                &key::read(secret)?,
-                channels,
-                *rollout,
-                signed,
-                packages,
-                out,
-            )?;
+            feed::sign(&key::read(secret)?, terms, signed, packages, out)?;
             format!(
                 "The feed is in {}. Put the packages on the server first, and the \
                  manifests last.",

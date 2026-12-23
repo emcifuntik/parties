@@ -303,6 +303,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "update_features"
+path = "fuzz_targets/update_features.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "update_package"
 path = "fuzz_targets/update_package.rs"
 test = false

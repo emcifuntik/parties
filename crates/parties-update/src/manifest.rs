@@ -8,6 +8,7 @@
 //! channel stable
 //! signed 2026-12-22T10:20:30Z
 //! version 2.0.1
+//! data 1
 //! rollout 25
 //! package windows-x86_64 48211968 <SHA-256: 64 digits> Parties-2.0.1-windows-x86_64-setup.exe
 //! ```
@@ -19,12 +20,11 @@
 //!
 //! [`Manifest::open`] checks the signature before it looks at the text.
 
-use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer as _};
 use semver::Version;
-use zeroize::Zeroizing;
 
-use crate::choice::Channel;
-use crate::{SignedAt, hex, names, parse_version};
+use crate::key::{ReleaseKey, ReleaseSecret};
+use crate::{Channel, SignedAt, hex, names, parse_version};
 
 /// The first line of a manifest.
 const MAGIC: &str = "PARTIES-UPDATE 1";
@@ -41,9 +41,6 @@ pub const MAX_PACKAGES: usize = 16;
 
 /// The largest package, in bytes.
 pub const MAX_PACKAGE_LEN: u64 = 512 * 1024 * 1024;
-
-/// The longest name of a platform.
-const MAX_PLATFORM_LEN: usize = 32;
 
 /// The file of one platform.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,14 +71,17 @@ pub const PLATFORM: &str = if cfg!(all(windows, target_arch = "x86_64")) {
 /// A release on a channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
-    /// The channel it is published on. It is signed, so that a manifest of
-    /// the beta channel cannot be served as one of the stable channel.
+    /// The channel it is published on. It is signed, so that the
+    /// manifest of one channel cannot be served as the one of another.
     pub channel: Channel,
     /// When it was signed. A client takes no manifest that is older than
     /// one it took before ([`crate::staging::Staging::accept`]).
     pub signed: SignedAt,
     /// The version of the release.
     pub version: Version,
+    /// The newest version of the user's data this release can open. A client
+    /// whose data is newer is not offered it ([`crate::choice::decide`]).
+    pub data: u32,
     /// The percentage of installations it is offered to.
     pub rollout: u8,
     /// Its files, one for each platform.
@@ -117,6 +117,9 @@ impl Manifest {
         if parse_version(&self.version.to_string()).is_none() {
             return wrong("the version");
         }
+        if self.data == 0 {
+            return wrong("the version of the data");
+        }
         if self.rollout > 100 {
             return wrong("the rollout is more than everybody");
         }
@@ -124,13 +127,7 @@ impl Manifest {
             return wrong("the number of packages");
         }
         for package in &self.packages {
-            let platform = package.platform.as_bytes();
-            if platform.is_empty()
-                || platform.len() > MAX_PLATFORM_LEN
-                || !platform
-                    .iter()
-                    .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
-            {
+            if !names::is_platform(&package.platform) {
                 return wrong("the name of a platform");
             }
             if package.size == 0 || package.size > MAX_PACKAGE_LEN {
@@ -154,11 +151,8 @@ impl Manifest {
     #[must_use]
     pub fn body(&self) -> String {
         let mut text = format!(
-            "channel {}\nsigned {}\nversion {}\nrollout {}\n",
-            self.channel.slug(),
-            self.signed,
-            self.version,
-            self.rollout
+            "channel {}\nsigned {}\nversion {}\ndata {}\nrollout {}\n",
+            self.channel, self.signed, self.version, self.data, self.rollout
         );
         for package in &self.packages {
             text.push_str(&format!(
@@ -181,11 +175,14 @@ impl Manifest {
                 .ok_or(ManifestError::Malformed(name))
         };
         let channel =
-            Channel::from_slug(field("channel")?).ok_or(ManifestError::Malformed("the channel"))?;
+            Channel::parse(field("channel")?).ok_or(ManifestError::Malformed("the channel"))?;
         let signed =
             SignedAt::parse(field("signed")?).ok_or(ManifestError::Malformed("the date"))?;
         let version =
             parse_version(field("version")?).ok_or(ManifestError::Malformed("the version"))?;
+        let data = field("data")?
+            .parse()
+            .map_err(|_| ManifestError::Malformed("the version of the data"))?;
         let rollout = field("rollout")?
             .parse()
             .map_err(|_| ManifestError::Malformed("the rollout"))?;
@@ -200,6 +197,7 @@ impl Manifest {
             channel,
             signed,
             version,
+            data,
             rollout,
             packages,
         };
@@ -274,91 +272,10 @@ fn signed_bytes(body: &[u8]) -> Vec<u8> {
     [SIGNING_CONTEXT, body].concat()
 }
 
-/// The public half of the release key: whose manifests a build takes.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ReleaseKey(VerifyingKey);
-
-impl core::fmt::Debug for ReleaseKey {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "ReleaseKey({self})")
-    }
-}
-
-/// The key as 64 hexadecimal digits, as a build is given it.
-impl core::fmt::Display for ReleaseKey {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&hex::encode(self.0.as_bytes()))
-    }
-}
-
-impl ReleaseKey {
-    /// Reads the 64 hexadecimal digits of a public key. A key a signature
-    /// can be made up for (one of small order) is none.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        VerifyingKey::from_bytes(&hex::decode(text)?)
-            .ok()
-            .filter(|key| !key.is_weak())
-            .map(Self)
-    }
-}
-
-/// The first line of the file that holds a release key.
-const SECRET_MAGIC: &str = "PARTIES-RELEASE-KEY 1";
-
-/// The secret half of the release key. It is never printed: `Debug` shows
-/// the public half.
-pub struct ReleaseSecret(SigningKey);
-
-impl core::fmt::Debug for ReleaseSecret {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "ReleaseSecret(of {})", self.public())
-    }
-}
-
-impl ReleaseSecret {
-    /// A new key from the random-number generator of the system.
-    ///
-    /// # Errors
-    ///
-    /// What the generator reports.
-    pub fn generate() -> Result<Self, getrandom::Error> {
-        let mut seed = Zeroizing::new([0_u8; 32]);
-        getrandom::fill(&mut *seed)?;
-        Ok(Self(SigningKey::from_bytes(&seed)))
-    }
-
-    /// The public half.
-    #[must_use]
-    pub fn public(&self) -> ReleaseKey {
-        ReleaseKey(self.0.verifying_key())
-    }
-
-    /// The text of the file that holds the key.
-    #[must_use]
-    pub fn to_file(&self) -> Zeroizing<String> {
-        let seed = Zeroizing::new(self.0.to_bytes());
-        let digits = Zeroizing::new(hex::encode(&*seed));
-        Zeroizing::new(format!("{SECRET_MAGIC}\n{}\n", *digits))
-    }
-
-    /// Reads the text of such a file.
-    #[must_use]
-    pub fn from_file(text: &str) -> Option<Self> {
-        let mut lines = text.lines();
-        if lines.next()? != SECRET_MAGIC {
-            return None;
-        }
-        let seed = Zeroizing::new(hex::decode(lines.next()?)?);
-        lines
-            .next()
-            .is_none()
-            .then(|| Self(SigningKey::from_bytes(&seed)))
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use ed25519_dalek::SigningKey;
+
     use super::*;
 
     fn secret(seed: u8) -> ReleaseSecret {
@@ -369,9 +286,10 @@ mod tests {
 
     fn manifest() -> Manifest {
         Manifest {
-            channel: Channel::Stable,
+            channel: Channel::default(),
             signed: SignedAt::parse(SIGNED).expect("a moment"),
             version: Version::new(2, 0, 1),
+            data: 1,
             rollout: 25,
             packages: vec![Package {
                 platform: "windows-x86_64".to_owned(),
@@ -458,7 +376,7 @@ mod tests {
     fn a_signed_text_is_still_checked() {
         let hash = "07".repeat(32);
         let start = format!("channel stable\nsigned {SIGNED}\n");
-        let head = format!("{start}version 2.0.1\nrollout 25\n");
+        let head = format!("{start}version 2.0.1\ndata 1\nrollout 25\n");
         let line = format!("package windows-x86_64 1234 {hash} a.exe\n");
         let key = secret(1).public();
         assert!(
@@ -470,22 +388,27 @@ mod tests {
             line.clone(),
             // Written another way: a leading zero, two spaces, CRLF, no
             // line end, an empty line, a field twice.
-            format!("{start}version 2.0.1\nrollout 025\n{line}"),
-            format!("channel  stable\nsigned {SIGNED}\nversion 2.0.1\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1\ndata 1\nrollout 025\n{line}"),
+            format!("channel  stable\nsigned {SIGNED}\nversion 2.0.1\ndata 1\nrollout 25\n{line}"),
             format!("{head}{line}").replace('\n', "\r\n"),
             format!("{head}{}", line.trim_end()),
             format!("{head}\n{line}"),
             format!("{head}{line}\n"),
             format!("rollout 25\n{head}{line}"),
             // Without a date, and with one that is none.
-            format!("channel stable\nversion 2.0.1\nrollout 25\n{line}"),
-            format!("channel stable\nsigned 2026-12-22\nversion 2.0.1\nrollout 25\n{line}"),
+            format!("channel stable\nversion 2.0.1\ndata 1\nrollout 25\n{line}"),
+            format!("channel stable\nsigned 2026-12-22\nversion 2.0.1\ndata 1\nrollout 25\n{line}"),
+            // Without the version of the data, and with one that is none.
+            format!("{start}version 2.0.1\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1\ndata 0\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1\ndata 01\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1\ndata 4294967296\nrollout 25\n{line}"),
             // Values out of bounds.
-            format!("channel nightly\nsigned {SIGNED}\nversion 2.0.1\nrollout 25\n{line}"),
-            format!("{start}version 2.0\nrollout 25\n{line}"),
-            format!("{start}version 2.0.1+x\nrollout 25\n{line}"),
-            format!("{start}version 2.0.1\nrollout 101\n{line}"),
-            format!("{start}version 2.0.1\nrollout -1\n{line}"),
+            format!("channel Beta\nsigned {SIGNED}\nversion 2.0.1\ndata 1\nrollout 25\n{line}"),
+            format!("{start}version 2.0\ndata 1\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1+x\ndata 1\nrollout 25\n{line}"),
+            format!("{start}version 2.0.1\ndata 1\nrollout 101\n{line}"),
+            format!("{start}version 2.0.1\ndata 1\nrollout -1\n{line}"),
             format!("{head}package windows-x86_64 0 {hash} a.exe\n"),
             format!("{head}package windows-x86_64 99999999999999999999 {hash} a.exe\n"),
             format!(
@@ -537,6 +460,7 @@ mod tests {
     #[test]
     fn nothing_a_client_would_refuse_is_signed() {
         for spoil in [
+            |manifest: &mut Manifest| manifest.data = 0,
             |manifest: &mut Manifest| manifest.rollout = 101,
             |manifest: &mut Manifest| manifest.packages.clear(),
             |manifest: &mut Manifest| manifest.packages[0].name = "../a".to_owned(),
@@ -546,36 +470,5 @@ mod tests {
             spoil(&mut manifest);
             assert!(manifest.seal(&secret(1)).is_err());
         }
-    }
-
-    #[test]
-    fn keys_read_back_and_the_secret_is_not_printed() {
-        let secret = secret(9);
-        let file = secret.to_file();
-        let again = ReleaseSecret::from_file(&file).expect("read");
-        assert_eq!(again.public(), secret.public());
-        let digits = "09".repeat(32);
-        assert!(file.contains(&digits));
-        assert!(!format!("{secret:?}").contains(&digits));
-        assert_eq!(
-            ReleaseKey::parse(&secret.public().to_string()),
-            Some(secret.public())
-        );
-        assert!(ReleaseSecret::from_file("").is_none());
-        assert!(ReleaseSecret::from_file(&digits).is_none());
-        assert!(ReleaseSecret::from_file(&format!("{SECRET_MAGIC}\n{digits}\nmore\n")).is_none());
-        let (one, two) = (ReleaseSecret::generate(), ReleaseSecret::generate());
-        assert_ne!(one.expect("a key").public(), two.expect("a key").public());
-    }
-
-    #[test]
-    fn a_key_everybody_can_sign_for_is_none() {
-        // The neutral element: the public key of small order.
-        let mut neutral = [0_u8; 32];
-        neutral[0] = 1;
-        assert_eq!(ReleaseKey::parse(&hex::encode(&neutral)), None);
-        assert_eq!(ReleaseKey::parse(&"0".repeat(64)), None);
-        assert_eq!(ReleaseKey::parse(""), None);
-        assert_eq!(ReleaseKey::parse(&"f".repeat(63)), None);
     }
 }

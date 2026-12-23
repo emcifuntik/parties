@@ -5,8 +5,8 @@
 //! moved and closed); a press on the scrim over the rest leaves the dialog
 //! the way Escape does (`model::layer`). One dialog is open at a time: the join dialog, the check of a
 //! party's key that follows it, a dialog about a key, the picture being
-//! adjusted, the share dialog, the camera menu, or one of the small dialogs
-//! of a party.
+//! adjusted, the share dialog, the camera menu, the
+//! features of the Updates card, or one of the small dialogs of a party.
 //!
 //! As a dialog opens, the keyboard is the dialog's, and Tab stays in it.
 //! The caret goes into its text field where it has one (a join code on the
@@ -29,7 +29,7 @@ use lurq::{
 };
 
 use super::{
-    camera_menu, join_dialog, key_dialog, layer_host,
+    camera_menu, features_dialog, join_dialog, key_dialog, layer_host,
     list_popup::ListLayer,
     music_menu, picture_crop, prompts, share_picker,
     surface::{FILL, glass, glass_fitted, scrollbar},
@@ -59,6 +59,9 @@ pub(crate) struct DialogLayer {
     shown: Mutex<Option<Shown>>,
     /// The layer, for a dialog that follows another to get the keyboard.
     layer: ElementRef,
+    /// Where the keyboard starts in the dialog of features: what it holds
+    /// changes while it is open.
+    features_starts: features_dialog::Starts,
 }
 
 /// A dialog on show.
@@ -79,6 +82,7 @@ impl Component for DialogLayer {
         Self {
             shown: Mutex::new(None),
             layer: ElementRef::new(),
+            features_starts: features_dialog::Starts::new(),
         }
     }
 
@@ -90,6 +94,7 @@ impl Component for DialogLayer {
         let join = model.join_dialog();
         let key = model.key_dialog();
         let prompt = model.prompt();
+        let features = model.features_dialog();
         // What is on show, by a name that changes when its fields do.
         let now = if join.is_some() {
             Some("join")
@@ -105,6 +110,8 @@ impl Component for DialogLayer {
             Some("camera")
         } else if model.music_menu().is_some() {
             Some("music")
+        } else if let Some((_, list)) = &features {
+            Some(features_dialog::name(list))
         } else {
             prompt.as_ref().map(prompts::name)
         };
@@ -125,7 +132,11 @@ impl Component for DialogLayer {
             } else if before.is_some() {
                 // The toolkit moves the focus into the layer as it opens;
                 // from one dialog of it to the next it is moved here.
-                ctx.focus(&self.layer);
+                ctx.focus(
+                    features
+                        .as_ref()
+                        .map_or(&self.layer, |(_, list)| self.features_starts.of(list)),
+                );
             }
         }
         let shown = if let Some(dialog) = join {
@@ -188,6 +199,18 @@ impl Component for DialogLayer {
                 window,
                 ("music-menu", music_menu::size(&menu), Height::AtLeast),
                 music_menu::content(&tokens, &model, &menu),
+            )
+        } else if let Some((updates, list)) = &features {
+            layer(
+                &tokens,
+                &model,
+                window,
+                (
+                    "features-dialog",
+                    features_dialog::size(list),
+                    Height::AtLeast,
+                ),
+                features_dialog::content(&tokens, &model, (updates, list), &self.features_starts),
             )
         } else if let Some(prompt) = prompt {
             let roles = model.party_admin().roles.list;

@@ -78,6 +78,40 @@ app-update-channel = Channel
 
 app-update-channel-hint = Beta gets features earlier.
 
+# In the place of the hint of "Channel" while the user tries a feature.
+# "Stable" and "Beta" are the names of the two channels.
+# $feature (String) - its name, as it is on the feed: new-mixer
+app-update-channel-feature = You get the feature { $feature } instead of Stable or Beta. Choose either of them to go back.
+
+# In the place of the hint of "Channel", once, after the feature the user
+# had was taken off the feed.
+# $feature (String) - its name, as it was on the feed: new-mixer
+# $channel (String) - the channel the user gets now: Stable
+app-update-channel-removed = The feature { $feature } was removed. You get { $channel } again.
+
+# A button, and the title of the dialog it opens: the test builds the user
+# can try.
+features-open = Features
+features-title = Features
+
+# "Stable" and "Beta" are the names of the two channels.
+features-hint = Each one is a test build of something new. To go back later, choose Stable or Beta.
+features-looking = Looking for features
+features-none = There are no features to try right now.
+features-none-hint = When there is one, you find it here.
+features-failed = The features could not be loaded.
+features-failed-hint = Check your connection and try again.
+
+# Follows the version of a feature on the same line.
+# $when (String) - how long ago it was published: 3 hours ago
+features-row-when = { " " }· { $when }
+
+# A feature of the dialog, for a screen reader.
+# $feature (String) - its name, as it is on the feed: new-mixer
+# $version (String) - a version number: 2.1.0
+# $when (String) - how long ago it was published: 3 hours ago
+features-row-name = { $feature }, version { $version }, published { $when }
+
 # $version (String) - a version number: 2.1.0
 app-version = Version { $version }
 
@@ -277,6 +311,11 @@ update-downloading = Downloading version { $version }.
 
 # $version (String) - a version number: 2.1.0
 update-installs = Version { $version } is ready. Parties restarts to install it.
+
+# The version of the channel is older than the one that wrote the data of
+# this installation.
+# $version (String) - a version number: 2.1.0
+update-data-too-new = Version { $version } cannot open your data, because a newer version has changed it. It is not installed, and Parties stays as it is.
 
 update-failed = Updates could not be checked. Parties tries again later.
 app-notify-mentions = Mentions

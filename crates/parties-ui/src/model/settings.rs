@@ -3,6 +3,7 @@
 //! page, and its switch for the images of a chat, are fields of
 //! [`ShellState`](super::ShellState).
 
+use super::Updates;
 use crate::{ON_A_MAC, msg};
 
 /// The pages of Settings, in the order of its navigation.
@@ -60,6 +61,20 @@ impl SettingsPage {
             Self::AppAndNotifications => msg::settings_page_app(),
             Self::Appearance => msg::settings_page_appearance(),
             Self::Storage => msg::settings_page_storage(),
+        }
+    }
+
+    /// The line under the title of the page.
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Profile => msg::settings_profile_summary(),
+            Self::Keys => msg::settings_keys_summary(),
+            Self::VoiceAndAudio => msg::settings_voice_summary(),
+            Self::VideoAndSharing => msg::settings_video_summary(),
+            Self::Hotkeys => msg::settings_hotkeys_summary(),
+            Self::AppAndNotifications => msg::settings_app_summary(),
+            Self::Appearance => msg::settings_appearance_summary(),
+            Self::Storage => msg::settings_storage_summary(),
         }
     }
 
@@ -303,81 +318,6 @@ pub struct AppSettings {
     /// a copy no installer put where it is: the window then says nothing
     /// about updates.
     pub updates: Option<Updates>,
-}
-
-/// What the window knows about updates.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Updates {
-    /// Which releases the client updates to.
-    pub channel: UpdateChannel,
-    /// What the updater does or found.
-    pub state: UpdateState,
-}
-
-/// Which releases the client updates to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpdateChannel {
-    Stable,
-    /// Gets features earlier.
-    Beta,
-}
-
-impl UpdateChannel {
-    pub const ALL: [UpdateChannel; 2] = [Self::Stable, Self::Beta];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Stable => msg::app_channel_stable(),
-            Self::Beta => msg::app_channel_beta(),
-        }
-    }
-
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Stable => "stable",
-            Self::Beta => "beta",
-        }
-    }
-}
-
-/// What the updater does or found. A version is ready to show: "0.8.1".
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UpdateState {
-    /// It asks the feed.
-    Checking,
-    /// There is nothing newer.
-    UpToDate,
-    /// There is a newer version, and its staged rollout has not reached
-    /// this computer.
-    HeldBack(String),
-    /// A newer version is on its way.
-    Downloading(String),
-    /// A newer version is on the disk, verified: a restart installs it.
-    Ready(String),
-    /// The last check came to no answer.
-    Failed,
-}
-
-impl UpdateState {
-    /// The version a restart installs.
-    pub fn ready(&self) -> Option<&str> {
-        match self {
-            Self::Ready(version) => Some(version),
-            _ => None,
-        }
-    }
-
-    /// What the Updates card says of it.
-    pub fn sentence(&self) -> String {
-        match self {
-            Self::Checking => msg::update_checking().to_owned(),
-            Self::UpToDate => msg::update_none().to_owned(),
-            Self::HeldBack(version) => msg::update_held_back(version),
-            Self::Downloading(version) => msg::update_downloading(version),
-            Self::Ready(version) => msg::update_installs(version),
-            Self::Failed => msg::update_failed().to_owned(),
-        }
-    }
 }
 
 impl AppSettings {

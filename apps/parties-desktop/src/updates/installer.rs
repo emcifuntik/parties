@@ -6,6 +6,7 @@ use std::fs::File;
 use std::path::Path;
 
 use parties_update::Version;
+use parties_update::desktop::ALLOW_OLDER_OPTION;
 
 use super::SETUP_LOG;
 use crate::services::ServiceError;
@@ -17,6 +18,9 @@ pub struct Update<'a> {
     pub package: &'a Path,
     /// The version its manifest was signed for.
     pub version: &'a Version,
+    /// It is older than the client that runs, and that is what is wanted.
+    /// Without it an installer refuses an older version.
+    pub allow_older: bool,
     /// Who must have signed what is installed, in a build that expects
     /// somebody.
     pub publisher: Option<&'a str>,
@@ -27,12 +31,16 @@ pub struct Update<'a> {
 impl Update<'_> {
     /// The arguments of a package that is an installer (`apps/parties-setup`).
     #[must_use]
-    pub fn setup_args(&self) -> [OsString; 3] {
-        [
+    pub fn setup_args(&self) -> Vec<OsString> {
+        let mut args = vec![
             "--update".into(),
             "--log".into(),
             self.downloads.join(SETUP_LOG).into(),
-        ]
+        ];
+        if self.allow_older {
+            args.push(ALLOW_OLDER_OPTION.into());
+        }
+        args
     }
 }
 

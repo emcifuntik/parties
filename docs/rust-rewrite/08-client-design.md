@@ -2893,6 +2893,16 @@ has four parts, three of them pure:
   card of the App page holds the state, the channel, "Check now" and the
   same restart. During a call the restart is a question first. A client
   without an updater has neither chip nor card.
+- **Features.** While Ctrl is held (Command on a Mac) the Updates card has a button
+  "Features", which takes no room on the page. It opens a dialog with the test builds
+  there are for this system; Ctrl + F opens it too, on that page, when nothing lies over
+  it and no text field has the keyboard. A global shortcut on the same keys goes first.
+  To choose one follows it and closes the dialog; neither "Stable" nor "Beta" is
+  marked then, and either of them leaves it. The card says in words that a feature is
+  followed, that one was removed (once), and that a version cannot open the data that is
+  here. The held key is view state: how it is followed, and what happens to the
+  keyboard's place when the button goes, is in `view_model/updates.rs` and
+  `components/updates_card.rs`. Spec: `docs/design/specs/update-features.md`.
 
 ### 6.5 Motion
 

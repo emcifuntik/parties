@@ -118,9 +118,8 @@ pub enum Effect {
     /// Remove the identity from this device: "Use another identity". The
     /// sessions end first.
     RemoveIdentity,
-    /// Close the client and start the update that is ready
-    /// ([`LiveOptions::restart_to_update`](super::LiveOptions::restart_to_update)).
-    RestartToUpdate,
+    /// Ask something of the updater of the shell.
+    Updater(super::updates::UpdaterAsk),
     /// Put a text on the clipboard, and say so with `said` once it is
     /// there. Nothing happens when the shell gave the core no clipboard.
     Copy { text: String, said: String },
@@ -283,6 +282,7 @@ impl Effect {
                 // that is set after it.
                 | Self::ClearPictures
         ) || matches!(self, Self::Chat(ask) if ask.call.in_order())
+            || matches!(self, Self::Updater(ask) if ask.in_order())
     }
 
     /// Whether the effect sets something of the engine's audio that the

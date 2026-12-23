@@ -293,6 +293,7 @@ fn the_old_client() {
     let update = Update {
         package: &root.join("new.dmg"),
         version: &NEW,
+        allow_older: false,
         publisher: None,
         downloads: &root.join("updates"),
     };

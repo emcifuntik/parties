@@ -62,6 +62,8 @@ fn every_command_is_read() {
             "out",
             "--key",
             &digits,
+            "--channel",
+            "mixer",
             "--sign-with",
             "sign.cmd",
             "--publisher",
@@ -71,6 +73,7 @@ fn every_command_is_read() {
             out: "out".into(),
             feed: Some("https://u.example".to_owned()),
             key: Some(digits.clone()),
+            channel: Some("mixer".to_owned()),
             publisher: Some("Parties".to_owned()),
             sign_with: Some("sign.cmd".into()),
             without_updates: false,
@@ -85,6 +88,8 @@ fn every_command_is_read() {
             "stable",
             "--channel",
             "beta",
+            "--data",
+            "3",
             "--rollout",
             "5",
             "--out",
@@ -94,8 +99,11 @@ fn every_command_is_read() {
         Ok(Command::Manifest {
             secret: "release.key".into(),
             out: "feed".into(),
-            channels: vec![Channel::Stable, Channel::Beta],
-            rollout: 5,
+            terms: Terms {
+                channels: vec![Channel::Stable, Channel::Beta],
+                data: 3,
+                rollout: 5,
+            },
             packages: vec!["setup.exe".into()],
         })
     );
@@ -196,38 +204,6 @@ fn a_command_line_that_is_not_one_does_nothing() {
         &["windows", "--out"],
         &["windows", "--out", "one", "--out", "two"],
         &["windows", "--out", "one", "two"],
-        &["manifest", "--secret", "s", "--out", "o", "p"],
-        &[
-            "manifest",
-            "--secret",
-            "s",
-            "--out",
-            "o",
-            "--channel",
-            "nightly",
-            "p",
-        ],
-        &[
-            "manifest",
-            "--secret",
-            "s",
-            "--out",
-            "o",
-            "--channel",
-            "beta",
-        ],
-        &[
-            "manifest",
-            "--secret",
-            "s",
-            "--out",
-            "o",
-            "--channel",
-            "beta",
-            "--rollout",
-            "101",
-            "p",
-        ],
         &["licences", "--out", "dist"],
         &["licences", "server"],
         &["licences", "toaster", "--out", "dist"],
@@ -235,6 +211,35 @@ fn a_command_line_that_is_not_one_does_nothing() {
         &["verify", "feed", "--key", "00"],
     ] {
         assert!(read(args).is_err(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_release_has_to_say_where_it_goes_and_what_it_opens() {
+    let read = |words: &str| {
+        let words = format!("manifest --secret s --out o {words}");
+        read(&words.split(' ').collect::<Vec<_>>())
+    };
+    let Ok(Command::Manifest { terms, .. }) = read("--channel mixer --data 1 p") else {
+        panic!("a feature");
+    };
+    assert_eq!(terms.channels, [Channel::parse("mixer").expect("a name")]);
+    assert_eq!(terms.rollout, 100);
+    for wrong in [
+        "p",
+        "--data 1 p",
+        "--channel beta p",
+        "--channel beta --data 1",
+        "--channel beta --data 0 p",
+        "--channel beta --data new p",
+        "--channel beta --data 1 --data 2 p",
+        "--channel Beta --data 1 p",
+        "--channel ../beta --data 1 p",
+        "--channel features --data 1 p",
+        "--channel beta --channel beta --data 1 p",
+        "--channel beta --data 1 --rollout 101 p",
+    ] {
+        assert!(read(wrong).is_err(), "{wrong}");
     }
 }
 

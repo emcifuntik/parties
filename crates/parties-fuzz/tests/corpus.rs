@@ -122,6 +122,8 @@ mod seeds {
 
     use super::common::{fixtures, strategies};
 
+    mod updates;
+
     type Seeds = Vec<Vec<u8>>;
 
     pub fn all() -> Vec<(&'static str, Seeds)> {
@@ -156,8 +158,9 @@ mod seeds {
             ("operator_files", operator_files()),
             ("operator_values", operator_values()),
             ("chat_search", searches()),
-            ("update_manifest", manifests()),
-            ("update_package", packages()),
+            ("update_manifest", updates::manifests()),
+            ("update_features", updates::features()),
+            ("update_package", updates::packages()),
             ("chat_message", chat_messages()),
             (
                 "video_stream",
@@ -766,38 +769,6 @@ mod seeds {
             "a.a.a.a",
             "Zażółć gęślą",
         ])
-    }
-
-    fn manifests() -> Seeds {
-        let package = |platform: &str| {
-            format!(
-                "package {platform} 48211968 {} Parties-2.0.1-{platform}-setup.exe\n",
-                "ab".repeat(32)
-            )
-        };
-        text(&[
-            &format!(
-                "channel stable\nversion 2.0.1\nrollout 25\n{}",
-                package("windows-x86_64")
-            ),
-            &format!(
-                "channel beta\nversion 2.1.0-beta.2\nrollout 100\n{}{}",
-                package("windows-aarch64"),
-                package("windows-x86_64")
-            ),
-            &format!("PARTIES-UPDATE 1\n{}\nchannel stable\n", "0".repeat(128)),
-        ])
-    }
-
-    fn packages() -> Seeds {
-        let version = parties_update::Version::new(2, 0, 1);
-        let pack = |files: &[(&str, &[u8])]| {
-            parties_update::bundle::pack(&version, "windows-x86_64", files).expect("a package")
-        };
-        vec![
-            pack(&[("LICENSE.txt", b"MIT")]),
-            pack(&[("parties.exe", &[9; 5000]), ("empty", b""), ("a", b"abc")]),
-        ]
     }
 
     fn operator_values() -> Seeds {

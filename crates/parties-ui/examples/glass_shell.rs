@@ -11,10 +11,8 @@
 //! - `--view home|settings|party|room|stream|join|trust|key-changed`: the view the window starts on (the
 //!   party with its chat when omitted; `room` is the party with the voice
 //!   room in the middle panel, `stream` the same while a stream is watched, `join` Home with the join
-//!   dialog over it, `trust` and `key-changed` Home with the two forms of
-//!   the check of a party's key). Home starts with an update waiting in the title bar, as
-//!   the design draws it. More views of streams: `share` (the share
-//!   dialog), `camera-menu` (the menu a camera is turned on from),
+//!   dialog over it, `trust` and `key-changed` Home with the two forms of the check of a party's key).
+//!   More views of streams: `share` (the share dialog), `camera-menu` (the menu a camera is turned on from),
 //!   `stream-camera` (a watched screen with the camera of its owner in a
 //!   corner), `popped-out` (the room while its stream is in a window of
 //!   its own), `pop-out` (what that window draws, as the whole of this
@@ -42,6 +40,7 @@
 //!   of the stream the user watches (ivan's screen), the card of the
 //!   user's own screen share over the tiles of the room, or the overlay
 //!   that shows the session as a whole. The overlay goes with any view.
+//! - `--open updates-<state>`: a client with an updater, in a state of `fixtures::app::show_updates`.
 //! - `--record <dir>`: record frames of the window into `<dir>` and
 //!   exit: `frame-00.png` and so on, and `sheet.png`, all of them side by
 //!   side in the order they were drawn, with a bar under each that says
@@ -1192,6 +1191,7 @@ fn open_at_start(model: &ShellModel, what: &str) {
                 None => usage(&format!("unknown dialog about a key: {name}")),
             }
         }
+        other if fixtures::app::show_updates(model, other) => {}
         other => usage(&format!(
             "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
         )),

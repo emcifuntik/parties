@@ -719,7 +719,7 @@
 //! | A passkey or a hardware key (`CreateIdentity`, `RestoreIdentity`, `AddPasskey`, `AddHardwareKey`) in a core that was given no [`LiveOptions::authenticator`] | The dialog "Passkeys are not available here" (or "Hardware keys are not available here"), with the way around it | An [`authenticator::Authenticator`] from the shell: Windows has one, another system not yet |
 //! | `KeyDialog::Pin` | Never opened: the system asks for the PIN of a security key in its own dialog | Nothing: it is the system's |
 //! | A key that goes missing from the keystore while the client runs | Every connect fails with "Your key could not be read from this device's keystore."; the next start asks for the recovery phrase | A check of the keystore when a connect fails for it |
-//! | Updates in a client without an updater: `AppSettings::updates`, `CheckForUpdates`, `RestartToUpdate` | `None`: no Updates card and no chip in the title bar; the two commands do nothing. A shell with an updater says what it does ([`LiveCore::set_updates`]), sees `CheckForUpdates` and `SetUpdateChannel` ([`LiveOptions::observe`]) and carries out the restart ([`LiveOptions::restart_to_update`]) | Nothing: the updater is the shell's, and a build without a feed has none |
+//! | Updates in a client without an updater: `AppSettings::updates`, `CheckForUpdates`, `RestartToUpdate`, `OpenFeatures` | `None`: no Updates card and no chip in the title bar; the commands do nothing. A shell with an updater says so ([`LiveCore::set_updater`]) and what it does ([`LiveCore::set_updates`]), sees `CheckForUpdates` ([`LiveOptions::observe`]), and is asked for the rest ([`updates::Updater`]) | Nothing: the updater is the shell's, and a build without a feed has none |
 //! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
 //! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `CopyMessage`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
@@ -741,6 +741,7 @@ pub mod target;
 #[cfg(test)]
 mod testing;
 pub mod text;
+pub mod updates;
 pub mod video;
 pub mod view;
 
@@ -787,9 +788,6 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Puts a text on the clipboard.
 pub type Clipboard = Arc<dyn Fn(&str) + Send + Sync>;
-
-/// Closes the client and starts the update that is ready.
-pub type RestartToUpdate = Arc<dyn Fn() + Send + Sync>;
 
 /// Makes the window fill the screen it is on (`true`), or brings it back
 /// to the place, the size and the state it had (`false`).
@@ -849,12 +847,9 @@ pub struct LiveOptions {
     /// send a command. Without it the stream fills the window, at the
     /// size the window has.
     pub full_screen: Option<FullScreen>,
-    /// Closes the client and starts the update that is ready
-    /// ([`LiveCore::set_updates`]): the user pressed "Restart to update",
-    /// and in a voice room they said a second time that they mean it. The
-    /// window calls it for no other reason. Without it the button does
-    /// nothing, and without an updater there is no button.
-    pub restart_to_update: Option<RestartToUpdate>,
+    /// The updater of the shell, in a client that has one
+    /// ([`LiveCore::set_updater`]).
+    pub updater: Option<Arc<dyn updates::Updater>>,
     /// The languages the system asks for, as tags ("de-AT"), best first:
     /// what the window is shown in until the user chooses another. With
     /// none it is English.
@@ -880,7 +875,7 @@ impl core::fmt::Debug for LiveOptions {
             .field("observe", &self.observe.is_some())
             .field("files", &self.files.is_some())
             .field("full_screen", &self.full_screen.is_some())
-            .field("restart_to_update", &self.restart_to_update.is_some())
+            .field("updater", &self.updater.is_some())
             .field("authenticator", &self.authenticator.is_some())
             .field("card", &self.card)
             .finish()

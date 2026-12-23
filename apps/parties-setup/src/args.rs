@@ -5,6 +5,7 @@
 //! | (none) | Asks, then installs; without a package it asks, then removes |
 //! | `--silent` | No dialog; the exit code says what happened |
 //! | `--update` | As `--silent`, and starts the client afterwards. The client starts its updates with it |
+//! | `--allow-older` | With `--update`: also puts an older version over a newer one, for a user who asked for that build |
 //! | `--start-with-system` | The client started first turns its setting "start with the system" on |
 //! | `--uninstall` | Removes the client |
 //! | `--remove-data` | With `--uninstall`: removes the user's data as well |
@@ -13,7 +14,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use parties_update::desktop::START_WITH_SYSTEM_OPTION;
+use parties_update::desktop::{ALLOW_OLDER_OPTION, START_WITH_SYSTEM_OPTION};
 
 /// What a start was asked to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,6 +24,8 @@ pub struct Args {
     /// An update the client started: silent, and the client is started
     /// again, whether the update worked or not.
     pub update: bool,
+    /// The user asked for this build, whatever its version.
+    pub allow_older: bool,
     /// The client is to start with the system.
     pub start_with_system: bool,
     /// Remove instead of install.
@@ -62,6 +65,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, ArgsError
                 parsed.update = true;
                 parsed.silent = true;
             }
+            Some(ALLOW_OLDER_OPTION) => parsed.allow_older = true,
             Some(START_WITH_SYSTEM_OPTION) => parsed.start_with_system = true,
             Some("--uninstall") => parsed.uninstall = true,
             Some("--remove-data") => parsed.remove_data = true,
@@ -76,6 +80,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, ArgsError
         return Err(ArgsError::Conflict(
             "--uninstall removes the client: it does not start it",
         ));
+    }
+    // Whoever starts the installer by hand has not asked for an older one.
+    if parsed.allow_older && !parsed.update {
+        return Err(ArgsError::Conflict("--allow-older needs --update"));
     }
     if parsed.remove_data && !parsed.uninstall {
         return Err(ArgsError::Conflict("--remove-data needs --uninstall"));
@@ -103,6 +111,7 @@ mod tests {
                 ..Args::default()
             })
         );
+        assert!(read(&["--update", "--allow-older"]).is_ok_and(|args| args.allow_older));
         assert_eq!(
             read(&["--uninstall", "--silent", "--remove-data"]),
             Ok(Args {
@@ -122,6 +131,9 @@ mod tests {
             &["C:\\somewhere"],
             &["--log"],
             &["--remove-data"],
+            &["--allow-older"],
+            &["--silent", "--allow-older"],
+            &["--uninstall", "--allow-older"],
             &["--uninstall", "--update"],
             &["--uninstall", "--start-with-system"],
         ] {

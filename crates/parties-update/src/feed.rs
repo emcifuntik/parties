@@ -7,6 +7,47 @@
 
 use std::io::Read;
 
+use crate::channel::Channel;
+use crate::names;
+
+/// The name of the manifest in the folder of a channel.
+const MANIFEST: &str = "manifest";
+/// The name of the list of features.
+const FEATURES: &str = "features";
+
+/// A file of the feed, and with that how the feed is laid out:
+///
+/// ```text
+/// <feed>/features                                        the list to choose a feature from
+/// <feed>/stable/manifest                                 what is offered on a channel
+/// <feed>/stable/Parties-2.0.1-windows-x86_64-setup.exe   the packages it names, beside it
+/// <feed>/new-mixer/manifest                              a feature is a channel like the others
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeedFile<'a> {
+    /// The list of features ([`crate::features`]).
+    Features,
+    /// The manifest of a channel ([`crate::manifest`]).
+    Manifest(&'a Channel),
+    /// A package of a channel, by the name its manifest gives it.
+    Package(&'a Channel, &'a str),
+}
+
+impl FeedFile<'_> {
+    /// Where the file is below the address of the feed: plain names with a
+    /// slash between them. `None` for a package whose name is none, or the
+    /// one of the manifest.
+    #[must_use]
+    pub fn path(&self) -> Option<String> {
+        match self {
+            Self::Features => Some(FEATURES.to_owned()),
+            Self::Manifest(channel) => Some(format!("{channel}/{MANIFEST}")),
+            Self::Package(_, name) if *name == MANIFEST || !names::is_file_name(name) => None,
+            Self::Package(channel, name) => Some(format!("{channel}/{name}")),
+        }
+    }
+}
+
 /// Why a file of the feed could not be fetched.
 #[derive(Debug, thiserror::Error)]
 pub enum FeedError {
@@ -24,14 +65,23 @@ pub enum FeedError {
     TooLong(u64),
 }
 
+impl FeedError {
+    /// Whether the server said that it does not have the file: "not found"
+    /// or "gone". A server that is in trouble says something else.
+    #[must_use]
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Status(404 | 410))
+    }
+}
+
 /// Where updates come from.
 pub trait Feed: Send + Sync {
-    /// Opens the file `name` of the feed for reading. Blocks.
+    /// Opens a file of the feed for reading. Blocks.
     ///
     /// # Errors
     ///
     /// A [`FeedError`].
-    fn open(&self, name: &str) -> Result<Box<dyn Read + Send>, FeedError>;
+    fn open(&self, file: FeedFile<'_>) -> Result<Box<dyn Read + Send>, FeedError>;
 }
 
 /// Reads a small file of the feed into memory: at most `limit` bytes.
@@ -39,9 +89,9 @@ pub trait Feed: Send + Sync {
 /// # Errors
 ///
 /// [`FeedError::TooLong`], or what [`Feed::open`] reports.
-pub fn read_small(feed: &dyn Feed, name: &str, limit: u64) -> Result<Vec<u8>, FeedError> {
+pub fn read_small(feed: &dyn Feed, file: FeedFile<'_>, limit: u64) -> Result<Vec<u8>, FeedError> {
     let mut bytes = Vec::new();
-    feed.open(name)?
+    feed.open(file)?
         .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| FeedError::Unreachable(error.to_string()))?;
@@ -63,9 +113,8 @@ mod https {
     use ureq::Agent;
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-    use super::{Feed, FeedError};
+    use super::{Feed, FeedError, FeedFile};
     use crate::config::FeedUrl;
-    use crate::names;
 
     /// How long a connection may take to be made.
     const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -127,13 +176,11 @@ mod https {
     }
 
     impl Feed for HttpsFeed {
-        fn open(&self, name: &str) -> Result<Box<dyn Read + Send>, FeedError> {
-            if !names::is_file_name(name) {
-                return Err(FeedError::Name);
-            }
+        fn open(&self, file: FeedFile<'_>) -> Result<Box<dyn Read + Send>, FeedError> {
+            let address = self.url.file(file).ok_or(FeedError::Name)?;
             let response = self
                 .agent
-                .get(self.url.file(name))
+                .get(address)
                 .call()
                 .map_err(|error| FeedError::Unreachable(error.to_string()))?;
             match response.status().as_u16() {
@@ -153,6 +200,7 @@ mod https {
 
         use super::super::read_small;
         use super::*;
+        use crate::Channel;
 
         /// The key of the server of these tests.
         struct ServerKey(SigningKey, [u8; 32]);
@@ -242,18 +290,22 @@ mod https {
 
         fn answer(path: &str) -> Vec<u8> {
             match path {
-                "/parties/small" => b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".to_vec(),
+                "/parties/stable/small" => b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".to_vec(),
                 // No length given: the bound is this side's.
-                "/parties/endless" => {
+                "/parties/stable/endless" => {
                     let mut bytes = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
                     bytes.resize(100_000, b'x');
                     bytes
                 }
                 // Says five and stops at two.
-                "/parties/short" => b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhe".to_vec(),
-                "/parties/moved" => {
-                    b"HTTP/1.1 302 Found\r\nLocation: /parties/small\r\nContent-Length: 0\r\n\r\n"
+                "/parties/stable/short" => b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhe".to_vec(),
+                "/parties/stable/moved" => {
+                    b"HTTP/1.1 302 Found\r\nLocation: /parties/stable/small\r\nContent-Length: 0\r\n\r\n"
                         .to_vec()
+                }
+                "/parties/features" => b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlist".to_vec(),
+                "/parties/new-mixer/manifest" => {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsigned".to_vec()
                 }
                 _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
             }
@@ -263,30 +315,38 @@ mod https {
         fn files_come_over_https_within_their_bound() {
             let (port, roots) = serve(answer);
             let feed = feed(port, roots);
-            assert_eq!(read_small(&feed, "small", 5).expect("fetched"), b"hello");
+            let read =
+                |name, limit| read_small(&feed, FeedFile::Package(&Channel::Stable, name), limit);
+            assert_eq!(read("small", 5).expect("fetched"), b"hello");
+            assert!(matches!(read("small", 4), Err(FeedError::TooLong(4))));
             assert!(matches!(
-                read_small(&feed, "small", 4),
-                Err(FeedError::TooLong(4))
-            ));
-            assert!(matches!(
-                read_small(&feed, "endless", 1000),
+                read("endless", 1000),
                 Err(FeedError::TooLong(1000))
             ));
-            assert!(matches!(
-                read_small(&feed, "short", 100),
-                Err(FeedError::Unreachable(_))
-            ));
-            assert!(matches!(
-                read_small(&feed, "missing", 100),
-                Err(FeedError::Status(404))
-            ));
+            assert!(matches!(read("short", 100), Err(FeedError::Unreachable(_))));
+            assert!(matches!(read("missing", 100), Err(FeedError::Status(404))));
+        }
+
+        #[test]
+        fn every_file_of_the_feed_has_its_place() {
+            let (port, roots) = serve(answer);
+            let feed = feed(port, roots);
+            let list = read_small(&feed, FeedFile::Features, 100);
+            assert_eq!(list.expect("fetched"), b"list");
+            let mixer = Channel::parse("new-mixer").expect("a channel");
+            let manifest = read_small(&feed, FeedFile::Manifest(&mixer), 100);
+            assert_eq!(manifest.expect("fetched"), b"signed");
         }
 
         #[test]
         fn a_redirect_is_not_followed() {
             let (port, roots) = serve(answer);
             assert!(matches!(
-                read_small(&feed(port, roots), "moved", 100),
+                read_small(
+                    &feed(port, roots),
+                    FeedFile::Package(&Channel::Stable, "moved"),
+                    100
+                ),
                 Err(FeedError::Status(302))
             ));
         }
@@ -297,7 +357,11 @@ mod https {
             // The system's own judgement: it does not know this one.
             let url = FeedUrl::parse(&format!("https://localhost:{port}/parties")).expect("a feed");
             assert!(matches!(
-                read_small(&HttpsFeed::new(url), "small", 100),
+                read_small(
+                    &HttpsFeed::new(url),
+                    FeedFile::Package(&Channel::Stable, "small"),
+                    100
+                ),
                 Err(FeedError::Unreachable(_))
             ));
         }
@@ -307,8 +371,9 @@ mod https {
             // Port 9 has no server: the name is refused before a connection.
             let url = FeedUrl::parse("https://localhost:9").expect("a feed");
             let feed = HttpsFeed::new(url);
-            for name in ["", "../x", "a/b", "a?b", "a#b"] {
-                assert!(matches!(feed.open(name), Err(FeedError::Name)), "{name:?}");
+            for name in ["", "../x", "a/b", "a?b", "a#b", "manifest"] {
+                let refused = feed.open(FeedFile::Package(&Channel::Stable, name));
+                assert!(matches!(refused, Err(FeedError::Name)), "{name:?}");
             }
         }
     }

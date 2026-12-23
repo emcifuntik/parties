@@ -13,6 +13,7 @@ mod diagnostics;
 mod diagnostics_tests;
 mod party;
 mod share_limit;
+mod updates;
 mod video;
 
 use parties_core::{CacheUsage, ConnectionState, DeviceError, DeviceProblem, DeviceState, Reach};
@@ -42,8 +43,8 @@ use crate::model::{
     Access, AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard,
     InputMode, KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon,
     PartyId, PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting,
-    RoomPreview, RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UpdateChannel,
-    Updates, UserId, VideoSettings, View, VoiceSettings,
+    RoomPreview, RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UserId,
+    VideoSettings, View, VoiceSettings,
 };
 use crate::theme::LightId;
 use crate::{l10n, msg};
@@ -98,7 +99,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         voice: voice_settings(sources, view),
         video: video_settings(sources, view),
         hotkeys: view.hotkeys.clone(),
-        app: app_settings(&settings.app, view),
+        app: app_settings(settings, view),
         storage: storage_settings(&settings.storage, sources.kept),
         party: party.as_ref().map_or_else(no_party, PartyView::header),
         // A page whose permission went while it was open gives way to the
@@ -656,7 +657,8 @@ fn storage_settings(
     }
 }
 
-fn app_settings(app: &stored::AppSettings, view: &ViewState) -> AppSettings {
+fn app_settings(settings: &stored::Settings, view: &ViewState) -> AppSettings {
+    let app = &settings.app;
     let switches = [
         (AppSwitch::NotifyMentions, app.notify_mentions),
         (AppSwitch::NotifyRoomJoins, app.notify_room_joins),
@@ -681,13 +683,7 @@ fn app_settings(app: &stored::AppSettings, view: &ViewState) -> AppSettings {
         do_not_disturb: app.do_not_disturb,
         version: version.to_owned(),
         build: format!("Parties {version}"),
-        updates: view.updates.clone().map(|state| Updates {
-            channel: match app.update_channel {
-                stored::UpdateChannel::Stable => UpdateChannel::Stable,
-                stored::UpdateChannel::Beta => UpdateChannel::Beta,
-            },
-            state,
-        }),
+        updates: (view.updates.as_ref()).map(|has| updates::updates(&settings.updates, has)),
     }
 }
 

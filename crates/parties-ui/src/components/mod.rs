@@ -63,6 +63,7 @@ pub(crate) mod control;
 pub mod diagnostics;
 pub mod dialog;
 pub mod emoji_picker;
+pub mod features_dialog;
 pub mod file_name;
 pub mod home;
 pub mod icon;
@@ -100,6 +101,7 @@ pub mod stream_view;
 pub mod surface;
 pub mod title_bar;
 pub mod trust_dialog;
+pub mod updates_card;
 pub mod voice_block;
 pub mod voice_menus;
 
