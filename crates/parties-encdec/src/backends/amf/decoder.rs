@@ -1,5 +1,4 @@
-//! The AMF decoder on Windows. See the [parent module](super) for its output
-//! and where it differs from the C++.
+//! The AMF decoder on Windows. See the [parent module](super) for its output.
 
 use core::fmt;
 
@@ -315,7 +314,7 @@ impl VideoDecoder for AmfDecoder {
                 max: MAX_ENCODED_FRAME_BYTES,
             });
         }
-        // The C++ `check_device_health`, before every access unit.
+        // Before every access unit.
         if d3d11::is_removed(&self.device) {
             self.context.abandon();
             return self.session.finish(Err(Failure::DeviceLost));

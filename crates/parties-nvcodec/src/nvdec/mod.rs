@@ -10,10 +10,9 @@
 //!
 //! The [`Parser`] splits a bitstream into pictures and calls back
 //! ([`ParserEvents`]): a sequence starts, a picture is ready to decode, a
-//! picture is ready to show. The [`Decoder`] decodes pictures into surfaces
-//! on the GPU. [`HostDecoder`] and [`D3d12Decoder`] connect the two the way
-//! the C++ decoder of Parties does, with its sequence policy
-//! ([`sequence`]).
+//! picture is ready to show. The [`Decoder`] decodes pictures into surfaces on
+//! the GPU. [`HostDecoder`] and [`D3d12Decoder`] connect the two with a
+//! sequence policy ([`sequence`]).
 
 #[cfg(windows)]
 mod d3d12;

@@ -70,9 +70,9 @@
 //! they used.
 //!
 //! A member who is at their session limit is admitted, and their oldest
-//! session is closed with `SESSION_REPLACED`, as 1.x does. Refusing instead
-//! would lock a member out for as long as a dead connection takes to time
-//! out, and the first version has no way to sign another session out.
+//! session is closed with `SESSION_REPLACED`. Refusing instead would lock a
+//! member out for as long as a dead connection takes to time out, and there is
+//! no way to sign another session out.
 
 use parties_identity::JoinCode;
 use parties_identity::level::identity_level;

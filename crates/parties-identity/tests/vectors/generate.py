@@ -5,11 +5,9 @@ It shares no code with the Rust crate. It uses:
 
 - `hashlib` and `hmac` of the Python standard library for SHA-256, SHA-512,
   HMAC and PBKDF2, and a hand-written HKDF (RFC 5869) on top of them;
-- the `cryptography` package (OpenSSL) for Ed25519 and Argon2id. That is
-  the same Ed25519 implementation the C++ client calls in
-  `common/src/crypto.cpp`;
-- the word list of `common/include/parties/bip39_wordlist.h`, read from the
-  header itself.
+- the `cryptography` package (OpenSSL) for Ed25519 and Argon2id;
+- the word list of `src/wordlist.rs`, whose SHA-256 is compared with the one
+  of the published list.
 
 The RFC 8032 and BIP-39 entries are the published vectors, typed in below;
 the script only confirms them. Everything else is computed here from the
@@ -37,10 +35,8 @@ from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
-WORDS = re.findall(
-    r'"([a-z]+)"',
-    (REPO / "common/include/parties/bip39_wordlist.h").read_text(encoding="utf-8"),
-)
+WORD_LIST = (HERE.parents[1] / "src/wordlist.rs").read_text(encoding="utf-8")
+WORDS = re.findall(r'"([a-z]+)"', WORD_LIST.partition("ENGLISH: ")[2].partition("];")[0])
 assert len(WORDS) == 2048 and WORDS == sorted(WORDS)
 # SHA-256 of english.txt as published with BIP-39.
 assert (
@@ -361,8 +357,8 @@ def identity() -> None:
         "Keys, fingerprints and key derivations of parties-identity, computed by "
         "generate.py with hashlib and OpenSSL, independently of the Rust code. Binary "
         "values are hex. 'keys': Ed25519 seed to public key, its text form (unpadded "
-        "base64url), its fingerprint (colon-separated SHA-256, as the C++ "
-        "public_key_fingerprint) and the six words of a server identity (first 66 "
+        "base64url), its fingerprint (colon-separated SHA-256) "
+        "and the six words of a server identity (first 66 "
         "bits of the fingerprint as BIP-39 words). 'v2': BIP-39 phrase of the "
         "entropy, bip39_seed = PBKDF2-HMAC-SHA512(phrase, 'mnemonic', 2048, 64), "
         "seed = HKDF-SHA256(no salt, bip39_seed, 'parties/phrase/identity/v2', 32). "

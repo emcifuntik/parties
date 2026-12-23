@@ -2,10 +2,9 @@
 //! canceller is plugged in behind.
 //!
 //! Someone on loudspeakers sends back what the others say, a moment later,
-//! unless the client takes it out of the microphone. To do that a
-//! canceller needs two things: the microphone, and what the client plays
-//! (the *far end*, the reference). This module carries both to it, as the
-//! C++ `EchoCanceller` did (`client/include/client/echo_canceller.h`):
+//! unless the client takes it out of the microphone. To do that a canceller
+//! needs two things: the microphone, and what the client plays (the *far end*,
+//! the reference). This module carries both to it:
 //!
 //! ```text
 //! playback chain: mix -> limiter -> [far end] ---+
@@ -20,21 +19,19 @@
 //! they go to the device. Whatever the client plays in the future has to
 //! go through that chain too (the sound of a watched stream above all), or
 //! it comes back as echo. One thing does not yet: the desktop shell plays
-//! its interface sounds on an output stream of its own, as the C++ did, so
+//! its interface sounds on an output stream of its own, so
 //! the cues a user really hears are not in the reference until the engine
 //! plays them through this chain.
 //!
 //! # No queue between threads
 //!
-//! The C++ ran capture and playback in two device callbacks and carried
-//! the reference between them in a lock-free queue of 64 blocks. Here both
-//! chains run on the audio worker ([`crate::worker`]), one after the
+//! Both chains run on the audio worker ([`crate::worker`]), one after the
 //! other, so the reference is handed over by a call: nothing is shared,
-//! nothing can block. What is buffered is bounded twice: the stage holds
-//! less than one block ([`FAR_END_BLOCK`]) while it cuts the reference
-//! into blocks, and the canceller holds what it has not yet paired with
-//! the microphone (the one built in keeps at most 100 blocks, one second,
-//! and drops the newest beyond that).
+//! nothing can block. What is buffered is bounded twice: the stage holds less
+//! than one block ([`FAR_END_BLOCK`]) while it cuts the reference into blocks,
+//! and the canceller holds what it has not yet paired with the microphone (the
+//! one built in keeps at most 100 blocks, one second, and drops the newest
+//! beyond that).
 //!
 //! # Timing
 //!

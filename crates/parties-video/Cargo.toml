@@ -1,6 +1,6 @@
 [package]
 name = "parties-video"
-description = "Video of Parties 2.0: capture sources, the send and receive pipelines around the codec library and the ported flow control, frames for display and per-stream statistics."
+description = "Video of Parties 2.0: capture sources, the send and receive pipelines around the codec library and the flow control, frames for display and per-stream statistics."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -34,7 +34,7 @@ undocumented_unsafe_blocks = "deny"
 [dependencies]
 # The codec library: encoder and decoder traits, frames, the registry.
 parties-encdec = { path = "../parties-encdec" }
-# The ported flow control: the send controller, the receive router with its
+# The flow control: the send controller, the receive router with its
 # reorder buffers and playout clocks.
 parties-media = { path = "../parties-media" }
 # The wire: the video stream header, keyframe requests, track ids, limits.

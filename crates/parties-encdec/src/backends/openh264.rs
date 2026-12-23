@@ -1,6 +1,5 @@
-//! Software H.264: the last resort for encoding, and the software decoder
-//! of H.264. Port of `encdec/src/openh264/openh264_{encoder,decoder}.{h,cpp}`
-//! on Cisco's OpenH264, built from source by `openh264-sys2` (feature
+//! Software H.264: the last resort for encoding, and the software decoder of
+//! H.264, on Cisco's OpenH264, built from source by `openh264-sys2` (feature
 //! `software-h264`).
 //!
 //! # Why `openh264-sys2`
@@ -8,13 +7,11 @@
 //! | Crate | Licence | Builds with cargo alone | Verdict |
 //! |---|---|---|---|
 //! | `openh264-sys2` 0.9 (bindings, and the OpenH264 sources it compiles with `cc`) | BSD-2-Clause | Yes: the C++ compiler cargo finds; `nasm` is used when it is on the PATH and silently skipped otherwise | **Chosen** |
-//! | `openh264` 0.9 (the safe layer over it) | BSD-2-Clause | Yes | Not used: it does not set the maximum bitrate, sets its own QP range and deblocking, and re-creates the encoder on a size change, so the C++ settings could not be reproduced through it |
+//! | `openh264` 0.9 (the safe layer over it) | BSD-2-Clause | Yes | Not used: it does not set the maximum bitrate, sets its own QP range and deblocking, and re-creates the encoder on a size change, so the settings below could not be made through it |
 //! | `less-avc`, `x264` bindings | MIT / GPL | | Rejected: `less-avc` writes uncompressed I-frames only; x264 is GPL |
 //!
-//! The C++ links the same OpenH264 (from vcpkg, also built from source).
-//! Building from source means Cisco's offer to pay the H.264 patent
-//! royalties, which covers only its own binary, does not apply: that is
-//! the same situation as the C++ client, and is listed in D-18.
+//! Building from source means Cisco's offer to pay the H.264 patent royalties,
+//! which covers only its own binary, does not apply; it is listed in D-18.
 //!
 //! The binding is the C interface of OpenH264: a pointer to a table of
 //! function pointers. Every call is in a small method of [`RawEncoder`] or
@@ -23,7 +20,7 @@
 //!
 //! # The encoder (`OpenH264Encoder`)
 //!
-//! The settings of `OpenH264Encoder::init`, one for one: screen content in
+//! The settings: screen content in
 //! real time, bitrate rate control with the maximum pinned to the target
 //! and frame skipping on (OpenH264 has no VBV, see
 //! [`crate::rate_control`]), threads chosen by OpenH264, a keyframe safety
@@ -36,31 +33,28 @@
 //!
 //! Input:
 //!
-//! - [`Surface::I420`]: encoded directly. A picture with an odd side is
-//!   padded by repeating its last column or row to the even size the
-//!   encoder was made for ([`EncoderConfig::normalized`] rounds up, as
-//!   `create_encoder` does); this is new, the C++ only takes textures.
-//! - [`Surface::D3d11`] (Windows): a BGRA texture of the encoder's size,
-//!   read back through a staging texture and converted to I420 on the CPU
-//!   ([`crate::convert::bgra_to_i420`]): the C++ path, and the one place in
-//!   this crate where a frame of the GPU path goes to system memory.
+//! - [`Surface::I420`]: encoded directly. A picture with an odd side is padded
+//!   by repeating its last column or row to the even size the encoder was made
+//!   for ([`EncoderConfig::normalized`] rounds up).
+//! - [`Surface::D3d11`] (Windows): a BGRA texture of the encoder's size, read
+//!   back through a staging texture and converted to I420 on the CPU
+//!   ([`crate::convert::bgra_to_i420`]): the one place in this crate where a
+//!   frame of the GPU path goes to system memory.
 //!
-//! A frame that rate control skips gives `Ok(None)`, and a keyframe that
-//! was asked for with it stays pending for the next frame (the C++ fix
-//! that keeps a skipped IDR request from being lost).
+//! A frame that rate control skips gives `Ok(None)`, and a keyframe that was
+//! asked for with it stays pending for the next frame.
 //!
 //! # The decoder (`OpenH264Decoder`)
 //!
 //! Annex B in, [`Surface::I420`] out, one picture per access unit at most
-//! (`DecodeFrameNoDelay`, and `FlushFrame` when that holds the picture
-//! back for a reordering no stream of Parties has: the picture of a unit
-//! is handed out with that unit), with OpenH264's slice-copy error
-//! concealment. Any
+//! (`DecodeFrameNoDelay`, and `FlushFrame` when that holds the picture back
+//! for a reordering no stream of Parties has: the picture of a unit is handed
+//! out with that unit), with OpenH264's slice-copy error concealment. Any
 //! decoding state beyond "frame pending" is [`DecodeError::Corrupt`] and the
-//! concealed picture is not shown: the C++ fix that stops concealment from
-//! smearing damage forward until the next IDR.
+//! concealed picture is not shown: concealment would smear damage forward
+//! until the next IDR.
 //!
-//! # What differs, on purpose
+//! # What to know
 //!
 //! - **The library does not log.** OpenH264 writes warnings to standard
 //!   error by default, and what the decoder would write is driven by what a
@@ -68,8 +62,7 @@
 //! - **Pictures are copied out**, as in the software AV1 decoder: no
 //!   pointer of the decoder leaves this file.
 //! - **Sizes OpenH264 cannot encode are refused up front**
-//!   ([`supports_encode_size`]) with [`CreateError::UnsupportedSize`],
-//!   where the C++ would see `InitializeExt` fail.
+//!   ([`supports_encode_size`]) with [`CreateError::UnsupportedSize`].
 
 use core::ffi::{c_int, c_long, c_uchar, c_void};
 use core::ptr::NonNull;
@@ -158,8 +151,7 @@ impl BitrateOption {
 }
 
 /// The OpenH264 decoding state of `state` as an error, or `None` when it is
-/// clean: "frame pending" alone is not an error (`(state & ~dsFramePending)
-/// != 0` in C++).
+/// clean: "frame pending" alone is not an error.
 #[must_use]
 pub const fn decoding_state_error(state: i32) -> Option<BackendFailure> {
     if state & !dsFramePending == 0 {
@@ -418,8 +410,8 @@ fn collect_nal_units(info: &SFrameBSInfo, output: &mut Vec<u8>) -> Option<()> {
 impl Drop for RawEncoder {
     fn drop(&mut self) {
         // SAFETY: `self.encoder` came from `WelsCreateSVCEncoder` and is
-        // released here once: uninitialized if it was initialized (the C++
-        // destructor), then destroyed.
+        // released here once: uninitialized if it was initialized, then
+        // destroyed.
         #[allow(unsafe_code)]
         unsafe {
             if self.initialized {
@@ -483,10 +475,9 @@ pub struct OpenH264Encoder {
 }
 
 impl OpenH264Encoder {
-    /// Makes an encoder for `config`, which is normalized first
-    /// (`OpenH264Encoder::init`). With a device in the configuration it
-    /// also makes the staging texture for Direct3D 11 input, as the C++
-    /// does; without one it takes frames in system memory only.
+    /// Makes an encoder for `config`, which is normalized first. With a device
+    /// in the configuration it also makes the staging texture for Direct3D 11
+    /// input; without one it takes frames in system memory only.
     ///
     /// # Errors
     ///
@@ -509,10 +500,10 @@ impl OpenH264Encoder {
             .default_params()
             .map_err(|code| failure("GetDefaultParams", i64::from(code)))?;
         let params = encoder_params(defaults, width, height, fps, config.bitrate);
-        // Silenced before `InitializeExt`, which warns about the settings
-        // that do not apply to screen content (adaptive quantisation and
-        // background detection, which it then turns off, as in C++).
-        // Failing to silence the library is not a reason to fail.
+        // Silenced before `InitializeExt`, which warns about the settings that
+        // do not apply to screen content (adaptive quantisation and background
+        // detection, which it then turns off). Failing to silence the library
+        // is not a reason to fail.
         let mut quiet: c_int = WELS_LOG_QUIET as c_int;
         let _ = encoder.set_option(ENCODER_OPTION_TRACE_LEVEL, &mut quiet);
         let result = encoder.initialize(&params);
@@ -578,7 +569,7 @@ impl OpenH264Encoder {
             .ok_or_else(|| self.wrong_size(width, height))
     }
 
-    /// A BGRA texture read back and converted (the C++ path).
+    /// A BGRA texture read back and converted.
     #[cfg(windows)]
     fn load_texture(&mut self, texture: &crate::frame::D3d11Texture) -> Result<(), EncodeError> {
         use crate::frame::{PixelFormat, SurfaceKind};
@@ -677,8 +668,8 @@ impl VideoEncoder for OpenH264Encoder {
                     iLayer: layer as LAYER_NUM,
                     iBitrate: as_c_int(value),
                 };
-                // The C++ logs a refusal and carries on; the encoder keeps
-                // whichever rate OpenH264 accepted.
+                // A refusal is no error: the encoder keeps whichever rate
+                // OpenH264 accepted.
                 let _ = self.encoder.set_option(option.option(), &mut info);
             }
         }

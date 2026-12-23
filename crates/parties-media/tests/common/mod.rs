@@ -1,5 +1,5 @@
-//! Helpers shared by the integration tests: the time unit of the C++ tests,
-//! frame headers, and the configuration of the property tests.
+//! Helpers shared by the integration tests: the time unit, frame headers, and
+//! the configuration of the property tests.
 
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
@@ -9,17 +9,15 @@ use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 
 /// One millisecond in the unit of every `now_us` argument: microseconds.
-/// The C++ tests write their times as `T0 + n * MS` too.
 pub const MS: i64 = 1000;
 
-/// The length of the 1.4 frame header. The C++ tests size every frame
-/// buffer as this header plus a payload. The logic under test only counts
-/// the bytes of a buffer, so the test frames keep the C++ lengths and every
-/// byte total in the tests is the one the C++ tests expect.
-pub const CPP_FRAME_HEADER_SIZE: usize = 14;
+/// What a test frame counts beside its payload. The logic under test only
+/// counts the bytes of a buffer, so the number is free; the byte totals in the
+/// tests are written for this one.
+pub const FRAME_OVERHEAD: usize = 14;
 
-/// The header of a frame as the C++ tests fill it: 1920x1080, codec 1, and
-/// the sequence number as the timestamp.
+/// The header of a test frame: 1920x1080, codec 1, and the sequence number as
+/// the timestamp.
 pub fn header(seq: u32, keyframe: bool) -> VideoFrameHeader {
     VideoFrameHeader {
         frame_seq: seq,
@@ -36,12 +34,11 @@ pub fn header(seq: u32, keyframe: bool) -> VideoFrameHeader {
     }
 }
 
-/// A frame buffer of [`CPP_FRAME_HEADER_SIZE`] plus `payload` bytes. It
-/// starts with the sequence number, little-endian, as the frame header does
-/// in 1.4 and in 2.0, so that a test can check a delivered buffer against
-/// the header delivered with it.
+/// A frame buffer of [`FRAME_OVERHEAD`] plus `payload` bytes. It starts with
+/// the sequence number, little-endian, as the frame header does, so that a
+/// test can check a delivered buffer against the header delivered with it.
 pub fn frame_bytes(seq: u32, payload: usize, fill: u8) -> Vec<u8> {
-    let mut bytes = vec![fill; CPP_FRAME_HEADER_SIZE + payload];
+    let mut bytes = vec![fill; FRAME_OVERHEAD + payload];
     bytes[..4].copy_from_slice(&seq.to_le_bytes());
     bytes
 }

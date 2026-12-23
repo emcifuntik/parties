@@ -19,7 +19,7 @@
 //! | Build | What is known |
 //! |---|---|
 //! | before 19041 | No process loopback: [`Unsupported::WindowsBuild`], nothing is tried |
-//! | 19041 (Windows 10 2004) to 20347, which is every Windows 10 | Not documented. The including mode works there in the field: OBS Studio ships it from build 19041 with the remark that Microsoft says 20348 but it works earlier. For the excluding mode no report either way was found. The C++ client used both without looking at the build. Both are tried; a refused activation is reported as [`Unsupported::Refused`] |
+//! | 19041 (Windows 10 2004) to 20347, which is every Windows 10 | Not documented. The including mode works there in the field: OBS Studio ships it from build 19041 with the remark that Microsoft says 20348 but it works earlier. For the excluding mode no report either way was found. Both are tried; a refused activation is reported as [`Unsupported::Refused`] |
 //! | 20348 and later (Windows Server 2022, Windows 11) | Documented by Microsoft for the structure and for both modes. A refused activation is a failure |
 //!
 //! The limits are per mode ([`minimum_build`]) although they are the same
@@ -77,8 +77,7 @@ pub const fn mode_of(scope: CaptureScope) -> LoopbackMode {
 /// # Errors
 ///
 /// [`SystemCaptureError::NoSuchProcess`] for the process id 0, which is no
-/// process that plays anything (the C++ client used it to mean "the
-/// system"; here that is a scope of its own).
+/// process that plays anything (the system as a whole is a scope of its own).
 pub const fn activation_target(
     scope: CaptureScope,
     own_process_id: u32,

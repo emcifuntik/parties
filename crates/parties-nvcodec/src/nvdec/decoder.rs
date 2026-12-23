@@ -39,7 +39,7 @@ impl Deinterlace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum OutputEngine {
     /// The video processor (`cudaVideoCreate_PreferCUVID`): what the SDK
-    /// recommends and the C++ uses.
+    /// recommends.
     #[default]
     VideoProcessor,
     /// The driver chooses (`cudaVideoCreate_Default`).

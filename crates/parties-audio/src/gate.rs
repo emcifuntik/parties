@@ -1,5 +1,4 @@
-//! The gate: voice activity by level, with the sensitivity and the hold of
-//! the C++ client (`AudioEngine::process_capture`, "VAD check").
+//! The gate: voice activity by level, with a sensitivity and a hold.
 //!
 //! The gate looks at one 10 ms block after noise suppression. A block at or
 //! above the threshold opens the gate and arms the hold; a quieter block
@@ -12,12 +11,11 @@
 
 use crate::constants::perceptual_to_rms;
 
-/// How many 10 ms blocks the gate stays open after the level fell below
-/// the threshold (`AudioEngine::VAD_HOLD_COUNT`): 300 ms.
+/// How many 10 ms blocks the gate stays open after the level fell below the
+/// threshold: 300 ms.
 pub const VAD_HOLD_FRAMES: u32 = 30;
 
-/// The threshold of a new client, as a meter position (the initial value
-/// of `AudioEngine::vad_threshold_`): -34.2 dB.
+/// The threshold of a new client, as a meter position: -34.2 dB.
 pub const DEFAULT_VAD_THRESHOLD: f32 = 0.43;
 
 /// What the gate decided for one block.
@@ -56,8 +54,7 @@ impl Default for VoiceGate {
 }
 
 impl VoiceGate {
-    /// A gate that is enabled, with the default threshold
-    /// (`vad_enabled_{true}`, `vad_threshold_{0.43f}`).
+    /// A gate that is enabled, with the default threshold.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -67,8 +64,8 @@ impl VoiceGate {
         }
     }
 
-    /// Turns voice activation on or off (`set_vad_enabled`). While it is
-    /// off every block is transmitted.
+    /// Turns voice activation on or off. While it is off every block is
+    /// transmitted.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
@@ -79,8 +76,8 @@ impl VoiceGate {
         self.enabled
     }
 
-    /// Sets the threshold as a meter position between 0 and 1
-    /// (`set_vad_threshold`). A value that is not a number is ignored.
+    /// Sets the threshold as a meter position between 0 and 1. A value that is
+    /// not a number is ignored.
     pub fn set_threshold(&mut self, position: f32) {
         if !position.is_nan() {
             self.threshold = position.clamp(0.0, 1.0);

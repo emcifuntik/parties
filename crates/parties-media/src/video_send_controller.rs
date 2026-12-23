@@ -1,9 +1,6 @@
 //! The publisher's congestion control for video: admission before encode
 //! and bitrate adaptation.
 //!
-//! Port of `common/include/parties/video_send_controller.h` and
-//! `common/src/video_send_controller.cpp`.
-//!
 //! Two coupled controls, both required:
 //!
 //! - **Admission** (latency control): a captured frame is encoded only when
@@ -30,21 +27,10 @@
 //!
 //! # Who calls what
 //!
-//! The C++ controller is shared by four threads without a lock. Its
-//! accounting face is atomics; the window state belongs to the main thread:
-//!
-//! | C++ thread | C++ calls |
-//! |---|---|
-//! | Any (transport worker, capture, encode) | `on_enqueued`, `on_completed`, `on_send_failed`, `on_encoder_drop`, `outstanding_bytes`, `bitrate_bps` |
-//! | Capture | `admit_frame`: atomics only, never blocks |
-//! | Encode | `take_bitrate_update`, `take_keyframe_request` |
-//! | Main | `reset`, `clear_outstanding`, `set_target_bitrate`, `on_connection_stats`, `tick`, `stats` |
-//!
-//! This port is a plain value with `&mut self` methods and no atomics: the
-//! caller owns it and serialises the calls. A caller whose capture thread
-//! must not wait keeps the property the C++ has by owning the controller in
-//! one place and publishing what the other threads need from there (the
-//! admission answer, the bitrate update, the keyframe request).
+//! A plain value with `&mut self` methods and no atomics: the caller owns it
+//! and serialises the calls. A caller whose capture thread must not wait owns
+//! the controller in one place and publishes what the other threads need from
+//! there (the admission answer, the bitrate update, the keyframe request).
 //!
 //! # Time
 //!
@@ -53,14 +39,12 @@
 
 use crate::video_common::{VIDEO_ADAPT_MIN_BITRATE, VIDEO_DEFAULT_BITRATE};
 
-/// Admission: the longest queueing delay beyond the expected in-flight
-/// time, in milliseconds: 120 (`VideoSendControllerConfig::queue_budget_ms`,
-/// `video_send_controller.h`).
+/// Admission: the longest queueing delay beyond the expected in-flight time,
+/// in milliseconds: 120.
 pub const SEND_QUEUE_BUDGET_MS: u32 = 120;
 
-/// The standing queue (the minimum of a window) that counts as congestion,
-/// in milliseconds: 100 (`VideoSendControllerConfig::congestion_queue_ms`,
-/// `video_send_controller.h`).
+/// The standing queue (the minimum of a window) that counts as congestion, in
+/// milliseconds: 100.
 ///
 /// It is measured beyond the expected in-flight time, so it still contains
 /// the peer's acknowledgement delay and the send granularity (a frame is
@@ -69,71 +53,53 @@ pub const SEND_QUEUE_BUDGET_MS: u32 = 120;
 pub const SEND_CONGESTION_QUEUE_MS: u32 = 100;
 
 /// The share of frames skipped by admission in a window that counts as
-/// congestion: more than 0.2
-/// (`VideoSendControllerConfig::admission_drop_ratio`,
-/// `video_send_controller.h`).
+/// congestion: more than 0.2.
 pub const SEND_ADMISSION_DROP_RATIO: f64 = 0.2;
 
-/// The length of an evaluation window, in milliseconds: 500
-/// (`VideoSendControllerConfig::window_ms`, `video_send_controller.h`).
+/// The length of an evaluation window, in milliseconds: 500.
 pub const SEND_WINDOW_MS: u32 = 500;
 
-/// How many congested windows in a row lower the bitrate: 2
-/// (`VideoSendControllerConfig::congested_windows`,
-/// `video_send_controller.h`).
+/// How many congested windows in a row lower the bitrate: 2.
 pub const SEND_CONGESTED_WINDOWS: u32 = 2;
 
-/// How many clean windows in a row raise the bitrate: 2, that is 1 s
-/// (`VideoSendControllerConfig::clean_windows`, `video_send_controller.h`).
+/// How many clean windows in a row raise the bitrate: 2, that is 1 s.
 pub const SEND_CLEAN_WINDOWS: u32 = 2;
 
-/// The factor of a decrease: 0.85
-/// (`VideoSendControllerConfig::decrease_factor`, `video_send_controller.h`).
+/// The factor of a decrease: 0.85.
 pub const SEND_DECREASE_FACTOR: f64 = 0.85;
 
-/// A decrease goes at least this far below the measured goodput: 0.9 of it
-/// (`VideoSendControllerConfig::goodput_factor`, `video_send_controller.h`).
+/// A decrease goes at least this far below the measured goodput: 0.9 of it.
 pub const SEND_GOODPUT_FACTOR: f64 = 0.9;
 
-/// The factor of an increase: 1.10
-/// (`VideoSendControllerConfig::increase_factor`, `video_send_controller.h`).
+/// The factor of an increase: 1.10.
 pub const SEND_INCREASE_FACTOR: f64 = 1.10;
 
 /// The round-trip time assumed until the first connection statistics, in
-/// microseconds: 50 ms (`VideoSendControllerConfig::default_rtt_us`,
-/// `video_send_controller.h`).
+/// microseconds: 50 ms.
 pub const SEND_DEFAULT_RTT_US: u32 = 50_000;
 
-/// Bitrate updates are never published faster than this, in milliseconds:
-/// 500 (`VideoSendControllerConfig::min_reconfigure_ms`,
-/// `video_send_controller.h`).
+/// Bitrate updates are never published faster than this, in milliseconds: 500.
 pub const SEND_MIN_RECONFIGURE_MS: u32 = 500;
 
-/// Bitrate updates smaller than this share of the published bitrate are
-/// not published: 0.10 (`VideoSendControllerConfig::min_reconfigure_delta`,
-/// `video_send_controller.h`).
+/// Bitrate updates smaller than this share of the published bitrate are not
+/// published: 0.10.
 pub const SEND_MIN_RECONFIGURE_DELTA: f64 = 0.10;
 
-/// The base round-trip time is the minimum over two blocks of this length,
-/// in microseconds: 5 s (`BLOCK_US` in
-/// `VideoSendController::on_connection_stats`, `video_send_controller.cpp`).
+/// The base round-trip time is the minimum over two blocks of this length, in
+/// microseconds: 5 s.
 pub const SEND_RTT_BLOCK_US: i64 = 5_000_000;
 
-/// How many round trips of extra in-flight time a loss ratio of 1 would
-/// add: 30, so 3 % of loss adds about one (`loss_ratio * 30.0` in
-/// `VideoSendController::in_flight_time_us`, `video_send_controller.cpp`).
+/// How many round trips of extra in-flight time a loss ratio of 1 would add:
+/// 30, so 3 % of loss adds about one.
 pub const SEND_LOSS_RTTS_PER_UNIT_LOSS: f64 = 30.0;
 
-/// The most round trips loss adds to the in-flight time: 1.5, for 2.5 in
-/// all (`std::clamp(..., 0.0, 1.5)` in
-/// `VideoSendController::in_flight_time_us`, `video_send_controller.cpp`).
+/// The most round trips loss adds to the in-flight time: 1.5, for 2.5 in all.
 pub const SEND_MAX_LOSS_RTTS: f64 = 1.5;
 
-/// `u32::MAX` as a double: where the C++ saturates its conversions.
+/// `u32::MAX` as a double: where the conversions saturate.
 const MAX_U32: f64 = 4_294_967_295.0;
 
-/// The settings of a [`VideoSendController`] (`VideoSendControllerConfig`,
-/// `video_send_controller.h`).
+/// The settings of a [`VideoSendController`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VideoSendControllerConfig {
     /// The user's ceiling, in bits per second. 0 is raised to 1.
@@ -194,9 +160,8 @@ impl Default for VideoSendControllerConfig {
 }
 
 /// One reading of the connection's statistics, for
-/// [`VideoSendController::on_connection_stats`]. The counters are absolute
-/// and monotonic; the controller computes the deltas. (The C++ takes the
-/// four values as arguments, in this order.)
+/// [`VideoSendController::on_connection_stats`]. The counters are absolute and
+/// monotonic; the controller computes the deltas.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ConnectionStatsSample {
     /// The **smoothed** round-trip time, in microseconds. 0: unknown.
@@ -215,8 +180,7 @@ pub struct ConnectionStatsSample {
     pub sent_packets: u64,
 }
 
-/// A snapshot of a [`VideoSendController`] (`VideoSendController::Stats`,
-/// `video_send_controller.h`).
+/// A snapshot of a [`VideoSendController`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VideoSendStats {
     /// The adapted bitrate, in bits per second.
@@ -240,14 +204,13 @@ pub struct VideoSendStats {
     pub decreases: u32,
 }
 
-/// The send controller of one published video track
-/// (`VideoSendController`, `video_send_controller.h`). See the
-/// [module documentation](self).
+/// The send controller of one published video track. See the [module
+/// documentation](self).
 #[derive(Clone, Debug)]
 pub struct VideoSendController {
     cfg: VideoSendControllerConfig,
 
-    // The accounting face: atomics in C++.
+    // The accounting face: what is in flight.
     /// Bytes queued and in flight. Never negative here.
     outstanding: i64,
     /// A frame is admitted while `outstanding <= allowance_bytes`.
@@ -264,7 +227,7 @@ pub struct VideoSendController {
     encoder_drops_window: u32,
     keyframe_request: bool,
 
-    // The window state: main thread only in C++.
+    // The window state: what `tick` evaluates.
     /// The base round-trip time: the windowed minimum of the samples.
     rtt_us: u32,
     /// The minimum of the current block. 0: no sample yet.
@@ -350,9 +313,8 @@ impl VideoSendController {
     }
 
     /// A share starts: takes new settings and starts over with the adapted
-    /// bitrate at the target (published at once, so that the encoder starts
-    /// at the right rate), empty windows and zeroed counters. The C++
-    /// `reset(cfg)`.
+    /// bitrate at the target (published at once, so that the encoder starts at
+    /// the right rate), empty windows and zeroed counters.
     ///
     /// Does **not** touch the outstanding byte count: sends of a previous
     /// share may still be in flight on the same connection, and their
@@ -416,9 +378,8 @@ impl VideoSendController {
         self.force_publish();
     }
 
-    /// A share starts with the settings the controller already has, the
-    /// target set by [`set_target_bitrate`](Self::set_target_bitrate)
-    /// included. The C++ `reset()`.
+    /// A share starts with the settings the controller already has, the target
+    /// set by [`set_target_bitrate`](Self::set_target_bitrate) included.
     pub fn reset(&mut self) {
         self.reset_with(self.cfg);
     }
@@ -644,7 +605,7 @@ impl VideoSendController {
         if delay <= 0.0 {
             return 0;
         }
-        // Truncation is the C++ conversion; it saturates at `u32::MAX`.
+        // Truncated, and saturated at `u32::MAX`.
         delay as u32
     }
 
@@ -657,9 +618,8 @@ impl VideoSendController {
     #[must_use]
     pub fn in_flight_time_us(rtt_us: u32, loss_ratio: f64) -> u32 {
         let extra_rtts = (loss_ratio * SEND_LOSS_RTTS_PER_UNIT_LOSS).clamp(0.0, SEND_MAX_LOSS_RTTS);
-        // Truncation is the C++ conversion. A product beyond `u32`, or a
-        // loss ratio that is not a number, is undefined there; here the
-        // first saturates and the second gives 0.
+        // Truncated. A product beyond `u32` saturates, and a loss ratio that
+        // is not a number gives 0.
         (f64::from(rtt_us) * (1.0 + extra_rtts)) as u32
     }
 
@@ -680,7 +640,7 @@ impl VideoSendController {
         let window_s = elapsed_us as f64 / 1e6;
         self.last_goodput_bps = if window_s > 0.0 {
             let bps = completed as f64 * 8.0 / window_s;
-            // Truncated, and saturated at `u32::MAX` as in C++.
+            // Truncated, and saturated at `u32::MAX`.
             (if bps < MAX_U32 { bps } else { MAX_U32 }) as u32
         } else {
             0
@@ -807,9 +767,8 @@ fn byte_count(bytes: usize) -> i64 {
     i64::try_from(bytes).unwrap_or(i64::MAX)
 }
 
-/// `bps x factor`, rounded half away from zero, within `u32`
-/// (`scale_bitrate`, `video_send_controller.cpp`). A factor that is not a
-/// number gives 0.
+/// `bps x factor`, rounded half away from zero, within `u32`. A factor that is
+/// not a number gives 0.
 fn scale_bitrate(bps: u32, factor: f64) -> u32 {
     let scaled = f64::from(bps) * factor;
     if scaled <= 0.0 {

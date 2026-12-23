@@ -1,16 +1,15 @@
 //! Sending datagrams with the 1.3 backlog gate, on a transport that does
 //! not say when a datagram leaves its queue.
 //!
-//! `parties_media::DatagramSendBacklog` needs to know when each datagram
-//! was handed to the transport and when it left the send queue. MsQuic
-//! reports the second; the QUIC library of 2.0 does not. What it does
-//! report is how many bytes its datagram send buffer has free. Because that
-//! buffer is a queue (datagrams leave from the old end, whether they are
-//! written into a packet or dropped to make room), a shadow of it that
-//! remembers when each datagram was queued can tell, from the free space
-//! alone, which datagrams have left and how long they waited.
-//! [`QueueShadow`] is that shadow, without a transport; [`DatagramOut`] puts
-//! it between a sender and a connection.
+//! `parties_media::DatagramSendBacklog` needs to know when each datagram was
+//! handed to the transport and when it left the send queue. The QUIC library
+//! does not report the second. What it does report is how many bytes its
+//! datagram send buffer has free. Because that buffer is a queue (datagrams
+//! leave from the old end, whether they are written into a packet or dropped
+//! to make room), a shadow of it that remembers when each datagram was queued
+//! can tell, from the free space alone, which datagrams have left and how long
+//! they waited. [`QueueShadow`] is that shadow, without a transport;
+//! [`DatagramOut`] puts it between a sender and a connection.
 //!
 //! The waits it reports are upper bounds: a departure is noticed at the
 //! next send, not when it happens. Voice sends 50 datagrams a second, so
@@ -33,9 +32,9 @@ pub enum DatagramPolicy {
     /// `docs/rust-rewrite/03-protocol-v2.md` section 6.2 without the age
     /// check.
     TransportOnly,
-    /// The ported gate of 1.3 on top: media is refused while the queue
-    /// holds too many datagrams or its oldest has waited too long, and for
-    /// a holdoff after such an episode.
+    /// The backlog gate on top: media is refused while the queue holds too
+    /// many datagrams or its oldest has waited too long, and for a holdoff
+    /// after such an episode.
     AgeGate(DatagramBacklogLimits),
 }
 
@@ -157,8 +156,8 @@ struct OutState {
     stats: DatagramOutStats,
 }
 
-/// The datagram send path of one connection: the transport's queue, its
-/// shadow and, with [`DatagramPolicy::AgeGate`], the ported gate.
+/// The datagram send path of one connection: the transport's queue, its shadow
+/// and, with [`DatagramPolicy::AgeGate`], the backlog gate.
 #[derive(Debug)]
 pub struct DatagramOut {
     conn: Conn,

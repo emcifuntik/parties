@@ -2,10 +2,8 @@
 //! policies and bookkeeping, which run everywhere, and the encoder and
 //! decoder themselves, which need a GPU and are ignored.
 //!
-//! The C++ Media Foundation backend has no tests; these are written from
-//! its behaviour and from the requirements its comments state. The GPU
-//! tests are run with
-//! `cargo test -p parties-encdec --test media_foundation -- --ignored`.
+//! The GPU tests are run with `cargo test -p parties-encdec --test
+//! media_foundation -- --ignored`.
 
 use std::time::Duration;
 
@@ -53,7 +51,7 @@ fn a_refused_vbv_asks_for_a_new_encoder_only_past_half_again() {
 }
 
 #[test]
-fn the_nv12_layout_follows_the_cpp_inference() {
+fn the_nv12_layout_is_inferred_from_the_buffer() {
     // A tight picture with no reported stride.
     assert_eq!(
         nv12_output_layout(None, 64, 32, 64 * 32 * 3 / 2),

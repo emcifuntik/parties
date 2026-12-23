@@ -2,8 +2,7 @@
 //! (`docs/rust-rewrite/08-client-design.md` section 2, "Reconnect";
 //! `docs/rust-rewrite/03-protocol-v2.md` section 10).
 //!
-//! This is the policy of the 1.x client (`AppCore::on_disconnect_cleanup`,
-//! `reconnect_backoff_ms`), keyed off close codes instead of error strings:
+//! The policy goes by close codes, not by error strings:
 //!
 //! - **Whether.** A connection that ends is classified as a [`Verdict`]:
 //!   come back, come back after a delay, or stay away for a
@@ -34,8 +33,7 @@ use parties_transport::{ClientHandshakeError, ConnectError, ConnectionLost, Refu
 
 use crate::state::DisconnectReason;
 
-/// The numbers of the reconnect policy. The defaults are those of the 1.x
-/// client.
+/// The numbers of the reconnect policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReconnectPolicy {
     /// How long after an unexpected loss the first attempt starts.
@@ -56,7 +54,7 @@ pub struct ReconnectPolicy {
 }
 
 impl ReconnectPolicy {
-    /// The policy of the 1.x client.
+    /// The policy of the client.
     pub const DEFAULT: Self = Self {
         first_delay: Duration::from_millis(500),
         backoff_base: Duration::from_millis(500),

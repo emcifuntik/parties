@@ -1,6 +1,5 @@
 //! Windows Media Foundation: encoding and decoding through the transforms
-//! (MFTs) the OS and the GPU drivers install. Port of
-//! `encdec/src/mft/mft_{encoder,decoder}.{h,cpp}`.
+//! (MFTs) the OS and the GPU drivers install.
 //!
 //! This module holds what needs no device: the policies, the bookkeeping
 //! of the asynchronous event model, and the arithmetic of the decoder's
@@ -12,9 +11,9 @@
 //! # The encoder (`MftEncoder`)
 //!
 //! - **Enumeration**: hardware encoders only (`MFT_ENUM_FLAG_HARDWARE |
-//!   MFT_ENUM_FLAG_SORTANDFILTER`), the first one for the codec, as in C++.
-//!   One candidate of the selection is one codec, so the C++ loop over the
-//!   codecs is the registry's walk ([`crate::registry`]).
+//!   MFT_ENUM_FLAG_SORTANDFILTER`), the first one for the codec. One candidate
+//!   of the selection is one codec, so the walk over the codecs is the
+//!   registry's ([`crate::registry`]).
 //! - **The DXGI device manager** shares the caller's Direct3D 11 device
 //!   ([`EncoderConfig::device`](crate::config::EncoderConfig::device)) with
 //!   the encoder and with the video processor that converts BGRA to NV12
@@ -72,25 +71,23 @@
 //! (`Surface::Card`). Without a card, and when the textures cannot be made,
 //! the pictures go through memory as above.
 //!
-//! # What differs from the C++, on purpose
+//! # What to know
 //!
-//! - **The encoder can be asked to be made anew.** When the transform
-//!   refuses a new VBV size while streaming and the bitrate has moved more
-//!   than half again away from the one the VBV was sized for, the encoder
-//!   reports [`VideoEncoder::needs_reinit`](crate::encoder::VideoEncoder::needs_reinit)
-//!   ([`needs_reinit_after_rate_update`]), the rule the C++ applies to
-//!   AMF's H.265 encoder. The C++ Media Foundation encoder logs the
-//!   refusal and carries on with a VBV that no longer matches the policy.
+//! - **The encoder can be asked to be made anew.** When the transform refuses
+//!   a new VBV size while streaming and the bitrate has moved more than half
+//!   again away from the one the VBV was sized for, the encoder reports
+//!   [`VideoEncoder::needs_reinit`](crate::encoder::VideoEncoder::needs_reinit)
+//!   ([`needs_reinit_after_rate_update`]): going on would leave a VBV that no
+//!   longer matches the policy.
 //! - **System memory input.** Besides Direct3D 11 textures, the encoder
 //!   takes [`Surface::I420`](crate::frame::Surface::I420) frames of the
 //!   encoded size, converted to NV12 on the CPU and handed to the encoder
 //!   without the video processor.
-//! - **The decoder crops to the display aperture** when the transform
-//!   reports one ([`visible_size`]): the C++ shows the coded size (1088
-//!   rows for a 1080p H.264 stream).
-//! - **Results instead of callbacks**: the outputs are queued and returned
-//!   by `encode` (see above), where the C++ fires `on_encoded` on the event
-//!   thread.
+//! - **The decoder crops to the display aperture** when the transform reports
+//!   one ([`visible_size`]): the coded size of a 1080p H.264 stream has 1088
+//!   rows.
+//! - **Results instead of callbacks**: the outputs are queued and returned by
+//!   `encode` (see above).
 
 #[cfg(windows)]
 mod com;
@@ -149,10 +146,9 @@ pub const fn frame_duration_100ns(fps: u32) -> i64 {
     10_000_000 / fps as i64
 }
 
-/// How long `encode` waits for the access unit of the frame it submitted:
-/// one frame interval, at least 8 ms (the rule of the AMF encoder's query,
-/// [`query_timeout_ms_for_fps`]). New: the C++ fires a callback whenever
-/// the output comes.
+/// How long `encode` waits for the access unit of the frame it submitted: one
+/// frame interval, at least 8 ms (the rule of the AMF encoder's query,
+/// [`query_timeout_ms_for_fps`]).
 #[must_use]
 pub const fn output_wait(fps: u32) -> Duration {
     Duration::from_millis(query_timeout_ms_for_fps(fps) as u64)
@@ -184,9 +180,8 @@ pub const fn needs_reinit_after_rate_update(
     !vbv_applied && hevc_vbv_outside_reinit_ratio(bitrate, sized_for)
 }
 
-/// The row pitch of the NV12 picture a decoder transform wrote into a
-/// buffer of `buffer_len` bytes, and the offset of its chroma plane: the
-/// inference of `MftDecoder::collect_output`.
+/// The row pitch of the NV12 picture a decoder transform wrote into a buffer
+/// of `buffer_len` bytes, and the offset of its chroma plane.
 ///
 /// The pitch is the type's default stride when it reports one, else the
 /// width; when the buffer is larger than a tightly packed picture and the
@@ -235,10 +230,10 @@ pub const fn visible_size(coded: (u32, u32), aperture: Option<(u32, u32)>) -> (u
     }
 }
 
-/// What the Media Foundation encoder factory reports for a machine with
-/// these display adapters: every codec when one of them is hardware (the
-/// transforms are hardware ones only, as in C++), nothing otherwise. Which
-/// codec the adapter's encoder really takes is found by `create`.
+/// What the Media Foundation encoder factory reports for a machine with these
+/// display adapters: every codec when one of them is hardware (the transforms
+/// are hardware ones only), nothing otherwise. Which codec the adapter's
+/// encoder really takes is found by `create`.
 #[must_use]
 pub fn encoder_codecs(adapters: &[crate::probe::Adapter]) -> Option<CodecSet> {
     crate::probe::has_hardware(adapters).then_some(CodecSet::ALL)

@@ -1,12 +1,10 @@
 //! What to do when the parser announces a sequence: keep the decoder, or
 //! build a new one.
 //!
-//! This is the policy of `encdec/src/nvidia/nvdec_sequence_policy.h` and of
-//! the head of the C++ decoder's sequence callback, as pure code. It matters
-//! because sequence headers repeat (AV1 sends one with every keyframe, and
-//! the encoders of this project repeat theirs on purpose): rebuilding the
-//! decoder for each costs about a quarter of a second, so a repeated header
-//! must be recognised as such.
+//! The policy is pure code. It matters because sequence headers repeat (AV1
+//! sends one with every keyframe, and the encoders of this project repeat
+//! theirs on purpose): rebuilding the decoder for each costs about a quarter
+//! of a second, so a repeated header must be recognised as such.
 
 /// The decoder that exists, as far as the policy cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -161,7 +159,6 @@ pub const fn can_reuse_decoder(state: &SequenceState, format: &SequenceFormat) -
 mod tests {
     use super::*;
 
-    // The cases of tests/nvdec_sequence_policy_test.cpp.
     const STATE: SequenceState = SequenceState {
         decoder_active: true,
         width: 3840,

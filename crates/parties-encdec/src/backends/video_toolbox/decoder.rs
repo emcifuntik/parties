@@ -1,21 +1,15 @@
-//! The VideoToolbox decoder. Port of `encdec/src/apple/VideoDecoderIOS.mm`.
+//! The VideoToolbox decoder.
 //!
-//! # What differs from the C++ class
-//!
-//! - **One access unit, one answer.** The C++ decodes asynchronously and
-//!   hands pictures to a callback. Here the session is asked for a
-//!   synchronous decode: its callback has run when the call returns, so
-//!   the picture, or the reason there is none, is the result of
+//! - **One access unit, one answer.** The session is asked for a synchronous
+//!   decode: its callback has run when the call returns, so the picture, or
+//!   the reason there is none, is the result of
 //!   [`decode`](VideoDecoder::decode).
-//! - **A stream may change.** The C++ makes its session at the first
-//!   keyframe and never again. Here each keyframe is looked at: with other
-//!   parameter sets the session is told, or made anew when it cannot go on
-//!   with them.
-//! - **The size of an AV1 stream is its own.** The C++ describes the
-//!   stream by the size the sender announced; here it is read from the
-//!   sequence header.
-//! - **No software inside.** A Mac without an AV1 decoder does not offer
-//!   AV1 here, and the selection goes on to the software decoder.
+//! - **A stream may change.** Each keyframe is looked at: with other parameter
+//!   sets the session is told, or made anew when it cannot go on with them.
+//! - **The size of an AV1 stream is its own**: it is read from the sequence
+//!   header.
+//! - **No software inside.** A Mac without an AV1 decoder does not offer AV1
+//!   here, and the selection goes on to the software decoder.
 //!
 //! # Where the pictures go
 //!

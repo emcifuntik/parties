@@ -2,9 +2,7 @@
 //! [`VideoEncoder`](crate::encoder::VideoEncoder) or
 //! [`VideoDecoder`](crate::decoder::VideoDecoder).
 //!
-//! The second pass brought software H.264 and Media Foundation; the third
-//! brought the vendor backends, NVENC and NVDEC on `parties-nvcodec` and AMF
-//! on `parties-amf`. A backend that is not implemented is not registered
+//! A backend that is not implemented is not registered
 //! ([`Registry::with_builtin`](crate::registry::Registry::with_builtin)), so
 //! selection never returns something that cannot work.
 //!
@@ -21,13 +19,12 @@
 //! | `card` | | Windows: the shared textures AMF and Media Foundation copy their pictures into, on the card that draws |
 //! | [`hresult`] | | The `HRESULT`s that mean a lost device |
 //!
-//! There is no software H.265 decoder: the C++ used libhevc, and no crate
-//! decodes H.265 under a permissive licence with cargo alone (`libde265`
-//! bindings are LGPL and need the system library; FFmpeg bindings are
-//! LGPL or GPL and need the system library; libhevc has no crate; no
-//! pure-Rust H.265 decoder is complete). Selection reflects it: in the
-//! software registry an H.265 stream has no decoder. A client tells a room
-//! it decodes H.265 only once
+//! There is no software H.265 decoder: no crate decodes H.265 under a
+//! permissive licence with cargo alone (`libde265` bindings are LGPL and need
+//! the system library; FFmpeg bindings are LGPL or GPL and need the system
+//! library; libhevc has no crate; no pure-Rust H.265 decoder is complete).
+//! Selection reflects it: in the software registry an H.265 stream has no
+//! decoder. A client tells a room it decodes H.265 only once
 //! [`Registry::probe_hardware_decoder`](crate::Registry::probe_hardware_decoder)
 //! made a hardware decoder of it.
 //!

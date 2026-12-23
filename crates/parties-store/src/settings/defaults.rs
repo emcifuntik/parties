@@ -1,12 +1,9 @@
 //! Every default of the settings, in one place.
 //!
-//! Where the 1.x client has the same setting, the default is the one of
-//! 1.x (`client/include/client/lobby_model.h`), so a user who never opened
-//! Settings hears and sends the same after the move; the bitrate of a screen
-//! share is the exception. The settings 1.x does
-//! not have start at the value that changes least on the user's machine
-//! without being asked: nothing starts with the system, updates are
-//! installed.
+//! What a user hears and sends without ever opening Settings follows from
+//! these. A setting that acts on the user's machine starts at the value that
+//! changes least there without being asked: nothing starts with the system.
+//! Updates are installed.
 //!
 //! Settings that are `None` or empty by default are not listed: devices
 //! follow the system, the language follows the system, the display name is
@@ -19,19 +16,19 @@ use super::{CameraResolution, CodecChoice, FrameRate, InputMode, Light, ShareSca
 
 // --- Voice and audio ---
 
-/// Voice activity, as in 1.x.
+/// Voice activity.
 pub const INPUT_MODE: InputMode = InputMode::VoiceActivity;
 
-/// The 1.x threshold of 0.10 on its meter, which runs from -60 dB to 0 dB.
+/// A tenth of the meter, which runs from -60 dB to 0 dB.
 pub const SENSITIVITY_DB: i32 = -54;
 
-/// On, as in 1.x.
+/// On.
 pub const NOISE_SUPPRESSION: bool = true;
 
-/// Off, as in 1.x.
+/// Off.
 pub const ECHO_CANCELLATION: bool = false;
 
-/// Off, as in 1.x (there: "normalise").
+/// Off.
 pub const AUTOMATIC_GAIN: bool = false;
 
 /// Every volume starts unchanged: 100 percent.
@@ -42,23 +39,23 @@ pub const PUSH_TO_TALK_RELEASE_MS: u16 = 0;
 
 // --- Video and sharing ---
 
-/// 720p, as in 1.x.
+/// 720p.
 pub const CAMERA_RESOLUTION: CameraResolution = CameraResolution::P720;
 
-/// 30 frames per second, which is what 1.x captures.
+/// 30 frames per second.
 pub const CAMERA_FRAME_RATE: FrameRate = FrameRate::Fps30;
 
 /// The best codec everyone in the room can decode.
 pub const CODEC: CodecChoice = CodecChoice::Automatic;
 
-/// The size of the source, as in 1.x.
+/// The size of the source.
 pub const SHARE_SCALE: ShareScale = ShareScale::Source;
 
-/// 60 frames per second, as in 1.x.
+/// 60 frames per second.
 pub const SHARE_FRAME_RATE: FrameRate = FrameRate::Fps60;
 
-/// 8 Mbit/s. 1.x has 2, which is too little for a whole screen at 60
-/// frames a second: its encoder leaves pictures out.
+/// 8 Mbit/s. 2 Mbit/s is too little for a whole screen at 60 frames a
+/// second: the encoder leaves pictures out.
 pub const SHARE_BITRATE_KBPS: u32 = 8000;
 
 /// A share sends the sound of what is shared.
@@ -69,7 +66,7 @@ pub const SHARE_AUDIO: bool = true;
 /// Mentions notify.
 pub const NOTIFY_MENTIONS: bool = true;
 
-/// Someone joining the user's room plays a sound, as in 1.x.
+/// Someone joining the user's room plays a sound.
 pub const NOTIFY_ROOM_JOINS: bool = true;
 
 /// A stream going live does not notify.
@@ -90,10 +87,10 @@ pub const START_WITH_SYSTEM: bool = false;
 /// The window opens when the client starts.
 pub const START_MINIMISED: bool = false;
 
-/// Closing the window keeps the client in the tray, as in 1.x.
+/// Closing the window keeps the client in the tray.
 pub const CLOSE_TO_TRAY: bool = true;
 
-/// The diagnostics overlay is hidden, as in 1.x.
+/// The diagnostics overlay is hidden.
 pub const DIAGNOSTICS_OVERLAY: bool = false;
 
 // --- Appearance ---

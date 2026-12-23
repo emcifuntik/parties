@@ -4,7 +4,7 @@
 //! The design is `docs/rust-rewrite/08-media-pipeline.md` (the video half)
 //! with the threading rules of `02-target-architecture.md` section 6. This
 //! crate owns threads and the codecs' lifetimes; the decisions it acts on
-//! are the ported flow control of `parties-media` (the send controller, the
+//! are the flow control of `parties-media` (the send controller, the
 //! receive router), and the codecs are `parties-encdec`'s. It does not know
 //! the network: a send pipeline hands framed frames to a
 //! [`FrameTransport`], and a receive pipeline is fed by the transport
@@ -44,7 +44,7 @@
 //! ([`receive::sound_sync`]), and [`SoundSyncStats`] says how closely.
 //! [`ReceiveStats`] also say when the stream froze and what each freeze
 //! was: the one who shares, the network, lost frames or the decoder
-//! ([`freeze`], the classifier of the C++ client's diagnostics).
+//! ([`freeze`], the classifier).
 //!
 //! # Before a share
 //!

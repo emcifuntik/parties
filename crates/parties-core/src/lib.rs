@@ -222,7 +222,7 @@
 //!   every share and every subscription
 //!   ([`Change::ShareEnded`]). After a reconnect the session is back in
 //!   its room and lists the streams there; it shares and watches nothing
-//!   until asked again, as in 1.x.
+//!   until asked again.
 //! - **A leave says who caused it.** The server does not name who took
 //!   the user out of a room; the session reads it from its own requests
 //!   and the order of the server's events: the user, a room of another

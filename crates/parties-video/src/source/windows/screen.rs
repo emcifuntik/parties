@@ -1,53 +1,50 @@
-//! A screen or a window through Windows Graphics Capture: the port of
-//! `client/src/windows/screen_capture.cpp`.
+//! A screen or a window through Windows Graphics Capture.
 //!
 //! **Ran on a real machine once** (2026-11-15: a monitor captured and
 //! shared, the picker's lists shown); its tests are `#[ignore]`d and were
 //! not run (see the [parent module](super)).
 //!
-//! # What is kept from the C++
+//! # The session
 //!
 //! - A free-threaded frame pool of three BGRA buffers; the frames arrive on
 //!   a thread of the system, which only signals the capture thread here.
 //! - `IsBorderRequired(false)` and `IsCursorCaptureEnabled(true)`, where the
-//!   system supports them; failures are ignored, as in C++. The dirty
+//!   system supports them; failures are ignored. The dirty
 //!   region mode is left at the system's default (the whole picture is
 //!   rendered, the regions are reported), and the regions are read to say
 //!   how much of a delivery changed ([`FrameDetail`]): whether the system
 //!   delivers a frame for a pointer that moved is not documented, and is
 //!   read off a real share that way.
-//! - `MinUpdateInterval` where the system has it (Windows 11 24H2), but
-//!   not at the share's frame interval, which is what the C++ set: at a
-//!   quarter of it ([`source_min_interval_us`]). The system delivers at
-//!   the first tick of the display that is at least that long after the
-//!   frame before, so a whole frame interval made a 144 Hz display deliver
-//!   every third tick: 48 frames per second of a share set to 60. The
-//!   pipeline's pacer thins what arrives for every source
-//!   ([`crate::pacing`]); what arrived and what it took are counted in the
-//!   share's statistics.
+//! - `MinUpdateInterval` where the system has it (Windows 11 24H2), not at the
+//!   share's frame interval but at a quarter of it
+//!   ([`source_min_interval_us`]). The system delivers at the first tick of
+//!   the display that is at least that long after the frame before, so a whole
+//!   frame interval makes a 144 Hz display deliver every third tick: 48 frames
+//!   per second of a share set to 60. The pipeline's pacer thins what arrives
+//!   for every source ([`crate::pacing`]); what arrived and what it took are
+//!   counted in the share's statistics.
 //! - A change of the content size recreates the pool at the new size, and
 //!   the frame of the old size is skipped.
 //! - The `Closed` event of the item, and a window that no longer exists,
 //!   end the share ([`SourceError::Closed`]).
-//! - Sessions are set up one at a time, behind a process-wide lock (the
-//!   C++ `g_capture_setup_mutex`): two shares starting together raced in
-//!   the capture broker.
+//! - Sessions are set up one at a time, behind a process-wide lock: two shares
+//!   starting together raced in the capture broker.
 //!
 //! # Copies
 //!
-//! The frame pool owns its buffers and reuses them once the frame is
-//! closed, so a frame cannot be handed to the encoder as it is: every frame
-//! is copied, on the GPU, into a texture of a small ring the source owns
-//! ([`RING_TEXTURES`]), and that texture travels in the [`GpuFrame`]. The
-//! C++ did the same copy (into its scale or convert target). The ring is
-//! sized so that a texture is not overwritten while the pipeline still
+//! The frame pool owns its buffers and reuses them once the frame is closed,
+//! so a frame cannot be handed to the encoder as it is: every frame is copied,
+//! on the GPU, into a texture of a small ring the source owns
+//! ([`RING_TEXTURES`]), and that texture travels in the [`GpuFrame`]. The ring
+//! is sized so that a texture is not overwritten while the pipeline still
 //! holds it: one frame in the slot, one in the encoder, one being captured,
 //! one spare. That count is of frames that go on toward the encoder: the
-//! system delivers up to four frames per frame of the share (see below),
-//! the pipeline says which of them its pacer dropped
-//! ([`VideoSource::last_frame_used`]), and the next frame is written over
-//! a dropped one instead of taking the next texture of the ring. `parties-encdec`'s handle holds only the texture, so the
-//! source cannot tell when the encoder let go of one; see the crate report.
+//! system delivers up to four frames per frame of the share (see below), the
+//! pipeline says which of them its pacer dropped
+//! ([`VideoSource::last_frame_used`]), and the next frame is written over a
+//! dropped one instead of taking the next texture of the ring.
+//! `parties-encdec`'s handle holds only the texture, so the source cannot tell
+//! when the encoder let go of one.
 //! A frame the pacer holds for its deadline is such a dropped one until it
 //! goes on: a newer frame is written over it and takes its place, which is
 //! what the pipeline does with the two as well.
@@ -357,7 +354,7 @@ impl ScreenSource {
         let session = pool
             .CreateCaptureSession(&item)
             .map_err(|error| platform_error("CreateCaptureSession", &error))?;
-        // Not every version of Windows has these; the C++ ignores failures.
+        // Not every version of Windows has these; a failure is ignored.
         let _ = session.SetIsBorderRequired(false);
         let _ = session.SetIsCursorCaptureEnabled(true);
         let _ = session.SetMinUpdateInterval(interval(self.fps));

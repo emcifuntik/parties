@@ -7,9 +7,7 @@
 //! them with a scripted port and no GPU; `encoder.rs` and `decoder.rs` plug
 //! in the real component.
 //!
-//! The loops are ports of `AmfEncoder::do_encode` and `drain_output`
-//! (`encdec/src/amd/amf_encoder.cpp`) and of `AmfDecoder::decode` and
-//! `poll_output` (`amf_decoder.cpp`). Every loop has a named bound.
+//! Every loop has a named bound.
 
 use crate::decode_state::{
     QueryDisposition, SubmitDisposition, classify_query_result, classify_submit_result,

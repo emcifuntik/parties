@@ -5,9 +5,8 @@
 //! |---|---|---|
 //! | v2 | [`PhraseV2`] | BIP-39 mnemonic with checksum, then PBKDF2-HMAC-SHA512, then HKDF-SHA256 |
 //!
-//! The phrases of the 1.x client are not read: 2.0 carries nothing over
-//! from 1.x (decision D-37). The derivation keeps its name "v2", which is
-//! in its HKDF label and in what the client stores.
+//! There is one derivation. Its name is "v2", which is in its HKDF label and
+//! in what the client stores.
 //!
 //! # The derivation
 //!

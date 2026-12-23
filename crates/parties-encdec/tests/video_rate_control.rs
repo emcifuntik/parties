@@ -1,16 +1,11 @@
-//! The stream rate control. Port of `tests/video_rate_control_test.cpp`:
-//! the same inputs and the same expectations.
-//!
-//! The C++ test is one `main` with its checks in blocks, each under a
-//! comment. Here every block is a test, named after what its comment says;
-//! the message of each C++ `expect` is the message of its assertion.
+//! The stream rate control.
 
 use parties_encdec::rate_control::{
     STREAM_VBV_FRAMES, STREAM_VBV_MIN_BITS, StreamRateControl, make_stream_cbr_rate_control,
 };
 
-/// C++ `is_cbr`: the CBR invariants that hold for every input. Peak equals
-/// average, the VBV starts full, and the per-frame cap equals the VBV.
+/// The CBR invariants that hold for every input. Peak equals average, the VBV
+/// starts full, and the per-frame cap equals the VBV.
 fn is_cbr(rc: &StreamRateControl, bitrate: u32) -> bool {
     rc.average_bitrate == bitrate
         && rc.peak_bitrate == bitrate
@@ -18,12 +13,11 @@ fn is_cbr(rc: &StreamRateControl, bitrate: u32) -> bool {
         && rc.max_frame_bits == rc.vbv_buffer_size
 }
 
-// The `static_assert`s of the C++ test: the policy is usable in constant
-// expressions.
+// The policy is usable in constant expressions.
 const _: () = assert!(make_stream_cbr_rate_control(2_000_000, 30).vbv_buffer_size == 133_332);
 const _: () = assert!(make_stream_cbr_rate_control(2_000_000, 30).peak_bitrate == 2_000_000);
 
-/// C++ "Two frame intervals at the target rate: bitrate / fps * 2."
+/// Two frame intervals at the target rate: bitrate / fps * 2.
 #[test]
 fn two_frame_intervals_at_the_target_rate() {
     struct Case {
@@ -91,7 +85,7 @@ fn two_frame_intervals_at_the_target_rate() {
     }
 }
 
-/// C++ "Floor: two frame intervals below 50 kbit are raised to the floor."
+/// Floor: two frame intervals below 50 kbit are raised to the floor.
 #[test]
 fn floor() {
     // 13'332 bits
@@ -117,7 +111,7 @@ fn floor() {
     );
 }
 
-/// C++ "Just above the floor the VBV tracks the frame interval again."
+/// Just above the floor the VBV tracks the frame interval again.
 #[test]
 fn just_above_the_floor() {
     // 52'000 bits
@@ -128,8 +122,8 @@ fn just_above_the_floor() {
     );
 }
 
-/// C++ "A keyframe can never take more than two frame intervals of link
-/// time (above the floor): max_frame_bits / bitrate <= 2 / fps."
+/// A keyframe can never take more than two frame intervals of link time (above
+/// the floor): `max_frame_bits / bitrate <= 2 / fps`.
 #[test]
 fn keyframe_within_two_frame_intervals_sweep() {
     for fps in [15_u32, 24, 30, 60, 120, 144] {
@@ -151,8 +145,8 @@ fn keyframe_within_two_frame_intervals_sweep() {
     }
 }
 
-/// C++ "Saturation: UINT32_MAX at 30 fps fits; at 1 fps two frame
-/// intervals overflow uint32 and must saturate instead of wrapping."
+/// Saturation: `u32::MAX` at 30 fps fits; at 1 fps two frame intervals
+/// overflow `u32` and must saturate instead of wrapping.
 #[test]
 fn saturation() {
     let max_u32 = u32::MAX;
@@ -178,15 +172,13 @@ fn saturation() {
     );
 }
 
-/// C++ "fps 0 falls back to 30 fps."
+/// fps 0 falls back to 30 fps.
 #[test]
 fn fps_zero_falls_back_to_30() {
     let fallback = make_stream_cbr_rate_control(2_000_000, 0);
     let normal = make_stream_cbr_rate_control(2_000_000, 30);
     assert_eq!(fallback, normal, "fps 0 falls back to the 30 fps policy");
 }
-
-// Not in the C++ test.
 
 /// `saturate_u32` at its edges.
 #[test]

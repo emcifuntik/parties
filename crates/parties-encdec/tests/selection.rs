@@ -1,8 +1,4 @@
-//! Backend selection: the order and the fallbacks of
-//! `encdec/src/factory.cpp`.
-//!
-//! The C++ factory has no tests (it cannot run without the devices). These
-//! are written from its behaviour: each test names the C++ it mirrors.
+//! Backend selection: the order and the fallbacks.
 
 use parties_encdec::probe::GpuVendor;
 use parties_encdec::selection::{
@@ -61,8 +57,7 @@ fn windows_encoder_order_is_nvenc_amf_mft_openh264() {
     );
 }
 
-/// `create_decoder` and `create_software_decoder`: NVDEC, AMF, then the
-/// per-codec tail.
+/// NVDEC, AMF, then the per-codec tail.
 #[test]
 fn windows_decoder_order_is_nvdec_amf_then_the_fallbacks() {
     assert_eq!(
@@ -123,10 +118,10 @@ fn codec_order_is_preferred_then_the_others_best_first() {
     );
 }
 
-/// `MftDecoder::init` refuses AV1, `Dav1dDecoder::init` anything but AV1,
-/// and the OpenH264 classes are H.264 only.
+/// Media Foundation refuses AV1, the software AV1 decoder anything but AV1,
+/// and OpenH264 is H.264 only.
 #[test]
-fn handled_codecs_follow_the_cpp_classes() {
+fn handled_codecs_of_every_backend() {
     use Direction::{Decode, Encode};
     assert_eq!(handled_codecs(Backend::Nvenc, Encode), CodecSet::ALL);
     assert_eq!(handled_codecs(Backend::Nvenc, Decode), CodecSet::EMPTY);
@@ -310,8 +305,7 @@ fn encoder_plan_on_a_machine_with_nothing() {
     );
 }
 
-/// New in 2.0 (08 section 5.3): the fallback stays inside what the room
-/// can decode.
+/// The fallback stays inside what the room can decode (08 section 5.3).
 #[test]
 fn encoder_plan_stays_inside_the_allowed_codecs() {
     let allowed = CodecSet::of(Codec::Av1).with(Codec::H264);
@@ -347,8 +341,7 @@ fn encoder_plan_stays_inside_the_allowed_codecs() {
     assert!(plan.candidates.is_empty());
 }
 
-/// `VideoEncoderMac::init`: AV1 falls back to H.265 on Apple Silicon. Here
-/// VideoToolbox walks the common codec order, which starts the same way.
+/// VideoToolbox walks the common codec order.
 #[test]
 fn encoder_plan_on_apple() {
     for platform in [Platform::MacOs, Platform::Ios] {
@@ -428,8 +421,8 @@ fn decoder_plan_av1_on_windows() {
     );
 }
 
-/// `create_decoder(H265)`: NVDEC, AMF, then "MFT first". The libhevc tail
-/// of the C++ is not ported (08 section 5.3).
+/// NVDEC, AMF, then Media Foundation. There is no software decoder at the end
+/// (08 section 5.3).
 #[test]
 fn decoder_plan_h265_on_windows() {
     let plan = decoder_plan(&full_windows(), Codec::H265, HardwareDecode::Allowed);
@@ -462,8 +455,8 @@ fn decoder_plan_h264_on_windows() {
     );
 }
 
-/// `create_software_decoder`: "skips NVDEC/AMF. Used after GPU context
-/// loss to avoid re-triggering the same failure." Media Foundation stays.
+/// NVDEC and AMF are skipped after a lost device, to avoid the same failure
+/// again. Media Foundation stays.
 #[test]
 fn decoder_plan_without_hardware_skips_the_vendor_decoders() {
     let machine = full_windows();
@@ -555,8 +548,7 @@ fn decoder_plan_on_a_machine_with_nothing() {
     }
 }
 
-/// `VideoDecoderIOS`: VideoToolbox, and for AV1 the software decoder when
-/// VideoToolbox has none ("VT doesn't support AV1 on this device").
+/// VideoToolbox, and for AV1 the software decoder when VideoToolbox has none.
 #[test]
 fn decoder_plan_on_apple() {
     for platform in [Platform::MacOs, Platform::Ios] {

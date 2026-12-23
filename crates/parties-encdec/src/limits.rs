@@ -2,9 +2,8 @@
 //! grow with what a peer, a file or a caller supplies is checked against
 //! one of these.
 //!
-//! The C++ has no such bounds of its own: sizes are whatever the vendor
-//! SDK accepts. They are new here because the bitstream comes from a peer
-//! and a software decoder allocates what the bitstream asks for.
+//! The bitstream comes from a peer, and a software decoder allocates what the
+//! bitstream asks for.
 
 use parties_proto::limits::MAX_VIDEO_FRAME_STREAM_LEN;
 

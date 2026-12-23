@@ -2,10 +2,8 @@
 //! devices and the network (`docs/rust-rewrite/02-target-architecture.md`
 //! section 6).
 //!
-//! In the C++ client everything from noise suppression to Opus ran inside
-//! the capture callback, and the mixers inside the playback callback. Here
-//! the callbacks only move samples through rings, and this worker does the
-//! rest:
+//! The callbacks of the devices only move samples through rings, and this
+//! worker does the rest:
 //!
 //! ```text
 //! capture ring -> [48 kHz] -> 10 ms blocks -> capture chain -> outgoing packets
@@ -45,7 +43,7 @@
 //!
 //! # Timing
 //!
-//! The playback device is the clock of the receive path, as in the C++:
+//! The playback device is the clock of the receive path:
 //! the worker keeps the playback ring filled to [`PLAYBACK_TARGET_MS`], and
 //! every 20 ms it renders is one tick of each jitter buffer. Without a
 //! playback stream nothing is rendered and the jitter buffers stand still.

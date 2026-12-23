@@ -15,7 +15,7 @@
 //! in steady state:
 //!
 //! - The **first** call of a callback raises the priority of its thread
-//!   (one system call), as the C++ did when a device started. `cpal` can
+//!   (one system call). `cpal` can
 //!   do it itself, but only through a dependency whose licence this
 //!   workspace does not take.
 //! - The error callback of `cpal` runs on the same thread. It stores one

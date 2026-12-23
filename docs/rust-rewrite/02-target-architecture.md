@@ -13,7 +13,7 @@
 | G5 | Roles and permissions as flexible as Discord's | Request |
 | G6 | All server management is possible from the client | Request |
 | G7 | Fit for a public launch: secure by default, operable by strangers | Request |
-| G8 | No regression in voice and video quality under bad networks | Derived from `docs/video-pipeline.md` and the impairment tests |
+| G8 | No regression in voice and video quality under bad networks | Derived from the video pipeline of 1.4 and the impairment tests |
 
 Non-goals for the first Rust release: Android, a Linux desktop client, a web
 client, federation between servers. The design keeps the door open for each

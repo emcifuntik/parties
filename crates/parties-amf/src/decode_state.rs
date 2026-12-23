@@ -1,5 +1,4 @@
-//! How a decoder reads the result codes of AMF: pure code, a port of
-//! `encdec/src/amd/amf_decode_state.h`.
+//! How a decoder reads the result codes of AMF: pure code.
 //!
 //! AMF does not take ownership of an input when its queue or its surface pool
 //! is full: the caller keeps the exact buffer and submits it again after

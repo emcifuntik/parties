@@ -20,8 +20,7 @@ use parties_media::{
 use parties_proto::ids::TrackId;
 use parties_proto::media::VideoFrameHeader;
 
-/// Clock readings: the ends of `i64`, and what the C++ gives a meaning to
-/// (0 and -1).
+/// Clock readings: the ends of `i64`, and the ones around 0.
 const TIMES: [i64; 7] = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
 
 /// Sequence numbers and other 32-bit values: the ends and the half-range.
@@ -123,8 +122,8 @@ fn video_backlog() {
             }
         }
     }
-    // What the C++ leaves undefined: a product beyond `i64` is the largest
-    // budget, and a rate that is not a number the smallest.
+    // A product beyond `i64` is the largest budget, and a rate that is not a
+    // number the smallest.
     assert_eq!(
         video_backlog_threshold_bytes(f64::INFINITY),
         2 * 1024 * 1024
@@ -360,8 +359,8 @@ fn video_send_controller() {
             }
         }
     }
-    // What the C++ leaves undefined: an in-flight time beyond `u32`
-    // saturates, and a loss ratio that is not a number gives none.
+    // An in-flight time beyond `u32` saturates, and a loss ratio that is not a
+    // number gives none.
     assert_eq!(
         VideoSendController::in_flight_time_us(u32::MAX, 1.0),
         u32::MAX

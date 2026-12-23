@@ -1,12 +1,9 @@
 //! Video: frame streams forwarded per the routing snapshot
 //! (`docs/rust-rewrite/06-server-design.md` section 6.2).
 //!
-//! [`ForwardingCore`] is the decision part of 1.x's
-//! `Server::forward_video_frame`, `Server::handle_video_control` and its
-//! keyframe-request coalescing, ported from `parties-testkit`'s `sfu`
-//! (which the end-to-end measurements of the rewrite ran against), with
-//! what the testkit did not need: tracks and subscriptions follow the
-//! routing table ([`ForwardingCore::sync`]).
+//! [`ForwardingCore`] decides which frame goes to which viewer and coalesces
+//! the requests for a keyframe. Tracks and subscriptions follow the routing
+//! table ([`ForwardingCore::sync`]).
 //!
 //! - one outstanding-byte counter per viewer, compared with the loss-aware
 //!   backlog threshold; over it, the frame is dropped for that viewer and

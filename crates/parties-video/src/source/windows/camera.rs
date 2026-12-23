@@ -1,25 +1,19 @@
-//! A camera through Media Foundation: after
-//! `client/src/windows/camera_capture.cpp`.
+//! A camera through Media Foundation.
 //!
 //! **Written and compiled, never run** (see the [parent module](super)).
 //!
-//! The mode is chosen as the C++ chooses it
-//! ([`choose_camera_mode`](crate::source::camera_format::choose_camera_mode)),
-//! and the source reader's video processor converts it to NV12 at the size
-//! of the capture box ([`fit_box`](crate::source::camera_format::fit_box)).
-//!
-//! # Departures from the C++
+//! [`choose_camera_mode`](crate::source::camera_format::choose_camera_mode)
+//! picks the mode, and the source reader's video processor converts it to NV12
+//! at the size of the capture box
+//! ([`fit_box`](crate::source::camera_format::fit_box)).
 //!
 //! - The reader is synchronous and runs on the pipeline's capture thread:
-//!   [`VideoSource::next_frame`] is a pull. The C++ used the asynchronous
-//!   callback and a queue. `ReadSample` blocks until the camera delivers,
-//!   so the `timeout` is not honoured beyond one frame interval of the
-//!   camera, and stopping a share waits for at most that.
-//! - Frames come out in system memory as NV12, are repacked to I420 (one
-//!   pass over the chroma) and travel as [`Surface::I420`]: the software
-//!   encoder takes them as they are, and a hardware encoder uploads them.
-//!   The C++ had the reader output BGRA textures through a DXGI device
-//!   manager, which this crate could not exercise without a GPU.
+//!   [`VideoSource::next_frame`] is a pull. `ReadSample` blocks until the
+//!   camera delivers, so the `timeout` is not honoured beyond one frame
+//!   interval of the camera, and stopping a share waits for at most that.
+//! - Frames come out in system memory as NV12, are repacked to I420 (one pass
+//!   over the chroma) and travel as [`Surface::I420`]: the software encoder
+//!   takes them as they are, and a hardware encoder uploads them.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -48,8 +42,7 @@ use crate::source::{CapturedFrame, SourceError, SourceKind, SourceRequest, Video
 /// The capture box when the pipeline gives none: 720p.
 pub const DEFAULT_CAMERA_BOX: (u32, u32) = (1280, 720);
 
-/// Starts Media Foundation once per process; it is never shut down (the
-/// C++ shut it down at exit).
+/// Starts Media Foundation once per process; it is never shut down.
 pub(crate) fn ensure_media_foundation() -> Result<(), SourceError> {
     static STARTED: OnceLock<Result<(), SourceError>> = OnceLock::new();
     STARTED

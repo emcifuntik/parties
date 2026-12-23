@@ -126,8 +126,7 @@ impl DeviceList {
 /// Which device a stream is opened on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DeviceChoice {
-    /// Whatever the system uses by default, also when that changes (the
-    /// `-1` of the C++ `AudioEngine`).
+    /// Whatever the system uses by default, also when that changes.
     #[default]
     Default,
     /// This device.

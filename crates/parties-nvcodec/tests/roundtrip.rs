@@ -29,8 +29,7 @@ const BITRATE_CHANGE_AT: usize = 90;
 /// Frames after a bitrate change that are not counted: the rate control
 /// needs a few to settle.
 const SETTLE_FRAMES: usize = 10;
-/// The policy of `encdec/include/encdec/rate_control.h`: a buffer of two
-/// frame intervals, and never less than 50 kbit.
+/// A buffer of two frame intervals, and never less than 50 kbit.
 const VBV_FRAMES: u32 = 2;
 const VBV_FLOOR_BITS: u32 = 50_000;
 
@@ -59,9 +58,8 @@ fn roundtrip(codec: Codec, width: u32, height: u32, target: u32) -> Result<(), E
         height,
         FrameRate::fps(FPS),
         rate(target),
-        // The interval of the C++ encoder: two minutes. No periodic
-        // keyframe falls into the run, so the one that is asked for stands
-        // out.
+        // Two minutes. No periodic keyframe falls into the run, so the one
+        // that is asked for stands out.
         FPS * 120,
     );
     let mut encoder = session.into_encoder(&config)?;

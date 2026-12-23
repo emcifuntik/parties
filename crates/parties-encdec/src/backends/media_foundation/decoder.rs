@@ -86,10 +86,9 @@ impl MftDecoder {
     ///
     /// # Errors
     ///
-    /// [`CreateError::UnsupportedCodec`] for AV1 (the C++ does not decode
-    /// it with Media Foundation); [`CreateError::Unavailable`] when no
-    /// transform decodes the codec, or for an H.265 stream of more than
-    /// [`MAX_H265_LUMA_SAMPLES`]; [`CreateError::Backend`] when a Media
+    /// [`CreateError::UnsupportedCodec`] for AV1; [`CreateError::Unavailable`]
+    /// when no transform decodes the codec, or for an H.265 stream of more
+    /// than [`MAX_H265_LUMA_SAMPLES`]; [`CreateError::Backend`] when a Media
     /// Foundation call fails.
     pub fn new(config: &DecoderConfig) -> Result<Self, CreateError> {
         Self::make(config, None)
@@ -295,7 +294,7 @@ impl MftDecoder {
         }
     }
 
-    /// Takes every picture the transform has (`collect_output`).
+    /// Takes every picture the transform has.
     fn collect(&mut self) -> Result<(), DecodeError> {
         for _ in 0..MAX_OUTPUT_CALLS {
             let mut buffers = [MFT_OUTPUT_DATA_BUFFER::default()];
@@ -663,8 +662,7 @@ fn attach_device(
     Ok(manager)
 }
 
-/// A failed call as [`DecodeError::Corrupt`] (the C++ reports a refused
-/// access unit as a decode failure), or a lost device.
+/// A failed call as [`DecodeError::Corrupt`], or a lost device.
 fn corrupt(operation: &'static str, error: &windows::core::Error) -> DecodeError {
     if com::device_lost(error) {
         DecodeError::DeviceLost {
@@ -751,7 +749,7 @@ impl core::fmt::Debug for MftDecoder {
 unsafe impl Send for MftDecoder {}
 
 /// Makes [`MftDecoder`]s for the [`Registry`](crate::registry::Registry):
-/// H.264 and H.265, as in C++.
+/// H.264 and H.265.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MediaFoundationDecoderFactory;
 

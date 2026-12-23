@@ -1,36 +1,34 @@
 //! Frame pacing: which captured frames go on toward the encoder.
 //!
-//! The pipeline owns the pacing, not the source: a screen is captured at
-//! the display's refresh rate, a camera at the rate of its format, and the
-//! pipeline thins that down to the frame rate of the share. This is the
-//! phase accumulator of the C++ capture callback (`App::start_share`'s
-//! frame-rate limiter, `client/src/windows/app.cpp`): the deadline advances
-//! by one interval per admitted frame, so jitter in the delivery does not
-//! bleed the rate below the target, and a stall longer than one interval
-//! re-anchors the deadline instead of bursting to catch up.
+//! The pipeline owns the pacing, not the source: a screen is captured at the
+//! display's refresh rate, a camera at the rate of its format, and the
+//! pipeline thins that down to the frame rate of the share. It is a phase
+//! accumulator: the deadline advances by one interval per admitted frame, so
+//! jitter in the delivery does not bleed the rate below the target, and a
+//! stall longer than one interval re-anchors the deadline instead of bursting
+//! to catch up.
 //!
 //! Two differences, on purpose.
 //!
-//! A frame that arrives up to a quarter of an interval before its deadline
-//! is admitted ([`FramePacer::tolerance_us`]). The C++ compares to the
-//! deadline exactly, which drops every other frame when the source runs at
-//! the target rate and its deliveries jitter by a little (a 60 Hz display
-//! shared at 60 fps, a synthetic source woken by a timer). The long-run
-//! rate is still bounded by the target, because the deadline advances by a
-//! full interval per admitted frame.
+//! A frame that arrives up to a quarter of an interval before its deadline is
+//! admitted ([`FramePacer::tolerance_us`]). Comparing to the deadline exactly
+//! drops every other frame when the source runs at the target rate and its
+//! deliveries jitter by a little (a 60 Hz display shared at 60 fps, a
+//! synthetic source woken by a timer). The long-run rate is still bounded by
+//! the target, because the deadline advances by a full interval per admitted
+//! frame.
 //!
-//! A frame that arrives earlier than that is not thrown away: it is
-//! **held** ([`FramePacer::offer`]), a newer one takes its place, and when
-//! the deadline comes and nothing newer has, it goes on then
-//! ([`FramePacer::take_held`]): the newest picture at the deadline, not
-//! the first one after it. The C++ dropped the early frame, so the last
-//! picture of a movement was sent only if the source stood still for a
-//! while after it, and of two pictures that came close together the older
-//! went out and the newer waited for the next change. What this does to
-//! the patterns a screen delivers in is in the tests below: the rate of a
-//! share is the same either way (the phase accumulator already makes up
-//! for a late frame), what changes is which picture viewers are left with
-//! and when.
+//! A frame that arrives earlier than that is not thrown away: it is **held**
+//! ([`FramePacer::offer`]), a newer one takes its place, and when the deadline
+//! comes and nothing newer has, it goes on then ([`FramePacer::take_held`]):
+//! the newest picture at the deadline, not the first one after it. If the
+//! early frame were dropped, the last picture of a movement would be sent only
+//! if the source stood still for a while after it, and of two pictures that
+//! came close together the older would go out and the newer wait for the next
+//! change. What this does to the patterns a screen delivers in is in the tests
+//! below: the rate of a share is the same either way (the phase accumulator
+//! already makes up for a late frame), what changes is which picture viewers
+//! are left with and when.
 
 use crate::limits::{MAX_FPS, MIN_FPS};
 
@@ -57,16 +55,15 @@ pub const SOURCE_FRAMES_PER_INTERVAL: i64 = 4;
 /// of `fps` frames per second, in microseconds: a quarter of the frame
 /// interval (Windows Graphics Capture's `MinUpdateInterval`).
 ///
-/// It is **not** the frame interval, which is what the C++ asked for and
-/// what cost the frames of the owner's report (46 to 48 frames per second
-/// of a share set to 60). A screen is composed on the ticks of its display,
-/// and the system delivers a frame at the first tick that is at least this
-/// long after the frame before. Asked for 16.666 ms on a 144 Hz display
-/// (a tick every 6.944 ms), two ticks are 13.9 ms, too early, so every
-/// third tick delivers: 20.8 ms, 48 frames per second, whatever the share
-/// asks for. On a 60 Hz display the request equals the tick, and whether a
-/// tick is "at least" that long after the one before is decided by the
-/// jitter of the composition: some pass, some wait for the next.
+/// It is **not** the frame interval, which costs frames (46 to 48 frames per
+/// second of a share set to 60). A screen is composed on the ticks of its
+/// display, and the system delivers a frame at the first tick that is at least
+/// this long after the frame before. Asked for 16.666 ms on a 144 Hz display
+/// (a tick every 6.944 ms), two ticks are 13.9 ms, too early, so every third
+/// tick delivers: 20.8 ms, 48 frames per second, whatever the share asks for.
+/// On a 60 Hz display the request equals the tick, and whether a tick is "at
+/// least" that long after the one before is decided by the jitter of the
+/// composition: some pass, some wait for the next.
 ///
 /// A quarter of the interval is shorter than a tick of every display up to
 /// four times the share's rate, where every tick delivers; on a faster
@@ -343,10 +340,9 @@ mod tests {
         out
     }
 
-    /// The capture loop of before (the C++ rule): the first frame at or
-    /// after the deadline goes on, an earlier one is dropped, and the
-    /// newest one goes after all when the source then gave nothing for
-    /// `MAX_SOURCE_WAIT`.
+    /// The rule the pacer is compared with: the first frame at or after the
+    /// deadline goes on, an earlier one is dropped, and the newest one goes
+    /// after all when the source then gave nothing for `MAX_SOURCE_WAIT`.
     fn capture_first_wins(fps: u32, deliveries: &[i64]) -> Vec<Out> {
         let wait = i64::try_from(crate::limits::MAX_SOURCE_WAIT.as_micros()).unwrap();
         let mut pacer = FramePacer::new(fps);

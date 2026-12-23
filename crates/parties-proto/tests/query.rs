@@ -55,7 +55,7 @@ fn the_constants_are_pinned() {
     // after it are not a QUIC version a server speaks: "PART".
     assert_eq!(REQUEST_MAGIC[0] & 0x80, 0x80);
     assert_eq!(&REQUEST_MAGIC[1..5], b"PART");
-    // The query differs from the one of protocol 1.x in its last byte.
+    // The magic ends in the version of the query.
     assert_ne!(
         REQUEST_MAGIC,
         [0xC0, b'P', b'A', b'R', b'T', b'Y', b'Q', b'1']
@@ -104,7 +104,7 @@ fn other_datagrams_are_not_queries() {
     for datagram in [
         &b""[..],
         &hex("c0")[..],
-        // The query of protocol 1.x.
+        // A query of another version.
         &[&hex("c0 50 41 52 54 59 51 31")[..], &[0; 504]].concat(),
         // A QUIC version 1 Initial packet starts like this.
         &[&hex("c0 00 00 00 01 08")[..], &[0; 600]].concat(),

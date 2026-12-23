@@ -1,15 +1,12 @@
-//! What the caller asks of an encoder or a decoder: the arguments of
-//! `create_encoder`, `create_decoder` and `create_software_decoder`
-//! (`encdec/include/encdec/factory.h`) as values.
+//! What the caller asks of an encoder or a decoder.
 
 use crate::codec::{Codec, CodecSet};
 use crate::error::ConfigError;
 use crate::frame::NativeHandle;
 use crate::limits::{MAX_FRAME_DIMENSION, MAX_FRAME_PIXELS};
 
-/// The frame rate when the caller gives 0: 30 frames per second. The C++
-/// encoders and the rate control (`make_stream_cbr_rate_control`) fall
-/// back to the same value.
+/// The frame rate when the caller gives 0: 30 frames per second. The rate
+/// control ([`crate::rate_control`]) falls back to the same value.
 pub const DEFAULT_FPS: u32 = 30;
 
 /// The bitrate when the caller chooses none, in bits per second: 2 Mbps
@@ -23,9 +20,9 @@ pub const DEFAULT_BITRATE: u32 = 2_000_000;
 /// Twin of `parties_media::VIDEO_KEYFRAME_INTERVAL_MS`.
 pub const KEYFRAME_INTERVAL_MS: u32 = 120_000;
 
-/// The keyframe interval in frames at `fps` frames per second, as the C++
-/// encoders compute it: `fps * (VIDEO_KEYFRAME_INTERVAL_MS / 1000)`. A frame
-/// rate of 0 is taken as [`DEFAULT_FPS`].
+/// The keyframe interval in frames at `fps` frames per second: `fps *
+/// (VIDEO_KEYFRAME_INTERVAL_MS / 1000)`. A frame rate of 0 is taken as
+/// [`DEFAULT_FPS`].
 #[must_use]
 pub const fn keyframe_interval_frames(fps: u32) -> u32 {
     let fps = if fps == 0 { DEFAULT_FPS } else { fps };
@@ -54,9 +51,8 @@ pub struct EncoderConfig {
     /// The codec to try first in each backend.
     pub preferred_codec: Codec,
     /// The codecs the encoder may fall back to when a backend cannot do the
-    /// preferred one. [`CodecSet::ALL`] is the C++ behaviour; a publisher
-    /// narrows it to what every viewer in the room can decode
-    /// (`docs/rust-rewrite/08-client-design.md` section 5.3).
+    /// preferred one. A publisher narrows it to what every viewer in the room
+    /// can decode (`docs/rust-rewrite/08-client-design.md` section 5.3).
     pub allowed_codecs: CodecSet,
     /// The device the frames live on: the owner of an `ID3D11Device` for
     /// the Windows encoders, nothing on Apple platforms.
@@ -64,9 +60,9 @@ pub struct EncoderConfig {
 }
 
 impl EncoderConfig {
-    /// A configuration with the defaults of the C++ `create_encoder`:
-    /// input as large as the output, 30 frames per second, 2 Mbps, AV1
-    /// preferred with every codec allowed, no device.
+    /// A configuration with the defaults: input as large as the output, 30
+    /// frames per second, 2 Mbps, AV1 preferred with every codec allowed, no
+    /// device.
     #[must_use]
     pub const fn new(width: u32, height: u32) -> Self {
         Self {
@@ -121,13 +117,12 @@ impl EncoderConfig {
 /// Whether the vendor GPU decoders may be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum HardwareDecode {
-    /// The full chain of `create_decoder`.
+    /// The full chain.
     #[default]
     Allowed,
-    /// The chain of `create_software_decoder`: the vendor GPU decoders
-    /// (NVDEC, AMF) are skipped. Used after a device loss, so that the
-    /// decoder that just failed is not made again. The decoders of the
-    /// operating system and the software decoders remain.
+    /// The vendor GPU decoders (NVDEC, AMF) are skipped. Used after a device
+    /// loss, so that the decoder that just failed is not made again. The
+    /// decoders of the operating system and the software decoders remain.
     Disabled,
 }
 
@@ -173,8 +168,8 @@ impl DrawingCard {
 }
 
 impl DecoderConfig {
-    /// A configuration for `codec` with the defaults of the C++
-    /// `create_decoder`: unknown size, hardware allowed, pictures in memory.
+    /// A configuration for `codec` with the defaults: unknown size, hardware
+    /// allowed, pictures in memory.
     #[must_use]
     pub const fn new(codec: Codec) -> Self {
         Self {
@@ -200,9 +195,8 @@ impl DecoderConfig {
     }
 }
 
-/// `value` rounded up to an even number, as `create_encoder` does for NV12
-/// (`(width + 1) & ~1u`). `u32::MAX` stays odd-free by saturating to
-/// `u32::MAX - 1`, where the C++ wraps to 0.
+/// `value` rounded up to an even number, for NV12. `u32::MAX` saturates to
+/// `u32::MAX - 1`.
 #[must_use]
 pub const fn even_dimension(value: u32) -> u32 {
     if value == u32::MAX {

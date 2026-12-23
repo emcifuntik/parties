@@ -3,10 +3,8 @@
 //! and of the external-memory interface.
 //!
 //! Nothing here is generated. The names, values and layouts are those of the
-//! CUDA driver ABI, taken from `encdec/src/nvidia/cuda_drvapi.h` of this
-//! repository (a hand-written subset that the C++ decoder has been running
-//! on) and checked against the driver by the hardware tests. The layouts are
-//! asserted at the end of the file.
+//! CUDA driver ABI, written by hand and checked against the driver by the
+//! hardware tests. The layouts are asserted at the end of the file.
 
 #![allow(
     non_camel_case_types,

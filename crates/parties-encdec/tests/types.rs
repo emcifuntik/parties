@@ -55,9 +55,8 @@ fn every_wire_codec_is_known_and_nothing_else() {
     assert_eq!(UnknownCodec(9).to_string(), "unknown video codec 9");
 }
 
-/// `codec_name` and `backend_name` of `codec.h`.
 #[test]
-fn names_are_the_cpp_names() {
+fn names_of_codecs_and_backends() {
     assert_eq!(Codec::Av1.name(), "AV1");
     assert_eq!(Codec::H265.name(), "H.265");
     assert_eq!(Codec::H264.name(), "H.264");
@@ -232,8 +231,7 @@ fn gpu_frame_from_memory() {
 }
 
 /// What a native surface carries: a decoder puts its own struct into the
-/// handle, the consumer takes it out, and dropping the last clone releases
-/// it (the `native_owner` of the C++ `DecodedFrame`).
+/// handle, the consumer takes it out, and dropping the last clone releases it.
 #[test]
 fn native_handle_owns_its_payload_until_the_last_clone_is_dropped() {
     use std::sync::Arc;
@@ -335,9 +333,9 @@ fn frames_and_codecs_are_send() {
 
 // ── Configuration ────────────────────────────────────────────────────────
 
-/// The default arguments of the C++ `create_encoder`.
+/// The defaults of an encoder.
 #[test]
-fn encoder_config_defaults_are_the_cpp_defaults() {
+fn encoder_config_defaults() {
     let config = EncoderConfig::new(1920, 1080);
     assert_eq!((config.fps, config.bitrate), (30, 2_000_000));
     assert_eq!((DEFAULT_FPS, DEFAULT_BITRATE), (30, 2_000_000));
@@ -412,7 +410,7 @@ fn even_dimension_rounds_up() {
     assert_eq!(even_dimension(u32::MAX), u32::MAX - 1);
 }
 
-/// The default arguments of the C++ `create_decoder`.
+/// The defaults of a decoder.
 #[test]
 fn decoder_config_defaults_and_validation() {
     let config = DecoderConfig::new(Codec::H264);
@@ -439,8 +437,7 @@ fn decoder_config_defaults_and_validation() {
 
 // ── Errors and limits ────────────────────────────────────────────────────
 
-/// What the C++ `Decoder::decode` contract says after `false`: a lost
-/// context means a new decoder without the hardware; anything else means
+/// A lost device means a new decoder without the hardware; anything else means
 /// a keyframe request.
 #[test]
 fn decode_errors_say_how_to_recover() {

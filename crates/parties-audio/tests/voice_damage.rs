@@ -283,13 +283,12 @@ fn delay_bound_ms(depth: JitterDepth, path: &Path) -> i64 {
 /// of simulated time, behind a path with jitter: the delay never leaves its
 /// bound, and in the last minute it is where it was after the first.
 ///
-/// A voice talks the way people do, 2 to 4 s at a time with half a second
-/// to a second of quiet in between, and catches up with a slower sender in
-/// those pauses. Over a long stretch without a pause it would not: the
-/// cushion of its pre-buffer runs out, and every packet the jitter delays
-/// past its frame is lost, as in the C++ (`parties_audio::jitter`,
-/// "Known weaknesses kept from the C++"). The sound of a stream has no
-/// pauses, and primes again by itself.
+/// A voice talks the way people do, 2 to 4 s at a time with half a second to a
+/// second of quiet in between, and catches up with a slower sender in those
+/// pauses. Over a long stretch without a pause it would not: the cushion of
+/// its pre-buffer runs out, and every packet the jitter delays past its frame
+/// is lost (`parties_audio::jitter`, "Known weaknesses of a voice's buffer").
+/// The sound of a stream has no pauses, and primes again by itself.
 fn the_playout_does_not_drift(depth: JitterDepth, drift_ppm: i64) {
     let dtx = (depth == JitterDepth::VOICE).then_some((100, 25));
     let path = Path {

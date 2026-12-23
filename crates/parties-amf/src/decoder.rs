@@ -1,9 +1,8 @@
 //! A low-latency hardware decoder session for H.264, HEVC and AV1.
 //!
-//! [`Decoder`] is the port of the AMF part of `AmfDecoder`
-//! (`encdec/src/amd/amf_decoder.cpp`): it configures the decoder component of
-//! a codec for a stream without frame reordering and runs the submit and
-//! query loop with the state handling of [`decode_state`](crate::decode_state).
+//! [`Decoder`] configures the decoder component of a codec for a stream
+//! without frame reordering and runs the submit and query loop with the state
+//! handling of [`decode_state`](crate::decode_state).
 //!
 //! Decoded pictures come out as [`Surface`]s in the memory of the context: on
 //! a Direct3D 11 context they are NV12 textures, which

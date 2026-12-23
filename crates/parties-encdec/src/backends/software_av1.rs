@@ -1,10 +1,8 @@
-//! Software AV1 decoding. Port of `encdec/src/dav1d/dav1d_decoder.{h,cpp}`
-//! on `rav1d`, the Rust port of dav1d.
+//! Software AV1 decoding on `rav1d`, the Rust port of dav1d.
 //!
 //! # Why `rav1d`
 //!
-//! The C++ links dav1d. The choices in Rust, as they stood when this was
-//! written:
+//! The choices, as they stood when this was written:
 //!
 //! | Crate | Licence | Builds with cargo alone | Verdict |
 //! |---|---|---|---|
@@ -28,7 +26,7 @@
 //! 1080p content, release build): a delta frame took about 26 ms without
 //! the assembly and about 8 ms with it; a keyframe 71 ms and 27 ms.
 //!
-//! # What is the same as the C++
+//! # The decoder
 //!
 //! - The thread count: about half of the machine's hardware threads,
 //!   between 4 and 16 ([`decode_threads`]).
@@ -41,20 +39,15 @@
 //!   reserved type, or a frame before any sequence header, is skipped as
 //!   the AV1 syntax says, without a picture and without an error.
 //!
-//! # What differs, on purpose
-//!
-//! - **Pictures are copied out.** The C++ hands the callback pointers into
-//!   the decoder's picture. Here a picture becomes an owned
-//!   [`I420Frame`], so no pointer of the decoder leaves this file.
-//! - **Only 8-bit 4:2:0 comes out.** The C++ would pass the 16-bit planes
-//!   of a 10-bit stream on as if they were bytes. Here such a stream is
-//!   [`DecodeError::UnsupportedFormat`]; without the assembly, 10-bit
-//!   decoding is not even compiled in.
+//! - **Pictures are copied out.** A picture becomes an owned [`I420Frame`], so
+//!   no pointer of the decoder leaves this file.
+//! - **Only 8-bit 4:2:0 comes out.** A 10-bit stream is
+//!   [`DecodeError::UnsupportedFormat`]; without the assembly, 10-bit decoding
+//!   is not even compiled in.
 //! - **A frame size limit.** The decoder refuses a bitstream that announces
-//!   more than [`MAX_FRAME_PIXELS`] pixels; the C++ sets no limit.
-//! - **An error while draining is reported.** The C++ stops draining at any
-//!   result other than success and still returns `true`. Here a result
-//!   other than "nothing more" is a [`DecodeError`].
+//!   more than [`MAX_FRAME_PIXELS`] pixels.
+//! - **An error while draining is reported**: a result other than "nothing
+//!   more" is a [`DecodeError`].
 //! - **The decoder does not log.** dav1d writes to standard error by
 //!   default, and what it writes is driven by what a peer sends. The error
 //!   value carries the status code instead.
@@ -155,8 +148,7 @@ struct Context(Dav1dContext);
 unsafe impl Send for Context {}
 
 impl Context {
-    /// Opens a decoder with the settings of the C++ `Dav1dDecoder::init`,
-    /// and a limit on the pixels of a frame.
+    /// Opens a decoder with a limit on the pixels of a frame.
     fn open(threads: u32, max_frame_pixels: u32) -> Result<Self, CreateError> {
         let mut settings = MaybeUninit::<Dav1dSettings>::uninit();
         // SAFETY: `settings` is valid to write a `Dav1dSettings` to, which
@@ -223,10 +215,9 @@ impl Context {
 impl Drop for Context {
     fn drop(&mut self) {
         let mut context = Some(self.0);
-        // SAFETY: `context` is valid to read from and write to, and holds
-        // a context from `dav1d_open` that has not been closed: this is
-        // the only place that closes it, and it runs once. Closing also
-        // flushes, as the C++ destructor does.
+        // SAFETY: `context` is valid to read from and write to, and holds a
+        // context from `dav1d_open` that has not been closed: this is the only
+        // place that closes it, and it runs once. Closing also flushes.
         #[allow(unsafe_code)]
         unsafe {
             dav1d_close(Some(NonNull::from(&mut context)));
@@ -365,7 +356,7 @@ impl Drop for Picture {
     }
 }
 
-/// The software AV1 decoder (`Dav1dDecoder`).
+/// The software AV1 decoder.
 ///
 /// It decodes on its own threads ([`decode_threads`]) and outputs
 /// [`Surface::I420`](crate::frame::Surface::I420) frames. It holds at most
@@ -378,8 +369,8 @@ pub struct SoftwareAv1Decoder {
 }
 
 impl SoftwareAv1Decoder {
-    /// Makes a decoder for `config` (`Dav1dDecoder::init`). The size in
-    /// the configuration is not used: the decoder follows the bitstream.
+    /// Makes a decoder for `config`. The size in the configuration is not
+    /// used: the decoder follows the bitstream.
     ///
     /// # Errors
     ///
@@ -420,8 +411,8 @@ impl SoftwareAv1Decoder {
         self.dropped_frames
     }
 
-    /// Moves every picture the decoder has ready into the pending queue
-    /// (`Dav1dDecoder::drain`). Returns how many there were.
+    /// Moves every picture the decoder has ready into the pending queue.
+    /// Returns how many there were.
     fn drain(&mut self) -> Result<usize, DecodeError> {
         let mut drained = 0;
         loop {

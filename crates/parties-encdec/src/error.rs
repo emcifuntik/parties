@@ -1,14 +1,8 @@
 //! The errors of the crate.
 //!
-//! The C++ interfaces return `bool` and keep the reason in a log line and
-//! in side flags (`Decoder::context_lost`). Here the reason is the value:
-//!
-//! | C++ | Here |
-//! |---|---|
-//! | A backend's `init` returns `false` | [`CreateError`] |
-//! | `Encoder::encode` returns `false` | [`EncodeError`] |
-//! | `Decoder::decode` returns `false` | [`DecodeError`]; [`DecodeError::recovery`] says what the caller does next |
-//! | `Decoder::context_lost()` | [`DecodeError::DeviceLost`], [`EncodeError::DeviceLost`], [`CreateError::DeviceLost`] |
+//! [`CreateError`] says why a backend could not be made, [`EncodeError`] and
+//! [`DecodeError`] why a frame failed; [`DecodeError::recovery`] says what the
+//! caller does next. A lost device is a variant of each.
 //!
 //! A lost device (a driver reset, a GPU taken away by a full-screen game, a
 //! timeout of the driver) is an ordinary value here. No backend panics on
@@ -117,9 +111,8 @@ pub enum EncodeError {
         /// The kind of surface it was given.
         kind: SurfaceKind,
     },
-    /// The frame is not of the size the encoder was made for. A change of
-    /// size is a new encoder; the pipeline makes one (the C++ re-creates
-    /// the encoder when the capture size changes, too).
+    /// The frame is not of the size the encoder was made for. A change of size
+    /// is a new encoder; the pipeline makes one.
     #[error("{backend} encodes {expected_width}x{expected_height}, the frame is {width}x{height}")]
     FrameSize {
         /// The backend.
@@ -149,14 +142,14 @@ impl EncodeError {
 
 /// Why an access unit was not decoded.
 ///
-/// Every variant means what `false` from the C++ `Decoder::decode` meant:
-/// the access unit was dropped or decoded with missing references, so the
-/// frames after it, up to the next keyframe, would show corruption or
-/// nothing. [`recovery`](Self::recovery) says what to do about it.
+/// Every variant means that the access unit was dropped or decoded with
+/// missing references, so the frames after it, up to the next keyframe, would
+/// show corruption or nothing. [`recovery`](Self::recovery) says what to do
+/// about it.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum DecodeError {
-    /// The device is lost (`context_lost()` in C++).
+    /// The device is lost.
     #[error("{backend}: the device is lost")]
     DeviceLost {
         /// The backend.

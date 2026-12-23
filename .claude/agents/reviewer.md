@@ -37,7 +37,8 @@ files (`cargo fmt` without `--check` is forbidden), no commits. If something nee
 - **Security.** A permission the server does not check, a secret or something personal in a log or a message, text of
   a peer that is interpreted instead of shown.
 - **Architecture.** The engine, protocol and server crates free of lurq, window and GPU types; what the user does is a
-  `Command`; a rule of the server written once; `unsafe` only in the platform crates; no compatibility with 1.x.
+  `Command`; a rule of the server written once; `unsafe` only in the platform crates; no compatibility with
+  anything older than 2.0.
 - **Clean code.** The mechanical limits (150 characters per line, 600 lines per file) and every judgment rule in
   `clean-code.md`. A file split at an arbitrary line just to get under 600 is a finding too.
 - **Tests.** Does each new test fail if the behaviour were broken? Are the cases the brief names covered? Are

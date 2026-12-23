@@ -6,16 +6,13 @@
 //!
 //! # A share and its generations
 //!
-//! Starting a share takes two steps that both take time and that the user
-//! can overtake: the server gives the track (`PublishTrack`), then the
-//! source and the pipeline start on a thread of their own (a capture may
-//! take seconds to open). Every start has a generation, and what comes
-//! back from a step names the generation it belongs to. A result of a
-//! generation that is over (the user stopped, the room changed, the
-//! connection ended) is stale: its track is withdrawn, its pipeline
-//! dropped. This is the start job of the C++ client
-//! (`ScreenShareStartJob`, `client/src/windows/app.cpp`), which compares
-//! the capture and the channel a result belongs to with the current ones.
+//! Starting a share takes two steps that both take time and that the user can
+//! overtake: the server gives the track (`PublishTrack`), then the source and
+//! the pipeline start on a thread of their own (a capture may take seconds to
+//! open). Every start has a generation, and what comes back from a step names
+//! the generation it belongs to. A result of a generation that is over (the
+//! user stopped, the room changed, the connection ended) is stale: its track
+//! is withdrawn, its pipeline dropped.
 //!
 //! ```text
 //!            begin            track given            pipeline runs

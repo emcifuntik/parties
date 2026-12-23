@@ -1,13 +1,11 @@
 //! Scriptable peers: a publisher and a viewer.
 //!
-//! Both are what `tests/video_network_test.cpp` and
-//! `tests/voice_congestion_test.cpp` put on the two ends of the C++ server,
-//! on the logic of `parties-media`:
+//! Both stand on the logic of `parties-media`:
 //!
 //! - A [`Publisher`] sends voice (50 datagrams a second, sized like Opus)
 //!   and synthetic video: one stream per frame, admitted and sized by a
 //!   `VideoSendController` that is fed with the connection's statistics.
-//!   Its "encoder" is the constant-bitrate model of the C++ test: every
+//!   Its "encoder" is the constant-bitrate model: every
 //!   frame is `bitrate / fps` bytes, a keyframe three frames' worth, and
 //!   keyframes come on request with a cooldown of one second.
 //! - A [`Viewer`] runs the receive router (reorder buffers, paced keyframe
@@ -62,23 +60,20 @@ pub const VOICE_INTERVAL_US: i64 = 20_000;
 /// frame of 20 ms at 32 kbit/s.
 pub const DEFAULT_VOICE_PAYLOAD: usize = 80;
 
-/// The frame rate of the synthetic video: 60, as in
-/// `tests/video_network_test.cpp`.
+/// The frame rate of the synthetic video.
 pub const VIDEO_FPS: u32 = 60;
 
-/// The smallest synthetic frame, in bytes (`std::max(size_t{200}, ...)` in
-/// `Sharer::run`).
+/// The smallest synthetic frame, in bytes.
 pub const MIN_FRAME_BYTES: usize = 200;
 
 /// How many frames' worth of bytes a keyframe of the encoder model has.
 pub const KEYFRAME_FRAMES: usize = 3;
 
-/// How often the publisher reads the connection's statistics, in
-/// microseconds: 50 ms, as `Sharer::run`.
+/// How often the publisher reads the connection's statistics, in microseconds:
+/// 50 ms.
 pub const STATS_INTERVAL_US: i64 = 50_000;
 
-/// How often a viewer ticks its receive router, in microseconds: 5 ms, as
-/// the ticker of the C++ `Viewer`.
+/// How often a viewer ticks its receive router, in microseconds: 5 ms.
 pub const VIEWER_TICK_US: i64 = 5_000;
 
 /// How often a viewer tells its router the round-trip time, in
@@ -199,10 +194,9 @@ pub struct PingLog {
     pub outstanding_since_us: Option<i64>,
 }
 
-/// Probes a control stream with one request at a time, the next one
-/// `interval` after the last was sent or as soon as that one is answered,
-/// whichever is later: the keep-alive ping of the C++ client. Dropping it
-/// stops the probing.
+/// Probes a control stream with one request at a time, the next one `interval`
+/// after the last was sent or as soon as that one is answered, whichever is
+/// later: the keep-alive ping of a client. Dropping it stops the probing.
 #[derive(Debug)]
 pub struct Pinger {
     log: Arc<Mutex<PingLog>>,
@@ -504,8 +498,8 @@ impl Publisher {
         Ok(())
     }
 
-    /// Zeroes the counters a measurement starts from: frames sent,
-    /// admission skips, forced keyframes (`Sharer::reset_counters`).
+    /// Zeroes the counters a measurement starts from: frames sent, admission
+    /// skips, forced keyframes.
     pub fn reset_counters(&self) {
         self.shared.frames_sent.store(0, Ordering::Relaxed);
         self.shared.admission_skips.store(0, Ordering::Relaxed);
@@ -593,8 +587,7 @@ fn stats_sample(shared: &PublisherShared) -> ConnectionStatsSample {
     }
 }
 
-/// The capture, encode and send loop of the synthetic video
-/// (`Sharer::run`, `tests/video_network_test.cpp`).
+/// The capture, encode and send loop of the synthetic video.
 async fn video_loop(shared: Arc<PublisherShared>, track: TrackId, target_bps: u32) {
     let interval_us = i64::from(1_000_000 / VIDEO_FPS);
     let keyframe_interval_us = i64::from(VIDEO_KEYFRAME_INTERVAL_MS) * 1000;
@@ -994,7 +987,7 @@ impl VideoReceiveSink<Bytes> for RouterOutput<'_> {
     }
 }
 
-/// The decoder model of the C++ `Viewer`: a keyframe always decodes, a
+/// The decoder model of the [`Viewer`]: a keyframe always decodes, a
 /// delta frame only right after the frame before it.
 #[derive(Default)]
 struct DecoderModel {

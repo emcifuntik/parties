@@ -1,5 +1,5 @@
 //! The NVDEC decoder on Windows. See the [parent module](super) for its two
-//! output paths and where it differs from the C++.
+//! output paths.
 
 use core::fmt;
 use std::sync::Arc;

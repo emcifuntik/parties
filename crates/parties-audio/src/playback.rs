@@ -1,6 +1,5 @@
-//! The playback chain: audio packets in, stereo frames for the speakers
-//! out. A port of `AudioEngine::process_playback`
-//! (`client/src/audio_engine.cpp`) as a plain value.
+//! The playback chain: audio packets in, stereo frames for the speakers out,
+//! as a plain value.
 //!
 //! ```text
 //! packets -> jitter buffer and decoder per track -> voice mix (mono, make-up gain)
@@ -21,32 +20,28 @@
 //!
 //! The chain owns no device, thread or clock. Whoever drives it pushes the
 //! packets that arrived and asks for the frames the device will need next;
-//! each 20 ms of output asked for is one tick of every jitter buffer, as in
-//! the C++, where the playback callback pulled the mixers.
+//! each 20 ms of output asked for is one tick of every jitter buffer.
 //!
-//! # Where this differs from the C++
+//! # What is mixed
 //!
 //! - The auxiliary mix may be stereo.
-//! - The cues are a source of this chain; the C++ played them on a device
-//!   of their own. They are heard while deafened.
-//! - The sound of watched streams (`StreamAudioPlayer`, which played it
-//!   past the mixers) is a third mix of this chain ([`MixKind::Stream`]):
-//!   stereo, with no make-up gain, no normalisation and a deeper jitter
-//!   buffer, one source per stream where the C++ had one for all. It is
-//!   in the reference of echo cancellation like everything else here, and
-//!   silent while deafened. What it has queued is thrown away when the
-//!   listener is deafened or undeafened and when the output device
-//!   changes ([`PlaybackChain::forget_stream_sound`]): a film does not go
-//!   on with sound from before a pause, and its playhead names no moment
-//!   from before it. A stream whose packets say when they were
-//!   captured (`AudioFlags::CAPTURE_CLOCK`) has a playhead
-//!   ([`PlaybackChain::stream_playheads`]): the pictures of the stream
-//!   are timed by it ([`crate::stream_clock`]).
-//! - Normalisation works on blocks of at most 10 ms; the C++ worked on
-//!   whatever the device callback asked for.
+//! - The cues are a source of this chain. They are heard while deafened.
+//! - The sound of watched streams is a third mix of this chain
+//!   ([`MixKind::Stream`]): stereo, with no make-up gain, no normalisation and
+//!   a deeper jitter buffer, one source per stream. It is in the reference of
+//!   echo cancellation like everything else here, and silent while deafened.
+//!   What it has queued is thrown away when the listener is deafened or
+//!   undeafened and when the output device changes
+//!   ([`PlaybackChain::forget_stream_sound`]): a film does not go on with
+//!   sound from before a pause, and its playhead names no moment from before
+//!   it. A stream whose packets say when they were captured
+//!   (`AudioFlags::CAPTURE_CLOCK`) has a playhead
+//!   ([`PlaybackChain::stream_playheads`]): the pictures of the stream are
+//!   timed by it ([`crate::stream_clock`]).
+//! - Normalisation works on blocks of at most 10 ms.
 //! - A packet marked as end-to-end encrypted is dropped, as
-//!   `docs/rust-rewrite/03-protocol-v2.md` section 6.1 requires of a
-//!   receiver without a key.
+//!   `docs/rust-rewrite/03-protocol-v2.md` section 6.1 requires of a receiver
+//!   without a key.
 //!
 //! # The two tests of the settings page
 //!
@@ -89,8 +84,7 @@ use crate::level::rms;
 use crate::mixer::{MixerConfig, MixerPush, VoiceMixer};
 use crate::sounds::{CuePlayer, SoundBank};
 
-/// The normalisation target of a new client, as a slider position
-/// (`normalize_target_{0.8f}`).
+/// The normalisation target of a new client, as a slider position.
 pub const DEFAULT_NORMALIZE_TARGET: f32 = 0.8;
 
 /// How fast the normalisation gain follows the level, per block
@@ -221,7 +215,7 @@ pub struct PlaybackChain {
     deafened: bool,
     normalize_enabled: bool,
     normalize_target: f32,
-    /// The smoothed normalisation gain (`current_gain_`).
+    /// The smoothed normalisation gain.
     normalize_gain: f32,
     voice_block: [f32; FRAME_SIZE],
     aux_block: [f32; FRAME_SIZE * 2],
@@ -324,7 +318,7 @@ impl PlaybackChain {
     /// The stream mix forgets what it holds when this changes
     /// ([`PlaybackChain::forget_stream_sound`]): a film must not go on
     /// with what was queued before the pause. The voice and auxiliary
-    /// mixes keep theirs, as in the C++.
+    /// mixes keep theirs.
     pub fn set_deafened(&mut self, deafened: bool) {
         if deafened != self.deafened {
             self.forget_stream_sound();
@@ -349,10 +343,9 @@ impl PlaybackChain {
         self.deafened
     }
 
-    /// Turns the normalisation of the voice mix on or off and sets its
-    /// target as a slider position between 0 and 1
-    /// (`set_normalize_enabled`, `set_normalize_target`). A target that is
-    /// not a number is ignored.
+    /// Turns the normalisation of the voice mix on or off and sets its target
+    /// as a slider position between 0 and 1. A target that is not a number is
+    /// ignored.
     pub fn set_normalize(&mut self, enabled: bool, target: f32) {
         self.normalize_enabled = enabled;
         if let Some(target) = clamp_position(target, 1.0) {

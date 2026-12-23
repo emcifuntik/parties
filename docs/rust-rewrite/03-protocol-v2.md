@@ -538,10 +538,6 @@ as any other.
 ### 6.4 Flow control rules carried over from 1.4
 
 These are ported unchanged, with their tests (`parties-media`).
-`docs/video-pipeline.md`, "Transport and latency", is the description of the
-C++ as it is. `docs/protocol.md` section 7 describes the framing, but an
-earlier state of the publisher's adaptation, of the server's threshold and of
-the reorder buffer's bounds.
 
 - Publisher: admission before encode and bitrate adaptation
   (`VideoSendController`). A standing queue of outstanding bytes or a high

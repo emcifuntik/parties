@@ -12,16 +12,15 @@
 //!
 //! The send controller counts a frame's bytes as outstanding from the moment
 //! it is handed over until the transport reports that the peer acknowledged
-//! all of the stream's data (section 6.4 of the same document). That report
-//! is the [`FrameCompletion`] that travels inside the frame: the transport
+//! all of the stream's data (section 6.4 of the same document). That report is
+//! the [`FrameCompletion`] that travels inside the frame: the transport
 //! resolves it exactly once, with [`FrameCompletion::delivered`] when the
-//! stream was acknowledged, with [`FrameCompletion::refused`] when the
-//! server stopped it for a limit of the publisher's roles, and with
+//! stream was acknowledged, with [`FrameCompletion::refused`] when the server
+//! stopped it for a limit of the publisher's roles, and with
 //! [`FrameCompletion::failed`] when it was lost otherwise (reset, shed, the
 //! connection gone). Dropping it unresolved counts as a failure, so a
 //! transport cannot leave the count too high by losing a frame. A failure
-//! makes the next frame a keyframe, as the C++ `send_video_frame` does on a
-//! send that did not go out; a refusal is answered with a hold and one
+//! makes the next frame a keyframe; a refusal is answered with a hold and one
 //! keyframe ([`crate::refusal`]).
 //!
 //! # Copies

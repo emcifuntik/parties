@@ -1,16 +1,13 @@
 //! What a viewer saw and heard, as numbers.
 //!
-//! Pure functions over recorded arrival times. The video numbers are those
-//! of `Viewer::report` in `tests/video_network_test.cpp`, computed the same
-//! way, so that a result here can be held against a threshold there.
+//! Pure functions over recorded arrival times.
 
 /// How many samples a [`Samples`] keeps. More are counted and dropped: ten
 /// minutes of 60 frames a second fit.
 pub const MAX_SAMPLES: usize = 36_000;
 
-/// The value at fraction `p` of the sorted `values`: `percentile` of the
-/// C++ tests, which takes the element at `p * (n - 1)`, rounded down. 0 for
-/// no values.
+/// The value at fraction `p` of the sorted `values`: the element at `p * (n -
+/// 1)`, rounded down. 0 for no values.
 #[must_use]
 pub fn percentile(values: &[i64], p: f64) -> i64 {
     let mut sorted = values.to_vec();
@@ -18,7 +15,7 @@ pub fn percentile(values: &[i64], p: f64) -> i64 {
     let Some(last) = sorted.len().checked_sub(1) else {
         return 0;
     };
-    // Truncation is the C++ conversion; a fraction outside 0..=1 saturates.
+    // A fraction outside 0..=1 saturates.
     let index = (p * last as f64) as usize;
     sorted.get(index.min(last)).copied().unwrap_or(0)
 }
@@ -107,8 +104,7 @@ pub struct DecodedFrame {
     pub latency_us: i64,
 }
 
-/// What a viewer saw of a video track in an interval (`Viewer::Report`,
-/// `tests/video_network_test.cpp`).
+/// What a viewer saw of a video track in an interval.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VideoReport {
     /// Frames the decoder could use per second.

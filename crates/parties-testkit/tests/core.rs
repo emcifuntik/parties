@@ -351,7 +351,7 @@ fn the_shadow_follows_the_transport_when_it_drops_the_oldest() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn the_percentile_is_the_one_of_the_cpp_tests() {
+fn the_percentile_is_the_element_at_the_fraction_rounded_down() {
     assert_eq!(percentile(&[], 0.95), 0);
     assert_eq!(percentile(&[7], 0.95), 7);
     let values: Vec<i64> = (1..=100).rev().collect();

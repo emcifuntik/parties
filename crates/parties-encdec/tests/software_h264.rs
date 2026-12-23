@@ -1,9 +1,7 @@
 //! The software H.264 backend (`backends::openh264`) on synthetic pictures
-//! made in the test: encoded, decoded back and compared by PSNR, across
-//! sizes, a scene cut, a bitrate change and forced keyframes; and the
-//! decoder fed broken streams. The C++ backend has no tests of its own;
-//! these are written from its behaviour and from the requirements its
-//! comments state.
+//! made in the test: encoded, decoded back and compared by PSNR, across sizes,
+//! a scene cut, a bitrate change and forced keyframes; and the decoder fed
+//! broken streams.
 
 #![cfg(feature = "software-h264")]
 

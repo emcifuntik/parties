@@ -75,7 +75,7 @@ impl Inner {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Feeds the frames that meet a request (`feed_pending_input`).
+    /// Feeds the frames that meet a request.
     fn feed<'a>(&'a self, mut state: MutexGuard<'a, State>) {
         if !state.feed.begin_feeding() {
             return;
@@ -109,15 +109,13 @@ impl Inner {
         if self.force_keyframe.swap(false, Ordering::AcqRel)
             && let Some(api) = &self.codec_api
         {
-            // A refusal is what the C++ logs; the frame goes out as a
-            // delta frame.
+            // After a refusal the frame goes out as a delta frame.
             let _ = com::set_u32(&api.0, &CODECAPI_AVEncVideoForceKeyFrame, 1);
         }
     }
 
-    /// Up to `max` calls of `ProcessOutput` (`collect_output`); `None`
-    /// collects until the transform needs more input, at most
-    /// [`MAX_QUEUED_OUTPUTS`] calls.
+    /// Up to `max` calls of `ProcessOutput`; `None` collects until the
+    /// transform needs more input, at most [`MAX_QUEUED_OUTPUTS`] calls.
     fn collect(&self, max: Option<usize>) {
         let mut data = Vec::new();
         let mut filtered = Vec::new();
@@ -128,9 +126,8 @@ impl Inner {
             calls += 1;
             let mut buffers = [MFT_OUTPUT_DATA_BUFFER::default()];
             let mut status = 0_u32;
-            // SAFETY: a live transform; the buffer array and status are
-            // valid for the call. The transform provides the sample (the
-            // C++ passes none in either).
+            // SAFETY: a live transform; the buffer array and status are valid
+            // for the call. The transform provides the sample.
             #[allow(unsafe_code)]
             let result = unsafe {
                 self.transform
@@ -194,7 +191,7 @@ impl Inner {
     }
 }
 
-/// The loop of the asynchronous transform's events (`encoder_loop`).
+/// The loop of the asynchronous transform's events.
 fn event_loop(inner: &Inner, events: &IMFMediaEventGenerator) {
     loop {
         // SAFETY: a live event generator; a blocking wait, ended by an
@@ -228,8 +225,8 @@ fn event_loop(inner: &Inner, events: &IMFMediaEventGenerator) {
     inner.changed.notify_all();
 }
 
-/// The video processor that turns the caller's BGRA textures into NV12
-/// of the encoded size (`create_color_converter`).
+/// The video processor that turns the caller's BGRA textures into NV12 of the
+/// encoded size.
 struct Converter {
     transform: Shared<IMFTransform>,
 }
@@ -252,8 +249,8 @@ impl Converter {
         // types are live.
         #[allow(unsafe_code)]
         unsafe {
-            // The C++ does not check this one either: a converter without
-            // the manager fails at the first frame.
+            // Not checked: a converter without the manager fails at the first
+            // frame.
             let _ =
                 transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize);
             transform
@@ -625,8 +622,7 @@ fn unlock_async(transform: &IMFTransform) -> bool {
     }
 }
 
-/// The device manager, the codec properties and the media types
-/// (`configure_encoder`).
+/// The device manager, the codec properties and the media types.
 fn configure(
     transform: &IMFTransform,
     manager: &IMFDXGIDeviceManager,
@@ -641,7 +637,7 @@ fn configure(
         unsafe { transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize) };
     let rate_control = make_stream_cbr_rate_control(config.bitrate, config.fps);
     if let Some(api) = codec_api {
-        // Refusals are warnings in C++: the encoder runs with its default.
+        // Refusals are ignored: the encoder runs with its default.
         let _ = com::set_bool(api, &CODECAPI_AVLowLatencyMode, true);
         let _ = com::set_u32(
             api,

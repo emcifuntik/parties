@@ -1,22 +1,17 @@
 //! The media-transport logic of Parties 2.0.
 //!
-//! A faithful port of the pure media-transport logic of the C++ client and
-//! server (`docs/rust-rewrite/10-migration-plan.md` section 4). This
-//! behaviour was tuned against real networks, so it is ported, not
-//! reinvented: the same decisions for the same inputs, the same constants,
-//! and the C++ tests carried over case by case
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.4;
-//! `docs/video-pipeline.md`, "Transport and latency", describes the C++).
+//! The rules are in `docs/rust-rewrite/03-protocol-v2.md` section 6.4. They
+//! were tuned against real networks.
 //!
-//! | Module | C++ unit | What it holds |
-//! |---|---|---|
-//! | [`video_common`] | `common/include/parties/video_common.h` | Wrap-safe sequence comparison, bitrate and keyframe constants |
-//! | [`datagram_backlog`] | `common/include/parties/datagram_backlog.h` | The gate that keeps real-time datagrams from piling up in the send queue |
-//! | [`video_backlog`] | `common/include/parties/video_backlog.h` | The server's per-viewer byte budget and forwarding gate; token bucket, rate estimator, coalescer |
-//! | [`video_frame_reorder`] | `video_frame_reorder.h`, `common/src/video_frame_reorder.cpp` | The reorder buffer for frames of per-frame streams |
-//! | [`video_playout`] | `video_playout.h`, `common/src/video_playout.cpp` | The playout (jitter) clock |
-//! | [`video_receive_router`] | `video_receive_router.h`, `common/src/video_receive_router.cpp` | The viewer's reorder buffers, keyframe-request pacing and playout queue |
-//! | [`video_send_controller`] | `video_send_controller.h`, `common/src/video_send_controller.cpp` | The publisher's admission and bitrate adaptation |
+//! | Module | What it holds |
+//! |---|---|
+//! | [`video_common`] | Wrap-safe sequence comparison, bitrate and keyframe constants |
+//! | [`datagram_backlog`] | The gate that keeps real-time datagrams from piling up in the send queue |
+//! | [`video_backlog`] | The server's per-viewer byte budget and forwarding gate; token bucket, rate estimator, coalescer |
+//! | [`video_frame_reorder`] | The reorder buffer for frames of per-frame streams |
+//! | [`video_playout`] | The playout (jitter) clock |
+//! | [`video_receive_router`] | The viewer's reorder buffers, keyframe-request pacing and playout queue |
+//! | [`video_send_controller`] | The publisher's admission and bitrate adaptation |
 //!
 //! The voice mixer and its jitter buffers are in `parties-audio`, next to the
 //! decoder they feed.
@@ -30,10 +25,9 @@
 //!   clock in microseconds, as an `i64`. All readings given to one value
 //!   come from the same clock. Any reading is an ordinary instant, 0 and
 //!   negative ones included.
-//! - **No threads, locks or atomics.** Every type is owned by its caller
-//!   and mutated through `&mut self`. Where the C++ type was shared
-//!   between threads, the module documentation says who called what, and
-//!   the locking, or better the single owning task, is the caller's.
+//! - **No threads, locks or atomics.** Every type is owned by its caller and
+//!   mutated through `&mut self`: the locking, or better the single owning
+//!   task, is the caller's.
 //! - **No I/O and no logging.** What a type decides goes to a sink the
 //!   caller passes in ([`ReorderSink`], [`VideoReceiveSink`]) or comes back
 //!   as the return value.
@@ -41,41 +35,19 @@
 //!   is `unsafe`.
 //! - **Bounded.** Every queue has a bound that is checked as it grows; the
 //!   module documentation of each type says what allocates and when.
-//!
-//! # Where the port differs from the C++ on purpose
-//!
-//! For every input the C++ tests cover, and for every input within the
-//! contract of the C++ (a clock that reads neither 0 nor less, arithmetic
-//! that does not overflow), the decisions are the same. The differences
-//! are outside that contract:
-//!
-//! - **"Never" is an `Option`, not a time.** The C++ uses a clock reading
-//!   of 0 (and -1 in one place) for "never happened" or "no deadline", and
-//!   so needs a clock that never reads that value
-//!   (`server/src/server.cpp`: "which steady_clock never yields"). Here
-//!   such state is an `Option`, so a clock may start at 0.
-//! - **Arithmetic that is undefined in C++ is defined here.** Signed
-//!   overflow of times and byte counts saturates. A conversion from a
-//!   floating-point number that does not fit the integer saturates, and
-//!   one from a value that is not a number gives 0. Unsigned counters wrap,
-//!   as they do in C++.
-//! - **1.4 wire details are the 2.0 ones.** A stream is named by its
-//!   [`TrackId`](parties_proto::ids::TrackId), not by a user id with the
-//!   source packed into its top bits. The frame header is the 16-byte
-//!   [`VideoFrameHeader`](parties_proto::media::VideoFrameHeader), in
-//!   which the capture time is always present.
-//!
-//! Where the C++ does something questionable inside its contract, the port
-//! does the same and the documentation of the item says so.
+//! - **"Never" is an `Option`, not a time.** So a clock may start at 0.
+//! - **Arithmetic is defined for every input.** Signed overflow of times and
+//!   byte counts saturates. A conversion from a floating-point number that
+//!   does not fit the integer saturates, and one from a value that is not a
+//!   number gives 0. Unsigned counters wrap.
 //!
 //! # Tests
 //!
 //! | File in `tests/` | What it holds |
 //! |---|---|
-//! | `datagram_backlog.rs`, `video_backlog.rs`, `video_frame_reorder.rs`, `video_receive_router.rs`, `video_send_controller.rs` | The C++ tests of the same names (`tests/*_test.cpp`), case by case, each under the name of its C++ function; then cases for paths the C++ tests leave uncovered |
+//! | `datagram_backlog.rs`, `video_backlog.rs`, `video_frame_reorder.rs`, `video_receive_router.rs`, `video_send_controller.rs` | The decisions of each type, case by case |
 //! | `properties.rs` | Property tests: wrap-safe sequence comparison, bounds and order of the reorder buffer, limits of the send controller, caps of the gates |
 //! | `extremes.rs` | Nothing panics at the ends of every integer |
-//! | `differential.rs` | The port against the compiled C++, on random scripts. Ignored by default: it needs a driver built from the C++ tree |
 //!
 //! # Example
 //!

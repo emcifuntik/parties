@@ -1,12 +1,12 @@
 //! Pixel conversions the backends do on the CPU. Pure functions over
 //! slices, so that they are tested where no device is.
 //!
-//! | Function | C++ |
+//! | Function | Used by |
 //! |---|---|
-//! | [`bgra_to_i420`] | The BGRA to I420 loop of `OpenH264Encoder::encode` (now BT.709 in the studio range, chroma the mean of its block) |
-//! | [`nv12_to_i420`] | The deinterleaving loop of `MftDecoder::collect_output` |
-//! | [`i420_to_nv12`] | New: the Media Foundation encoder fed from system memory |
-//! | [`pad_i420`] | New: an odd-sized picture handed to an encoder that encodes the even size `create_encoder` rounds up to |
+//! | [`bgra_to_i420`] | The OpenH264 encoder fed with a texture |
+//! | [`nv12_to_i420`] | NV12 pictures handed on as I420 |
+//! | [`i420_to_nv12`] | The Media Foundation encoder fed from system memory |
+//! | [`pad_i420`] | An odd-sized picture handed to an encoder that encodes the even size |
 //!
 //! Every function checks its slices and returns `None` instead of
 //! indexing out of bounds.
@@ -35,14 +35,12 @@ pub const fn nv12_len(width: u32, height: u32) -> usize {
 /// Converts packed BGRA (`stride` bytes from one row to the next) into
 /// I420 in `out`, which must be [`i420_len`] bytes long.
 ///
-/// BT.709 in the studio range, in fixed point
-/// (`Y = ((47 R + 157 G + 16 B + 128) >> 8) + 16`): the matrix every
-/// encoder of the crate is set to and the one a viewer converts back with
-/// (the C++ loop this replaces used BT.601, which a viewer showed with
-/// shifted colours). Each chroma sample is the mean of the pixels of its
-/// 2x2 block (of the one or two there are at an odd edge), as the hardware
-/// encoders make theirs: the top-left pixel alone, which the C++ took,
-/// gives thin coloured text the colour of every other column.
+/// BT.709 in the studio range, in fixed point (`Y = ((47 R + 157 G + 16 B +
+/// 128) >> 8) + 16`): the matrix every encoder of the crate is set to and the
+/// one a viewer converts back with. Each chroma sample is the mean of the
+/// pixels of its 2x2 block (of the one or two there are at an odd edge), as
+/// the hardware encoders make theirs: the top-left pixel alone gives thin
+/// coloured text the colour of every other column.
 ///
 /// `None` when a slice is too short or the stride shorter than a row.
 #[must_use]

@@ -1,10 +1,9 @@
 //! The BIP-39 English word list: 2048 words, sorted, each identified by its
 //! first four letters.
 //!
-//! It is the list of `common/include/parties/bip39_wordlist.h`, which is the
-//! published `english.txt` of BIP-39; a unit test below pins its SHA-256. The
-//! list is used for recovery phrases ([`crate::phrase`]) and for the six words
-//! of a server identity ([`crate::fingerprint`]).
+//! It is the published `english.txt` of BIP-39; a unit test below pins its
+//! SHA-256. The list is used for recovery phrases ([`crate::phrase`]) and for
+//! the six words of a server identity ([`crate::fingerprint`]).
 
 /// Number of words in the list. Each word stands for 11 bits.
 pub const WORD_COUNT: usize = 2048;

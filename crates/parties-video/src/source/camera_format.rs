@@ -1,10 +1,7 @@
-//! Which mode of a camera to open, and the size to deliver: the choice of
-//! `choose_native_format` and `fit_box` in
-//! `client/src/windows/camera_capture.cpp`, as pure functions over a list of
-//! modes, tested on scripted lists.
+//! Which mode of a camera to open, and the size to deliver: pure functions
+//! over a list of modes, tested on scripted lists.
 
-/// How a camera mode is encoded, ranked by the cost of turning it into
-/// frames (`subtype_rank`).
+/// How a camera mode is encoded, ranked by the cost of turning it into frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CameraPixelFormat {
     /// NV12: no conversion.

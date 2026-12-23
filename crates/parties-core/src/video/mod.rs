@@ -40,9 +40,8 @@
 //!   [`SessionState::shares`](crate::SessionState::shares). Frames never
 //!   pass through it: two tasks per connection move them, and the
 //!   pipelines run on threads of their own.
-//! - **One screen and one camera** at a time, as in 1.x and as the
-//!   protocol's kinds have it. The server may allow fewer
-//!   (`max_published_video_tracks`).
+//! - **One screen and one camera** at a time, as the protocol's kinds have it.
+//!   The server may allow fewer (`max_published_video_tracks`).
 //! - **Watching is the user's choice.** Nothing is subscribed to by
 //!   itself; a session watches at most
 //!   [`MAX_WATCHED_STREAMS`](crate::limits::MAX_WATCHED_STREAMS) streams.
@@ -99,7 +98,7 @@
 //!   losing the connection or dropping the engine stops every share, the
 //!   music and every subscription. After a reconnect the session is back
 //!   in its room and lists the streams there; it shares and watches
-//!   nothing until asked again, as in 1.x.
+//!   nothing until asked again.
 
 pub(crate) mod backoff;
 pub mod camera;
@@ -293,9 +292,9 @@ pub struct ShareSettings {
 }
 
 impl ShareSettings {
-    /// A screen share with the defaults of 1.x: the captured size, 60
-    /// frames a second, 2 Mbit/s, AV1 first, with sound. The client shares
-    /// with what its settings say, and those start at a higher bitrate.
+    /// A screen share at the captured size, 60 frames a second, 2 Mbit/s, AV1
+    /// first, with sound. The client shares with what its settings say, and
+    /// those start at a higher bitrate.
     #[must_use]
     pub const fn screen() -> Self {
         Self {
@@ -308,8 +307,8 @@ impl ShareSettings {
         }
     }
 
-    /// The defaults of a camera, as in 1.x: 720 pixels high, 30 frames a
-    /// second, 1.5 Mbit/s, without sound.
+    /// The defaults of a camera: 720 pixels high, 30 frames a second, 1.5
+    /// Mbit/s, without sound.
     #[must_use]
     pub const fn camera() -> Self {
         Self {

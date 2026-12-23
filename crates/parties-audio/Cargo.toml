@@ -18,7 +18,7 @@ publish.workspace = true
 # Those modules alone allow `unsafe_code`; every block in them has a
 # `SAFETY:` comment that states the invariant, and
 # `undocumented_unsafe_blocks` keeps the comment mandatory. Everywhere else
-# in the crate `unsafe` is an error, as before: devices, the codec and the
+# in the crate `unsafe` is an error: devices, the codec and the
 # rings go through safe APIs of dependencies.
 [lints.rust]
 unsafe_code = "deny"
@@ -60,7 +60,7 @@ cpal = "0.18"
 # callback and the audio worker.
 rtrb = "0.4"
 # Raises the priority of the audio worker and of the device callback
-# threads, as `parties::set_current_thread_highest_priority` did.
+# threads.
 thread-priority = "3"
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }

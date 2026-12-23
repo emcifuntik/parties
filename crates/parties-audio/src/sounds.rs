@@ -1,15 +1,13 @@
-//! The cues: the short sounds the client plays when something happens
-//! (`client/src/sound_player.cpp`, `SoundPlayer`).
+//! The cues: the short sounds the client plays when something happens.
 //!
 //! The twelve cues are the files in `sounds/` of the repository, 16-bit
 //! mono at 48 kHz, built into the crate (about 1 MiB) and decoded once
 //! into a [`SoundBank`]. A [`CuePlayer`] plays up to
 //! [`MAX_PLAYING_CUES`] of them at a time into a signal it is given.
 //!
-//! The C++ `SoundPlayer` opened a playback device of its own. Here the
-//! player is one more source of the playback chain
-//! ([`crate::playback::PlaybackChain`]), so the client has one output
-//! stream. Cues have their own volume and are heard while deafened.
+//! The player is one more source of the playback chain
+//! ([`crate::playback::PlaybackChain`]), so the client needs one output stream
+//! only. Cues have their own volume and are heard while deafened.
 
 use std::sync::Arc;
 
@@ -17,11 +15,11 @@ use thiserror::Error;
 
 use crate::constants::{SAMPLE_RATE, VOLUME_MAX_POSITION, clamp_position, volume_position_to_gain};
 
-/// How many cues play at the same time (`kMaxPlaying`). A cue asked for
-/// while all are busy is not played.
+/// How many cues play at the same time. A cue asked for while all are busy is
+/// not played.
 pub const MAX_PLAYING_CUES: usize = 8;
 
-/// A cue (`SoundPlayer::Effect`).
+/// A cue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     /// The microphone was muted.
@@ -135,13 +133,10 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]]))
 }
 
-/// Decodes a WAVE file of 16-bit mono PCM at 48 kHz into samples between
-/// -1 and 1. A data chunk that claims more bytes than the file has is cut
-/// at the end of the file, as the C++ did.
-///
-/// The C++ searched the file for the letters `data`; this walks the chunks
-/// and checks the format, so a file of another format is an error and not
-/// noise.
+/// Decodes a WAVE file of 16-bit mono PCM at 48 kHz into samples between -1
+/// and 1. A data chunk that claims more bytes than the file has is cut at the
+/// end of the file. The chunks are walked and the format is checked, so a file
+/// of another format is an error and not noise.
 pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, WavError> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(WavError::NotWave);
@@ -238,8 +233,8 @@ impl CuePlayer {
         }
     }
 
-    /// Starts a cue (`SoundPlayer::play`). Returns `false` when
-    /// [`MAX_PLAYING_CUES`] cues are playing already: the cue is dropped.
+    /// Starts a cue. Returns `false` when [`MAX_PLAYING_CUES`] cues are
+    /// playing already: the cue is dropped.
     pub fn play(&mut self, cue: Cue) -> bool {
         match self.playing.iter_mut().find(|voice| voice.is_none()) {
             Some(voice) => {
@@ -258,7 +253,7 @@ impl CuePlayer {
         }
     }
 
-    /// The volume of the cues as a slider position (`get_volume`).
+    /// The volume of the cues as a slider position.
     #[must_use]
     pub const fn volume(&self) -> f32 {
         self.volume

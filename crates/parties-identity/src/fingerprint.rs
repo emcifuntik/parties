@@ -4,7 +4,7 @@
 //!
 //! | Form | Example | Used for |
 //! |---|---|---|
-//! | Colon-separated hex ([`Fingerprint`]'s `Display`) | `fe:81:2c:...:38:89`, 95 characters | User identities. Identical to `public_key_fingerprint` of the C++ client, so the fingerprints servers and users know stay valid |
+//! | Colon-separated hex ([`Fingerprint`]'s `Display`) | `fe:81:2c:...:38:89`, 95 characters | User identities |
 //! | Six words ([`SixWords`]) | `write annual again trap regular infant` | Server identities (`docs/rust-rewrite/04-connection-security.md` section 4) |
 //!
 //! # The six words
@@ -65,8 +65,8 @@ pub enum FingerprintError {
 
 /// The SHA-256 of a public key.
 ///
-/// `Display` writes the 1.x form: 32 lowercase hex pairs separated by
-/// colons. `FromStr` reads it back and also accepts uppercase digits.
+/// `Display` writes 32 lowercase hex pairs separated by colons. `FromStr`
+/// reads it back and also accepts uppercase digits.
 ///
 /// ```
 /// use parties_identity::{Fingerprint, SigningKey};

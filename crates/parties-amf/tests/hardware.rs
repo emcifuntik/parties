@@ -51,9 +51,8 @@ const KEYFRAME_INTERVAL: u32 = FPS * 120;
 const FRAME_DURATION: i64 = 10_000_000 / FPS as i64;
 const AMD_VENDOR_ID: u32 = 0x1002;
 
-/// The rate policy of the C++ encoder (`encdec/include/encdec/rate_control.h`):
-/// constant bitrate with a VBV buffer of two frame intervals, not below
-/// 50 kbit.
+/// The rate policy of a stream: constant bitrate with a VBV buffer of two
+/// frame intervals, not below 50 kbit.
 fn stream_rate(bitrate: u32) -> RateControl {
     RateControl::cbr(bitrate, (2 * (bitrate / FPS)).max(50_000))
 }
@@ -1049,7 +1048,7 @@ fn amd_device() -> Option<ID3D11Device> {
         device
     }
 }
-/// The path of the C++ client: the application owns the Direct3D 11 device,
+/// The application owns the Direct3D 11 device,
 /// created on the AMD adapter, and AMF works on it.
 #[test]
 #[ignore = "needs an AMD GPU"]

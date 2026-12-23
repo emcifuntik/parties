@@ -1,12 +1,6 @@
-//! The viewer's receive router and the playout clock. Port of
-//! `tests/video_receive_router_test.cpp`: one test per C++ test function,
-//! with the same frames, times and expectations. The name of the C++
-//! function is above each test.
-//!
-//! The C++ router owns a playout thread; these tests, like the C++ ones,
-//! switch it off (`playout: false`) and are about routing and pacing. The
-//! part of the playout loop that is logic, which frames are due and when to
-//! look again, is `poll_playout` here and has its own tests at the end.
+//! The viewer's receive router and the playout clock. The tests about routing
+//! and pacing switch playout off (`playout: false`); which frames are due and
+//! when to look again is `poll_playout`, with its own tests at the end.
 
 mod common;
 
@@ -20,19 +14,17 @@ use parties_proto::media::VideoFrameHeader;
 
 const T0: i64 = 10_000_000;
 
-/// The C++ tests name the stream by a 1.4 stream id, 7. In 2.0 the stream
-/// of a track is named by its track id.
+/// The track the tests watch.
 const STREAM: TrackId = TrackId(7);
 
 type Router = VideoReceiveRouter<Vec<u8>>;
 
-/// C++ `frame`: a frame of 32 payload bytes.
+/// A frame of 32 payload bytes.
 fn frame(seq: u32) -> Vec<u8> {
     frame_bytes(seq, 32, 0x5A)
 }
 
-/// The harness of the C++ file: what was delivered, and the times at which
-/// keyframe requests went out.
+/// What was delivered, and the times at which keyframe requests went out.
 struct Harness {
     delivered: Vec<u32>,
     /// Request times.
@@ -60,7 +52,7 @@ impl VideoReceiveSink<Vec<u8>> for Harness {
     }
 }
 
-/// C++ `Harness::inline_cfg`: deliver synchronously.
+/// Deliver synchronously.
 fn inline_router() -> Router {
     Router::new(VideoReceiveRouterConfig {
         playout: false,
@@ -68,9 +60,8 @@ fn inline_router() -> Router {
     })
 }
 
-/// C++ `test_lifecycle`: frames for a stream nobody watches are dropped,
-/// and a reopened stream starts from scratch: a restarted share (counter
-/// back at 0) plays at once.
+/// Frames for a stream nobody watches are dropped, and a reopened stream
+/// starts from scratch: a restarted share (counter back at 0) plays at once.
 #[test]
 fn lifecycle() {
     let mut h = Harness::new();
@@ -96,8 +87,8 @@ fn lifecycle() {
     );
 }
 
-/// C++ `test_backoff`: while a stream stays broken, requests back off
-/// 500 ms, 1 s, 2 s, 4 s, 4 s; a delivered keyframe resets the pacing.
+/// While a stream stays broken, requests back off 500 ms, 1 s, 2 s, 4 s, 4 s;
+/// a delivered keyframe resets the pacing.
 #[test]
 fn backoff() {
     let mut h = Harness::new();
@@ -148,9 +139,8 @@ fn backoff() {
     );
 }
 
-/// C++ `test_keyframe_arriving`: no request while a keyframe is already
-/// arriving, not even when the decoder asks or a frame is aborted before
-/// its header.
+/// No request while a keyframe is already arriving, not even when the decoder
+/// asks or a frame is aborted before its header.
 #[test]
 fn keyframe_arriving() {
     let mut h = Harness::new();
@@ -173,8 +163,7 @@ fn keyframe_arriving() {
     );
 }
 
-/// C++ `test_decoder_requests_paced`: a decoder that lost its reference is
-/// served through the same pacing.
+/// A decoder that lost its reference is served through the same pacing.
 #[test]
 fn decoder_requests_paced() {
     let mut h = Harness::new();
@@ -191,14 +180,9 @@ fn decoder_requests_paced() {
     assert_eq!(stats.requests_paced, 9);
 }
 
-/// C++ `test_playout_clock_spreads_clumps`: frames captured every 16 ms; a
-/// retransmission holds frame 10 back by 150 ms and frames 11..19 arrive
-/// in the same instant behind it. The clock must spread them out again at
-/// their capture spacing behind a cushion.
-///
-/// The C++ header carries the capture time when `VIDEO_FLAG_CAPTURE_TIME`
-/// is set. The 2.0 header always carries it, and the clock takes it as it
-/// is.
+/// Frames captured every 16 ms; a retransmission holds frame 10 back by 150 ms
+/// and frames 11..19 arrive in the same instant behind it. The clock must
+/// spread them out again at their capture spacing behind a cushion.
 #[test]
 fn playout_clock_spreads_clumps() {
     let mut clock = VideoPlayoutClock::default();
@@ -245,13 +229,7 @@ fn playout_clock_spreads_clumps() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Not in the C++ file. The offline C++ tests leave the paths below to the
-// end-to-end `tests/video_network_test.cpp`, which needs a real transport.
-// ---------------------------------------------------------------------------
-
-/// The defaults of `VideoPlayoutConfig` (`video_playout.h`) and of
-/// `VideoReceiveRouterConfig` (`video_receive_router.h`).
+/// The defaults of `VideoPlayoutConfig` and of `VideoReceiveRouterConfig`.
 #[test]
 fn config_defaults() {
     let playout = VideoPlayoutConfig::default();
@@ -268,8 +246,7 @@ fn config_defaults() {
 }
 
 /// `open` with a time: the first keyframe request waits one base backoff,
-/// because subscribing already makes the server ask the publisher
-/// (`VideoReceiveRouter::open`, `video_receive_router.cpp`).
+/// because subscribing already makes the server ask the publisher.
 #[test]
 fn open_with_a_time_waits_one_base_backoff() {
     let mut h = Harness::new();
@@ -339,8 +316,7 @@ fn captured(seq: u32, keyframe: bool, capture_ms: u32) -> VideoFrameHeader {
 }
 
 /// With playout on, frames leave the reorder buffer into a queue and
-/// `poll_playout` hands over those whose time has come
-/// (`VideoReceiveRouter::playout_loop`, `video_receive_router.cpp`).
+/// `poll_playout` hands over those whose time has come.
 #[test]
 fn playout_queue_delivers_when_due() {
     let mut played = Played::default();
@@ -462,9 +438,9 @@ fn leave_one_frame_waiting(router: &mut Router, played: &mut Played, start: i64)
     due
 }
 
-/// Closing a stream drops what was queued for playout. Opening a stream
-/// that is already open does not: the C++ `open` replaces the reorder
-/// buffer, the clock and the pacing, and leaves the playout queue alone.
+/// Closing a stream drops what was queued for playout. Opening a stream that
+/// is already open does not: `open` replaces the reorder buffer, the clock and
+/// the pacing, and leaves the playout queue alone.
 #[test]
 fn playout_queue_follows_the_watch() {
     let mut played = Played::default();
@@ -516,16 +492,15 @@ fn rtt_reaches_every_stream() {
 }
 
 /// The capture time and the arrival of frame `i` of a stream captured every
-/// 16 ms from 1000 ms on that takes 40 ms to arrive, as in the C++ test.
+/// 16 ms from 1000 ms on that takes 40 ms to arrive.
 fn even_frame(i: u32) -> (u32, i64) {
     let capture_ms = 1000 + 16 * i;
     (capture_ms, i64::from(capture_ms) * MS + 40 * MS)
 }
 
-/// The cushion is the 95th percentile of the window, counted as the C++
-/// counts it: the sample at index `0.95 x (n - 1)`, truncated. One late
-/// frame in twenty does not move it; the second one does. The expected
-/// values are those of the C++ for the same frames.
+/// The cushion is the 95th percentile of the window: the sample at index `0.95
+/// x (n - 1)`, truncated. One late frame in twenty does not move it; the
+/// second one does.
 #[test]
 fn playout_percentile_is_taken_over_the_window() {
     let mut clock = VideoPlayoutClock::default();
@@ -549,10 +524,9 @@ fn playout_percentile_is_taken_over_the_window() {
     }
 }
 
-/// The cushion goes up at once and comes down slowly: by 100 ms per second
-/// at most, and no further than the window's percentile. After the clump
-/// of the C++ test the stream is even again; the expected values are those
-/// of the C++ for the same frames.
+/// The cushion goes up at once and comes down slowly: by 100 ms per second at
+/// most, and no further than the window's percentile. After the clump the
+/// stream is even again.
 #[test]
 fn playout_cushion_comes_down_slowly() {
     let mut clock = VideoPlayoutClock::default();

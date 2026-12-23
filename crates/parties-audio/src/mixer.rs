@@ -1,5 +1,5 @@
 //! The mixer: one jitter buffer and one decoder per source, mixed into one
-//! signal. A port of `client/src/voice_mixer.cpp` (`VoiceMixer`).
+//! signal.
 //!
 //! A mixer takes the packets of every track of one kind as they arrive
 //! ([`VoiceMixer::push_packet`]) and is pulled for output by whoever plays
@@ -14,23 +14,19 @@
 //! ([`MixerConfig::VOICE`]), and the auxiliary mix for music and sounds,
 //! without it ([`MixerConfig::AUX`]).
 //!
-//! # What changed in the port
+//! # What to know
 //!
-//! - A source is a [`TrackId`], the 2.0 name of a stream, not a user id.
-//! - No lock. The C++ mixer was shared between the network thread and the
-//!   playback callback behind a mutex. This one is owned by the audio
-//!   worker, which does both.
-//! - No callback. `on_stream_created` became the `created` flag of
-//!   [`MixerPush::Buffered`]: the caller applies the saved volume of that
-//!   member when it sees it.
+//! - A source is a [`TrackId`], not a user id.
+//! - No lock: the audio worker owns the mixer and does both, queuing and
+//!   mixing.
+//! - No callback. [`MixerPush::Buffered`] has a `created` flag: the caller
+//!   applies the saved volume of that member when it sees it.
 //! - Time is an argument: [`VoiceMixer::mix_output`] takes `now_us` for the
-//!   "recently audible" indicator, which the C++ read from the steady
-//!   clock.
-//! - A mixer may be stereo (auxiliary audio may be; the C++ mixers were
-//!   mono).
-//! - Bounds: at most [`MAX_MIXER_STREAMS`] sources, and the fixed memory of
-//!   a [`JitterBuffer`] per source. The first packet of a source allocates
-//!   its decoder and buffers; mixing and queuing never allocate.
+//!   "recently audible" indicator.
+//! - A mixer may be stereo.
+//! - Bounds: at most [`MAX_MIXER_STREAMS`] sources, and the fixed memory of a
+//!   [`JitterBuffer`] per source. The first packet of a source allocates its
+//!   decoder and buffers; mixing and queuing never allocate.
 //! - A setting that is not a number is ignored.
 
 use parties_proto::ids::TrackId;
@@ -43,8 +39,7 @@ use crate::constants::{
 use crate::jitter::{DecodeStats, DropStats, JitterBuffer, JitterDepth, Playout, PushOutcome};
 use crate::level::{AudioActivity, rms};
 
-/// The most sources a mixer holds. A packet of a further source is
-/// refused. The C++ had no bound.
+/// The most sources a mixer holds. A packet of a further source is refused.
 pub const MAX_MIXER_STREAMS: usize = 64;
 
 /// The compression target of a source that has none set, as a slider
@@ -81,7 +76,7 @@ impl MixerConfig {
         jitter: JitterDepth::VOICE,
     };
 
-    /// The auxiliary mix of the C++ client: mono, without make-up gain.
+    /// The auxiliary mix: mono, without make-up gain.
     pub const AUX: Self = Self {
         apply_makeup: false,
         channels: ChannelLayout::Mono,
@@ -95,8 +90,7 @@ impl MixerConfig {
         jitter: JitterDepth::VOICE,
     };
 
-    /// The mix of the sound of watched streams (`StreamAudioPlayer` of the
-    /// C++ client, which held one stream): stereo, without make-up gain,
+    /// The mix of the sound of watched streams: stereo, without make-up gain,
     /// with the deeper jitter buffer of [`JitterDepth::STREAM`].
     pub const STREAM: Self = Self {
         apply_makeup: false,
@@ -110,8 +104,8 @@ impl MixerConfig {
 pub enum MixerPush {
     /// The packet reached the jitter buffer of its source.
     Buffered {
-        /// This packet created the source (`on_stream_created`): the
-        /// caller applies saved settings for it now.
+        /// This packet created the source: the caller applies saved settings
+        /// for it now.
         created: bool,
         /// What the jitter buffer did with it.
         outcome: PushOutcome,
@@ -154,7 +148,7 @@ pub struct SourceStats {
     pub level: f32,
 }
 
-/// One source (`VoiceMixer::UserStream`).
+/// One source.
 struct Stream {
     track: TrackId,
     decoder: Decoder,
@@ -424,8 +418,8 @@ impl VoiceMixer {
         }
     }
 
-    /// Removes a source, for example when its member left the channel
-    /// (`remove_user`). Its counts stay in the totals.
+    /// Removes a source, for example when its member left the channel. Its
+    /// counts stay in the totals.
     pub fn remove(&mut self, track: TrackId) {
         if let Some(position) = self.streams.iter().position(|s| s.track == track) {
             let stream = self.streams.remove(position);
@@ -472,8 +466,7 @@ impl VoiceMixer {
         }
     }
 
-    /// The volume of a source; 1 for a track without one
-    /// (`get_user_volume`).
+    /// The volume of a source; 1 for a track without one.
     #[must_use]
     pub fn track_volume(&self, track: TrackId) -> f32 {
         self.find(track).map_or(1.0, |stream| stream.volume)
@@ -487,15 +480,15 @@ impl VoiceMixer {
         }
     }
 
-    /// The volume of the whole mix (`get_master_volume`).
+    /// The volume of the whole mix.
     #[must_use]
     pub const fn master_volume(&self) -> f32 {
         self.master_volume
     }
 
-    /// Turns compression of a source on or off (`set_user_compression`):
-    /// when on, the gain of the source follows its level so that it plays
-    /// at `target`, a slider position between 0 and 1.
+    /// Turns compression of a source on or off: when on, the gain of the
+    /// source follows its level so that it plays at `target`, a slider
+    /// position between 0 and 1.
     pub fn set_track_compression(&mut self, track: TrackId, enabled: bool, target: f32) {
         let Some(stream) = self.find_mut(track) else {
             return;
@@ -509,14 +502,13 @@ impl VoiceMixer {
         }
     }
 
-    /// Whether a source is compressed (`get_user_compression`).
+    /// Whether a source is compressed.
     #[must_use]
     pub fn track_compression(&self, track: TrackId) -> bool {
         self.find(track).is_some_and(|stream| stream.compress)
     }
 
-    /// The compression target of a source; 0.8 for a track without one
-    /// (`get_user_compression_target`).
+    /// The compression target of a source; 0.8 for a track without one.
     #[cfg(test)]
     #[must_use]
     pub fn track_compression_target(&self, track: TrackId) -> f32 {
@@ -525,7 +517,7 @@ impl VoiceMixer {
     }
 
     /// Every source with the root mean square of its last decoded frame,
-    /// before any volume (`get_user_levels`).
+    /// before any volume.
     pub fn levels(&self) -> impl Iterator<Item = (TrackId, f32)> + '_ {
         self.streams
             .iter()
@@ -546,9 +538,8 @@ impl VoiceMixer {
         })
     }
 
-    /// The sources that were audible within the last 500 ms before
-    /// `now_us` (`get_active_users`). It expires by time, also while
-    /// nothing is being played.
+    /// The sources that were audible within the last 500 ms before `now_us`.
+    /// It expires by time, also while nothing is being played.
     pub fn active_tracks(&self, now_us: i64) -> impl Iterator<Item = TrackId> + '_ {
         self.streams
             .iter()

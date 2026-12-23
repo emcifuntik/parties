@@ -67,8 +67,7 @@ pub const MAX_FRAMES_IN_FLIGHT: usize = 1024;
 /// requests it put off.
 pub const SERVER_TICK: Duration = Duration::from_millis(5);
 
-/// How often the server samples the path toward each session: once a
-/// second, as `sample_min_rtt` in `server/src/quic_server.cpp`.
+/// How often the server samples the path toward each session: once a second.
 pub const PATH_SAMPLE_INTERVAL_US: i64 = 1_000_000;
 
 /// How a [`ForwardingServer`] is set up.

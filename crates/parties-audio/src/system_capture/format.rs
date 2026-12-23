@@ -1,27 +1,24 @@
 //! From what the device delivers to 48 kHz stereo `f32`: pure.
 //!
 //! The process-loopback device is not asked for a format of its own
-//! (`GetMixFormat` and `IsFormatSupported` are reported not to be
-//! implemented on it; the C++ client never called them, and neither does
-//! this one): it delivers the format the client names when it initialises
-//! the stream. So the capture names what it wants,
-//! [`SourceFormat::WANTED`], and nothing is converted: that was taken at
-//! the first attempt on the system it was run on. Should a system refuse
-//! it (`AUDCLNT_E_UNSUPPORTED_FORMAT`), the capture goes down
-//! [`FORMAT_LADDER`], and a [`Converter`] turns what arrives into the
-//! format of the sink:
+//! (`GetMixFormat` and `IsFormatSupported` are reported not to be implemented
+//! on it): it delivers the format the client names when it initialises the
+//! stream. So the capture names what it wants, [`SourceFormat::WANTED`], and
+//! nothing is converted: that was taken at the first attempt on the system it
+//! was run on. Should a system refuse it (`AUDCLNT_E_UNSUPPORTED_FORMAT`), the
+//! capture goes down [`FORMAT_LADDER`], and a [`Converter`] turns what arrives
+//! into the format of the sink:
 //!
 //! - **Samples**: 32-bit float as they are, 16-bit integers divided by
 //!   32768. Little-endian, as Windows is.
 //! - **Layout**: one channel goes to both sides; of more than two, the
 //!   first two are taken (front left and front right in every layout
-//!   Windows defines), as the C++ client did.
+//!   Windows defines).
 //! - **Rate**: the crate's [`Resampler`].
-//! - **Hygiene**: a sample that is not finite becomes zero and everything
-//!   is clamped to ±1, before and after the rate conversion. The C++ client
-//!   learned why: some audio graphs emit a few such samples while they
-//!   change device or format, and one of them poisons a stateful encoder
-//!   for good.
+//! - **Hygiene**: a sample that is not finite becomes zero and everything is
+//!   clamped to ±1, before and after the rate conversion. Some audio graphs
+//!   emit a few such samples while they change device or format, and one of
+//!   them poisons a stateful encoder for good.
 //!
 //! A converter allocates when it is made and never after.
 
@@ -343,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wanted_format_is_what_the_cpp_client_named() {
+    fn the_wanted_format_is_48_khz_stereo_float() {
         let wave = SourceFormat::WANTED.wave_format();
         assert_eq!(
             wave,

@@ -9,11 +9,11 @@
 //! nothing is allocated per datagram beyond what the transport does: the
 //! received buffer is shared by every recipient.
 //!
-//! Every recipient's datagram queue passes the 1.3 backlog gate
+//! Every recipient's datagram queue passes the backlog gate
 //! ([`DatagramSendBacklog`] with [`DatagramBacklogLimits::SERVER`]): the
 //! transport queues datagrams without a bound on their age and does not say
 //! when one leaves, so [`QueueShadow`] keeps a shadow of its queue from the
-//! free space it reports (ported from `parties-testkit`'s `dgram`).
+//! free space it reports.
 //!
 //! What this forces: a datagram that waited in the transport's queue is
 //! noticed as gone only at the next send to that peer, so the waits the

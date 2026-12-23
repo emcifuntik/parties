@@ -6,9 +6,8 @@
 //! behind the window plays. This module captures it; encoding and sending
 //! are not here.
 //!
-//! It takes the place of `client/src/windows/stream_audio_capture.cpp` of
-//! the C++ client, without its Opus encoder and its 20 ms frames: the sink
-//! gets the samples as the device delivers them.
+//! The sink gets the samples as the device delivers them: no encoder, and no
+//! frames of a fixed length.
 //!
 //! ```no_run
 //! use parties_audio::system_capture::{self, CaptureEvent, CaptureScope};
@@ -78,8 +77,7 @@
 //! (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`) activated with
 //! `ActivateAudioInterfaceAsync` and
 //! `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`; [`activation`] has the
-//! parameters per scope and the builds of Windows. What the C++ client
-//! learned is kept:
+//! parameters per scope and the builds of Windows. What is known about it:
 //!
 //! - The activation completes on a thread of the system, through a
 //!   completion handler that must be agile; the capture waits for it at
@@ -99,17 +97,15 @@
 //!   encoder frame.
 //! - Samples that are not finite appear while audio graphs change: they
 //!   are zeroed ([`mod@format`]).
-//! - **When the target process exits**, nothing in the C++ client noticed:
-//!   its read loop had no case for it and went on waiting, so the device
-//!   is taken not to report it (a stream of a process that plays nothing
-//!   stays open and quiet, see below). The capture therefore watches the
-//!   process itself and ends with [`EndReason::TargetExited`]. A process
-//!   that cannot be opened for watching (access denied: a protected
-//!   process) is captured without the watch; the capture then runs, silent
-//!   at the latest when the process is gone, until the owner drops it.
-//!   Processes the target started may outlive it; the capture ends with
-//!   the target all the same, as the window that was shared is gone with
-//!   it.
+//! - **When the target process exits**, the device is taken not to report it
+//!   (a stream of a process that plays nothing stays open and quiet, see
+//!   below). The capture therefore watches the process itself and ends with
+//!   [`EndReason::TargetExited`]. A process that cannot be opened for watching
+//!   (access denied: a protected process) is captured without the watch; the
+//!   capture then runs, silent at the latest when the process is gone, until
+//!   the owner drops it. Processes the target started may outlive it; the
+//!   capture ends with the target all the same, as the window that was shared
+//!   is gone with it.
 //!
 //! What was run on a real system (Windows 11 build 26200, 2026-11-16): both
 //! scopes for one second each, with 48 kHz stereo float taken at the first
@@ -179,8 +175,7 @@ pub const CHANNELS: usize = 2;
 /// the device is delivered in several calls.
 pub const MAX_BLOCK_FRAMES: usize = 960;
 
-/// How long the start waits for the activation of the device to complete,
-/// as the C++ client did.
+/// How long the start waits for the activation of the device to complete.
 pub const ACTIVATION_TIMEOUT_MS: u64 = 5_000;
 
 /// How long the capture thread waits for the device before it looks at it

@@ -1,124 +1,73 @@
 # Design
 
 The design source is `design.pen` in the repository root (a Pencil document).
-This folder holds pictures that go with it.
+This folder holds pictures that go with it, and the specs the client is built
+from.
 
 | Folder | Contents |
 |---|---|
-| `current-app-2026-11/` | Screenshots of the C++ / RmlUi client as of 10 Nov 2026: 38 desktop states (1440×900) and 20 iPhone states (iPhone 17 Pro profile, 1206×2130, bottom cropped by the capture window). The "Current app" board in `design.pen` shows these files. |
-| `redesign-2026-11/` | PNG exports of every frame of the first redesign: 26 desktop frames plus the component sheet, and 12 iPhone screens at 2×. The owner did not fully accept this look; it stays as a record of the page inventory. |
-| `directions-2026-11/` | Round 1 of the incremental restart: Home, Chat and Settings drawn in five directions (A Graphite, B Stage, C Daylight, D Terminal, E Glass), with a style card each. One overview picture per direction sits at the top of the folder. |
-| `glass-2026-11/` | The direction the owner chose (E Glass), reworked so it no longer imitates its reference, and every page ported to it. Top level: Chat in the eight lights (`eight-lights.png` shows them side by side), Home, Settings (Voice and audio, Appearance), the voice block states. `pages/`: the other 25 desktop frames (inside a party, user settings, party settings, flows, dialogs and menus). `iphone/`: the 13 iPhone screens at 2×, with `iphone-sheet-1..4.png` as overviews. `resize/`: one settings page drawn at smaller window sizes (an exploration, see "Smaller windows"). |
-
-`implementation-2026-11/` is different from the folders above: it holds
-captures of the real window, built with lurq in `crates/parties-ui` from
-fixture data (the chat window, the same with the presence menu and with the
-Stream menu open, the Ember light, the window at 1020 × 640, the voice room,
-a watched stream, Home, the join dialog, the check of a party's key in its
-two forms, the seven pages of Settings, and the settings of a party:
-Overview, Channels, Roles, Members, Join codes, Bans, and the audit log with
-the bans under it; the menu of a party and its small dialogs: a new voice
-room, a new text channel, a new name, the join code the menu creates, and
-the question before a kick; the menu of a channel; the card of a member;
-"Share your screen" (`glass_shell_share.png`, with
-`pages/party-share-picker.png`); the first run
-(`glass_shell_first_run_{welcome,restore,backup}.png`, with
-`pages/flow-create-identity.png` and `pages/flow-restore-and-back-up.png`);
-and the banner of a reconnect with the three kinds of short notice).
-Compare `glass_shell.png` there with `glass-2026-11/chat-night.png`,
-the `glass_shell_party_settings_*.png` pictures with the
-`pages/party-settings-*.png` frames (`channels` with
-`party-settings-channel-permissions.png`, `audit_log` with
-`party-settings-audit-log-and-bans.png`),
-`glass_shell_room.png` with `pages/party-voice-room.png`,
-`glass_shell_stream.png` with `pages/party-stream-focus.png`,
-`glass_shell_join.png` with `pages/flow-enter-a-join-code.png`,
-`glass_shell_trust.png` and `glass_shell_key_changed.png` with
-`pages/flow-verify-the-party-key.png`,
-`glass_shell_home.png` with `home-night.png`, and the settings pictures with
-`settings-voice-night.png`, `settings-appearance.png` and the
-`pages/settings-*.png` frames of the same names. Refresh them with
-`cargo run -p parties-ui --example glass_shell -- --capture <file>` (options
-`--view home|settings|party|room|stream|join|trust|key-changed|notices|share|streams|stream-previews|welcome|restore|backup`, `--page <settings page>`,
-`--party-page <party settings page>`,
-`--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code|kick|crop`
-(and `--open key-unlock|key-intro|key-linked|key-problem|key-touch|key-pin|key-name|key-no-key`
-for the dialogs about keys of `pages/flow-passkey.png` and
-`pages/flow-hardware-key.png`: `glass_shell_key_pin.png` and
-`glass_shell_key_linked.png` are two of them; `--view streams` is the grid
-of `pages/party-streams-grid.png`, `glass_shell_streams.png`; `--open crop`
-on `--view settings --page profile` is "Adjust your picture" of
-`pages/flow-picture-crop.png`, `glass_shell_crop.png`; and the states no
-frame draws have theirs: `--open phrase`, `list`, `pick-holder`,
-`pick-roles`, `nickname`, `message-menu`, `pinned`, `search`, `reply` give
-`glass_shell_{phrase,list,pick_holder,pick_roles,nickname,message_menu,pinned,search,reply}.png`,
-`glass_shell_roles_arrows.png` is the Roles page with the arrows that
-reorder, and `--party-page join-codes --open qr` gives `glass_shell_qr.png`), `--position <x>,<y>` to keep the window off the monitor someone is
-using,
-`--menu stream|presence`, `--light <name>`, `--size WxH`). The window takes
-the pointer like any other: keep it away while a capture runs, or a row under
-it is drawn hovered.
-
-Where the built window departs from the frames on purpose: a settings card is
-as tall as its content (the frames stretch "Input", "Updates" and
-"Diagnostics" past it), so the card under "Input" sits higher; and the fonts
-are the system's until the three typefaces are bundled. The dialog of a
-changed key has no "Trust the new key": the frame draws that link, the
-security design forbids it on the connect path (question Q17 in
-`docs/rust-rewrite/12-decisions.md`).
-
-The settings of a party depart from their frames in four places. The role
-editor and the channel overrides list every permission of the catalogue
-(38, and the 18 or 13 a voice room or a text channel can override), where the
-frames draw twelve as a sample; both cards are taller than the window and the
-page scrolls, with the bar of unsaved changes staying in view. A row of the
-Join codes list has no copy button: the party keeps a code only hashed, so
-there is nothing to copy after the panel of a new code is closed. The
-navigation has both "Bans" and "Audit log", and the frame draws them on one
-page: "Audit log" is that page, "Bans" shows the bans alone. The roles of the
-fixture add up (no member holds Admin, 28 hold Member), where the frame's
-counts do not match its own Members page.
-
-The party menu and the small dialogs follow
-`pages/party-menu.png` and `pages/dialogs-menus-and-system-states.png`, with
-three differences. The menu has no "Notifications" row until there is
-something behind it, and no "Leave party" for the owner, who cannot leave
-(rule H10 of the permission design); a member's menu has it. Kick, ban,
-leaving, and deleting a role or a channel ask first, in a dialog the frames
-do not draw: the question, what follows from it, Cancel, and the way through
-in red. The menu of a channel opens on a press of the right button; it has
-"Rename" and "Channel settings" where the frame has "Edit channel" and
-"Permissions" (the Channels page of the settings holds both), and no "Mute
-channel" until notifications exist. The frames do not say where the banner
-of a reconnect and the notices go: they stand in a column under the title
-bar, in the middle, and a notice of a failure has the dark base of the
-others under its red border so that it reads over text. The card of a member
-(`pages/party-profile-card-rename-presence.png`) opens from a row of the
-members panel; it has "Ban" where the frame has "Move" (there is no list
-of rooms to move someone to yet), and it takes the place of the separate
-member menu of the sheet, whose rows it holds.
-
-The Roles page says "Higher outranks lower" where the frame says "Drag to
-reorder", and the Channels page points at the menu of a channel: the order
-changes with arrows and menu rows, one place at a time, until dragging is
-built.
-
-"Adjust your picture" follows `pages/flow-picture-crop.png`: the picture is
-dragged under the round frame and zoomed with the slider or its two steps.
-The round button next to the slider, which the frame does not name, puts the
-whole picture back; it does not turn it. The "Upload states" of the frame
-are not drawn yet: saving shows a short notice, and the progress of sending
-the picture to each party waits for the part of the core that sends it. The
-picture of a party has no dialog, because a party has only the built-in
-tiles so far.
+| `specs/` | What the implementer builds from, one file per feature |
+| `glass-2026-11/` | The design: Chat in the eight lights (`eight-lights.png` shows them side by side), Home, Settings and the voice block states; `pages/`: the other desktop frames; `iphone/`: the iPhone screens at 2×, with `iphone-sheet-1..4.png` as overviews; `resize/`: one settings page at smaller window sizes (see "Smaller windows") |
+| `implementation-2026-11/` | Captures of the real window, built in `crates/parties-ui` from fixture data |
+| `current-app-2026-11/` | Screenshots the board "Current app" of `design.pen` shows by their path. They go when that board goes |
 
 The pictures inside `design.pen` (avatars, party covers, attachments) are files
 in the repository's `images/` folder, where Pencil writes what it generates.
 
 **Vocabulary.** The user interface calls a server a "party" (plural
 "parties"); documents about the protocol and the server keep saying "server".
-The Glass frames follow this. The frames of the first redesign and of the
-direction rounds were drawn earlier and still say "space".
+
+## Capturing the window
+
+```bash
+cargo run -p parties-ui --example glass_shell -- --capture <file>
+```
+
+| Option | What it takes |
+|---|---|
+| `--view` | `home`, `settings`, `party`, `room`, `stream`, `join`, `trust`, `key-changed`, `notices`, `share`, `streams`, `stream-previews`, `welcome`, `restore`, `backup` |
+| `--page`, `--party-page` | A page of Settings, a page of the settings of a party |
+| `--open` | A menu or a dialog: `party-menu`, `channel-menu`, `profile`, `create-room`, `create-channel`, `rename`, `join-code`, `kick`, `crop`, `phrase`, `list`, `pick-holder`, `pick-roles`, `nickname`, `message-menu`, `pinned`, `search`, `reply`, `qr`, and `key-unlock`, `key-intro`, `key-linked`, `key-problem`, `key-touch`, `key-pin`, `key-name`, `key-no-key` |
+| `--menu` | `stream`, `presence` |
+| `--light`, `--size WxH` | One of the lights below, a window size |
+| `--position <x>,<y>` | Keeps the window off the monitor someone is using |
+
+The window takes the pointer like any other: keep it away while a capture
+runs, or a row under it is drawn hovered. A capture in
+`implementation-2026-11/` has the name of its view, page or dialog; compare it
+with the frame of the same subject in `glass-2026-11/`.
+
+## Where the window departs from the frames on purpose
+
+- A settings card is as tall as its content, and the fonts are the system's
+  until the three typefaces are bundled.
+- The dialog of a changed key has no "Trust the new key": the security design
+  forbids it on the connect path (question Q17 in
+  [../rust-rewrite/12-decisions.md](../rust-rewrite/12-decisions.md)).
+- The role editor and the channel overrides list every permission of the
+  catalogue, where the frames draw a sample; the page scrolls and the bar of
+  unsaved changes stays in view.
+- A row of the join codes has no copy button: the party keeps a code only
+  hashed.
+- "Bans" and "Audit log" are both in the navigation; "Bans" shows the bans
+  alone.
+- The party menu has no "Notifications" until there is something behind it,
+  and no "Leave party" for the owner, who cannot leave (rule H10 of the
+  permission design). The menu of a channel has "Rename" and "Channel
+  settings" where the frame has "Edit channel" and "Permissions", and no
+  "Mute channel".
+- Kick, ban, leaving, and deleting a role or a channel ask first: the
+  question, what follows from it, Cancel, and the way through in red.
+- The banner of a reconnect and the notices stand in a column under the title
+  bar, in the middle; a notice of a failure has the dark base of the others
+  under its red border.
+- The card of a member has "Ban" where the frame has "Move", and takes the
+  place of the separate member menu.
+- The order of roles and channels changes with arrows and menu rows, one place
+  at a time, until dragging is built.
+- In "Adjust your picture" the round button next to the slider puts the whole
+  picture back. The "Upload states" of the frame are not drawn yet, and the
+  picture of a party has no dialog.
 
 ## Map of `design.pen`
 
@@ -240,28 +189,10 @@ edge itself, with no fade (a fade into the backdrop was tried at two heights
 and rejected). Only the panels keep the 12 px margin from the bottom edge;
 scrolling content is never cut off above it.
 
-The current client refuses to go below 800 × 600, so the second size is
-smaller than any window a user can have today. At 450 px of height the rail is
+At 450 px of height the rail is
 exactly full (seven section icons plus the picture, Mic and Leave), so this
 layout cannot go lower without scrolling the rail.
 
-Redesign tokens are document variables prefixed `r-` (backgrounds, lines, text,
-accent, presence, status and role colours, radii). The typefaces are Inter and,
-for fingerprints, join codes and technical read-outs only, DM Mono.
-
-The features the redesign introduces are specified in
+The features of the profile, access and hardware keys are specified in
 [../rust-rewrite/13-profiles-access-and-hardware-keys.md](../rust-rewrite/13-profiles-access-and-hardware-keys.md);
 its last section lists which frame draws each of them.
-
-## Refreshing the current-app screenshots
-
-```powershell
-cmake --build --preset default --target rmlui_designer
-tools/capture-ui.ps1 -Reference -OutputDirectory build/ui-reference/desktop
-tools/capture-ui.ps1 -Reference -Profile iphone-17-pro -OutputDirectory build/ui-reference/ios
-```
-
-`-Reference` captures every state as PNG, including the secondary ones that
-have no layout contract; see [../../designer/README.md](../../designer/README.md).
-On the iPhone profile chat, streams and settings are native views, so they
-come out as the room or as an empty frame and are left out of this folder.

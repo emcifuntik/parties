@@ -191,7 +191,7 @@ struct State {
 
 /// A decoder that delivers frames as Direct3D 12 textures.
 pub struct D3d12Decoder {
-    // Dropped before the decoder it feeds, as the C++ does.
+    // Dropped before the decoder it feeds.
     parser: Parser,
     state: State,
 }

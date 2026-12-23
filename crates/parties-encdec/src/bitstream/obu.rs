@@ -1,12 +1,9 @@
 //! AV1 bitstreams: finding an OBU in a temporal unit and building the
 //! `av1C` configuration record from the sequence header.
 //!
-//! Port of `find_obu` and of the bitstream half of
-//! `VideoDecoderIOS::setup_av1` in `encdec/src/apple/VideoDecoderIOS.mm`:
-//! VideoToolbox needs an `av1C` record to make an AV1 format description,
-//! and the record is built from the sequence header OBU that every
-//! keyframe carries. [`sequence_size`] is new: the C++ describes the stream
-//! by the size its sender announced.
+//! VideoToolbox needs an `av1C` record to make an AV1 format description, and
+//! the record is built from the sequence header OBU that every keyframe
+//! carries. [`sequence_size`] reads the size of the pictures from it.
 //!
 //! All functions take whatever bytes they are given: a truncated or
 //! malformed stream yields `None`, never a panic.
@@ -30,8 +27,8 @@ pub mod obu_type {
     pub const PADDING: u8 = 15;
 }
 
-/// How many bytes of a LEB128 size field are read: 8, as the C++ does and
-/// as the specification allows at most.
+/// How many bytes of a LEB128 size field are read: 8, which the specification
+/// allows at most.
 pub const MAX_LEB128_BYTES: usize = 8;
 
 /// The length of the fixed part of an `av1C` record, in front of the
@@ -60,9 +57,7 @@ impl ObuHeader {
 
 /// The first OBU of type `target_type` in `data`: its header, its
 /// extension byte and size field when it has them, and its payload
-/// (`find_obu`).
-///
-/// The scan is the C++ one:
+/// extension byte and size field when it has them, and its payload.
 ///
 /// - A header byte with the forbidden bit set is skipped, and the scan
 ///   resumes at the next byte.
@@ -264,7 +259,7 @@ pub fn sequence_size(sequence_header_obu: &[u8]) -> Option<(u32, u32)> {
 /// OBU `sequence_header_obu`: the four fixed bytes, then the OBU itself as
 /// the configuration OBUs.
 ///
-/// The fixed bytes are the ones the C++ writes:
+/// The fixed bytes:
 ///
 /// | Byte | Value | Meaning |
 /// |---|---|---|
@@ -281,10 +276,9 @@ pub fn av1_configuration_record(sequence_header_obu: &[u8]) -> Vec<u8> {
     record
 }
 
-/// The `av1C` record for the keyframe `access_unit`, from its sequence
-/// header OBU. `None` when the access unit has no sequence header: it is
-/// not a keyframe a decoder can start from ("AV1 keyframe missing Sequence
-/// Header OBU" in C++).
+/// The `av1C` record for the keyframe `access_unit`, from its sequence header
+/// OBU. `None` when the access unit has no sequence header: it is not a
+/// keyframe a decoder can start from.
 #[must_use]
 pub fn av1_configuration_record_of(access_unit: &[u8]) -> Option<Vec<u8>> {
     find_obu(access_unit, obu_type::SEQUENCE_HEADER)

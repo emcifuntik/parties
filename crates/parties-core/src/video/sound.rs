@@ -72,13 +72,11 @@ use tokio::sync::mpsc;
 
 use crate::limits::STREAM_AUDIO_POLL;
 
-/// The length of one frame of a share's sound, in milliseconds: 20, as
-/// for a voice and as the C++ sent it. That is 50 datagrams a second, well
-/// under the 120 a track may send
+/// The length of one frame of a share's sound, in milliseconds: 20, as for a
+/// voice. That is 50 datagrams a second, well under the 120 a track may send
 /// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2), and the frame the
-/// jitter buffers and the mixer of `parties-audio` count in. A longer
-/// frame would save headers and cost its length in delay against the
-/// pictures.
+/// jitter buffers and the mixer of `parties-audio` count in. A longer frame
+/// would save headers and cost its length in delay against the pictures.
 pub const STREAM_FRAME_MS: u32 = (OPUS_FRAME_SIZE as u32 * 1000) / SAMPLE_RATE;
 
 /// The bitrate of a share's sound, in bits a second: 96 kbit/s for two

@@ -2,12 +2,11 @@
 //! that came out of them are still in use.
 //!
 //! `AMFComponent::Terminate` and `AMFContext::Terminate` free the device
-//! resources behind the surfaces and buffers they handed out. The C++ code
-//! this crate replaces kept a decoder and its context alive by hand until the
-//! last decoded frame had left the renderer. Here every buffer and surface
-//! holds an [`Anchor`]: a shared handle to the component or context it came
-//! from. The object behind the handle is terminated when the last handle is
-//! dropped, whichever thread that happens on, and never earlier.
+//! resources behind the surfaces and buffers they handed out. So every buffer
+//! and surface holds an [`Anchor`]: a shared handle to the component or
+//! context it came from. The object behind the handle is terminated when the
+//! last handle is dropped, whichever thread that happens on, and never
+//! earlier.
 
 use std::sync::Arc;
 

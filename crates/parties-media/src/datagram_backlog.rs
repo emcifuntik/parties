@@ -1,9 +1,8 @@
 //! The gate that bounds how long real-time datagrams wait in the
 //! transport's datagram send queue.
 //!
-//! Port of `common/include/parties/datagram_backlog.h` (1.3). It is shared
-//! by the client and by the server's per-peer fan-out, and knows no
-//! transport.
+//! It is shared by the client and by the server's per-peer fan-out, and knows
+//! no transport.
 //!
 //! Why it exists: a QUIC stack that keeps every datagram handed to it until
 //! it can be written, and writes datagrams ahead of all stream data, lets
@@ -35,36 +34,27 @@
 //!
 //! # Who calls what
 //!
-//! The C++ type is lock-free: its fields are atomics and every member may be
-//! called from any thread, the sender and the transport's worker in
-//! particular; a race between them only makes the estimate briefly
-//! approximate (at worst one extra drop or admission). This port is a plain
-//! value with `&mut self` methods. The caller owns it and serialises the
-//! calls: one task that owns the connection's datagram path, or a lock
+//! A plain value with `&mut self` methods. The caller owns it and serialises
+//! the calls: one task that owns the connection's datagram path, or a lock
 //! around the gate.
 
-/// How many datagrams may be queued before media is refused, on the client:
-/// 32 per connection (the default of `DatagramBacklogLimits::max_queued` in
-/// `datagram_backlog.h`; `client/src/net_client_msquic.cpp` passes the same
-/// value).
+/// How many datagrams may be queued before media is refused, on the client: 32
+/// per connection.
 pub const DATAGRAM_BACKLOG_MAX_QUEUED_CLIENT: i32 = 32;
 
-/// How many datagrams may be queued before media is refused, on the server:
-/// 64 per peer (`Session::dgram_backlog`, `server/include/server/session.h`).
+/// How many datagrams may be queued before media is refused, on the server: 64
+/// per peer.
 pub const DATAGRAM_BACKLOG_MAX_QUEUED_SERVER: i32 = 64;
 
 /// The longest estimated wait of the oldest queued datagram before media is
-/// refused, in microseconds: 200 ms (`DatagramBacklogLimits::max_delay_us`,
-/// `datagram_backlog.h`).
+/// refused, in microseconds: 200 ms.
 pub const DATAGRAM_BACKLOG_MAX_DELAY_US: i64 = 200_000;
 
-/// How long media stays refused after a drop episode has drained the queue,
-/// in microseconds: 100 ms (`DatagramBacklogLimits::holdoff_us`,
-/// `datagram_backlog.h`).
+/// How long media stays refused after a drop episode has drained the queue, in
+/// microseconds: 100 ms.
 pub const DATAGRAM_BACKLOG_HOLDOFF_US: i64 = 100_000;
 
-/// The limits of a [`DatagramSendBacklog`] (`DatagramBacklogLimits`,
-/// `datagram_backlog.h`).
+/// The limits of a [`DatagramSendBacklog`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DatagramBacklogLimits {
     /// Datagrams handed to the transport and not yet written. Media is
@@ -96,21 +86,20 @@ impl DatagramBacklogLimits {
 }
 
 impl Default for DatagramBacklogLimits {
-    /// The defaults of the C++ struct, which are [`Self::CLIENT`].
+    /// [`Self::CLIENT`].
     fn default() -> Self {
         Self::CLIENT
     }
 }
 
-/// The admission gate of one connection's datagram send queue
-/// (`DatagramSendBacklog`, `datagram_backlog.h`). See the
-/// [module documentation](self).
+/// The admission gate of one connection's datagram send queue. See the [module
+/// documentation](self).
 #[derive(Clone, Debug, Default)]
 pub struct DatagramSendBacklog {
     limits: DatagramBacklogLimits,
-    /// Datagrams handed to the transport and not yet indicated. A caller
-    /// that reports more departures than arrivals drives it below zero, as
-    /// in C++; everything at or below zero counts as empty.
+    /// Datagrams handed to the transport and not yet indicated. A caller that
+    /// reports more departures than arrivals drives it below zero; everything
+    /// at or below zero counts as empty.
     queued: i32,
     /// The last dequeue, or the entry into an empty queue.
     last_progress_us: i64,
@@ -187,9 +176,8 @@ impl DatagramSendBacklog {
     }
 
     /// A datagram left the queue at `now_us`: written into a packet after
-    /// waiting `Some(waited_us)`, or given up without being written
-    /// (`None`; a cancel, for example). A negative wait is no sample
-    /// either, which is how the C++ caller spells `None`.
+    /// waiting `Some(waited_us)`, or given up without being written (`None`; a
+    /// cancel, for example). A negative wait is no sample either.
     pub fn on_dequeued(&mut self, now_us: i64, waited_us: Option<i64>) {
         self.last_progress_us = now_us;
         if let Some(waited_us) = waited_us

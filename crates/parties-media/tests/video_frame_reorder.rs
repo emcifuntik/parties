@@ -1,23 +1,20 @@
 //! The reorder buffer for frames that complete out of order on per-frame
-//! streams. Port of `tests/video_frame_reorder_test.cpp`: one test per C++
-//! test function, with the same frames, times and expectations. The name of
-//! the C++ function is above each test.
+//! streams.
 
 mod common;
 
-use common::{CPP_FRAME_HEADER_SIZE, MS, frame_bytes, header, seq_of};
+use common::{FRAME_OVERHEAD, MS, frame_bytes, header, seq_of};
 use parties_media::{ReorderSink, VideoFrameReorderBuffer, VideoFrameReorderConfig};
 use parties_proto::media::VideoFrameHeader;
 
 const T0: i64 = 5_000_000;
 
-/// The size of a frame fed with the default payload of the C++ `feed`.
-const FRAME: usize = CPP_FRAME_HEADER_SIZE + 100;
+/// The size of a frame fed with the default payload.
+const FRAME: usize = FRAME_OVERHEAD + 100;
 
 type Buffer = VideoFrameReorderBuffer<Vec<u8>>;
 
-/// The test harness of the C++ file: records delivered sequence numbers and
-/// reported gaps.
+/// Records delivered sequence numbers and reported gaps.
 #[derive(Default)]
 struct Sink {
     delivered: Vec<u32>,
@@ -41,12 +38,12 @@ impl ReorderSink<Vec<u8>> for Sink {
     }
 }
 
-/// C++ `feed` with its default payload of 100 bytes.
+/// Feeds a frame with the default payload of 100 bytes.
 fn feed(b: &mut Buffer, s: &mut Sink, seq: u32, keyframe: bool, now: i64) {
     feed_sized(b, s, seq, keyframe, now, 100);
 }
 
-/// C++ `feed` with an explicit payload.
+/// Feeds a frame with an explicit payload.
 fn feed_sized(b: &mut Buffer, s: &mut Sink, seq: u32, keyframe: bool, now: i64, payload: usize) {
     b.on_frame(
         &header(seq, keyframe),
@@ -56,7 +53,6 @@ fn feed_sized(b: &mut Buffer, s: &mut Sink, seq: u32, keyframe: bool, now: i64, 
     );
 }
 
-/// C++ `test_in_order`.
 #[test]
 fn in_order() {
     let mut b = Buffer::default();
@@ -73,7 +69,6 @@ fn in_order() {
     assert_eq!(s.delivered_bytes, 3 * FRAME, "in-order: delivered bytes");
 }
 
-/// C++ `test_hold_then_fill`.
 #[test]
 fn hold_then_fill() {
     let mut b = Buffer::default();
@@ -95,7 +90,6 @@ fn hold_then_fill() {
     assert_eq!(b.held_bytes(), 0, "hold: buffer not empty after drain");
 }
 
-/// C++ `test_hold_then_timeout`.
 #[test]
 fn hold_then_timeout() {
     let mut b = Buffer::default();
@@ -160,7 +154,6 @@ fn hold_then_timeout() {
     );
 }
 
-/// C++ `test_abort_resolves_gap`.
 #[test]
 fn abort_resolves_gap() {
     let mut b = Buffer::default();
@@ -219,7 +212,6 @@ fn abort_resolves_gap() {
     );
 }
 
-/// C++ `test_keyframe_over_gap`.
 #[test]
 fn keyframe_over_gap() {
     let mut b = Buffer::default();
@@ -279,7 +271,6 @@ fn keyframe_over_gap() {
     );
 }
 
-/// C++ `test_late_frames_never_restart`.
 #[test]
 fn late_frames_never_restart() {
     let mut b = Buffer::default();
@@ -323,7 +314,6 @@ fn late_frames_never_restart() {
     );
 }
 
-/// C++ `test_startup_reordering`.
 #[test]
 fn startup_reordering() {
     let mut b = Buffer::default();
@@ -356,7 +346,6 @@ fn startup_reordering() {
     assert!(s.lost.is_empty(), "startup: wrap-safe order");
 }
 
-/// C++ `test_startup_bounds`.
 #[test]
 fn startup_bounds() {
     let cfg = VideoFrameReorderConfig {
@@ -399,7 +388,6 @@ fn startup_bounds() {
     );
 }
 
-/// C++ `test_u32_wrap`.
 #[test]
 fn u32_wrap() {
     let mut b = Buffer::default();
@@ -449,7 +437,6 @@ fn u32_wrap() {
     );
 }
 
-/// C++ `test_duplicates_and_old`.
 #[test]
 fn duplicates_and_old() {
     let mut b = Buffer::default();
@@ -481,7 +468,6 @@ fn duplicates_and_old() {
     assert!(s.lost.is_empty(), "duplicates: spurious loss");
 }
 
-/// C++ `test_max_held_frames_overflow`.
 #[test]
 fn max_held_frames_overflow() {
     let cfg = VideoFrameReorderConfig {
@@ -530,7 +516,6 @@ fn max_held_frames_overflow() {
     );
 }
 
-/// C++ `test_max_bytes_overflow`.
 #[test]
 fn max_bytes_overflow() {
     let cfg = VideoFrameReorderConfig {
@@ -557,7 +542,6 @@ fn max_bytes_overflow() {
     assert_eq!(b.held_bytes(), 0, "bytes: recovery did not drain");
 }
 
-/// C++ `test_reset`.
 #[test]
 fn reset() {
     let mut b = Buffer::default();
@@ -578,7 +562,6 @@ fn reset() {
     assert_eq!(b.held_frames(), 1, "reset: stale frame handling");
 }
 
-/// C++ `test_delayed_recovery_keyframes`.
 #[test]
 fn delayed_recovery_keyframes() {
     let mut b = Buffer::default();
@@ -616,7 +599,6 @@ fn delayed_recovery_keyframes() {
     }
 }
 
-/// C++ `test_recovery_wrap_and_independent_viewers`.
 #[test]
 fn recovery_wrap_and_independent_viewers() {
     let mut slow = Buffer::default();
@@ -666,7 +648,6 @@ fn recovery_wrap_and_independent_viewers() {
     assert!(!slow.has_baseline(), "recovery: reset state");
 }
 
-/// C++ `test_retransmitted_frame_after_timeout_resumes`.
 #[test]
 fn retransmitted_frame_after_timeout_resumes() {
     const FRAME_US: i64 = 16_667;
@@ -717,9 +698,8 @@ fn retransmitted_frame_after_timeout_resumes() {
     );
 }
 
-/// C++ `test_rtt_scaled_hold`: the hold follows the path RTT. A
-/// retransmission at 200 ms RTT needs more than the 150 ms floor, and must
-/// not be mistaken for a lost frame.
+/// The hold follows the path RTT. A retransmission at 200 ms RTT needs more
+/// than the 150 ms floor, and must not be mistaken for a lost frame.
 #[test]
 fn rtt_scaled_hold() {
     let mut b = Buffer::default();
@@ -749,9 +729,8 @@ fn rtt_scaled_hold() {
     );
 }
 
-/// C++ `test_keyframe_in_flight_suppresses_loss`: a newer keyframe already
-/// arriving repairs a gap by itself. No keyframe request, and the owner's
-/// retry stays quiet while it arrives.
+/// A newer keyframe already arriving repairs a gap by itself. No keyframe
+/// request, and the owner's retry stays quiet while it arrives.
 #[test]
 fn keyframe_in_flight_suppresses_loss() {
     let mut b = Buffer::default();
@@ -794,8 +773,7 @@ fn keyframe_in_flight_suppresses_loss() {
     );
 }
 
-/// C++ `test_inflight_keyframe_aborted`: the keyframe we waited for is
-/// aborted, so the gap is reported at once.
+/// The keyframe we waited for is aborted, so the gap is reported at once.
 #[test]
 fn inflight_keyframe_aborted() {
     let mut b = Buffer::default();
@@ -817,8 +795,7 @@ fn inflight_keyframe_aborted() {
     );
 }
 
-/// C++ `test_inflight_keyframe_expires`: a keyframe stream that never
-/// completes stops being trusted.
+/// A keyframe stream that never completes stops being trusted.
 #[test]
 fn inflight_keyframe_expires() {
     let mut b = Buffer::default();
@@ -845,8 +822,7 @@ fn inflight_keyframe_expires() {
     );
 }
 
-/// C++ `test_remembered_abort`: an aborted frame ahead of the chain fails
-/// as soon as the chain reaches it.
+/// An aborted frame ahead of the chain fails as soon as the chain reaches it.
 #[test]
 fn remembered_abort() {
     let mut b = Buffer::default();
@@ -877,8 +853,8 @@ fn remembered_abort() {
     );
 }
 
-/// The defaults of `VideoFrameReorderConfig` in `video_frame_reorder.h`, and
-/// what the constructor does to a configuration that makes no sense.
+/// The defaults of `VideoFrameReorderConfig`, and what the constructor does to
+/// a configuration that makes no sense.
 #[test]
 fn config_defaults_and_normalisation() {
     let cfg = VideoFrameReorderConfig::default();
@@ -908,12 +884,6 @@ fn config_defaults_and_normalisation() {
     assert_eq!(b.held_frames(), 1);
     assert_eq!(s.lost, [11]);
 }
-
-// ---------------------------------------------------------------------------
-// Not in the C++ file: paths its tests leave uncovered. The expectations
-// were checked against the C++ with the differential driver (see
-// `differential.rs`).
-// ---------------------------------------------------------------------------
 
 /// The keyframe that kept a gap quiet is the missing frame itself, and it
 /// is aborted: the gap is reported at once, not at the next poll

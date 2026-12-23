@@ -3,8 +3,8 @@
 .SYNOPSIS
   Checks the hard limits of .claude/rules/clean-code.md: 150 characters a line, 600 lines a file.
 .DESCRIPTION
-  Covers the source files of the Rust workspace and its scripts. The C++ tree, which goes with the cutover, and
-  generated bindings are left out, and so are the rows of a table in a doc comment: a row cannot be broken.
+  Covers the source files of the Rust workspace and its scripts. Generated bindings are left out, and so are the
+  rows of a table in a doc comment: a row cannot be broken.
 
   Files that were over a limit when the limits came are listed in scripts/limits-baseline.txt with what they had.
   Such a file may shrink and may not grow.

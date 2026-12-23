@@ -363,7 +363,7 @@ impl SessionHandle {
     }
 
     /// Deafens or undeafens the user; see [`SessionHandle::set_muted`]. A
-    /// deafened user hears nothing and, as in 1.x, sends nothing.
+    /// deafened user hears nothing and sends nothing.
     ///
     /// # Errors
     ///

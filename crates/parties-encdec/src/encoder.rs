@@ -1,13 +1,11 @@
-//! The encoder interface. Port of `encdec/include/encdec/encoder.h`.
+//! The encoder interface.
 //!
-//! | C++ `Encoder` | Here |
-//! |---|---|
-//! | `encode(ID3D11Texture2D*, timestamp_100ns)` and the `on_encoded` callback | [`VideoEncoder::encode`]: the frame carries its timestamp, the bitstream is the return value |
-//! | `force_keyframe()`, callable from any thread | The `force_keyframe` argument: the pipeline owns the encoder and collects keyframe requests itself |
-//! | `set_bitrate` | [`VideoEncoder::set_bitrate`] |
-//! | `needs_reinit` | [`VideoEncoder::needs_reinit`] |
-//! | `info`, `codec`, `width`, `height` | [`VideoEncoder::info`] |
-//! | `supports_registered_input`, `register_input`, `unregister_inputs`, `encode_registered` | Not in the interface: a backend that registers its inputs recognises a texture it has seen by [`NativeHandle::ptr_eq`](crate::frame::NativeHandle::ptr_eq) and keeps the registration itself, within its own named bound |
+//! In [`VideoEncoder::encode`] the frame carries its timestamp and the
+//! bitstream is the return value. A keyframe is asked for by an argument:
+//! the pipeline owns the encoder and collects keyframe requests itself. A
+//! backend that registers its inputs recognises a texture it has seen by
+//! [`NativeHandle::ptr_eq`](crate::frame::NativeHandle::ptr_eq) and keeps
+//! the registration itself, within its own named bound.
 
 use crate::codec::{Backend, Codec};
 use crate::error::EncodeError;

@@ -7,27 +7,26 @@
 //!   purpose and scriptable peers, so that a server or a client can be
 //!   tested against loss, delay, jitter, a saturated link and an outage on
 //!   the loopback interface.
-//! - **The transport spike**: the impairment scenarios the C++ line was
-//!   tuned against (`tests/voice_congestion_test.cpp`,
-//!   `tests/video_network_test.cpp`), run against the QUIC stack 2.0
-//!   proposes, with the thresholds of the C++ tests. It is the evidence
-//!   decision D-02 waits for (`docs/rust-rewrite/12-decisions.md`), and it
-//!   answers the questions of `docs/rust-rewrite/06-server-design.md`
-//!   section 6.3.
+//! - **The scenarios of a bad network**: loss, delay, jitter, a capped link
+//!   and an outage, run against the QUIC stack of the client and the server,
+//!   with thresholds for what a viewer sees and a listener hears. They are the
+//!   evidence for decision D-02 (`docs/rust-rewrite/12-decisions.md`), and
+//!   answer the questions of `docs/rust-rewrite/06-server-design.md` section
+//!   6.3.
 //!
 //! | Module | What it holds |
 //! |---|---|
-//! | [`relay`] | The impairment relay (`tests/net_impairment.h`): [`LinkModel`], one direction as a state machine; [`ImpairedRelay`], two of them on UDP sockets |
+//! | [`relay`] | The impairment relay: [`LinkModel`], one direction as a state machine; [`ImpairedRelay`], two of them on UDP sockets |
 //! | [`clock`] | The kit's monotonic clock, and a sleep that does not depend on the runtime's timer |
 //! | [`runtime`] | [`PeerRuntime`]: a thread and an async runtime per peer; how fine its timers are |
 //! | [`stack`] | The connection a peer talks through: `parties-transport`, or the same QUIC library configured directly so that the congestion controller can be chosen and the statistics read |
-//! | [`dgram`] | [`DatagramOut`]: the 1.3 datagram gate on a transport that does not say when a datagram leaves its queue |
+//! | [`dgram`] | [`DatagramOut`]: the datagram gate on a transport that does not say when a datagram leaves its queue |
 //! | [`frames`] | One video frame as one stream, from the write to "all acknowledged" |
 //! | [`sfu`] | [`ForwardingCore`]: what a forwarding server decides about video, without a transport |
 //! | [`server`] | [`ForwardingServer`]: a minimal forwarding server for tests |
 //! | [`peer`] | [`Publisher`] and [`Viewer`]: scriptable peers on the logic of `parties-media` |
-//! | [`metrics`] | What a viewer saw and heard, as the numbers of the C++ tests |
-//! | [`scenario`] | The scenarios of the two C++ tests with their thresholds |
+//! | [`metrics`] | What a viewer saw and heard, as numbers |
+//! | [`scenario`] | The scenarios with their thresholds |
 //!
 //! # Shape
 //!

@@ -1,8 +1,5 @@
 //! The playout (jitter) clock of one received video track.
 //!
-//! Port of `common/include/parties/video_playout.h` and
-//! `common/src/video_playout.cpp`.
-//!
 //! Frames of a reliable per-frame stream arrive complete but unevenly: one
 //! that lost a packet waits for its retransmission, and the frames behind
 //! it pile up and arrive together. Handed to the decoder as they arrive, a
@@ -24,46 +21,38 @@
 //!
 //! # Allocation
 //!
-//! The C++ builds a vector of the window's samples for every frame. This
-//! port keeps the samples and a scratch buffer of the same length in the
-//! clock; both grow to the largest number of frames that ever arrived
-//! within `window_ms` and keep that capacity, so a steady stream does not
-//! allocate.
+//! The clock keeps the window's samples and a scratch buffer of the same
+//! length; both grow to the largest number of frames that ever arrived within
+//! `window_ms` and keep that capacity, so a steady stream does not allocate.
 //!
 //! # Who calls what
 //!
-//! Not thread-safe, in C++ as here: one clock per track, fed in decode
-//! order by whoever owns the track.
+//! Not thread-safe: one clock per track, fed in decode order by whoever owns
+//! the track.
 
 use std::collections::VecDeque;
 
-/// The longest a frame is ever delayed, in milliseconds: 300
-/// (`VideoPlayoutConfig::max_delay_ms`, `video_playout.h`).
+/// The longest a frame is ever delayed, in milliseconds: 300.
 pub const PLAYOUT_MAX_DELAY_MS: u32 = 300;
 
-/// The length of the transit history, in milliseconds: 3000
-/// (`VideoPlayoutConfig::window_ms`, `video_playout.h`).
+/// The length of the transit history, in milliseconds: 3000.
 pub const PLAYOUT_WINDOW_MS: u32 = 3000;
 
-/// The percentile of `transit - base` the delay follows: 0.95
-/// (`VideoPlayoutConfig::percentile`, `video_playout.h`).
+/// The percentile of `transit - base` the delay follows: 0.95.
 pub const PLAYOUT_PERCENTILE: f64 = 0.95;
 
-/// How fast the delay comes back down, in milliseconds per second: 100
-/// (`VideoPlayoutConfig::decay_ms_per_s`, `video_playout.h`).
+/// How fast the delay comes back down, in milliseconds per second: 100.
 pub const PLAYOUT_DECAY_MS_PER_S: u32 = 100;
 
-/// The settings of a [`VideoPlayoutClock`] (`VideoPlayoutConfig`,
-/// `video_playout.h`).
+/// The settings of a [`VideoPlayoutClock`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VideoPlayoutConfig {
     /// Never delay a frame more than this, in milliseconds.
     pub max_delay_ms: u32,
     /// The length of the transit history, in milliseconds.
     pub window_ms: u32,
-    /// The percentile of `transit - base` the delay follows, 0 to 1. A
-    /// value outside that range picks the nearest sample of the window (in
-    /// C++ it indexes outside the window).
+    /// The percentile of `transit - base` the delay follows, 0 to 1. A value
+    /// outside that range picks the nearest sample of the window.
     pub percentile: f64,
     /// How fast the delay comes back down, in milliseconds per second.
     pub decay_ms_per_s: u32,
@@ -96,8 +85,7 @@ struct CaptureClock {
     last_ext_ms: i64,
 }
 
-/// The playout clock of one video track (`VideoPlayoutClock`,
-/// `video_playout.h`). See the [module documentation](self).
+/// The playout clock of one video track. See the [module documentation](self).
 #[derive(Clone, Debug)]
 pub struct VideoPlayoutClock {
     cfg: VideoPlayoutConfig,
@@ -140,8 +128,8 @@ impl VideoPlayoutClock {
     /// The local time, on the clock of `arrival_us`, at which to present a
     /// frame that arrived at `arrival_us`.
     ///
-    /// `capture_ts_ms` is the capture time from the frame header
-    /// (`capture_ts_ms` in 2.0): every frame has one.
+    /// `capture_ts_ms` is the capture time from the frame header: every frame
+    /// has one.
     pub fn playout_time(&mut self, capture_ts_ms: u32, arrival_us: i64) -> i64 {
         // Unwrap the 32-bit millisecond capture clock.
         let ext_ms = match self.capture {
@@ -239,9 +227,9 @@ impl VideoPlayoutClock {
         let Some(last) = self.excess.len().checked_sub(1) else {
             return 0;
         };
-        // The C++ index: the percentile of the last index, truncated. The
-        // conversion saturates, so a percentile that is negative or not a
-        // number picks the smallest sample, and one above 1 the largest.
+        // The percentile of the last index, truncated. The conversion
+        // saturates, so a percentile that is negative or not a number picks
+        // the smallest sample, and one above 1 the largest.
         let k = ((self.cfg.percentile * last as f64) as usize).min(last);
         let (_, kth, _) = self.excess.select_nth_unstable(k);
         *kth

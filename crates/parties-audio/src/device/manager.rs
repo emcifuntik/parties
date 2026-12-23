@@ -1,8 +1,6 @@
 //! Opening and switching the streams of the client, with a way back.
 //!
-//! A port of the device handling of `AudioEngine`
-//! (`client/src/audio_engine.cpp`: `init_devices`, `start`, `stop`,
-//! `reconfigure_devices`), over any [`AudioBackend`]:
+//! The devices of the client, over any [`AudioBackend`]:
 //!
 //! - A device that is not in the list is refused before anything is
 //!   touched.
@@ -12,10 +10,9 @@
 //!   opened again; if that fails too, the direction is left without a
 //!   stream and both errors are reported.
 //!
-//! What differs from the C++: a switch reopens only the direction that
-//! changes (the C++ closed and reopened both devices); a device is named
-//! by its identifier; and [`DeviceManager::poll`] reports devices that
-//! came, went or broke, which the C++ never looked for.
+//! A switch reopens only the direction that changes; a device is named by its
+//! identifier; and [`DeviceManager::poll`] reports devices that came, went or
+//! broke.
 //!
 //! The manager lives on the thread that owns the backend. Each stream it
 //! opens comes with one end of a ring ([`CaptureEnd`], [`PlaybackEnd`]);
@@ -78,8 +75,7 @@ pub enum Switch<E> {
 }
 
 impl<E> Switch<E> {
-    /// Whether the device asked for is in use now
-    /// (`reconfigure_devices` returning `true`).
+    /// Whether the device asked for is in use now.
     #[must_use]
     pub const fn applied(&self) -> bool {
         matches!(self, Self::Unchanged | Self::Switched(_))
@@ -268,9 +264,8 @@ impl<B: AudioBackend> DeviceManager<B> {
         })
     }
 
-    /// Opens the capture stream on `choice`, or moves it there
-    /// (`set_capture_device`). To open a broken stream again on the same
-    /// device, close it first.
+    /// Opens the capture stream on `choice`, or moves it there. To open a
+    /// broken stream again on the same device, close it first.
     pub fn switch_capture(&mut self, choice: DeviceChoice) -> Switch<CaptureEnd> {
         if let Err(error) = self.validate(Direction::Capture, &choice) {
             return Switch::Rejected(error);
@@ -304,8 +299,7 @@ impl<B: AudioBackend> DeviceManager<B> {
         }
     }
 
-    /// Opens the playback stream on `choice`, or moves it there
-    /// (`set_playback_device`).
+    /// Opens the playback stream on `choice`, or moves it there.
     pub fn switch_playback(&mut self, choice: DeviceChoice) -> Switch<PlaybackEnd> {
         if let Err(error) = self.validate(Direction::Playback, &choice) {
             return Switch::Rejected(error);

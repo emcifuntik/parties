@@ -1,10 +1,9 @@
-//! The two scenarios of `tests/voice_congestion_test.cpp`, with its link
-//! and its thresholds, against the QUIC stack of 2.0.
+//! The two voice scenarios, against the QUIC stack of the client and the
+//! server.
 //!
 //! One direction of a client's path carries 8 KB/s behind half a second of
-//! drop-tail queue while voice of twice that rate crosses it for ten
-//! seconds. The client probes its control stream meanwhile. The pass
-//! criteria of the C++ test:
+//! drop-tail queue while voice of twice that rate crosses it for ten seconds.
+//! The client probes its control stream meanwhile. The pass criteria:
 //!
 //! - the 95th percentile of the voice latency over the last two seconds is
 //!   below 1500 ms;
@@ -18,7 +17,7 @@
 //! ```
 //!
 //! `PARTIES_TESTKIT_DATAGRAMS=transport` measures the transport's send
-//! buffer alone, without the ported gate; see
+//! buffer alone, without the backlog gate; see
 //! `parties_testkit::KitConfig::from_env`.
 
 use parties_testkit::KitConfig;

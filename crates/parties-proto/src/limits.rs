@@ -266,9 +266,9 @@ pub const MIN_TRACK_PREVIEW_INTERVAL: Duration = Duration::from_secs(20);
 // ---------------------------------------------------------------------------
 // Media queues (03 sections 6.2, 6.4 and 9)
 //
-// The flow control of `parties-media` is a port of the C++, and so are the
-// types of these bounds: the twins keep them, so that `parties-media` can
-// re-export a constant from here without a conversion.
+// The types of these bounds are those the flow control of `parties-media`
+// counts in, so that it can re-export a constant from here without a
+// conversion.
 // ---------------------------------------------------------------------------
 
 /// How many datagrams may wait in the client's send queue before new media

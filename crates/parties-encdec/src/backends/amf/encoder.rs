@@ -1,5 +1,5 @@
 //! The AMF encoder on Windows. See the [parent module](super) for what it
-//! does and where it differs from the C++.
+//! does.
 
 use core::fmt;
 
@@ -195,8 +195,7 @@ impl AmfEncoder {
         self.staging.is_some()
     }
 
-    /// How many frames the runtime did not take because its input stayed
-    /// full (the C++ drops the newest frame too).
+    /// How many frames the runtime did not take because its input stayed full.
     #[must_use]
     pub const fn dropped_inputs(&self) -> u64 {
         self.dropped_inputs

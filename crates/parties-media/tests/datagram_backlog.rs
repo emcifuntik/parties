@@ -1,7 +1,4 @@
-//! The real-time datagram backlog gate. Port of
-//! `tests/datagram_backlog_test.cpp`: one test per C++ test function, with
-//! the same times and the same expectations. The name of the C++ function
-//! is above each test.
+//! The real-time datagram backlog gate.
 
 mod common;
 
@@ -15,8 +12,7 @@ const LIMITS: DatagramBacklogLimits = DatagramBacklogLimits {
     holdoff_us: 100 * MS,
 };
 
-/// C++ `test_empty_admits`: an idle connection admits everything and
-/// reports nothing queued.
+/// An idle connection admits everything and reports nothing queued.
 #[test]
 fn empty_admits() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -26,8 +22,7 @@ fn empty_admits() {
     assert_eq!(b.dropped(), 0, "empty: no drops");
 }
 
-/// C++ `test_healthy_flow_never_drops`: each datagram leaves the queue
-/// within a millisecond.
+/// Each datagram leaves the queue within a millisecond.
 #[test]
 fn healthy_flow_never_drops() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -41,8 +36,8 @@ fn healthy_flow_never_drops() {
     assert_eq!(b.dropped(), 0, "healthy: no drops");
 }
 
-/// C++ `test_short_wait_admits`: a short wait for the congestion window (a
-/// few ms behind video) is normal and must not cost voice.
+/// A short wait for the congestion window (a few ms behind video) is normal
+/// and must not cost voice.
 #[test]
 fn short_wait_admits() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -53,9 +48,9 @@ fn short_wait_admits() {
     assert!(b.admit(T0 + 40 * MS), "short wait: must admit");
 }
 
-/// C++ `test_stall_stops_admission`: a stalled path (outage, unvalidated
-/// path) reports no SENT at all. Admission stops once the head has waited
-/// `max_delay_us`, which bounds the stale burst after recovery.
+/// A stalled path (outage, unvalidated path) reports no SENT at all. Admission
+/// stops once the head has waited `max_delay_us`, which bounds the stale burst
+/// after recovery.
 #[test]
 fn stall_stops_admission() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -101,9 +96,8 @@ fn stall_stops_admission() {
     );
 }
 
-/// C++ `test_standing_queue_drops`: on a slow path datagrams keep leaving
-/// (recent progress) but each one waited too long. Admission stops until
-/// the queue drains.
+/// On a slow path datagrams keep leaving (recent progress) but each one waited
+/// too long. Admission stops until the queue drains.
 #[test]
 fn standing_queue_drops() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -128,7 +122,7 @@ fn standing_queue_drops() {
     );
 }
 
-/// C++ `test_no_holdoff`: without a holdoff a drained queue admits at once.
+/// Without a holdoff a drained queue admits at once.
 #[test]
 fn no_holdoff() {
     let mut b = DatagramSendBacklog::new(DatagramBacklogLimits {
@@ -148,8 +142,7 @@ fn no_holdoff() {
     );
 }
 
-/// C++ `test_count_cap`: a burst that fills the queue faster than one flush
-/// drains it.
+/// A burst that fills the queue faster than one flush drains it.
 #[test]
 fn count_cap() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -173,9 +166,7 @@ fn count_cap() {
     );
 }
 
-/// C++ `test_failed_and_canceled`: a failed send queued nothing; a cancel
-/// leaves without a wait sample. The C++ passes a negative wait for a
-/// cancel; here that is `None`.
+/// A failed send queued nothing; a cancel leaves without a wait sample.
 #[test]
 fn failed_and_canceled() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -194,8 +185,7 @@ fn failed_and_canceled() {
     );
 }
 
-/// The C++ call of `test_failed_and_canceled` itself, `on_dequeued(t, -1)`:
-/// a negative wait inside `Some` is ignored like `None`.
+/// A negative wait inside `Some` is ignored like `None`.
 #[test]
 fn negative_wait_is_no_sample() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -206,8 +196,8 @@ fn negative_wait_is_no_sample() {
     assert_eq!(b.head_wait_us(T0 + 500 * MS), 0);
 }
 
-/// C++ `test_reset`: a new connection starts with an empty queue; the drop
-/// count is cumulative so callers can log deltas across reconnects.
+/// A new connection starts with an empty queue; the drop count is cumulative
+/// so callers can log deltas across reconnects.
 #[test]
 fn reset() {
     let mut b = DatagramSendBacklog::new(LIMITS);
@@ -222,10 +212,9 @@ fn reset() {
     assert!(b.admit(T0 + 301 * MS), "reset: must admit");
 }
 
-/// The defaults of the C++ header and the limits its two users pass
-/// (`client/src/net_client_msquic.cpp`, `server/include/server/session.h`).
+/// The limits of the client, which are the default, and of the server.
 #[test]
-fn limits_are_the_cpp_ones() {
+fn limits_of_the_client_and_the_server() {
     assert_eq!(
         DatagramBacklogLimits::default(),
         DatagramBacklogLimits {

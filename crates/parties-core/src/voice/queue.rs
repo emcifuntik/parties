@@ -1,12 +1,12 @@
 //! The datagram backlog gate of a session, on a transport that does not
 //! say when a datagram leaves its send queue.
 //!
-//! The 1.x client died of a datagram queue without a bound: voice piled up
-//! behind a path that did not drain, arrived later and later, and starved
-//! the control stream. `parties_media::DatagramSendBacklog` is the fix,
-//! ported: it refuses media while the queue is too long or its head has
-//! waited too long, and for a holdoff after such an episode. It has to be
-//! told when each datagram entered the queue and when it left.
+//! A datagram queue without a bound ruins a call: voice piles up behind a path
+//! that does not drain, arrives later and later, and starves the control
+//! stream. `parties_media::DatagramSendBacklog` keeps that from happening: it
+//! refuses media while the queue is too long or its head has waited too long,
+//! and for a holdoff after such an episode. It has to be told when each
+//! datagram entered the queue and when it left.
 //!
 //! `parties-transport` reports the first by construction and not the
 //! second. What it does report is how many bytes its datagram send buffer
@@ -15,7 +15,7 @@
 //! remembers when each datagram was queued can tell from the free space
 //! alone which datagrams have left, and how long they waited.
 //! [`QueueShadow`] is that shadow; [`DatagramGate`] puts it in front of
-//! the ported gate. `parties_testkit::dgram` does the same for the test
+//! that gate. `parties_testkit::dgram` does the same for the test
 //! server; this is the copy the client runs.
 //!
 //! The waits are upper bounds: a departure is noticed at the next send.
@@ -113,7 +113,7 @@ impl QueueShadow {
     }
 }
 
-/// The datagram send path of one connection: the ported gate, told about
+/// The datagram send path of one connection: the backlog gate, told about
 /// departures by the shadow.
 #[derive(Clone, Debug)]
 pub(crate) struct DatagramGate {

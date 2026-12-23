@@ -1,5 +1,4 @@
-//! The impairment relay on real sockets (`ImpairedRelay`,
-//! `tests/net_impairment.h`).
+//! The impairment relay on real sockets.
 //!
 //! ```text
 //! client <-> front socket | relay thread | back socket <-> server
@@ -27,13 +26,12 @@ use socket2::{Domain, Protocol, Socket, Type};
 use super::link::{DirectionStats, LinkImpairment, LinkModel};
 use crate::clock::now_us;
 
-/// The size of the relay's socket buffers, in bytes: 8 MiB, as in
-/// `net_impairment.h`. The relay itself must never be the bottleneck.
+/// The size of the relay's socket buffers, in bytes: 8 MiB. The relay itself
+/// must never be the bottleneck.
 pub const SOCKET_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 
-/// How long the relay thread sleeps when it has nothing to do. The
-/// operating system rounds it up to about half a millisecond, which is the
-/// polling interval of `net_impairment.h`.
+/// How long the relay thread sleeps when it has nothing to do. The operating
+/// system rounds it up to about half a millisecond.
 pub const POLL_INTERVAL: Duration = Duration::from_micros(250);
 
 /// The largest UDP datagram the relay carries.
@@ -77,8 +75,7 @@ fn loopback_socket() -> io::Result<UdpSocket> {
 impl ImpairedRelay {
     /// Starts a relay in front of `server`. Both directions pass packets
     /// untouched until an impairment is set. The uplink draws its random
-    /// numbers from `seed * 2 + 1` and the downlink from `seed * 2 + 2`, as
-    /// in `net_impairment.h`.
+    /// numbers from `seed * 2 + 1` and the downlink from `seed * 2 + 2`.
     ///
     /// # Errors
     ///

@@ -755,9 +755,8 @@ Offered for the redesign and the roadmap; none is decided.
 
 ## 10. What this adds to the redesign
 
-The redesign is drawn in `design.pen` (frames named `Redesign/…`); PNG exports
-of every frame are in [docs/design/redesign-2026-11](../design/redesign-2026-11/),
-and [docs/design/README.md](../design/README.md) maps the document. The user
+The redesign is drawn in `design.pen` (frames named `Redesign/…`);
+[docs/design/README.md](../design/README.md) maps the document. The user
 interface calls a server a "party" (decision D-29). The first redesign was
 drawn before that decision, so its frame names in the table below still say
 "space"; the current Glass frames say "party".

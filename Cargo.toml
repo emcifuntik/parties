@@ -1,8 +1,5 @@
-# Cargo workspace of the Rust rewrite (Parties 2.0).
-#
-# It lives next to the CMake tree until cutover: see
-# docs/rust-rewrite/02-target-architecture.md section 3 and decision D-13 in
-# docs/rust-rewrite/12-decisions.md.
+# The Cargo workspace of Parties: docs/rust-rewrite/02-target-architecture.md,
+# section 3.
 
 [workspace]
 resolver = "3"

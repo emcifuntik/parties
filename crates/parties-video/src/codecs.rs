@@ -1,7 +1,7 @@
 //! Where the pipelines get their encoders and decoders.
 //!
 //! Both come from `parties-encdec`'s [`Registry`], which walks its backends
-//! in the order of the C++ factory. Two registries are held:
+//! in the order `parties-encdec` registers them. Two registries are held:
 //!
 //! - **primary**: what the application uses, hardware first
 //!   ([`Registry::with_builtin`]);

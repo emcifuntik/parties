@@ -1,16 +1,4 @@
-//! The server's video backlog policy helpers. Port of
-//! `tests/video_backlog_test.cpp`: one test per C++ test function, with the
-//! same inputs and the same expectations. The name of the C++ function is
-//! above each test.
-//!
-//! The C++ has one name, `video_backlog_threshold_bytes`, with three
-//! overloads. Here they are three functions:
-//!
-//! | C++ arguments | Rust |
-//! |---|---|
-//! | `(rate)` | `video_backlog_threshold_bytes` |
-//! | `(rate, min_rtt, headroom)` | `video_backlog_threshold_bytes_rtt` |
-//! | `(rate, min_rtt, headroom, smoothed_rtt, loss = 0)` | `video_backlog_threshold_bytes_loss_aware` |
+//! The server's video backlog policy helpers.
 
 mod common;
 
@@ -25,8 +13,7 @@ use parties_proto::limits::RATE_KEYFRAME_REQUEST;
 
 const T0: i64 = 3_000_000;
 
-// The `static_assert`s of the C++ tests: the bounds, and that every form is
-// usable in constant expressions.
+// The bounds, and that every form is usable in constant expressions.
 const _: () = assert!(VIDEO_BACKLOG_MIN_THRESHOLD_BYTES == 64 * 1024);
 const _: () = assert!(VIDEO_BACKLOG_MAX_THRESHOLD_BYTES == 2 * 1024 * 1024);
 const _: () = assert!(video_backlog_threshold_bytes(1_000_000.0) == 250_000);
@@ -34,8 +21,7 @@ const _: () = assert!(video_backlog_threshold_bytes_rtt(250_000.0, 230_000, 0) =
 const _: () =
     assert!(video_backlog_threshold_bytes_loss_aware(250_000.0, 200_000, 0, 0, 0) == 225_000);
 
-/// C++ `test_threshold`: the rate-only form (zero-RTT link) is 250 ms of
-/// the sharer's rate, clamped.
+/// The rate-only form (zero-RTT link) is 250 ms of the sharer's rate, clamped.
 #[test]
 fn threshold() {
     assert_eq!(
@@ -78,9 +64,9 @@ fn threshold() {
     );
 }
 
-/// C++ `test_threshold_rtt`: the full form is viewer_rate (the SUM over
-/// every sharer the viewer watches) x (MinRtt + 250 ms) + keyframe
-/// headroom, clamped to [64 KB, 2 MB]; then the loss-aware form.
+/// The full form is viewer_rate (the SUM over every sharer the viewer watches)
+/// x (MinRtt + 250 ms) + keyframe headroom, clamped to [64 KB, 2 MB]; then the
+/// loss-aware form.
 #[test]
 fn threshold_rtt() {
     // 250 KB/s at 230 ms MinRtt: 250000 x (0.25 + 0.23) = 120000. The
@@ -210,8 +196,8 @@ fn threshold_rtt() {
     );
 }
 
-/// What one `admit` call of the C++ test checks: the return value and the
-/// `needs_keyframe` out-parameter.
+/// What one `admit` call decides: whether to forward, and whether a keyframe
+/// is needed.
 fn admit(
     gate: &mut ViewerVideoGate,
     outstanding: i64,
@@ -222,7 +208,6 @@ fn admit(
     (decision.forward(), decision.needs_keyframe())
 }
 
-/// C++ `test_viewer_gate`.
 #[test]
 fn viewer_gate() {
     let mut gate = ViewerVideoGate::new();
@@ -278,29 +263,26 @@ fn viewer_gate() {
         (true, false),
         "gate: delta after keyframe must forward"
     );
-    // The C++ repeats three calls with a null `needs_keyframe` pointer. The
-    // port always returns the answer; the forwarding decisions are the
-    // same three.
+    // The three decisions themselves.
     assert_eq!(
         gate.admit(200, 100, false),
         ViewerGateDecision::DropOverBudget,
-        "gate: null needs_keyframe drop"
+        "gate: over budget"
     );
     assert_eq!(
         gate.admit(0, 100, false),
         ViewerGateDecision::DropAwaitingKeyframe,
-        "gate: null needs_keyframe awaiting"
+        "gate: awaiting a keyframe"
     );
     assert_eq!(
         gate.admit(0, 100, true),
         ViewerGateDecision::Forward,
-        "gate: null needs_keyframe keyframe"
+        "gate: keyframe"
     );
 }
 
-/// Not in the C++ tests, which leave `allow_keyframe_request` and the
-/// healthy-frame reset uncovered: requests back off 1 s, 2 s, 4 s, 4 s, and
-/// 60 frames admitted in a row reset the backoff (`video_backlog.h`).
+/// Requests back off 1 s, 2 s, 4 s, 4 s, and 60 frames admitted in a row reset
+/// the backoff.
 #[test]
 fn viewer_gate_request_backoff() {
     let mut gate = ViewerVideoGate::new();
@@ -333,7 +315,6 @@ fn viewer_gate_request_backoff() {
     assert!(gate.allow_keyframe_request(T0 + 12 * s + 3));
 }
 
-/// C++ `test_token_bucket`.
 #[test]
 fn token_bucket() {
     let mut bucket = TokenBucket::new(4.0, 4.0);
@@ -376,9 +357,8 @@ fn token_bucket() {
     );
 }
 
-/// The bucket the C++ server builds for keyframe requests,
-/// `TokenBucket(4.0, 4.0)` (`server/src/server.cpp`, `handle_video_control`),
-/// is the 2.0 rate class `RATE_KEYFRAME_REQUEST` of `parties-proto`.
+/// The bucket for keyframe requests is the rate class `RATE_KEYFRAME_REQUEST`
+/// of `parties-proto`.
 #[test]
 fn token_bucket_from_the_keyframe_rate_class() {
     let mut bucket = TokenBucket::from_rate_limit(RATE_KEYFRAME_REQUEST);
@@ -390,9 +370,8 @@ fn token_bucket_from_the_keyframe_rate_class() {
     }
 }
 
-/// C++ `test_rate_estimator`.
 #[test]
-#[allow(clippy::float_cmp)] // The C++ test compares exactly, too.
+#[allow(clippy::float_cmp)] // The comparisons are exact on purpose.
 fn rate_estimator() {
     let mut est = RateEstimator::new(1.0);
     assert!(!est.ready(), "rate: ready before any sample");
@@ -440,7 +419,6 @@ fn rate_estimator() {
     );
 }
 
-/// C++ `test_coalescer`.
 #[test]
 fn coalescer() {
     let mut c = Coalescer::new(200 * MS);
@@ -464,9 +442,7 @@ fn coalescer() {
     assert!(c.allow(T0 + 400 * MS), "coalescer: next interval");
 }
 
-/// The C++ helpers treat a clock reading of 0 as "never"
-/// (`server/src/server.cpp`: "which steady_clock never yields"). The port
-/// has no such reading: a clock may start at 0.
+/// There is no reading that means "never": a clock may start at 0.
 #[test]
 fn a_clock_may_start_at_zero() {
     let mut c = Coalescer::new(200 * MS);

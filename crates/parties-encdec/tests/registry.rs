@@ -1,7 +1,5 @@
-//! The registry and the walk over the candidates: the calling half of
-//! `encdec/src/factory.cpp`, with fake backends in place of the devices.
-//!
-//! Written from the behaviour of the C++ factory, which has no tests.
+//! The registry and the walk over the candidates, with fake backends in place
+//! of the devices.
 
 use std::sync::{Arc, Mutex};
 
@@ -505,7 +503,7 @@ fn the_probe_asks_only_the_hardware_decoders() {
     );
 }
 
-/// `create_software_decoder`: the vendor decoders are not even asked.
+/// The vendor decoders are not even asked.
 #[test]
 fn create_decoder_without_hardware_does_not_ask_the_vendor_decoders() {
     let log = Log::default();
@@ -811,10 +809,10 @@ fn builtin_registry_holds_only_what_is_implemented() {
     }
 }
 
-/// The encoder plan of the built-in registry, at plan level only (nothing
-/// is made): the vendor encoders first, in the order of `factory.cpp`
-/// (NVENC, AMF, Media Foundation, OpenH264), each with every allowed codec,
-/// the preferred one first; VideoToolbox on a Mac.
+/// The encoder plan of the built-in registry, at plan level only (nothing is
+/// made): the vendor encoders first (NVENC, AMF, Media Foundation, OpenH264),
+/// each with every allowed codec, the preferred one first; VideoToolbox on a
+/// Mac.
 #[test]
 fn builtin_encoder_plan_puts_the_vendor_encoders_first() {
     use parties_encdec::probe::{GpuVendor, adapters, has_hardware, has_vendor};
@@ -869,10 +867,9 @@ fn builtin_encoder_plan_puts_the_vendor_encoders_first() {
     assert_eq!(plan.candidates, h264_only);
 }
 
-/// The decoder plans of the built-in registry: NVDEC, AMF, Media
-/// Foundation, then software, as `create_decoder`; with the hardware
-/// disabled (after a lost device) the vendor decoders are gone, as
-/// `create_software_decoder`.
+/// The decoder plans of the built-in registry: NVDEC, AMF, Media Foundation,
+/// then software; with the hardware disabled (after a lost device) the vendor
+/// decoders are gone.
 #[test]
 fn builtin_decoder_plans_follow_the_factory() {
     use parties_encdec::probe::{GpuVendor, adapters, has_vendor};
@@ -932,10 +929,9 @@ fn builtin_decoder_plans_follow_the_factory() {
     assert_eq!(backends(Codec::H265, HardwareDecode::Allowed), h265);
 }
 
-/// The software registry: no H.265 decoder exists in software (the C++
-/// had libhevc, which is not ported: no crate of it builds with cargo
-/// alone under a permissive licence), so an H.265 stream has no decoder
-/// once the hardware is out of the question.
+/// The software registry: no H.265 decoder exists in software (none builds
+/// with cargo alone under a permissive licence), so an H.265 stream has no
+/// decoder once the hardware is out of the question.
 #[test]
 fn software_registry_has_no_h265_decoder() {
     let registry = Registry::with_software();
@@ -951,10 +947,10 @@ fn software_registry_has_no_h265_decoder() {
     }
 }
 
-/// After a device loss (`RecreateWithoutHardware`) the decoder of an
-/// H.264 stream is made again with the vendor decoders skipped: in the
-/// built-in registry that is the decoder of the system (Media Foundation,
-/// VideoToolbox) then OpenH264 (the C++ `create_software_decoder`); in the software registry it is OpenH264.
+/// After a device loss (`RecreateWithoutHardware`) the decoder of an H.264
+/// stream is made again with the vendor decoders skipped: in the built-in
+/// registry that is the decoder of the system (Media Foundation, VideoToolbox)
+/// then OpenH264; in the software registry it is OpenH264.
 #[cfg(feature = "software-h264")]
 #[test]
 fn recreating_without_hardware_lands_on_software() {

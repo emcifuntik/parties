@@ -1,6 +1,6 @@
-//! The video codec library of Parties 2.0: a port of the C++ `encdec/`
-//! library (`docs/rust-rewrite/08-client-design.md` section 5.4, decision
-//! D-12 in `docs/rust-rewrite/12-decisions.md`).
+//! The video codec library of Parties 2.0
+//! (`docs/rust-rewrite/08-client-design.md` section 5.4, decision D-12 in
+//! `docs/rust-rewrite/12-decisions.md`).
 //!
 //! The second pass brought the backends that need no vendor wrapper:
 //! software H.264 (OpenH264), and Media Foundation encoding and decoding on
@@ -11,23 +11,23 @@
 //! VideoToolbox encodes and decodes. [`backends`] says
 //! what goes where and what ran.
 //!
-//! | Module | C++ unit | What it holds |
-//! |---|---|---|
-//! | [`codec`] | `encdec/include/encdec/codec.h` | [`Codec`], [`CodecSet`], [`Backend`] |
-//! | [`frame`] | `DecodedFrame` of `decoder.h`, the texture argument of `encoder.h` | [`EncodedFrame`], [`GpuFrame`] and its [`Surface`] kinds, [`I420Frame`], [`NativeHandle`] |
-//! | [`config`] | The arguments of `factory.h` | [`EncoderConfig`], [`DecoderConfig`], [`HardwareDecode`] |
-//! | [`encoder`] | `encdec/include/encdec/encoder.h` | [`VideoEncoder`], [`EncoderInfo`] |
-//! | [`decoder`] | `encdec/include/encdec/decoder.h` | [`VideoDecoder`], [`DecoderInfo`] |
-//! | [`error`] | `bool` results and `context_lost()` | [`CreateError`], [`EncodeError`], [`DecodeError`] and what to do after one ([`DecodeRecovery`]) |
-//! | [`rate_control`] | `encdec/include/encdec/rate_control.h` | [`make_stream_cbr_rate_control`], ported exactly |
-//! | [`selection`] | `encdec/src/factory.cpp` (the order) | Which backends are tried in which order, as a pure function of a [`Machine`] |
-//! | [`registry`] | `encdec/src/factory.cpp` (the calls) | [`Registry`]: the registered constructors and the walk over the candidates |
-//! | [`probe`] | The adapter checks of `factory.cpp`'s callers | The display adapters and their vendors, listed through DXGI without a device |
-//! | [`bitstream`] | Helpers inside `mft_encoder.cpp`, `VideoDecoderIOS.mm`, `video_encoder_macos.mm` | Annex B and OBU helpers |
-//! | [`convert`] | The pixel loops of `openh264_encoder.cpp` and `mft_decoder.cpp` | BGRA to I420, NV12 to and from I420, padding |
-//! | [`backends`] | `encdec/src/*/` | OpenH264, Media Foundation, NVENC and NVDEC, AMF, VideoToolbox, the software AV1 decoder, what the vendor backends share (`vendor`), and the seams and policies of the backends still to come |
-//! | `card` (Windows) | The `native_*` fields of `DecodedFrame` | A decoded picture that stays on the graphics card: the shared textures and their lease |
-//! | [`limits`] | | The named bounds |
+//! | Module | What it holds |
+//! |---|---|
+//! | [`codec`] | [`Codec`], [`CodecSet`], [`Backend`] |
+//! | [`frame`] | [`EncodedFrame`], [`GpuFrame`] and its [`Surface`] kinds, [`I420Frame`], [`NativeHandle`] |
+//! | [`config`] | [`EncoderConfig`], [`DecoderConfig`], [`HardwareDecode`] |
+//! | [`encoder`] | [`VideoEncoder`], [`EncoderInfo`] |
+//! | [`decoder`] | [`VideoDecoder`], [`DecoderInfo`] |
+//! | [`error`] | [`CreateError`], [`EncodeError`], [`DecodeError`] and what to do after one ([`DecodeRecovery`]) |
+//! | [`rate_control`] | [`make_stream_cbr_rate_control`]: the constant bitrate of a stream and its buffer |
+//! | [`selection`] | Which backends are tried in which order, as a pure function of a [`Machine`] |
+//! | [`registry`] | [`Registry`]: the registered constructors and the walk over the candidates |
+//! | [`probe`] | The display adapters and their vendors, listed through DXGI without a device |
+//! | [`bitstream`] | Annex B and OBU helpers |
+//! | [`convert`] | BGRA to I420, NV12 to and from I420, padding |
+//! | [`backends`] | OpenH264, Media Foundation, NVENC and NVDEC, AMF, VideoToolbox, the software AV1 decoder, what the vendor backends share (`vendor`), and the seams and policies of the backends still to come |
+//! | `card` (Windows) | A decoded picture that stays on the graphics card: the shared textures and their lease |
+//! | [`limits`] | The named bounds |
 //!
 //! # Shape
 //!
@@ -39,9 +39,8 @@
 //!   handle holds the `windows` crate's interface type (`ID3D11Device`,
 //!   `ID3D11Texture2D`; see `backends::d3d11`). A decoded picture on the
 //!   card travels by the NT handles its textures are shared by (`card`).
-//! - **Results, not callbacks.** `encode` returns the access unit and
-//!   `decode` returns the picture, where the C++ fires `on_encoded` and
-//!   `on_decoded`.
+//! - **Results, not callbacks.** `encode` returns the access unit and `decode`
+//!   returns the picture.
 //! - **Errors are values.** A lost device is [`DecodeError::DeviceLost`] or
 //!   [`EncodeError::DeviceLost`], which the pipeline handles; nothing
 //!   panics on what a peer, a driver or a caller supplies.
@@ -51,10 +50,9 @@
 //!   the machine ([`Registry::machine`]) touches no GPU: the hardware
 //!   factories decide from [`probe`], and `create` has the last word.
 //! - **Policies are plain functions.** What a backend decides without its
-//!   device (rate control, the re-create rule of an encoder, the
-//!   bookkeeping of Media Foundation's asynchronous model, unit
-//!   conversions) is ported as functions of their arguments and tested
-//!   where the hardware is not.
+//!   device (rate control, the re-create rule of an encoder, the bookkeeping
+//!   of Media Foundation's asynchronous model, unit conversions) is a function
+//!   of its arguments and tested where the hardware is not.
 //! - **Bounded.** Every queue and count has a named bound in [`limits`] or
 //!   next to its use (the Media Foundation queues in
 //!   `backends::media_foundation`).
@@ -91,17 +89,17 @@
 //!
 //! | File in `tests/` | What it holds |
 //! |---|---|
-//! | `video_rate_control.rs` | `tests/video_rate_control_test.cpp`, case by case |
-//! | `selection.rs`, `registry.rs` | The order and the fallbacks of `factory.cpp`, written from its behaviour: it has no C++ tests. Also what the built-in and software registries hold, and the fallback after a device loss |
-//! | `bitstream_annexb.rs`, `bitstream_obu.rs` | The bitstream helpers, written from their behaviour: they have no C++ tests |
-//! | `backend_policies.rs` | The policy functions of the AMF, Media Foundation and VideoToolbox seams, written from their behaviour |
+//! | `video_rate_control.rs` | The rate control of a stream: the size of its buffer, the floor, the saturation |
+//! | `selection.rs`, `registry.rs` | The order of the backends and the fallbacks. Also what the built-in and software registries hold, and the fallback after a device loss |
+//! | `bitstream_annexb.rs`, `bitstream_obu.rs` | The bitstream helpers |
+//! | `backend_policies.rs` | The policy functions of the AMF, Media Foundation and VideoToolbox backends |
 //! | `types.rs` | Codec numbers against the wire schema, frames, configuration, errors |
 //! | `software_av1.rs` | The software AV1 decoder on bitstreams that an AV1 encoder (`rav1e`, a dev-dependency) makes in the test, compared sample by sample with the encoder's own reconstruction |
 //! | `software_h264.rs` | OpenH264 round trips with PSNR floors at several sizes (odd ones too), bitrate changes in place, forced keyframes, frame skipping, truncated and corrupted streams |
-//! | `convert.rs` | The pixel conversions, against the C++ arithmetic |
+//! | `convert.rs` | The pixel conversions, sample by sample |
 //! | `media_foundation.rs` | The Media Foundation policies (run everywhere), and the encoder and decoder themselves (ignored: they need a GPU) |
 //! | `vendor_backends.rs` | What the NVIDIA and AMD backends share: input registration, the owed keyframe, the input checks, the meaning of a vendor failure, the decoder's state machine |
-//! | `nvidia.rs` | The NVENC settings against the C++, the reading of `parties-nvcodec` errors, the factory without a device (run without a GPU), and NVENC and NVDEC themselves (ignored) |
+//! | `nvidia.rs` | The NVENC settings, the reading of `parties-nvcodec` errors, the factory without a device (run without a GPU), and NVENC and NVDEC themselves (ignored) |
 //! | `amd.rs` | The AMF settings and re-create rule, the decoder's adapter, the reading of `parties-amf` errors, the factory without a device (run without a GPU), and the AMF encoder and decoder themselves (ignored) |
 //! | `card.rs` | Pictures left on the graphics card by NVDEC, AMF and Media Foundation: byte for byte those of the memory path, not written while they are held, no handle left behind (Windows; ignored) |
 //!

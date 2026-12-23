@@ -109,7 +109,7 @@ impl DataDir {
 /// | System | Directory |
 /// |---|---|
 /// | Windows | `%LOCALAPPDATA%\Parties` |
-/// | macOS | `$HOME/Library/Application Support/Parties`, where the C++ client keeps its database |
+/// | macOS | `$HOME/Library/Application Support/Parties` |
 /// | Others | `$XDG_DATA_HOME/Parties`, or `$HOME/.local/share/Parties` |
 ///
 /// `None` when the environment names no such folder; the client then asks

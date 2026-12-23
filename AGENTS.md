@@ -1,7 +1,7 @@
 # Parties
 
 Voice, chat and screen sharing: a desktop client (Windows, macOS, later iOS) and a server (Windows, Linux) that
-anybody can run. Version 2.0 is a rewrite in Rust; the C++ version 1.x still lives next to it.
+anybody can run. Both are written in Rust and live in this one Cargo workspace.
 
 The design source of truth is [docs/rust-rewrite/](docs/rust-rewrite/README.md). Read the section about a
 subsystem before working on it. `12-decisions.md` says what the owner decided and what is only proposed. If code or
@@ -12,12 +12,14 @@ the same change.
 
 ```text
 crates/, apps/       the Cargo workspace (docs/rust-rewrite/02-target-architecture.md, section 3)
+fuzz/                the fuzz targets, a workspace of their own
 l10n/                every text a user sees
-docs/                the documents of the rewrite, spikes/ (reports of what was tried)
+sounds/              the sounds of the client and the script that makes them
+docs/                rust-rewrite/ (the design documents), self-hosting.md, spikes/ (reports of what was tried)
 design.pen           the design (Pencil); design specs go to docs/design/specs/
 scripts/             gate.ps1, check-limits.ps1
+images/              the pictures design.pen shows
 packaging/           installers, images, service files
-client/, server/, common/, encdec/, tests/, designer/     version 1.x in C++; goes with the cutover
 ```
 
 ## Hard constraints
@@ -33,7 +35,8 @@ client/, server/, common/, encdec/, tests/, designer/     version 1.x in C++; go
 - **Untrusted input:** nothing that comes from a peer, a file or a link may panic, and every queue, buffer and count
   has a named bound.
 - **`unsafe`** only in the platform crates, each block with the invariant it relies on.
-- **No migration and no dead code:** 2.0 starts anew. No compatibility with 1.x or with earlier states of the branch.
+- **No migration and no dead code:** 2.0 starts anew. No compatibility with anything older: neither data nor protocol of
+  an earlier application, nor earlier states of the branch.
 - **Never in the repository:** keys, tokens, local paths, names of people or machines.
 
 ## Checks
@@ -83,11 +86,9 @@ application are in English.
 
 ## UI typography contract
 
-In the Rust client, text takes its size, weight and family from the semantic roles of `parties-ui`
-(`theme::typography`, `TextRole`); components set none of them. For the RmlUi documents of version 1.x:
-
-- RmlUI documents must use the semantic typography classes defined in `client/ui/typography.rcss`.
-- Do not add `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, or `text-transform` to component or page stylesheets. Typography belongs in `typography.rcss`.
-- Use at most two font families across the application. `Inter` is the primary UI family; a second family may only be introduced for a clearly distinct role such as code or cryptographic material.
-- Prefer semantic roles (`ui-heading-page`, `ui-heading`, `ui-body`, `ui-control`, `ui-label`, `ui-caption`, `ui-micro`, `ui-symbol`) over one-off text styling. Weight utilities are reserved for exceptional emphasis and must not replace the semantic role.
-- When modifying legacy markup, migrate the touched text to semantic typography classes and remove duplicated typography declarations from the component stylesheet.
+- Text takes its size, weight and family from the semantic roles of `parties-ui` (`theme::typography`, `TextRole`).
+  Components set none of them.
+- At most two font families across the application: the one of the interface, and a second only for a clearly distinct
+  role such as code or cryptographic material.
+- Prefer a semantic role over styling one text. A heavier weight is for exceptional emphasis and does not replace the
+  role.

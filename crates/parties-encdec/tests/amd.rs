@@ -3,9 +3,8 @@
 //! without a device, which run on Windows without a GPU; and the encoder
 //! and decoder themselves, which need an AMD GPU and are ignored.
 //!
-//! The C++ AMF backend has no tests; these are written from its behaviour.
-//! The GPU tests are run with
-//! `cargo test -p parties-encdec --test amd -- --ignored`.
+//! The GPU tests are run with `cargo test -p parties-encdec --test amd --
+//! --ignored`.
 
 use parties_encdec::backends::amf::{
     AMD_VENDOR_ID, MIN_QUERY_TIMEOUT_MS, amf_needs_reinit, amf_parameters, decoder_adapter,
@@ -24,7 +23,7 @@ fn stream_config(width: u32, height: u32, fps: u32, bitrate: u32) -> EncoderConf
 }
 
 #[test]
-fn amf_gets_the_settings_of_the_cpp_encoder() {
+fn amf_gets_the_settings_for_a_stream() {
     let parameters = amf_parameters(&stream_config(1920, 1080, 60, 8_000_000), Codec::H264);
     let rate = make_stream_cbr_rate_control(8_000_000, 60);
     assert_eq!(parameters.codec, Codec::H264);

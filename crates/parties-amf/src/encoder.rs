@@ -1,8 +1,8 @@
 //! A low-latency hardware encoder session for H.264, HEVC and AV1.
 //!
-//! [`Encoder`] is the port of `AmfEncoder` (`encdec/src/amd/amf_encoder.cpp`):
-//! it configures the encoder component of a codec for interactive streaming
-//! and runs the submit and query loop. What it sets, for every codec:
+//! [`Encoder`] configures the encoder component of a codec for interactive
+//! streaming and runs the submit and query loop. What it sets, for every
+//! codec:
 //!
 //! - usage "low latency", quality preset "speed", the low-latency mode of the
 //!   codec (for AV1: real-time encoding latency);

@@ -264,7 +264,7 @@ fn pictures() -> Vec<PathBuf> {
     for folder in [
         "docs/design/implementation-2026-11",
         "docs/design/glass-2026-11/pages",
-        "docs/design/directions-2026-11",
+        "docs/design/glass-2026-11",
         "images",
     ] {
         let Ok(entries) = std::fs::read_dir(root.join(folder)) else {

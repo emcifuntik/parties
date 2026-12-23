@@ -83,7 +83,7 @@ fn latency_of_the_all_acknowledged_signal() {
 }
 
 /// Whether a controller freezes the stream when it probes for the
-/// round-trip time: the scenario `steady-rtt-50ms` of the C++ test, but on
+/// round-trip time: the scenario `steady-rtt-50ms`, but on
 /// links that carry 6 Mbit/s, so that the controller's estimate of the
 /// path is a real one, and for 25 s, so that a probe every 10 s shows at
 /// least twice. Without the cap a controller on loopback sees a path

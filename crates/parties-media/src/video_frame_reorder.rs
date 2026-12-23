@@ -1,9 +1,7 @@
 //! The reorder buffer for frames that arrive on per-frame streams.
 //!
-//! Port of `common/include/parties/video_frame_reorder.h` and
-//! `common/src/video_frame_reorder.cpp`. The server runs one per published
-//! track before it forwards, a viewer one per watched track before it
-//! decodes.
+//! The server runs one per published track before it forwards, a viewer one
+//! per watched track before it decodes.
 //!
 //! Per-frame streams complete independently, so frame N+1 can finish before
 //! a frame N that lost a packet. The decode path needs frames strictly in
@@ -41,16 +39,14 @@
 //! # Allocation
 //!
 //! A frame that arrives in order is handed to the sink without touching the
-//! heap, as in C++. A frame that has to be held goes into a queue that
-//! grows to the largest number of frames ever held (at most
-//! `max_held_frames + 1` entries) and keeps that capacity; the C++ allocates
-//! a map node per held frame and rebuilds the map whenever the chain
-//! advances. The list of aborted frames grows to
+//! heap. A frame that has to be held goes into a queue that grows to the
+//! largest number of frames ever held (at most `max_held_frames + 1` entries)
+//! and keeps that capacity. The list of aborted frames grows to
 //! [`MAX_ABORTED_TRACKED`] entries.
 //!
 //! # Who calls what
 //!
-//! Not thread-safe, in C++ as here: the owner serialises every call.
+//! Not thread-safe: the owner serialises every call.
 
 use std::collections::VecDeque;
 
@@ -59,47 +55,37 @@ use parties_proto::media::VideoFrameHeader;
 use crate::video_common::{video_seq_distance, video_seq_newer};
 
 /// The shortest hold for a missing frame, and the hold while the round-trip
-/// time is unknown, in milliseconds: 150
-/// (`VideoFrameReorderConfig::min_hold_ms`, `video_frame_reorder.h`).
+/// time is unknown, in milliseconds: 150.
 pub const REORDER_MIN_HOLD_MS: u32 = 150;
 
-/// The longest hold for a missing frame, in milliseconds: 1500
-/// (`VideoFrameReorderConfig::max_hold_ms`, `video_frame_reorder.h`).
+/// The longest hold for a missing frame, in milliseconds: 1500.
 pub const REORDER_MAX_HOLD_MS: u32 = 1500;
 
-/// How many round trips a missing frame is held for: 3
-/// (`VideoFrameReorderConfig::rtt_hold_factor`, `video_frame_reorder.h`).
+/// How many round trips a missing frame is held for: 3.
 pub const REORDER_RTT_HOLD_FACTOR: u32 = 3;
 
-/// What is added to the round trips of the hold, in milliseconds: 100
-/// (`VideoFrameReorderConfig::hold_extra_ms`, `video_frame_reorder.h`).
+/// What is added to the round trips of the hold, in milliseconds: 100.
 pub const REORDER_HOLD_EXTRA_MS: u32 = 100;
 
-/// How many frames may be held: 240
-/// (`VideoFrameReorderConfig::max_held_frames`, `video_frame_reorder.h`).
+/// How many frames may be held: 240.
 pub const REORDER_MAX_HELD_FRAMES: usize = 240;
 
-/// How many bytes of frames may be held: 8 MiB
-/// (`VideoFrameReorderConfig::max_bytes`, `video_frame_reorder.h`).
+/// How many bytes of frames may be held: 8 MiB.
 pub const REORDER_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// How many aborted frames ahead of the chain are remembered: 64. The
-/// oldest entry makes room for a new one (`MAX_ABORTED_TRACKED`,
-/// `video_frame_reorder.cpp`).
+/// How many aborted frames ahead of the chain are remembered: 64. The oldest
+/// entry makes room for a new one.
 pub const MAX_ABORTED_TRACKED: usize = 64;
 
 /// A keyframe stream that has been arriving for this many holds is presumed
-/// stuck and no longer keeps keyframe requests quiet: 4 (`4 * hold_us()` in
-/// `VideoFrameReorderBuffer::keyframe_in_flight`, `video_frame_reorder.cpp`).
+/// stuck and no longer keeps keyframe requests quiet: 4.
 pub const KEYFRAME_IN_FLIGHT_TRUST_HOLDS: i64 = 4;
 
 /// The shortest time a keyframe stream that is arriving is trusted, in
-/// microseconds: 2 s (`int64_t{2'000'000}` in
-/// `VideoFrameReorderBuffer::keyframe_in_flight`, `video_frame_reorder.cpp`).
+/// microseconds: 2 s.
 pub const KEYFRAME_IN_FLIGHT_TRUST_MIN_US: i64 = 2_000_000;
 
-/// The bounds of a [`VideoFrameReorderBuffer`] (`VideoFrameReorderConfig`,
-/// `video_frame_reorder.h`).
+/// The bounds of a [`VideoFrameReorderBuffer`].
 ///
 /// The hold for a missing frame is `rtt_hold_factor x RTT + hold_extra_ms`,
 /// clamped to `min_hold_ms..=max_hold_ms`; it is `min_hold_ms` until the
@@ -135,9 +121,8 @@ impl Default for VideoFrameReorderConfig {
     }
 }
 
-/// Where a [`VideoFrameReorderBuffer`] puts what it decides. The C++ takes
-/// two callbacks per call (`DeliverFn`, `LostFn`); a sink cannot call back
-/// into the buffer, which is borrowed while it runs.
+/// Where a [`VideoFrameReorderBuffer`] puts what it decides. A sink cannot
+/// call back into the buffer, which is borrowed while it runs.
 pub trait ReorderSink<F> {
     /// The next frame in decode order, with the header it arrived with.
     fn deliver(&mut self, header: &VideoFrameHeader, frame: F);
@@ -176,8 +161,8 @@ struct InflightKeyframe {
     since_us: i64,
 }
 
-/// The reorder buffer of one video track (`VideoFrameReorderBuffer`,
-/// `video_frame_reorder.h`). See the [module documentation](self).
+/// The reorder buffer of one video track. See the [module
+/// documentation](self).
 ///
 /// `F` is the frame as the caller holds it: the whole stream buffer, or
 /// whatever the decode or forwarding path expects. The buffer never looks

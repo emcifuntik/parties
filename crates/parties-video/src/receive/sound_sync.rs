@@ -22,13 +22,12 @@
 //!
 //! # Two timings
 //!
-//! - **Its own**: the time the ported playout clock picks
-//!   (`parties_media::VideoPlayoutClock`: capture spacing behind a delay
-//!   the size of the jitter). A stream without sound, a muted stream, a
-//!   deafened viewer and a client without an output device have no
-//!   [`SoundClock`] reading, and their pictures are placed exactly as
-//!   before this module existed: a screen share is also used to point at
-//!   things, and every millisecond shows in the pointer.
+//! - **Its own**: the time the playout clock picks
+//!   (`parties_media::VideoPlayoutClock`: capture spacing behind a delay the
+//!   size of the jitter). A stream without sound, a muted stream, a deafened
+//!   viewer and a client without an output device have no [`SoundClock`]
+//!   reading, and their pictures are placed by it alone: a screen share is
+//!   also used to point at things, and every millisecond shows in the pointer.
 //! - **The sound's**: a picture captured at `c` reaches the picture slot
 //!   when the sound captured at `c` is handed to the output device. The
 //!   playout clock does not fit here and is not asked: the sound's own
@@ -312,7 +311,7 @@ impl SoundSync {
         let lag = lag.saturating_add(distance.clamp(-reach, reach));
 
         if self.sound_offset_us.is_none() && arrived {
-            // Back on its own timing: from here on, as before.
+            // Back on its own timing from here on.
             self.lag_us = None;
             self.hold_us = own_us.saturating_sub(now_us);
             return Placed {

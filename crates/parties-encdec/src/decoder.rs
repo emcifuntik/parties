@@ -1,13 +1,10 @@
-//! The decoder interface. Port of `encdec/include/encdec/decoder.h`.
+//! The decoder interface.
 //!
-//! | C++ `Decoder` | Here |
-//! |---|---|
-//! | `decode(data, len, timestamp)` returning `bool`, and the `on_decoded` callback | [`VideoDecoder::decode`]: the picture is the return value, the reason of a failure is the error |
-//! | `flush()` | [`VideoDecoder::flush`] |
-//! | `context_lost()` | [`DecodeError::DeviceLost`] |
-//! | `info`, `codec` | [`VideoDecoder::info`] |
-//! | `DecodedFrame` | [`GpuFrame`] |
-//! | `set_stop_token` | [`StopToken`], taken by the NVDEC decoder only (`NvdecDecoder::set_stop_token` in [`crate::backends::nvidia`]), the one C++ backend that observes it; not in the trait |
+//! [`VideoDecoder::decode`] returns the picture, and the reason of a
+//! failure is the error; a lost device is [`DecodeError::DeviceLost`].
+//! [`StopToken`] is taken by the NVDEC decoder only
+//! (`NvdecDecoder::set_stop_token` in [`crate::backends::nvidia`]) and is
+//! not in the trait.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -61,9 +58,8 @@ pub trait VideoDecoder: Send {
     fn info(&self) -> DecoderInfo;
 }
 
-/// A request to stop decoding, set from another thread (the C++
-/// `std::stop_token` of `set_stop_token`): the owner of a decoder that is
-/// being torn down asks its decode thread to give up early.
+/// A request to stop decoding, set from another thread: the owner of a decoder
+/// that is being torn down asks its decode thread to give up early.
 ///
 /// Clones share the request. A decoder that observes it stops delivering
 /// pictures once [`request_stop`](Self::request_stop) was called.

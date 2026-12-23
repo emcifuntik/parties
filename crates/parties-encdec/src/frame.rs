@@ -27,9 +27,6 @@
 //! back to the pool when the last clone of its frame is dropped, so a
 //! running stream allocates nothing per picture.
 //!
-//! It replaces two C++ shapes: the `ID3D11Texture2D*` argument of
-//! `Encoder::encode` and the `DecodedFrame` struct of `decoder.h`.
-//!
 //! ## Native handles
 //!
 //! This crate does not name `windows` or `objc2` types in its interface.
@@ -122,10 +119,9 @@ pub enum PixelFormat {
 /// The physical size of a native surface and where the visible picture
 /// starts in it.
 ///
-/// A decoder surface is as large as the coded picture (1920x1088 for
-/// 1080p), so the consumer crops through texture coordinates instead of
-/// copying (`native_texture_width`, `native_crop_x` and their twins in
-/// C++). The visible size is [`GpuFrame::width`] by [`GpuFrame::height`].
+/// A decoder surface is as large as the coded picture (1920x1088 for 1080p),
+/// so the consumer crops through texture coordinates instead of copying. The
+/// visible size is [`GpuFrame::width`] by [`GpuFrame::height`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SurfaceLayout {
     /// The width of the surface in pixels.
@@ -744,9 +740,9 @@ impl fmt::Display for SurfaceKind {
 /// One picture: the input of an encoder, the output of a decoder.
 #[derive(Clone, Debug)]
 pub struct GpuFrame {
-    /// The timestamp of the picture. The codecs carry it through
-    /// unchanged; the encoders that need a time base (Media Foundation,
-    /// AMF) read it in units of 100 ns, as the C++ `timestamp_100ns`.
+    /// The timestamp of the picture. The codecs carry it through unchanged;
+    /// the encoders that need a time base (Media Foundation, AMF) read it in
+    /// units of 100 ns.
     pub timestamp: i64,
     /// The visible width in pixels.
     pub width: u32,

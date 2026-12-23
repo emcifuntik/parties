@@ -23,7 +23,7 @@ on: the target is passed to clang, and every C type is named through
 
 .PARAMETER HeaderDir
 The directory that holds nvEncodeAPI.h, cuviddec.h and nvcuvid.h. Defaults
-to encdec/src/nvidia of this repository.
+to the folder nvidia next to this script.
 
 .PARAMETER Bindgen
 The bindgen executable. Defaults to the one on PATH.
@@ -46,7 +46,7 @@ $BindgenVersion = '0.73.2'
 
 $crateDir = Split-Path -Parent $PSScriptRoot
 $repoDir = (Resolve-Path (Join-Path $crateDir '..\..')).Path
-if (-not $HeaderDir) { $HeaderDir = Join-Path $repoDir 'encdec\src\nvidia' }
+if (-not $HeaderDir) { $HeaderDir = Join-Path $PSScriptRoot 'nvidia' }
 $HeaderDir = (Resolve-Path $HeaderDir).Path
 
 $found = (& $Bindgen --version) -join ''

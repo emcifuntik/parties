@@ -6,9 +6,8 @@
 //! the rate of its mix format, often 44.1 kHz, or 16 kHz for a hands-free
 //! headset) is converted here, on the audio worker, right behind the ring.
 //!
-//! The C++ client asked miniaudio for 48 kHz and let it convert. `cpal`
-//! converts for playback on WASAPI but not for capture, so the conversion
-//! is ours.
+//! `cpal` converts for playback on WASAPI but not for capture, so the
+//! conversion is ours.
 //!
 //! The converter is a windowed-sinc interpolator: a Kaiser-windowed
 //! low-pass at the lower of the two Nyquist frequencies, tabulated at

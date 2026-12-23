@@ -1,6 +1,4 @@
-//! Why a watched stream froze: the freeze classifier of the C++ client
-//! (`DiagnosticsRecorder` in `client/src/diagnostics.cpp`), as a pure
-//! state machine.
+//! Why a watched stream froze: a classifier, as a pure state machine.
 //!
 //! [`FreezeDetector`](crate::meter::FreezeDetector) counts the gaps between
 //! two pictures. This says what each of them was, from what the frames
@@ -29,9 +27,8 @@
 
 use crate::limits::{FREEZE_LOG_LEN, FREEZE_US, SENDER_FREEZE_US};
 
-/// A delivery gap whose capture times jumped by at least this share of it,
-/// in tenths, was a gap at the sender and not a delay on the way
-/// (`SENDER_GAP_SHARE = 0.6`).
+/// A delivery gap whose capture times jumped by at least this share of it, in
+/// tenths, was a gap at the sender and not a delay on the way.
 const SENDER_GAP_TENTHS: i64 = 6;
 
 /// What a freeze of a watched stream was. See the

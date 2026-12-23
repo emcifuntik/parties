@@ -9,27 +9,24 @@
 //!                              ─► KeyframeRequestSink          the sound's clock                       ─► LatestFrame, PictureQueue
 //! ```
 //!
-//! Two threads, as in the C++ (the playout thread of `VideoReceiveRouter`
-//! and `App::decode_loop`): the router thread owns the ported router of
-//! `parties-media` with its reorder buffer, and releases each frame at
-//! its time; the decode thread owns the decoder. The transport's threads
-//! only queue events and never wait.
+//! Two threads: the router thread owns the router of `parties-media` with its
+//! reorder buffer, and releases each frame at its time; the decode thread owns
+//! the decoder. The transport's threads only queue events and never wait.
 //!
 //! # When a frame is released
 //!
-//! By the ported playout clock (`parties_media::VideoPlayoutClock`), as in
-//! the C++: capture spacing behind a delay the size of the jitter. The
-//! router of `parties-media` would run that clock and the queue behind it
-//! itself; here its playout is turned off and the router thread runs both,
-//! with the same clock, the same order and the same bound
-//! ([`SOUND_HOLD_MAX_FRAMES`], which is `MAX_PENDING_FRAMES`), because
-//! there is a second clock a frame may have to wait for: that of the
-//! stream's sound. While this viewer hears the sound of the stream
-//! ([`ReceiveConfig::sound`]), a picture is shown when the sound captured
-//! with it is played, and [`sound_sync`] says how the pictures get from
-//! one timing to the other. A stream without sound is timed as before.
+//! By the playout clock (`parties_media::VideoPlayoutClock`): capture spacing
+//! behind a delay the size of the jitter. The router of `parties-media` would
+//! run that clock and the queue behind it itself; here its playout is turned
+//! off and the router thread runs both, with the same clock, the same order
+//! and the same bound ([`SOUND_HOLD_MAX_FRAMES`], which is
+//! `MAX_PENDING_FRAMES`), because there is a second clock a frame may have to
+//! wait for: that of the stream's sound. While this viewer hears the sound of
+//! the stream ([`ReceiveConfig::sound`]), a picture is shown when the sound
+//! captured with it is played, and [`sound_sync`] says how the pictures get
+//! from one timing to the other.
 //!
-//! # The rules carried over from the C++
+//! # The rules
 //!
 //! - **The gate** ([`decode_gate`]) in front of the decode queue: a stream
 //!   waits for its first keyframe; a gap in `frame_seq` throws the queue
@@ -40,11 +37,11 @@
 //! - **Recovery after a decode error** ([`DecodeRecovery`]): the queue is
 //!   dropped, the gate waits for a keyframe, one is asked for; after a lost
 //!   device the decoder is made anew without the vendor GPU decoders.
-//! - **One keyframe request funnel**: every request (a gap the reorder
-//!   buffer gave up on, a stream that died before its header, the decoder)
-//!   goes through the router, which paces them with its backoff
-//!   (`AppCore::send_pli`). The router's tick retries for a decoder that
-//!   still waits, except while the anti-flap rule suppresses it.
+//! - **One keyframe request funnel**: every request (a gap the reorder buffer
+//!   gave up on, a stream that died before its header, the decoder) goes
+//!   through the router, which paces them with its backoff. The router's tick
+//!   retries for a decoder that still waits, except while the anti-flap rule
+//!   suppresses it.
 //! - **Only the last frame of a batch is shown**: the decoder decodes the
 //!   frames queued behind it for the reference chain, and hands out only
 //!   the newest picture.
@@ -256,7 +253,7 @@ struct Held {
 /// When the frames of a stream are released, on the router thread: the
 /// playout clock, the sound's clock and the frames that wait for either.
 struct Timing {
-    /// The ported playout clock; `None` when the configuration turns the
+    /// The playout clock; `None` when the configuration turns the
     /// playout off, and frames go on as they arrive.
     playout: Option<VideoPlayoutClock>,
     sound: Option<Arc<dyn SoundClock>>,
@@ -300,10 +297,9 @@ impl Timing {
         }
     }
 
-    /// Moves every frame whose time has come to `ready`, in order, and
-    /// returns when the next one is due. A queue over its bound lets its
-    /// oldest frames go whatever their time, as the playout queue of the
-    /// C++ did.
+    /// Moves every frame whose time has come to `ready`, in order, and returns
+    /// when the next one is due. A queue over its bound lets its oldest frames
+    /// go whatever their time.
     fn release(&mut self, now: i64, ready: &mut Vec<Held>) -> Option<i64> {
         while self.held.front().is_some_and(|next| {
             next.placed.release_us <= now || self.held.len() > SOUND_HOLD_MAX_FRAMES
@@ -759,8 +755,7 @@ fn router_loop(
         if now >= next_tick_us {
             next_tick_us = now.saturating_add(ROUTER_TICK_US);
             // The decoder still waits for a keyframe: ask again (paced),
-            // unless the anti-flap rule holds the requests back
-            // (`bridge.stream_awaiting_keyframe` of the C++).
+            // unless the anti-flap rule holds the requests back.
             let keyframe_held = keyframe_held_until.is_some_and(|until| now < until);
             let decoder_waits = || {
                 if keyframe_held {
@@ -844,8 +839,8 @@ fn router_loop(
     router.close(track);
 }
 
-/// Writes a freeze that was just recorded to the log, as 1.x did: what
-/// it was stays readable after the stream is closed.
+/// Writes a freeze that was just recorded to the log: what it was stays
+/// readable after the stream is closed.
 fn log_freeze(track: TrackId, frozen: Option<Freeze>) {
     if let Some(freeze) = frozen {
         tracing::info!(
@@ -1054,9 +1049,8 @@ impl DecodeCore {
         shared.decoder_wants_keyframe.store(true, Ordering::Release);
     }
 
-    /// Throws the backlog away but keeps the warm decoder
-    /// (`resync_warm_decoder_at_keyframe`); asks for a keyframe unless the
-    /// anti-flap rule holds the request back.
+    /// Throws the backlog away but keeps the warm decoder; asks for a keyframe
+    /// unless the anti-flap rule holds the request back.
     fn resync_warm_decoder(shared: &ReceiveShared, dropped: usize) {
         let request = {
             let mut state = lock(&shared.decode);

@@ -1,7 +1,5 @@
-//! The capture chain: 10 ms blocks of the microphone in, audio packets
-//! out. A port of `AudioEngine::process_capture`
-//! (`client/src/audio_engine.cpp`) as a plain value, with the header fields
-//! protocol 2.0 adds.
+//! The capture chain: 10 ms blocks of the microphone in, audio packets out, as
+//! a plain value.
 //!
 //! ```text
 //! block -> input gain -> echo cancellation -> [muted: stop] -> noise suppression
@@ -45,19 +43,17 @@
 //! | `flags` | `END_OF_TALKSPURT` on the packet with which the gate closes |
 //! | `level` | The level of the frame after suppression, in -dBov |
 //!
-//! # Where this differs from the C++
+//! # Edges
 //!
-//! - **The gate closes on a frame boundary.** The C++ left a block that had
-//!   passed the gate in its buffer when the gate closed on the next one,
-//!   and sent it glued to the first block of the next talkspurt, however
-//!   much later. Here the block on which the gate closes completes the
-//!   frame, the packet goes out marked as the end of the talkspurt, and
-//!   nothing is kept.
+//! - **The gate closes on a frame boundary.** The block on which the gate
+//!   closes completes the frame, the packet goes out marked as the end of the
+//!   talkspurt, and nothing is kept: a block left over would be sent glued to
+//!   the first block of the next talkspurt, however much later.
 //! - **Muting drops what is buffered** for the same reason, and the meter
-//!   falls to zero while muted (the C++ left the last level standing).
+//!   falls to zero while muted.
 //! - **Samples that are not finite numbers are replaced by silence** before
-//!   anything else: the suppressor would carry them for ever, and the
-//!   bundled libopus ends the process on them ([`crate::codec`]).
+//!   anything else: the suppressor would carry them for ever, and the bundled
+//!   libopus ends the process on them ([`crate::codec`]).
 
 use parties_proto::ids::TrackId;
 use parties_proto::media::{AudioFlags, AudioHeader};
@@ -86,8 +82,8 @@ pub struct CaptureOutcome<'a> {
     /// The level of the block after suppression and automatic gain, for
     /// the meter of the settings page. Silent while muted.
     pub level: InputLevel,
-    /// Whether the block is being sent: the gate is open and the
-    /// microphone is not muted (`is_transmitting`).
+    /// Whether the block is being sent: the gate is open and the microphone is
+    /// not muted.
     pub transmitting: bool,
     /// The probability that the block holds speech, when noise
     /// suppression is on.
@@ -124,13 +120,12 @@ pub struct CaptureChain {
     agc: AutomaticGain,
     gate: VoiceGate,
     encoder: Encoder,
-    /// Blocks that passed the gate, until they make a frame
-    /// (`encode_buf_`).
+    /// Blocks that passed the gate, until they make a frame.
     frame: [f32; OPUS_FRAME_SIZE],
     frame_len: usize,
     /// The capture time of the first sample in `frame`.
     frame_timestamp: u32,
-    /// The sequence number of the next packet (`voice_seq_`).
+    /// The sequence number of the next packet.
     seq: u16,
     packet: [u8; MAX_OPUS_PACKET],
     stats: CaptureStats,
@@ -269,7 +264,7 @@ impl CaptureChain {
         self.seq
     }
 
-    /// Starts the sequence over at 0, as the C++ did on a new connection.
+    /// Starts the sequence over at 0, as for a new connection.
     pub fn reset_sequence(&mut self) {
         self.seq = 0;
         self.frame_len = 0;

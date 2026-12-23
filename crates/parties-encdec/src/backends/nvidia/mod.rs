@@ -1,6 +1,4 @@
 //! NVIDIA: NVENC encoding and NVDEC decoding, on top of `parties-nvcodec`.
-//! Port of `encdec/src/nvidia/nvenc_encoder.{h,cpp}` and
-//! `encdec/src/nvidia/nvdec_decoder.{h,cpp}`.
 //!
 //! This module holds what needs no GPU: the parameters an
 //! [`EncoderConfig`] becomes ([`nvenc_parameters`]), the timestamp
@@ -12,30 +10,28 @@
 //! # The encoder ([`NvencEncoder`], Windows)
 //!
 //! - **Session** on the caller's Direct3D 11 device
-//!   ([`EncoderConfig::device`]), as in C++. The codec is the selection's
-//!   candidate; `create` checks that the driver lists it and takes ARGB
-//!   input for it (the C++ `try_codec`), and that the size is within the
-//!   driver's limits.
+//!   ([`EncoderConfig::device`]). The codec is the selection's candidate;
+//!   `create` checks that the driver lists it and takes ARGB input for it, and
+//!   that the size is within the driver's limits.
 //! - **Parameters** ([`nvenc_parameters`]): preset P4, ultra-low-latency
 //!   tuning with low latency as the fallback, constant bitrate from
 //!   [`crate::rate_control`] (average = maximum, VBV size, VBV initial
 //!   delay), two passes at quarter resolution, a GOP and IDR period of the
 //!   keyframe safety interval, no B-frames, parameter sets repeated on every
 //!   keyframe, profile and level left to the driver.
-//! - **Input stays on the GPU.** A [`Surface::D3d11`](crate::frame::Surface::D3d11)
-//!   texture is registered with the session the first time it is seen and
-//!   read in place afterwards, up to
-//!   [`MAX_REGISTERED_INPUTS`](super::vendor::MAX_REGISTERED_INPUTS)
-//!   textures (the C++ `register_input`); a texture seen after that is
-//!   copied on the GPU (`CopyResource`) into a texture the encoder owns and
-//!   registered once (the C++ `encode()` path). A
-//!   [`Surface::I420`](crate::frame::Surface::I420) picture is written into
-//!   an NV12 input buffer: one copy, on the CPU.
+//! - **Input stays on the GPU.** A
+//!   [`Surface::D3d11`](crate::frame::Surface::D3d11) texture is registered
+//!   with the session the first time it is seen and read in place afterwards,
+//!   up to [`MAX_REGISTERED_INPUTS`](super::vendor::MAX_REGISTERED_INPUTS)
+//!   textures; a texture seen after that is copied on the GPU (`CopyResource`)
+//!   into a texture the encoder owns and registered once. A
+//!   [`Surface::I420`](crate::frame::Surface::I420) picture is written into an
+//!   NV12 input buffer: one copy, on the CPU.
 //! - **Encoding is synchronous**: the access unit of a frame is the return
 //!   value of the same call. Forced keyframes are IDR pictures with the
-//!   parameter sets; a keyframe is an IDR or an I picture, as in C++.
-//! - **Bitrate changes** reconfigure the session; when the driver refuses,
-//!   the old rate stays (the wrapper keeps it, as the C++ rolls back).
+//!   parameter sets; a keyframe is an IDR or an I picture.
+//! - **Bitrate changes** reconfigure the session; when the driver refuses, the
+//!   old rate stays (the wrapper keeps it).
 //! - **A lost device** is [`EncodeError::DeviceLost`](crate::error::EncodeError::DeviceLost),
 //!   and every later call returns it too.
 //!
@@ -61,21 +57,20 @@
 //! second one 45 MB more; `tests/decoder_memory.rs` measures each part and
 //! keeps the bound.
 //!
-//! [`CARD_TEXTURES`](crate::limits) textures exist on the path on the card;
-//! a frame holds one until the renderer drops it. When the renderer holds
-//! all of them the decoder decodes and does not deliver (the frame is
-//! counted as skipped), as the C++ does.
+//! [`CARD_TEXTURES`](crate::limits) textures exist on the path on the card; a
+//! frame holds one until the renderer drops it. When the renderer holds all of
+//! them the decoder decodes and does not deliver (the frame is counted as
+//! skipped).
 //!
-//! # What differs from the C++, on purpose
+//! # What to know
 //!
-//! - **A parse failure is not a lost device.** The C++ treats every failed
-//!   `cuvidParseVideoData` as a lost context; the wrapper reports
-//!   `CUDA_ERROR_UNKNOWN` for bytes that are no bitstream, and its tests
-//!   show the same decoder decoding a real stream after 32 packets of
-//!   noise. Here only the codes the wrapper calls a lost device are
-//!   [`DecodeError::DeviceLost`](crate::error::DecodeError::DeviceLost);
-//!   the rest is [`DecodeError::Corrupt`](crate::error::DecodeError::Corrupt)
-//!   and the decoder is kept.
+//! - **A parse failure is not a lost device.** The wrapper reports
+//!   `CUDA_ERROR_UNKNOWN` for bytes that are no bitstream, and its tests show
+//!   the same decoder decoding a real stream after 32 packets of noise. Only
+//!   the codes the wrapper calls a lost device are
+//!   [`DecodeError::DeviceLost`](crate::error::DecodeError::DeviceLost); the
+//!   rest is [`DecodeError::Corrupt`](crate::error::DecodeError::Corrupt) and
+//!   the decoder is kept.
 //! - **The stop token** ([`StopToken`](crate::decoder::StopToken)) cannot
 //!   abort the parser from inside its callback, which the wrapper does not
 //!   expose. A decode called after a stop was requested returns at once
@@ -84,24 +79,18 @@
 //! - **No structured exception handler** around the parser
 //!   (`docs/rust-rewrite/08-client-design.md` section 5.4): a driver that
 //!   faults after a device reset is not caught.
-//! - **Bitrate refusals can ask for a new encoder**: when the driver
-//!   refuses a reconfiguration and the bitrate has moved more than half
-//!   again away from the one the VBV was sized for, the encoder reports
+//! - **Bitrate refusals can ask for a new encoder**: when the driver refuses a
+//!   reconfiguration and the bitrate has moved more than half again away from
+//!   the one the VBV was sized for, the encoder reports
 //!   [`VideoEncoder::needs_reinit`](crate::encoder::VideoEncoder::needs_reinit)
 //!   ([`needs_reinit_after_refusal`](super::vendor::needs_reinit_after_refusal)).
-//!   The C++ keeps the old rate silently.
-//! - **The per-packet timing diagnostics** of the C++ are not ported; the
-//!   wrapper's counters (`NvdecDecoder::stats`) take their place.
+//! - **Counters** of the decoder are the wrapper's (`NvdecDecoder::stats`).
 //!
 //! # What is elsewhere
 //!
 //! `parties-nvcodec` holds the bindings, the run-time loader, the session
-//! types, the parser callbacks with the sequence policy of
-//! `nvdec_sequence_policy.h`, the Direct3D 12 interop, and the
-//! pinned-memory path. The C++ conversion to RGBA on the card is not
-//! ported: the renderer takes the planes.
-//! `nvdec_surface_wait.h` is not ported anywhere: the C++ decoder no longer
-//! calls it.
+//! types, the parser callbacks with the sequence policy, the Direct3D 12
+//! interop, and the pinned-memory path.
 
 #[cfg(windows)]
 mod decoder;
@@ -139,16 +128,15 @@ pub enum NvencTuning {
 /// The first pass of the rate control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NvencMultiPass {
-    /// `NV_ENC_MULTI_PASS_DISABLED`: one pass. The C++ ran a first pass at
-    /// quarter resolution; what it cost is measured in
+    /// `NV_ENC_MULTI_PASS_DISABLED`: one pass. What a first pass at quarter
+    /// resolution costs is measured in
     /// `parties_nvcodec::nvenc::EncoderConfig::low_latency`.
     Disabled,
 }
 
-/// Everything the NVENC encoder sets, as values (the C++ encoder's, but
-/// for the first pass and the adaptive quantisation): what
-/// [`nvenc_parameters`] makes of an [`EncoderConfig`], and what the Windows
-/// encoder hands to `parties-nvcodec` (`nvenc_config`).
+/// Everything the NVENC encoder sets, as values: what [`nvenc_parameters`]
+/// makes of an [`EncoderConfig`], and what the Windows encoder hands to
+/// `parties-nvcodec` (`nvenc_config`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NvencParameters {
     /// The codec.
@@ -175,8 +163,8 @@ pub struct NvencParameters {
     pub vbv_initial_delay: u32,
     /// `rcParams.multiPass`.
     pub multi_pass: NvencMultiPass,
-    /// `rcParams.enableAQ`: spatial adaptive quantisation, on, at the
-    /// driver's strength. The C++ left it off.
+    /// `rcParams.enableAQ`: spatial adaptive quantisation, on, at the driver's
+    /// strength.
     pub spatial_aq: bool,
     /// `gopLength`: the keyframe safety interval in frames.
     pub gop_length: u32,
@@ -194,7 +182,7 @@ pub struct NvencParameters {
     pub profile_level: ProfileLevel,
 }
 
-/// What the C++ NVENC encoder sets for `config` and `codec`. `config` is
+/// What the NVENC encoder sets for `config` and `codec`. `config` is
 /// normalized ([`EncoderConfig::normalized`]); a frame rate of 0 is still
 /// read as 30.
 #[must_use]
@@ -230,9 +218,8 @@ pub const fn nvenc_parameters(config: &EncoderConfig, codec: Codec) -> NvencPara
     }
 }
 
-/// The rate control of a bitrate change, as the C++ `set_bitrate`
-/// computes it: the stream policy at the encoder's frame rate. Returns
-/// `(average and maximum, VBV size, VBV initial delay)`.
+/// The rate control of a bitrate change: the stream policy at the encoder's
+/// frame rate. Returns `(average and maximum, VBV size, VBV initial delay)`.
 #[must_use]
 pub const fn nvenc_rate(bitrate: u32, fps: u32) -> (u32, u32, u32) {
     let rate = make_stream_cbr_rate_control(bitrate, fps);
@@ -283,10 +270,9 @@ pub enum NvdecOutput {
     Host,
 }
 
-/// Whether the decoder falls back to system memory after the path on the
-/// card could not be made: for any reason but a lost device (the C++
-/// pinned-host fallback). A lost device fails the creation, so that the
-/// selection moves on.
+/// Whether the decoder falls back to system memory after the path on the card
+/// could not be made: for any reason but a lost device. A lost device fails
+/// the creation, so that the selection moves on.
 #[must_use]
 pub const fn falls_back_to_host(failure: Failure) -> bool {
     !matches!(failure, Failure::DeviceLost)

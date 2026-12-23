@@ -171,7 +171,7 @@ pub struct ParserOptions {
 }
 
 impl Default for ParserOptions {
-    /// What the C++ decoder uses: ten surfaces to start with, no delay.
+    /// Ten surfaces to start with, no delay.
     fn default() -> Self {
         Self {
             max_decode_surfaces: 10,

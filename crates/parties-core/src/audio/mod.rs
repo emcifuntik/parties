@@ -50,8 +50,7 @@
 //!   while the user is in a voice room, the input meter is on
 //!   ([`AudioControl::set_monitoring`]), the microphone is tested
 //!   ([`AudioControl::set_microphone_test`]) or the test sound plays
-//!   ([`AudioControl::play_test_sound`]), and at no other time, as in
-//!   1.x.
+//!   ([`AudioControl::play_test_sound`]), and at no other time.
 //! - **The two tests of the settings page are the worker's as well.** The
 //!   microphone test plays the packets the capture chain makes back to
 //!   the user, through a jitter buffer and a decoder as a room would hear

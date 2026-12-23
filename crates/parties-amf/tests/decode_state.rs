@@ -1,5 +1,4 @@
-//! The port of `tests/amf_decode_state_test.cpp`: how the result of
-//! `SubmitInput` on a decoder is classified.
+//! How the result of `SubmitInput` on a decoder is classified.
 
 use parties_amf::{AmfResult, SubmitDisposition, classify_submit_result};
 
@@ -67,8 +66,8 @@ fn invalid_data_type_is_fatal() {
     );
 }
 
-/// Beyond the C++ test: the classification is total. Every code the headers
-/// define, and codes they do not, land in exactly the classes above.
+/// The classification is total. Every code the headers define, and codes they
+/// do not, land in exactly the classes above.
 #[test]
 fn every_other_code_is_fatal() {
     let handled = [
@@ -96,8 +95,8 @@ fn every_other_code_is_fatal() {
     }
 }
 
-/// The C++ test passes the enumerators of `AMF/core/Result.h`; this pins the
-/// numbers behind the names the classification depends on.
+/// Pins the numbers of `core/Result.h` behind the names the classification
+/// depends on.
 #[test]
 fn the_codes_have_the_numbers_of_the_header() {
     assert_eq!(AmfResult::Ok.raw(), 0);

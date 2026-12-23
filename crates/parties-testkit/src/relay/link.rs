@@ -1,8 +1,6 @@
 //! One direction of an impaired link, as a state machine without sockets.
 //!
-//! Port of `LinkImpairment` and `ImpairedRelay::Direction`
-//! (`tests/net_impairment.h`). A packet that enters a direction passes, in
-//! this order:
+//! A packet that enters a direction passes, in this order:
 //!
 //! 1. an outage, which drops everything while it lasts;
 //! 2. bursty loss (Gilbert-Elliott: a "bad" state that is entered and left
@@ -21,16 +19,14 @@ use core::time::Duration;
 use std::collections::{BinaryHeap, VecDeque};
 
 /// The drop-tail queue in front of the bandwidth cap unless a scenario sets
-/// another, in bytes: 256 KiB (`LinkImpairment::queue_bytes`,
-/// `net_impairment.h`).
+/// another, in bytes: 256 KiB.
 pub const DEFAULT_QUEUE_BYTES: usize = 256 * 1024;
 
-/// The smallest depth of the token bucket, in bytes: two full packets
-/// (`std::max(3000.0, ...)` in `Direction::pump`, `net_impairment.h`).
+/// The smallest depth of the token bucket, in bytes: two full packets.
 pub const MIN_BURST_BYTES: f64 = 3000.0;
 
 /// The depth of the token bucket in seconds of the rate, where that is more
-/// than [`MIN_BURST_BYTES`]: 5 ms (`net_impairment.h`).
+/// than [`MIN_BURST_BYTES`]: 5 ms.
 pub const BURST_SECONDS: f64 = 0.005;
 
 /// How many packets the delay line holds. A packet that arrives at a full
@@ -48,8 +44,7 @@ pub struct Outage {
     pub lasts: Duration,
 }
 
-/// What one direction of a link does to packets (`LinkImpairment`,
-/// `net_impairment.h`). The default does nothing.
+/// What one direction of a link does to packets. The default does nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinkImpairment {
     /// Random loss: the probability that a packet is dropped, 0 to 1.
@@ -71,12 +66,11 @@ pub struct LinkImpairment {
     pub rate_bps: f64,
     /// The drop-tail queue in front of the cap, in bytes.
     pub queue_bytes: usize,
-    /// The depth of the cap's token bucket, in bytes. `None` is the rule of
-    /// `net_impairment.h`: 5 ms of the rate, at least 3000 bytes.
+    /// The depth of the cap's token bucket, in bytes. `None` is 5 ms of the
+    /// rate, at least 3000 bytes.
     pub burst_bytes: Option<f64>,
     /// A time during which nothing passes, counted from the moment this
-    /// impairment is set. Not in `net_impairment.h`: the C++ tests have no
-    /// scenario with an outage.
+    /// impairment is set.
     pub outage: Option<Outage>,
 }
 
@@ -101,9 +95,8 @@ impl LinkImpairment {
         outage: None,
     };
 
-    /// Loss, delay, jitter and a bandwidth cap, with 200 ms of drop-tail
-    /// queue in front of the cap: `impair` of
-    /// `tests/video_network_test.cpp`.
+    /// Loss, delay, jitter and a bandwidth cap, with 200 ms of drop-tail queue
+    /// in front of the cap.
     #[must_use]
     pub fn impair(loss: f64, delay_ms: u32, jitter_ms: u32, rate_bps: f64) -> Self {
         let mut link = Self {
@@ -114,15 +107,14 @@ impl LinkImpairment {
             ..Self::NONE
         };
         if rate_bps > 0.0 {
-            // Truncation is the C++ conversion.
+            // Whole bytes.
             link.queue_bytes = (rate_bps / 8.0 * 0.2) as usize;
         }
         link
     }
 
-    /// Bursts of loss: about one burst per 100 packets, about 7 packets
-    /// long, 80 % loss inside, and 0.5 % random loss besides: `bursty` of
-    /// `tests/video_network_test.cpp`.
+    /// Bursts of loss: about one burst per 100 packets, about 7 packets long,
+    /// 80 % loss inside, and 0.5 % random loss besides.
     #[must_use]
     pub const fn bursty(delay_ms: u32) -> Self {
         Self {
@@ -143,8 +135,7 @@ impl LinkImpairment {
     }
 }
 
-/// What a direction did with the packets it was given (`DirectionStats`,
-/// `net_impairment.h`).
+/// What a direction did with the packets it was given.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DirectionStats {
     /// Packets that entered the direction.
@@ -178,8 +169,7 @@ impl DirectionStats {
 }
 
 /// A small deterministic random-number generator (xoshiro256++ seeded with
-/// SplitMix64). The C++ relay uses `std::mt19937_64`; the sequence differs,
-/// the distribution does not.
+/// SplitMix64).
 #[derive(Clone, Debug)]
 pub struct LinkRng {
     state: [u64; 4],
@@ -252,8 +242,7 @@ impl Ord for Delayed {
     }
 }
 
-/// One direction of an impaired link (`ImpairedRelay::Direction`,
-/// `net_impairment.h`). See the [module documentation](self).
+/// One direction of an impaired link. See the [module documentation](self).
 #[derive(Debug)]
 pub struct LinkModel {
     cfg: LinkImpairment,
@@ -376,7 +365,7 @@ impl LinkModel {
         }
         let mut release_us = now_us.saturating_add(i64::from(self.cfg.delay_ms) * 1000);
         if self.cfg.jitter_ms > 0 {
-            // Truncation is the C++ conversion.
+            // Whole microseconds.
             let jitter = (self.rng.uniform() * f64::from(self.cfg.jitter_ms) * 1000.0) as i64;
             release_us = release_us.saturating_add(jitter);
         }

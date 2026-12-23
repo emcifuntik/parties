@@ -1,12 +1,11 @@
 //! Who is speaking, for the indicator next to a member in a voice room.
 //!
-//! A member speaks while audible voice datagrams of theirs arrive; the
-//! user speaks while their own leave. Told as it happens, an indicator
-//! would flicker with every pause between two words and with every packet
-//! the network delays. So a row turns on with the first audible packet,
-//! turns off only after [`SPEAKING_RELEASE`] without one (the C++ client
-//! held it for 200 ms, `AppCore::update_speaking_state`), and does not
-//! change more often than every [`SPEAKING_MIN_INTERVAL`].
+//! A member speaks while audible voice datagrams of theirs arrive; the user
+//! speaks while their own leave. Told as it happens, an indicator would
+//! flicker with every pause between two words and with every packet the
+//! network delays. So a row turns on with the first audible packet, turns off
+//! only after [`SPEAKING_RELEASE`] without one, and does not change more often
+//! than every [`SPEAKING_MIN_INTERVAL`].
 //!
 //! Time is an argument: [`Speaking::tick`] is called at an interval
 //! ([`SPEAKING_TICK`](crate::limits::SPEAKING_TICK)) and reports what

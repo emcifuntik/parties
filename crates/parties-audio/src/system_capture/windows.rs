@@ -59,13 +59,11 @@ use super::{
     Shared, Sink, Stage, SystemCaptureError, WAIT_TIMEOUT_MS,
 };
 
-/// The buffer asked of the device, in units of 100 ns: 20 ms, as the C++
-/// client asked.
+/// The buffer asked of the device, in units of 100 ns: 20 ms.
 const BUFFER_DURATION_HNS: i64 = 200_000;
 
-/// The stream flags, as the C++ client set them: loopback, driven by an
-/// event, and converted by the system from whatever its mix runs at to the
-/// format named.
+/// The stream flags: loopback, driven by an event, and converted by the system
+/// from whatever its mix runs at to the format named.
 const STREAM_FLAGS: u32 = AUDCLNT_STREAMFLAGS_LOOPBACK
     | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
     | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
@@ -360,10 +358,10 @@ fn run(capture: Capture) {
 
 /// Tells the waiting thread that the activation completed.
 ///
-/// The system calls it on one of its own threads, so the object must be
-/// agile: `implement` makes it so (it answers for `IAgileObject` and
-/// marshals by the free-threaded marshaler), as `FtmBase` did in the C++.
-/// Its one field is a sender, which may be used from any thread.
+/// The system calls it on one of its own threads, so the object must be agile:
+/// `implement` makes it so (it answers for `IAgileObject` and marshals by the
+/// free-threaded marshaler). Its one field is a sender, which may be used from
+/// any thread.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct ActivationHandler {
     done: mpsc::SyncSender<()>,

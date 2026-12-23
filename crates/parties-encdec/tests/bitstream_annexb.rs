@@ -1,8 +1,6 @@
 //! The H.264 and H.265 bitstream helpers.
 //!
-//! In C++ these are file-local functions of `mft_encoder.cpp`,
-//! `VideoDecoderIOS.mm` and `video_encoder_macos.mm` without tests. These
-//! tests are written from their behaviour, on byte strings made here.
+//! The byte strings are made here.
 
 use parties_encdec::Codec;
 use parties_encdec::bitstream::annexb::{
@@ -297,11 +295,11 @@ fn nal_units_of_degenerate_input() {
     );
 }
 
-/// The edges the C++ scan has: a zero in front of a four-byte start code
-/// stays with the unit before it, and the search for the end starts one
-/// byte into the unit.
+/// The edges of the scan: a zero in front of a four-byte start code stays with
+/// the unit before it, and the search for the end starts one byte into the
+/// unit.
 #[test]
-fn nal_units_edges_of_the_cpp_scan() {
+fn nal_units_edges_of_the_scan() {
     // `.. 05 00 | 00 00 00 01 ..`: the extra zero belongs to the first unit.
     let stream = [0, 0, 1, H264_IDR, 5, 0, 0, 0, 0, 1, H264_SLICE, 6];
     let nals: Vec<&[u8]> = nal_units(&stream).collect();
@@ -376,8 +374,7 @@ fn parameter_sets_missing_one_is_none() {
     assert_eq!(parameter_sets(Codec::Av1, &h264), None);
 }
 
-/// Wider than the C++, which compared the whole first byte with `0x67` and
-/// `0x68`: a parameter set whose `nal_ref_idc` is not 3 is found too.
+/// A parameter set whose `nal_ref_idc` is not 3 is found too.
 #[test]
 fn parameter_sets_match_the_type_not_the_whole_byte() {
     let keyframe = annexb(&[(4, &[0x27, 1]), (4, &[0x28, 2]), (4, &[H264_IDR, 3])]);
@@ -455,7 +452,7 @@ fn length_prefixed_to_annexb_writes_four_byte_start_codes() {
     assert_eq!(out, annexb(&[(4, &[H264_IDR, 1, 2]), (4, &[H264_SLICE])]));
 }
 
-/// `sample_to_wire`: `if (offset + nal_len > total) break;`
+/// What was read before a truncated unit is kept, the unit is not.
 #[test]
 fn length_prefixed_to_annexb_stops_at_a_truncated_unit() {
     // The second unit claims 9 bytes and has 2.
@@ -472,14 +469,14 @@ fn length_prefixed_to_annexb_stops_at_a_truncated_unit() {
     length_prefixed_to_annexb(&[0xff, 0xff, 0xff, 0xff, 1], &mut out);
     length_prefixed_to_annexb(&[], &mut out);
     assert!(out.is_empty());
-    // A unit of length 0 is a start code alone, as in C++.
+    // A unit of length 0 is a start code alone.
     length_prefixed_to_annexb(&[0, 0, 0, 0], &mut out);
     assert_eq!(out, START_CODE);
 }
 
-/// What `sample_to_wire` builds for a keyframe: the parameter sets, each
-/// behind a start code, then the units of the sample. Converting that back
-/// gives the sample without the parameter sets.
+/// A keyframe: the parameter sets, each behind a start code, then the units of
+/// the sample. Converting that back gives the sample without the parameter
+/// sets.
 #[test]
 fn keyframe_round_trip_through_both_conversions() {
     let sps: &[u8] = &[H264_SPS, 0x64, 0x00, 0x28];

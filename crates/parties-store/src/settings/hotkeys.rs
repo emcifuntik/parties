@@ -44,8 +44,7 @@ pub struct Modifiers(u8);
 impl Modifiers {
     /// No modifier.
     pub const NONE: Self = Self(0);
-    /// Control. The numbers of Control, Shift and Alt are those the 1.x
-    /// client stored.
+    /// Control.
     pub const CTRL: Self = Self(1);
     /// Shift.
     pub const SHIFT: Self = Self(2);

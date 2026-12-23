@@ -1,5 +1,4 @@
-//! Opus, configured as the C++ client configures it
-//! (`common/src/codec.cpp`, `OpusCodec`).
+//! Opus, configured for voice, music and the sound of a stream.
 //!
 //! libopus comes through the `opus` crate, which builds the library from
 //! the C sources bundled with `opusic-sys`. Nothing here is `unsafe`.
@@ -12,10 +11,9 @@
 //!
 //! A frame is always 20 ms ([`OPUS_FRAME_SIZE`] samples per channel).
 //!
-//! The decoder has the three calls of the C++ `OpusCodec::decode`:
-//! [`Decoder::decode`] for the packet of the frame, [`Decoder::decode_fec`]
-//! to rebuild a lost frame from the packet that follows it, and
-//! [`Decoder::conceal`] when there is nothing to decode from.
+//! The decoder has three calls: [`Decoder::decode`] for the packet of the
+//! frame, [`Decoder::decode_fec`] to rebuild a lost frame from the packet that
+//! follows it, and [`Decoder::conceal`] when there is nothing to decode from.
 //!
 //! Encoding and decoding do not allocate in Rust.
 //!
@@ -151,32 +149,30 @@ pub enum OpusMode {
     Music,
 }
 
-/// How an encoder is set up: the arguments of `OpusCodec::init_encoder`.
+/// How an encoder is set up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EncoderConfig {
     /// Mono or stereo.
     pub channels: ChannelLayout,
     /// The target bitrate in bits per second.
     pub bitrate: i32,
-    /// Whether packets carry a low-bitrate copy of the previous frame
-    /// (in-band FEC, "LBRR"). It also turns on constrained VBR and
-    /// complexity 10, as in the C++.
+    /// Whether packets carry a low-bitrate copy of the previous frame (in-band
+    /// FEC, "LBRR"). It also turns on constrained VBR and complexity 10.
     pub inband_fec: bool,
     /// The packet loss the encoder is told to expect, in percent. In-band
     /// FEC is only emitted when it is above 0.
     pub expected_loss_pct: i32,
     /// The tuning profile.
     pub mode: OpusMode,
-    /// Discontinuous transmission. Off in the C++ ("it would add in-band
-    /// gaps the receiver would mistake for loss"); the gate of the capture
-    /// chain stops transmission instead. It becomes usable once the
-    /// receive path reads timestamps
-    /// (`docs/rust-rewrite/08-client-design.md` section 4).
+    /// Discontinuous transmission. Off: it would add in-band gaps the receiver
+    /// would mistake for loss; the gate of the capture chain stops
+    /// transmission instead. It becomes usable once the receive path reads
+    /// timestamps (`docs/rust-rewrite/08-client-design.md` section 4).
     pub dtx: bool,
 }
 
 impl EncoderConfig {
-    /// The voice encoder of `AudioEngine::init`.
+    /// The voice encoder.
     pub const VOICE: Self = Self {
         channels: ChannelLayout::Mono,
         bitrate: OPUS_BITRATE,
@@ -186,7 +182,7 @@ impl EncoderConfig {
         dtx: false,
     };
 
-    /// The auxiliary encoder of `AudioEngine::init`: music profile, mono.
+    /// The auxiliary encoder: music profile, mono.
     pub const AUX_MONO: Self = Self {
         channels: ChannelLayout::Mono,
         bitrate: SECONDARY_OPUS_BITRATE,
@@ -196,8 +192,7 @@ impl EncoderConfig {
         dtx: false,
     };
 
-    /// The auxiliary encoder in stereo. The C++ client has no stereo
-    /// auxiliary stream; the settings are those of the mono one.
+    /// The auxiliary encoder in stereo, with the settings of the mono one.
     pub const AUX_STEREO: Self = Self {
         channels: ChannelLayout::Stereo,
         ..Self::AUX_MONO
@@ -230,8 +225,7 @@ impl core::fmt::Debug for Encoder {
 }
 
 impl Encoder {
-    /// Creates an encoder and applies the settings in the order of
-    /// `OpusCodec::init_encoder`.
+    /// Creates an encoder and applies the settings.
     pub fn new(config: EncoderConfig) -> Result<Self, CodecError> {
         let application = match config.mode {
             OpusMode::Voice => opus::Application::Voip,
@@ -290,7 +284,7 @@ impl Encoder {
         Ok(self.inner.encode_float(pcm, packet)?)
     }
 
-    /// Changes the target bitrate (`OpusCodec::set_bitrate`).
+    /// Changes the target bitrate.
     pub fn set_bitrate(&mut self, bits_per_second: i32) -> Result<(), CodecError> {
         let _opus = lock_opus();
         self.inner
@@ -335,7 +329,7 @@ impl core::fmt::Debug for Decoder {
 }
 
 impl Decoder {
-    /// Creates a decoder (`OpusCodec::init_decoder`).
+    /// Creates a decoder.
     pub fn new(channels: ChannelLayout) -> Result<Self, CodecError> {
         let _opus = lock_opus();
         Ok(Self {

@@ -1,10 +1,7 @@
 //! Whether a session sends its microphone and plays what it receives.
 //!
-//! One function of everything that can close a path, so that the rule is
-//! in one place and a table test covers it. The C++ client spread it over
-//! `on_toggle_mute`, `on_toggle_deafen` and `on_toggle_ptt`
-//! (`client/src/app_core.cpp`), and it is the C++ behaviour that a
-//! deafened user does not transmit.
+//! One function of everything that can close a path, so that the rule is in
+//! one place and a table test covers it. A deafened user does not transmit.
 
 /// Everything that decides whether voice flows on a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +45,7 @@ pub(crate) const fn paths(conditions: Conditions) -> Paths {
         send: present
             && conditions.track
             && !conditions.muted
-            // Deafened implies muted at the microphone, as in 1.x.
+            // Deafened implies muted at the microphone.
             && !conditions.deafened
             && !conditions.server_muted
             && conditions.gate_open,

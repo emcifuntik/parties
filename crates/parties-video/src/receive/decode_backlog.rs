@@ -1,5 +1,4 @@
-//! The rules for a decoder that falls behind its stream. Port of
-//! `client/include/client/video_decode_backlog.h`.
+//! The rules for a decoder that falls behind its stream.
 //!
 //! A decoder slower than its stream builds a queue. Three rules keep the
 //! picture current, and one keeps them from making things worse:
@@ -29,17 +28,15 @@ pub use crate::limits::{
     DECODE_BACKLOG_HARD_LIMIT_FRAMES, DECODE_BACKLOG_MAX_AGE_US, DECODE_BACKLOG_WARNING_FRAMES,
 };
 
-/// Flushes in a row that may still request a keyframe
-/// (`kVideoDecodeStaleFlushPliLimit`).
+/// Flushes in a row that may still request a keyframe.
 pub const STALE_FLUSH_KEYFRAME_LIMIT: u32 = 2;
 
 /// The keyframe cadence of a stream whose decoder is too slow, in
-/// microseconds: 5 s (`kVideoDecodeStaleFlushSlowPliUs`).
+/// microseconds: 5 s.
 pub const STALE_FLUSH_SLOW_REQUEST_US: i64 = 5_000_000;
 
-/// A run of flushes ends once a frame is decoded in sequence this long
-/// after decoding resumed, in microseconds: 4 s
-/// (`kVideoDecodeStaleFlushRecoveryUs`). It must not exceed the safety
+/// A run of flushes ends once a frame is decoded in sequence this long after
+/// decoding resumed, in microseconds: 4 s. It must not exceed the safety
 /// keyframe interval of the encoders (checked below).
 pub const STALE_FLUSH_RECOVERY_US: i64 = 4_000_000;
 
@@ -110,8 +107,7 @@ pub const fn should_request_keyframe_after_stale_flush(consecutive_flushes: u32)
     consecutive_flushes <= STALE_FLUSH_KEYFRAME_LIMIT
 }
 
-/// The anti-flap state of one stream (`VideoDecodeStaleFlushTracker`).
-/// Pure; the owner serialises the calls.
+/// The anti-flap state of one stream. Pure; the owner serialises the calls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaleFlushTracker {
     /// Flushes since the decoder last kept up.

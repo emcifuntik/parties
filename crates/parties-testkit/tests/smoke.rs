@@ -1,8 +1,7 @@
-//! The kit end to end, briefly: a server, a publisher behind a relay and
-//! two viewers, on both stacks. The scenarios with the thresholds of the
-//! C++ tests are in `video_network.rs` and `voice_congestion.rs`; this
-//! only checks that media flows, with margins wide enough for a loaded
-//! machine.
+//! The kit end to end, briefly: a server, a publisher behind a relay and two
+//! viewers, on both stacks. The scenarios with thresholds are in
+//! `video_network.rs` and `voice_congestion.rs`; this only checks that media
+//! flows, with margins wide enough for a loaded machine.
 
 use parties_testkit::scenario::{Expect, VideoScenario, run_video};
 use parties_testkit::{CongestionControl, KitConfig, LinkImpairment, StackConfig, StackKind};

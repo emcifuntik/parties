@@ -2,8 +2,8 @@
 //! is gone. Plain integers, so that the classification is tested on every
 //! platform.
 //!
-//! The C++ backends test for these codes at each call site (after a `Map`,
-//! a `ProcessInput`, a `GetDeviceRemovedReason`); here they are one list.
+//! They come back from a `Map`, a `ProcessInput` or a
+//! `GetDeviceRemovedReason`.
 
 /// `DXGI_ERROR_DEVICE_REMOVED`: the GPU was physically removed, the driver
 /// was updated, or the device was removed for another reason.

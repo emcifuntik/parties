@@ -19,10 +19,9 @@
 //!
 //! # Copies
 //!
-//! [`Readback`] copies a texture to a staging texture on the GPU and maps
-//! it: one copy to system memory, which is what the C++ OpenH264 encoder
-//! does (`CopyResource` into a staging texture, then `Map`). No other
-//! backend of this crate reads a texture back.
+//! [`Readback`] copies a texture to a staging texture on the GPU and maps it:
+//! one copy to system memory, for the OpenH264 encoder. No other backend of
+//! this crate reads a texture back.
 //!
 //! The vendor encoders read their first textures in place and copy any
 //! further one, on the GPU, into a texture of their own
@@ -60,8 +59,8 @@ pub fn texture_of(handle: &NativeHandle) -> Option<ID3D11Texture2D> {
     handle.downcast_ref::<ID3D11Texture2D>().cloned()
 }
 
-/// Makes a decoder's device on `adapter`, with video and BGRA support and
-/// the feature levels of the C++, 11.1 down to 10.0.
+/// Makes a decoder's device on `adapter`, with video and BGRA support and the
+/// feature levels 11.1 down to 10.0.
 ///
 /// # Errors
 ///
@@ -131,11 +130,10 @@ pub const fn luid_value(low: u32, high: i32) -> u64 {
     crate::config::DrawingCard::new((low, high), true).adapter
 }
 
-/// Makes a BGRA texture of `width` by `height` on `device` that the GPU
-/// copies into and an encoder reads: `D3D11_USAGE_DEFAULT`, no bind flags,
-/// the given misc flags (`D3D11_RESOURCE_MISC_SHARED` for AMF, as its C++
-/// staging texture has, none for NVENC). The copy target of the vendor
-/// encoders for a texture they have not registered.
+/// Makes a BGRA texture of `width` by `height` on `device` that the GPU copies
+/// into and an encoder reads: `D3D11_USAGE_DEFAULT`, no bind flags, the given
+/// misc flags (`D3D11_RESOURCE_MISC_SHARED` for AMF, none for NVENC). The copy
+/// target of the vendor encoders for a texture they have not registered.
 ///
 /// # Errors
 ///
@@ -191,8 +189,8 @@ pub fn texture_key(texture: &ID3D11Texture2D) -> usize {
     texture.as_raw() as usize
 }
 
-/// The `HRESULT` that says why `device` was removed, or `None` while it
-/// works (`GetDeviceRemovedReason`, the C++ `check_device_health`).
+/// The `HRESULT` that says why `device` was removed, or `None` while it works
+/// (`GetDeviceRemovedReason`).
 #[must_use]
 pub fn removed_reason(device: &ID3D11Device) -> Option<i32> {
     // SAFETY: a live device; the call only reads its state.
@@ -209,9 +207,8 @@ pub fn is_removed(device: &ID3D11Device) -> bool {
     removed_reason(device).is_some()
 }
 
-/// Copies `source` into `target` on the immediate context of their device
-/// and submits the copy (`CopyResource`, then `Flush`, as the C++ AMF
-/// encoder does before it hands the copy to the runtime).
+/// Copies `source` into `target` on the immediate context of their device and
+/// submits the copy (`CopyResource`, then `Flush`).
 pub fn copy_texture(
     context: &ID3D11DeviceContext,
     target: &ID3D11Texture2D,

@@ -1,10 +1,7 @@
 //! The client's voice path of Parties 2.0: from the microphone to audio
 //! packets, and from audio packets to the speakers.
 //!
-//! This crate takes the place of `client/src/audio_engine.cpp`,
-//! `voice_mixer.cpp` and `sound_player.cpp` of the C++ client
-//! (`docs/rust-rewrite/10-migration-plan.md` section 4), in the shape
-//! `docs/rust-rewrite/08-client-design.md` section 4 gives it:
+//! Its shape is the one of `docs/rust-rewrite/08-client-design.md` section 4:
 //!
 //! ```text
 //! capture callback -> ring -> audio worker:  echo cancellation -> noise suppression -> gain -> gate -> Opus -> packets out
@@ -12,30 +9,30 @@
 //!                                                                         mixers -> far end of echo cancellation
 //! ```
 //!
-//! | Module | C++ unit | What it holds |
-//! |---|---|---|
-//! | [`constants`] | `common/include/parties/audio_common.h` | Sample rate, frame sizes, bitrates, the volume and meter curves |
-//! | [`level`] | `audio_common.h`, `client/audio_activity.h` | Root mean square, the input meter, the level byte of the datagram, "recently audible" |
-//! | [`codec`] | `common/src/codec.cpp` | The Opus encoder and decoder, set up as the C++ sets them up |
-//! | [`denoise`] | RNNoise in `audio_engine.cpp` | Noise suppression with `nnnoiseless` |
-//! | [`gate`] | the "VAD check" in `audio_engine.cpp` | Voice activity by level, with threshold and hold |
-//! | [`echo`] | `client/echo_canceller.h` | Echo cancellation: the seam between the two chains and the trait of a canceller |
-//! | [`aec3`] | speexdsp in `echo_canceller.cpp` | The canceller: AEC3 of WebRTC, through a port to Rust |
-//! | [`gain`] | | Automatic gain control of the microphone, with a limiter |
-//! | [`jitter`] | `VoiceMixer::push_packet`, `decode_frame` | The jitter buffer of one source, as pure sequence logic |
-//! | [`mixer`] | `client/src/voice_mixer.cpp` | One jitter buffer and decoder per source, mixed |
-//! | [`capture`] | `AudioEngine::process_capture` | The capture chain: 10 ms blocks in, packets out |
-//! | [`auxiliary`] | `AudioEngine::push_secondary_pcm` | The sending side of the auxiliary (music) stream |
-//! | [`playback`] | `AudioEngine::process_playback` | The playback chain: packets in, stereo frames out |
-//! | [`sounds`] | `client/src/sound_player.cpp` | The cues |
-//! | [`ring`] | | The lock-free queues between callbacks, worker and network |
-//! | [`resample`] | (miniaudio did it) | Sample-rate conversion at the device edge |
-//! | [`device`] | device handling in `audio_engine.cpp` | Devices behind a trait: `cpal`, a null and a loopback device, switching |
-//! | [`worker`] | (the device callbacks did it) | The audio worker that drives the chains from the devices |
-//! | [`stream_clock`] | | Which moment of each watched stream is heard right now: what its pictures are timed by |
-//! | [`diagnostics`] | | What the jitter buffers did, per source, copied for a diagnostics view while somebody looks |
-//! | [`clock`] | | The monotonic clock the worker on its thread is stepped with |
-//! | [`system_capture`] | `client/src/windows/stream_audio_capture.cpp` | The sound of the system, or of one process tree, for a shared screen or window: WASAPI process loopback |
+//! | Module | What it holds |
+//! |---|---|
+//! | [`constants`] | Sample rate, frame sizes, bitrates, the volume and meter curves |
+//! | [`level`] | Root mean square, the input meter, the level byte of the datagram, "recently audible" |
+//! | [`codec`] | The Opus encoder and decoder, with their settings |
+//! | [`denoise`] | Noise suppression with `nnnoiseless` |
+//! | [`gate`] | Voice activity by level, with threshold and hold |
+//! | [`echo`] | Echo cancellation: the seam between the two chains and the trait of a canceller |
+//! | [`aec3`] | The canceller: AEC3 of WebRTC, through a port to Rust |
+//! | [`gain`] | Automatic gain control of the microphone, with a limiter |
+//! | [`jitter`] | The jitter buffer of one source, as pure sequence logic |
+//! | [`mixer`] | One jitter buffer and decoder per source, mixed |
+//! | [`capture`] | The capture chain: 10 ms blocks in, packets out |
+//! | [`auxiliary`] | The sending side of the auxiliary (music) stream |
+//! | [`playback`] | The playback chain: packets in, stereo frames out |
+//! | [`sounds`] | The cues |
+//! | [`ring`] | The lock-free queues between callbacks, worker and network |
+//! | [`resample`] | Sample-rate conversion at the device edge |
+//! | [`device`] | Devices behind a trait: `cpal`, a null and a loopback device, switching |
+//! | [`worker`] | The audio worker that drives the chains from the devices |
+//! | [`stream_clock`] | Which moment of each watched stream is heard right now: what its pictures are timed by |
+//! | [`diagnostics`] | What the jitter buffers did, per source, copied for a diagnostics view while somebody looks |
+//! | [`clock`] | The monotonic clock the worker on its thread is stepped with |
+//! | [`system_capture`] | The sound of the system, or of one process tree, for a shared screen or window: WASAPI process loopback |
 //!
 //! # Shape
 //!
@@ -48,9 +45,8 @@
 //!   system call (`docs/rust-rewrite/02-target-architecture.md` section
 //!   6). [`device::cpal_backend`] lists the two exceptions outside steady
 //!   state.
-//! - **One worker does the rest.** [`worker::AudioWorker`] is the only
-//!   thread that touches the chains, so nothing in them is locked. The C++
-//!   ran all of it inside the callbacks, behind mutexes.
+//! - **One worker does the rest.** [`worker::AudioWorker`] is the only thread
+//!   that touches the chains, so nothing in them is locked.
 //! - **Per-frame work does not allocate** in this crate
 //!   (`tests/no_alloc.rs`). What allocates, and when, is in the
 //!   documentation of [`worker`], [`mixer`] and [`jitter`].
@@ -68,26 +64,15 @@
 //!   through libopus, which may refuse them; sound files are parsed with
 //!   every length checked; settings that are not numbers are ignored.
 //!
-//! # What is ported and what is new
+//! # What a packet carries
 //!
-//! The mixer with its jitter buffers, the gate, the Opus settings, the
-//! volume curves, the levels and the cues are ports: the same constants
-//! under their C++ names, the same decisions, and the C++ tests carried
-//! over under the names of their functions (`tests/voice_loss.rs`,
-//! `tests/aux_stream.rs`). Each module lists
-//! where it leaves the C++, and why.
-//!
-//! New are the device layer, the worker, the rings, the sample-rate
-//! converter, automatic gain control of the microphone, the echo canceller
-//! (the C++ used the one of speexdsp; this one is AEC3), and what protocol
-//! 2.0 adds to a packet
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.1): the capture
-//! timestamp, the end-of-talkspurt flag and the level byte, all written by
-//! [`capture`]. The receive path does not read the end-of-talkspurt flag
-//! yet, and reads the timestamp only where it says which clock it is on
-//! (`AudioFlags::CAPTURE_CLOCK`, the sound of a shared screen): there it
-//! tells which moment of the stream is heard ([`stream_clock`]), and the
-//! pictures are shown by it. The jitter buffers decide nothing by it.
+//! [`capture`] writes the capture timestamp, the end-of-talkspurt flag and the
+//! level byte into every packet (`docs/rust-rewrite/03-protocol-v2.md` section
+//! 6.1). The receive path does not read the end-of-talkspurt flag yet, and
+//! reads the timestamp only where it says which clock it is on
+//! (`AudioFlags::CAPTURE_CLOCK`, the sound of a shared screen): there it tells
+//! which moment of the stream is heard ([`stream_clock`]), and the pictures
+//! are shown by it. The jitter buffers decide nothing by it.
 //!
 //! # Not in this pass
 //!
@@ -104,12 +89,11 @@
 //!   D-32 records what was chosen until then.
 //! - **Voice detection by speech probability**
 //!   (`docs/rust-rewrite/08-client-design.md` section 4). The gate works
-//!   on the level, like the C++; the probability is reported next to it.
-//! - **A share's sound on a real device.** [`system_capture`] captures it
-//!   (`stream_audio_capture` in the C++), [`auxiliary`] with
-//!   [`codec::EncoderConfig::STREAM`] sends it and the stream mix of
-//!   [`playback`] ([`playback::MixKind::Stream`]) plays it. What a viewer's
-//!   client hands to the speakers was measured on a real machine
+//!   on the level; the probability is reported next to it.
+//! - **A share's sound on a real device.** [`system_capture`] captures it,
+//!   [`auxiliary`] with [`codec::EncoderConfig::STREAM`] sends it and the
+//!   stream mix of [`playback`] ([`playback::MixKind::Stream`]) plays it. What
+//!   a viewer's client hands to the speakers was measured on a real machine
 //!   (`examples/capture_probe.rs`); how it sounds was judged by nobody.
 //! - **iOS and macOS specifics**: the system voice-processing unit, the
 //!   audio session, interruptions and routes. `cpal` builds for both, but

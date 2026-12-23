@@ -8,15 +8,13 @@
 //!
 //! # The filter
 //!
-//! The C++ scales with a pixel shader that takes one bilinear sample per
-//! output pixel. That is a 2x2 box at exactly 2:1 and fine below it; beyond
-//! 2:1 (a quarter, a 4K screen under a 720-line limit) one tap skips source
-//! pixels and thin text aliases. Here each output pixel takes
+//! One bilinear sample per output pixel is a 2x2 box at exactly 2:1 and fine
+//! below it; beyond 2:1 (a quarter, a 4K screen under a 720-line limit) one
+//! tap skips source pixels and thin text aliases. So each output pixel takes
 //! [`box_taps`] bilinear samples per axis, spread evenly over the source
-//! pixels it covers: each sample averages a pair of pixels, so together
-//! they average all of them. At 2:1 and below that is the single tap; at
-//! 4:1 it is an exact 4x4 box (two by two samples, each on a pixel
-//! boundary).
+//! pixels it covers: each sample averages a pair of pixels, so together they
+//! average all of them. At 2:1 and below that is the single tap; at 4:1 it is
+//! an exact 4x4 box (two by two samples, each on a pixel boundary).
 //!
 //! # Why not the video processor
 //!

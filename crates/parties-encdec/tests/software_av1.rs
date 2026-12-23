@@ -6,10 +6,6 @@
 //! encoder also returns its own reconstruction of each frame, and AV1
 //! decoding is exact, so the decoder's output is compared with it sample
 //! by sample.
-//!
-//! The C++ decoder (`encdec/src/dav1d/dav1d_decoder.cpp`) has no test of
-//! its own; these are written from its behaviour and from the contract of
-//! `Decoder::decode`.
 
 #![cfg(feature = "software-av1")]
 
@@ -461,9 +457,9 @@ fn a_delta_frame_without_its_keyframe_is_an_error() {
     );
 }
 
-/// A stream with more than 8 bits per sample is refused as unsupported:
-/// the decoder outputs 8-bit frames only, and never passes 16-bit samples
-/// on as if they were bytes (which the C++ would).
+/// A stream with more than 8 bits per sample is refused as unsupported: the
+/// decoder outputs 8-bit frames only, and never passes 16-bit samples on as if
+/// they were bytes.
 #[test]
 fn a_10_bit_stream_is_refused_as_unsupported() {
     let stream = encode::<u16>(64, 48, 1, 10);
@@ -601,7 +597,6 @@ fn flush_of_an_idle_decoder_returns_nothing() {
 
 // ── Construction ─────────────────────────────────────────────────────────
 
-/// `Dav1dDecoder::init`: "if (codec != VideoCodecId::AV1) return false".
 #[test]
 fn only_av1_is_decoded() {
     for codec in [Codec::H264, Codec::H265] {
@@ -646,9 +641,8 @@ fn info_and_factory() {
     assert!(factory.create(&DecoderConfig::new(Codec::H264)).is_err());
 }
 
-/// `Dav1dDecoder::init`: "about half of the machine's hardware threads,
-/// bounded to [4, 16]. hardware_concurrency() may report 0; treat that as
-/// 4."
+/// About half of the machine's hardware threads, bounded to 4..=16. A machine
+/// that reports 0 counts as 4.
 #[test]
 fn thread_count_is_half_the_hardware_threads_between_4_and_16() {
     assert_eq!(decode_threads(0), 4);

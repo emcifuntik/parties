@@ -41,9 +41,9 @@ pub struct HostOptions {
 }
 
 impl HostOptions {
-    /// What the C++ decoder (and this one, until it was measured) made a
-    /// session with: four surfaces of headroom and two output surfaces.
-    pub const CPP: Self = Self {
+    /// The roomy session the default is measured against: four surfaces of
+    /// headroom and two output surfaces.
+    pub const ROOMY: Self = Self {
         surface_headroom: 4,
         output_surfaces: 2,
         max_width: 0,
@@ -61,7 +61,7 @@ impl Default for HostOptions {
         Self {
             surface_headroom: 0,
             output_surfaces: 1,
-            ..Self::CPP
+            ..Self::ROOMY
         }
     }
 }
@@ -128,7 +128,7 @@ struct State {
 
 /// A decoder that delivers NV12 frames in system memory.
 pub struct HostDecoder {
-    // Dropped before the decoder it feeds, as the C++ does.
+    // Dropped before the decoder it feeds.
     parser: Parser,
     state: State,
 }
@@ -496,9 +496,9 @@ mod tests {
         assert_eq!((options.max_width, options.max_height), (0, 0));
         assert_eq!(options.deinterlace, Deinterlace::Weave);
         assert_eq!(options.engine, OutputEngine::VideoProcessor);
-        // What the C++ made, kept to measure against.
-        assert_eq!(HostOptions::CPP.surface_headroom, 4);
-        assert_eq!(HostOptions::CPP.output_surfaces, 2);
+        // Kept to measure against.
+        assert_eq!(HostOptions::ROOMY.surface_headroom, 4);
+        assert_eq!(HostOptions::ROOMY.output_surfaces, 2);
     }
 
     #[test]

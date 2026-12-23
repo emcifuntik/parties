@@ -9,8 +9,6 @@
 //!
 //! # When a cue plays
 //!
-//! As the C++ client plays them (`AppCore`, `bridge_.play_sound`):
-//!
 //! | Happening | Cue |
 //! |---|---|
 //! | A session is signed in (the first time, or again after a loss) | `ServerConnected` |

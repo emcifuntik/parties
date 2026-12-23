@@ -1,6 +1,4 @@
-//! The rate control of a video stream. Port of
-//! `encdec/include/encdec/rate_control.h`: the same values for the same
-//! inputs, and its tests carried over (`tests/video_rate_control.rs`).
+//! The rate control of a video stream.
 //!
 //! # The policy: constant bitrate with a VBV of two frame intervals
 //!
@@ -69,8 +67,7 @@ pub const STREAM_VBV_MIN_BITS: u32 = 50_000;
 /// (`STREAM_VBV_FRAMES`).
 pub const STREAM_VBV_FRAMES: u32 = 2;
 
-/// The frame rate assumed when the caller gives 0 (the `safe_fps` of the
-/// C++).
+/// The frame rate assumed when the caller gives 0.
 const FALLBACK_FPS: u32 = 30;
 
 /// `value` as a `u32`, or `u32::MAX` when it does not fit (`saturate_u32`).
@@ -86,9 +83,8 @@ pub const fn saturate_u32(value: u64) -> u32 {
 /// The rate control of a stream of `bitrate` bits per second at `fps`
 /// frames per second (`make_stream_cbr_rate_control`). See the
 /// [module documentation](self) for the policy.
-///
-/// A frame rate of 0 is taken as 30. Two frame intervals that do not fit
-/// 32 bits saturate.
+/// The rate control of a stream of `bitrate` bits per second at `fps` frames
+/// per second. See the [module documentation](self) for the policy.
 #[must_use]
 pub const fn make_stream_cbr_rate_control(bitrate: u32, fps: u32) -> StreamRateControl {
     let safe_fps = if fps == 0 { FALLBACK_FPS } else { fps };

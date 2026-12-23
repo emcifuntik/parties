@@ -10,8 +10,7 @@ The review covered everything between a UDP packet arriving and a request
 being executed: QUIC and TLS configuration, server trust, user
 authentication, admission of connections, authorization of every control
 message, resource limits, secrets at rest on both sides, the connectionless
-server query, and the update channel. It read the code, not the docs:
-`docs/protocol.md` sections 10 and 11 no longer describe what is implemented.
+server query, and the update channel. It read the code, not the docs.
 
 Each finding is tagged **Impl** (a bug a careful rewrite removes) or
 **Design** (the protocol or trust model must change). The right-hand column
@@ -483,7 +482,7 @@ fixes are small and worth making in the C++ code now, in this order:
 | 6 | Pin the expected publisher in the Windows updater and verify the installed bytes | F17 | Open in 1.x; closed by design in 2.0 (section 11) |
 | 7 | Correct the README's encryption wording; delete the stale default config; run the container as non-root | §10, F20, F19 | The wording is corrected (2026-12-22); the rest is open |
 
-What protocol 1.5 does (2026-11-10), as described in `docs/protocol.md`:
+What protocol 1.5 does (2026-11-10):
 
 - **F1.** The server sends `AUTH_CHALLENGE` when the control stream opens. A
   1.5 client signs the nonce and the fingerprint of the certificate it saw;

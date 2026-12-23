@@ -202,7 +202,7 @@ fn the_seed_of_the_current_version_reads_through_the_api() {
     assert_eq!(identity.primary.derivation, Some(PhraseVersion::V2));
     assert_eq!(
         identity.primary.fingerprint().unwrap().to_string(),
-        common::V1_FINGERPRINT
+        common::SEED_KEY_FINGERPRINT
     );
     assert_eq!(identity.linked.len(), 2);
     assert_eq!(identity.linked[0].home, KeyHome::Passkey);

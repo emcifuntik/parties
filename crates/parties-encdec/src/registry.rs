@@ -1,10 +1,6 @@
-//! The registry of backend constructors, and the walk over the candidates
-//! of a selection. With [`crate::selection`], the port of
-//! `encdec/src/factory.cpp`.
-//!
-//! The C++ factory names every backend class and calls `init` on each in
-//! turn. Here a backend is a trait object ([`EncoderFactory`],
-//! [`DecoderFactory`]) that is registered, and the factory is the walk:
+//! The registry of backend constructors, and the walk over the candidates of a
+//! selection ([`crate::selection`]). A backend is a trait object
+//! ([`EncoderFactory`], [`DecoderFactory`]) that is registered:
 //!
 //! 1. [`Registry::machine`] asks every registered backend which codecs it
 //!    reports, which gives the [`Machine`] description.
@@ -29,12 +25,9 @@
 //! which leaves the vendor decoders out of the plan and lands on Media
 //! Foundation or software.
 //!
-//! One difference from the C++ walk: there, a backend's `init` tries its
-//! codecs itself and gives up as a whole when a later step fails (NVENC
-//! finds AV1, then fails to configure it, and the factory moves on to
-//! AMF). Here every `(backend, codec)` pair is its own candidate, so after
-//! such a failure the same backend is tried with its next codec before
-//! the next backend. The order of the successful cases is the same.
+//! Every `(backend, codec)` pair is its own candidate: when NVENC reports AV1
+//! and then fails to configure it, NVENC is tried with its next codec before
+//! the next backend.
 
 use core::fmt;
 
@@ -150,8 +143,7 @@ pub enum SelectionError {
     /// The configuration is invalid, so no backend was asked.
     #[error("invalid configuration: {0}")]
     Config(#[from] ConfigError),
-    /// No candidate worked ("No encoder available", "No decoder available
-    /// for ..." in the C++ log).
+    /// No candidate worked.
     #[error(
         "no backend is available: {} candidates failed, {} were skipped",
         failed.len(),
@@ -191,11 +183,10 @@ impl Registry {
     /// when it finds an AMD adapter, the Media Foundation encoder when it
     /// finds a hardware adapter, and the Media Foundation decoder; then the
     /// software backends of [`with_software`](Self::with_software).
-    /// [`crate::selection`] tries them in the order of `factory.cpp`:
-    /// NVENC, AMF, Media Foundation, OpenH264 for encoding; NVDEC, AMF,
-    /// Media Foundation, OpenH264 or the AV1 decoder for decoding.
-    /// On macOS and iOS: the VideoToolbox encoder and decoder, then the
-    /// software backends.
+    /// [`crate::selection`] tries them in this order: NVENC, AMF, Media
+    /// Foundation, OpenH264 for encoding; NVDEC, AMF, Media Foundation,
+    /// OpenH264 or the AV1 decoder for decoding. On macOS and iOS: the
+    /// VideoToolbox encoder and decoder, then the software backends.
     ///
     /// Making the registry and asking it for [`machine`](Self::machine)
     /// touches no GPU and loads no vendor library: the vendor factories
@@ -379,11 +370,8 @@ impl Registry {
         })
     }
 
-    /// Makes the best available decoder for `config` (`create_decoder`,
-    /// and `create_software_decoder` when `config.hardware` is
-    /// [`Disabled`](crate::config::HardwareDecode::Disabled)): the
-    /// candidates of [`decoder_plan`] in
-    /// order, the first that works.
+    /// Makes the best available decoder for `config`: the candidates of
+    /// [`decoder_plan`] in order, the first that works.
     ///
     /// # Errors
     ///

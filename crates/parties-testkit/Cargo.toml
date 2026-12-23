@@ -18,7 +18,7 @@ parties-proto = { path = "../parties-proto" }
 parties-identity = { path = "../parties-identity", default-features = false }
 # The transport under test.
 parties-transport = { path = "../parties-transport" }
-# The ported flow control the server and the bots run.
+# The flow control the server and the bots run.
 parties-media = { path = "../parties-media" }
 # QUIC (MIT OR Apache-2.0), named here next to `parties-transport` on
 # purpose: the spike has to choose the congestion controller and read the

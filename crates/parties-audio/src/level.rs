@@ -2,18 +2,15 @@
 //! settings page, the level byte of the audio datagram, and the
 //! "recently audible" indicator.
 //!
-//! The meter and the indicator are ports of
-//! `common/include/parties/audio_common.h` and
-//! `client/include/client/audio_activity.h`. The level byte is new in
-//! protocol 2.0 (`docs/rust-rewrite/03-protocol-v2.md` section 6.1).
+//! The level byte is described in `docs/rust-rewrite/03-protocol-v2.md`
+//! section 6.1.
 
 use parties_proto::media::datagram::LEVEL_SILENCE;
 
 use crate::constants::{DB_FLOOR, SILENCE_RMS, rms_to_perceptual};
 
 /// The root mean square of a block of samples, accumulated in single
-/// precision like the C++ (`AudioEngine::process_capture`,
-/// `VoiceMixer::mix_output`). An empty block is 0.
+/// precision. An empty block is 0.
 #[must_use]
 pub fn rms(samples: &[f32]) -> f32 {
     if samples.is_empty() {
@@ -51,7 +48,7 @@ pub fn level_dbov(rms: f32) -> u8 {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InputLevel {
     /// The root mean square of the last 10 ms block, linear, 1.0 is full
-    /// scale (`AudioEngine::voice_level`).
+    /// scale.
     pub rms: f32,
 }
 
@@ -87,8 +84,7 @@ pub const ACTIVITY_HOLD_US: i64 = 500_000;
 /// (`AudioActivity`).
 ///
 /// Time is an argument: `now_us` is a reading of a monotonic clock in
-/// microseconds, as in `parties-media`. Where the C++ kept "never" as a
-/// deadline of 0, this keeps an `Option`.
+/// microseconds, as in `parties-media`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AudioActivity {
     active_until_us: Option<i64>,
@@ -175,10 +171,10 @@ mod tests {
         assert!((half.meter() - 0.5).abs() < 1e-4);
     }
 
-    /// `aux_stream_test.cpp`, `main`, case 6: silence cannot renew
-    /// activity, and the deadline needs no audio callback.
+    /// Silence cannot renew activity, and the deadline needs no audio
+    /// callback.
     #[test]
-    fn main_case_6_activity_expires_by_time() {
+    fn activity_expires_by_time() {
         const MS: i64 = 1_000;
         let mut activity = AudioActivity::new();
         let start = 1_000 * MS;

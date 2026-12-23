@@ -1,13 +1,12 @@
 //! The publisher's keyframe request discipline.
 //!
-//! Viewers ask for a keyframe through the server when they lose a frame,
-//! start watching, or resume after a backlog. The server already coalesces
-//! the requests of one track, and every viewer retries with a growing
-//! backoff ([`parties_media::VideoReceiveRouter`]), so the publisher forces
-//! at most one keyframe per [`VIDEO_KEYFRAME_REQUEST_COOLDOWN_MS`] and
-//! drops the requests in between: a request it drops is repeated by its
-//! viewer if the keyframe it was waiting for does not arrive
-//! (`AppCore::on_keyframe_request`, `client/src/app_core.cpp`).
+//! Viewers ask for a keyframe through the server when they lose a frame, start
+//! watching, or resume after a backlog. The server already coalesces the
+//! requests of one track, and every viewer retries with a growing backoff
+//! ([`parties_media::VideoReceiveRouter`]), so the publisher forces at most
+//! one keyframe per [`VIDEO_KEYFRAME_REQUEST_COOLDOWN_MS`] and drops the
+//! requests in between: a request it drops is repeated by its viewer if the
+//! keyframe it was waiting for does not arrive.
 //!
 //! The send controller's own request after a failed send
 //! ([`parties_media::VideoSendController::take_keyframe_request`]) and the

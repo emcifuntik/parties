@@ -1,5 +1,4 @@
-//! The keys of the machine on Windows: `GetAsyncKeyState`, as the C++
-//! client reads them (`App::poll_hotkeys`).
+//! The keys of the machine on Windows, read with `GetAsyncKeyState`.
 //!
 //! A [`Key::Code`] is a virtual-key code. A [`Key::Mouse`] is a button by
 //! its number (1 left, 2 right, 3 middle, 4 and 5 the side buttons), which

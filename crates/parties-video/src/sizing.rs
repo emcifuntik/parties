@@ -1,23 +1,20 @@
 //! The size a captured frame is encoded at, and the scaler of the system
 //! memory path.
 //!
-//! [`encode_size`] is the arithmetic of the C++ capture callback
-//! (`client/src/windows/app.cpp`): the captured size rounded up to even,
-//! times the share's scale factor, rounded up to even again, never below
-//! [`MIN_ENCODE_DIMENSION`]. Two additions: a ceiling the encode size is
-//! fitted into with its aspect ratio kept (a camera preset, or the largest
-//! picture of the software encoder), and the even rounding of a ceiling.
+//! [`encode_size`] is the captured size rounded up to even, times the share's
+//! scale factor, rounded up to even again, never below
+//! [`MIN_ENCODE_DIMENSION`], and fitted with its aspect ratio kept into a
+//! ceiling (a camera preset, or the largest picture of the software encoder),
+//! which is rounded to even as well.
 //!
-//! [`scale_i420`] is the system-memory twin of the C++ scale blit, which
-//! runs on the GPU: a bilinear filter per plane. On the GPU path frames are
-//! not scaled here (see [`crate::send`]).
+//! [`scale_i420`] scales a picture in system memory: a bilinear filter per
+//! plane. On the GPU path frames are not scaled here (see [`crate::send`]).
 
 use parties_encdec::{FrameError, I420Frame};
 
 use crate::limits::MIN_ENCODE_DIMENSION;
 
-/// The share's scale setting (`share_scale` of the C++ model, factors 1,
-/// 0.75, 0.5 and 0.25).
+/// The share's scale setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Scale {
     /// The captured size.
@@ -59,8 +56,7 @@ pub const fn even(value: u32) -> u32 {
 #[must_use]
 pub fn encode_size(width: u32, height: u32, scale: Scale, max: Option<(u32, u32)>) -> (u32, u32) {
     let (cap_w, cap_h) = (even(width), even(height));
-    // Truncation as the C++ `static_cast<uint32_t>(cap_w * sf)`; quarters
-    // are exact where the float factors 0.75, 0.5, 0.25 are.
+    // Truncated, in whole quarters.
     let scaled = |side: u32| {
         let value = u64::from(side) * scale.quarters() / 4;
         even(u32::try_from(value).unwrap_or(u32::MAX))
@@ -171,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_factors_of_the_cpp() {
+    fn the_scale_factors() {
         assert_eq!(encode_size(1920, 1080, Scale::Full, None), (1920, 1080));
         assert_eq!(
             encode_size(1920, 1080, Scale::ThreeQuarters, None),

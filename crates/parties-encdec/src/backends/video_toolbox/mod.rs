@@ -3,17 +3,14 @@
 //!
 //! # What is here
 //!
-//! - `decoder` (Apple systems): `VideoToolboxDecoder` and its factory,
-//!   port of `encdec/src/apple/VideoDecoderIOS.mm`. Its pictures stay in
-//!   the CoreVideo buffers they were decoded into, for a renderer that
-//!   draws those, or are copied into memory.
-//! - `encoder` (Apple systems): `VideoToolboxEncoder` and its factory,
-//!   port of `encdec/src/apple/video_encoder_macos.mm`.
+//! - `decoder` (Apple systems): `VideoToolboxDecoder` and its factory. Its
+//!   pictures stay in the CoreVideo buffers they were decoded into, for a
+//!   renderer that draws those, or are copied into memory.
+//! - `encoder` (Apple systems): `VideoToolboxEncoder` and its factory.
 //! - [`RateGuard`]: when a frame is left out, for the system does not hold
 //!   the bitrate at any price.
-//! - The bitstream work of the two Apple files is in [`crate::bitstream`]:
-//!   parameter sets, Annex B to and from length-prefixed units, the `av1C`
-//!   record.
+//! - The bitstream work is in [`crate::bitstream`]: parameter sets, Annex B to
+//!   and from length-prefixed units, the `av1C` record.
 
 #[cfg(target_vendor = "apple")]
 mod decoder;

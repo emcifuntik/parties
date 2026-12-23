@@ -3,15 +3,14 @@
 //!
 //! # How keys are read
 //!
-//! The state of the keys is *polled*, every [`POLL_INTERVAL`], as the C++
-//! client does (`App::poll_hotkeys`, `GetAsyncKeyState`). Polling is what
-//! works while a full-screen game has the focus and what gives a key going
-//! up as well as down, which push to talk needs; a registered system
-//! hotkey gives neither a bare key nor its release. The operating system
-//! is behind [`KeySource`]; everything else here is plain logic that takes
-//! the keys and the time as arguments.
+//! The state of the keys is *polled*, every [`POLL_INTERVAL`]. Polling is what
+//! works while a full-screen game has the focus and what gives a key going up
+//! as well as down, which push to talk needs; a registered system hotkey gives
+//! neither a bare key nor its release. The operating system is behind
+//! [`KeySource`]; everything else here is plain logic that takes the keys and
+//! the time as arguments.
 //!
-//! # The rules, from `client/include/client/hotkey_combo.h`
+//! # The rules
 //!
 //! - **Held actions** (push to talk, push to mute): the chord engages when
 //!   its keys are down together with at least its modifiers, and once
@@ -25,11 +24,11 @@
 //!
 //! # Capturing a chord
 //!
-//! The Hotkeys page asks for the next keys the user presses. As in the
-//! C++: the largest set of keys held at once is the chord, with the
-//! modifiers held at that moment, and it is taken when every key is up
-//! again. Escape cancels. The left and right mouse buttons are not taken:
-//! they are what the user clicks the page with.
+//! The Hotkeys page asks for the next keys the user presses. The largest set
+//! of keys held at once is the chord, with the modifiers held at that moment,
+//! and it is taken when every key is up again. Escape cancels. The left and
+//! right mouse buttons are not taken: they are what the user clicks the page
+//! with.
 //!
 //! A capture also ends without a chord when the window no longer shows it
 //! (the page or the view changed), when the window loses the focus, and
@@ -57,8 +56,8 @@ use parties_store::settings::{
 };
 use parties_ui::model::{KeyChord, KeyName};
 
-/// How often the keys are read while a shortcut is registered or a chord
-/// is being captured: the cadence of the C++ client's message loop.
+/// How often the keys are read while a shortcut is registered or a chord is
+/// being captured.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(8);
 
 /// How long a capture waits for keys before it ends by itself.
@@ -204,13 +203,13 @@ pub const fn is_held(action: HotkeyAction) -> bool {
     matches!(action, HotkeyAction::PushToTalk | HotkeyAction::PushToMute)
 }
 
-/// `hold_combo_active` of the C++: whether a held chord is engaged.
+/// Whether a held chord is engaged.
 #[must_use]
 pub fn hold_active(was_active: bool, keys_down: bool, modifiers: Modifiers, chord: &Chord) -> bool {
     keys_down && (was_active || modifiers.contains(chord.modifiers()))
 }
 
-/// `toggle_combo_down` of the C++: whether the exact chord is down.
+/// Whether the exact chord is down.
 #[must_use]
 pub fn toggle_down(keys_down: bool, modifiers: Modifiers, chord: &Chord) -> bool {
     keys_down && modifiers == chord.modifiers()

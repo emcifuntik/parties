@@ -1487,7 +1487,7 @@ fn hello_info(settings: &Settings) -> HelloInfo {
 /// Creates a new server in an empty database: the roles and the new-member
 /// policy of the preset
 /// (`docs/rust-rewrite/05-permissions-and-roles.md` section 9), the default
-/// settings, and one text and one voice channel, as 1.x starts with.
+/// settings, and one text and one voice channel.
 fn seed(
     storage: &mut Storage,
     config: &WorldConfig,

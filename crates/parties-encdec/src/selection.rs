@@ -1,6 +1,5 @@
 //! Backend selection: which backends are tried, in which order, for which
-//! codec. The pure half of the port of `encdec/src/factory.cpp`; the half
-//! that calls constructors is [`crate::registry`].
+//! codec. What calls the constructors is [`crate::registry`].
 //!
 //! Selection is a function of a description of the machine ([`Machine`]:
 //! the platform, and for every backend that is present the codecs it
@@ -13,61 +12,51 @@
 //! Backends are tried in this order, and the first that yields an encoder
 //! wins:
 //!
-//! | Platform | Order | C++ |
-//! |---|---|---|
-//! | Windows | NVENC, AMF, Media Foundation, OpenH264 | `create_encoder` |
-//! | macOS, iOS | VideoToolbox, OpenH264 | `VideoEncoderMac`, used without the factory |
-//! | Other | OpenH264 | |
+//! | Platform | Order |
+//! |---|---|
+//! | Windows | NVENC, AMF, Media Foundation, OpenH264 |
+//! | macOS, iOS | VideoToolbox, OpenH264 |
+//! | Other | OpenH264 |
 //!
 //! The order is backend first, codec second: a machine whose NVIDIA card
-//! encodes only H.264 gets NVENC H.264 even when another backend could do
-//! AV1, exactly as in C++, where each backend's `init` walks the codecs
-//! itself. Inside a backend the codecs are the preferred one, then the
-//! others best first (AV1, H.265, H.264): [`codec_order`]. OpenH264 does
-//! H.264 only, whatever is preferred.
+//! encodes only H.264 gets NVENC H.264 even when another backend could do AV1.
+//! Inside a backend the codecs are the preferred one, then the others best
+//! first (AV1, H.265, H.264): [`codec_order`]. OpenH264 does H.264 only,
+//! whatever is preferred.
 //!
-//! Three things differ from the C++ on purpose:
-//!
-//! - **An allowed set.** The C++ falls back to any codec. In 2.0 the
-//!   publisher encodes only what every viewer can decode
-//!   (`docs/rust-rewrite/08-client-design.md` section 5.3), so the request
-//!   carries the set of codecs the fallback may use. With every codec
-//!   allowed the order is the C++ one.
-//! - **VideoToolbox uses the same codec order as the others.** The C++
-//!   encoder for macOS falls back from AV1 to H.265 and nowhere else. Here
-//!   it walks [`codec_order`] like every backend, which tries the same two
-//!   first and then goes on to H.264 instead of failing.
-//! - **OpenH264 ends the chain everywhere,** not on Windows alone. It is the
-//!   same source on every system, and without it a machine whose framework
-//!   refuses a size has no video at all.
+//! - **An allowed set.** The publisher encodes only what every viewer can
+//!   decode (`docs/rust-rewrite/08-client-design.md` section 5.3), so the
+//!   request carries the set of codecs the fallback may use.
+//! - **VideoToolbox uses the same codec order as the others**: it walks
+//!   [`codec_order`] like every backend.
+//! - **OpenH264 ends the chain everywhere.** It is the same source on every
+//!   system, and without it a machine whose framework refuses a size has no
+//!   video at all.
 //!
 //! # Decoding
 //!
-//! | Platform | Order, filtered by what each backend handles | C++ |
-//! |---|---|---|
-//! | Windows | NVDEC, AMF, Media Foundation, OpenH264, software AV1 | `create_decoder`, `create_software_decoder` |
-//! | macOS, iOS | VideoToolbox, OpenH264, software AV1 | `VideoDecoderIOS`, used without the factory |
-//! | Other | OpenH264, software AV1 | |
+//! | Platform | Order, filtered by what each backend handles |
+//! |---|---|
+//! | Windows | NVDEC, AMF, Media Foundation, OpenH264, software AV1 |
+//! | macOS, iOS | VideoToolbox, OpenH264, software AV1 |
+//! | Other | OpenH264, software AV1 |
 //!
-//! Per codec on Windows that is, as in C++: AV1 goes NVDEC, AMF, software
-//! AV1; H.265 goes NVDEC, AMF, Media Foundation; H.264 goes NVDEC, AMF,
-//! Media Foundation, OpenH264. The Media Foundation decoder does not
-//! handle AV1 and the software decoders handle one codec each
-//! ([`handled_codecs`]).
+//! Per codec on Windows that is: AV1 goes NVDEC, AMF, software AV1; H.265 goes
+//! NVDEC, AMF, Media Foundation; H.264 goes NVDEC, AMF, Media Foundation,
+//! OpenH264. The Media Foundation decoder does not handle AV1 and the software
+//! decoders handle one codec each ([`handled_codecs`]).
 //!
-//! The C++ ends the H.265 chain with libhevc, a software decoder. It is
-//! not ported: in 2.0 a publisher does not send H.265 to a viewer that
-//! cannot decode it in hardware (section 5.3 of the same document).
+//! The H.265 chain has no software decoder: a publisher does not send H.265 to
+//! a viewer that cannot decode it in hardware (section 5.3 of the same
+//! document).
 //!
 //! On a machine with cards of two vendors the decoder of the card that
 //! draws goes before the other's ([`prefer_vendor`]): its pictures need not
 //! leave the card.
 //!
-//! With [`HardwareDecode::Disabled`] the vendor GPU decoders (NVDEC, AMF)
-//! are skipped: this is `create_software_decoder`, used after a device
-//! loss so that the decoder that just failed is not made again. The
-//! decoders of the operating system stay in the chain, as Media Foundation
-//! does in C++.
+//! With [`HardwareDecode::Disabled`] the vendor GPU decoders (NVDEC, AMF) are
+//! skipped: used after a device loss so that the decoder that just failed is
+//! not made again. The decoders of the operating system stay in the chain.
 
 use crate::codec::{Backend, BackendKind, Codec, CodecSet};
 use crate::config::HardwareDecode;
@@ -175,10 +164,8 @@ pub const fn handled_codecs(backend: Backend, direction: Direction) -> CodecSet 
     }
 }
 
-/// The codecs in the order a backend tries them: `preferred` first, then
-/// the others best first (AV1, H.265, H.264). This is the two loops over
-/// `codecs[]` in the `init` of the C++ NVENC, AMF and Media Foundation
-/// encoders.
+/// The codecs in the order a backend tries them: `preferred` first, then the
+/// others best first (AV1, H.265, H.264).
 #[must_use]
 pub fn codec_order(preferred: Codec) -> [Codec; 3] {
     let mut order = [preferred; 3];

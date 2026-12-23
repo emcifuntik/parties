@@ -1,5 +1,4 @@
-//! The sequence gate in front of a decoder. Port of
-//! `client/include/client/video_decode_gate.h`.
+//! The sequence gate in front of a decoder.
 //!
 //! An inter-frame decoder needs every frame since the last keyframe. Any
 //! gap in `frame_seq` invalidates the reference chain, so delta frames are

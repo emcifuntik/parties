@@ -268,7 +268,7 @@ async fn deafen_silences_the_speakers_and_the_microphone() {
     assert!(peak(&played) < 0.001, "the speakers play {}", peak(&played));
     let deafened = bob.diagnosed(|sample| sample.unplayed > 20).await;
     let played_before = deafened.played;
-    // A deafened user says nothing either, as in 1.x.
+    // A deafened user says nothing either.
     sends_nothing(&server, bob.user_id).await;
     alice.hears_no(B_HZ).await;
     assert!(!bob.state().voice.muted, "deafened is not muted");

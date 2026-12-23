@@ -16,9 +16,8 @@ pub enum Close {
 
 /// What a close of the window does: it goes to the tray when the setting
 /// "Close to tray" is on *and* there is a tray icon to bring it back with.
-/// Without an icon (`--no-tray`, or the system refused one) a hidden
-/// window could not be reached again, so a close quits, as the C++ client
-/// does when its icon is unavailable.
+/// Without an icon (`--no-tray`, or the system refused one) a hidden window
+/// could not be reached again, so a close quits.
 #[must_use]
 pub const fn on_close(close_to_tray: bool, tray_available: bool) -> Close {
     if close_to_tray && tray_available {

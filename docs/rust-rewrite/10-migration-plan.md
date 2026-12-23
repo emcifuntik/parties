@@ -34,7 +34,6 @@ Two things soften the "big bang":
 3. A module is "ported" when its Rust tests cover at least what its C++
    tests covered.
 4. Every phase ends with a written parity check against
-   [01-current-state.md](01-current-state.md) and
    [09-feature-parity.md](09-feature-parity.md) section 11.
 5. The documents in this folder are updated in the same change that deviates
    from them.

@@ -2,12 +2,10 @@
 //! speech to one level, whoever speaks and however far from the
 //! microphone, and a limiter that keeps the result below full scale.
 //!
-//! The C++ client had nothing of the kind on the microphone; its
-//! "normalise" worked on what was received
+//! This is the "Gain" stage of `docs/rust-rewrite/08-client-design.md` section
+//! 4, and it sits where that section puts it: after echo cancellation and
+//! noise suppression, before the gate. What is received has a stage of its own
 //! ([`PlaybackChain::set_normalize`](crate::playback::PlaybackChain::set_normalize)).
-//! This is the "Gain" stage of `docs/rust-rewrite/08-client-design.md`
-//! section 4, and it sits where that section puts it: after echo
-//! cancellation and noise suppression, before the gate.
 //!
 //! ```text
 //! block -> is it speech? -> level of the speech -> wanted gain -> gain, ramped -> limiter -> block

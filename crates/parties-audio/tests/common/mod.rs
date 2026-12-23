@@ -1,5 +1,5 @@
-//! Shared by the integration tests: the signals and encoders of the C++
-//! tests, and the random number generator they seed.
+//! Shared by the integration tests: the signals, the encoders, and the random
+//! number generator they seed.
 
 #![allow(dead_code)]
 
@@ -8,17 +8,15 @@ pub mod room;
 use parties_audio::codec::{Encoder, EncoderConfig, packet_has_lbrr};
 use parties_audio::constants::{MAX_OPUS_PACKET, OPUS_FRAME_SIZE, SAMPLE_RATE};
 
-/// An encoded frame with its sequence number (`struct Packet` of the C++
-/// tests).
+/// An encoded frame with its sequence number.
 #[derive(Clone, Debug)]
 pub struct Packet {
     pub seq: u16,
     pub bytes: Vec<u8>,
 }
 
-/// `make_reference` of `voice_loss_test.cpp`: a voiced-sounding mono
-/// signal, two harmonics under a slow amplitude envelope, so that the
-/// encoder stays in the modes that carry in-band FEC.
+/// A voiced-sounding mono signal, two harmonics under a slow amplitude
+/// envelope, so that the encoder stays in the modes that carry in-band FEC.
 pub fn make_reference(frames: usize) -> Vec<Vec<f32>> {
     let w1 = 2.0 * std::f64::consts::PI * 200.0 / f64::from(SAMPLE_RATE);
     let w2 = 2.0 * std::f64::consts::PI * 400.0 / f64::from(SAMPLE_RATE);
@@ -44,8 +42,8 @@ pub fn make_reference(frames: usize) -> Vec<Vec<f32>> {
         .collect()
 }
 
-/// `encode_all` of `voice_loss_test.cpp`: every frame through the voice
-/// encoder. Returns the packets and how many carry in-band FEC.
+/// Every frame through the voice encoder. Returns the packets and how many
+/// carry in-band FEC.
 pub fn encode_all(frames: &[Vec<f32>]) -> (Vec<Packet>, usize) {
     let mut encoder = Encoder::new(EncoderConfig::VOICE).expect("the voice encoder");
     let mut buffer = [0u8; MAX_OPUS_PACKET];
@@ -69,8 +67,7 @@ pub fn encode_all(frames: &[Vec<f32>]) -> (Vec<Packet>, usize) {
     (packets, lbrr)
 }
 
-/// `encode_music` of `aux_stream_test.cpp`: a tone of 220 Hz and 660 Hz
-/// through the music encoder, mono.
+/// A tone of 220 Hz and 660 Hz through the music encoder, mono.
 pub fn encode_music(frames: usize, amplitude: f32) -> Vec<Packet> {
     let mut encoder = Encoder::new(EncoderConfig::AUX_MONO).expect("the music encoder");
     let mut buffer = [0u8; MAX_OPUS_PACKET];
@@ -101,8 +98,7 @@ pub fn encode_music(frames: usize, amplitude: f32) -> Vec<Packet> {
     packets
 }
 
-/// The sum of squares of a block, in double precision as the C++ tests
-/// add it.
+/// The sum of squares of a block, in double precision.
 pub fn energy(samples: &[f32]) -> f64 {
     samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum()
 }

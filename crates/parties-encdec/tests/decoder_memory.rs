@@ -251,7 +251,7 @@ mod gpu {
         line("all dropped (libraries kept)", &probe.sample(), &base, nv);
     }
 
-    /// A decoder session, by codec and size, as the C++ made it and as it
+    /// A decoder session, by codec and size, with the most surfaces and as it
     /// is made now; then each knob on a 1080p AV1 stream. Against a context
     /// that is already there.
     #[test]
@@ -289,10 +289,10 @@ mod gpu {
 
         for (codec, (_, height), units) in &streams {
             measure(
-                &format!("{codec} {height}, as the C++"),
+                &format!("{codec} {height}, roomy"),
                 *codec,
                 units,
-                HostOptions::CPP,
+                HostOptions::ROOMY,
             );
             measure(
                 &format!("{codec} {height}, now"),

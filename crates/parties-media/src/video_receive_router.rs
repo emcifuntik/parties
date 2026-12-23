@@ -2,9 +2,6 @@
 //! [`VideoFrameReorderBuffer`] per watched track, the pacing of keyframe
 //! requests, and the playout queue.
 //!
-//! Port of `common/include/parties/video_receive_router.h` and
-//! `common/src/video_receive_router.cpp`.
-//!
 //! **Lifecycle.** A track is [`open`](VideoReceiveRouter::open) when the
 //! viewer starts watching it and [`close`](VideoReceiveRouter::close)d when
 //! it stops. Frames of a track that is not open are dropped, so a buffer
@@ -28,48 +25,30 @@
 //!
 //! # 1.4 and 2.0
 //!
-//! The C++ names a stream by a `uint32_t` that packs the source into the
-//! top bits of the publisher's user id. 2.0 has a [`TrackId`] per published
-//! track, which is what the router is keyed by.
-//!
-//! The C++ `on_frame` takes the frame buffer and parses the 14-byte header
-//! from its start, dropping a buffer too short to hold one. Here the caller
-//! has decoded the stream header already (it had to, to learn the track)
-//! and passes it; the frame is whatever the decode path expects, and the
-//! router never looks inside.
+//! A stream is named by the [`TrackId`] of the published track. The caller has
+//! decoded the stream header already (it had to, to learn the track) and
+//! passes it; the frame is whatever the decode path expects, and the router
+//! never looks inside.
 //!
 //! # Who calls what
 //!
-//! The C++ router is called from three threads and owns a fourth:
+//! The router is a plain value with `&mut self` methods, and every time is an
+//! argument. The caller owns it in one task, or puts it behind one lock, and
+//! drives the playout: call [`poll_playout`](VideoReceiveRouter::poll_playout)
+//! after `on_frame` and again when the time it returned has come.
 //!
-//! | Thread | C++ calls |
-//! |---|---|
-//! | Transport | `on_frame_started`, `on_frame`, `on_frame_aborted` |
-//! | Main | `open`, `close`, `close_all`, `set_rtt`, `tick`, `stats` |
-//! | Any | `request_keyframe` |
-//! | Its own playout thread | Sleeps until the next frame is due, then calls `deliver` |
-//!
-//! It guards its state with three mutexes (buffers, pacing, playout queue)
-//! and reads the clock itself in the playout thread. None of that is here:
-//! the router is a plain value with `&mut self` methods, and every time is
-//! an argument. The caller owns it in one task, or puts it behind one lock,
-//! and drives the playout: call
-//! [`poll_playout`](VideoReceiveRouter::poll_playout) after `on_frame` and
-//! again when the time it returned has come.
-//!
-//! A sink runs while the router is borrowed, so it cannot call back into
-//! it. The C++ allows one such call, `request_keyframe` from `deliver`; the
-//! owner makes it after the call into the router has returned.
+//! A sink runs while the router is borrowed, so it cannot call back into it: a
+//! `request_keyframe` that a delivery calls for is made after the call into
+//! the router has returned.
 //!
 //! # Allocation
 //!
 //! With `playout` off, a frame that arrives in order goes through without
-//! touching the heap. With it on, the frame enters the track's playout
-//! queue, which grows to the largest backlog seen and keeps that capacity,
-//! and the clock's history does the same. `open` allocates the track's
-//! state; the first keyframe request of a track allocates its pacing entry.
-//! `tick` allocates nothing (the C++ collects the candidates in a vector on
-//! every tick).
+//! touching the heap. With it on, the frame enters the track's playout queue,
+//! which grows to the largest backlog seen and keeps that capacity, and the
+//! clock's history does the same. `open` allocates the track's state; the
+//! first keyframe request of a track allocates its pacing entry. `tick`
+//! allocates nothing.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -79,23 +58,20 @@ use parties_proto::media::VideoFrameHeader;
 use crate::video_frame_reorder::{ReorderSink, VideoFrameReorderBuffer, VideoFrameReorderConfig};
 use crate::video_playout::{VideoPlayoutClock, VideoPlayoutConfig};
 
-/// The wait before the second keyframe request of a broken track, and
-/// after `open` before the first, in milliseconds: 500
-/// (`VideoReceiveRouterConfig::base_backoff_ms`, `video_receive_router.h`).
+/// The wait before the second keyframe request of a broken track, and after
+/// `open` before the first, in milliseconds: 500.
 pub const KEYFRAME_REQUEST_BASE_BACKOFF_MS: u32 = 500;
 
 /// The longest wait between two keyframe requests of a broken track, in
-/// milliseconds: 4000 (`VideoReceiveRouterConfig::max_backoff_ms`,
-/// `video_receive_router.h`).
+/// milliseconds: 4000.
 pub const KEYFRAME_REQUEST_MAX_BACKOFF_MS: u32 = 4000;
 
-/// A track whose playout queue grows past this many frames plays its
-/// oldest frames at once: the clock is off, the sender's capture clock
-/// jumped for example (`MAX_PENDING_FRAMES`, `video_receive_router.cpp`).
+/// A track whose playout queue grows past this many frames plays its oldest
+/// frames at once: the clock is off, the sender's capture clock jumped for
+/// example.
 pub const MAX_PENDING_FRAMES: usize = 64;
 
-/// The settings of a [`VideoReceiveRouter`] (`VideoReceiveRouterConfig`,
-/// `video_receive_router.h`).
+/// The settings of a [`VideoReceiveRouter`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VideoReceiveRouterConfig {
     /// The bounds of each track's reorder buffer.
@@ -125,8 +101,7 @@ impl Default for VideoReceiveRouterConfig {
     }
 }
 
-/// Where a [`VideoReceiveRouter`] puts what it decides. The C++ takes two
-/// callbacks at construction (`DeliverFn`, `SendRequestFn`).
+/// Where a [`VideoReceiveRouter`] puts what it decides.
 pub trait VideoReceiveSink<F> {
     /// A frame of `track`, in decode order, to hand to the decoder now.
     fn deliver(&mut self, track: TrackId, header: &VideoFrameHeader, frame: F);
@@ -135,8 +110,7 @@ pub trait VideoReceiveSink<F> {
     fn send_keyframe_request(&mut self, track: TrackId);
 }
 
-/// The counters of one track (`VideoReceiveRouter::Stats`,
-/// `video_receive_router.h`).
+/// The counters of one track.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct VideoReceiveStats {
     /// Frames that left the reorder buffer since the track was opened.
@@ -185,9 +159,8 @@ struct Pending<F> {
     frame: F,
 }
 
-/// The receive side of every video track a viewer watches
-/// (`VideoReceiveRouter`, `video_receive_router.h`). See the
-/// [module documentation](self).
+/// The receive side of every video track a viewer watches. See the [module
+/// documentation](self).
 ///
 /// `F` is the frame as the caller holds it; see
 /// [`VideoFrameReorderBuffer`].
@@ -196,13 +169,12 @@ pub struct VideoReceiveRouter<F> {
     cfg: VideoReceiveRouterConfig,
     streams: BTreeMap<TrackId, StreamState<F>>,
     rtt_us: u32,
-    /// Kept apart from `streams`, as in C++: a request for a track that is
-    /// not open is paced too, and its entry lives until the track is
-    /// opened or closed.
+    /// Kept apart from `streams`: a request for a track that is not open is
+    /// paced too, and its entry lives until the track is opened or closed.
     pacing: BTreeMap<TrackId, Pacing>,
     /// The playout queues, per track in decode order. Kept apart from
-    /// `streams`, as in C++: opening a track again replaces its state and
-    /// leaves its queue.
+    /// `streams`: opening a track again replaces its state and leaves its
+    /// queue.
     pending: BTreeMap<TrackId, VecDeque<Pending<F>>>,
 }
 
@@ -238,13 +210,12 @@ impl<F: AsRef<[u8]>> VideoReceiveRouter<F> {
     /// Starts watching `track`, or starts over: a track that is already
     /// open gets a new reorder buffer, clock and counters.
     ///
-    /// With `Some(now_us)`, the first keyframe request waits one base
-    /// backoff: subscribing already makes the server ask the publisher for
-    /// a keyframe. With `None` the first request goes out as soon as one is
-    /// wanted. (The C++ takes `now_us = 0` for `None`.)
+    /// With `Some(now_us)`, the first keyframe request waits one base backoff:
+    /// subscribing already makes the server ask the publisher for a keyframe.
+    /// With `None` the first request goes out as soon as one is wanted.
     ///
-    /// Frames of the track that already wait for playout stay queued, as in
-    /// C++; only [`close`](Self::close) drops them.
+    /// Frames of the track that already wait for playout stay queued; only
+    /// [`close`](Self::close) drops them.
     pub fn open(&mut self, track: TrackId, now_us: Option<i64>) {
         let mut buffer = VideoFrameReorderBuffer::new(self.cfg.reorder);
         buffer.set_rtt(self.rtt_us);
@@ -377,9 +348,9 @@ impl<F: AsRef<[u8]>> VideoReceiveRouter<F> {
     /// A consumer of `track`, the decoder, lost its reference: ask for a
     /// keyframe, paced like every other request.
     ///
-    /// As in C++, the track need not be open: the request is paced and sent
-    /// all the same, and its pacing is remembered until the track is opened
-    /// or closed. Ask only for tracks that are watched.
+    /// The track need not be open: the request is paced and sent all the same,
+    /// and its pacing is remembered until the track is opened or closed. Ask
+    /// only for tracks that are watched.
     pub fn request_keyframe(
         &mut self,
         track: TrackId,
@@ -404,8 +375,7 @@ impl<F: AsRef<[u8]>> VideoReceiveRouter<F> {
         mut decoder_needs_keyframe: impl FnMut(TrackId) -> bool,
         sink: &mut impl VideoReceiveSink<F>,
     ) {
-        // First the gaps of every track, then the requests of every track:
-        // the order of the C++, which collects the candidates in between.
+        // First the gaps of every track, then the requests of every track.
         for (&track, state) in &mut self.streams {
             let (buffer, mut output) = output_of(
                 state,
@@ -463,11 +433,9 @@ impl<F: AsRef<[u8]>> VideoReceiveRouter<F> {
     /// A track with more than [`MAX_PENDING_FRAMES`] queued plays its
     /// oldest frames at once, whatever their time.
     ///
-    /// This is one pass of the loop of the C++ playout thread, which then
-    /// sleeps until the returned time or until a frame is queued. The
-    /// caller does the same: call it after [`on_frame`](Self::on_frame) and
-    /// when the returned time has come. Nothing is queued when `playout` is
-    /// off.
+    /// One pass of the playout loop. Call it after
+    /// [`on_frame`](Self::on_frame) and when the returned time has come.
+    /// Nothing is queued when `playout` is off.
     pub fn poll_playout(
         &mut self,
         now_us: i64,
@@ -503,9 +471,9 @@ fn base_backoff_us(cfg: &VideoReceiveRouterConfig) -> i64 {
     i64::from(cfg.base_backoff_ms) * 1000
 }
 
-/// The pacing of `VideoReceiveRouter::request_keyframe`
-/// (`video_receive_router.cpp`): sends the request unless the last one for
-/// the track is less than one backoff old, and doubles the backoff.
+/// The pacing of `VideoReceiveRouter::request_keyframe`: sends the request
+/// unless the last one for the track is less than one backoff old, and doubles
+/// the backoff.
 fn request_keyframe<F>(
     pacing: &mut BTreeMap<TrackId, Pacing>,
     cfg: &VideoReceiveRouterConfig,
@@ -566,9 +534,7 @@ fn output_of<'a, F, S>(
     (buffer, output)
 }
 
-/// What a reorder buffer's deliveries and loss reports turn into
-/// (`VideoReceiveRouter::deliver_fn` and `lost_fn`,
-/// `video_receive_router.cpp`).
+/// What a reorder buffer's deliveries and loss reports turn into.
 struct StreamOutput<'a, F, S> {
     track: TrackId,
     now_us: i64,

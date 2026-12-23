@@ -1,15 +1,13 @@
 //! What an encoder is configured with, and how that becomes the SDK's
 //! structures.
 //!
-//! The safe configuration covers low-latency streaming, the way the C++
-//! encoder of Parties sets NVENC up: a preset and a tuning, constant bitrate
-//! with an explicit buffer, no B-frames, headers repeated with every
-//! keyframe, and either a keyframe interval or intra refresh. Three things
-//! are not the C++'s, each for a measured reason: a single-pass rate
-//! control with spatial adaptive quantisation
-//! ([`EncoderConfig::low_latency`]), and the colours of the stream said in
-//! it (BT.709 in the studio range). [`EncoderConfig::apply`] is a pure
-//! function over the raw configuration, so it is tested without a GPU.
+//! The safe configuration covers low-latency streaming: a preset and a tuning,
+//! constant bitrate with an explicit buffer, no B-frames, headers repeated
+//! with every keyframe, and either a keyframe interval or intra refresh; a
+//! single-pass rate control with spatial adaptive quantisation
+//! ([`EncoderConfig::low_latency`]), and the colours of the stream said in it
+//! (BT.709 in the studio range). [`EncoderConfig::apply`] is a pure function
+//! over the raw configuration, so it is tested without a GPU.
 
 use crate::Guid;
 use crate::codec::Codec;
@@ -114,7 +112,7 @@ pub enum Preset {
     P2,
     /// Fast.
     P3,
-    /// Medium: what the C++ encoder uses.
+    /// Medium.
     P4,
     /// Slow.
     P5,
@@ -170,9 +168,9 @@ impl Tuning {
 pub enum MultiPass {
     /// One pass.
     Disabled,
-    /// A first pass at a quarter of the resolution. It lets the rate
-    /// control size a keyframe inside a small buffer instead of
-    /// overshooting and recovering; this is what the C++ encoder uses.
+    /// A first pass at a quarter of the resolution. It lets the rate control
+    /// size a keyframe inside a small buffer instead of overshooting and
+    /// recovering.
     QuarterResolution,
     /// A first pass at full resolution.
     FullResolution,
@@ -208,7 +206,7 @@ impl ConstantBitrate {
     /// A buffer that holds `frames` frame intervals at `bitrate`, and never
     /// less than `floor_bits`; it starts full.
     ///
-    /// A frame rate of zero is treated as 30, as the C++ rate control does.
+    /// A frame rate of zero is treated as 30.
     #[must_use]
     pub fn with_buffer_of_frames(
         bitrate: u32,
@@ -290,8 +288,7 @@ pub struct EncoderConfig {
     /// The tuning.
     pub tuning: Tuning,
     /// A tuning to fall back to when the driver refuses [`tuning`] for this
-    /// codec. The C++ encoder falls back from ultra-low latency to low
-    /// latency.
+    /// codec.
     ///
     /// [`tuning`]: EncoderConfig::tuning
     pub fallback_tuning: Option<Tuning>,
@@ -318,19 +315,18 @@ pub const MAX_DIMENSION: u32 = 16_384;
 
 impl EncoderConfig {
     /// The configuration for a live stream: preset P4, ultra-low-latency
-    /// tuning with low latency as the fallback, constant bitrate, headers
-    /// with every keyframe, and a keyframe every `keyframe_interval`
-    /// frames, as the C++ encoder; and, unlike it, one pass of rate control
-    /// with spatial adaptive quantisation.
+    /// tuning with low latency as the fallback, constant bitrate, headers with
+    /// every keyframe, a keyframe every `keyframe_interval` frames, and one
+    /// pass of rate control with spatial adaptive quantisation.
     ///
-    /// The C++ ran a first pass at quarter resolution without adaptive
-    /// quantisation. Measured on an RTX 5090 (2026-12-20) with the scene
-    /// of `parties-video`'s `gpu_share_path` test: a 1986x1080 window with
-    /// a flat dark side bar next to a picture that takes every bit, at
-    /// 8 Mbit/s and 60 frames per second, without and with text in the
-    /// side bar. "Off" is the largest share, in any frame after the first
-    /// second, of the chroma samples of the flat colour within 64 pixels
-    /// of something else that are more than 3 steps wrong:
+    /// The alternative is a first pass at quarter resolution without adaptive
+    /// quantisation. Measured on an RTX 5090 (2026-12-20) with the scene of
+    /// `parties-video`'s `gpu_share_path` test: a 1986x1080 window with a flat
+    /// dark side bar next to a picture that takes every bit, at 8 Mbit/s and
+    /// 60 frames per second, without and with text in the side bar. "Off" is
+    /// the largest share, in any frame after the first second, of the chroma
+    /// samples of the flat colour within 64 pixels of something else that are
+    /// more than 3 steps wrong:
     ///
     /// | | Quarter pass, no AQ | One pass, spatial AQ |
     /// |---|---|---|

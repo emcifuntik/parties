@@ -1,5 +1,5 @@
-//! Fingerprints: the colon-separated hex of the C++ client and the six
-//! words of a server identity.
+//! Fingerprints: the colon-separated hex of a user identity and the six words
+//! of a server identity.
 
 mod common;
 

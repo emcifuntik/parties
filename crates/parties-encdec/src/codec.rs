@@ -1,10 +1,8 @@
-//! Codec and backend identifiers. Port of `encdec/include/encdec/codec.h`.
+//! Codec and backend identifiers.
 //!
-//! | C++ | Here |
-//! |---|---|
-//! | `VideoCodecId` (re-exported from `parties/video_common.h`) | [`Codec`], with the same numbers, convertible to and from the wire types of `parties-proto` |
-//! | `Backend` | [`Backend`]: `Libhevc` is gone (2.0 needs no software H.265 decoder, `docs/rust-rewrite/08-client-design.md` section 5.3) and `VideoToolbox` is new (the Apple code had no `Backend` value because it bypassed the factory) |
-//! | `backend_name`, `codec_name` | [`Backend::name`], [`Codec::name`], same strings |
+//! [`Codec`] has the numbers of the wire and converts to and from the wire
+//! types of `parties-proto`. There is no backend for software H.265
+//! (`docs/rust-rewrite/08-client-design.md` section 5.3).
 //!
 //! The wire schema already names the codecs twice: the byte of the video
 //! frame header ([`parties_proto::media::VideoCodecId`], an open set, so
@@ -35,8 +33,8 @@ pub enum Codec {
 }
 
 impl Codec {
-    /// Every codec, best first: the order the C++ backends try them in
-    /// (AV1, then H.265, then H.264).
+    /// Every codec, best first: the order the backends try them in (AV1, then
+    /// H.265, then H.264).
     pub const ALL: [Self; 3] = [Self::Av1, Self::H265, Self::H264];
 
     /// The name for logs and the diagnostics overlay (`codec_name`).
@@ -197,7 +195,7 @@ impl fmt::Debug for CodecSet {
     }
 }
 
-/// An encoder or decoder implementation (`Backend`, `codec.h`).
+/// An encoder or decoder implementation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Backend {
     /// NVIDIA Video Codec SDK, encode.
@@ -212,13 +210,12 @@ pub enum Backend {
     VideoToolbox,
     /// Cisco OpenH264: software H.264, encode and decode.
     OpenH264,
-    /// The software AV1 decoder (dav1d in C++, its Rust port here).
+    /// The software AV1 decoder (`rav1d`).
     SoftwareAv1,
 }
 
-/// What kind of implementation a [`Backend`] is. Backend selection uses it
-/// for the rule of `create_software_decoder`: after a device loss the
-/// vendor decoders are skipped, the rest stay.
+/// What kind of implementation a [`Backend`] is. Backend selection uses it:
+/// after a device loss the vendor decoders are skipped, the rest stay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BackendKind {
     /// Talks to one vendor's GPU through that vendor's SDK.
@@ -245,7 +242,7 @@ impl Backend {
         Self::SoftwareAv1,
     ];
 
-    /// The name for logs and the diagnostics overlay (`backend_name`).
+    /// The name for logs and the diagnostics overlay.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {

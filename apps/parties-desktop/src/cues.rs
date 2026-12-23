@@ -1,10 +1,10 @@
 //! Playing the interface sounds: a small output of its own.
 //!
-//! `parties-audio` has the cues and a player that mixes them
-//! ([`CuePlayer`]); the engine's audio service does not play them (its
-//! devices run only while the user is in a voice room, and it has no way
-//! in for a cue). So the shell plays them, as the C++ `SoundPlayer` did,
-//! on an output stream of its own that is open only while a cue sounds:
+//! `parties-audio` has the cues and a player that mixes them ([`CuePlayer`]);
+//! the engine's audio service does not play them (its devices run only while
+//! the user is in a voice room, and it has no way in for a cue). So the shell
+//! plays them, on an output stream of its own that is open only while a cue
+//! sounds:
 //!
 //! ```text
 //! play(cue) -> queue -> cue thread: CuePlayer -> (resampler) -> ring -> output device

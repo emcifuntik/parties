@@ -1,6 +1,5 @@
-//! The sending side of the auxiliary stream: programme audio (music, a
-//! sound board, a plugin) in, audio packets out. A port of
-//! `AudioEngine::push_secondary_pcm` (`client/src/audio_engine.cpp`).
+//! The sending side of the auxiliary stream: programme audio (music, a sound
+//! board, a plugin) in, audio packets out.
 //!
 //! Unlike the microphone, this audio is already at its level and is not
 //! speech: no echo cancellation, no noise suppression, no gate. It is
@@ -8,15 +7,14 @@
 //! music profile. Every frame is sent, so sequence numbers and timestamps
 //! both run without gaps while the source feeds.
 //!
-//! The C++ stream was mono; this one may be stereo
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.2).
+//! The stream may be stereo (`docs/rust-rewrite/03-protocol-v2.md` section
+//! 6.2).
 //!
-//! The sound of a shared screen or window is sent through the same chain
-//! with its own encoder settings ([`AuxSendChain::with_encoder`],
-//! [`EncoderConfig::STREAM`]): it is programme audio in every respect.
-//! Whoever captures it drives the chain on a thread of its own; the audio
-//! worker does not, and nothing feeds an auxiliary track yet (the C++
-//! client had no source for it either).
+//! The sound of a shared screen or window is sent through the same chain with
+//! its own encoder settings ([`AuxSendChain::with_encoder`],
+//! [`EncoderConfig::STREAM`]): it is programme audio in every respect. Whoever
+//! captures it drives the chain on a thread of its own; the audio worker does
+//! not, and nothing feeds an auxiliary track yet.
 
 use parties_proto::ids::TrackId;
 use parties_proto::media::{AudioFlags, AudioHeader};
@@ -33,11 +31,10 @@ pub struct AuxSendChain {
     track: TrackId,
     channels: ChannelLayout,
     encoder: Encoder,
-    /// Samples until they make a frame (`secondary_buf_`).
+    /// Samples until they make a frame.
     frame: Box<[f32]>,
     frame_len: usize,
-    /// The position of the send volume slider, 0 to 2
-    /// (`secondary_send_volume_`).
+    /// The position of the send volume slider, 0 to 2.
     send_volume: f32,
     seq: u16,
     /// The time of the first sample of the next frame, in samples at
@@ -90,9 +87,8 @@ impl AuxSendChain {
         })
     }
 
-    /// Sets the send volume as a slider position from 0 to 2
-    /// (`set_secondary_send_volume`). A value that is not a number is
-    /// ignored.
+    /// Sets the send volume as a slider position from 0 to 2. A value that is
+    /// not a number is ignored.
     #[cfg(test)]
     pub fn set_send_volume(&mut self, position: f32) {
         if let Some(position) = clamp_position(position, VOLUME_MAX_POSITION) {
@@ -100,15 +96,14 @@ impl AuxSendChain {
         }
     }
 
-    /// The send volume as a slider position (`secondary_send_volume`).
+    /// The send volume as a slider position.
     #[cfg(test)]
     #[must_use]
     pub const fn send_volume(&self) -> f32 {
         self.send_volume
     }
 
-    /// Whether audible sound was sent within the last 500 ms before
-    /// `now_us` (`is_secondary_transmitting`).
+    /// Whether audible sound was sent within the last 500 ms before `now_us`.
     #[must_use]
     pub fn transmitting(&self, now_us: i64) -> bool {
         self.activity.active(now_us)
@@ -149,10 +144,10 @@ impl AuxSendChain {
         self.timestamp = self.timestamp.wrapping_add(frames as u32);
     }
 
-    /// Takes samples of the source at 48 kHz, interleaved when stereo, in
-    /// any amount (`push_secondary_pcm`), and gives every packet they
-    /// complete to `send`. `now_us` is a reading of a monotonic clock in
-    /// microseconds, for [`AuxSendChain::transmitting`].
+    /// Takes samples of the source at 48 kHz, interleaved when stereo, in any
+    /// amount, and gives every packet they complete to `send`. `now_us` is a
+    /// reading of a monotonic clock in microseconds, for
+    /// [`AuxSendChain::transmitting`].
     ///
     /// A sample that is not a finite number is sent as silence, and
     /// everything is clipped to full scale after the send volume.

@@ -1,5 +1,4 @@
-//! Property tests: what holds for every input, on top of the cases ported
-//! from the C++ tests.
+//! Property tests: what holds for every input, on top of the single cases.
 //!
 //! - Sequence comparison is wrap-safe.
 //! - The reorder buffer never grows beyond its bounds and never delivers

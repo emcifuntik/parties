@@ -1,24 +1,18 @@
 //! The scenarios of the transport spike.
 //!
-//! The network conditions and the pass thresholds are those of
-//! `tests/video_network_test.cpp` and `tests/voice_congestion_test.cpp`,
-//! copied value by value: [`video_scenarios`] is the table of the first,
-//! [`run_voice`] the two directions of the second. A scenario builds its
-//! own server, relays and peers, each on a runtime of its own, runs for
-//! its time and returns what was measured together with every threshold it
-//! missed. Nothing here adjusts a threshold.
+//! [`video_scenarios`] is the table of the video scenarios, [`run_voice`] the
+//! two directions of the voice scenario. A scenario builds its own server,
+//! relays and peers, each on a runtime of its own, runs for its time and
+//! returns what was measured together with every threshold it missed. Nothing
+//! here adjusts a threshold.
 //!
-//! What differs from the C++ tests, on purpose:
-//!
-//! - The publisher of a video scenario also talks (50 voice datagrams a
-//!   second of 80 bytes, 1 % of the video's bytes), so that every scenario
-//!   also says what the listeners heard. [`KitConfig::voice_with_video`]
-//!   turns it off.
-//! - The two voice scenarios use connections of their own instead of
-//!   sharing two clients.
+//! - The publisher of a video scenario also talks (50 voice datagrams a second
+//!   of 80 bytes, 1 % of the video's bytes), so that every scenario also says
+//!   what the listeners heard. [`KitConfig::voice_with_video`] turns it off.
+//! - The two voice scenarios use connections of their own.
 //! - Ports are picked by the operating system.
-//! - [`run_outage`] has no C++ counterpart and no threshold: it measures
-//!   how long video and voice take to come back after the path returns.
+//! - [`run_outage`] has no threshold: it measures how long video and voice
+//!   take to come back after the path returns.
 
 use core::fmt::Write as _;
 use core::net::SocketAddr;
@@ -41,9 +35,8 @@ use crate::runtime::{PeerRuntime, RuntimeError, Timers, timer_granularity};
 use crate::server::{ForwardingServer, ServerOptions, SessionReport};
 use crate::stack::{ServerPin, StackConfig, StackError};
 
-/// How often a peer tries to connect before a scenario gives up. A
-/// handshake through a path that loses a quarter of its packets can time
-/// out; the C++ tests have one try.
+/// How often a peer tries to connect before a scenario gives up. A handshake
+/// through a path that loses a quarter of its packets can time out.
 pub const CONNECT_ATTEMPTS: u32 = 3;
 
 /// Why a scenario could not run. A scenario that ran and missed a
@@ -82,8 +75,8 @@ pub struct KitConfig {
 }
 
 impl Default for KitConfig {
-    /// `parties-transport` as it is, fine timers, the ported datagram gate
-    /// on both ends.
+    /// `parties-transport` as it is, fine timers, the datagram gate on both
+    /// ends.
     fn default() -> Self {
         Self {
             stack: StackConfig::WRAPPED,
@@ -104,7 +97,7 @@ impl KitConfig {
     /// |---|---|
     /// | `PARTIES_TESTKIT_STACK` | `wrapped` (default), `wrapped-cubic`, `wrapped-newreno`, `wrapped-bbr`, `wrapped-media`, `raw-cubic`, `raw-newreno`, `raw-bbr` |
     /// | `PARTIES_TESTKIT_TIMERS` | `fine` (default), `coarse` |
-    /// | `PARTIES_TESTKIT_DATAGRAMS` | `gate` (default): the ported 1.3 gate; `transport`: the send buffer alone |
+    /// | `PARTIES_TESTKIT_DATAGRAMS` | `gate` (default): the backlog gate; `transport`: the send buffer alone |
     /// | `PARTIES_TESTKIT_DATAGRAM_BUFFER` | The datagram send buffer in bytes (default 32768) |
     /// | `PARTIES_TESTKIT_LOSS_STATS` | `1` (default) or `0`: whether the send controller is given packet loss |
     /// | `PARTIES_TESTKIT_VOICE` | `1` (default) or `0`: voice next to video |
@@ -360,8 +353,7 @@ fn sleep_ms(ms: u64) {
 // Video scenarios
 // ---------------------------------------------------------------------------
 
-/// What a viewer must see for a scenario to pass (`Expect`,
-/// `tests/video_network_test.cpp`).
+/// What a viewer must see for a scenario to pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Expect {
     /// The fewest decoded frames per second.
@@ -395,7 +387,7 @@ impl Expect {
     }
 }
 
-/// One scenario of `tests/video_network_test.cpp`:
+/// One video scenario:
 ///
 /// ```text
 /// sharer --[relay S: uplink]--> server --[relay V: downlink]--> viewer V
@@ -403,12 +395,12 @@ impl Expect {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VideoScenario {
-    /// The name of the scenario in the C++ test.
+    /// The name of the scenario.
     pub name: &'static str,
     /// The bitrate the publisher aims at, in bits per second.
     pub target_bps: u32,
-    /// The sharer's uplink. Its downlink gets the same loss, delay and
-    /// jitter, and neither the cap nor the bursts, as in the C++ test.
+    /// The sharer's uplink. Its downlink gets the same loss, delay and jitter,
+    /// and neither the cap nor the bursts.
     pub sharer_up: LinkImpairment,
     /// Viewer V's downlink.
     pub viewer_down: LinkImpairment,
@@ -424,8 +416,7 @@ pub struct VideoScenario {
     pub measure_ms: u64,
 }
 
-/// The scenarios of `tests/video_network_test.cpp`, in its order, with its
-/// network conditions and its thresholds.
+/// The video scenarios, with their network conditions and thresholds.
 #[must_use]
 pub fn video_scenarios() -> Vec<VideoScenario> {
     let impair = LinkImpairment::impair;
@@ -542,7 +533,7 @@ pub fn video_scenarios() -> Vec<VideoScenario> {
     scenarios
 }
 
-/// The scenario of `tests/video_network_test.cpp` called `name`.
+/// The video scenario called `name`.
 #[must_use]
 pub fn video_scenario(name: &str) -> Option<VideoScenario> {
     video_scenarios()
@@ -580,7 +571,7 @@ pub struct VideoOutcome {
     pub viewer_down: DirectionStats,
     /// How late the server runtime's timer fires.
     pub timer_granularity: Duration,
-    /// Every threshold of the C++ test the run missed, in words.
+    /// Every threshold the run missed, in words.
     pub failures: Vec<String>,
 }
 
@@ -591,7 +582,7 @@ impl VideoOutcome {
         self.failures.is_empty()
     }
 
-    /// The numbers, in the layout of the C++ test's log.
+    /// The numbers, as a line of a log.
     #[must_use]
     pub fn report(&self) -> String {
         let mut text = String::new();
@@ -686,8 +677,7 @@ impl VideoOutcome {
     }
 }
 
-/// Holds a viewer's report against its thresholds (`judge`,
-/// `tests/video_network_test.cpp`).
+/// Holds a viewer's report against its thresholds.
 fn judge(who: &str, report: &ViewerVideoReport, expect: &Expect, forced: u32) -> Vec<String> {
     let video = &report.video;
     let mut failures = Vec::new();
@@ -738,7 +728,7 @@ struct VideoRig {
 impl VideoRig {
     fn build(scenario: &VideoScenario, config: &KitConfig) -> Result<Self, ScenarioError> {
         let server = ServerHost::start(config)?;
-        // The seeds of the C++ test.
+        // Fixed seeds: the same losses in every run.
         let sharer_relay = ImpairedRelay::start(server.address, 11)?;
         let viewer_relay = ImpairedRelay::start(server.address, 22)?;
         // The path is what it is from the first packet on: the transport
@@ -778,8 +768,8 @@ impl VideoRig {
     }
 }
 
-/// Runs one scenario of `tests/video_network_test.cpp` and returns what
-/// the viewers saw, with every threshold of the C++ test it missed.
+/// Runs one video scenario and returns what the viewers saw, with every
+/// threshold it missed.
 ///
 /// # Errors
 ///
@@ -830,8 +820,7 @@ pub fn run_video(
 // Voice under congestion
 // ---------------------------------------------------------------------------
 
-/// The congested last mile of `tests/voice_congestion_test.cpp`: 8 KB/s
-/// behind half a second of drop-tail queue.
+/// A congested last mile: 8 KB/s behind half a second of drop-tail queue.
 #[must_use]
 pub const fn congested_last_mile() -> LinkImpairment {
     LinkImpairment {
@@ -842,8 +831,8 @@ pub const fn congested_last_mile() -> LinkImpairment {
     }
 }
 
-/// The voice of `tests/voice_congestion_test.cpp`: 300 bytes every 20 ms,
-/// about twice what the link carries.
+/// The voice of the congestion scenario: 300 bytes every 20 ms, about twice
+/// what the link carries.
 pub const CONGESTION_VOICE_PAYLOAD: usize = 300;
 
 /// How long the congestion lasts, in milliseconds.
@@ -905,7 +894,7 @@ pub struct VoiceOutcome {
     pub talker_datagrams: crate::dgram::DatagramOutStats,
     /// The server's datagram send path toward the listener.
     pub server_datagrams: Option<crate::dgram::DatagramOutStats>,
-    /// Every threshold of the C++ test the run missed, in words.
+    /// Every threshold the run missed, in words.
     pub failures: Vec<String>,
 }
 
@@ -916,7 +905,7 @@ impl VoiceOutcome {
         self.failures.is_empty()
     }
 
-    /// The numbers, in the layout of the C++ test's log.
+    /// The numbers, as a line of a log.
     #[must_use]
     pub fn report(&self) -> String {
         let name = match self.shaped {
@@ -955,9 +944,9 @@ impl VoiceOutcome {
     }
 }
 
-/// Runs one direction of `tests/voice_congestion_test.cpp`: congests the
-/// relayed client's path for ten seconds while voice of twice the link's
-/// rate crosses it and the relayed client probes its control stream.
+/// Runs one direction of the voice scenario: congests the relayed client's
+/// path for ten seconds while voice of twice the link's rate crosses it and
+/// the relayed client probes its control stream.
 ///
 /// # Errors
 ///

@@ -1,8 +1,6 @@
 //! The AV1 bitstream helpers.
 //!
-//! In C++ these are `find_obu` and the start of
-//! `VideoDecoderIOS::setup_av1`, file-local and without tests. These tests
-//! are written from their behaviour, on OBUs made here by hand.
+//! The OBUs are made here by hand.
 
 use parties_encdec::bitstream::obu::{
     AV1C_HEADER_BYTES, av1_configuration_record, av1_configuration_record_of, find_obu, obu_type,
@@ -118,7 +116,7 @@ fn find_obu_reads_multi_byte_sizes() {
     );
 }
 
-/// The C++ returns what is left when the OBU it looks for claims more.
+/// What is left is returned when the OBU that is looked for claims more.
 #[test]
 fn find_obu_clamps_a_target_that_claims_too_much() {
     let unit = [header(obu_type::SEQUENCE_HEADER, false, true), 50, 1, 2, 3];
@@ -133,7 +131,7 @@ fn find_obu_clamps_a_target_that_claims_too_much() {
     assert_eq!(find_obu(&unit, obu_type::SEQUENCE_HEADER), Some(&unit[..]));
 }
 
-/// The C++ stops at another OBU that claims more than is left.
+/// The scan stops at another OBU that claims more than is left.
 #[test]
 fn find_obu_stops_at_an_obu_that_overruns() {
     let mut unit = vec![header(obu_type::FRAME, false, true), 100, 1, 2];
@@ -141,8 +139,8 @@ fn find_obu_stops_at_an_obu_that_overruns() {
     assert_eq!(find_obu(&unit, obu_type::SEQUENCE_HEADER), None);
 }
 
-/// The C++ skips a header byte with the forbidden bit and goes on with the
-/// next byte.
+/// A header byte with the forbidden bit is skipped, and the scan goes on with
+/// the next byte.
 #[test]
 fn find_obu_skips_bytes_with_the_forbidden_bit() {
     let mut unit = vec![0x80, 0xff];
@@ -203,7 +201,7 @@ fn sequence_profile_of_a_truncated_obu_is_zero() {
     );
 }
 
-/// The four fixed bytes the C++ writes, then the sequence header OBU.
+/// The four fixed bytes, then the sequence header OBU.
 #[test]
 fn configuration_record_layout() {
     let sequence = obu(obu_type::SEQUENCE_HEADER, &[0x00, 0x00, 0x00, 0x24, 0xf8]);

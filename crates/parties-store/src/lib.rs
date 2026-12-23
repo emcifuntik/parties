@@ -2,7 +2,7 @@
 //!
 //! One implementation of `docs/rust-rewrite/08-client-design.md` section 3
 //! and of the client half of `docs/rust-rewrite/04-connection-security.md`
-//! section 9. It replaces `client/src/settings.cpp`. There is no UI and no
+//! section 9. There is no UI and no
 //! network here, and no clock: every operation that records a time takes it
 //! as an argument.
 //!

@@ -1,17 +1,7 @@
-//! `tests/aux_stream_test.cpp`: the receiving side of the auxiliary
-//! (music) stream, which reuses the mixer without make-up gain, and the
-//! receiver regressions that file collects: recovery from a full queue,
-//! clock drift, playback in pieces of any size, the sequence wrap, and
-//! who counts as audible.
-//!
-//! Each test carries the name of its C++ function; the cases of `main`
-//! carry their number. Case 6 of `main` tests `AudioActivity` alone and
-//! lives with it, in `src/level.rs`
-//! (`main_case_6_activity_expires_by_time`).
-//!
-//! What the port changes in the tests, because the interface changed: a
-//! source is a `TrackId`; `on_stream_created` is the `created` flag of the
-//! push; and the mixer is given the time, so "now" is a number here.
+//! The receiving side of the auxiliary (music) stream, which reuses the mixer
+//! without make-up gain: recovery from a full queue, clock drift, playback in
+//! pieces of any size, the sequence wrap, and who counts as audible. That
+//! activity expires by time is tested in `src/level.rs`.
 
 mod common;
 
@@ -20,21 +10,19 @@ use parties_audio::constants::OPUS_FRAME_SIZE;
 use parties_audio::mixer::{MixerConfig, VoiceMixer};
 use parties_proto::ids::TrackId;
 
-/// `kUser`.
 const USER: TrackId = TrackId(7);
 const USER_PLUS_1: TrackId = TrackId(8);
 const USER_PLUS_2: TrackId = TrackId(9);
 
-/// `kFrame`.
 const FRAME: usize = OPUS_FRAME_SIZE;
 
 fn aux_mixer() -> VoiceMixer {
     VoiceMixer::new(MixerConfig::AUX)
 }
 
-/// `run_energy`: drives a mixer tick by tick, one packet pushed and one
-/// frame pulled, and sums the energy of the output. `on_created` stands
-/// for the C++ `on_stream_created` handler.
+/// Drives a mixer tick by tick, one packet pushed and one frame pulled, and
+/// sums the energy of the output. `on_created` runs for the packet that
+/// creates the source.
 fn run_energy_with(
     mixer: &mut VoiceMixer,
     packets: &[Packet],
@@ -64,7 +52,7 @@ fn run_energy(mixer: &mut VoiceMixer, packets: &[Packet], master: Option<f32>) -
     run_energy_with(mixer, packets, master, |_, _| {})
 }
 
-/// `with_sequence_base`.
+/// The packets, numbered from `base`.
 fn with_sequence_base(packets: &[Packet], base: u16) -> Vec<Packet> {
     packets
         .iter()
@@ -76,9 +64,8 @@ fn with_sequence_base(packets: &[Packet], base: u16) -> Vec<Packet> {
         .collect()
 }
 
-/// `test_overflow_recovery`: a full receive queue must return to decoding
-/// real packets, even while the producer keeps sending. Otherwise every
-/// eviction becomes another lost slot.
+/// A full receive queue must return to decoding real packets, even while the
+/// producer keeps sending. Otherwise every eviction becomes another lost slot.
 #[test]
 fn test_overflow_recovery() {
     let packets = encode_music(160, 0.2);
@@ -123,8 +110,8 @@ fn test_overflow_recovery() {
     }
 }
 
-/// `test_clock_drift`: encoded music replayed with a producer clock that
-/// is slightly faster or slower than the receiver's.
+/// Encoded music replayed with a producer clock that is slightly faster or
+/// slower than the receiver's.
 fn clock_drift(ticks: usize, drift_interval: usize) {
     let packets = encode_music(32, 0.2);
     assert_eq!(packets.len(), 32, "clock drift test encoded every frame");
@@ -179,17 +166,15 @@ fn clock_drift(ticks: usize, drift_interval: usize) {
     }
 }
 
-/// `test_clock_drift(false)`: four minutes per clock direction, across
-/// the sequence wrap.
+/// Four minutes per clock direction, across the sequence wrap.
 #[test]
 fn test_clock_drift() {
     clock_drift(12_000, 500);
 }
 
-/// `test_clock_drift(true)`, the `--soak` run of the C++ test: 46 minutes
-/// and several sequence wraps per clock direction.
+/// A soak run: 46 minutes and several sequence wraps per clock direction.
 #[test]
-#[ignore = "a soak run of about a minute; the C++ test runs it only with --soak"]
+#[ignore = "a soak run of about a minute"]
 fn test_clock_drift_soak() {
     clock_drift(140_000, 5_000);
 }
@@ -223,8 +208,8 @@ fn render_partitioned(packets: &[Packet], callback_sizes: &[usize]) -> Vec<f32> 
     output
 }
 
-/// `test_partial_playback_frames`: the played signal does not depend on
-/// the size of the callbacks nor on when a source joined.
+/// The played signal does not depend on the size of the callbacks nor on when
+/// a source joined.
 #[test]
 fn test_partial_playback_frames() {
     let packets = encode_music(8, 0.2);
@@ -262,19 +247,19 @@ fn test_partial_playback_frames() {
     }
 }
 
-/// The packets of `main`: `encode_music(200)`, 4 s.
-fn main_packets() -> Vec<Packet> {
+/// Music, 4 s.
+fn music_packets() -> Vec<Packet> {
     let packets = encode_music(200, 0.2);
     assert!(packets.len() >= 190, "encoded most music frames");
     packets
 }
 
-/// `main`, case 1: the same packets through a voice mixer (make-up gain)
-/// and an auxiliary mixer (none), at unity. The voice mix is +6 dB: about
-/// twice the amplitude, four times the energy.
+/// The same packets through a voice mixer (make-up gain) and an auxiliary
+/// mixer (none), at unity. The voice mix is +6 dB: about twice the amplitude,
+/// four times the energy.
 #[test]
-fn main_case_1_the_auxiliary_mix_gets_no_make_up_gain() {
-    let packets = main_packets();
+fn the_auxiliary_mix_gets_no_make_up_gain() {
+    let packets = music_packets();
     let aux_energy = run_energy(&mut aux_mixer(), &packets, None);
     let primary_energy = run_energy(&mut VoiceMixer::new(MixerConfig::VOICE), &packets, None);
     println!(
@@ -292,11 +277,11 @@ fn main_case_1_the_auxiliary_mix_gets_no_make_up_gain() {
     );
 }
 
-/// `main`, case 2: the master volume of the auxiliary mix scales it: 0 is
-/// silence, 2 is louder than unity.
+/// The master volume of the auxiliary mix scales it: 0 is silence, 2 is louder
+/// than unity.
 #[test]
-fn main_case_2_the_master_volume_scales_the_mix() {
-    let packets = main_packets();
+fn the_master_volume_scales_the_mix() {
+    let packets = music_packets();
     let aux_energy = run_energy(&mut aux_mixer(), &packets, None);
 
     let muted = run_energy(&mut aux_mixer(), &packets, Some(0.0));
@@ -314,13 +299,12 @@ fn main_case_2_the_master_volume_scales_the_mix() {
     );
 }
 
-/// `main`, case 3: the saved volume of a member is applied when the first
-/// packet creates the source, as the application does it. It matters
-/// because the saved preference exists before the mixer has a source for
-/// that member.
+/// The saved volume of a member is applied when the first packet creates the
+/// source, as the application does it. It matters because the saved preference
+/// exists before the mixer has a source for that member.
 #[test]
-fn main_case_3_saved_volumes_are_applied_when_a_source_is_created() {
-    let packets = main_packets();
+fn saved_volumes_are_applied_when_a_source_is_created() {
+    let packets = music_packets();
     let aux_energy = run_energy(&mut aux_mixer(), &packets, None);
 
     let muted = run_energy_with(&mut aux_mixer(), &packets, None, |mixer, track| {
@@ -342,12 +326,11 @@ fn main_case_3_saved_volumes_are_applied_when_a_source_is_created() {
     );
 }
 
-/// `main`, case 4: the sequence number has 16 bits, so a continuous stream
-/// wraps every 21.8 minutes. The exact step from 65535 to 0: no packet may
-/// be dropped as stale and the decoder must not conceal or resync at the
-/// boundary.
+/// The sequence number has 16 bits, so a continuous stream wraps every 21.8
+/// minutes. The exact step from 65535 to 0: no packet may be dropped as stale
+/// and the decoder must not conceal or resync at the boundary.
 #[test]
-fn main_case_4_the_sequence_wrap() {
+fn the_sequence_wrap() {
     let wrap_packets = with_sequence_base(&encode_music(32, 0.2), 65_524);
     let mut wrapped = aux_mixer();
     let wrap_energy = run_energy(&mut wrapped, &wrap_packets, None);
@@ -364,11 +347,10 @@ fn main_case_4_the_sequence_wrap() {
     );
 }
 
-/// `main`, case 5: activity belongs to the decoded source, before any
-/// receive volume. Removing one member must not clear another member's
-/// indicator.
+/// Activity belongs to the decoded source, before any receive volume. Removing
+/// one member must not clear another member's indicator.
 #[test]
-fn main_case_5_activity_follows_the_source_not_the_volume() {
+fn activity_follows_the_source_not_the_volume() {
     let mut aux = aux_mixer();
     aux.set_master_volume(0.0);
     let music = encode_music(8, 0.2);
@@ -407,8 +389,7 @@ fn main_case_5_activity_follows_the_source_not_the_volume() {
     );
 }
 
-/// Not in the C++ test, which read the wall clock: the indicator of a
-/// source expires by time without anything being played.
+/// The indicator of a source expires by time without anything being played.
 #[test]
 fn activity_expires_while_nothing_is_played() {
     let mut aux = aux_mixer();

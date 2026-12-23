@@ -1,10 +1,7 @@
 //! Ed25519 keys and signatures.
 //!
 //! A user identity and a server identity are both an Ed25519 key pair
-//! (`docs/rust-rewrite/04-connection-security.md` sections 4 and 5). The
-//! types here replace `SecretKey`, `PublicKey` and `Signature` of
-//! `common/include/parties/types.h` and the `ed25519_*` functions of
-//! `common/src/crypto.cpp`.
+//! (`docs/rust-rewrite/04-connection-security.md` sections 4 and 5).
 //!
 //! | Type | Holds | Secret |
 //! |---|---|---|
@@ -101,8 +98,8 @@ pub struct SigningKey {
 impl SigningKey {
     /// Makes the signing key of a 32-byte seed.
     ///
-    /// The seed is the Ed25519 private key of RFC 8032 section 5.1.5, the
-    /// same value the C++ client stores as `SecretKey`. Every seed is valid.
+    /// The seed is the Ed25519 private key of RFC 8032 section 5.1.5. Every
+    /// seed is valid.
     #[must_use]
     pub fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
         Self {

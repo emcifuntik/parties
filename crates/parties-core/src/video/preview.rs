@@ -1,9 +1,8 @@
 //! The user's own stream, as it was captured.
 //!
-//! A share is previewed from the source, before the encoder and without
-//! the network (`docs/rust-rewrite/08-client-design.md` section 5.1:
-//! "self-preview shows the captured frame directly"). The C++ client
-//! decoded its own encoder's output for it.
+//! A share is previewed from the source, before the encoder and without the
+//! network (`docs/rust-rewrite/08-client-design.md` section 5.1: "self-preview
+//! shows the captured frame directly").
 //!
 //! [`PreviewTee`] sits between the source and the send pipeline and hands
 //! the captured pictures to a [`PreviewSlot`] on their way through. The

@@ -10,7 +10,7 @@ paths:
 
 # Sound, video and the operating systems
 
-Document 08 (media in the client engine, platform services) and `docs/video-pipeline.md` (how 1.x did it).
+Document 08 (media in the client engine, platform services).
 
 ## What is known
 

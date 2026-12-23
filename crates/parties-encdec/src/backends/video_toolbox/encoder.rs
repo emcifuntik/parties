@@ -1,14 +1,13 @@
-//! The hardware encoder of a Mac or an iPhone: H.264 and H.265. Port of
-//! `encdec/src/apple/video_encoder_macos.mm`.
+//! The hardware encoder of a Mac or an iPhone: H.264 and H.265.
 //!
-//! | `VideoEncoderMac` | Here |
+//! | What | How |
 //! |---|---|
-//! | A picture in, a callback out | [`encode`](VideoEncoder::encode) waits for the callback and returns what it was given: the session holds nothing back (no reordering, no frame delay) |
-//! | Tries AV1, then H.265 | One codec an encoder; the selection tries the next. No Mac encodes AV1 |
-//! | Hardware when there is some | Hardware only: the system's software encoder is not taken, OpenH264 is the one of this crate |
-//! | 32-bit BGRA from the capture | The capture gives NV12, which needs no conversion; pictures in memory are copied into buffers of the session |
-//! | Presentation times of the host clock | Times of this process's monotonic clock, for the same reason: the rate control counts real seconds |
-//! | The average rate and two hard limits (`DataRateLimits`) | The average rate alone, keyframes at a quarter of it, and a [`RateGuard`] |
+//! | Input and output | [`encode`](VideoEncoder::encode) waits for the callback and returns what it was given: the session holds nothing back (no reordering, no frame delay) |
+//! | Codec | One codec an encoder; the selection tries the next. No Mac encodes AV1 |
+//! | Hardware | Hardware only: the system's software encoder is not taken, OpenH264 is the one of this crate |
+//! | Pixels | The capture gives NV12, which needs no conversion; pictures in memory are copied into buffers of the session |
+//! | Presentation times | Times of this process's monotonic clock: the rate control counts real seconds |
+//! | Bitrate | The average rate alone, keyframes at a quarter of it, and a [`RateGuard`] |
 //!
 //! # The bitrate
 //!
@@ -18,11 +17,11 @@
 //!
 //! | | H.264 game | H.265 game | H.264 page | H.265 page |
 //! |---|---|---|---|---|
-//! | With the two limits of 1.x | 0.66 of the rate, 36.3 dB | 0.47, 37.5 dB | 0.45, 37.5 dB | 0.30, 37.8 dB |
+//! | With two hard limits (`DataRateLimits`) | 0.66 of the rate, 36.3 dB | 0.47, 37.5 dB | 0.45, 37.5 dB | 0.30, 37.8 dB |
 //! | The average rate alone | 0.97, 39.4 dB | 1.07, 40.7 dB | 0.45, 46.4 dB | 0.41, 45.6 dB |
 //!
 //! The limits did not bound a frame either: the largest took 15 frame
-//! intervals of the rate and the first of the page 20. So they are gone.
+//! intervals of the rate and the first of the page 20. So none is set.
 //! What makes a keyframe smaller is a lower average while it is encoded: a
 //! quarter of the rate takes a quarter to a half off most of them, and the
 //! frames after it make up for the loss.
@@ -35,7 +34,7 @@
 //!
 //! | | H.264 | H.265 |
 //! |---|---|---|
-//! | Real-time, as in 1.x | 11.0 ms | 11.7 ms |
+//! | Real-time | 11.0 ms | 11.7 ms |
 //! | Not | 7.5 ms | 7.6 ms |
 //!
 //! Every core busy changed nothing in that. 2160 lines at 60 frames take
@@ -304,8 +303,8 @@ impl Session {
                 .map_err(|status| failure("VTSessionSetProperty", status))?;
         }
         for (key, value) in wanted {
-            // An encoder without one of them still makes the same stream,
-            // or nearly: the C++ asked for nothing back either.
+            // An encoder without one of them still makes the same stream, or
+            // nearly.
             let _ = self.set(key, value);
         }
         if fast {

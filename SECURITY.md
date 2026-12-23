@@ -4,8 +4,8 @@
 
 | Version | |
 |---|---|
-| 2.x, the Rust server and client | The latest release gets security fixes. There is no release yet; until then, the branch it is developed on |
-| 0.1.x, the C++ server and client | Replaced by 2.0 |
+| 2.x | The latest release gets security fixes. There is no release yet; until then, the branch it is developed on |
+| 0.1.x | Replaced by 2.0 |
 
 > **For the owner to fill in before the first release:** whether 0.1.x still
 > gets security fixes, and until when.

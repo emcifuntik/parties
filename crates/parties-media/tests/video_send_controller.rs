@@ -1,8 +1,5 @@
-//! The publisher's send controller: admission and bitrate adaptation. Port
-//! of `tests/video_send_controller_test.cpp`: one test per C++ test
-//! function, with the same inputs and the same expectations. The name of
-//! the C++ function is above each test. No transport, no clock: time is
-//! passed in.
+//! The publisher's send controller: admission and bitrate adaptation. No
+//! transport, no clock: time is passed in.
 
 mod common;
 
@@ -15,19 +12,16 @@ use parties_media::{
 /// 10 s: mimics a monotonic clock that is not near zero.
 const T0: i64 = 10_000_000;
 
-/// C++ `expect_update`.
 #[track_caller]
 fn expect_update(c: &mut VideoSendController, expected: u32, label: &str) {
     assert_eq!(c.take_bitrate_update(), Some(expected), "{label}");
 }
 
-/// C++ `expect_no_update`.
 #[track_caller]
 fn expect_no_update(c: &mut VideoSendController, label: &str) {
     assert_eq!(c.take_bitrate_update(), None, "{label}");
 }
 
-/// C++ `default_cfg`.
 fn default_cfg() -> VideoSendControllerConfig {
     VideoSendControllerConfig {
         target_bitrate_bps: 2_000_000,
@@ -41,8 +35,8 @@ fn default_cfg() -> VideoSendControllerConfig {
     }
 }
 
-/// C++ `run_windows`: advances `count` windows of `cfg.window_ms` starting
-/// after `t`, and returns the time of the last tick.
+/// Advances `count` windows of `cfg.window_ms` starting after `t`, and returns
+/// the time of the last tick.
 fn run_windows(
     c: &mut VideoSendController,
     cfg: &VideoSendControllerConfig,
@@ -56,7 +50,8 @@ fn run_windows(
     t
 }
 
-/// The five arguments of the C++ `on_connection_stats`, in its order.
+/// The five arguments of `on_connection_stats`, in the order the tests give
+/// them.
 fn connection_stats(
     c: &mut VideoSendController,
     now_us: i64,
@@ -76,7 +71,6 @@ fn connection_stats(
     );
 }
 
-/// C++ `test_queue_delay_helper`.
 #[test]
 fn queue_delay_helper() {
     assert_eq!(
@@ -106,7 +100,6 @@ fn queue_delay_helper() {
     );
 }
 
-/// C++ `test_admission`.
 #[test]
 fn admission() {
     let mut c = VideoSendController::new(default_cfg());
@@ -166,7 +159,6 @@ fn admission() {
     );
 }
 
-/// C++ `test_decrease_and_floor`.
 #[test]
 fn decrease_and_floor() {
     let cfg = default_cfg();
@@ -228,7 +220,6 @@ fn decrease_and_floor() {
     );
 }
 
-/// C++ `test_increase_and_ceiling`.
 #[test]
 fn increase_and_ceiling() {
     let cfg = default_cfg();
@@ -264,7 +255,6 @@ fn increase_and_ceiling() {
     );
 }
 
-/// C++ `test_clean_window_resets_congestion_count`.
 #[test]
 fn clean_window_resets_congestion_count() {
     let cfg = default_cfg();
@@ -290,9 +280,8 @@ fn clean_window_resets_congestion_count() {
     );
 }
 
-/// C++ `test_loss_driven_decrease`. Despite its name it pins that loss
-/// alone does not decrease the bitrate, and that it widens the admission
-/// allowance.
+/// Despite its name it pins that loss alone does not decrease the bitrate, and
+/// that it widens the admission allowance.
 #[test]
 fn loss_driven_decrease() {
     let cfg = default_cfg();
@@ -346,7 +335,6 @@ fn loss_driven_decrease() {
     assert!(!c.admit_frame(), "loss: allowance too wide");
 }
 
-/// C++ `test_publish_rate_limit`.
 #[test]
 fn publish_rate_limit() {
     let cfg = VideoSendControllerConfig {
@@ -380,7 +368,6 @@ fn publish_rate_limit() {
     );
 }
 
-/// C++ `test_publish_delta_gate`.
 #[test]
 fn publish_delta_gate() {
     let cfg = default_cfg();
@@ -401,12 +388,11 @@ fn publish_delta_gate() {
     expect_update(&mut c, 1_866_240, "delta gate: 16 % change publishes");
 }
 
-/// C++ `test_publish_at_target_bypasses_delta_gate`: the delta gate must
-/// not apply once the adapted bitrate sits on the target. The last step
-/// there (+7 %) would otherwise never be published and the encoder would
-/// stay below the target for the rest of the share. Windows of 250 ms with
-/// single-window reactions make the 500 ms publish rate gate visible in the
-/// sequence.
+/// The delta gate must not apply once the adapted bitrate sits on the target.
+/// The last step there (+7 %) would otherwise never be published and the
+/// encoder would stay below the target for the rest of the share. Windows of
+/// 250 ms with single-window reactions make the 500 ms publish rate gate
+/// visible in the sequence.
 #[test]
 fn publish_at_target_bypasses_delta_gate() {
     let cfg = VideoSendControllerConfig {
@@ -462,7 +448,6 @@ fn publish_at_target_bypasses_delta_gate() {
     expect_no_update(&mut c, "at target: nothing to publish once at the target");
 }
 
-/// C++ `test_reset_publishes_initial`.
 #[test]
 fn reset_publishes_initial() {
     let mut c = VideoSendController::new(default_cfg());
@@ -491,10 +476,9 @@ fn reset_publishes_initial() {
     assert_eq!(s.bitrate_bps, 1_500_000, "reset: stats not cleared");
 }
 
-/// C++ `test_reset_keeps_outstanding`: a share restart must not forget
-/// bytes that are still in flight on the same connection (their
-/// completions still arrive); only the disconnect-time `clear_outstanding`
-/// zeroes the counter.
+/// A share restart must not forget bytes that are still in flight on the same
+/// connection (their completions still arrive); only the disconnect-time
+/// `clear_outstanding` zeroes the counter.
 #[test]
 fn reset_keeps_outstanding() {
     let cfg = default_cfg();
@@ -541,7 +525,6 @@ fn reset_keeps_outstanding() {
     );
 }
 
-/// C++ `test_set_target`.
 #[test]
 fn set_target() {
     let cfg = default_cfg();
@@ -579,7 +562,6 @@ fn set_target() {
     );
 }
 
-/// C++ `test_send_failure_keyframe_and_congestion`.
 #[test]
 fn send_failure_keyframe_and_congestion() {
     let cfg = default_cfg();
@@ -617,7 +599,6 @@ fn send_failure_keyframe_and_congestion() {
     );
 }
 
-/// C++ `test_encoder_and_admission_drops_congest`.
 #[test]
 fn encoder_and_admission_drops_congest() {
     let cfg = default_cfg();
@@ -638,13 +619,8 @@ fn encoder_and_admission_drops_congest() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Not in the C++ file.
-// ---------------------------------------------------------------------------
-
-/// The defaults of `VideoSendControllerConfig` (`video_send_controller.h`).
-/// The C++ tests override the two factors and `clean_windows`, so nothing
-/// there pins the defaults.
+/// The defaults of `VideoSendControllerConfig`; `default_cfg` overrides the
+/// two factors and `clean_windows`.
 #[test]
 fn config_defaults() {
     let cfg = VideoSendControllerConfig::default();
@@ -667,9 +643,8 @@ fn config_defaults() {
     assert_eq!(VideoSendController::default().bitrate_bps(), 2_000_000);
 }
 
-/// With the default factors a decrease goes to 0.85 of the bitrate, or to
-/// 0.9 of the goodput of the window when that is lower
-/// (`VideoSendController::tick`, `video_send_controller.cpp`).
+/// With the default factors a decrease goes to 0.85 of the bitrate, or to 0.9
+/// of the goodput of the window when that is lower.
 #[test]
 fn decrease_goes_below_the_goodput() {
     let cfg = VideoSendControllerConfig::default();
@@ -697,8 +672,7 @@ fn decrease_goes_below_the_goodput() {
 
 /// The base round-trip time is the minimum over two blocks of 5 s of the
 /// samples: it follows a path that got longer within 5 to 10 s and ignores
-/// spikes (`VideoSendController::on_connection_stats`,
-/// `video_send_controller.cpp`).
+/// spikes.
 #[test]
 fn rtt_is_a_windowed_minimum() {
     let mut c = VideoSendController::new(default_cfg());
@@ -721,8 +695,8 @@ fn rtt_is_a_windowed_minimum() {
     assert_eq!(c.stats().rtt_us, 85_000);
 }
 
-/// A configuration that makes no sense is repaired as in C++, and a target
-/// of zero is ignored (`VideoSendController::reset`, `set_target_bitrate`).
+/// A configuration that makes no sense is repaired, and a target of zero is
+/// ignored.
 #[test]
 fn nonsense_configuration() {
     let cfg = VideoSendControllerConfig {
@@ -747,13 +721,10 @@ fn nonsense_configuration() {
     assert_eq!(c.bitrate_bps(), 2);
 }
 
-/// A wart of the C++, kept: `set_target_bitrate` publishes only when it has
-/// to clamp the adapted bitrate. When the adapted bitrate is already below
-/// the new target, an update that was published earlier and not taken yet
-/// stays pending, although it is above the new target. The header promises
-/// that "a lower ceiling takes effect on the next take_bitrate_update()";
-/// here it takes until the next periodic publish
-/// (`VideoSendController::set_target_bitrate`, `video_send_controller.cpp`).
+/// `set_target_bitrate` publishes only when it has to clamp the adapted
+/// bitrate. When the adapted bitrate is already below the new target, an
+/// update that was published earlier and not taken yet stays pending, although
+/// it is above the new target; it takes until the next periodic publish.
 #[test]
 fn update_published_before_a_lower_target_is_still_handed_out() {
     // The configuration of `publish_rate_limit`.
@@ -784,9 +755,8 @@ fn update_published_before_a_lower_target_is_still_handed_out() {
 }
 
 /// A queue spike that drains within the window is not congestion: only a
-/// standing queue is, the minimum of the window's samples. Here every
-/// window sees 750 ms of queue at one tick and none at the next. The
-/// expected values are those of the C++ for the same calls.
+/// standing queue is, the minimum of the window's samples. Here every window
+/// sees 750 ms of queue at one tick and none at the next.
 #[test]
 fn queue_spike_is_not_congestion() {
     let cfg = default_cfg();
@@ -848,7 +818,7 @@ fn seconds_to_target(c: &mut VideoSendController, cfg: &VideoSendControllerConfi
     (now - t) as f64 / 1e6
 }
 
-/// Not in the C++. A share on a clean link encodes at the bitrate it was
+/// A share on a clean link encodes at the bitrate it was
 /// given from its first frame, and stays there: there is no ramp-up. The
 /// owner's 5.8 Mbit/s of 20 asked for was not the controller's (the roles
 /// allowed 8, and the encoder spent three quarters of that).
@@ -871,7 +841,7 @@ fn a_share_starts_at_its_bitrate_and_stays_there_on_a_clean_link() {
     }
 }
 
-/// Not in the C++. How long a clean link needs to bring the bitrate back:
+/// How long a clean link needs to bring the bitrate back:
 /// two seconds after one step down, and from the floor ten per cent a
 /// second, which is 25 seconds to 8 Mbit/s and 34 to 20. A ceiling that is
 /// raised while a share runs (the roles, the slider) is reached at the

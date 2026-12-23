@@ -9,8 +9,7 @@
 //! feeds the pipeline's [`ReceiveInput`] directly, frame by frame, and
 //! decides exactly which frames are lost, late or broken.
 //!
-//! The promises (the rules of `parties_video::receive`, carried over from
-//! the C++ client):
+//! The promises (the rules of `parties_video::receive`):
 //!
 //! - A delta frame is never decoded without its reference: after a loss
 //!   a keyframe is asked for, and nothing is shown until the lost frame

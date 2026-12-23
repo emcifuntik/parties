@@ -127,8 +127,7 @@ pub struct RawTuning {
     /// the wrapped stack too.
     pub time_threshold_permille: Option<u16>,
     /// How many video frame streams a peer may have open toward this end at
-    /// once. The protocol's limit is 64; the C++ line allowed 1024. Applies
-    /// to the wrapped stack too.
+    /// once. The protocol's limit is 64. Applies to the wrapped stack too.
     pub uni_streams: Option<u64>,
 }
 

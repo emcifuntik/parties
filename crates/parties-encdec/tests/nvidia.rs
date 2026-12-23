@@ -4,9 +4,8 @@
 //! the encoder and decoder themselves, which need an NVIDIA GPU and are
 //! ignored.
 //!
-//! The C++ NVENC and NVDEC backends have no tests; these are written from
-//! their behaviour. The GPU tests are run with
-//! `cargo test -p parties-encdec --test nvidia -- --ignored`.
+//! The GPU tests are run with `cargo test -p parties-encdec --test nvidia --
+//! --ignored`.
 
 use parties_encdec::backends::nvidia::{
     NvencMultiPass, NvencPreset, NvencTuning, decoder_codecs, encoder_codecs, falls_back_to_host,
@@ -25,7 +24,7 @@ fn stream_config(width: u32, height: u32, fps: u32, bitrate: u32) -> EncoderConf
 }
 
 #[test]
-fn nvenc_gets_the_settings_of_the_cpp_encoder() {
+fn nvenc_gets_the_settings_for_a_stream() {
     let parameters = nvenc_parameters(&stream_config(1920, 1080, 60, 8_000_000), Codec::H265);
     assert_eq!(parameters.codec, Codec::H265);
     assert_eq!((parameters.width, parameters.height), (1920, 1080));

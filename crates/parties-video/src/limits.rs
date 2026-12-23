@@ -2,7 +2,7 @@
 //! it is reached (`docs/rust-rewrite/02-target-architecture.md` section 10,
 //! "Every buffer has an owner and a bound").
 //!
-//! The bounds of the ported flow control live with it in `parties-media`
+//! The bounds of the flow control live with it in `parties-media`
 //! (the reorder buffer: [`parties_media::REORDER_MAX_HELD_FRAMES`] frames and
 //! [`parties_media::REORDER_MAX_BYTES`]; the playout queue:
 //! [`parties_media::MAX_PENDING_FRAMES`]) and those of the codecs in
@@ -25,7 +25,7 @@
 //! | [`RECEIVE_EVENT_QUEUE`] | 512 | A transport event beyond it is dropped and counted ([`ReceiveDrop::EventQueueFull`](crate::stats::ReceiveDrop::EventQueueFull)); the reorder buffer then sees a gap |
 //! | [`ROUTER_TICK_US`] | 5 ms | How often the router expires gaps and retries keyframe requests |
 //! | [`ROUTER_POLL_STEP`] | 1 ms | The longest the router thread sleeps while a deadline is near |
-//! | [`DECODE_BACKLOG_WARNING_FRAMES`], [`DECODE_BACKLOG_HARD_LIMIT_FRAMES`], [`DECODE_BACKLOG_MAX_AGE_US`] | 10, 60, 500 ms | The decode backlog rules of the C++ ([`decode_backlog`](crate::receive::decode_backlog)) |
+//! | [`DECODE_BACKLOG_WARNING_FRAMES`], [`DECODE_BACKLOG_HARD_LIMIT_FRAMES`], [`DECODE_BACKLOG_MAX_AGE_US`] | 10, 60, 500 ms | The decode backlog rules ([`decode_backlog`](crate::receive::decode_backlog)) |
 //! | [`DECODE_QUEUE_MAX_FRAMES`] | 120 | The queue is flushed and a keyframe is requested ([`ReceiveDrop::DecodeQueueFull`](crate::stats::ReceiveDrop::DecodeQueueFull)) |
 //! | [`SOUND_HOLD_MAX_US`], [`SOUND_HOLD_MAX_FRAMES`] | 400 ms, 64 | A frame waits no longer for its sound, and no more frames wait at once: beyond either the oldest goes to the decoder, and its picture counts as out of sync ([`SoundSyncStats`](crate::stats::SoundSyncStats)). What waits is the encoded frame; no decoded picture is held but the one being shown |
 //! | [`SOUND_PRESENT_WAIT_MAX_US`] | 20 ms | The longest a decoded picture (one at a time) is kept back for the moment its sound plays; a decoder that was that much faster than expected shows the picture early |
@@ -57,9 +57,8 @@ pub const MIN_FPS: u32 = 1;
 /// The highest frame rate a pipeline is asked for.
 pub const MAX_FPS: u32 = 120;
 
-/// The smallest side of an encoded picture, in pixels: 64, as the C++
-/// (`if (tex_w < 64) tex_w = 64`, and captured frames below it are not
-/// sent).
+/// The smallest side of an encoded picture, in pixels: 64. Captured frames
+/// below it are not sent.
 pub const MIN_ENCODE_DIMENSION: u32 = 64;
 
 /// The longest the encode thread waits for a frame before it ticks the send
@@ -68,8 +67,8 @@ pub const ENCODE_TICK: Duration = Duration::from_millis(10);
 
 /// An encoder that asks to be made anew for a bitrate change
 /// ([`VideoEncoder::needs_reinit`](parties_encdec::VideoEncoder::needs_reinit))
-/// is made anew at most this often, in microseconds: 2 s, as the C++ encode
-/// loop, so that a swinging controller cannot thrash it.
+/// is made anew at most this often, in microseconds: 2 s, so that a swinging
+/// controller cannot thrash it.
 pub const ENCODER_REINIT_MIN_INTERVAL_US: i64 = 2_000_000;
 
 /// After an encoder could not be made, the next attempt waits this long, in
@@ -85,7 +84,7 @@ pub const MAX_CONSECUTIVE_ENCODE_FAILURES: u32 = 10;
 pub const RECEIVE_EVENT_QUEUE: usize = 512;
 
 /// How often the router expires the gaps of its reorder buffer and retries
-/// keyframe requests, in microseconds: 5 ms, as the C++ viewer's ticker.
+/// keyframe requests, in microseconds: 5 ms.
 pub const ROUTER_TICK_US: i64 = 5_000;
 
 /// The longest the router thread sleeps between two looks at its events
@@ -93,17 +92,15 @@ pub const ROUTER_TICK_US: i64 = 5_000;
 /// the 15.6 ms system timer; a sleep follows the high-resolution timer.
 pub const ROUTER_POLL_STEP: Duration = Duration::from_millis(1);
 
-/// A decode queue longer than this is trimmed to its newest keyframe
-/// (`kVideoDecodeBacklogWarningFrames`, `video_decode_backlog.h`).
+/// A decode queue longer than this is trimmed to its newest keyframe.
 pub const DECODE_BACKLOG_WARNING_FRAMES: usize = 10;
 
 /// A contiguous delta chain longer than this (one second at 60 fps) is a
-/// sustained overload: flush and resynchronise at a keyframe
-/// (`kVideoDecodeBacklogHardLimitFrames`).
+/// sustained overload: flush and resynchronise at a keyframe.
 pub const DECODE_BACKLOG_HARD_LIMIT_FRAMES: usize = 60;
 
 /// Once the oldest queued frame has waited this long, in microseconds, the
-/// picture is visibly behind (`kVideoDecodeBacklogMaxAgeUs`).
+/// picture is visibly behind.
 pub const DECODE_BACKLOG_MAX_AGE_US: i64 = 500_000;
 
 /// The decode queue never holds more frames than this. The rules above keep
@@ -122,12 +119,12 @@ pub const DECODE_QUEUE_MAX_FRAMES: usize = 2 * DECODE_BACKLOG_HARD_LIMIT_FRAMES;
 /// a buffer that does not drain), and the pictures do not wait for it.
 pub const SOUND_HOLD_MAX_US: i64 = 400_000;
 
-/// The most frames that wait for their time at once, for their sound or
-/// for the playout clock: 64, the bound of the playout queue of the C++
-/// ([`parties_media::MAX_PENDING_FRAMES`]), which is the frames of 400 ms
-/// at 120 frames a second and a third more. Beyond it the oldest goes to
-/// the decoder at once. What waits is the encoded frame (a few kilobytes
-/// to a few hundred), never a decoded picture.
+/// The most frames that wait for their time at once, for their sound or for
+/// the playout clock: 64, the bound of the router's playout queue
+/// ([`parties_media::MAX_PENDING_FRAMES`]), which is the frames of 400 ms at
+/// 120 frames a second and a third more. Beyond it the oldest goes to the
+/// decoder at once. What waits is the encoded frame (a few kilobytes to a few
+/// hundred), never a decoded picture.
 pub const SOUND_HOLD_MAX_FRAMES: usize = parties_media::MAX_PENDING_FRAMES;
 
 /// The longest the decode thread keeps a decoded picture back until the
@@ -229,19 +226,17 @@ pub const STATS_INTERVAL_US: i64 = 250_000;
 pub const RATE_WINDOW_US: i64 = 1_000_000;
 
 /// A gap between two pictures of a stream this long, in microseconds, is a
-/// freeze: 100 ms, `DiagnosticsRecorder::FREEZE_US` of the C++.
+/// freeze: 100 ms.
 pub const FREEZE_US: i64 = 100_000;
 
-/// A gap in which the one who shares produced no frames is a freeze only
-/// from this length, in microseconds: 200 ms,
-/// `DiagnosticsRecorder::SENDER_FREEZE_US` of the C++. A screen that does
-/// not change makes its capture deliver nothing, and a short pause in a
-/// picture that stands still is not seen.
+/// A gap in which the one who shares produced no frames is a freeze only from
+/// this length, in microseconds: 200 ms. A screen that does not change makes
+/// its capture deliver nothing, and a short pause in a picture that stands
+/// still is not seen.
 pub const SENDER_FREEZE_US: i64 = 200_000;
 
-/// How many freezes the statistics of a watched stream carry with what
-/// each was ([`FreezeLog`](crate::freeze::FreezeLog)): 32,
-/// `DiagnosticsRecorder::MAX_FREEZES` of the C++.
+/// How many freezes the statistics of a watched stream carry with what each
+/// was ([`FreezeLog`](crate::freeze::FreezeLog)): 32.
 pub const FREEZE_LOG_LEN: usize = 32;
 
 /// The longest a capture thread waits on its source before it looks at its

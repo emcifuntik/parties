@@ -1,6 +1,4 @@
-//! The jitter buffer of one source: the sequence logic of
-//! `client/src/voice_mixer.cpp` (`VoiceMixer::push_packet`,
-//! `VoiceMixer::decode_frame`), without the decoder.
+//! The jitter buffer of one source: the sequence logic, without the decoder.
 //!
 //! A buffer takes the packets of one track as they arrive
 //! ([`JitterBuffer::push`]) and is asked once per 20 ms of output what to
@@ -9,11 +7,10 @@
 //! next packet, conceal, or stay silent. The mixer does what it says with
 //! an Opus decoder ([`crate::mixer`]).
 //!
-//! It is a plain value: no clock, no lock, no I/O. Its only clock is the
-//! call of `next_frame`, one per frame of output, as in the C++, where the
-//! playback device drove it.
+//! It is a plain value: no clock, no lock, no I/O. Its only clock is the call
+//! of `next_frame`, one per frame of output.
 //!
-//! # The rules, as in the C++
+//! # The rules
 //!
 //! `next_seq` is the sequence number owed to the next output frame.
 //!
@@ -43,41 +40,33 @@
 //! eviction is catching up after a stall, not loss, so nothing is
 //! concealed for it.
 //!
-//! # Where this differs from the C++
+//! # Edges
 //!
-//! Each of these is outside what the C++ tests pin down.
-//!
-//! - **Packets do not wait for ever to be primed.** In the C++ fewer than
-//!   four packets stay queued until more arrive, so the end of a short
-//!   utterance could play seconds later, glued to the next one. Here a
-//!   queue that has not reached the pre-buffer depth after
-//!   [`PRIME_TIMEOUT_FRAMES`] frames is played as it is. That bounds the
-//!   time a packet can spend in the buffer.
-//! - **A straggler cannot restart the clock in the past.** After an
-//!   underrun the C++ takes the next packet as the new base whatever its
-//!   number, so a delayed copy of a packet that already played would play
-//!   again. Here a packet within [`RESYNC_GAP`] frames *behind* the last
-//!   packet played is dropped as late; anything else is a sender that
-//!   started over and is accepted.
-//! - **The first packets may arrive out of order.** In the C++ the first
-//!   packet after a pause is the base of the sequence, and one that the
-//!   path delayed past its successor is dropped as late although nothing
-//!   was played yet: the first word after every such pause lost its first
-//!   20 ms. Here, until the clock starts, a packet older than the base
-//!   (by less than the queue holds, and not behind a packet played) is
-//!   queued and becomes the base.
+//! - **Packets do not wait for ever to be primed.** A queue that has not
+//!   reached the pre-buffer depth after [`PRIME_TIMEOUT_FRAMES`] frames is
+//!   played as it is: the end of a short utterance would otherwise play
+//!   seconds later, glued to the next one. That bounds the time a packet can
+//!   spend in the buffer.
+//! - **A straggler cannot restart the clock in the past.** After an underrun
+//!   the next packet is the new base, except one within [`RESYNC_GAP`] frames
+//!   *behind* the last packet played: it is a delayed copy that would play
+//!   again, and is dropped as late. Anything else is a sender that started
+//!   over and is accepted.
+//! - **The first packets may arrive out of order.** Until the clock starts, a
+//!   packet older than the base (by less than the queue holds, and not behind
+//!   a packet played) is queued and becomes the base. Dropped as late, it
+//!   would cost the first word after every pause its first 20 ms.
 //! - **A buffer can be told to start over** ([`JitterBuffer::flush`]). A
-//!   buffer that is not asked for frames stands still with what it has
-//!   queued, and plays it when it is asked again, however long ago that
-//!   was: so did the C++. Whoever stops asking for a while flushes it:
-//!   the stream mix does when its listener is deafened and when the
-//!   output device changes ([`crate::playback`]).
-//! - **Memory is fixed.** The C++ allocates a vector per packet. Here a
-//!   buffer owns [`MAX_JITTER_PACKETS`] + 1 slots of
+//!   buffer that is not asked for frames stands still with what it has queued,
+//!   and plays it when it is asked again, however long ago that was. Whoever
+//!   stops asking for a while flushes it: the stream mix does when its
+//!   listener is deafened and when the output device changes
+//!   ([`crate::playback`]).
+//! - **Memory is fixed.** A buffer owns [`MAX_JITTER_PACKETS`] + 1 slots of
 //!   [`MAX_PACKET_LEN`] bytes, allocated when it is created, and a packet
 //!   longer than a slot is refused.
 //!
-//! # Known weaknesses kept from the C++
+//! # Known weaknesses of a voice's buffer
 //!
 //! - After an underrun, while concealment is still running (up to 200 ms),
 //!   the clock runs ahead of the sender, so the first packets of speech
@@ -103,10 +92,9 @@
 //! # Depth
 //!
 //! How many packets a buffer waits for and how many it holds is its
-//! [`JitterDepth`]. A voice has the depth of the C++
-//! ([`JitterDepth::VOICE`]). The sound of a watched stream
-//! ([`JitterDepth::STREAM`]) holds more, and because a film has no pauses
-//! to catch up in, its buffer follows the path in both directions by
+//! [`JitterDepth`]. A voice has [`JitterDepth::VOICE`]. The sound of a watched
+//! stream ([`JitterDepth::STREAM`]) holds more, and because a film has no
+//! pauses to catch up in, its buffer follows the path in both directions by
 //! itself:
 //!
 //! - **Too far behind.** While more stays queued than it aims for, it
@@ -140,7 +128,7 @@ pub const PLC_MAX_FRAMES: u32 = 10;
 pub const RESYNC_GAP: i16 = 32;
 
 /// How many frames a queue below the pre-buffer depth waits before it is
-/// played as it is: 200 ms. Not in the C++; see the module documentation.
+/// played as it is: 200 ms; see the module documentation.
 pub const PRIME_TIMEOUT_FRAMES: u32 = 10;
 
 /// The longest packet a buffer stores: the limit of the audio datagram.
@@ -162,19 +150,18 @@ pub const MAX_DEPTH_PACKETS: usize = 64;
 /// pictures ride out does not cost the sound a packet.
 pub const STREAM_MAX_JITTER_PACKETS: usize = 16;
 
-/// How many packets of a watched stream's sound are queued before it
-/// starts to play: 60 ms (`StreamAudioPlayer::kPreBuffer`), one packet
-/// less than a voice. A voice waits for the successor of a lost packet,
-/// which carries its copy; the music modes of Opus carry none, so that
-/// packet buys nothing here. What the depth costs is delay, and the
-/// pictures of the stream are held for as long ([`crate::stream_clock`]):
-/// measured on loopback (`parties-core`, `tests/stream_sound.rs`), the
-/// sound reaches the speakers 96 ms after it was captured with this
-/// depth, and about 20 ms later with a packet more. What it buys on a slow path it
-/// does not have to buy ahead: the buffer primes again when the path got
-/// slower ([`STREAM_RECENTER_AFTER_LATE`]), and behind a path that delays
-/// by 20 to 60 ms and loses a twentieth both depths held a tone equally
-/// well in the same test.
+/// How many packets of a watched stream's sound are queued before it starts to
+/// play: 60 ms, one packet less than a voice. A voice waits for the successor
+/// of a lost packet, which carries its copy; the music modes of Opus carry
+/// none, so that packet buys nothing here. What the depth costs is delay, and
+/// the pictures of the stream are held for as long ([`crate::stream_clock`]):
+/// measured on loopback (`parties-core`, `tests/stream_sound.rs`), the sound
+/// reaches the speakers 96 ms after it was captured with this depth, and about
+/// 20 ms later with a packet more. What it buys on a slow path it does not
+/// have to buy ahead: the buffer primes again when the path got slower
+/// ([`STREAM_RECENTER_AFTER_LATE`]), and behind a path that delays by 20 to 60
+/// ms and loses a twentieth both depths held a tone equally well in the same
+/// test.
 pub const STREAM_JITTER_PRE_BUFFER: usize = 3;
 
 /// The sound of a watched stream is brought back towards its pre-buffer
@@ -209,20 +196,19 @@ pub struct JitterDepth {
     /// While more packets than this stay queued for
     /// [`TRIM_AFTER_FRAMES`] frames, one frame is left out, so that the
     /// delay a stall left behind goes away without a pause of the sender.
-    /// `None`: the delay stays until the next pause, as in the C++.
+    /// `None`: the delay stays until the next pause.
     pub trim_above: Option<usize>,
     /// When this many packets arrived after their frame was concealed
     /// within [`RECENTER_WINDOW_FRAMES`] frames, the buffer primes again:
     /// it plays nothing until its pre-buffer is there, and then as far
     /// behind as the path needs now. `None`: late packets are dropped one
-    /// by one until the next pause, as in the C++.
+    /// by one until the next pause.
     pub recenter_after_late: Option<u32>,
 }
 
 impl JitterDepth {
-    /// The depth of a voice, as in the C++: [`JITTER_PRE_BUFFER`] and
-    /// [`MAX_JITTER_PACKETS`], never trimmed and never primed again while
-    /// it plays.
+    /// The depth of a voice: [`JITTER_PRE_BUFFER`] and [`MAX_JITTER_PACKETS`],
+    /// never trimmed and never primed again while it plays.
     pub const VOICE: Self = Self {
         pre_buffer: JITTER_PRE_BUFFER,
         max_packets: MAX_JITTER_PACKETS,
@@ -599,12 +585,11 @@ impl JitterBuffer {
         self.frame_stamp
     }
 
-    /// Throws away what is queued and stops playing: the source was not
-    /// played for a while (its listener was deafened, the device was
-    /// gone), and what it holds is from before. Not in the C++, where a
-    /// buffer that stood still played its old packets when it was pulled
-    /// again. The packets count as evicted; the next packet that arrives
-    /// sets the sequence anew, and the buffer primes as at its start.
+    /// Throws away what is queued and stops playing: the source was not played
+    /// for a while (its listener was deafened, the device was gone), and what
+    /// it holds is from before. The packets count as evicted; the next packet
+    /// that arrives sets the sequence anew, and the buffer primes as at its
+    /// start.
     pub fn flush(&mut self) {
         self.drops.evicted = self.drops.evicted.wrapping_add(self.len as u64);
         self.len = 0;
@@ -642,8 +627,7 @@ impl JitterBuffer {
 
         // The first packet sets the base of the sequence.
         if !self.has_seq {
-            // Not in the C++: a straggler from before the underrun must not
-            // become the base.
+            // A straggler from before the underrun must not become the base.
             if let Some(played_until) = self.played_until {
                 let behind = seq_diff(played_until, seq);
                 if behind < 0 && behind > -RESYNC_GAP {
@@ -656,9 +640,9 @@ impl JitterBuffer {
             self.base_unplayed = true;
         }
 
-        // Too old: its frame has been played or skipped. Not in the C++:
-        // before the clock starts from the base, nothing was played or
-        // skipped, and a packet the path delayed past the base becomes it.
+        // Too old: its frame has been played or skipped. Before the clock
+        // starts from the base, nothing was played or skipped, and a packet
+        // the path delayed past the base becomes it.
         let behind = seq_diff(self.next_seq, seq);
         if behind < 0 {
             let behind_played = self
@@ -725,12 +709,12 @@ impl JitterBuffer {
         PushOutcome::Queued
     }
 
-    /// A packet arrived too late. Not in the C++: when it would have been
-    /// played had the buffer been further behind, it counts towards
-    /// priming again ([`JitterDepth::recenter_after_late`]). A second copy
-    /// of a packet counts like any late packet: the transport delivers a
-    /// datagram once, and a sender that repeats old numbers only makes
-    /// its own sound stand for a moment.
+    /// A packet arrived too late. When it would have been played had the
+    /// buffer been further behind, it counts towards priming again
+    /// ([`JitterDepth::recenter_after_late`]). A second copy of a packet
+    /// counts like any late packet: the transport delivers a datagram once,
+    /// and a sender that repeats old numbers only makes its own sound stand
+    /// for a moment.
     fn note_late(&mut self, seq: u16) {
         let Some(limit) = self.depth.recenter_after_late else {
             return;
@@ -778,7 +762,7 @@ impl JitterBuffer {
                     self.prime_wait = 0;
                     return Playout::Silence;
                 }
-                // Not in the C++: do not hold a few packets for ever.
+                // Do not hold a few packets for ever.
                 self.prime_wait += 1;
                 if self.prime_wait <= PRIME_TIMEOUT_FRAMES {
                     return Playout::Silence;
@@ -791,9 +775,9 @@ impl JitterBuffer {
             self.next_seq = self.front_seq();
         }
 
-        // Not in the C++: a queue that stays longer than the depth aims
-        // for loses its oldest packet, unplayed. A stall of the path left
-        // that delay behind, and a source without pauses would keep it.
+        // A queue that stays longer than the depth aims for loses its oldest
+        // packet, unplayed. A stall of the path left that delay behind, and a
+        // source without pauses would keep it.
         if let Some(target) = self.depth.trim_above {
             // At least one packet stays: the one the clock goes on from.
             if self.len > target.max(1) {
@@ -995,8 +979,8 @@ mod tests {
 
     #[test]
     fn a_packet_older_than_the_first_one_is_played_first_when_it_comes_before_the_clock() {
-        // The first packet is the base of the sequence in the C++, and an
-        // older one is late. Here it is the base until the clock starts.
+        // The first packet is the base only until the clock starts: an older
+        // one takes its place.
         let mut buffer = JitterBuffer::new();
         push(&mut buffer, 5);
         assert_eq!(push(&mut buffer, 4), PushOutcome::Queued);
@@ -1353,8 +1337,8 @@ mod tests {
         assert_eq!(stream.drops().trimmed, 0);
         assert!(stream.len() <= STREAM_TRIM_ABOVE);
 
-        // A voice drops every late packet until its next pause, as in the
-        // C++: half of the frames stay concealed.
+        // A voice drops every late packet until its next pause: half of the
+        // frames stay concealed.
         let (voice, concealed) = run(JitterDepth::VOICE);
         assert_eq!(voice.stats().recentered, 0);
         assert!(concealed >= 90, "{concealed} of 200 concealed");
@@ -1417,7 +1401,7 @@ mod tests {
         assert!(played.windows(2).all(|pair| pair[1] - pair[0] <= 2));
         assert_eq!(played.len(), 500);
 
-        // A voice keeps the delay until its next pause, as in the C++.
+        // A voice keeps the delay until its next pause.
         let (voice, _, _) = run(JitterDepth::VOICE);
         assert_eq!(voice.drops().trimmed, 0);
         assert_eq!(voice.len(), MAX_JITTER_PACKETS);

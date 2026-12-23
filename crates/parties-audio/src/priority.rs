@@ -1,7 +1,7 @@
 //! How the audio threads ask the system to be woken in time.
 //!
-//! On Windows a thread of the highest priority is, as the C++ client had
-//! it. macOS gathers the timers of ordinary threads, whatever their
+//! On Windows a thread of the highest priority is of that
+//! kind. macOS gathers the timers of ordinary threads, whatever their
 //! priority: on Apple's machines at GitHub a sleep of 16 ms came back up to
 //! 60 ms late, and up to 0.5 ms late on a thread that says how often it
 //! runs and for how long. The audio worker says so there. The threads that
@@ -18,7 +18,7 @@ pub(crate) fn raise_worker() {
 pub(crate) use macos::raise_worker;
 
 /// Raises the priority of a thread of the device: `THREAD_PRIORITY_HIGHEST`
-/// on Windows, what `set_current_thread_highest_priority` asked for.
+/// on Windows.
 pub(crate) fn raise_device_callback() {
     #[cfg(not(target_os = "macos"))]
     {

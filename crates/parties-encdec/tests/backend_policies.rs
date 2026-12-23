@@ -1,9 +1,5 @@
 //! The pure policy functions of the backend seams: AMF, Media Foundation
 //! and VideoToolbox.
-//!
-//! In C++ these are file-local functions of `amf_encoder.cpp`,
-//! `mft_encoder.cpp` and `video_encoder_macos.mm` without tests. These
-//! tests are written from their behaviour.
 
 use parties_encdec::backends::amf::{
     MIN_QUERY_TIMEOUT_MS, hevc_vbv_outside_reinit_ratio, query_timeout_ms_for_fps,
@@ -14,8 +10,8 @@ use parties_encdec::rate_control::{STREAM_VBV_MIN_BITS, make_stream_cbr_rate_con
 
 // ── AMF ──────────────────────────────────────────────────────────────────
 
-/// `outside_reinit_ratio`: beyond 1.5x, up or down, of the bitrate the VBV
-/// was sized for. Exactly 1.5x is still inside.
+/// Beyond 1.5x, up or down, of the bitrate the VBV was sized for. Exactly 1.5x
+/// is still inside.
 #[test]
 fn amf_hevc_reinit_beyond_one_and_a_half_times() {
     let sized_for = 4_000_000;

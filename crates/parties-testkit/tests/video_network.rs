@@ -1,5 +1,5 @@
-//! The scenarios of `tests/video_network_test.cpp`, with its network
-//! conditions and its thresholds, against the QUIC stack of 2.0.
+//! The video scenarios, with their network conditions and thresholds, against
+//! the QUIC stack of the client and the server.
 //!
 //! Every scenario is ignored by default: together they take three minutes,
 //! and they measure milliseconds, so they must not run next to each other
@@ -13,17 +13,16 @@
 //! `parties_testkit::KitConfig::from_env`. The default is
 //! `parties-transport` as it is.
 //!
-//! A scenario fails when it misses a threshold of the C++ test. The
-//! thresholds are not adjusted here: what a variant misses, and by how
-//! much, is the result of the transport spike
-//! (`docs/rust-rewrite/12-decisions.md`, D-02).
+//! A scenario fails when it misses a threshold. The thresholds are not
+//! adjusted here: what a variant misses, and by how much, is the result that
+//! `docs/rust-rewrite/12-decisions.md`, D-02, rests on.
 
 use parties_testkit::KitConfig;
 use parties_testkit::scenario::{run_outage, run_video, video_scenario};
 
 fn run(name: &str) {
     let config = KitConfig::from_env();
-    let scenario = video_scenario(name).expect("a scenario of the C++ test");
+    let scenario = video_scenario(name).expect("a video scenario");
     let outcome = run_video(&scenario, &config).expect("the scenario runs");
     println!("[{name}] {}", config.describe());
     print!("{}", outcome.report());
@@ -90,9 +89,9 @@ fn sharer_collapse() {
     run("sharer-collapse");
 }
 
-/// Not a scenario of the C++ test and without a threshold of its own: how
-/// long video and voice take to come back after the viewer's path was cut
-/// for two seconds. It only requires that both do come back.
+/// Without a threshold: how long video and voice take to come back after the
+/// viewer's path was cut for two seconds. It only requires that both do come
+/// back.
 #[test]
 #[ignore = "takes 15 to 25 s and measures milliseconds: run alone, see the file header"]
 fn outage_2s_recovers() {

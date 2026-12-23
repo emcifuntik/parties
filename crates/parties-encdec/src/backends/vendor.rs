@@ -1,8 +1,8 @@
-//! What the vendor backends ([`nvidia`](super::nvidia) and [`amf`](super::amf))
-//! decide without their devices, shared because the C++ backends decide it
-//! the same way: which input texture is used in place and which is copied,
-//! when a forced keyframe is still owed, how a vendor failure becomes an
-//! error of this crate, and the state of a decoder between calls.
+//! What the vendor backends ([`nvidia`](super::nvidia) and
+//! [`amf`](super::amf)) decide without their devices: which input texture is
+//! used in place and which is copied, when a forced keyframe is still owed,
+//! how a vendor failure becomes an error of this crate, and the state of a
+//! decoder between calls.
 //!
 //! Everything here is plain values and functions, compiled and tested on
 //! every platform (`tests/vendor_backends.rs`).
@@ -15,9 +15,9 @@ use crate::frame::{I420Frame, PixelFormat, SurfaceKind, SurfaceLayout};
 use crate::limits::MAX_PENDING_FRAMES;
 
 /// How many distinct input textures an encoder keeps registered with the
-/// vendor runtime and reads in place (`MAX_EXTERNAL_INPUTS` of the C++
-/// NVENC and AMF encoders): a capture pool has two to four. A texture seen
-/// after the table is full is copied into a texture the encoder owns.
+/// vendor runtime and reads in place: a capture pool has two to four. A
+/// texture seen after the table is full is copied into a texture the encoder
+/// owns.
 pub const MAX_REGISTERED_INPUTS: usize = 4;
 
 /// What an encoder does with an input texture ([`InputRegistry::route`]).
@@ -29,19 +29,17 @@ pub enum InputRoute {
     /// in place.
     Register,
     /// The texture is new and the table is full: copy it into the encoder's
-    /// own texture and read that (`encode()` of the C++, as opposed to
-    /// `encode_registered()`).
+    /// own texture and read that.
     Copy,
 }
 
 /// The input textures an encoder has registered, at most
 /// [`MAX_REGISTERED_INPUTS`], recognised by a key.
 ///
-/// The key is the identity of the texture (the address of its COM object).
-/// The registration `R` holds a reference to the texture, so the address
-/// cannot be reused by another texture while the entry exists. Entries are
-/// never evicted: the C++ registers a capture pool once and keeps it for
-/// the life of the encoder; a new encoder starts empty.
+/// The key is the identity of the texture (the address of its COM object). The
+/// registration `R` holds a reference to the texture, so the address cannot be
+/// reused by another texture while the entry exists. Entries are never
+/// evicted; a new encoder starts empty.
 #[derive(Debug)]
 pub struct InputRegistry<K, R> {
     entries: Vec<(K, R)>,
@@ -111,11 +109,9 @@ impl<K: PartialEq, R> InputRegistry<K, R> {
 
 /// A forced keyframe that has not been encoded yet.
 ///
-/// A keyframe asked for with a frame that then fails (the encoder was full,
-/// a call failed) is owed to the next frame: a viewer waiting for it would
-/// otherwise wait for the safety interval. The C++ AMF encoder keeps the
-/// request when the runtime drops the frame; this keeps it for every
-/// failure.
+/// A keyframe asked for with a frame that then fails (the encoder was full, a
+/// call failed) is owed to the next frame: a viewer waiting for it would
+/// otherwise wait for the safety interval.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeyframeLatch {
     owed: bool,
@@ -156,9 +152,8 @@ impl KeyframeLatch {
 }
 
 /// Checks a Direct3D 11 input against what the vendor encoders read: a BGRA
-/// texture exactly of the encoded size, without a crop. Neither NVENC nor
-/// AMF scales (the C++ makes the encoder at the capture size and makes a
-/// new one when it changes).
+/// texture exactly of the encoded size, without a crop. Neither NVENC nor AMF
+/// scales.
 ///
 /// # Errors
 ///
@@ -486,11 +481,10 @@ pub const fn needs_reinit_after_refusal(applied: bool, bitrate: u32, sized_for: 
 
 /// Who picks the profile and the level of an encoded stream.
 ///
-/// Neither C++ vendor encoder sets one: the NVENC preset and the AMF
+/// Neither vendor encoder is given one: the NVENC preset and the AMF
 /// low-latency usage leave both to the driver, which derives the level from
-/// the size, the frame rate and the bitrate. The port does the same; the
-/// value is here so that a test states it. Which profile a given driver
-/// picks has not been measured.
+/// the size, the frame rate and the bitrate. The value is here so that a test
+/// states it. Which profile a given driver picks has not been measured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProfileLevel {
     /// The driver chooses from the size, frame rate and bitrate.

@@ -1,1 +1,0 @@
-https://github.com/ninja-build/ninja/releases/tag/v1.12.1

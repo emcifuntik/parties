@@ -1,9 +1,7 @@
-//! The numbers of the voice path and the volume curves, from
-//! `common/include/parties/audio_common.h`.
+//! The numbers of the voice path and the volume curves.
 //!
-//! The constants keep their C++ names. The functions do the same
-//! single-precision arithmetic as the C++ ones, so that a threshold or a
-//! slider position means the same level in both clients.
+//! The curves use single-precision arithmetic, so that a threshold or a slider
+//! position means the same level in every client.
 
 use parties_proto::limits::AUDIO_CLOCK_RATE;
 
@@ -36,13 +34,12 @@ pub const MAX_OPUS_PACKET: usize = 512;
 /// (`SECONDARY_OPUS_BITRATE`).
 pub const SECONDARY_OPUS_BITRATE: i32 = 64_000;
 
-/// The bitrate of the encoder of a shared screen's sound in bits per
-/// second: 96 kbit/s for two channels. The C++ sent it at 64 kbit/s
-/// (`StreamAudioCapture::init`), which is where stereo music stops being
-/// plainly coded; a film or a game is denser than a voice and nobody
-/// talks over it, so it gets half as much again. A 20 ms packet is then
-/// 240 bytes on average and stays under [`MAX_OPUS_PACKET`], and with
-/// its header under the 1200 bytes a datagram may have.
+/// The bitrate of the encoder of a shared screen's sound in bits per second:
+/// 96 kbit/s for two channels. At 64 kbit/s stereo music stops being plainly
+/// coded; a film or a game is denser than a voice and nobody talks over it, so
+/// it gets half as much again. A 20 ms packet is then 240 bytes on average and
+/// stays under [`MAX_OPUS_PACKET`], and with its header under the 1200 bytes a
+/// datagram may have.
 pub const STREAM_OPUS_BITRATE: i32 = 96_000;
 
 /// The level at which meters and the gate threshold bottom out, in dB
@@ -66,7 +63,7 @@ pub const VOLUME_MAX_BOOST_DB: f32 = 6.0;
 pub const VOLUME_MAX_POSITION: f32 = 2.0;
 
 /// The root mean square below which a signal counts as silence for meters,
-/// compression and activity (the literal `0.001f` of the C++: -60 dB).
+/// compression and activity: -60 dB.
 pub const SILENCE_RMS: f32 = 0.001;
 
 /// Maps a linear root mean square to a meter position between 0 and 1:

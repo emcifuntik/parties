@@ -1,9 +1,9 @@
-# The Parties server (2.0, Rust) as a container image.
+# The Parties server as a container image.
 #
 #   docker build -f packaging/server/Dockerfile -t parties-server .
 #
 # from the root of the repository. What to give the container is in
-# docs/self-hosting.md. The Dockerfile in the root builds the 1.x server.
+# docs/self-hosting.md.
 #
 # Needs BuildKit, the default builder of Docker since version 23: the cache
 # mounts, and the ignore list beside this file.

@@ -253,9 +253,8 @@ pub const MAX_ROUTED_TRACKS: usize = 256;
 /// indicator: one per routed track, and the user's own.
 pub const MAX_SPEAKING_ROWS: usize = MAX_ROUTED_TRACKS + 1;
 
-/// How long a member counts as speaking after their last audible packet.
-/// The C++ client held the indicator for 200 ms; a packet is 20 ms, and a
-/// burst of loss should not make a row blink.
+/// How long a member counts as speaking after their last audible packet. A
+/// packet is 20 ms, and a burst of loss should not make a row blink.
 pub const SPEAKING_RELEASE: Duration = Duration::from_millis(250);
 
 /// The shortest time between two changes of one speaking row.
@@ -500,9 +499,9 @@ pub const DISK_CACHE_PART_STALE: Duration = Duration::from_secs(60 * 60);
 // Video
 // ---------------------------------------------------------------------
 
-/// How many streams a session watches at once: the number of video tracks
-/// the server lets one session subscribe to. The C++ client had no bound
-/// of its own; every watched stream is a decoder and two threads.
+/// How many streams a session watches at once: the number of video tracks the
+/// server lets one session subscribe to. Every watched stream is a decoder and
+/// two threads.
 pub const MAX_WATCHED_STREAMS: usize = 16;
 
 /// How many video streams of one voice room have a row.
@@ -714,17 +713,16 @@ pub const MAX_POLLED_PARTIES: usize = 64;
 /// parties and those of the lookups together.
 pub const MAX_QUERIES_IN_FLIGHT: usize = 8;
 
-/// How often a saved party that answers is asked. The 1.x client asked
-/// every 3 s; a server answers one source twice a second
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 8), and several clients
-/// may share one address.
+/// How often a saved party that answers is asked. A server answers one source
+/// twice a second (`docs/rust-rewrite/03-protocol-v2.md` section 8), and
+/// several clients may share one address.
 pub const QUERY_PERIOD: Duration = Duration::from_secs(5);
 
 /// The longest wait between two queries of a party that does not answer.
 pub const QUERY_BACKOFF_MAX: Duration = Duration::from_secs(60);
 
-/// How long a query waits for its answer. The 1.x client waited 800 ms; a
-/// round trip over a bad link takes longer.
+/// How long a query waits for its answer: longer than a round trip over a bad
+/// link takes.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long the name of a host may take to resolve before a query.

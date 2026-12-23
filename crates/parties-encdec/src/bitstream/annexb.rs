@@ -1,17 +1,16 @@
 //! H.264 and H.265 byte streams: start codes, NAL units, filler removal and
 //! the conversions to and from length-prefixed NAL units.
 //!
-//! | Here | C++ | Used by |
-//! |---|---|---|
-//! | [`start_code_length`], [`is_filler_nal`], [`strip_filler_nal_units`] | The helpers of the same names in `encdec/src/mft/mft_encoder.cpp` | The Media Foundation encoder: some hardware transforms pad constant-bitrate output with filler |
-//! | [`nal_units`] | The scanning loop of `find_nal_units` and `annexb_to_avcc` in `encdec/src/apple/VideoDecoderIOS.mm` | Everything below |
-//! | [`parameter_sets`] | `find_nal_units` as `setup_h264` and `setup_h265` call it | The VideoToolbox decoder: a format description is made from the parameter sets of a keyframe |
-//! | [`annexb_to_length_prefixed`] | `VideoDecoderIOS::annexb_to_avcc` | The VideoToolbox decoder: its samples are AVCC/HVCC |
-//! | [`length_prefixed_to_annexb`], [`append_annexb_nal`] | The NAL loop and the parameter-set loop of `sample_to_wire` in `encdec/src/apple/video_encoder_macos.mm` | The VideoToolbox encoder: the wire carries Annex B |
+//! | Here | Used by |
+//! |---|---|
+//! | [`start_code_length`], [`is_filler_nal`], [`strip_filler_nal_units`] | The Media Foundation encoder: some hardware transforms pad constant-bitrate output with filler |
+//! | [`nal_units`] | Everything below |
+//! | [`parameter_sets`] | The VideoToolbox decoder: a format description is made from the parameter sets of a keyframe |
+//! | [`annexb_to_length_prefixed`] | The VideoToolbox decoder: its samples are AVCC/HVCC |
+//! | [`length_prefixed_to_annexb`], [`append_annexb_nal`] | The VideoToolbox encoder: the wire carries Annex B |
 //!
-//! The C++ has no keyframe detection on the bitstream: every encoder
-//! reports the frame type itself, and the wire carries it as a flag. So
-//! there is none here.
+//! There is no keyframe detection on the bitstream: every encoder reports the
+//! frame type itself, and the wire carries it as a flag.
 //!
 //! All functions take whatever bytes they are given: a truncated or
 //! malformed stream yields fewer NAL units, never a panic.
@@ -177,11 +176,10 @@ pub struct NalUnits<'a> {
 /// start code (`00 00 01` or `00 00 00 01`), the bytes after it up to the
 /// next start code or the end.
 ///
-/// This is the scan of `find_nal_units` and `annexb_to_avcc`, with their
-/// behaviour at the edges: a NAL unit has at least one byte (the search
-/// for the next start code begins one byte into the unit), a zero byte in
-/// front of a four-byte start code stays with the unit before it, and a
-/// start code with nothing after it yields nothing.
+/// At the edges: a NAL unit has at least one byte (the search for the next
+/// start code begins one byte into the unit), a zero byte in front of a
+/// four-byte start code stays with the unit before it, and a start code with
+/// nothing after it yields nothing.
 #[must_use]
 pub const fn nal_units(data: &[u8]) -> NalUnits<'_> {
     NalUnits { data, position: 0 }
@@ -227,17 +225,14 @@ pub struct ParameterSets<'a> {
     pub pps: &'a [u8],
 }
 
-/// The first parameter set of each kind in the Annex B access unit `data`
-/// (`find_nal_units` as `setup_h264` and `setup_h265` use it).
+/// The first parameter set of each kind in the Annex B access unit `data`.
 ///
 /// `None` when one that the codec needs is missing (SPS and PPS for H.264;
 /// VPS, SPS and PPS for H.265): the access unit is not a keyframe a
 /// decoder can start from. Always `None` for AV1.
 ///
-/// The C++ compares the whole first byte of each NAL unit with one value
-/// (`0x67` and `0x68` for H.264; `0x40`, `0x42` and `0x44` for H.265).
-/// This compares the NAL unit type only, so it also finds an H.264
-/// parameter set whose `nal_ref_idc` is not 3, which the C++ misses.
+/// This compares the NAL unit type only, so it also finds an H.264 parameter
+/// set whose `nal_ref_idc` is not 3.
 #[must_use]
 pub fn parameter_sets(codec: Codec, data: &[u8]) -> Option<ParameterSets<'_>> {
     let first_of = |wanted: u8| {
@@ -262,9 +257,9 @@ pub fn parameter_sets(codec: Codec, data: &[u8]) -> Option<ParameterSets<'_>> {
     }
 }
 
-/// Whether a NAL unit is left out of a length-prefixed sample: the
-/// parameter sets, which live in the format description instead, and the
-/// units a decoder does not need (the `is_param_nal` of `annexb_to_avcc`).
+/// Whether a NAL unit is left out of a length-prefixed sample: the parameter
+/// sets, which live in the format description instead, and the units a decoder
+/// does not need.
 ///
 /// H.264: SPS, PPS, SEI and access unit delimiters. H.265: VPS, SPS, PPS
 /// and access unit delimiters.
@@ -290,7 +285,7 @@ pub const fn is_left_out_of_sample(codec: Codec, first_byte: u8) -> bool {
 /// Appends the NAL units of the Annex B access unit `data` to `out` as
 /// length-prefixed units (AVCC for H.264, HVCC for H.265): a four-byte
 /// big-endian length, then the unit. Parameter sets and the other units of
-/// [`is_left_out_of_sample`] are left out (`annexb_to_avcc`).
+/// [`is_left_out_of_sample`] are left out.
 ///
 /// Appends nothing for AV1.
 pub fn annexb_to_length_prefixed(codec: Codec, data: &[u8], out: &mut Vec<u8>) {
@@ -311,17 +306,16 @@ pub fn annexb_to_length_prefixed(codec: Codec, data: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Appends one NAL unit to `out` in Annex B: the four-byte start code,
-/// then the unit. `sample_to_wire` writes the parameter sets of a keyframe
-/// this way, in front of the frame.
+/// Appends one NAL unit to `out` in Annex B: the four-byte start code, then
+/// the unit. The parameter sets of a keyframe are written this way, in front
+/// of the frame.
 pub fn append_annexb_nal(out: &mut Vec<u8>, nal: &[u8]) {
     out.extend_from_slice(&START_CODE);
     out.extend_from_slice(nal);
 }
 
 /// Appends the NAL units of the length-prefixed sample `data` (four-byte
-/// big-endian lengths) to `out` in Annex B (the NAL loop of
-/// `sample_to_wire`).
+/// big-endian lengths) to `out` in Annex B.
 ///
 /// Stops at the first unit that claims more bytes than are left: what was
 /// converted up to there stays in `out`.

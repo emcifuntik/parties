@@ -1,5 +1,5 @@
 //! The NVENC encoder on Windows. See the [parent module](super) for what it
-//! does and where it differs from the C++.
+//! does.
 
 use core::fmt;
 
@@ -74,9 +74,8 @@ pub fn nvenc_config(parameters: &NvencParameters) -> nvenc::EncoderConfig {
     config
 }
 
-/// Whether NVENC coded a picture a viewer can start at: an IDR picture, or
-/// an I picture, as the C++ reads `pictureType` (the wrapper's own
-/// `is_keyframe` counts IDR only).
+/// Whether NVENC coded a picture a viewer can start at: an IDR picture, or an
+/// I picture (the wrapper's own `is_keyframe` counts IDR only).
 #[must_use]
 pub const fn picture_is_keyframe(picture: PictureType) -> bool {
     matches!(picture, PictureType::Idr | PictureType::Intra)
@@ -509,7 +508,7 @@ impl VideoEncoder for NvencEncoder {
                 if classify(&error) == Failure::DeviceLost {
                     self.lost = true;
                 } else {
-                    // The wrapper kept the old rate, as the C++ rolls back.
+                    // The wrapper kept the old rate.
                     self.reinit |=
                         needs_reinit_after_refusal(false, bits_per_second, self.vbv_sized_for);
                 }

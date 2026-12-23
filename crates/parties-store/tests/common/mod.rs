@@ -1,11 +1,5 @@
-//! Helpers shared by the integration tests: fixed times, keys, a scan of
-//! the database files for bytes that must not be there, and a version 1
-//! recovery phrase with what it derives.
-//!
-//! The phrase and its key are a vector of
-//! `crates/parties-identity/tests/vectors/cpp_v1.json`, which was recorded
-//! from the C++ client's own functions, so the tests do not depend on the
-//! code under test for its key.
+//! Helpers shared by the integration tests: fixed times, keys, and a scan of
+//! the database files for bytes that must not be there.
 
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
@@ -92,18 +86,9 @@ pub fn assert_absent(path: &Path, needles: &[(&str, &[u8])]) {
 }
 
 // ---------------------------------------------------------------------------
-// A version 1 recovery phrase
+// The primary key of `seeds/v1.sql`
 // ---------------------------------------------------------------------------
 
-/// A seed phrase the C++ client accepts, and what it derives from it
-/// (`cpp_v1.json`, first vector).
-pub const V1_PHRASE: &str = "abandon abandon abandon abandon abandon abandon \
-                             abandon abandon abandon abandon abandon about";
-/// `derive_keypair(V1_PHRASE)`: the secret key.
-pub const V1_SEED_HEX: &str = "c557eec878dfd852ba3f88087c4f350f09c55537ab5e549c3cd14320ec3cef38";
-/// `derive_keypair(V1_PHRASE)`: the public key.
-pub const V1_PUBLIC_KEY_HEX: &str =
-    "93a5f261984931e0df5c7434b16d468efb1953098d3cad4fa1506b9e052e7fc7";
-/// `public_key_fingerprint` of that key.
-pub const V1_FINGERPRINT: &str = "6f:d1:45:bc:c8:f8:07:1a:72:39:61:9b:6a:1a:68:cb:\
+/// Its fingerprint, computed outside of the code under test.
+pub const SEED_KEY_FINGERPRINT: &str = "6f:d1:45:bc:c8:f8:07:1a:72:39:61:9b:6a:1a:68:cb:\
                                   8c:8b:2d:ea:2b:48:85:fb:c8:dd:c7:ff:f1:63:f2:c9";

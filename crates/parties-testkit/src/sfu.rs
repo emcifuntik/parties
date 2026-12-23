@@ -1,8 +1,6 @@
 //! What a forwarding server decides about video, without a transport.
 //!
-//! This is `Server::forward_video_frame`, `Server::handle_video_control`
-//! and the keyframe-request coalescing of `server/src/server.cpp`, put
-//! together from the pieces of `parties-media` as
+//! It is put together from the pieces of `parties-media` as
 //! `docs/rust-rewrite/06-server-design.md` section 6.2 describes:
 //!
 //! - one outstanding-byte counter per viewer, compared with the loss-aware
@@ -32,13 +30,12 @@ use parties_proto::limits::RATE_KEYFRAME_REQUEST;
 /// A session of the test server.
 pub type SessionId = u64;
 
-/// How long the largest keyframe of a track stays the headroom of its
-/// viewers' budgets, in microseconds: 10 s (`KEYFRAME_HEADROOM_TTL_US`,
-/// `server/src/server.cpp`).
+/// How long the largest keyframe of a track stays the headroom of its viewers'
+/// budgets, in microseconds: 10 s.
 pub const KEYFRAME_HEADROOM_TTL_US: i64 = 10_000_000;
 
 /// The frame rate assumed for a track's rate until a full window has been
-/// observed (`len * 30.0` in `Server::forward_video_frame`).
+/// observed.
 pub const FALLBACK_FRAME_RATE: f64 = 30.0;
 
 /// What the server knows about the path toward a viewer, sampled about
@@ -54,8 +51,7 @@ pub struct ViewerPath {
 }
 
 impl Default for ViewerPath {
-    /// What the C++ session starts with: the default round-trip time, no
-    /// smoothed sample, no loss.
+    /// The default round-trip time, no smoothed sample, no loss.
     fn default() -> Self {
         Self {
             min_rtt_us: VIDEO_BACKLOG_DEFAULT_RTT_US,
@@ -113,8 +109,7 @@ pub enum Action {
     },
 }
 
-/// The forwarding state of one published track (`SharerVideoState`,
-/// `server/include/server/server.h`).
+/// The forwarding state of one published track.
 #[derive(Debug)]
 struct TrackState {
     publisher: SessionId,
@@ -253,7 +248,7 @@ impl ForwardingCore {
             .sum()
     }
 
-    /// The byte budget toward `viewer` (`Server::viewer_backlog_threshold`).
+    /// The byte budget toward `viewer`.
     fn threshold(
         &self,
         viewer: SessionId,
@@ -284,9 +279,8 @@ impl ForwardingCore {
         self.threshold(viewer, None, headroom)
     }
 
-    /// A frame left the ingress reorder buffer: decides, for every
-    /// subscribed viewer, whether it gets the frame
-    /// (`Server::forward_video_frame`).
+    /// A frame left the ingress reorder buffer: decides, for every subscribed
+    /// viewer, whether it gets the frame.
     ///
     /// `outstanding` gives the bytes queued and in flight toward a viewer.
     pub fn on_frame(
@@ -375,9 +369,8 @@ impl ForwardingCore {
         self.request_keyframe(track, now_us, actions);
     }
 
-    /// `viewer` asked for a keyframe of `track`
-    /// (`Server::handle_video_control`). `outstanding` is the bytes queued
-    /// and in flight toward it.
+    /// `viewer` asked for a keyframe of `track`. `outstanding` is the bytes
+    /// queued and in flight toward it.
     pub fn on_viewer_request(
         &mut self,
         viewer: SessionId,
@@ -420,8 +413,7 @@ impl ForwardingCore {
     }
 
     /// Asks the publisher of `track` for a keyframe, at most once per
-    /// cooldown: a request inside the cooldown is put off until it ends
-    /// (`Server::request_keyframe_from_sharer`).
+    /// cooldown: a request inside the cooldown is put off until it ends.
     pub fn request_keyframe(&mut self, track: TrackId, now_us: i64, actions: &mut Vec<Action>) {
         let Some(state) = self.tracks.get_mut(&track) else {
             return;
@@ -437,8 +429,8 @@ impl ForwardingCore {
         });
     }
 
-    /// Sends the keyframe requests that were put off and are due
-    /// (`Server::send_deferred_keyframe_requests`). Call it periodically.
+    /// Sends the keyframe requests that were put off and are due. Call it
+    /// periodically.
     pub fn tick(&mut self, now_us: i64, actions: &mut Vec<Action>) {
         for (&track, state) in &mut self.tracks {
             let Some(deferred_at_us) = state.deferred_at_us else {
@@ -464,12 +456,10 @@ impl ForwardingCore {
     }
 }
 
-/// How few packets a sample may hold and still say something about loss:
-/// 20 (`d_sent >= 20` in `sample_min_rtt`, `server/src/quic_server.cpp`).
+/// How few packets a sample may hold and still say something about loss: 20.
 pub const MIN_PACKETS_PER_LOSS_SAMPLE: u64 = 20;
 
-/// The shortest round-trip time a sample is taken for, in microseconds:
-/// 1 ms (`std::clamp(stats.MinRtt, 1'000, ...)`, `quic_server.cpp`).
+/// The shortest round-trip time a sample is taken for, in microseconds: 1 ms.
 pub const MIN_SAMPLED_RTT_US: u32 = 1000;
 
 /// One reading of what a transport knows about the path toward a peer.
@@ -483,8 +473,8 @@ pub struct PathReading {
     pub packets: Option<(u64, u64)>,
 }
 
-/// Turns readings of a transport's statistics into what the backlog
-/// threshold takes (`sample_min_rtt`, `server/src/quic_server.cpp`).
+/// Turns readings of a transport's statistics into what the backlog threshold
+/// takes.
 ///
 /// A transport that does not tell its smallest round-trip time gets the
 /// smallest smoothed one this sampler saw instead, which is never below the

@@ -25,12 +25,11 @@
 //! # Why it is not the fingerprint
 //!
 //! [`Fingerprint`](crate::Fingerprint) is `SHA-256(public key)` without a
-//! label, in the form the 1.x client showed, and its first 66 bits are the
-//! six words people compare. The key hash is a value of its own, with a
-//! label of its own, so that neither format is bound to the other: the
-//! code can move to another hash without touching what users and servers
-//! know as fingerprints, and a value shown in one place is never the
-//! value another place expects.
+//! label, and its first 66 bits are the six words people compare. The key hash
+//! is a value of its own, with a label of its own, so that neither format is
+//! bound to the other: the code can move to another hash without touching what
+//! users and servers know as fingerprints, and a value shown in one place is
+//! never the value another place expects.
 
 use core::fmt;
 use core::str::FromStr;

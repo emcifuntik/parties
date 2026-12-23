@@ -11,18 +11,17 @@
 //!  completions of the transport ─────────────────────► controller accounting, keyframes
 //! ```
 //!
-//! Two threads, as in the C++ (the capture callback and `App::encode_loop`):
-//! the capture thread never waits for the encoder, it replaces the frame the
-//! encoder has not taken yet ("latest frame wins"); the encode thread owns
-//! the encoder and the send controller and does everything else.
+//! Two threads: the capture thread never waits for the encoder, it replaces
+//! the frame the encoder has not taken yet ("latest frame wins"); the encode
+//! thread owns the encoder and the send controller and does everything else.
 //!
-//! # The rules carried over from the C++
+//! # The rules
 //!
-//! - **Admission before encode** (`docs/video-pipeline.md`): a frame the
-//!   controller does not admit is skipped before any work; `frame_seq` is
-//!   stamped after encode, so the encoder's reference chain stays intact and
-//!   no keyframe is needed. This is what fixed the slow motion of 1.1: an
-//!   encoder fed faster than the link drains queues without bound.
+//! - **Admission before encode**: a frame the controller does not admit is
+//!   skipped before any work; `frame_seq` is stamped after encode, so the
+//!   encoder's reference chain stays intact and no keyframe is needed. Without
+//!   it an encoder fed faster than the link drains queues without bound, and
+//!   the share turns into slow motion.
 //! - **Bitrate** follows the controller's published updates, clamped to
 //!   [`VIDEO_MIN_BITRATE`]..=[`VIDEO_MAX_BITRATE`], in place
 //!   ([`VideoEncoder::set_bitrate`]); an encoder that asks to be made anew
@@ -42,18 +41,16 @@
 //!   the sources that stand still hand out textures), and sends it again
 //!   when the source has been still for [`MAX_SOURCE_WAIT`] and a keyframe
 //!   is owed.
-//! - **The newest picture at the deadline** (new in 2.0; the C++ dropped a
-//!   frame that came before its time): a frame the pacer does not take yet
-//!   is held, a newer one takes its place, and when the deadline comes and
+//! - **The newest picture at the deadline**: a frame the pacer does not take
+//!   yet is held, a newer one takes its place, and when the deadline comes and
 //!   nothing newer has, it goes on then, with the time it was captured at
-//!   ([`crate::pacing`]). The picture viewers are left with is the last
-//!   one captured, one frame interval after it at the latest.
-//! - **A frame the server refused** for a limit of the publisher's roles
-//!   is not a lost frame (this is new in 2.0: the C++ server enforced no
-//!   limits). The pipeline holds, sends nothing for a second or more, and
-//!   then one keyframe ([`crate::refusal`]); the send controller is not
-//!   told of congestion. Lowering the target is the owner's part, which
-//!   counts the holds ([`SendHandle::refusal_episodes`]).
+//!   ([`crate::pacing`]). The picture viewers are left with is the last one
+//!   captured, one frame interval after it at the latest.
+//! - **A frame the server refused** for a limit of the publisher's roles is
+//!   not a lost frame. The pipeline holds, sends nothing for a second or more,
+//!   and then one keyframe ([`crate::refusal`]); the send controller is not
+//!   told of congestion. Lowering the target is the owner's part, which counts
+//!   the holds ([`SendHandle::refusal_episodes`]).
 //! - **`frame_seq`** starts at 0 with the pipeline and is never reset while
 //!   it runs: a re-created encoder continues the sequence (a reset would
 //!   look like a backward jump to every viewer's reorder buffer). A frame
@@ -67,27 +64,23 @@
 //!   ([`crate::codecs`]); so do [`MAX_CONSECUTIVE_ENCODE_FAILURES`] failures
 //!   in a row, and an encoder that cannot take the frames the source gives.
 //!
-//! # Departures from the C++
-//!
-//! - The capture time in the frame header is the time the frame was
-//!   captured, carried through the encoder in the frame timestamp. The C++
-//!   stamps the send time after encode ("the encode latency is steady");
-//!   2.0 names the field the capture time, and an encoder that holds a frame
-//!   would otherwise shift the viewers' playout.
-//! - Admission is asked on the encode thread when it takes a frame, not in
+//! - **The capture time** in the frame header is the time the frame was
+//!   captured, carried through the encoder in the frame timestamp. The time of
+//!   the send would shift the viewers' playout with an encoder that holds a
+//!   frame.
+//! - **Admission is asked on the encode thread** when it takes a frame, not in
 //!   the capture callback: the controller is a plain value owned by one
-//!   thread here. A frame the encoder is too slow for is replaced in the
-//!   slot before admission sees it, which costs nothing either.
-//! - Scaling of frames in system memory is done here, on the CPU
-//!   ([`crate::sizing::scale_i420`]). Frames on the GPU are scaled on
-//!   their device by the scaler the source gives with it
-//!   ([`SendConfig::scaler`], [`crate::scale`]), to the same encode size;
-//!   one already of that size goes to the encoder as it is. The C++ scales
-//!   with a one-tap bilinear shader; the Direct3D 11 scaler here is a
-//!   shader with a box filter, which filters properly beyond 2:1. Without a scaler
-//!   (none given, or given up after failures) such frames go at their
-//!   captured size, rounded to even, and neither the scale setting nor the
-//!   size ceiling applies to them.
+//!   thread. A frame the encoder is too slow for is replaced in the slot
+//!   before admission sees it, which costs nothing either.
+//! - **Scaling** of frames in system memory is done here, on the CPU
+//!   ([`crate::sizing::scale_i420`]). Frames on the GPU are scaled on their
+//!   device by the scaler the source gives with it ([`SendConfig::scaler`],
+//!   [`crate::scale`]), to the same encode size; one already of that size goes
+//!   to the encoder as it is. The Direct3D 11 scaler is a shader with a box
+//!   filter, which filters properly beyond 2:1. Without a scaler (none given,
+//!   or given up after failures) such frames go at their captured size,
+//!   rounded to even, and neither the scale setting nor the size ceiling
+//!   applies to them.
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
@@ -129,10 +122,9 @@ use crate::transport::{
     CompletionCounters, FrameCompletion, FrameTransport, NewestSeq, OutgoingFrame, pack_prefix,
 };
 
-/// The floor of a camera's adapted bitrate: a webcam stays watchable far
-/// below the screen-share floor (no text to read), so congestion may push
-/// it lower before frames are dropped (`reset_video_sender`,
-/// `client/src/app_core.cpp`).
+/// The floor of a camera's adapted bitrate: a webcam stays watchable far below
+/// the screen-share floor (no text to read), so congestion may push it lower
+/// before frames are dropped.
 pub const CAMERA_MIN_BITRATE_BPS: u32 = 250_000;
 
 /// How a send pipeline starts.
@@ -172,7 +164,7 @@ pub struct SendConfig {
 }
 
 impl SendConfig {
-    /// A screen share of `track` with the defaults of the C++: 30 frames per
+    /// A screen share of `track` with the default settings: 30 frames per
     /// second, 2 Mbps, AV1 preferred, every codec allowed, full scale.
     #[must_use]
     pub fn new(track: TrackId) -> Self {
@@ -191,8 +183,7 @@ impl SendConfig {
         }
     }
 
-    /// The controller's settings for this configuration
-    /// (`AppCore::reset_video_sender`).
+    /// The controller's settings for this configuration.
     #[must_use]
     pub fn controller_config(&self) -> VideoSendControllerConfig {
         let target = self

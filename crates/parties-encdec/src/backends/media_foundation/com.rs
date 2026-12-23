@@ -118,8 +118,7 @@ unsafe impl<T> Send for Shared<T> {}
 unsafe impl<T> Sync for Shared<T> {}
 
 /// The first transform of `category` that turns `input` into `output`,
-/// activated, or `None` when there is none (`MFTEnumEx` and
-/// `ActivateObject` of `activates[0]`, as the C++ does).
+/// activated, or `None` when there is none (`MFTEnumEx` and `ActivateObject`).
 pub(super) fn first_transform(
     category: GUID,
     flags: MFT_ENUM_FLAG,
@@ -203,7 +202,7 @@ pub(super) fn video_type(
     build().map_err(|error| failure("MFCreateMediaType", &error))
 }
 
-/// Sets a `VT_UI4` codec property (`set_codec_u32`).
+/// Sets a `VT_UI4` codec property.
 pub(super) fn set_u32(api: &ICodecAPI, property: &GUID, value: u32) -> windows::core::Result<()> {
     let value = VARIANT::from(value);
     // SAFETY: both pointers are valid for the call.
@@ -213,7 +212,7 @@ pub(super) fn set_u32(api: &ICodecAPI, property: &GUID, value: u32) -> windows::
     }
 }
 
-/// Sets a `VT_BOOL` codec property (`set_codec_bool`).
+/// Sets a `VT_BOOL` codec property.
 pub(super) fn set_bool(api: &ICodecAPI, property: &GUID, value: bool) -> windows::core::Result<()> {
     let value = VARIANT::from(value);
     // SAFETY: both pointers are valid for the call.

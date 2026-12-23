@@ -1,8 +1,7 @@
 //! The server's per-viewer video backlog policy, and three small rate
 //! helpers.
 //!
-//! Port of `common/include/parties/video_backlog.h`. Everything here is a
-//! pure helper with no transport dependency.
+//! Everything here is a pure helper with no transport dependency.
 //!
 //! Root cause of the "slow motion" bug: video was written to a reliable
 //! QUIC stream with no accounting, so when a link carried less than the
@@ -23,71 +22,60 @@
 //!
 //! # Time
 //!
-//! `now_us` is a reading of a monotonic clock in microseconds. The C++
-//! helpers use the reading 0 for "never" and so need a clock that never
-//! yields it (`server/src/server.cpp`, `now_us`). The port keeps "never" in
-//! an `Option`, so every reading is an ordinary instant; for every reading
-//! other than 0 the decisions are the same.
+//! `now_us` is a reading of a monotonic clock in microseconds. "Never" is kept
+//! in an `Option`, so every reading is an ordinary instant.
 //!
 //! # Who calls what
 //!
-//! None of these types is thread-safe, in C++ as here. The C++ server
-//! mutates a gate only under its subscriptions lock; here the owner of the
-//! track forwarder owns the gates.
+//! None of these types is thread-safe: the owner of the track forwarder owns
+//! the gates.
 
 use parties_proto::limits::RateLimit;
 
-/// The smallest byte budget toward one viewer: 64 KiB
-/// (`VIDEO_BACKLOG_MIN_THRESHOLD_BYTES`, `video_backlog.h`). Very low rates
-/// must not degenerate into seconds of queue.
+/// The smallest byte budget toward one viewer: 64 KiB. Very low rates must not
+/// degenerate into seconds of queue.
 pub const VIDEO_BACKLOG_MIN_THRESHOLD_BYTES: i64 = 64 * 1024;
 
-/// The largest byte budget toward one viewer: 2 MiB
-/// (`VIDEO_BACKLOG_MAX_THRESHOLD_BYTES`, `video_backlog.h`). Very high
-/// rates keep a bounded queue.
+/// The largest byte budget toward one viewer: 2 MiB. Very high rates keep a
+/// bounded queue.
 pub const VIDEO_BACKLOG_MAX_THRESHOLD_BYTES: i64 = 2 * 1024 * 1024;
 
 /// The queue allowance of the two simpler forms, in seconds of the viewer's
-/// rate: 250 ms (`VIDEO_BACKLOG_QUEUE_SECONDS`, `video_backlog.h`).
+/// rate: 250 ms.
 pub const VIDEO_BACKLOG_QUEUE_SECONDS: f64 = 0.25;
 
 /// The queue allowance of the loss-aware form, in seconds of the viewer's
-/// rate: 400 ms (`VIDEO_BACKLOG_BURST_QUEUE_SECONDS`, `video_backlog.h`).
-/// It is larger because frames reach the server in clumps: the publisher's
-/// own retransmissions, the ingress reorder buffer releasing what it held.
+/// rate: 400 ms. It is larger because frames reach the server in clumps: the
+/// publisher's own retransmissions, the ingress reorder buffer releasing what
+/// it held.
 pub const VIDEO_BACKLOG_BURST_QUEUE_SECONDS: f64 = 0.4;
 
-/// The round-trip time to assume toward a viewer until the first sample,
-/// in microseconds: 50 ms (`VIDEO_BACKLOG_DEFAULT_RTT_US`,
-/// `video_backlog.h`).
+/// The round-trip time to assume toward a viewer until the first sample, in
+/// microseconds: 50 ms.
 pub const VIDEO_BACKLOG_DEFAULT_RTT_US: u32 = 50_000;
 
 /// The largest round-trip time the threshold takes into account, in
-/// microseconds: 1 s (`VIDEO_BACKLOG_MAX_RTT_US`, `video_backlog.h`).
+/// microseconds: 1 s.
 pub const VIDEO_BACKLOG_MAX_RTT_US: u32 = 1_000_000;
 
-/// How many round trips of the viewer's rate the loss-aware form allows:
-/// 2.5 (`VIDEO_BACKLOG_RTT_FACTOR`, `video_backlog.h`). A frame stays
-/// counted until its last packet is acknowledged; on a lossy path some
-/// packet of most frames is retransmitted, which costs about one more round
-/// trip, sometimes two. At 5 % loss and 300 ms RTT a single round trip
-/// would throttle a viewer whose link has room to spare.
+/// How many round trips of the viewer's rate the loss-aware form allows: 2.5.
+/// A frame stays counted until its last packet is acknowledged; on a lossy
+/// path some packet of most frames is retransmitted, which costs about one
+/// more round trip, sometimes two. At 5 % loss and 300 ms RTT a single round
+/// trip would throttle a viewer whose link has room to spare.
 pub const VIDEO_BACKLOG_RTT_FACTOR: f64 = 2.5;
 
 /// The packet loss, in permille, that adds one round trip to the loss-aware
-/// form: 30, that is 3 % (`loss_permille / 30.0` in `video_backlog.h`).
+/// form: 30, that is 3 %.
 pub const VIDEO_BACKLOG_LOSS_PERMILLE_PER_RTT: f64 = 30.0;
 
-/// The most round trips loss can add to the loss-aware form: 2
-/// (`if (loss_rtts > 2.0)` in `video_backlog.h`).
+/// The most round trips loss can add to the loss-aware form: 2.
 pub const VIDEO_BACKLOG_MAX_LOSS_RTTS: f64 = 2.0;
 
-/// The bytes `rate` sends in `window_s` seconds, truncated; 0 for a
-/// product that is not positive. A product beyond `i64` saturates (the C++
-/// conversion is undefined there).
+/// The bytes `rate` sends in `window_s` seconds, truncated; 0 for a product
+/// that is not positive. A product beyond `i64` saturates.
 const fn window_bytes(rate_bytes_per_s: f64, window_s: f64) -> i64 {
     let raw = rate_bytes_per_s * window_s;
-    // Truncation toward zero is the C++ conversion.
     if raw <= 0.0 { 0 } else { raw as i64 }
 }
 
@@ -108,9 +96,8 @@ const fn with_headroom_clamped(bytes: i64, keyframe_headroom_bytes: i64) -> i64 
     }
 }
 
-/// The byte budget toward a viewer on a link without round-trip time:
-/// `rate x 250 ms`, clamped to 64 KiB..=2 MiB (the one-argument
-/// `video_backlog_threshold_bytes`, `video_backlog.h`).
+/// The byte budget toward a viewer on a link without round-trip time: `rate x
+/// 250 ms`, clamped to 64 KiB..=2 MiB.
 ///
 /// Kept for callers and tests that model a zero-RTT link; the server uses
 /// [`video_backlog_threshold_bytes_loss_aware`].
@@ -122,10 +109,8 @@ pub const fn video_backlog_threshold_bytes(send_rate_bytes_per_s: f64) -> i64 {
     )
 }
 
-/// The byte budget toward a viewer with a round-trip term:
-/// `viewer_rate x (min_rtt + 250 ms) + keyframe headroom`, clamped to
-/// 64 KiB..=2 MiB (the three-argument `video_backlog_threshold_bytes`,
-/// `video_backlog.h`).
+/// The byte budget toward a viewer with a round-trip term: `viewer_rate x
+/// (min_rtt + 250 ms) + keyframe headroom`, clamped to 64 KiB..=2 MiB.
 ///
 /// The counter the budget is compared with also holds the bytes that are
 /// merely in flight: a frame stays counted until it is acknowledged, never
@@ -159,11 +144,8 @@ pub const fn video_backlog_threshold_bytes_rtt(
     )
 }
 
-/// The byte budget the server uses:
-/// `viewer_rate x (400 ms + (2.5 + loss round trips) x rtt) + keyframe
-/// headroom`, clamped to 64 KiB..=2 MiB (the five-argument
-/// `video_backlog_threshold_bytes`, `video_backlog.h`; called from
-/// `Server::viewer_backlog_threshold`, `server/src/server.cpp`).
+/// The byte budget the server uses: `viewer_rate x (400 ms + (2.5 + loss round
+/// trips) x rtt) + keyframe headroom`, clamped to 64 KiB..=2 MiB.
 ///
 /// `rtt` is the larger of `min_rtt_us` and half of `smoothed_rtt_us`,
 /// capped at [`VIDEO_BACKLOG_MAX_RTT_US`]. The minimum never rises (a path
@@ -175,7 +157,7 @@ pub const fn video_backlog_threshold_bytes_rtt(
 /// frames wait for a retransmission at any moment, so the round-trip term
 /// grows with it: one round trip more per 3 % of loss
 /// ([`VIDEO_BACKLOG_LOSS_PERMILLE_PER_RTT`]), at most 2 more
-/// ([`VIDEO_BACKLOG_MAX_LOSS_RTTS`]). The C++ parameter defaults to 0.
+/// ([`VIDEO_BACKLOG_MAX_LOSS_RTTS`]).
 ///
 /// The other arguments are those of [`video_backlog_threshold_bytes_rtt`].
 #[must_use]
@@ -224,22 +206,20 @@ pub enum ViewerGateDecision {
 }
 
 impl ViewerGateDecision {
-    /// Whether to forward the frame: the return value of the C++ `admit`.
+    /// Whether to forward the frame.
     #[must_use]
     pub const fn forward(self) -> bool {
         matches!(self, Self::Forward)
     }
 
-    /// Whether the caller should request a keyframe from the publisher: the
-    /// `needs_keyframe` out-parameter of the C++ `admit`.
+    /// Whether the caller should request a keyframe from the publisher.
     #[must_use]
     pub const fn needs_keyframe(self) -> bool {
         matches!(self, Self::DropAwaitingKeyframe)
     }
 }
 
-/// The forwarding gate of one viewer for one track (`ViewerVideoGate`,
-/// `video_backlog.h`).
+/// The forwarding gate of one viewer for one track.
 ///
 /// Besides the forward-or-drop decision it paces the keyframe requests made
 /// on behalf of this viewer: its own requests and the gate's recovery
@@ -262,18 +242,16 @@ pub struct ViewerVideoGate {
 }
 
 impl ViewerVideoGate {
-    /// How many frames in a row a viewer must take without a drop before
-    /// its keyframe-request backoff resets: 60
-    /// (`ViewerVideoGate::HEALTHY_FRAMES`, `video_backlog.h`).
+    /// How many frames in a row a viewer must take without a drop before its
+    /// keyframe-request backoff resets: 60.
     pub const HEALTHY_FRAMES: u32 = 60;
 
-    /// The wait after the first keyframe request of a viewer, in
-    /// microseconds: 1 s (`request_backoff_us = 1'000'000` in
-    /// `video_backlog.h`).
+    /// The wait after the first keyframe request of a viewer, in microseconds:
+    /// 1 s.
     pub const REQUEST_BACKOFF_BASE_US: i64 = 1_000_000;
 
     /// The longest wait between two keyframe requests of a viewer, in
-    /// microseconds: 4 s (`int64_t{4'000'000}` in `video_backlog.h`).
+    /// microseconds: 4 s.
     pub const REQUEST_BACKOFF_MAX_US: i64 = 4_000_000;
 
     /// A gate for a viewer that has not dropped anything.
@@ -297,9 +275,7 @@ impl ViewerVideoGate {
     /// A frame the gate admitted could not be handed to the transport, so
     /// the viewer missed it and can only resume at a keyframe.
     ///
-    /// The C++ server sets the public field `awaiting_keyframe` for this
-    /// (`Server::forward_video_frame`, `server/src/server.cpp`). As there,
-    /// the count of healthy frames is left alone.
+    /// The count of healthy frames is left alone.
     pub const fn require_keyframe(&mut self) {
         self.awaiting_keyframe = true;
     }
@@ -359,9 +335,9 @@ impl ViewerVideoGate {
     }
 }
 
-/// `std::min` of two doubles: `b` when `b < a`, else `a`. It differs from
-/// [`f64::min`] only when one side is not a number.
-fn cpp_min(a: f64, b: f64) -> f64 {
+/// `b` when `b < a`, else `a`. It differs from [`f64::min`] only when one side
+/// is not a number.
+fn min_or_first(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
@@ -372,8 +348,8 @@ fn seconds_between(earlier_us: i64, later_us: i64) -> f64 {
     later_us.saturating_sub(earlier_us) as f64 / 1e6
 }
 
-/// A token bucket (`TokenBucket`, `video_backlog.h`). The server keeps one
-/// per session to limit keyframe requests before doing any work for them.
+/// A token bucket. The server keeps one per session to limit keyframe requests
+/// before doing any work for them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TokenBucket {
     rate: f64,
@@ -384,8 +360,7 @@ pub struct TokenBucket {
 }
 
 impl Default for TokenBucket {
-    /// One token per second, a burst of one: the default-constructed C++
-    /// bucket.
+    /// One token per second, a burst of one.
     fn default() -> Self {
         Self::new(1.0, 1.0)
     }
@@ -403,10 +378,8 @@ impl TokenBucket {
         }
     }
 
-    /// A full bucket for a rate class of `parties-proto`. The C++ server
-    /// builds `TokenBucket(4.0, 4.0)` for keyframe requests
-    /// (`Server::handle_video_control`, `server/src/server.cpp`), which is
-    /// [`parties_proto::limits::RATE_KEYFRAME_REQUEST`].
+    /// A full bucket for a rate class of `parties-proto`; the one for keyframe
+    /// requests is [`parties_proto::limits::RATE_KEYFRAME_REQUEST`].
     #[must_use]
     pub fn from_rate_limit(limit: RateLimit) -> Self {
         Self::new(
@@ -422,7 +395,7 @@ impl TokenBucket {
     }
 
     /// Takes `cost` tokens at `now_us`. `false`: the bucket has fewer, and
-    /// keeps what it has. The C++ `try_take` with its second argument.
+    /// keeps what it has.
     #[must_use = "a refused request must not be served"]
     pub fn try_take_cost(&mut self, now_us: i64, cost: f64) -> bool {
         self.refill(now_us);
@@ -441,15 +414,15 @@ impl TokenBucket {
         let dt = seconds_between(last_us, now_us);
         // A clock that went backwards refills nothing and is not recorded.
         if dt > 0.0 {
-            self.tokens = cpp_min(self.burst, self.tokens + dt * self.rate);
+            self.tokens = min_or_first(self.burst, self.tokens + dt * self.rate);
             self.last_us = Some(now_us);
         }
     }
 }
 
-/// An exponentially weighted estimate of a send rate in bytes per second
-/// (`RateEstimator`, `video_backlog.h`). The server keeps one per track;
-/// the sum over a viewer's tracks feeds the backlog threshold.
+/// An exponentially weighted estimate of a send rate in bytes per second. The
+/// server keeps one per track; the sum over a viewer's tracks feeds the
+/// backlog threshold.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RateEstimator {
     window_s: f64,
@@ -461,7 +434,7 @@ pub struct RateEstimator {
 }
 
 impl Default for RateEstimator {
-    /// A window of one second: the default of the C++ constructor.
+    /// A window of one second.
     fn default() -> Self {
         Self::new(1.0)
     }
@@ -521,8 +494,8 @@ impl RateEstimator {
     }
 }
 
-/// Allows one event per interval (`Coalescer`, `video_backlog.h`). The
-/// server keeps one per track for keyframe requests to the publisher, with
+/// Allows one event per interval. The server keeps one per track for keyframe
+/// requests to the publisher, with
 /// [`crate::VIDEO_KEYFRAME_REQUEST_COOLDOWN_MS`] as the interval.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Coalescer {

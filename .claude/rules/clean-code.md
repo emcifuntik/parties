@@ -11,8 +11,8 @@ always loads.
 | File length | at most 600 lines |
 
 - Covered: `.rs`, `.wgsl`, `.hlsl`, `.ps1`, `.sh`, `.py`, `.js`, `.ts` under `crates/`, `apps/`, `fuzz/`, `scripts/`,
-  `packaging/`, `sounds/`, `.claude/`, `.github/`. Tests and build scripts count. Generated bindings, the C++ tree
-  and the rows of a table in a doc comment do not.
+  `packaging/`, `sounds/`, `.claude/`, `.github/`. Tests and build scripts count. Generated bindings and
+  the rows of a table in a doc comment do not.
 - Checked by `pwsh scripts/check-limits.ps1` (part of `pwsh scripts/gate.ps1`) and after every edit by a hook. A
   violation is a blocker in review.
 - Files over a limit when the limits came are in `scripts/limits-baseline.txt`. They may not grow: a change that

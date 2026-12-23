@@ -2,8 +2,7 @@
 //!
 //! The platform enumerates (`windows::enumerate` on Windows) into
 //! [`WindowInfo`] rows; the decisions about which rows to offer are here,
-//! pure, and tested on scripted lists. The filters are those of the C++
-//! picker (`enumerate_windows` in `client/src/windows/screen_capture.cpp`):
+//! pure, and tested on scripted lists:
 //!
 //! - an invisible window, or one DWM cloaks (a window of another virtual
 //!   desktop, a suspended UWP app), is not offered: there is nothing to see;
@@ -183,7 +182,7 @@ pub enum WindowRejection {
 ///
 /// # Errors
 ///
-/// Why it is not, the first reason in the order of the C++ checks.
+/// Why it is not: the first reason that applies.
 pub fn check_window(window: &WindowInfo, own_process_id: u32) -> Result<(), WindowRejection> {
     if !window.visible {
         return Err(WindowRejection::Invisible);
