@@ -18,6 +18,9 @@ name: Client packages
 # | One that is out | It is not built: it is offered to another share of the users, and what an earlier run left undone is finished |
 # | One that is out, and the rollout 0 | It is taken back |
 #
+# A server that an earlier run left undone comes only by "Re-run failed jobs"
+# of that run.
+#
 # Whatever compiles runs the code of hundreds of dependencies, and whatever
 # signs has the certificates. So no job does both: the ones that build have
 # no secret, and hand over what they made as artifacts of the run. In the

@@ -235,7 +235,7 @@ what it does, and what has to be set up once.
 |---|---|
 | Offer it to more users | The same again, with the same version and channel and a larger percentage. Nothing is built |
 | Take it back | The same with `0`. Clients that have it already keep it: a mistake is corrected with a higher version. The page "Releases" is not touched, and neither is the server: delete the release there by hand if nobody is to find it |
-| Go on after a failure | "Re-run failed jobs" on the page of the run, or a new run with the same version and channel. What is out is never replaced, and what another run published or took back meanwhile is not undone: the run ends and says what is out now |
+| Go on after a failure | "Re-run failed jobs" on the page of the run, or a new run with the same version and channel. When the client is out already, only "Re-run failed jobs" still brings the server: a new run and "Re-run all jobs" do not. What is out is never replaced, and what another run published or took back meanwhile is not undone: the run ends and says what is out now |
 
 A version goes to one place first. What is out on `beta` cannot be typed for `stable` later: that is another
 build, with a number of its own.
@@ -466,7 +466,8 @@ settings → Manage Actions access → Add repository, with the role Write.
 
 **Trying again.** "Re-run failed jobs" finishes what was begun, for as long as the artifacts are there, 30 days. What
 is published is not changed. A **new run** of the same version does not build and so has no server: its client is out.
-If the server of a version cannot be built at all, it comes with the next version.
+If the server of a version cannot be built at all, it comes with the next version. A new run that offers a version to
+more users waits until the run that made it is over, its server included. Taking back does not wait.
 
 **Until the cutover** GitHub refuses the tag of the server as it does the one of the client (section 5.7). Each of the
 two jobs prints its own two commands. The image needs no tag and is not concerned.

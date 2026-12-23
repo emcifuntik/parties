@@ -513,6 +513,16 @@ jobs:
             }
             Write-Host "$($program.Name) is signed by the publisher, with a time stamp"
           }
+      - id: digest
+        run: bash .github/scripts/handover.sh digest digest dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-server-windows
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      # Last, so that what runs here cannot change what was handed over.
       - name: Try it
         shell: pwsh
         run: |
@@ -524,15 +534,6 @@ jobs:
           if ((.\parties-server.exe --version) -cne "parties-server $env:VERSION") { throw 'It has another version' }
           .\partiesctl.exe --version
           .\parties-server.exe check-config --config server.toml --data-dir data
-      - id: digest
-        run: bash .github/scripts/handover.sh digest digest dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: handover-server-windows
-          path: dist/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 30
 
   # -------------------------------------------------------------------------
   # What goes onto the page "Releases", all in one place. The image goes its

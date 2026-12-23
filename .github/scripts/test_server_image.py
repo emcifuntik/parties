@@ -101,7 +101,7 @@ class Registry(http.server.BaseHTTPRequestHandler):
         if not parts:
             return self.reply(400, b"MANIFEST_BLOB_UNKNOWN")
         there.manifests[sha256(body)] = said["mediaType"], body
-        if not tag.startswith("sha256:"):
+        if not tag.startswith("sha256:") and tag not in there.stuck:
             there.tags[tag] = sha256(body)
         return self.reply(201)
 
@@ -148,6 +148,8 @@ class There:
         self.tags, self.manifests, self.blobs = {}, {}, set()
         self.tokens, self.asked, self.failures = {}, [], []
         self.is_public = self.may_write = True
+        # Tags that it says it moved, and did not.
+        self.stuck = set()
         self.uploads = f"{NAME}/blobs/uploads"
 
 
@@ -316,6 +318,11 @@ class Image(unittest.TestCase):
         self.assertEqual(set(self.there.tags), {"2.0.0"})
         self.works(self.publish("2.0.0", "stable", folder))
         self.stand(beta="2.0.0", latest="2.0.0")
+
+    def test_a_tag_that_did_not_move_is_noticed(self):
+        self.works(self.publish("2.0.0-beta.1", "beta"))
+        self.there.stuck = {"beta"}
+        self.refused(self.publish("2.0.0-beta.2", "beta"), "parties-server:beta does not stand for this version")
 
     def test_a_layer_that_does_not_arrive_publishes_nothing(self):
         self.there.failures = [(f"PUT {NAME}/blobs/uploads/7", 502)] * 40
