@@ -70,6 +70,23 @@ fn apple_is_not_asked_about_an_image_without_a_signature() {
 }
 
 #[test]
+fn an_image_is_signed_for_what_its_client_was_made_for() {
+    let signed = |identity| {
+        let command = image_signature(Path::new("Parties.dmg"), "org.x.video", identity);
+        let args = command.get_args().map(|arg| arg.to_string_lossy());
+        args.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        signed(None),
+        "--force --identifier org.x.video --sign - Parties.dmg"
+    );
+    assert_eq!(
+        signed(Some("Somebody")),
+        "--force --identifier org.x.video --timestamp --sign Somebody Parties.dmg"
+    );
+}
+
+#[test]
 fn the_credentials_are_looked_for_in_the_keychain_that_was_named() {
     let mut notary = Notary {
         profile: "release".to_owned(),
@@ -103,13 +120,14 @@ fn what_was_not_checked_is_said() {
 
 /// An executable for the processor `arch` that says `says`, whatever it
 /// is asked, and leaves the file `started` in `folder`: a stand-in for
-/// the client.
+/// the client, made for the channel `video`.
 #[cfg(target_os = "macos")]
 fn stand_in(folder: &Path, arch: &str, says: &str) -> PathBuf {
     let (source, built) = (folder.join("client.c"), folder.join("client"));
     let mark = folder.join("started");
     let code = format!(
         "#include <stdio.h>\n\
+         __attribute__((used)) const char made_for[] = \"PARTIES-MADE-FOR video\\n\";\n\
          int main(void) {{ return !fopen({mark:?}, \"w\") || puts(\"{says}\") < 0; }}\n"
     );
     fs::write(&source, code).expect("written");
@@ -199,6 +217,18 @@ fn the_system_takes_the_image_and_the_bundle_in_it() {
     let made = image(&order, None).expect("made and signed");
     assert_eq!(made.version, VersionCheck::Passed);
     let image = made.path;
+    // What the system wrote is what the release goes by.
+    let goes_to = |channel| {
+        let channel = parties_update::Channel::parse(channel).expect("a channel");
+        made_for::check_package(&image, &[channel])
+    };
+    goes_to("video").expect("made for it");
+    let refused = goes_to("stable").expect_err("refused").to_string();
+    assert!(refused.contains("made for video"), "{refused}");
+    run(Command::new("/usr/bin/codesign")
+        .arg("--verify")
+        .arg(&image))
+    .expect("a whole signature");
     let left: Vec<_> = fs::read_dir(&out)
         .expect("there")
         .map(|entry| {

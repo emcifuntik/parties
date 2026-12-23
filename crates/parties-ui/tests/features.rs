@@ -141,11 +141,26 @@ fn a_release_the_window_did_not_hear_shows_in_what_comes_next() {
     hold(&mut shell, true);
     shell.key("a");
     assert!(!shell.exists("app-features"), "so does another key");
-    // The window lost the keyboard: the shell of the window says so.
+}
+
+/// What the shell of the window says at every render, said here: a window
+/// without a system has the keyboard all the time.
+#[test]
+fn a_window_that_loses_the_keyboard_lets_go_of_the_key() {
+    let mut shell = Harness::with(page("none"));
     hold(&mut shell, true);
-    shell.model.hold_features_key(false);
+    shell.model.window_has_keyboard(true);
+    shell.pass();
+    assert!(shell.exists("app-features"), "it has it still");
+    shell.model.window_has_keyboard(false);
     shell.pass();
     assert!(!shell.exists("app-features"));
+    // Back again: the key is not down by that.
+    shell.model.window_has_keyboard(true);
+    shell.pass();
+    assert!(!shell.exists("app-features"));
+    hold(&mut shell, true);
+    assert!(shell.exists("app-features"));
 }
 
 #[test]

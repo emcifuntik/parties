@@ -1,7 +1,7 @@
 //! A feed of updates in memory, and the releases on it: signed with a key made
 //! for the test.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,10 +23,13 @@ use super::{setup, shows};
 
 pub const PLATFORM: &str = "test-platform";
 
-/// A feed in memory. Without a network it fails every request.
+/// A feed in memory. Without a network it fails every request. It knows which
+/// channels were deleted: a file of those is gone, and any other it does not
+/// have is not found.
 #[derive(Default)]
 pub struct Shelf {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
+    deleted: Mutex<BTreeSet<String>>,
     fetched: Mutex<Vec<String>>,
     offline: AtomicBool,
 }
@@ -39,7 +42,10 @@ impl Feed for Shelf {
             return Err(FeedError::Status(503));
         }
         let files = self.files.lock().expect("the files");
-        let bytes = files.get(&name).ok_or(FeedError::Status(404))?;
+        let deleted = self.deleted.lock().expect("the channels");
+        let folder = name.split('/').next().unwrap_or_default();
+        let missing = if deleted.contains(folder) { 410 } else { 404 };
+        let bytes = files.get(&name).ok_or(FeedError::Status(missing))?;
         Ok(Box::new(Cursor::new(bytes.clone())))
     }
 }
@@ -110,6 +116,8 @@ impl Releases {
         let folder = format!("{channel}/");
         let mut files = self.shelf.files.lock().expect("the files");
         files.retain(|name, _| !name.starts_with(&folder));
+        let mut deleted = self.shelf.deleted.lock().expect("the channels");
+        deleted.insert(channel.to_string());
     }
 
     pub fn offline(&self, offline: bool) {

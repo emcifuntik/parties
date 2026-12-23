@@ -360,7 +360,9 @@ on 2026-12-22 and has not decided. The proposal before it was Sparkle.
   that, built and not put to the owner one by one:** a client follows at most one
   feature, before its `stable` or `beta`; to go in and out may lead to an older
   version, never to one that cannot open the user's data; a feature that is removed
-  from the feed sends its users back to the channel they had set.
+  from the feed (the answer 410, and no other) sends its users back to the channel
+  they had set; a package says which channel its client was made for, and the release
+  command signs it for no other.
   Rules: [11](11-quality-and-release.md) section 6.
 - **The user chooses the moment.** The client downloads in the background
   and shows that an update is ready. It never restarts by itself, and asks
@@ -370,8 +372,14 @@ on 2026-12-22 and has not decided. The proposal before it was Sparkle.
 
 **Known limits.** A manifest does not expire: whoever controls the feed can
 hold clients on the version they have by serving the newest manifest those
-clients know, and they cannot give them an older one (it is dated since
-2026-12-22, and a client refuses one from before the newest it has seen). The list of
+clients know. On a channel a client has asked before, they cannot give it an older one
+(it is dated since 2026-12-22, and a client refuses one from before the newest it has
+seen). **Clients on a feature are less protected:** whoever controls the feed can say
+that the feature is gone, and offer them an old release that was signed for `stable` or
+`beta`, of a lower version too, when they have not seen a newer one there. The user still
+has to press "Restart to update", and it is never one that cannot open their data. The
+other way would be to leave people on a build nobody maintains any more; a test
+pins what is possible (`crates/parties-update/src/check/tests.rs`). The list of
 features is not signed: whoever controls the feed can hide one or name one that does not
 exist, and cannot have anything installed by it. The key is replaced by a release that is
 signed with the old key and carries the new one; if the old key is lost,

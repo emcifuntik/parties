@@ -1,6 +1,8 @@
 //! The window's own part of the updates: the key that shows "Features", the
 //! keys that open its dialog, and what of the updates is on show.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use lurq::{
     app::events::{KeyboardEvent, MouseEvent},
     core::{ElementRef, Signal},
@@ -17,6 +19,8 @@ use crate::{
 pub(super) struct UpdatesPlace {
     /// Whether the key that shows "Features" is down.
     key_held: Signal<bool>,
+    /// Whether the window has the keyboard, as far as this heard.
+    has_keyboard: AtomicBool,
     /// The button of the version row: "Check now", or "Restart to update".
     button: ElementRef,
 }
@@ -25,6 +29,7 @@ impl UpdatesPlace {
     pub(super) fn new() -> Self {
         Self {
             key_held: Signal::new(false),
+            has_keyboard: AtomicBool::new(true),
             button: ElementRef::new(),
         }
     }
@@ -84,8 +89,17 @@ impl ShellModel {
         self.inner.updates.key_held.get()
     }
 
-    /// The key that shows "Features" went down or up, or may have: the
-    /// window has no keyboard any more.
+    /// The window has the keyboard, or has it no more. A key that is held as it
+    /// goes comes up over another window, which this one does not hear: it
+    /// counts as up from then on.
+    pub fn window_has_keyboard(&self, has: bool) {
+        let had = &self.inner.updates.has_keyboard;
+        if had.swap(has, Ordering::Relaxed) && !has {
+            self.hold_features_key(false);
+        }
+    }
+
+    /// The key that shows "Features" went down or up.
     pub fn hold_features_key(&self, held: bool) {
         set_if_changed(&self.inner.updates.key_held, held);
     }

@@ -387,6 +387,7 @@ fn register_uninstall(system: &System<'_>, bundle: &Bundle<'_>) -> io::Result<()
 
 #[cfg(test)]
 mod tests {
+    use parties_update::MadeFor;
     use parties_update::bundle::pack;
 
     use super::*;
@@ -598,11 +599,10 @@ mod tests {
     fn a_package_of_something_else_is_refused() {
         let needed: [(&str, &[u8]); 3] =
             [(CLIENT_EXE, b"c"), (UNINSTALL_EXE, b"u"), (ICON_FILE, b"i")];
-        let with = |more: &'static str| {
-            let mut files = needed.to_vec();
-            files.push((more, b"x"));
-            pack(&Version::new(2, 0, 0), "p", &files).expect("packed")
+        let packed = |files: &[(&str, &[u8])]| {
+            pack(&Version::new(2, 0, 0), "p", &MadeFor::NoUpdates, files).expect("packed")
         };
+        let with = |more: &'static str| packed(&[&needed[..], &[(more, b"x")]].concat());
         let machine = Machine::new();
         assert!(put(&machine, &with("README.txt")).is_ok());
         for strange in ["version.dll", "other.exe", RECORD_FILE, "run.cmd"] {
@@ -617,9 +617,8 @@ mod tests {
         for missing in 0..needed.len() {
             let mut files = needed.to_vec();
             files.remove(missing);
-            let package = pack(&Version::new(2, 0, 0), "p", &files).expect("packed");
             assert!(matches!(
-                put(&machine, &package),
+                put(&machine, &packed(&files)),
                 Err(InstallError::Contents(_))
             ));
         }

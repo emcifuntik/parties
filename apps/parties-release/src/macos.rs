@@ -19,10 +19,11 @@
 //!
 //! The image holds the bundle beside a link to the Applications folder, for
 //! the user to pull the one onto the other. It is also the package of the
-//! feed: a client takes the bundle out of it to update itself. With an
-//! identity it is signed as well, and with a profile of `notarytool` Apple
-//! looks at it and its ticket is put into it, so that a Mac without the
-//! internet opens it too.
+//! feed: a client takes the bundle out of it to update itself. It is signed
+//! like the bundle, and the identifier in its signature says which channel the
+//! client was made for ([`parties_update::made_for`]). With a profile of
+//! `notarytool` Apple looks at it and its ticket is put into it, so that a Mac
+//! without the internet opens it too.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -30,15 +31,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use parties_update::mac::{APP, EXECUTABLE};
+use parties_update::MadeFor;
+use parties_update::mac::{APP, EXECUTABLE, image_identifier};
 
 use crate::licences::{self, NOTICES_FILE, Papers, Product};
-use crate::{ReleaseError, file, source_root};
+use crate::{ReleaseError, file, made_for, source_root};
 
 mod client;
+mod signature;
 
 pub use client::VersionCheck;
 use client::{Processor, ask_version};
+pub(crate) use signature::identifier;
 
 /// The version of the workspace.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -131,11 +135,12 @@ pub fn image(order: &Order, notarise_with: Option<&Notary>) -> Result<Outcome, R
     let written = write_image(&made.app, &shown, &image);
     remove(&shown)?;
     written?;
-    if let Some(identity) = &order.sign_with {
-        run(Command::new("/usr/bin/codesign")
-            .args(["--force", "--timestamp", "--sign", identity])
-            .arg(&image))?;
-    }
+    let says = image_identifier(&made.made_for);
+    run(&mut image_signature(
+        &image,
+        &says,
+        order.sign_with.as_deref(),
+    ))?;
     if let Some(notary) = notarise_with {
         // It also ends well when Apple refused: its last words say which.
         let said = run(&mut submission(&image, notary))?;
@@ -148,6 +153,13 @@ pub fn image(order: &Order, notarise_with: Option<&Notary>) -> Result<Outcome, R
         run(Command::new("/usr/bin/xcrun")
             .args(["stapler", "staple"])
             .arg(&image))?;
+    }
+    // Whoever signs the release goes by it, on any system.
+    if identifier(&fs::read(&image).map_err(file(&image))?) != Some(&says) {
+        return Err(ReleaseError::refused(format!(
+            "the signature of {} cannot be read back",
+            image.display()
+        )));
     }
     for (name, bill) in &made.papers.boms {
         let path = order.out.join(name);
@@ -177,6 +189,18 @@ fn write_image(app: &Path, shown: &Path, image: &Path) -> Result<(), ReleaseErro
     Ok(())
 }
 
+/// What signs `image` under the name `identifier`: with an identity of the
+/// keychain, or for this machine only.
+fn image_signature(image: &Path, identifier: &str, identity: Option<&str>) -> Command {
+    let mut command = Command::new("/usr/bin/codesign");
+    command.args(["--force", "--identifier", identifier]);
+    if identity.is_some() {
+        command.arg("--timestamp");
+    }
+    command.args(["--sign", identity.unwrap_or("-")]).arg(image);
+    command
+}
+
 /// What has Apple look at `image` and waits for the answer.
 fn submission(image: &Path, notary: &Notary) -> Command {
     let mut command = Command::new("/usr/bin/xcrun");
@@ -200,6 +224,7 @@ fn accepted(said: &str) -> bool {
 struct Made {
     app: PathBuf,
     version: VersionCheck,
+    made_for: MadeFor,
     processor: Processor,
     papers: Papers,
 }
@@ -217,6 +242,7 @@ fn make(order: &Order) -> Result<Made, ReleaseError> {
             order.binary.display()
         ))
     })?;
+    let made_for = made_for::of_client(&order.binary, &binary)?;
     let version = if order.do_not_start {
         VersionCheck::NotStarted
     } else {
@@ -230,6 +256,7 @@ fn make(order: &Order) -> Result<Made, ReleaseError> {
     Ok(Made {
         app,
         version,
+        made_for,
         processor,
         papers,
     })

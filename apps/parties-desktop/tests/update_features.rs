@@ -119,7 +119,7 @@ async fn a_client_goes_back_from_a_feature_that_was_removed_and_says_so_once() {
     model.dispatch(Command::FollowFeature(name("video")));
     shows_update(&shell, &UpdateState::UpToDate).await;
 
-    // A feed that does not answer is no feed without the feature.
+    // A feed that does not answer has not said that the feature is gone.
     releases.offline(true);
     model.dispatch(Command::CheckForUpdates);
     shows_update(&shell, &UpdateState::Failed).await;
@@ -211,10 +211,13 @@ async fn the_dialog_lists_the_features_with_a_build_for_this_system() {
     };
     let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
     assert_eq!(names, ["video"]);
-    // The list alone installs nothing: the feature has no manifest here,
-    // and one that is not there is one that was removed.
+    // The list alone installs nothing: the feature has no manifest here.
+    // That it is not found is a failure, and not the end of the feature.
     model.dispatch(Command::FollowFeature(name("video")));
-    until("the manifest", || releases.asked_for("video/manifest") > 0).await;
+    shows_update(&shell, &UpdateState::Failed).await;
+    assert_eq!(updates(&model.snapshot()).feature, Some(name("video")));
+    releases.delete(&feature("video"));
+    model.dispatch(Command::CheckForUpdates);
     shows_update(&shell, &UpdateState::UpToDate).await;
     settled(&shell).await;
     assert_eq!(updates(&model.snapshot()).feature, None);

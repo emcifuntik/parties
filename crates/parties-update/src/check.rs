@@ -17,8 +17,8 @@ pub enum CheckError {
     /// The feed.
     #[error(transparent)]
     Feed(#[from] FeedError),
-    /// The feed does not have the feature that was asked for: it was
-    /// deleted. Its users go back to `stable` or `beta`
+    /// The feed says that the feature that was asked for was there and is
+    /// gone: it was deleted. Its users go back to `stable` or `beta`
     /// ([`crate::channel::Follows::without_feature`]).
     #[error("the feature {0} is not on the feed any more")]
     FeatureGone(FeatureName),
@@ -72,8 +72,9 @@ impl Checker<'_> {
     /// `downloading` is told the version that is being fetched, again and
     /// again while its bytes arrive; when it says `false` the check stops.
     ///
-    /// `stable` and `beta` are never gone: a feed that does not have them is
-    /// in trouble, as with every other failure.
+    /// Only the word that a feature is gone makes it so
+    /// ([`FeedError::is_gone`]). `stable` and `beta` never are: a feed that
+    /// does not have them is in trouble, as with every other failure.
     ///
     /// A version that was offered before and is no longer (the release was
     /// taken back) leaves the disk.
@@ -90,7 +91,7 @@ impl Checker<'_> {
             Ok(file) => file,
             Err(error) => {
                 return Err(match channel {
-                    Channel::Feature(name) if error.is_missing() => {
+                    Channel::Feature(name) if error.is_gone() => {
                         CheckError::FeatureGone(name.clone())
                     }
                     _ => error.into(),

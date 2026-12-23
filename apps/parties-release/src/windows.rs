@@ -30,7 +30,7 @@ use parties_update::{UpdateConfig, Version};
 
 use crate::feed::package_name;
 use crate::licences::{self, NOTICES_FILE, Product};
-use crate::{ReleaseError, cargo, file, source_root};
+use crate::{ReleaseError, cargo, file, made_for, source_root};
 
 mod signature;
 
@@ -245,11 +245,14 @@ fn pack_programs(build: &Build, folder: &Path, out: &Path) -> Result<PathBuf, Re
         .into_iter()
         .map(|name| Ok((read(&folder.join(&name))?, name)))
         .collect::<Result<Vec<_>, ReleaseError>>()?;
+    let client = folder.join(CLIENT_EXE);
+    let client_bytes = read(&client)?;
     let package = pack(
         &version,
         PLATFORM,
+        &made_for::of_client(&client, &client_bytes)?,
         &[
-            (CLIENT_EXE, &read(&folder.join(CLIENT_EXE))?),
+            (CLIENT_EXE, &client_bytes),
             (UNINSTALL_EXE, &read(&folder.join(UNINSTALL_EXE))?),
             (
                 ICON_FILE,

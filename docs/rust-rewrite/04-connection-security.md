@@ -414,10 +414,17 @@ reaches every user at once.
   the developer team.
 - Downloads are HTTPS from an allow-listed host; version downgrades are
   refused, and so is a manifest that was signed before one the client has
-  seen on that channel. The one exception is the user's own: who goes into a
-  feature or out of it gets the version that is there, signed for that channel
-  like any other ([11](11-quality-and-release.md) section 6). The feed cannot
-  bring it about, and no version is offered that cannot open the data that is here.
+  seen on that channel. The one exception is a client that goes into a
+  feature or out of it: it is offered the version that is there, signed for that
+  channel like any other ([11](11-quality-and-release.md) section 6). No version
+  is offered that cannot open the data that is here.
+- **Accepted limit (decision D-17).** Going into a feature is always the user's
+  choice, and going out of it is not: a client also leaves a feature when the feed
+  says that it is gone. Whoever controls the feed can say so of any feature, and
+  then serve an old release that was once signed for `stable` or `beta`, with a hole
+  that is known by now. A client that has never seen a newer manifest on that channel
+  cannot tell, and offers it. It is not installed before the user presses "Restart to
+  update". Clients that are not on a feature are not reached this way.
 - The list of features to choose from is not signed. It is read with a strict form
   and bounds, and decides nothing about what is installed.
 - The server binary and container image are signed and ship with checksums

@@ -13,10 +13,10 @@
 //!
 //! # A feature that was removed
 //!
-//! The feed says that it does not have the feature the client follows: the
-//! client follows `stable` or `beta` again, tells the window, which says so
-//! and keeps it, and looks there at once. A feed that fails in any other way
-//! changes nothing of what is followed.
+//! The feed says that the feature the client follows is gone: the client
+//! follows `stable` or `beta` again, tells the window, which says so and keeps
+//! it, and looks there at once. A feed that fails in any other way, or does
+//! not know the feature, changes nothing of what is followed.
 //!
 //! # It never restarts by itself
 //!
@@ -48,6 +48,7 @@ use parties_update::check::{CheckError, Checker, Found};
 use parties_update::choice::Installation;
 use parties_update::features::{self, Feature};
 use parties_update::feed::{Feed, HttpsFeed};
+use parties_update::made_for::{MARK_LEN, mark};
 use parties_update::manifest::PLATFORM;
 use parties_update::staging::{StageError, Staged, Staging};
 use parties_update::{Channel, FeatureName, Follows, ReleaseKey, UpdateConfig, Version};
@@ -67,6 +68,17 @@ pub const SETUP_LOG: &str = "setup.log";
 
 /// The age from which a manifest is mentioned in the log.
 const OLD_MANIFEST: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+
+/// What this client was made for, in its executable for whoever packs it
+/// ([`parties_update::made_for`]). Nothing here reads it: `used` and the
+/// reference in [`UpdateSetup::of_this_build`] keep the compiler and the
+/// linker from leaving it out.
+#[used]
+static MADE_FOR: [u8; MARK_LEN] = mark(
+    option_env!("PARTIES_UPDATE_FEED"),
+    option_env!("PARTIES_UPDATE_KEY"),
+    option_env!("PARTIES_UPDATE_CHANNEL"),
+);
 
 /// When checks run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +145,7 @@ impl UpdateSetup {
     /// not replace what is installed.
     #[must_use]
     pub fn of_this_build(executable: Option<&Path>, may_register: bool) -> Option<Self> {
+        core::hint::black_box(&MADE_FOR);
         let config = UpdateConfig::read(
             option_env!("PARTIES_UPDATE_FEED"),
             option_env!("PARTIES_UPDATE_KEY"),
@@ -429,7 +442,7 @@ impl Updater {
         true
     }
 
-    /// The feature of `channel` is not on the feed: the client follows
+    /// The feature of `channel` is gone from the feed: the client follows
     /// `stable` or `beta` again, and looks there at once. Not when the user
     /// left it meanwhile.
     fn leave_removed(&self, feature: FeatureName, channel: &Channel) {
@@ -507,8 +520,8 @@ impl Updater {
         let update = Update {
             package: locked.path(),
             version: &staged.version,
-            // Only a feature leads to an older version, and then it is what
-            // the user asked for.
+            // Only the way into a feature or out of it leads to an older
+            // version, and the user has just asked for it to be installed.
             allow_older: staged.version < self.setup.version,
             publisher: self.setup.publisher.as_deref(),
             downloads: self.staging.root(),

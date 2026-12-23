@@ -16,7 +16,7 @@ use crate::names;
 /// The longest name of a feature, in bytes.
 pub const MAX_FEATURE_NAME_LEN: usize = 32;
 
-const STABLE: &str = "stable";
+pub(crate) const STABLE: &str = "stable";
 const BETA: &str = "beta";
 
 /// Words that are something else in the addresses of the service the feed
@@ -99,6 +99,14 @@ impl Channel {
     #[must_use]
     pub const fn is_feature(&self) -> bool {
         matches!(self, Self::Feature(_))
+    }
+
+    /// Whether a client that was made for this channel is the client of
+    /// `other` too, at another time at most. `stable` and `beta` are one
+    /// client; every feature is a build of its own.
+    #[must_use]
+    pub fn is_same_build(&self, other: &Self) -> bool {
+        self == other || !(self.is_feature() || other.is_feature())
     }
 }
 

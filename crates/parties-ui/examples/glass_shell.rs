@@ -22,24 +22,20 @@
 //! - `--page <name>`: the page Settings is on: profile, keys,
 //!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications,
 //!   appearance or storage. It implies `--view settings`.
-//! - `--parties <n>`: Home with that many saved parties (the four of the
-//!   design, then made-up ones), to see the list with many: 7, 12, 40. It
-//!   implies `--view home`.
+//! - `--parties <n>`: Home with that many saved parties (the four of the design, then made-up ones),
+//!   to see the list with many: 7, 12, 40. It implies `--view home`.
 //! - `--party-page <name>`: open the settings of the party on a page:
 //!   overview, channels, roles, members, join-codes, bans or audit-log, each
 //!   as its frame of the design draws it.
 //! - `--menu stream|presence`: start with that menu open above the voice block.
 //! - `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code-ask|join-code|kick`:
-//!   start with the menu of the party or of a channel open, with the card
-//!   of a member, or with one of the small dialogs: a new voice room, a new text channel, a new name for a room,
-//!   the join code the menu creates, the question before a kick.
+//!   start with the menu of the party or of a channel open, with the card of a member, or with one of the small
+//!   dialogs: a new voice room, a new text channel, a new name for a room, the join code, the question before a kick.
 //! - `--open join`: start with the join dialog open and its field empty,
 //!   as the button of Home's "Add a party" opens it (with `--view home`).
-//! - `--open diagnostics|share-diagnostics|overlay`: start with the
-//!   diagnostics on show, on the numbers of a made-up evening: the card
-//!   of the stream the user watches (ivan's screen), the card of the
-//!   user's own screen share over the tiles of the room, or the overlay
-//!   that shows the session as a whole. The overlay goes with any view.
+//! - `--open diagnostics|share-diagnostics|overlay`: start with the diagnostics on show, on made-up numbers:
+//!   the card of the stream the user watches (ivan's screen), the card of the user's own screen share over
+//!   the tiles of the room, or the overlay that shows the session as a whole. The overlay goes with any view.
 //! - `--open updates-<state>`: a client with an updater, in a state of `fixtures::app::show_updates`.
 //! - `--record <dir>`: record frames of the window into `<dir>` and
 //!   exit: `frame-00.png` and so on, and `sheet.png`, all of them side by
@@ -212,6 +208,9 @@ impl Component for Harness {
             // pending and the frames that show them have been drawn, then
             // close when the file is there.
             let window = ctx.window();
+            // The window opens without the keyboard, and lets go of a key
+            // that `--open updates-held` holds: it is held again then.
+            let (model, held) = (props.model.clone(), props.model.features_key_held());
             let started = Instant::now();
             let stage = Mutex::new(CaptureStage::Settling);
             let poll = ctx.create_interval(CAPTURE_POLL, move || {
@@ -222,6 +221,7 @@ impl Component for Harness {
                     CaptureStage::Settling => {
                         let decoded = lurq::images::wait_for_decoded_images(Duration::ZERO);
                         if decoded && started.elapsed() >= CAPTURE_AFTER {
+                            model.hold_features_key(held);
                             *stage = CaptureStage::Decoded(Instant::now());
                         }
                     }

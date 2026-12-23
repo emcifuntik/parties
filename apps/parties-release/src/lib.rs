@@ -19,6 +19,9 @@ pub mod feed;
 pub mod key;
 pub mod licences;
 pub mod macos;
+mod made_for;
+#[cfg(test)]
+mod testing;
 pub mod windows;
 
 use std::path::{Path, PathBuf};

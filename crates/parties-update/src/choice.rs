@@ -64,27 +64,25 @@ pub enum Decision<'a> {
     Update(&'a Package),
 }
 
-/// Whether a client made for `build` that takes a release of `channel`
-/// becomes another build, and not only a newer one: into a feature, out of
-/// one, or from one to another. `stable` and `beta` are the same client at
-/// two times.
-fn changes_build(build: &Channel, channel: &Channel) -> bool {
-    build != channel && (build.is_feature() || channel.is_feature())
-}
-
 /// Decides what `manifest` means for `installation`, which follows the
 /// channel of the manifest.
 ///
 /// | The step | Offered |
 /// |---|---|
 /// | Within a channel, or between `stable` and `beta` | Only a newer version, whoever signed an older one |
-/// | Into a feature, or out of one | What is there now, whatever its version: the user asked for that build |
+/// | Into a feature, or out of one | What is there now, whatever its version: it is another build |
 ///
 /// In both, nothing that could not open the data that is here.
+///
+/// The second row holds until a build of the channel runs, also for the very
+/// version that runs: two builds may have one version, and which of them is
+/// here is known by its channel alone. That a package is of the channel it is
+/// offered on, and so ends it, is for the release command to see to
+/// ([`crate::made_for`]).
 #[must_use]
 pub fn decide<'a>(manifest: &'a Manifest, installation: &Installation) -> Decision<'a> {
-    let changes_build = changes_build(&installation.build, &manifest.channel);
-    if manifest.version <= installation.version && !changes_build {
+    let same_build = installation.build.is_same_build(&manifest.channel);
+    if manifest.version <= installation.version && same_build {
         return Decision::NotNewer;
     }
     let Some(package) = manifest

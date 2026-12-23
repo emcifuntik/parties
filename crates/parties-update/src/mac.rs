@@ -12,6 +12,9 @@ use std::path::{Component, Path};
 
 use semver::Version;
 
+use crate::channel::Channel;
+use crate::made_for::MadeFor;
+
 /// The bundle, in the disk image and in the folder it is made in. The user
 /// may give theirs another name.
 pub const APP: &str = "Parties.app";
@@ -19,6 +22,9 @@ pub const APP: &str = "Parties.app";
 pub const EXECUTABLE: &str = "parties";
 /// The identifier of the bundle (`CFBundleIdentifier`).
 pub const IDENTIFIER: &str = "org.parties.client";
+
+/// What the identifier in the signature of a disk image begins with.
+const IMAGE_IDENTIFIER: &str = "org.parties.client.image";
 
 /// The folder in the path of a bundle that the system runs from a copy only
 /// it can see, because the user started it where the download put it.
@@ -42,6 +48,27 @@ pub fn app_of(executable: &Path) -> Option<&Path> {
         .components()
         .any(|part| part == Component::Normal(TRANSLOCATED.as_ref()));
     (is_client && !translocated).then_some(app)
+}
+
+/// The identifier in the signature of the disk image with a client that was
+/// made for `made_for`. What is in an image can be read on a Mac alone, its
+/// signature everywhere; and what a signature says of an image cannot be
+/// exchanged without it.
+#[must_use]
+pub fn image_identifier(made_for: &MadeFor) -> String {
+    match made_for {
+        MadeFor::Channel(channel) => format!("{IMAGE_IDENTIFIER}.{channel}"),
+        MadeFor::NoUpdates => IMAGE_IDENTIFIER.to_owned(),
+    }
+}
+
+/// Reads an [`image_identifier`].
+#[must_use]
+pub fn image_made_for(identifier: &str) -> Option<MadeFor> {
+    match identifier.strip_prefix(IMAGE_IDENTIFIER)? {
+        "" => Some(MadeFor::NoUpdates),
+        rest => Channel::parse(rest.strip_prefix('.')?).map(MadeFor::Channel),
+    }
 }
 
 /// The requirement a bundle meets that is the client of `version`.
@@ -129,6 +156,30 @@ mod tests {
             r#"info[CFBundleShortVersionString] = "2.1.0-beta.1""#,
         ];
         assert_eq!(client_requirement(&version), expected.join(" and "));
+    }
+
+    #[test]
+    fn an_image_says_what_its_client_was_made_for() {
+        for (made_for, identifier) in [
+            ("stable", "org.parties.client.image.stable"),
+            ("new-mixer", "org.parties.client.image.new-mixer"),
+            ("-", "org.parties.client.image"),
+        ] {
+            let made_for = MadeFor::parse(made_for).expect("said");
+            assert_eq!(image_identifier(&made_for), identifier);
+            assert_eq!(image_made_for(identifier), Some(made_for));
+        }
+        for other in [
+            // What `codesign` makes of the name of the file by itself.
+            "Parties-2.0.1-macos-arm64",
+            "org.parties.client",
+            "org.parties.client.image.",
+            "org.parties.client.image.-",
+            "org.parties.client.image.Beta",
+            "org.parties.client.images.beta",
+        ] {
+            assert_eq!(image_made_for(other), None, "{other}");
+        }
     }
 
     #[test]

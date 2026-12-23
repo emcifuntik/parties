@@ -144,17 +144,14 @@ fn read_platforms(text: &str) -> Option<Vec<String>> {
     good.then(|| platforms.into_iter().map(str::to_owned).collect())
 }
 
-/// Fetches the list of `feed`. A feed without one has no features. Blocks.
+/// Fetches the list of `feed`. Blocks. One that is not there is a failure
+/// like any other: a feed without features says so in its list.
 ///
 /// # Errors
 ///
 /// A [`FeaturesError`].
 pub fn fetch(feed: &dyn Feed) -> Result<Vec<Feature>, FeaturesError> {
-    match read_small(feed, FeedFile::Features, MAX_FEATURES_LEN) {
-        Ok(file) => read(&file),
-        Err(error) if error.is_missing() => Ok(Vec::new()),
-        Err(error) => Err(error.into()),
-    }
+    read(&read_small(feed, FeedFile::Features, MAX_FEATURES_LEN)?)
 }
 
 #[cfg(test)]
@@ -282,28 +279,27 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_without_a_list_has_no_features_and_a_broken_one_says_so() {
+    fn a_feed_without_a_good_list_says_so() {
         struct Says(u16);
         impl Feed for Says {
             fn open(&self, file: FeedFile<'_>) -> Result<Box<dyn std::io::Read + Send>, FeedError> {
                 assert_eq!(file.path().as_deref(), Some("features"));
                 match self.0 {
-                    200 => Ok(Box::new(&b"nonsense"[..])),
+                    200 => Ok(Box::new(MAGIC.as_bytes())),
+                    203 => Ok(Box::new(&b"nonsense"[..])),
                     status => Err(FeedError::Status(status)),
                 }
             }
         }
-        for status in [404, 410] {
-            assert_eq!(fetch(&Says(status)).expect("none"), []);
-        }
-        for status in [302, 403, 500, 503] {
+        assert_eq!(fetch(&Says(200)).expect("a list"), []);
+        for status in [302, 403, 404, 410, 500, 503] {
             let failed = fetch(&Says(status));
             assert!(
                 matches!(failed, Err(FeaturesError::Feed(FeedError::Status(said))) if said == status)
             );
         }
         assert!(matches!(
-            fetch(&Says(200)),
+            fetch(&Says(203)),
             Err(FeaturesError::Malformed(_))
         ));
     }

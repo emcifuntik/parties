@@ -40,7 +40,9 @@ pub fn features() -> Seeds {
 pub fn packages() -> Seeds {
     let version = parties_update::Version::new(2, 0, 1);
     let pack = |files: &[(&str, &[u8])]| {
-        parties_update::bundle::pack(&version, "windows-x86_64", files).expect("a package")
+        let made_for = parties_update::MadeFor::NoUpdates;
+        parties_update::bundle::pack(&version, "windows-x86_64", &made_for, files)
+            .expect("a package")
     };
     vec![
         pack(&[("LICENSE.txt", b"MIT")]),

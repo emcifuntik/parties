@@ -24,7 +24,7 @@ use parties_update::manifest::{MAX_MANIFEST_LEN, MAX_PACKAGE_LEN};
 use parties_update::{Channel, Manifest, Package, ReleaseKey, ReleaseSecret, SignedAt, Version};
 use sha2::{Digest as _, Sha256};
 
-use crate::{ReleaseError, file};
+use crate::{ReleaseError, file, made_for};
 
 /// What there is to say about a release beside its packages.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,13 +42,6 @@ impl Terms {
     fn check(&self, version: &Version) -> Result<(), ReleaseError> {
         if self.channels.is_empty() {
             return Err(ReleaseError::refused("name a channel"));
-        }
-        // A client is made for one channel. One of another build that takes
-        // a feature would be offered it again and again.
-        if self.channels.len() > 1 && self.channels.iter().any(Channel::is_feature) {
-            return Err(ReleaseError::refused(
-                "a feature goes to its own channel alone: its client is made for that one",
-            ));
         }
         if self.channels.contains(&Channel::Stable) && !version.pre.is_empty() {
             return Err(ReleaseError::refused(format!(
@@ -164,6 +157,9 @@ pub fn sign(
 ) -> Result<Vec<PathBuf>, ReleaseError> {
     let (version, listed) = list(packages)?;
     terms.check(&version)?;
+    for package in packages {
+        made_for::check_package(package, &terms.channels)?;
+    }
     // Everything is made before anything is written.
     let mut sealed = Vec::new();
     for channel in &terms.channels {
@@ -277,8 +273,9 @@ fn channels_in(folder: &Path) -> Result<Vec<Channel>, ReleaseError> {
 
 /// Checks a feed on the disk as clients will: the manifest of every
 /// channel there is signed by `key` and for that channel, and every package
-/// it names is beside it with its size and its digest. Returns what it
-/// found, in lines.
+/// it names is beside it with its size and its digest. And what no client can
+/// know: that each was made for the channel it is on. Returns what it found,
+/// in lines.
 ///
 /// # Errors
 ///
@@ -312,6 +309,7 @@ pub fn verify(key: &ReleaseKey, folder: &Path) -> Result<Vec<String>, ReleaseErr
                     path.display()
                 )));
             }
+            made_for::check_package(&path, std::slice::from_ref(&channel))?;
             found.push(format!(
                 "{}: {} for {} to {} % ({}, {size} bytes), opens data {}, signed {}",
                 channel,

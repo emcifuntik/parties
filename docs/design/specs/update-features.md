@@ -1,10 +1,9 @@
 # Features: test builds in the settings
 
 Source: **no frame in `design.pen`**. Pencil was not running on 2026-12-23, and
-starting it would have opened a window. This spec is made from the components
-of `crates/parties-ui` alone; nothing in it was drawn or looked at. The widths
-and line counts below are estimates; the heights are sums of the sizes in the
-code.
+starting it would have opened a window. This spec was made from the components
+of `crates/parties-ui` alone, and corrected on the same day after the built window
+was looked at in pictures. The places that changed say so with "**built:**".
 
 Brief: a button "Features" in the "Updates" card, drawn only while Ctrl
 (Command on a Mac) is held, and the dialog it opens: a list of test builds, of
@@ -107,11 +106,14 @@ feature-<name>             control(tokens) as Button, surfaced!, fill, 52 high,
 +- Column                  flex 1, spacing 2
 |  +- text Label, text                  "video"                    id feature-<name>-name
 |  +- Row                  fill
-|     +- excerpt Caption, text_muted    "2.1.0-video.3"            id feature-<name>-version
-|     +- fixed Caption, text_muted      " · 3 hours ago"           id feature-<name>-when
+|     +- excerpt Caption, text_secondary  "2.1.0-video.3"          id feature-<name>-version
+|     +- fixed Caption, text_secondary    " · 3 hours ago"         id feature-<name>-when
 +- icon Check 14, accent   only in the row that is followed
 ```
 
+- **built:** the second line is `text_secondary`, not the `text_muted` of `mode_card`:
+  on the lit and on the hovered row `text_muted` had a contrast of 4.44 to 4.49 in
+  Smoke and Honey, under the 4.5 the client keeps.
 - The rows are a `Column` with spacing 6 and `.arrows()`.
 - When room is short the version gives way and ends in an ellipsis; the time
   stays whole. The card shows the whole version once the feature is chosen.
@@ -293,7 +295,8 @@ The version row keeps its sentences and its button. With a feature:
   before it: nothing is installed until the user presses "Restart to update".
 - A press on the row that is followed already closes the dialog and changes
   nothing else.
-- What another channel had ready to install is not offered any more.
+- What another channel had ready to install is not offered any more: the card says
+  "Looking for updates." at once, and the chip in the title bar goes.
 - A press on Stable or Beta leaves the feature, **also when it is the ordinary
   channel that is kept underneath**: neither of them is marked, so a press on
   either must do something.
@@ -308,7 +311,7 @@ out is the command that closes it. None of them changes what is followed.
 
 | Where | Key | What it does |
 |---|---|---|
-| The page, key held | **Ctrl + F** (Cmd + F on a Mac) | Presses "Features", wherever the focus is on the page |
+| The page, key held | **Ctrl + F** (Cmd + F on a Mac) | Presses "Features", wherever the focus is on the page but in a text field |
 | The page, key held | Tab, then Space or Enter | Reaches the button too. It is the last stop of the card, after "Check now" |
 | The dialog | Up, Down, Home, End, Page Up, Page Down | Through the rows; a row that gets the focus scrolls into view |
 | | Enter, Space | Chooses the row |
@@ -323,10 +326,9 @@ out is the command that closes it. None of them changes what is followed.
   put on the same keys goes first.
 - The dialog opened by a key starts on the followed row, or on the first one. While
   it loads, only "Close" can have the focus; when the rows arrive the focus moves to
-  the list, and after a failure to "Try again". The dialog layer does this by itself
-  if the states have different names (`features-looking`, `features`,
-  `features-none`, `features-failed`), as the prompts do. "Try again" needs
-  `autofocus`.
+  the list, and after a failure to "Try again". **built:** the dialog moves the focus
+  itself when the state changes. The dialog layer does it only as it opens: when the
+  rows arrived the focus stayed on "Close".
 - The dialog opened by the mouse shows no ring; the first Tab brings the focus to the
   same place (section 6.7 of document 08).
 - As a dialog that a key opened closes, the focus goes back to "Features" if the
@@ -364,9 +366,13 @@ long ("2.1.0-" + 32 letters + ".12"). Three places that exist were made for
   "Parties <version> · protocol 2.0" would push its label out. The value has to give
   way: it wraps (`paragraph`, still `TextRole::Code`) and is not cut, because a bug
   report quotes it whole. With an ordinary version it stays on one line, as today.
+  **built:** the value is at most 250 px wide; without a bound it squeezed its label.
 - **The chip in the title bar**, "Update <version> is ready": the text may be cut, the
-  button "Restart to update" and the window's buttons may not.
+  button "Restart to update" and the window's buttons may not. **built:** 8 px stay free
+  in front of the chip, which touched the switcher otherwise.
 - **"Version <version>"** in the card is one line and gives way already.
+- **Stable and Beta** (**built:**) have the 104 px of today as their least width, not as
+  their width: a longer word in another language was cut.
 
 ## Commands
 
@@ -402,14 +408,9 @@ a change spoken (a live region), and in this client names and roles are only in 
 build with the feature `mcp` (document 08, section 6.7). The names and roles above can
 be set today; the announcements cannot.
 
-## Open questions
+## Answered questions
 
-None changes the layout.
-
-1. The list needs, for each feature: name, version, time of publishing, and whether
-   there is a build for this system. If the service cannot say the last one, a
-   feature that has only a Windows build is offered on a Mac, and the card needs one
-   more sentence. Can the service say it?
-2. The brief has no keyboard way for a Mac that works, because Cmd + Tab is the
-   system's. Ctrl + F and Cmd + F are proposed here for both systems. Is that all
-   right with the owner?
+1. The list says for each feature which systems it has a build for, and the dialog shows
+   only those with one for this system.
+2. Ctrl + F, and Cmd + F on a Mac, open the dialog from the page with the Updates card,
+   while no text field has the focus.

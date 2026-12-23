@@ -12,6 +12,9 @@ use parties_update::choice::{Installation, RolloutId};
 use parties_update::feed::{Feed, FeedError, FeedFile};
 use parties_update::staging::Staging;
 
+#[path = "../src/testing.rs"]
+mod testing;
+
 /// The folder on the disk as a server hands it out.
 struct Folder(PathBuf);
 
@@ -23,6 +26,11 @@ impl Feed for Folder {
             Err(_) => Err(FeedError::Status(404)),
         }
     }
+}
+
+/// The package of a version for a platform.
+fn bytes_of(version: &str, platform: &str, end: &str, channel: &str) -> Vec<u8> {
+    testing::package(end, &format!("{version} for {platform}"), channel)
 }
 
 fn run(args: &[OsString]) -> String {
@@ -57,7 +65,7 @@ fn a_client_takes_what_the_release_command_wrote() {
             let package = temp
                 .path()
                 .join(format!("Parties-{version}-{platform}{end}"));
-            fs::write(&package, format!("{version} for {platform}")).expect("written");
+            fs::write(&package, bytes_of(version, platform, end, channel)).expect("written");
             args.push(package.into());
         }
         run(&args);
@@ -66,7 +74,7 @@ fn a_client_takes_what_the_release_command_wrote() {
     let feed = Folder(out);
     let key = key::read(&secret).expect("the key").public();
     for (channel, version) in [("stable", "2.0.1"), ("new-mixer", "2.1.0-rc.1")] {
-        for (platform, _) in platforms {
+        for (platform, end) in platforms {
             let staging = Staging::new(temp.path().join(format!("updates-{channel}-{platform}")));
             let installation = |data| Installation {
                 version: parties_update::Version::new(2, 0, 0),
@@ -89,8 +97,8 @@ fn a_client_takes_what_the_release_command_wrote() {
                 panic!("{channel} for {platform}");
             };
             assert_eq!(
-                fs::read_to_string(staged.path()).expect("there"),
-                format!("{version} for {platform}")
+                fs::read(staged.path()).expect("there"),
+                bytes_of(version, platform, end, channel)
             );
             assert!(matches!(check(4), Found::DataTooNew(_)));
         }

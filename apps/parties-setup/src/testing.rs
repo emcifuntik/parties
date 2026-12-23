@@ -8,11 +8,11 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use parties_update::Version;
 use parties_update::bundle::{Bundle, pack};
 use parties_update::desktop::{
     CLIENT_EXE, ICON_FILE, Record, SHORTCUT_FILE, UNINSTALL_EXE, UPDATES_DIR,
 };
+use parties_update::{MadeFor, Version};
 
 use crate::install::install;
 use crate::run::Talk;
@@ -39,7 +39,7 @@ pub fn package_with(version: &str, more: &[&str]) -> Vec<u8> {
     ];
     files.extend(more.iter().map(|name| (*name, &b"more"[..])));
     let version: Version = version.parse().expect("a version");
-    pack(&version, "windows-x86_64", &files).expect("packed")
+    pack(&version, "windows-x86_64", &MadeFor::NoUpdates, &files).expect("packed")
 }
 
 /// A registry in memory.

@@ -196,6 +196,34 @@ fn a_feature_goes_first_and_either_channel_leaves_it() {
 }
 
 #[test]
+fn what_another_channel_had_ready_is_not_offered_any_more() {
+    let ready = || Told::State(UpdateState::Ready("2.0.1".to_owned()));
+    let stable = Command::SetUpdateChannel(UpdateChannel::Stable);
+    let mut sources = sources(Vec::new());
+    let mut view = on_page(Channel::Stable);
+    // The channel that is followed anyway: nothing changes.
+    tell(&mut view, &mut sources, ready());
+    go(&mut view, &mut sources, stable.clone());
+    let state = |view: &ViewState, sources: &Sources| shown(view, sources).state;
+    assert_eq!(state(&view, &sources).ready(), Some("2.0.1"));
+
+    let beta = Command::SetUpdateChannel(UpdateChannel::Beta);
+    for command in [beta, follow("video"), follow("mixer"), stable] {
+        tell(&mut view, &mut sources, ready());
+        go(&mut view, &mut sources, command.clone());
+        assert_eq!(state(&view, &sources), UpdateState::Checking, "{command:?}");
+        // And a press that comes too late restarts nothing.
+        assert!(go(&mut view, &mut sources, Command::RestartToUpdate).is_empty());
+    }
+    // The same when the feed took the feature away.
+    go(&mut view, &mut sources, follow("video"));
+    tell(&mut view, &mut sources, ready());
+    let removed = Told::FeatureRemoved(name("video"));
+    tell(&mut view, &mut sources, removed);
+    assert_eq!(state(&view, &sources), UpdateState::Checking);
+}
+
+#[test]
 fn a_build_of_a_feature_follows_it_until_somebody_chooses() {
     let mut sources = sources(Vec::new());
     let mut view = on_page(Channel::Feature(name("video")));

@@ -227,7 +227,18 @@ own. A name of a feature has 1 to 32 of the letters `a` to `z`, digits and hyphe
 begins and ends with a letter or a digit, and is not one of the words the feed needs
 itself (`crates/parties-update/src/channel.rs`). A client is **made** for a channel,
 `stable` if none is named: it is what a user follows who never chose. So the client of a
-feature is built for that feature and goes there alone.
+feature is built for that feature and goes there alone. `stable` and `beta` are one
+client, and a build for either goes to both.
+
+**A package says what its client was made for.** The client has it in its executable
+as it is compiled, and whoever packs it reads it there and writes it on the package: into
+the list of files inside the Windows installer, and into the identifier in the signature
+of the disk image (`org.parties.client.image.<channel>`), because what is in an image can
+be read on a Mac alone. `manifest` and `verify` read it on every system, and refuse a
+package on a channel it was not made for. Without that, a build whose channel was forgotten
+would be offered to everybody on the feature again after every restart, and the build
+of a feature on `beta` would take whoever never chose into the feature. A client without
+an updater is refused everywhere (`crates/parties-update/src/made_for.rs`).
 
 **For every release:**
 
@@ -291,6 +302,9 @@ feature is built for that feature and goes there alone.
    parties-release verify --key <public key> feed
    ```
 
+   Besides what a client checks, it looks whether each package was made for the
+   channel it is on.
+
 6. Offer it to more users by signing again with a larger `--rollout`.
    `--rollout 0` stops offering it. Clients that have it already keep it: a
    mistake is corrected with a higher version.
@@ -318,7 +332,10 @@ redirects. A channel is a folder in it, with its manifest and its packages:
 
 `features` lists what the dialog "Features" of the client offers (section 6).
 `parties-release` does not write it: it is made from the manifests by whatever
-serves the feed. A feed without it has no features to list.
+serves the feed. A feed without features has a list with its first line alone; when the
+file is not there, the dialog says that the features could not be loaded.
+
+A feature is ended by answering **410** for its manifest. 404 does not end one.
 
 Serve the manifests with a short cache lifetime. Keep a package for as long
 as a manifest names it, and never replace one under the same name.
@@ -450,7 +467,8 @@ question for the version, for a machine where the client must not run beside the
 key (section 5.7). The certificate, a Developer ID, and the
 credentials for the notarisation exist as secrets of the repository: the
 releases of 1.x are signed and notarised with them, and the workflow of section
-5.7 uses the same ones. Signing and notarising a client of 2.0 was not tried. How
+5.7 uses the same ones. Signing and notarising a client of 2.0 was not tried. Without
+an identity the image has an ad hoc signature, for the sake of the channel in it. How
 such a client updates itself is in section 6.1.
 
 ### 5.7 Client packages
@@ -602,11 +620,17 @@ way, with one feed and one key:
   chosen channel alone. Whoever holds the feed can hide a feature or name one that
   is not there. The client shows the ones with a build for its system, and asks for
   the list only when the user opens the dialog.
-- **A feature that is gone.** When the feed answers 404 or 410 for the manifest of
+- **A feature that is gone.** When the feed answers 410 for the manifest of
   the followed feature, the client follows `stable` or `beta` again, as it was set,
   and the App page says so once. Any other failure changes nothing of what is
-  followed. Nothing of the feature is removed from the computer: the build that
-  runs stays until `stable` or `beta` has a version for it.
+  followed, 404 neither: a wrong route on the server would otherwise take everybody
+  out of their feature for good. Nothing of the feature is removed from the computer:
+  the build that runs stays until the user restarts into the version `stable` or `beta`
+  has for it, which may be a lower one.
+- **What a feed that lies can do with that.** It can end a feature that is not gone, and
+  offer its users an old release that was signed for `stable` or `beta` and that this
+  installation has never seen replaced. The user still has to restart into it, and
+  the rule about the data holds. This is an accepted limit (D-17).
 - **Rollout.** Every installation has a random number of its own that never
   leaves it. With the version it gives a place from 0 to 99, and a release
   is offered to the places below its percentage. The feed learns nothing
@@ -615,10 +639,12 @@ way, with one feed and one key:
   older one is never offered, whatever is signed. The way into a feature and out of
   it is a change of build and not an update: when the running client was made for
   another channel than the one it follows, and one of the two is a feature, the
-  version that is there is offered whatever its number is
-  (`crates/parties-update/src/choice.rs`). The installer still refuses an older
-  version unless the client asks for exactly that (`--allow-older`); a double click
-  never does.
+  version that is there is offered whatever its number is, also the very one that
+  runs: two builds may have one version
+  (`crates/parties-update/src/choice.rs`). It ends when a build of that channel runs,
+  which is why a package has to be made for the channel it is on (section 5.2). The
+  installer still refuses an older version unless the client asks for exactly that
+  (`--allow-older`); a double click never does.
 - **Data.** The manifest names the version of the user's data its client can open
   (`parties_store::SCHEMA_VERSION`). A client whose data is newer, because a feature
   changed it, is not offered that release, whatever the channel: the card says so,
@@ -631,11 +657,13 @@ way, with one feed and one key:
   log says so. Whoever holds the feed can still keep serving the newest
   manifest a client knows.
 - **Download.** HTTPS only, checked against the certificates the system
-  trusts, no redirects, no more bytes than the manifest names. It goes into
+  trusts, no redirects, no more bytes than the manifest names. The list and a manifest
+  have to be there whole within 20 seconds, a package within 75 minutes. It goes into
   `updates` in the client's data directory, and gets its name when its size
   and digest are right.
 - **When.** Shortly after the start, then every four hours, on request, and
-  when the user follows another channel. It installs when the user says so.
+  when the user follows another channel. What the channel before had ready is not
+  offered from that moment on. It installs when the user says so.
 - **Settings of a build.** `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` and,
   optionally, `PARTIES_UPDATE_CHANNEL` (`stable` without it) and
   `PARTIES_UPDATE_PUBLISHER`: the release command sets them for

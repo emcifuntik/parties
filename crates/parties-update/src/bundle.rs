@@ -5,6 +5,7 @@
 //! PARTIES-PACKAGE 1
 //! version 2.0.1
 //! platform windows-x86_64
+//! channel stable
 //! file 48211968 20101120 <SHA-256: 64 digits> parties.exe
 //! file ...
 //! <an empty line>
@@ -15,6 +16,10 @@
 //! bytes, the hash of the file and its name. The package is part of an
 //! installer whose bytes were verified as a whole, so it needs no signature
 //! of its own; it is still read as strictly as a file from outside.
+//!
+//! `channel` is the one the client in it was made for, or `-` when that has
+//! no updater ([`crate::made_for`]). An installer does nothing with it: it is
+//! there for whoever offers the installer to others.
 
 use std::io::{Read as _, Write as _};
 
@@ -24,6 +29,7 @@ use flate2::write::DeflateEncoder;
 use semver::Version;
 use sha2::{Digest as _, Sha256};
 
+use crate::made_for::MadeFor;
 use crate::{hex, names, parse_version};
 
 const MAGIC: &str = "PARTIES-PACKAGE 1";
@@ -33,6 +39,9 @@ pub const MAX_FILES: usize = 32;
 
 /// The largest file of a package, in bytes.
 pub const MAX_FILE_LEN: u64 = 1024 * 1024 * 1024;
+
+/// What is wrong with a package that has no files, or bytes behind them.
+const NOT_AS_LONG: &str = "it is not as long as its list says";
 
 /// The longest text in front of the files.
 const MAX_HEADER_LEN: usize = 16 * 1024;
@@ -68,6 +77,8 @@ pub struct Bundle<'a> {
     pub version: Version,
     /// The platform it is for.
     pub platform: String,
+    /// What the client in it was made for.
+    pub made_for: MadeFor,
     entries: Vec<Entry>,
 }
 
@@ -80,9 +91,11 @@ pub struct Bundle<'a> {
 pub fn pack(
     version: &Version,
     platform: &str,
+    made_for: &MadeFor,
     files: &[(&str, &[u8])],
 ) -> Result<Vec<u8>, BundleError> {
-    let mut header = format!("{MAGIC}\nversion {version}\nplatform {platform}\n");
+    let mut header =
+        format!("{MAGIC}\nversion {version}\nplatform {platform}\nchannel {made_for}\n");
     let mut blobs = Vec::new();
     for (name, bytes) in files {
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
@@ -113,6 +126,27 @@ impl<'a> Bundle<'a> {
     ///
     /// [`BundleError::Malformed`].
     pub fn read(bytes: &'a [u8]) -> Result<Self, BundleError> {
+        let bundle = Self::at_start(bytes)?;
+        if bundle.bytes.len() != bytes.len() {
+            return Err(BundleError::Malformed(NOT_AS_LONG));
+        }
+        Ok(bundle)
+    }
+
+    /// The package in an installer, which has it somewhere in its
+    /// executable. `None` for a file that has none.
+    #[must_use]
+    pub fn inside(installer: &'a [u8]) -> Option<Self> {
+        installer
+            .windows(MAGIC.len())
+            .enumerate()
+            .filter(|(_, bytes)| *bytes == MAGIC.as_bytes())
+            // The code that reads packages has the word as well.
+            .find_map(|(at, _)| Self::at_start(&installer[at..]).ok())
+    }
+
+    /// Reads the list of the package `bytes` begin with.
+    fn at_start(bytes: &'a [u8]) -> Result<Self, BundleError> {
         let wrong = BundleError::Malformed;
         let end = bytes
             .windows(2)
@@ -135,6 +169,10 @@ impl<'a> Bundle<'a> {
             .filter(|platform| names::is_file_name(platform))
             .ok_or(wrong("its platform"))?
             .to_owned();
+        let made_for = lines
+            .next()
+            .and_then(|line| MadeFor::parse(line.strip_prefix("channel ")?))
+            .ok_or(wrong("its channel"))?;
         let mut entries: Vec<Entry> = Vec::new();
         let mut at = end + 2;
         for line in lines {
@@ -155,13 +193,14 @@ impl<'a> Bundle<'a> {
             }
             entries.push(entry);
         }
-        if entries.is_empty() || at != bytes.len() {
-            return Err(wrong("it is not as long as its list says"));
+        if entries.is_empty() || at > bytes.len() {
+            return Err(wrong(NOT_AS_LONG));
         }
         Ok(Self {
-            bytes,
+            bytes: &bytes[..at],
             version,
             platform,
+            made_for,
             entries,
         })
     }
@@ -223,15 +262,21 @@ fn read_entry(line: &str, at: usize) -> Option<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::channel::Channel;
 
     fn version() -> Version {
         Version::new(2, 0, 1)
+    }
+
+    fn stable() -> MadeFor {
+        MadeFor::Channel(Channel::Stable)
     }
 
     fn packed() -> Vec<u8> {
         pack(
             &version(),
             "windows-x86_64",
+            &MadeFor::Channel(Channel::parse("video").expect("a channel")),
             &[
                 ("LICENSE.txt", b"MIT"),
                 ("parties.exe", &[9; 100_000]),
@@ -248,6 +293,7 @@ mod tests {
         let bundle = Bundle::read(&bytes).expect("read");
         assert_eq!(bundle.version, version());
         assert_eq!(bundle.platform, "windows-x86_64");
+        assert_eq!(bundle.made_for.to_string(), "video");
         assert_eq!(
             bundle.names().collect::<Vec<_>>(),
             ["LICENSE.txt", "parties.exe", "empty"]
@@ -257,6 +303,20 @@ mod tests {
         assert_eq!(bundle.file("parties.exe").expect("there"), [9; 100_000]);
         assert_eq!(bundle.file("empty").expect("there"), b"");
         assert!(bundle.file("other").is_err());
+    }
+
+    #[test]
+    fn a_package_is_found_in_its_installer() {
+        let package = packed();
+        let code = format!("MZ code {MAGIC} and {MAGIC}\nversion x\n\n");
+        let installer = [code.as_bytes(), &package, b"\0\0 resources"].concat();
+        let bundle = Bundle::inside(&installer).expect("found");
+        assert_eq!(bundle, Bundle::read(&package).expect("read"));
+        assert_eq!(bundle.file("LICENSE.txt").expect("there"), b"MIT");
+        // The program that removes the client is the same without a package.
+        assert_eq!(Bundle::inside(code.as_bytes()), None);
+        let cut = &installer[..code.len() + package.len() - 1];
+        assert_eq!(Bundle::inside(cut), None);
     }
 
     #[test]
@@ -286,14 +346,15 @@ mod tests {
     #[test]
     fn a_list_that_lies_is_refused() {
         let hash = hex::encode(&<[u8; 32]>::from(Sha256::digest(b"")));
-        let packed = pack(&version(), "p", &[("a", b"")]).expect("packed");
+        let packed = pack(&version(), "p", &stable(), &[("a", b"")]).expect("packed");
         let blob = &packed[packed.len() - 2..];
-        let list = |lines: &str| {
-            let mut bytes = format!("{MAGIC}\nversion 2.0.1\nplatform p\n{lines}\n\n").into_bytes();
+        let list = |channel: &str, lines: &str| {
+            let mut bytes =
+                format!("{MAGIC}\nversion 2.0.1\nplatform p\n{channel}{lines}\n\n").into_bytes();
             bytes.extend_from_slice(blob);
             bytes
         };
-        let read = |lines: &str| Bundle::read(&list(lines)).map(|_| ());
+        let read = |lines: &str| Bundle::read(&list("channel -\n", lines)).map(|_| ());
         assert_eq!(read(&format!("file 0 2 {hash} a")), Ok(()));
         for lines in [
             String::new(),
@@ -309,6 +370,10 @@ mod tests {
             format!("file 0 0 {hash} a\nfile 0 2 {hash} A"),
         ] {
             assert!(read(&lines).is_err(), "{lines:?}");
+        }
+        for channel in ["", "channel \n", "channel Beta\n", "channel a/b\n"] {
+            let bytes = list(channel, &format!("file 0 2 {hash} a"));
+            assert!(Bundle::read(&bytes).is_err(), "{channel:?}");
         }
     }
 
@@ -334,13 +399,13 @@ mod tests {
 
     #[test]
     fn only_a_package_an_installer_takes_is_made() {
-        assert!(pack(&version(), "p", &[]).is_err());
-        assert!(pack(&version(), "p", &[("../a", b"")]).is_err());
-        assert!(pack(&version(), "p", &[("a", b""), ("A", b"")]).is_err());
-        assert!(pack(&version(), "p q", &[("a", b"")]).is_err());
+        assert!(pack(&version(), "p", &stable(), &[]).is_err());
+        assert!(pack(&version(), "p", &stable(), &[("../a", b"")]).is_err());
+        assert!(pack(&version(), "p", &stable(), &[("a", b""), ("A", b"")]).is_err());
+        assert!(pack(&version(), "p q", &stable(), &[("a", b"")]).is_err());
         let names: Vec<String> = (0..=MAX_FILES).map(|index| format!("f{index}")).collect();
         let many: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), &b""[..])).collect();
-        assert!(pack(&version(), "p", &many).is_err());
-        assert!(pack(&version(), "p", &many[1..]).is_ok());
+        assert!(pack(&version(), "p", &stable(), &many).is_err());
+        assert!(pack(&version(), "p", &stable(), &many[1..]).is_ok());
     }
 }

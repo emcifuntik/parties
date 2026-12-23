@@ -24,19 +24,23 @@ use crate::model::{
 };
 
 /// The settings with a change to what the client follows, and the updater
-/// that is told when it follows something else.
+/// that is told when it follows something else. What was found on another
+/// channel than the one it comes to is not offered any more.
 fn change(
-    view: &ViewState,
+    view: &mut ViewState,
     sources: &Sources,
     change: impl FnOnce(&mut stored::UpdateSettings),
 ) -> Vec<Effect> {
     let before = &sources.client.settings.updates;
     let mut effects = save(sources, |settings| change(&mut settings.updates));
-    if let (Some(UpdatesView { build, .. }), Some(Effect::SaveSettings(settings))) =
-        (&view.updates, effects.first())
+    if let (Some(UpdatesView { build, state, .. }), Some(Effect::SaveSettings(settings))) =
+        (&mut view.updates, effects.first())
     {
-        let now = follows(&settings.updates, build);
-        if now != follows(before, build) {
+        let (then, now) = (follows(before, build), follows(&settings.updates, build));
+        if now.channel() != then.channel() {
+            *state = UpdateState::Checking;
+        }
+        if now != then {
             effects.push(Effect::Updater(UpdaterAsk::Follow(now)));
         }
     }

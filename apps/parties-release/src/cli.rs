@@ -81,8 +81,9 @@ Makes a release of the Parties client.
       Sign a release: write its manifest into the folder of each channel in
       DIR, with the packages beside it. A release for everybody goes to
       `stable` and `beta`; any other name is a feature, whose client is made
-      for it (`windows --channel`) and goes there alone. Run it again with
-      another percentage to offer it to more users; 0 stops it. The manifest
+      for it (`windows --channel`) and goes there alone. A package says what
+      its client was made for, and one that was made for another channel is
+      refused. Run it again with another percentage to offer it to more users; 0 stops it. The manifest
       carries the time of this machine's clock, and clients refuse one that
       is older than another they saw: the clock must be right.
         --data  The version of the data the client opens, as
@@ -90,7 +91,8 @@ Makes a release of the Parties client.
                 newer is offered the release
 
   parties-release verify --key <HEX> <DIR>
-      Check a feed on the disk the way a client will.
+      Check a feed on the disk the way a client will, and that every package
+      was made for the channel it is on.
 ";
 
 /// What was asked for.

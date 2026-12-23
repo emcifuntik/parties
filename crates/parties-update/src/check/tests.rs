@@ -400,7 +400,7 @@ fn a_release_that_cannot_open_the_data_is_not_fetched() {
 }
 
 #[test]
-fn only_a_feature_the_feed_does_not_have_is_gone() {
+fn only_a_feature_the_feed_calls_gone_is_gone() {
     let mut world = World::new();
     world.publish("mixer", "2.0.1", 100, b"of a few");
     let refuse = |world: &mut World, status: Option<u16>| {
@@ -412,21 +412,19 @@ fn only_a_feature_the_feed_does_not_have_is_gone() {
             }
         }
     };
-    for status in [404, 410] {
-        refuse(&mut world, Some(status));
+    refuse(&mut world, Some(410));
+    assert!(matches!(
+        world.check("mixer"),
+        Err(CheckError::FeatureGone(name)) if name.as_str() == "mixer"
+    ));
+    // The other two are never gone.
+    for channel in ["stable", "beta"] {
         assert!(matches!(
-            world.check("mixer"),
-            Err(CheckError::FeatureGone(name)) if name.as_str() == "mixer"
+            world.check(channel),
+            Err(CheckError::Feed(FeedError::Status(410)))
         ));
-        // The other two are never gone.
-        for channel in ["stable", "beta"] {
-            assert!(matches!(
-                world.check(channel),
-                Err(CheckError::Feed(FeedError::Status(said))) if said == status
-            ));
-        }
     }
-    for status in [301, 302, 400, 401, 403, 405, 429, 500, 502, 503] {
+    for status in [301, 302, 400, 401, 403, 404, 405, 429, 500, 502, 503] {
         refuse(&mut world, Some(status));
         assert!(matches!(
             world.check("mixer"),
@@ -450,5 +448,59 @@ fn only_a_feature_the_feed_does_not_have_is_gone() {
     assert!(matches!(
         world.check("mixer"),
         Err(CheckError::Feed(FeedError::Status(404)))
+    ));
+}
+
+/// The accepted limit of decision D-17, and where it ends.
+#[test]
+fn a_feed_that_lies_can_end_a_feature_and_offer_an_old_release() {
+    let mut world = World::new();
+    world.installation.version = crate::parse_version("2.1.0-video.3").expect("a version");
+    world.installation.build = Channel::parse("video").expect("a channel");
+    world.publish("stable", "2.0.0", 100, b"has a hole");
+    let old = world.shelf.files["stable/manifest"].clone();
+    let lie = |world: &mut World| {
+        world
+            .shelf
+            .files
+            .insert("stable/manifest".to_owned(), old.clone());
+    };
+    world.day = 9;
+    world.publish("stable", "2.0.5", 100, b"has none");
+    world
+        .shelf
+        .refusals
+        .insert("video/manifest".to_owned(), 410);
+    assert!(matches!(
+        world.check("video"),
+        Err(CheckError::FeatureGone(_))
+    ));
+    // This client never asked `stable`: it cannot know that there is a newer
+    // one than what it is given.
+    lie(&mut world);
+    assert!(matches!(
+        world.check("stable"),
+        Ok(Found::Ready(staged)) if staged.version == Version::new(2, 0, 0)
+    ));
+    // One whose data is newer is not offered it.
+    world.installation.data = 2;
+    assert_eq!(
+        world.check("stable").expect("checked"),
+        Found::DataTooNew(Version::new(2, 0, 0))
+    );
+    world.installation.data = 1;
+    // Nor one that saw the newer release, once.
+    world.publish("stable", "2.0.5", 100, b"has none");
+    assert!(matches!(world.check("stable"), Ok(Found::Ready(_))));
+    lie(&mut world);
+    assert!(matches!(
+        world.check("stable"),
+        Err(CheckError::Replayed { .. })
+    ));
+    // And one the release key did not sign is offered to nobody.
+    world.secret = ReleaseSecret::generate().expect("a key");
+    assert!(matches!(
+        world.check("stable"),
+        Err(CheckError::Manifest(ManifestError::BadSignature))
     ));
 }

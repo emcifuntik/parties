@@ -20,6 +20,7 @@
 //! | [`staging`] | The private directory a download is verified in, and the handle it is installed through |
 //! | [`check`] | One check for an update, from the manifest to a verified file |
 //! | [`desktop`] | What the client and its installer must agree on: names, registry keys, commands, the message that asks a client to close |
+//! | [`made_for`] | Which channel a client was made for, readable in its executable and in its package. Pure |
 //! | [`mac`] | What the client and the release command must agree on about `Parties.app`, and what a bundle has to meet to take its place. Pure |
 //!
 //! # The chain of trust
@@ -34,8 +35,15 @@
 //!    took from the same channel is refused, so that whoever holds the
 //!    feed cannot hand out one that was replaced
 //!    ([`staging::Staging::accept`]). A version that is not newer is
-//!    refused, whoever signed it, but for a user who goes into a feature
+//!    refused, whoever signed it, but for a client that goes into a feature
 //!    or out of it ([`choice::decide`]).
+//!
+//!    **What this does not keep from happening.** A client also goes out of
+//!    a feature when the feed says that it is gone, and has nothing to
+//!    compare with on a channel it never asked. Whoever holds the feed can
+//!    end a feature that way and offer an old release that was signed for
+//!    `stable` or `beta`. The user still has to restart into it, and it can
+//!    open their data.
 //! 4. The package is written into a directory only the user can enter,
 //!    bounded by the size the manifest gives, and hashed on the way
 //!    ([`staging::Staging::receive`]).
@@ -60,6 +68,7 @@ pub mod feed;
 mod hex;
 pub mod key;
 pub mod mac;
+pub mod made_for;
 pub mod manifest;
 pub mod names;
 pub mod signed_at;
@@ -69,6 +78,7 @@ pub use channel::{Channel, FeatureName, Follows};
 pub use choice::Decision;
 pub use config::UpdateConfig;
 pub use key::{ReleaseKey, ReleaseSecret};
+pub use made_for::MadeFor;
 pub use manifest::{Manifest, Package};
 pub use semver::Version;
 pub use signed_at::SignedAt;

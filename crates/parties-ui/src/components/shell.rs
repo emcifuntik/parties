@@ -54,8 +54,6 @@ const TRANSPARENT: Color = Color::new(0, 0, 0, 0);
 pub struct Shell {
     /// Whether the toolkit was told to move less, for the user.
     still: AtomicBool,
-    /// Whether the window had the keyboard at the last render.
-    in_front: AtomicBool,
 }
 
 impl Component for Shell {
@@ -64,7 +62,6 @@ impl Component for Shell {
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
             still: AtomicBool::new(false),
-            in_front: AtomicBool::new(true),
         }
     }
 
@@ -90,12 +87,7 @@ impl Component for Shell {
         // the width of the window, and are rendered again only when it
         // crosses a width that changes a layout.
         let window = ctx.window();
-        // A key that is held as the window loses the keyboard comes up over
-        // another one, which this window does not hear.
-        let in_front = window.info().is_focused;
-        if self.in_front.swap(in_front, Ordering::Relaxed) && !in_front {
-            model.hold_features_key(false);
-        }
+        model.window_has_keyboard(window.info().is_focused);
         let tokens = tokens
             .with_motion(motion)
             .with_fit(Fit::of_width(window.logical_width()))

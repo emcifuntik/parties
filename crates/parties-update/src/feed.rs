@@ -66,11 +66,12 @@ pub enum FeedError {
 }
 
 impl FeedError {
-    /// Whether the server said that it does not have the file: "not found"
-    /// or "gone". A server that is in trouble says something else.
+    /// Whether the server said that the file was there and is not any more:
+    /// "gone", and not "not found". That one is also the answer of a server
+    /// that was set up wrongly.
     #[must_use]
-    pub fn is_missing(&self) -> bool {
-        matches!(self, Self::Status(404 | 410))
+    pub fn is_gone(&self) -> bool {
+        matches!(self, Self::Status(410))
     }
 }
 
@@ -120,9 +121,12 @@ mod https {
     const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
     /// How long the server may be silent.
     const SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
-    /// How long a whole file may take: the largest package at 1 Mbit/s and
-    /// more than a usual one at a tenth of that.
-    const FILE_TIMEOUT: Duration = Duration::from_secs(75 * 60);
+    /// How long a whole package may take: the largest at 1 Mbit/s and more
+    /// than a usual one at a tenth of that.
+    const PACKAGE_TIMEOUT: Duration = Duration::from_secs(75 * 60);
+    /// How long the list or a manifest may take, from the connection to the
+    /// last byte: a user may be waiting for it, in front of a dialog.
+    const SMALL_FILE_TIMEOUT: Duration = Duration::from_secs(20);
 
     /// The feed on its server.
     ///
@@ -133,6 +137,7 @@ mod https {
     pub struct HttpsFeed {
         agent: Agent,
         url: FeedUrl,
+        small_file_timeout: Duration,
     }
 
     impl core::fmt::Debug for HttpsFeed {
@@ -168,19 +173,29 @@ mod https {
                 .timeout_connect(Some(CONNECT_TIMEOUT))
                 .timeout_recv_response(Some(SILENCE_TIMEOUT))
                 .timeout_per_read(Some(SILENCE_TIMEOUT))
-                .timeout_global(Some(FILE_TIMEOUT))
                 .build()
                 .new_agent();
-            Self { agent, url }
+            Self {
+                agent,
+                url,
+                small_file_timeout: SMALL_FILE_TIMEOUT,
+            }
         }
     }
 
     impl Feed for HttpsFeed {
         fn open(&self, file: FeedFile<'_>) -> Result<Box<dyn Read + Send>, FeedError> {
             let address = self.url.file(file).ok_or(FeedError::Name)?;
+            let timeout = match file {
+                FeedFile::Features | FeedFile::Manifest(_) => self.small_file_timeout,
+                FeedFile::Package(..) => PACKAGE_TIMEOUT,
+            };
             let response = self
                 .agent
                 .get(address)
+                .config()
+                .timeout_global(Some(timeout))
+                .build()
                 .call()
                 .map_err(|error| FeedError::Unreachable(error.to_string()))?;
             match response.status().as_u16() {
@@ -274,7 +289,21 @@ mod https {
                         }
                     }
                     let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-                    let _ = stream.write_all(&answer(&path));
+                    let answer = answer(&path);
+                    // A server that never falls silent and never ends.
+                    let pieces = answer.chunks(if path.contains("/slow/") { 1 } else { 1 << 20 });
+                    for piece in pieces {
+                        if stream
+                            .write_all(piece)
+                            .and_then(|()| stream.flush())
+                            .is_err()
+                        {
+                            break;
+                        }
+                        if path.contains("/slow/") {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    }
                     stream.conn.send_close_notify();
                     let _ = stream.flush();
                 }
@@ -307,6 +336,11 @@ mod https {
                 "/parties/new-mixer/manifest" => {
                     b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsigned".to_vec()
                 }
+                "/parties/slow/manifest" | "/parties/slow/package" => {
+                    let mut bytes = b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n".to_vec();
+                    bytes.resize(bytes.len() + 200, b'x');
+                    bytes
+                }
                 _ => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
             }
         }
@@ -336,6 +370,24 @@ mod https {
             let mixer = Channel::parse("new-mixer").expect("a channel");
             let manifest = read_small(&feed, FeedFile::Manifest(&mixer), 100);
             assert_eq!(manifest.expect("fetched"), b"signed");
+        }
+
+        #[test]
+        fn a_small_file_has_little_time_and_a_package_has_much() {
+            let (port, roots) = serve(answer);
+            let mut feed = feed(port, roots);
+            assert_eq!(feed.small_file_timeout, SMALL_FILE_TIMEOUT);
+            // The whole answer takes a second or more, a byte at a time.
+            feed.small_file_timeout = Duration::from_millis(400);
+            let slow = Channel::parse("slow").expect("a channel");
+            let started = std::time::Instant::now();
+            assert!(matches!(
+                read_small(&feed, FeedFile::Manifest(&slow), 1000),
+                Err(FeedError::Unreachable(_))
+            ));
+            assert!(started.elapsed() < SMALL_FILE_TIMEOUT / 2);
+            let package = read_small(&feed, FeedFile::Package(&slow, "package"), 1000);
+            assert_eq!(package.expect("fetched").len(), 200);
         }
 
         #[test]
