@@ -420,17 +420,20 @@ to be cleared with the rest.
 Recorded exceptions to the allow-list of
 [11](11-quality-and-release.md) section 4, found on 2026-12-22 in the
 licence fields of the locked dependencies; `deny.toml` names the same ones
-and nothing else. All are permissive, as this decision asks:
+and nothing else. All that is built is permissive, as this decision asks:
 
 | Crate | Licence | Where |
 |---|---|---|
 | `clipboard-win`, `error-code` | BSL-1.0 | The clipboard of the Windows client |
 | `to_method` | CC0-1.0 | `rav1d`, the AV1 decoder of the client |
+| `target-lexicon` | Apache-2.0 WITH LLVM-exception | Nothing that is built, see below |
+| `option-ext` | MPL-2.0 (weak copyleft, for changes of its own files) | Nothing that is built, see below |
 
-Two more, `option-ext` (MPL-2.0) and `target-lexicon` (Apache-2.0 WITH
-LLVM-exception), came with `tray-icon` on Linux only. They went on
-2026-12-23, when it was no longer built there
-([19](19-linux-client.md) section 3).
+The last two belong to what `tray-icon` needs on Linux, where it is not built
+since 2026-12-23 ([19](19-linux-client.md) section 3): `cargo tree` finds them
+on no system. `cargo deny` finds them still, it seems because it takes
+`tray-icon` for Windows and then follows its dependencies for every system of
+its list. Without the two exceptions the check fails.
 
 Every package carries the licence texts of what is in it, and each program
 has a bill of materials: [11](11-quality-and-release.md) section 5.4. What

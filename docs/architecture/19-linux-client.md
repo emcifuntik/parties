@@ -64,7 +64,8 @@ Three dependencies, and nothing in our own code. What was done:
   without the crate that code needs. The other runtime it offers, `async-std`, is discontinued. The shell opens dialogs from
   the blocking threads of its own runtime, so the one `rfd` needs is there.
 - `tray-icon` is not built for Linux. It brings GTK 3 and `libappindicator` and needs a GTK event loop on the thread of the
-  window, where winit runs its own. With it went two licence exceptions of D-18 (`option-ext`, `target-lexicon`).
+  window, where winit runs its own. With it two crates of D-18 left what is built
+  (`option-ext`, `target-lexicon`); `cargo deny` still asks for their exceptions.
 
 **Run (2026-12-23, Ubuntu 24.04 in WSL 2):** clippy over all targets of `parties-ui` and `parties-desktop`, and the tests of the
 system services, of the one client per data directory, of the paths and of the command line. A dialog on a session bus
