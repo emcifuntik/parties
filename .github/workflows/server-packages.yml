@@ -362,9 +362,12 @@ jobs:
           docker exec server partiesctl --version
           docker exec server parties-server backup
           docker cp server:/usr/share/doc - | tar -t > documents
-          for file in parties-server/THIRD-PARTY-NOTICES.txt libasound2/copyright libasound2/LGPL-2.1; do
-            grep -F "$file" documents
-          done
+          docker cp server:/usr/lib - | tar -t > libraries
+          grep -F parties-server/THIRD-PARTY-NOTICES.txt documents
+          # Whoever gets this library gets its licence and the way to its source.
+          if grep -F libasound.so libraries; then
+            for file in copyright LGPL-2.1 source.txt; do grep -F "libasound2/$file" documents; done
+          fi
           docker stop server
           test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
       - id: digest

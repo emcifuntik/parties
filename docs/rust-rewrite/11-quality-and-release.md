@@ -475,8 +475,8 @@ two jobs prints its own two commands. The image needs no tag and is not concerne
 Every package carries `LICENSE` (the `.deb` as its `copyright` file) and
 `THIRD-PARTY-NOTICES.txt`; the bills of materials are among the results, in
 the checksums too. The container image has one library of Debian beside the
-programs, `libasound`, under the LGPL 2.1: its notice, the licence and the
-address of its source package are in `/usr/share/doc/libasound2`.
+programs where `partiesctl` is linked to it, which is so on arm64 and not on x86-64: `libasound`, under the
+LGPL 2.1. Its notice, the licence and the address of its source package are in `/usr/share/doc/libasound2`.
 
 Still missing from the table above: a signature of the packages for Linux and of the image. The actions are named
 by version as in the other workflows, not pinned by commit as section 4 asks.
