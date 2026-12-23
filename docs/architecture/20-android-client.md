@@ -1,7 +1,7 @@
 # 20 — The Android client
 
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
-> **Step 1 is done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md)). No phone was tried and nothing of it is in the
+> **Steps 1 and 2 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md)). No phone was tried and nothing of it is in the
 > repository yet but this plan. "Run" is what was seen in the emulator of Android 16, "checked" is the type checker alone, "seen" is from
 > our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
 
@@ -10,8 +10,8 @@
 - The engine builds for Android with its C code and without a change; 183 of its tests pass in the emulator, a real server among them.
 - lurq does not support Android, and nothing upstream speaks of it. What it lacks is a shell for the system, not a renderer or a
   layout. That is work of ours, of the kind its iOS shell is, and the largest part of it is text input.
-- Our window opens, draws, turns and comes back from the background in the emulator, on a patched lurq and winit. The keyboard rises, and
-  its text does not arrive yet. That is step 2.
+- Our window opens, draws, turns, comes back from the background and takes text and emoji from a software keyboard in the emulator, on a
+  patched lurq and winit.
 - The phone layout is one for both phones and belongs to the iOS work ([18](18-ios-client.md)).
 - Version one: voice, chat and watching streams. The camera comes after it, one's own screen after that.
 
@@ -40,7 +40,8 @@ What lurq needs, from the trial and from its source:
 |---|---|
 | Start, surface taken and given back, safe area with the keyboard, fonts | Written in the trial in about 120 lines; run |
 | Fallback fonts for each script and for emoji | A list as `ios_fallback.rs` is one |
-| Text input | Not written. `GameActivity` keeps the text of the input and hands it over whole; the shell compares and applies it. On iOS the same task took 1816 lines, much of it for an interface Android does not have. Assumed to be smaller here |
+| Text input | Written in the trial in 214 lines; run. `GameActivity` keeps the text of the input and hands it over whole; the shell compares and applies it. On iOS the same task took 1816 lines. Not there: the underline of a word being composed, and the bar with "copy" and "paste" |
+| Emoji | Written in the trial in 350 lines; run. The system's font keeps them in a format lurq does not draw |
 | Clipboard, links, haptics, the settings of the system, files and photos | Not written; each is a call into Java |
 | The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. So winit is carried as a patch too, or the three lines are offered to its authors |
 | Pictures of a hardware decoder without a copy | lurq shares textures by handle on Windows and Apple only (seen). Through memory it works on every system; an `AHardwareBuffer` in Vulkan comes after it |
@@ -50,11 +51,12 @@ The choices:
 
 | Choice | Costs | Judgement |
 |---|---|---|
-| **An Android shell in lurq**, written by us, carried as a patch at first and offered upstream | How much is not known: text input is the unknown, and step 2 shows it. Every new lurq is tried by us until its author takes it | **Proposed.** One window for all systems, as `AGENTS.md` asks. The iOS shell shows that the toolkit allows for it |
+| **An Android shell in lurq**, written by us, carried as a patch at first and offered upstream | About 700 lines so far, and 30 in winit; the clipboard, links, haptics and files are still to come. Every new lurq is tried by us until its author takes it | **Proposed.** One window for all systems, as `AGENTS.md` asks. The iOS shell shows that the toolkit allows for it |
 | Ask lurq's author for Android and wait | Nothing of ours, and no date | Worth asking at once, beside the first |
-| A window in Kotlin on top of the engine | Every screen a second time, with its own faults, for one system. It breaks the rule of one UI layer | Only if step 1 or 2 shows that lurq cannot do it, and only on the owner's word |
+| A window in Kotlin on top of the engine | Every screen a second time, with its own faults, for one system. It breaks the rule of one UI layer | Not needed: steps 1 and 2 showed that lurq can do it |
 
-The decision falls after step 2: a window that opens, comes back from the background and takes Cyrillic from a software keyboard.
+The decision was to fall after step 2: a window that opens, comes back from the background and takes Cyrillic from a software keyboard.
+The emulator shows all three, so the first choice stays proposed. **The owner has not decided yet.**
 
 ## 4. How it is put together
 
@@ -83,7 +85,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 | # | Step | Shown by | Needs from the owner |
 |---|---|---|---|
 | 1 | **Done 2026-12-23. First window.** NDK, Gradle project, library; the window with our theme and fixtures, away and back, turned | Pictures from an emulator that runs without a window and without sound; spike 003 goes on | The tools of section 7 |
-| 2 | **Typing.** The software keyboard: Latin, Cyrillic, emoji, corrections, the input above the keyboard | A recording from the emulator, then a phone. **Here the choice of section 3 is made** | A phone, or word that the emulator will do |
+| 2 | **Done 2026-12-23 in the emulator, not on a phone. Typing.** The software keyboard: Latin, Cyrillic, emoji, corrections, the input above the keyboard | A recording from the emulator, then a phone. **Here the choice of section 3 is made** | A phone, or word that the emulator will do |
 | 3 | **A connection.** Keystore, data directory, engine; joins a party on a test server | A picture and the server's log | — |
 | 4 | **Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | Leave for the microphone, a phone |
 | 5 | **Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
@@ -131,11 +133,12 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 | # | Question | Proposed |
 |---|---|---|
 | 1 | May the tools of section 7 be installed, and the emulator started without a window and without sound? | **Answered 2026-12-23: yes.** Installed the same day |
-| 2 | Is there an Android phone for trials, and which? | Needed at step 2, at the latest at step 4: an emulator says nothing about echo, touch or battery |
+| 2 | Is there an Android phone for trials, and which? | Needed at step 4 at the latest: an emulator says nothing about echo, touch or battery |
 | 3 | The oldest Android | Android 10 (API 29): 96.6 % of the devices (read, October 2026). Android 8 would add 2.6 % |
 | 4 | The way to people | An APK in the release first, Google Play after it |
 | 5 | What version one can do with pictures | Watch only, as on the iPhone |
-| 6 | May lurq's author be asked about Android, and may our shell be offered to him? | Yes, after step 1 has shown a window |
+| 6 | May lurq's author be asked about Android, and may our shell be offered to him? | Yes: steps 1 and 2 have something to show |
+| 7 | Is the window lurq's, with the shell of section 3, and may the patches of lurq and winit be kept in the repository until their authors take them? | Yes. Step 3 needs it as soon as `apps/parties-android` is made |
 
 ## 9. Risks
 

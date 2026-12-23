@@ -2,9 +2,10 @@
 
 **Date:** 2026-12-23  
 **Question:** can lurq 0.85.0, which does not name Android among its systems, be made to run there, and what would that take?  
-**Verdict:** feasible, with patches — in an emulator of Android 16 our window opens, draws, turns, and comes back from the background and
-from the Back button, on lurq with about 170 lines added and winit with three. Text of the software keyboard does not arrive yet, and
-no phone was tried. The first part of this report is the type check, the second ("The trial in the emulator") what was run.
+**Verdict:** feasible, with patches — in an emulator of Android 16 our window opens, draws, turns, comes back from the background and
+from the Back button, and takes Latin, Cyrillic and emoji from a software keyboard, on lurq with about 700 lines added and winit with
+about 30. No phone was tried. The first part of this report is the type check, the second ("The trial in the emulator") the window, the
+third ("Typing in the emulator") the keyboard.
 
 ## Setup
 
@@ -100,8 +101,8 @@ our `Shell` on the fixtures, or a page with two inputs.
 | Back button, then opened again | With winit as published the application hangs. With the patch it opens in the same process with the same picture |
 | Bars of the system and the height of the keyboard | Arrive in `ctx.safe_area()`. Our desktop layout does not heed them: its title bar lies under the status bar |
 | A touch on an input | Focuses it, shows the caret and raises the keyboard |
-| Text from the keyboard | **Does not arrive.** The keyboard keeps it (it suggests words from it), the input stays empty. The same with `adb shell input text` |
-| Latin, Cyrillic, Chinese | Drawn. The emoji is not |
+| Text from the keyboard | Did not arrive in this trial; see the next one |
+| Latin, Cyrillic, Chinese | Drawn. The emoji was not; see the next trial |
 
 Tests of the engine, built for x86-64 and run in the emulator through `adb`; 16 test programs were chosen, not the whole suite:
 
@@ -130,6 +131,42 @@ Findings, numbered on:
     cancellation is not used.
 14. **Observed in the source:** winit hands over touches and keys of `GameActivity` and drops its text events.
 
+## Typing in the emulator
+
+The same setup. Added to the copy of lurq: `android_text.rs` (214 lines), which compares the text the keyboard keeps with the text of
+the focused input and carries over the part that differs, and `colr_emoji.rs` (350 lines), which draws emoji. Two keyboards typed:
+
+- Google's, which the image brings, by touches on its keys: Latin and emoji.
+- One of our own in the trial's package, which does what a script says through Android's interface for keyboards: compose, commit, mark
+  written text for a correction, delete, select, press Return. **All Cyrillic came through this one**: Google's was not brought to show its
+  Russian layout.
+
+| What | Result |
+|---|---|
+| Google's keyboard: "Hello", its delete key, space, an emoji from its panel | Arrive |
+| Russian word composed letter by letter, then committed | Arrives, each letter at once |
+| Emoji of several code points: a thumb with a skin tone, a family | Arrive whole and are deleted whole |
+| A word corrected before the caret; text typed into the middle and over a selection | Right, and the caret where it should be |
+| Return | A line in an input of several lines, no change to the text in one of a single line. That a "Send" key sends was not tried |
+| From one input to another and back | Each keeps its text; the keyboard gets the text of the input it is in |
+| A masked input | The keyboard is told that it is a password; dots are drawn |
+| A tap beside the inputs; Back; a tap on the same or another input after Back | The keyboard goes; goes; comes again |
+| A writing line at the bottom of the window | Rises above the keyboard and sinks with it |
+| An input in a scrolled page, which the keyboard would cover | The page scrolls until it is seen; lurq does that by itself |
+| Emoji of the system's font | Drawn. On the computer all 3560 pictures of that font were drawn by the same code and none was empty; about twenty were looked at |
+
+Of these twelve through our own keyboard are checks of a script, run twice without a failure or a crash; the places of the
+inputs were measured on screenshots and looked at. The search for the changed part has two tests, run on the computer.
+
+Findings, numbered on:
+
+15. **Observed:** Android 16 keeps its emoji as graphs of shapes (`COLR` version 1) and has no bitmaps of them. swash, which draws
+    lurq's glyphs, gives nothing for them. `skrifa` reads the graph and `tiny-skia` paints it; lurq depends on both already. A sweep
+    gradient is painted in one colour.
+16. **Observed in the source:** a word being composed is taken as ordinary text, so it is not underlined, and an app sees it before the
+    user confirms it. Autocorrection works on it all the same.
+17. **Assumed:** that other keyboards (Samsung's, SwiftKey, those for Chinese and Japanese) behave. None was tried.
+
 ## Measurements
 
 | What | Value | How often measured, how to repeat |
@@ -137,21 +174,23 @@ Findings, numbered on:
 | Type check of lurq alone | 60 s | Once, not a claim about lurq |
 | Engine for Android from nothing, debug | 40 s for x86-64, 46 s for arm64 | Once each |
 | The trial's package, debug, x86-64 | 72 MB | Once; says little of a release build |
+| One emoji of 48 pixels drawn from its graph, on this computer | 0.7 ms | Mean of 3560, once. A drawn glyph is kept by lurq. A phone was not measured |
 
 ## Trial on a real machine
 
 | Check | Result | Notes |
 |---|---|---|
-| Typing with the software keyboard, Cyrillic included | not checked | Not written: step 2 of the plan |
+| Typing with the software keyboard, Cyrillic included | not checked on a phone | Works in the emulator |
 | Frame rate, touch, battery, sound | not checked | The emulator says nothing about them |
 | Any phone | not checked | |
 
 ## Issues observed
 
-Findings 10 to 14.
+Findings 10 to 17.
 
 ## What this settles
 
 - Section of the documents or open decision affected: [20](../architecture/20-android-client.md) section 3.
 - Does the result contradict a document? No. Section 6.1 of [08](../architecture/08-client-design.md) says nothing of Android.
-- Next step: step 2 of [20](../architecture/20-android-client.md): the text of the software keyboard.
+- What the choice in that section was waiting for is there: a window that opens, comes back and takes Cyrillic from a software keyboard.
+- Next step: step 3 of [20](../architecture/20-android-client.md): a connection.
