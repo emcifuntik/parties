@@ -410,8 +410,6 @@ that work found on 2026-12-22, **for the owner to confirm**:
   `sounds/generate.py` makes. The other ten were made another way; the script
   names the Fluid (R3) SoundFont (MIT) as its default instruments, so the
   notices name it. Which one was used is written nowhere.
-- **`parties.ico`.** Taken as the project's own work; nothing in the
-  repository says who drew it.
 - **AV1.** The patent licence of the Alliance for Open Media asks to be given
   with every implementation, and is in the notices with the decoder.
 - **`libasound` in the container image** is under the LGPL 2.1. The image
