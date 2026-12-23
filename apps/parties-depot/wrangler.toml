@@ -1,0 +1,46 @@
+# Depot as a Worker of Cloudflare: docs/rust-rewrite/17-depot.md says how it is
+# built, deployed and used. There is no secret in here, and Depot has none.
+name = "parties-depot"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-01"
+# The one address: nobody comes past Cloudflare Access through another.
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "depot.parties.app", custom_domain = true }]
+
+[build]
+command = "worker-build --release"
+
+# The cache in front of the Worker. How long an answer stays in it is said by
+# the answer.
+[cache]
+enabled = true
+
+# The truth: packages, manifests, marks of deleted features.
+[[r2_buckets]]
+binding = "SHELF"
+bucket_name = "parties-depot"
+
+# The copies for reading. The namespace is made with the first deployment.
+[[kv_namespaces]]
+binding = "COPIES"
+
+# An empty value is one nobody knows yet: what needs it answers with 503, and
+# the log says which one it is.
+[vars]
+ADDRESS = "https://depot.parties.app"
+# The public half of the release key, as `parties-release` prints it.
+RELEASE_KEY = ""
+# Which run may upload packages.
+GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
+GITHUB_REPOSITORY = "emcifuntik/parties"
+# The number of the repository: `gh api repos/{owner}/{repo} --jq .id`.
+GITHUB_REPOSITORY_ID = ""
+# The file of the workflow: `.github/workflows/<name>.yml`.
+GITHUB_WORKFLOW = ""
+# The branches it may run on, with commas between them.
+GITHUB_BRANCHES = "main"
+# Who may delete a feature: `https://<team>.cloudflareaccess.com`, and the
+# audience tag of the application in front of /admin.
+ACCESS_TEAM = ""
+ACCESS_AUDIENCE = ""

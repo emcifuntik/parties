@@ -3,7 +3,8 @@
 use core::fmt::Write as _;
 
 /// `bytes` as lower-case hexadecimal digits.
-pub(crate) fn encode(bytes: &[u8]) -> String {
+#[must_use]
+pub fn encode(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         // Writing into a string does not fail.
@@ -13,7 +14,8 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
 }
 
 /// `N` bytes from exactly `2 * N` lower-case digits.
-pub(crate) fn decode<const N: usize>(text: &str) -> Option<[u8; N]> {
+#[must_use]
+pub fn decode<const N: usize>(text: &str) -> Option<[u8; N]> {
     let digits = text.as_bytes();
     if digits.len() != N * 2 {
         return None;

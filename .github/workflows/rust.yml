@@ -166,6 +166,33 @@ jobs:
         if: ${{ failure() && (steps.build.outcome == 'failure' || steps.test.outcome == 'failure' || steps.keystore.outcome == 'failure' || steps.fuzz.outcome == 'failure') }}
         run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/$([ -f "$RUNNER_TEMP/test.log" ] && echo test.log || echo build.log)"
 
+  # The service the updates come from (docs/rust-rewrite/17-depot.md), as the
+  # Worker it is, in the local runtime of Cloudflare. Its rules are tested
+  # with the rest of the workspace. Nothing goes to Cloudflare here.
+  depot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Clippy
+        run: cargo clippy -p parties-depot --target wasm32-unknown-unknown --locked -- -D warnings
+      # The version that goes with the crate `worker` in Cargo.lock.
+      - name: Tools
+        run: |
+          cargo install worker-build --version 0.9.0 --locked
+          npm ci --prefix apps/parties-depot
+      - name: Tests in the local runtime
+        run: cargo test -p parties-depot --test local --locked -- --ignored
+
   # Three states of the dependencies for each of the four systems.
   prune:
     needs: check

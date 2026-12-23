@@ -120,6 +120,7 @@ targets! {
     update_manifest
     update_features
     update_package
+    depot_request
     #[cfg(feature = "client")] chat_message
     #[cfg(feature = "client")] video_stream
     #[cfg(feature = "client")] annexb

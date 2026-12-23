@@ -15,6 +15,8 @@
 //! | [`config`] | What a build is given: where the feed is, the channel, whose signature counts. Pure |
 //! | [`signed_at`] | When a manifest was signed. Pure |
 //! | [`names`] | The rule every file name from outside must keep. Pure |
+//! | [`release_files`] | The names of the files of a release. Pure |
+//! | [`hex`] | Bytes as text, in the one way a manifest writes them. Pure |
 //! | [`bundle`] | The package an installer carries: the files of a release. Pure |
 //! | [`feed`] | How the feed is laid out, and fetching from it with a bound on every size |
 //! | [`staging`] | The private directory a download is verified in, and the handle it is installed through |
@@ -22,6 +24,10 @@
 //! | [`desktop`] | What the client and its installer must agree on: names, registry keys, commands, the message that asks a client to close |
 //! | [`made_for`] | Which channel a client was made for, readable in its executable and in its package. Pure |
 //! | [`mac`] | What the client and the release command must agree on about `Parties.app`, and what a bundle has to meet to take its place. Pure |
+//!
+//! Depot (`apps/parties-depot`) uses the crate too, compiled for WebAssembly:
+//! what needs files or a random number ([`staging`], [`check`], a new release
+//! key) is not there.
 //!
 //! # The chain of trust
 //!
@@ -59,19 +65,22 @@
 
 pub mod bundle;
 pub mod channel;
+#[cfg(not(target_family = "wasm"))]
 pub mod check;
 pub mod choice;
 pub mod config;
 pub mod desktop;
 pub mod features;
 pub mod feed;
-mod hex;
+pub mod hex;
 pub mod key;
 pub mod mac;
 pub mod made_for;
 pub mod manifest;
 pub mod names;
+pub mod release_files;
 pub mod signed_at;
+#[cfg(not(target_family = "wasm"))]
 pub mod staging;
 
 pub use channel::{Channel, FeatureName, Follows};

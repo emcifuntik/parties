@@ -11,6 +11,8 @@ targets = [
     "aarch64-unknown-linux-gnu",
     "aarch64-apple-darwin",
     "aarch64-apple-ios",
+    # The update service (apps/parties-depot).
+    "wasm32-unknown-unknown",
 ]
 all-features = true
 

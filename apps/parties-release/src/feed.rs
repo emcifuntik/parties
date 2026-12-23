@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use parties_update::feed::FeedFile;
 use parties_update::manifest::{MAX_MANIFEST_LEN, MAX_PACKAGE_LEN};
+use parties_update::release_files::read_package_name;
 use parties_update::{Channel, Manifest, Package, ReleaseKey, ReleaseSecret, SignedAt, Version};
 use sha2::{Digest as _, Sha256};
 
@@ -57,41 +58,6 @@ impl Terms {
         }
         Ok(())
     }
-}
-
-/// The start of the name of a package.
-const NAME_START: &str = "Parties-";
-/// How it ends for the platforms there are packages for: an installer, or a
-/// disk image.
-const NAME_ENDS: [(&str, &str); 4] = [
-    ("macos-arm64", ".dmg"),
-    ("macos-x86_64", ".dmg"),
-    ("windows-aarch64", "-setup.exe"),
-    ("windows-x86_64", "-setup.exe"),
-];
-
-/// The name of the package of `version` for `platform`. `None` for a
-/// platform that has no packages.
-#[must_use]
-pub fn package_name(version: &Version, platform: &str) -> Option<String> {
-    let (_, end) = NAME_ENDS.iter().find(|(known, _)| *known == platform)?;
-    Some(format!("{NAME_START}{version}-{platform}{end}"))
-}
-
-/// Reads such a name: the version and the platform.
-#[must_use]
-pub fn read_package_name(name: &str) -> Option<(Version, String)> {
-    let rest = name.strip_prefix(NAME_START)?;
-    NAME_ENDS.iter().find_map(|(platform, end)| {
-        let version = rest
-            .strip_suffix(end)?
-            .strip_suffix(platform)?
-            .strip_suffix('-')?;
-        Some((
-            parties_update::parse_version(version)?,
-            (*platform).to_owned(),
-        ))
-    })
 }
 
 /// The size and the digest of a file.

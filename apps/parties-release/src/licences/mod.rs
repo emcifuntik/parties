@@ -25,6 +25,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use parties_update::release_files::bill_name;
+
 use crate::{ReleaseError, file, source_root};
 use graph::Linked;
 
@@ -84,7 +86,7 @@ impl Product {
     pub fn bill_names(self, version: &str, target: &str) -> Vec<String> {
         let programs = self.builds(target).iter().copied().flatten();
         programs
-            .map(|program| bill_name(program, version, target))
+            .map(|program| bill_name(program.binary, version, target))
             .collect()
     }
 
@@ -121,11 +123,6 @@ impl Product {
     }
 }
 
-/// The file of the bill of materials of `program`.
-fn bill_name(program: &Program, version: &str, target: &str) -> String {
-    format!("{}-{version}-{target}.cdx.json", program.binary)
-}
-
 /// Whether programs for `target` run on a system of Apple's.
 fn is_apple(target: &str) -> bool {
     target.contains("-apple-")
@@ -160,7 +157,7 @@ pub fn papers(product: Product, target: &str) -> Result<Papers, ReleaseError> {
             let parts = collect::parts(&of_program, &toolchain)?;
             let version = of_program.version_of(program.package)?;
             boms.push((
-                bill_name(program, version, target),
+                bill_name(program.binary, version, target),
                 sbom::write(program, target, &of_program, &parts)?,
             ));
         }

@@ -1,0 +1,44 @@
+[package]
+name = "parties-depot"
+description = "Depot, the service the updates of the client come from: a Worker of Cloudflare over R2 and KV."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# `cdylib` is the Worker; `rlib` is what the tests and the fuzzing harness use.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Names, channels, the manifest and its signature, the list of features: the
+# code the client reads them with.
+parties-update = { path = "../../crates/parties-update" }
+# The claims of a token, the records in R2, `releases.json` (MIT OR
+# Apache-2.0).
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# The parts of a token (MIT OR Apache-2.0).
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+
+# Only the Worker itself: every other build of the workspace stays without it.
+[target.'cfg(target_family = "wasm")'.dependencies]
+# The runtime of Cloudflare's Workers (Apache-2.0).
+worker = { version = "0.9", default-features = false }
+# What `worker` has no function for: WebCrypto, the purge of the cache, an
+# upload that goes into R2 without passing through this code (MIT OR
+# Apache-2.0).
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+# The stand-in for RS256 in the tests of the rules (MIT OR Apache-2.0).
+sha2 = { version = "0.11", default-features = false }
+# The client's own check against the local runtime: a directory, and plain
+# HTTP on the loopback interface (MIT OR Apache-2.0).
+tempfile = "3"
+ureq = { version = "~3.5", default-features = false }

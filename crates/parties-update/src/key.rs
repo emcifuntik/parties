@@ -56,6 +56,7 @@ impl ReleaseSecret {
     /// # Errors
     ///
     /// What the generator reports.
+    #[cfg(not(target_family = "wasm"))]
     pub fn generate() -> Result<Self, getrandom::Error> {
         let mut seed = Zeroizing::new([0_u8; 32]);
         getrandom::fill(&mut *seed)?;

@@ -26,9 +26,9 @@ use parties_update::bundle::{Bundle, pack};
 use parties_update::config::{CHANNEL_VARIABLE, FEED_VARIABLE, KEY_VARIABLE, PUBLISHER_VARIABLE};
 use parties_update::desktop::{CLIENT_EXE, ICON_FILE, UNINSTALL_EXE};
 use parties_update::manifest::MAX_PACKAGE_LEN;
+use parties_update::release_files::package_name;
 use parties_update::{UpdateConfig, Version};
 
-use crate::feed::package_name;
 use crate::licences::{self, NOTICES_FILE, Product};
 use crate::{ReleaseError, cargo, file, made_for, source_root};
 

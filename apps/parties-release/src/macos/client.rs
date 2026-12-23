@@ -5,9 +5,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use parties_update::manifest::PLATFORM;
+use parties_update::release_files::package_name;
 
 use super::VERSION;
-use crate::feed::package_name;
 use crate::{ReleaseError, file};
 
 /// Whether a client was asked for its version before it was packed.
@@ -111,10 +111,11 @@ mod tests {
 
     #[test]
     fn the_image_is_named_like_a_package_of_the_feed() {
+        use parties_update::release_files::read_package_name;
         for processor in [Processor::Arm64, Processor::X86_64] {
             let name = processor.image_name().expect("a name");
             assert_eq!(
-                crate::feed::read_package_name(&name),
+                read_package_name(&name),
                 Some((
                     parties_update::parse_version(env!("CARGO_PKG_VERSION")).expect("a version"),
                     processor.platform().to_owned()

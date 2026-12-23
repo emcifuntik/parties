@@ -61,55 +61,6 @@ impl World {
 }
 
 #[test]
-fn the_name_of_a_package_says_what_it_is() {
-    for (version, platform) in [
-        ("2.0.1", "windows-x86_64"),
-        ("2.1.0-beta.1", "windows-aarch64"),
-        ("2.1.0-rc-2.x", "windows-x86_64"),
-        ("2.0.1", "macos-arm64"),
-        ("2.1.0-beta.1", "macos-x86_64"),
-    ] {
-        let version = parties_update::parse_version(version).expect("a version");
-        let name = package_name(&version, platform).expect("a platform with packages");
-        assert_eq!(
-            read_package_name(&name),
-            Some((version, platform.to_owned())),
-            "{name}"
-        );
-    }
-    let name = |platform| package_name(&Version::new(2, 0, 1), platform);
-    assert_eq!(
-        name("macos-arm64").as_deref(),
-        Some("Parties-2.0.1-macos-arm64.dmg")
-    );
-    assert_eq!(
-        name("windows-x86_64").as_deref(),
-        Some("Parties-2.0.1-windows-x86_64-setup.exe")
-    );
-    assert_eq!(name("other"), None);
-    for name in [
-        // The ending of the other system.
-        "Parties-2.0.1-macos-arm64-setup.exe",
-        "Parties-2.0.1-windows-x86_64.dmg",
-        // A platform no client asks for.
-        "Parties-2.0.1-macos-aarch64.dmg",
-        "Parties-2.0.1-linux-x86_64-setup.exe",
-        // The name of the image before there were updates.
-        "parties-2.0.1-macos-arm64.dmg",
-        "Parties-2.0.1+1-macos-arm64.dmg",
-        "Parties-2.0.1macos-arm64.dmg",
-        "Parties-2.0.1-macos-arm64.dmg.exe",
-        "Parties-macos-arm64.dmg",
-        "Parties-windows-x86_64-setup.exe",
-        "Parties-2.0-windows-x86_64-setup.exe",
-        "Parties-2.0.1-setup.exe",
-        "setup.exe",
-    ] {
-        assert_eq!(read_package_name(name), None, "{name}");
-    }
-}
-
-#[test]
 fn a_release_is_signed_and_checked() {
     let world = World::new();
     let package = world.package("Parties-2.0.1-windows-x86_64-setup.exe");

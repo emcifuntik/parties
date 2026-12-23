@@ -26,9 +26,6 @@ semver = { version = "1", default-features = false, features = ["std"] }
 # The compression of the files an installer carries (MIT OR Apache-2.0), in
 # Rust alone.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
-# The random number that places an installation in a staged rollout, and a
-# new release key (MIT OR Apache-2.0).
-getrandom = { version = "0.4", default-features = false }
 # The text of a release key does not stay in memory (MIT OR Apache-2.0).
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 # Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
@@ -43,6 +40,13 @@ ureq = { version = "~3.5", default-features = false, features = ["platform-verif
 # `https`: the TLS under it, with the cryptography `parties-transport`
 # already uses (Apache-2.0 OR ISC OR MIT).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+
+# Not for Depot (`apps/parties-depot`), which has no installation and makes no
+# key: it reads names and manifests, on a target without a system.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The random number that places an installation in a staged rollout, and a
+# new release key (MIT OR Apache-2.0).
+getrandom = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 # A directory per test.

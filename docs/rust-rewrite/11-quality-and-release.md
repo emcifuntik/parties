@@ -117,6 +117,7 @@ encoding gives its input back; memory is bounded by the length of the input
 | What a second start hands to the first, command lines from links | Local program | `handover` |
 | Words of a search: every text a member can send is one, and none takes seconds in a small database | Peer | `chat_search` |
 | The manifest of an update, unsigned and behind a good signature; the list of features; the package an installer carries, and the channel that a client, an installer and a disk image say they were made for | Download, and what the release command signs | `update_manifest`, `update_features`, `update_package` |
+| A request to the update service: its method and path, its token, the claims of that, and the keys of an issuer | Anyone, unauthenticated | `depot_request` |
 | `server.toml` with the environment, files and values of `partiesctl`, metrics requests | Operator | `server_config`, `operator_files`, `operator_values`, `metrics_request` |
 
 Not covered, and why:

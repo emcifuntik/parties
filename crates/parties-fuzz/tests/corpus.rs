@@ -127,7 +127,7 @@ mod seeds {
     type Seeds = Vec<Vec<u8>>;
 
     pub fn all() -> Vec<(&'static str, Seeds)> {
-        vec![
+        let mut all = vec![
             ("varint", varints()),
             ("frame", frames()),
             ("client_frame", client_frames()),
@@ -158,9 +158,6 @@ mod seeds {
             ("operator_files", operator_files()),
             ("operator_values", operator_values()),
             ("chat_search", searches()),
-            ("update_manifest", updates::manifests()),
-            ("update_features", updates::features()),
-            ("update_package", updates::packages()),
             ("chat_message", chat_messages()),
             (
                 "video_stream",
@@ -174,7 +171,9 @@ mod seeds {
             ("client_files", client_files()),
             ("handover", handovers()),
             ("download_name", download_names()),
-        ]
+        ];
+        all.extend(updates::all());
+        all
     }
 
     /// The same samples of a strategy every time.
