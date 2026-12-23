@@ -26,6 +26,8 @@
 //! proportions. Without it the window takes any shape its edges are
 //! dragged to.
 
+mod renderer;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -37,7 +39,6 @@ use lurq::{
         component::Component,
         ctx::{Ctx, Timeout},
         menu::{ApplicationMenu, MenuBar},
-        wgpu_render::{WgpuPresentMode, WgpuRenderEngine},
         window::{AppEvent, WindowHandle},
         winit_shell::WinitWindow,
     },
@@ -74,29 +75,8 @@ pub fn tree() -> Tree {
 pub fn tree_with(on_gpu_memory: Option<OnGpuMemory>) -> Tree {
     let mut tree = Tree::new();
     theme::motion::install(&mut tree);
-    tree.set_render_engine_factory(move || {
-        let mut engine = render_engine();
-        if let Some(on_report) = &on_gpu_memory {
-            engine.add_frame_extension(GpuMemoryProbe::new(Arc::clone(on_report)));
-        }
-        Box::new(engine)
-    });
+    tree.set_render_engine_factory(move || Box::new(renderer::engine(on_gpu_memory.as_ref())));
     tree
-}
-
-/// The renderer of a window.
-fn render_engine() -> WgpuRenderEngine {
-    let engine = WgpuRenderEngine::new();
-    // Under Wayland a compositor takes no frame of a window that nobody can
-    // see, and the usual `Fifo` then waits in `present`, on the thread of the
-    // interface, for as long as that lasts. `Mailbox` did not wait when it
-    // was tried (docs/spikes/004-lurq-on-linux.md); where a driver lacks it,
-    // lurq takes `Fifo` after all.
-    if cfg!(target_os = "linux") {
-        engine.with_present_mode(WgpuPresentMode::Mailbox)
-    } else {
-        engine
-    }
 }
 
 /// How often [`StartOptions::on_gpu_memory`] is called at most. A window
