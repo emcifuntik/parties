@@ -14,8 +14,7 @@
 # | 2.0.1-beta.1 | one is missing | A client without an updater |
 #
 # A variable that is set and is not what it should be is refused for every
-# version: a client that is given such a one has no updater and says so in its
-# log only.
+# version. The build of a client refuses it too, only much later.
 set -euo pipefail
 # The ranges below are the letters of ASCII.
 export LC_ALL=C

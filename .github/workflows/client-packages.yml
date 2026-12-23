@@ -318,9 +318,8 @@ jobs:
           retention-days: 1
 
   macos:
-    # The release command read the feed and the key of the updater when it
-    # built for Windows. A client for the Mac with ones that are none only says
-    # so in its log: it is not signed before the other one was built.
+    # No client is signed before the one for Windows was built too. Wrong
+    # settings of the updater end the build of either.
     needs: [macos-client, macos-release-command, windows-programs]
     strategy:
       fail-fast: false
