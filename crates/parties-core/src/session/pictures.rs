@@ -1,6 +1,6 @@
 //! The profile pictures of a session: fetching the ones of other members
 //! by hash, and telling the server about the user's own
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 3).
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 3).
 //!
 //! The pictures themselves are in the cache of the engine
 //! ([`crate::pictures`]); the session holds the hashes it was asked for

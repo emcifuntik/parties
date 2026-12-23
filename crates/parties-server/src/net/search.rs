@@ -1,4 +1,4 @@
-//! The thread that searches (`docs/rust-rewrite/06-server-design.md`
+//! The thread that searches (`docs/architecture/06-server-design.md`
 //! section 2).
 //!
 //! The world begins a search and answers it; what lies between runs here,

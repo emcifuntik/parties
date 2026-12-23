@@ -1,7 +1,7 @@
 //! The outbox of a session: the control frames the world wrote for it and
 //! its connection has not written to the control stream yet
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 9, "Outbox per
-//! connection"; `docs/rust-rewrite/06-server-design.md` section 2).
+//! (`docs/architecture/03-protocol-v2.md` section 9, "Outbox per
+//! connection"; `docs/architecture/06-server-design.md` section 2).
 //!
 //! The world never waits for a connection. It pushes encoded frames; the
 //! queue is bounded in bytes, each frame costing its length and

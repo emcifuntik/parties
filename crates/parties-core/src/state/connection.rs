@@ -39,7 +39,7 @@ pub enum DisconnectReason {
     /// The user disconnected.
     Local,
     /// The server closed the connection with a code after which a client
-    /// stays away (`docs/rust-rewrite/03-protocol-v2.md` section 10).
+    /// stays away (`docs/architecture/03-protocol-v2.md` section 10).
     Closed(CloseCode),
     /// The server closed the connection with a code this version does not
     /// know.

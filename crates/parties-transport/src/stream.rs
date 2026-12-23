@@ -1,5 +1,5 @@
 //! Streams and the framing on them
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 2 and 3).
+//! (`docs/architecture/03-protocol-v2.md` sections 2 and 3).
 //!
 //! [`SendStream`] and [`RecvStream`] are the two halves of a QUIC stream
 //! whose type has already been written or read. A stream ends in one of
@@ -30,7 +30,7 @@ use thiserror::Error;
 use crate::close::{ConnectionLost, close, lost};
 
 /// The send priority of each kind of stream
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 2, column "Priority").
+/// (`docs/architecture/03-protocol-v2.md` section 2, column "Priority").
 /// Data of a stream with a higher priority is sent first. Datagrams are not
 /// streams: the QUIC library puts them into a packet ahead of any stream
 /// data.
@@ -222,7 +222,7 @@ impl SendStream {
 
     /// Waits until the peer has acknowledged every byte of a finished
     /// stream. This is the signal behind "outstanding bytes"
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 6.4): the bytes of a
+    /// (`docs/architecture/03-protocol-v2.md` section 6.4): the bytes of a
     /// stream count from the write until this returns.
     ///
     /// # Errors

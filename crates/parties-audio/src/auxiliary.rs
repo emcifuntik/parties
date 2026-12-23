@@ -7,7 +7,7 @@
 //! music profile. Every frame is sent, so sequence numbers and timestamps
 //! both run without gaps while the source feeds.
 //!
-//! The stream may be stereo (`docs/rust-rewrite/03-protocol-v2.md` section
+//! The stream may be stereo (`docs/architecture/03-protocol-v2.md` section
 //! 6.2).
 //!
 //! The sound of a shared screen or window is sent through the same chain with

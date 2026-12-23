@@ -51,7 +51,7 @@ want it there. There is no bug bounty.
 - The build and release workflows of this repository.
 
 What to know before you look is in
-[docs/rust-rewrite/04-connection-security.md](docs/rust-rewrite/04-connection-security.md):
+[docs/architecture/04-connection-security.md](docs/architecture/04-connection-security.md):
 the threat model, the rules, and the limits.
 
 Not a vulnerability in itself:

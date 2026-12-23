@@ -1,7 +1,7 @@
 {
   "format": 1,
   "about": [
-    "The permission catalogue of Parties 2.0 (docs/rust-rewrite/05-permissions-and-roles.md, section 3).",
+    "The permission catalogue of Parties 2.0 (docs/architecture/05-permissions-and-roles.md, section 3).",
     "A permission set is a 64-bit integer; permission N is the value 1 << N. Bit 63 is never set.",
     "scope S: evaluated server-wide only. scope C: can also be allowed or denied per channel.",
     "Reserved bits are stored and passed through unchanged."

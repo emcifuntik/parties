@@ -1,5 +1,5 @@
 //! The permission catalogue: a 64-bit set with stable bit values, names,
-//! groups and scopes (`docs/rust-rewrite/05-permissions-and-roles.md`
+//! groups and scopes (`docs/architecture/05-permissions-and-roles.md`
 //! section 3).
 //!
 //! The bit values are part of the storage format and of the wire protocol.
@@ -196,7 +196,7 @@ impl Permissions {
     pub const RESERVED: Self = Self(Self::ALL.0 & !Self::KNOWN.0);
 
     /// The defined permissions of features that are planned and not built
-    /// yet (`docs/rust-rewrite/09-feature-parity.md`): `ManageExpressions`
+    /// yet (`docs/architecture/09-feature-parity.md`): `ManageExpressions`
     /// (custom emoji), `ApproveMembers` (the join policy "approval"),
     /// `EmbedLinks` (link previews), `PrioritySpeaker`, `RequestToSpeak`
     /// (moderated channels) and `SetChannelStatus` (the status line of a

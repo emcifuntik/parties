@@ -1,5 +1,5 @@
 //! The audio service of an engine without any server: devices, settings
-//! and the input meter (`docs/rust-rewrite/08-client-design.md` sections 2
+//! and the input meter (`docs/architecture/08-client-design.md` sections 2
 //! and 4).
 //!
 //! The devices are the virtual ones of `parties-audio`. A test plugs them

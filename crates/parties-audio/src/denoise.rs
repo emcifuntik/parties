@@ -3,7 +3,7 @@
 //! The suppressor takes one 10 ms block of 48 kHz mono and returns, with the
 //! cleaned block, the probability that the block holds speech. The gate works
 //! on the level; the probability is reported next to it for the detector
-//! `docs/rust-rewrite/08-client-design.md` section 4 plans.
+//! `docs/architecture/08-client-design.md` section 4 plans.
 
 use nnnoiseless::DenoiseState;
 

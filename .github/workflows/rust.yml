@@ -1,6 +1,6 @@
 name: Rust
 
-# The Cargo workspace (docs/rust-rewrite).
+# The Cargo workspace (docs/architecture).
 
 on:
   push:
@@ -166,7 +166,7 @@ jobs:
         run: python3 .github/scripts/annotate.py Test "$RUNNER_TEMP/$([ -f "$RUNNER_TEMP/test.log" ] && echo test.log || echo build.log)"
 
   # What client-packages.yml publishes a release with, tried against Depot
-  # itself (docs/rust-rewrite/17-depot.md) in the local runtime of Cloudflare.
+  # itself (docs/architecture/17-depot.md) in the local runtime of Cloudflare.
   # Nothing goes to Cloudflare here.
   depot:
     runs-on: ubuntu-latest

@@ -7,7 +7,7 @@
 //! copied, plane by plane and on the GPU, into textures that Direct3D 12
 //! created and CUDA imported: a luma texture (`R8`) and a chroma texture
 //! (`R8G8`) of the visible size. That copy is the "single GPU-side copy"
-//! that `docs/rust-rewrite/10-migration-plan.md` (risk R-04) accepts: the
+//! that `docs/architecture/10-migration-plan.md` (risk R-04) accepts: the
 //! decoder's own memory cannot be sampled by Direct3D.
 //!
 //! A frame is handed out when the copy is complete, so whoever draws it

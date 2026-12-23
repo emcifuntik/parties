@@ -1,7 +1,7 @@
 //! The user's own stream, as it was captured.
 //!
 //! A share is previewed from the source, before the encoder and without the
-//! network (`docs/rust-rewrite/08-client-design.md` section 5.1: "self-preview
+//! network (`docs/architecture/08-client-design.md` section 5.1: "self-preview
 //! shows the captured frame directly").
 //!
 //! [`PreviewTee`] sits between the source and the send pipeline and hands
@@ -34,7 +34,7 @@
 //!
 //! The same tee hands out the one picture a preview of the stream is made
 //! of for the members who do not watch it
-//! (`docs/rust-rewrite/08-client-design.md` section 5.5). The session asks
+//! (`docs/architecture/08-client-design.md` section 5.5). The session asks
 //! for it ([`PreviewSlot::want_still`]) when the share starts and then once
 //! an interval, and takes it when it is there ([`PreviewSlot::take_still`]).
 //! What the capture thread pays for it is the same as for one picture of

@@ -4,7 +4,7 @@
 //! The build script turns each message into a function of [`msg`], so a
 //! view never holds a text of its own and never an id: a message that is
 //! gone, or an argument that is, does not compile. How a text gets there,
-//! and what is not translated, is in `docs/rust-rewrite/16-translation.md`.
+//! and what is not translated, is in `docs/architecture/16-translation.md`.
 //!
 //! What is made here rather than in a message is what no single message can
 //! say: a list of any length, two sentences one after the other, a number

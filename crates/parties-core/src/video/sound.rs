@@ -1,6 +1,6 @@
 //! The sound of a share on its way out: the thread that encodes what the
-//! capture hands over (`docs/rust-rewrite/03-protocol-v2.md` section 6.2,
-//! `docs/rust-rewrite/08-client-design.md` section 5.1).
+//! capture hands over (`docs/architecture/03-protocol-v2.md` section 6.2,
+//! `docs/architecture/08-client-design.md` section 5.1).
 //!
 //! ```text
 //! capture thread ─ queue of parties-video, 200 ms ─▶ this thread: 20 ms frames ▶ Opus ─ [STREAM_AUDIO_SEND_QUEUE] ─▶ session task ▶ datagrams
@@ -74,7 +74,7 @@ use crate::limits::STREAM_AUDIO_POLL;
 
 /// The length of one frame of a share's sound, in milliseconds: 20, as for a
 /// voice. That is 50 datagrams a second, well under the 120 a track may send
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2), and the frame the
+/// (`docs/architecture/03-protocol-v2.md` section 6.2), and the frame the
 /// jitter buffers and the mixer of `parties-audio` count in. A longer frame
 /// would save headers and cost its length in delay against the pictures.
 pub const STREAM_FRAME_MS: u32 = (OPUS_FRAME_SIZE as u32 * 1000) / SAMPLE_RATE;

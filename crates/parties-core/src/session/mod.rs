@@ -1,6 +1,6 @@
 //! One session per server connection
-//! (`docs/rust-rewrite/08-client-design.md` section 2,
-//! `docs/rust-rewrite/02-target-architecture.md` section 6).
+//! (`docs/architecture/08-client-design.md` section 2,
+//! `docs/architecture/02-target-architecture.md` section 6).
 //!
 //! A session is a task that owns the connection and is the only writer of
 //! the session's state. Everything else talks to it through a
@@ -213,7 +213,7 @@ impl SessionHandle {
     }
 
     /// The channel binding of the connection the session is on right now
-    /// (the TLS exporter, `docs/rust-rewrite/03-protocol-v2.md` section
+    /// (the TLS exporter, `docs/architecture/03-protocol-v2.md` section
     /// 4.1), or `None` while it is on none. It is what a proof names that
     /// is made for this connection after the sign-in: the proof of
     /// `LinkKey`, which a key that is added to the account makes
@@ -237,7 +237,7 @@ impl SessionHandle {
     }
 
     /// Sends an administrative request with the text the audit log keeps
-    /// for it (`docs/rust-rewrite/07-server-management.md` section 5).
+    /// for it (`docs/architecture/07-server-management.md` section 5).
     ///
     /// # Errors
     ///

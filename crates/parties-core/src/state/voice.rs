@@ -32,7 +32,7 @@ pub struct VoiceDiagnostics {
     pub sent: u64,
     /// Voice datagrams the datagram backlog gate refused: the path did not
     /// drain, and late voice is worth less than lost voice
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2).
+    /// (`docs/architecture/03-protocol-v2.md` section 6.2).
     pub gate_dropped: u64,
     /// Datagrams the transport dropped from the old end of its send queue
     /// to make room.

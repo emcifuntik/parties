@@ -1,5 +1,5 @@
 //! The network part: sockets, connections, media forwarding and file
-//! transfers around the [`World`] (`docs/rust-rewrite/06-server-design.md`
+//! transfers around the [`World`] (`docs/architecture/06-server-design.md`
 //! sections 2 to 7).
 //!
 //! # Tasks
@@ -715,7 +715,7 @@ impl Server {
     }
 
     /// Says which local token this run accepts
-    /// (`docs/rust-rewrite/07-server-management.md` section 7,
+    /// (`docs/architecture/07-server-management.md` section 7,
     /// [`crate::local`]), or with `None` that it accepts none.
     ///
     /// A server starts without one. The host calls this once the token is
@@ -775,7 +775,7 @@ impl Server {
     }
 
     /// The metrics in the text format of Prometheus
-    /// (`docs/rust-rewrite/06-server-design.md` section 9). They hold no
+    /// (`docs/architecture/06-server-design.md` section 9). They hold no
     /// name, no address, no key and no text of anyone.
     #[must_use]
     pub fn metrics_text(&self) -> String {

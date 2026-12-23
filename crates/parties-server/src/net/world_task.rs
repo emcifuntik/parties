@@ -1,4 +1,4 @@
-//! The task that owns the world (`docs/rust-rewrite/06-server-design.md`
+//! The task that owns the world (`docs/architecture/06-server-design.md`
 //! section 2).
 //!
 //! It takes [`Command`]s from one bounded queue, calls the world, and
@@ -57,7 +57,7 @@ pub(crate) enum Command {
     /// The handshake of an admitted session finished: its media peer.
     Attach { session: SessionId, peer: Arc<Peer> },
     /// The client finished its side of the control stream: the session
-    /// leaves (`docs/rust-rewrite/03-protocol-v2.md` section 10). The
+    /// leaves (`docs/architecture/03-protocol-v2.md` section 10). The
     /// requests it sent before are ahead of this in the queue. Its
     /// datagrams and other streams are no longer served.
     Leave { session: SessionId },
@@ -654,7 +654,7 @@ impl WorldTask {
     }
 
     /// The owner's join code is spent once the server has an owner: its
-    /// file goes (`docs/rust-rewrite/07-server-management.md` section 2).
+    /// file goes (`docs/architecture/07-server-management.md` section 2).
     fn remove_spent_owner_code(&self) {
         if let Some(path) = &self.shared.owner_code_file
             && self.world.has_owner()

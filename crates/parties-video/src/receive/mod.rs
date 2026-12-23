@@ -56,7 +56,7 @@
 //! its pictures there. On another card, or when nothing draws from a card,
 //! it copies each picture into system memory once and hands it out as NV12
 //! ([`Surface::Nv12`](parties_encdec::Surface::Nv12);
-//! `docs/rust-rewrite/02-target-architecture.md` section 10).
+//! `docs/architecture/02-target-architecture.md` section 10).
 //!
 //! What draws may find that it cannot take the pictures where they are, or
 //! only through memory because the card that draws is another one by now.

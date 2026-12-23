@@ -2,8 +2,8 @@
 //! share sends a small PNG of what it captured when it starts and one an
 //! interval after that, the server keeps the latest, and a member who does
 //! not watch the stream fetches it while the caller says it is shown
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.6,
-//! `docs/rust-rewrite/08-client-design.md` section 5.5).
+//! (`docs/architecture/03-protocol-v2.md` section 6.6,
+//! `docs/architecture/08-client-design.md` section 5.5).
 //!
 //! Nothing here touches a screen, a camera or a GPU: every engine runs on
 //! test patterns and the software codecs. The interval of a minute is

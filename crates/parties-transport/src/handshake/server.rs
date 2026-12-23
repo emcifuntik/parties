@@ -1,6 +1,6 @@
 //! The server side of the handshake
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 4,
-//! `docs/rust-rewrite/04-connection-security.md` section 6.1).
+//! (`docs/architecture/03-protocol-v2.md` section 4,
+//! `docs/architecture/04-connection-security.md` section 6.1).
 //!
 //! Until a connection has authenticated, it gets the budget of a stranger:
 //!
@@ -215,7 +215,7 @@ pub enum LoginError {
     MissingKey,
     /// The key is a hardware-backed WebAuthn key. Verifying those is not
     /// part of this pass
-    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
     /// section 6).
     #[error("hardware keys are not supported")]
     HardwareKeyUnsupported,
@@ -304,7 +304,7 @@ impl ServerHandshakeError {
     }
 
     /// Whether this is a failed authentication, which counts against the
-    /// source address (`docs/rust-rewrite/04-connection-security.md`
+    /// source address (`docs/architecture/04-connection-security.md`
     /// section 6.1): a login that does not verify, and a refusal that says
     /// the peer is not who or what the server lets in
     /// ([`Refusal::is_failed_authentication`]). A refusal for a state of

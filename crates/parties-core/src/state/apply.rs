@@ -1,5 +1,5 @@
 //! Applying events to the mirror
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 5.3 and 5.5).
+//! (`docs/architecture/03-protocol-v2.md` sections 5.3 and 5.5).
 //!
 //! Everything here comes from a server, so nothing here trusts it: an event
 //! that names something the mirror does not hold changes nothing, an event

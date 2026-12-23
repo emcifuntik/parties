@@ -1,5 +1,5 @@
 //! The chat, end to end, against a server that answers by itself
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.6): several engines in
+//! (`docs/architecture/03-protocol-v2.md` section 5.6): several engines in
 //! one channel, history, a reconnect in the middle, refused sends, unread
 //! markers, typing, search and pins.
 

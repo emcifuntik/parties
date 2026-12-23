@@ -1,4 +1,4 @@
-//! Backups of the server (`docs/rust-rewrite/07-server-management.md`
+//! Backups of the server (`docs/architecture/07-server-management.md`
 //! section 11): the database, copied with SQLite's online backup, into
 //! `backups/`, on a schedule while the server runs (`[backup]` of
 //! `server.toml`) and on demand (`parties-server backup`).

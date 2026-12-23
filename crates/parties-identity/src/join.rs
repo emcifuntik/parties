@@ -1,6 +1,6 @@
 //! Join codes and join links
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 5,
-//! `docs/rust-rewrite/04-connection-security.md` section 4).
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 5,
+//! `docs/architecture/04-connection-security.md` section 4).
 //!
 //! # Join codes
 //!
@@ -183,7 +183,7 @@ impl JoinCode {
     /// # Panics
     ///
     /// If the operating system cannot provide random bytes
-    /// (`docs/rust-rewrite/04-connection-security.md`, finding F21).
+    /// (`docs/architecture/04-connection-security.md`, finding F21).
     #[cfg(feature = "os-rng")]
     #[must_use]
     pub fn generate() -> Self {

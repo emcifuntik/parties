@@ -1,5 +1,5 @@
 //! The server query from the client's side
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 8): how the saved
+//! (`docs/architecture/03-protocol-v2.md` section 8): how the saved
 //! parties are while somebody looks at them, and what an address the user
 //! named answers.
 //!

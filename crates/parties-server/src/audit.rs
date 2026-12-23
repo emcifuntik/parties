@@ -1,4 +1,4 @@
-//! The audit log (`docs/rust-rewrite/07-server-management.md` section 6).
+//! The audit log (`docs/architecture/07-server-management.md` section 6).
 //!
 //! Every administrative request that is carried out writes one entry, in the
 //! transaction that makes its change: there is no change without its entry

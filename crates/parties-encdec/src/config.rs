@@ -52,7 +52,7 @@ pub struct EncoderConfig {
     pub preferred_codec: Codec,
     /// The codecs the encoder may fall back to when a backend cannot do the
     /// preferred one. A publisher narrows it to what every viewer in the room
-    /// can decode (`docs/rust-rewrite/08-client-design.md` section 5.3).
+    /// can decode (`docs/architecture/08-client-design.md` section 5.3).
     pub allowed_codecs: CodecSet,
     /// The device the frames live on: the owner of an `ID3D11Device` for
     /// the Windows encoders, nothing on Apple platforms.

@@ -11,7 +11,7 @@ It shares no code with the Rust crate. It uses:
 
 The RFC 8032 and BIP-39 entries are the published vectors, typed in below;
 the script only confirms them. Everything else is computed here from the
-formulas in `docs/rust-rewrite/` (03 section 4; 04 sections 4, 5.2 and 6.3;
+formulas in `docs/architecture/` (03 section 4; 04 sections 4, 5.2 and 6.3;
 13 sections 5, 6.4, 6.7 and 7.2).
 
 Usage, from the repository root (Python 3.11+, cryptography 44+):

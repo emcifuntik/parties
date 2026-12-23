@@ -1,7 +1,7 @@
 //! What the Parties 2.0 client keeps between runs.
 //!
-//! One implementation of `docs/rust-rewrite/08-client-design.md` section 3
-//! and of the client half of `docs/rust-rewrite/04-connection-security.md`
+//! One implementation of `docs/architecture/08-client-design.md` section 3
+//! and of the client half of `docs/architecture/04-connection-security.md`
 //! section 9. There is no UI and no
 //! network here, and no clock: every operation that records a time takes it
 //! as an argument.
@@ -131,7 +131,7 @@
 //! - Asking the operating system for user presence before a recovery
 //!   phrase is shown.
 //! - Per-member volumes, local mutes and message drafts, which
-//!   `docs/rust-rewrite/08-client-design.md` section 3 also places in the
+//!   `docs/architecture/08-client-design.md` section 3 also places in the
 //!   client database: they are keyed by identifiers the client core
 //!   defines and come with it.
 

@@ -1,6 +1,6 @@
 //! The video of one session: its shares, the streams it watches, and what
-//! moves their frames (`docs/rust-rewrite/03-protocol-v2.md` sections 5.4
-//! and 6.3, `docs/rust-rewrite/08-client-design.md` section 2).
+//! moves their frames (`docs/architecture/03-protocol-v2.md` sections 5.4
+//! and 6.3, `docs/architecture/08-client-design.md` section 2).
 //!
 //! The session task owns everything here and is its single writer; the
 //! decisions are the pure parts of [`crate::video`]. Frames do not pass
@@ -730,7 +730,7 @@ impl Drop for AbortOnDrop {
 struct Link {
     connection: Connection,
     /// The keyframe requests of the session: 4 a second
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 9).
+    /// (`docs/architecture/03-protocol-v2.md` section 9).
     keyframe_budget: Arc<Mutex<TokenBucket>>,
     _ingress: AbortOnDrop,
 }

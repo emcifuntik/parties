@@ -1,5 +1,5 @@
 //! The user's profile picture
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 3).
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 3).
 //!
 //! The picture lives on the client. What is stored is the normalised file
 //! (256 by 256 pixels, JPEG or PNG, at most 128 KiB) and its SHA-512, which

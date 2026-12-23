@@ -1,5 +1,5 @@
 //! The rate classes of requests, per connection
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 9, "Rate classes").
+//! (`docs/architecture/03-protocol-v2.md` section 9, "Rate classes").
 //!
 //! Every request is charged to its class before the world sees it, also one
 //! this version does not know ([`rate_class`]). A

@@ -1,6 +1,6 @@
 //! `partiesctl --local` against the `parties-server` executable: two real
 //! programs, each a process of its own, on a temporary data directory and
-//! loopback (`docs/rust-rewrite/07-server-management.md` section 7).
+//! loopback (`docs/architecture/07-server-management.md` section 7).
 //!
 //! What this shows end to end, over a real connection between the two:
 //! the server writes the file of its local token, for its own account

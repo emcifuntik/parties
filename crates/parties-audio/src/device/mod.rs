@@ -13,7 +13,7 @@
 //!
 //! A stream moves samples between a device and a ring
 //! ([`crate::ring`]), and that is all its callback does: no allocation, no
-//! lock, no system call (`docs/rust-rewrite/02-target-architecture.md`
+//! lock, no system call (`docs/architecture/02-target-architecture.md`
 //! section 6). Everything else happens on the audio worker, at the other
 //! end of the ring.
 //!

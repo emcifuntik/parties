@@ -25,7 +25,7 @@
 //! whatever is preferred.
 //!
 //! - **An allowed set.** The publisher encodes only what every viewer can
-//!   decode (`docs/rust-rewrite/08-client-design.md` section 5.3), so the
+//!   decode (`docs/architecture/08-client-design.md` section 5.3), so the
 //!   request carries the set of codecs the fallback may use.
 //! - **VideoToolbox uses the same codec order as the others**: it walks
 //!   [`codec_order`] like every backend.

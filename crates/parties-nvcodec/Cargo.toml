@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# A platform crate (docs/rust-rewrite/02-target-architecture.md section 3):
+# A platform crate (docs/architecture/02-target-architecture.md section 3):
 # it talks to a C ABI, so it cannot take the workspace table, which forbids
 # `unsafe`. Everything else of that table is repeated here, and the rule that
 # replaces the ban is enforced by a lint: every `unsafe` block states the
@@ -26,7 +26,7 @@ undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
 
 [dependencies]
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 
 # The Direct3D types the SDK shares surfaces with, and the loader of the

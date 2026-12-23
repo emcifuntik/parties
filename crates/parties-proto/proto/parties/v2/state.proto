@@ -1,5 +1,5 @@
 // State types of Parties protocol 2.0: what the `Ready` snapshot and the
-// events are made of (docs/rust-rewrite/03-protocol-v2.md section 5.3).
+// events are made of (docs/architecture/03-protocol-v2.md section 5.3).
 //
 // Conventions of the whole package:
 //
@@ -8,7 +8,7 @@
 // - Instants are milliseconds since the Unix epoch in fields named `*_at_ms`
 //   or `*_until_ms`; 0 stands for "never" or "not set".
 // - Permission masks are `uint64` with the bit values of
-//   docs/rust-rewrite/05-permissions-and-roles.md section 3. Bit 63 is never
+//   docs/architecture/05-permissions-and-roles.md section 3. Bit 63 is never
 //   set.
 // - New fields are always optional for the receiver; unknown fields are
 //   ignored. Field numbers are never reused.
@@ -22,7 +22,7 @@ package parties.v2;
 // ---------------------------------------------------------------------------
 
 // The algorithm of an identity key
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.5).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 6.5).
 enum KeyAlgorithm {
   KEY_ALGORITHM_UNSPECIFIED = 0;
   // A software Ed25519 key. Also what a passkey-derived key looks like.
@@ -65,7 +65,7 @@ message PasswordKdf {
 }
 
 // How a new identity becomes a member
-// (docs/rust-rewrite/04-connection-security.md section 5.3).
+// (docs/architecture/04-connection-security.md section 5.3).
 enum JoinPolicy {
   JOIN_POLICY_UNSPECIFIED = 0;
   // Anyone who connects.
@@ -79,7 +79,7 @@ enum JoinPolicy {
 }
 
 // The presence of a member
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
 enum Presence {
   PRESENCE_UNSPECIFIED = 0;
   // No session. Set by the server.
@@ -102,7 +102,7 @@ enum VideoCodec {
 }
 
 // The file format of a profile picture
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.1).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.1).
 enum PictureFormat {
   PICTURE_FORMAT_UNSPECIFIED = 0;
   PICTURE_FORMAT_JPEG = 1;
@@ -125,7 +125,7 @@ enum QueryVisibility {
 }
 
 // The restrictions on members who are not yet trusted
-// (docs/rust-rewrite/05-permissions-and-roles.md section 4, row 2).
+// (docs/architecture/05-permissions-and-roles.md section 4, row 2).
 message NewMemberPolicy {
   // A member who joined less than this long ago is restricted. 0 turns the
   // age rule off.
@@ -138,7 +138,7 @@ message NewMemberPolicy {
 }
 
 // Caps on the numeric role limits, server-wide or of one channel
-// (docs/rust-rewrite/05-permissions-and-roles.md section 6). A limit that is
+// (docs/architecture/05-permissions-and-roles.md section 6). A limit that is
 // not set is not capped.
 message LimitCaps {
   // kbit/s.
@@ -158,12 +158,12 @@ message LimitCaps {
 }
 
 // The runtime settings of the server
-// (docs/rust-rewrite/06-server-design.md section 8). Every member receives
+// (docs/architecture/06-server-design.md section 8). Every member receives
 // them; `UpdateServerSettings` changes them. The settings of chat, files and
 // retention start at field 32.
 message ServerSettings {
   // Incremented by every change. An update names the revision it was based
-  // on (docs/rust-rewrite/07-server-management.md section 5).
+  // on (docs/architecture/07-server-management.md section 5).
   uint64 revision = 1;
   string name = 2;
   string description = 3;
@@ -174,7 +174,7 @@ message ServerSettings {
   // sent to members.
   bool join_password_set = 8;
   // The identity level a new identity needs
-  // (docs/rust-rewrite/04-connection-security.md section 6.3).
+  // (docs/architecture/04-connection-security.md section 6.3).
   uint32 min_identity_level = 9;
   NewMemberPolicy new_members = 10;
   // How many members the server admits; 0 for no limit.
@@ -200,7 +200,7 @@ message ServerSettings {
   // SHA-512 of the picture of the server; empty for no picture. The bytes
   // are fetched with `FetchPicture`, like the picture of a member, and
   // have the bounds of one
-  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3).
+  // (docs/architecture/13-profiles-access-and-hardware-keys.md section 3).
   bytes picture_sha512 = 21;
 
   // Chat, files and retention, from 32 on.
@@ -218,7 +218,7 @@ message ServerSettings {
   // are removed first. 0 for no quota besides the host's ceiling.
   uint32 file_storage_quota = 36;
   // Audit entries older than this many days are removed; 0 keeps them. The
-  // floor is 30 days (docs/rust-rewrite/07-server-management.md section 6).
+  // floor is 30 days (docs/architecture/07-server-management.md section 6).
   uint32 audit_retention_days = 37;
 }
 
@@ -227,7 +227,7 @@ message ServerSettings {
 // ---------------------------------------------------------------------------
 
 // The numeric limits of a role, or the limits that apply to a member
-// (docs/rust-rewrite/05-permissions-and-roles.md section 6). A role that
+// (docs/architecture/05-permissions-and-roles.md section 6). A role that
 // does not set a limit holds 0 for it.
 message RoleLimits {
   // kbit/s.
@@ -246,7 +246,7 @@ message RoleLimits {
   uint32 max_published_video_tracks = 7;
 }
 
-// A role (docs/rust-rewrite/05-permissions-and-roles.md section 2). All
+// A role (docs/architecture/05-permissions-and-roles.md section 2). All
 // roles are sent to every member, in full.
 message Role {
   uint64 id = 1;
@@ -266,7 +266,7 @@ message Role {
   // The role can be mentioned by anyone.
   bool mentionable = 9;
   // Members holding the role must sign in with a hardware key
-  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.5).
+  // (docs/architecture/13-profiles-access-and-hardware-keys.md section 6.5).
   bool requires_hardware_key = 10;
 }
 
@@ -327,7 +327,7 @@ message ChannelPermissions {
 // ---------------------------------------------------------------------------
 
 // A member of the server
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
 message Member {
   uint64 user_id = 1;
   // The default display name.
@@ -361,7 +361,7 @@ message VoiceState {
   bool self_muted = 4;
   bool self_deafened = 5;
   // The member holds a temporary speak grant in this channel
-  // (docs/rust-rewrite/05-permissions-and-roles.md section 8).
+  // (docs/architecture/05-permissions-and-roles.md section 8).
   bool speak_granted = 6;
   // The video codecs this participant can decode (section 6.3).
   repeated VideoCodec decode_codecs = 7;

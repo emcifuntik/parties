@@ -1,4 +1,4 @@
-//! Identifiers (`docs/rust-rewrite/03-protocol-v2.md` section 5.2).
+//! Identifiers (`docs/architecture/03-protocol-v2.md` section 5.2).
 //!
 //! | Identifier | Type | Notes |
 //! |---|---|---|

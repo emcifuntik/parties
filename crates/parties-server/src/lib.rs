@@ -1,7 +1,7 @@
 //! The server of Parties 2.0: storage, the world, and the network part.
 //!
 //! Everything a server knows and decides, as code that runs without a
-//! network: `docs/rust-rewrite/06-server-design.md` sections 5 and 7, with
+//! network: `docs/architecture/06-server-design.md` sections 5 and 7, with
 //! the permissions of `05-permissions-and-roles.md`, the admission of
 //! `03-protocol-v2.md` section 4 and `04-connection-security.md` sections
 //! 5.3 and 6, the chat of `03-protocol-v2.md` sections 5.6 and 7, the

@@ -1,5 +1,5 @@
 //! Splitting a state snapshot into `Ready` frames
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.3): what
+//! (`docs/architecture/03-protocol-v2.md` section 5.3): what
 //! `ReadyFrames::split` produces is exactly what
 //! `parties_proto::snapshot::ReadyAssembler` accepts, and puts back
 //! together into the snapshot it started from.

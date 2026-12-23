@@ -109,7 +109,7 @@ pub enum ChannelLayout {
     #[default]
     Mono,
     /// Two interleaved channels, left then right: auxiliary audio may be
-    /// stereo (`docs/rust-rewrite/03-protocol-v2.md` section 6.2).
+    /// stereo (`docs/architecture/03-protocol-v2.md` section 6.2).
     Stereo,
 }
 
@@ -167,7 +167,7 @@ pub struct EncoderConfig {
     /// Discontinuous transmission. Off: it would add in-band gaps the receiver
     /// would mistake for loss; the gate of the capture chain stops
     /// transmission instead. It becomes usable once the receive path reads
-    /// timestamps (`docs/rust-rewrite/08-client-design.md` section 4).
+    /// timestamps (`docs/architecture/08-client-design.md` section 4).
     pub dtx: bool,
 }
 

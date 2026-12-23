@@ -1,4 +1,4 @@
-//! Server query 2 (`docs/rust-rewrite/03-protocol-v2.md` section 8): one
+//! Server query 2 (`docs/architecture/03-protocol-v2.md` section 8): one
 //! UDP datagram to the server's port, answered by one datagram, with no
 //! QUIC connection and no encryption. A server browser needs nothing else.
 //!

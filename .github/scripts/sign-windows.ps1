@@ -3,10 +3,10 @@
 .SYNOPSIS
   Has the signing service sign every .exe of a folder, and puts what came back and is signed into another one.
 .DESCRIPTION
-  The service is the one the releases of 1.x were signed with: it takes an executable over HTTPS and
+  The service is ours: it takes an executable over HTTPS and
   returns it signed. HOME_CODE_SIGN_URL, HOME_CODE_SIGN_TOKEN, HOME_CF_ACCESS_CLIENT_ID and
   HOME_CF_ACCESS_CLIENT_SECRET say where it is and who asks. An address without a scheme is one of https. The
-  request is made with the curl of Git for Windows, as the releases of 1.x made it.
+  request is made with the curl of Git for Windows.
 
   A file is in the folder -To only when Windows finds its signature valid, with a time stamp and in the name of
   -Publisher. The folder must not be there before. Neither a secret nor the address of the service is printed: of a

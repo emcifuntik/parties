@@ -1,5 +1,5 @@
 //! The seam between the engine and the platform shell
-//! (`docs/rust-rewrite/08-client-design.md` section 2).
+//! (`docs/architecture/08-client-design.md` section 2).
 //!
 //! The shell knows the operating system; the engine asks it through
 //! [`PlatformServices`]. So far it needs five things of it: the keystore,

@@ -1,6 +1,6 @@
 //! The text form of a join code: everything a new person needs to reach a
 //! party and to join it, in one code
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 5.5).
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 5.5).
 //!
 //! # What a code holds
 //!

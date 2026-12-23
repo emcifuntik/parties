@@ -1,4 +1,4 @@
-"""Brings a release of the client into Depot (docs/rust-rewrite/17-depot.md).
+"""Brings a release of the client into Depot (docs/architecture/17-depot.md).
 
     depot.py plan <folder>       Says what the run comes to. It fetches the
                                  manifests that are out into <folder>/now, asks

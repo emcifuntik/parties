@@ -1,4 +1,4 @@
-//! Persistence (`docs/rust-rewrite/06-server-design.md` sections 5.2, 7 and
+//! Persistence (`docs/architecture/06-server-design.md` sections 5.2, 7 and
 //! 11): the world reloaded from storage equals the world before, the chat
 //! included; a database file survives closing; a failed write changes
 //! nothing; profile pictures by hash, with their bytes.
@@ -1075,7 +1075,7 @@ fn the_server_has_a_picture_its_members_fetch_and_it_goes_with_its_last_use() {
 
 // ----------------------------------------------------------------------
 // What a database may hold that this build no longer writes
-// (docs/rust-rewrite/14-conflicts-review.md)
+// (docs/architecture/14-conflicts-review.md)
 // ----------------------------------------------------------------------
 
 fn set_policy(h: &mut Harness, owner: Client, policy: v2::JoinPolicy) {

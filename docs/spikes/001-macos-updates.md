@@ -184,7 +184,7 @@ Pictures: none
 
 ## What this settles
 
-- Section of the documents or open decision affected: [11](../rust-rewrite/11-quality-and-release.md) section 6.1; it is
+- Section of the documents or open decision affected: [11](../architecture/11-quality-and-release.md) section 6.1; it is
   evidence for the part of D-17 about macOS, which the owner has not decided.
 - Does the result contradict a document? no
 - Next step: a signed and notarised build of the real client from a real feed.

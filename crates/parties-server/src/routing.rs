@@ -1,6 +1,6 @@
 //! The routing table: what media forwarding reads instead of the world
-//! (`docs/rust-rewrite/02-target-architecture.md` section 5,
-//! `docs/rust-rewrite/06-server-design.md` section 5.3).
+//! (`docs/architecture/02-target-architecture.md` section 5,
+//! `docs/architecture/06-server-design.md` section 5.3).
 //!
 //! A [`RoutingTable`] is immutable. The world builds a new one whenever a
 //! change affects it and hands it out as an `Arc`; the network part swaps

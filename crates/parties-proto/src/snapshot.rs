@@ -1,6 +1,6 @@
 //! The `Ready` snapshot in several frames: splitting it on the server and
 //! putting it back together on the client
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.3).
+//! (`docs/architecture/03-protocol-v2.md` section 5.3).
 //!
 //! A snapshot that does not fit one control frame is sent as several
 //! `Ready` frames in a row. Every frame but the last has `more` set. The
@@ -257,7 +257,7 @@ impl ReadyFrames {
     /// A [`SnapshotSplitError`] when the snapshot is larger than a client
     /// accepts. The server then has to send less: page the member
     /// directory, for example
-    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
     /// section 2).
     pub fn split(snapshot: Ready) -> Result<Self, SnapshotSplitError> {
         Self::split_with(snapshot, MAX_CONTROL_FRAME_LEN)

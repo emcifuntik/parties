@@ -1,4 +1,4 @@
-//! Permission resolution (`docs/rust-rewrite/05-permissions-and-roles.md`
+//! Permission resolution (`docs/architecture/05-permissions-and-roles.md`
 //! section 4): the effective permissions of a member, server-wide or in one
 //! channel.
 //!

@@ -2,7 +2,7 @@
 //!
 //! [`Codec`] has the numbers of the wire and converts to and from the wire
 //! types of `parties-proto`. There is no backend for software H.265
-//! (`docs/rust-rewrite/08-client-design.md` section 5.3).
+//! (`docs/architecture/08-client-design.md` section 5.3).
 //!
 //! The wire schema already names the codecs twice: the byte of the video
 //! frame header ([`parties_proto::media::VideoCodecId`], an open set, so

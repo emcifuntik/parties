@@ -1,5 +1,5 @@
 //! Which server key the client trusts, and what it pins
-//! (`docs/rust-rewrite/04-connection-security.md` section 4).
+//! (`docs/architecture/04-connection-security.md` section 4).
 
 mod support;
 

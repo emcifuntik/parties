@@ -9,7 +9,7 @@ publish = false
 cargo-fuzz = true
 
 # cargo-fuzz needs a nightly compiler, so this crate is outside the workspace
-# and outside its lock file. How to run it: docs/rust-rewrite/11-quality-and-release.md
+# and outside its lock file. How to run it: docs/architecture/11-quality-and-release.md
 # section 2.1.
 [workspace]
 

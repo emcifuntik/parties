@@ -90,7 +90,7 @@ const MARK_TOLERANCE: f64 = 4.0;
 /// | H.264 | 1.50 % and 2.56 % | 0.09 % and 0.11 % |
 ///
 /// What is left with AV1 does not go away with time either; see
-/// `docs/rust-rewrite/08-client-design.md`, section 5.2.2.
+/// `docs/architecture/08-client-design.md`, section 5.2.2.
 const MAX_NEAR_OFF: [f64; 3] = [0.02, 0.01, 0.0075];
 /// Frames per run, and the first one that is checked: for a second the
 /// picture is still being built up from a keyframe of two frame intervals

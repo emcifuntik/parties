@@ -1,5 +1,5 @@
 //! Application error codes: why a connection was closed and why a stream
-//! was reset (`docs/rust-rewrite/03-protocol-v2.md` section 10).
+//! was reset (`docs/architecture/03-protocol-v2.md` section 10).
 //!
 //! Both kinds are QUIC application error codes and share one number space:
 //! close codes are below `0x100`, stream reset codes start there. A code

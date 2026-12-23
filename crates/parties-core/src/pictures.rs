@@ -1,5 +1,5 @@
 //! Profile pictures
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 3).
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 3).
 //!
 //! A picture is addressed by its SHA-512 everywhere: a member record
 //! carries the hash, and a client that holds the bytes of that hash shows

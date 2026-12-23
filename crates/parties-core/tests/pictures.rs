@@ -1,5 +1,5 @@
 //! Profile pictures, end to end
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 3):
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 3):
 //! a picture is fetched once however many members use it, checked against
 //! its hash, and kept in a bounded cache; the user's own is checked before
 //! it is stored and sent.

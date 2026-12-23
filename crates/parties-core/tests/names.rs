@@ -1,6 +1,6 @@
 //! A server reached by name: every address the name resolves to is tried,
 //! in order and staggered, by the connect, the reconnect and the server
-//! query (`parties_core::Resolver`, `docs/rust-rewrite/08-client-design.md`
+//! query (`parties_core::Resolver`, `docs/architecture/08-client-design.md`
 //! section 5.2.1).
 //!
 //! The engine's resolver is replaced by one that answers a name with the

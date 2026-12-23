@@ -5,7 +5,7 @@
 //! | Form | Example | Used for |
 //! |---|---|---|
 //! | Colon-separated hex ([`Fingerprint`]'s `Display`) | `fe:81:2c:...:38:89`, 95 characters | User identities |
-//! | Six words ([`SixWords`]) | `write annual again trap regular infant` | Server identities (`docs/rust-rewrite/04-connection-security.md` section 4) |
+//! | Six words ([`SixWords`]) | `write annual again trap regular infant` | Server identities (`docs/architecture/04-connection-security.md` section 4) |
 //!
 //! # The six words
 //!

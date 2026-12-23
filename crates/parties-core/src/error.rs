@@ -1,6 +1,6 @@
 //! The errors of the engine. The status codes of the wire map to
 //! [`RequestError`] here and nowhere else
-//! (`docs/rust-rewrite/02-target-architecture.md` section 7).
+//! (`docs/architecture/02-target-architecture.md` section 7).
 
 use core::time::Duration;
 
@@ -21,7 +21,7 @@ use crate::engine::SessionId;
 /// Why a request did not succeed.
 ///
 /// The first group is what the server answered: one variant per status
-/// code of `docs/rust-rewrite/03-protocol-v2.md` section 5.1. The `message`
+/// code of `docs/architecture/03-protocol-v2.md` section 5.1. The `message`
 /// of a status is text of the server for logs and developers: untrusted,
 /// not for parsing and not for showing as it is. The second group is what
 /// went wrong on this end before an answer arrived.
@@ -200,7 +200,7 @@ fn rule_of(rule: i32) -> Option<Rule> {
 }
 
 /// How the key a server must present is named
-/// (`docs/rust-rewrite/04-connection-security.md` section 4).
+/// (`docs/architecture/04-connection-security.md` section 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NamedKey {
     /// The whole key: the pin of a party's record, or a key the caller
@@ -240,7 +240,7 @@ impl NamedKey {
 }
 
 /// A server presented another key than the one the client trusts
-/// (`docs/rust-rewrite/04-connection-security.md` section 4). There is no
+/// (`docs/architecture/04-connection-security.md` section 4). There is no
 /// way to go on from here in the connect path: trusting the new key is a
 /// deliberate action on the party's entry
 /// ([`parties_store::Store::repin_party`]).

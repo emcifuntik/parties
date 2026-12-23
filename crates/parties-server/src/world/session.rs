@@ -1,6 +1,6 @@
 //! The requests of the area "Session": the member's own profile, presence
-//! and keys (`docs/rust-rewrite/03-protocol-v2.md` section 5.4,
-//! `docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` sections 2,
+//! and keys (`docs/architecture/03-protocol-v2.md` section 5.4,
+//! `docs/architecture/13-profiles-access-and-hardware-keys.md` sections 2,
 //! 3, 4 and 6.4).
 //!
 //! None of them needs a permission: they act on the member who asks. None

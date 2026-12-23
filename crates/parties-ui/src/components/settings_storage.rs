@@ -7,7 +7,7 @@
 //! removes them all. The last line says what keeping them means for
 //! somebody who can read the disk: the files are sealed with a key their
 //! party gives at sign-in, which is never written down
-//! (`docs/rust-rewrite/08-client-design.md` section 6.4).
+//! (`docs/architecture/08-client-design.md` section 6.4).
 
 use lurq::{
     components::{Button, Stack},

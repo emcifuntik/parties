@@ -1,5 +1,5 @@
 //! Makes a release of the Parties client
-//! (`docs/rust-rewrite/11-quality-and-release.md` sections 5 and 6).
+//! (`docs/architecture/11-quality-and-release.md` sections 5 and 6).
 //!
 //! | Command | Module | Runs where |
 //! |---|---|---|

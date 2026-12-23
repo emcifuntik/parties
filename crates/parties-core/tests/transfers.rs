@@ -1,5 +1,5 @@
 //! Uploads and downloads, end to end
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 7): a file of several
+//! (`docs/architecture/03-protocol-v2.md` section 7): a file of several
 //! megabytes goes up with the right hash, shows its progress, survives a
 //! reconnect by resuming, and leaves nothing when it is cancelled; a
 //! download has the right bytes, is refused when it is not the attachment,

@@ -1,5 +1,5 @@
 //! Local access: the token behind `partiesctl --local`
-//! (`docs/rust-rewrite/07-server-management.md` section 7).
+//! (`docs/architecture/07-server-management.md` section 7).
 //!
 //! An operator who can read the server's data directory manages the server
 //! without an identity that is a member with rights. The server makes a
@@ -22,7 +22,7 @@
 //! # On the wire
 //!
 //! The token travels as the join credential `local_token` of
-//! `Authenticate` (`docs/rust-rewrite/03-protocol-v2.md` section 4):
+//! `Authenticate` (`docs/architecture/03-protocol-v2.md` section 4):
 //! [`presented`] reads it. A login that presents one, of whatever length
 //! and from whatever address, is decided by [`local_login`] and by nothing
 //! else: it gets a local session or a refusal, and is never looked at as
@@ -185,7 +185,7 @@ pub enum LocalLogin {
 /// Decides on a login that presents a local token, and counts a failure as
 /// a wrong join credential of the address it came from: the same window,
 /// the same limit and the same lockout as a wrong join code or claim token
-/// (`docs/rust-rewrite/04-connection-security.md` section 6.1). Like them
+/// (`docs/architecture/04-connection-security.md` section 6.1). Like them
 /// it is counted per address only: 256 random bits cannot be guessed, so a
 /// flood of wrong tokens locks out the address that sent it and nobody
 /// else.

@@ -1,5 +1,5 @@
 //! Uploads and downloads
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 7).
+//! (`docs/architecture/03-protocol-v2.md` section 7).
 //!
 //! A transfer is a row of
 //! [`SessionState::transfers`](crate::SessionState::transfers): its size,

@@ -1,5 +1,5 @@
 // The envelope of the control stream after the handshake
-// (docs/rust-rewrite/03-protocol-v2.md section 5.1).
+// (docs/architecture/03-protocol-v2.md section 5.1).
 //
 // Field numbers in the three `oneof`s are assigned by area, so that an area
 // added later breaks nothing:
@@ -41,7 +41,7 @@ message ClientFrame {
   // apart, and the server echoes whatever the client put here.
   uint32 request_id = 1;
   // Administrative requests: free text for the audit log
-  // (docs/rust-rewrite/07-server-management.md section 5). Ignored by the
+  // (docs/architecture/07-server-management.md section 5). Ignored by the
   // other requests.
   string reason = 2;
 
@@ -164,7 +164,7 @@ enum StatusCode {
 }
 
 // The hierarchy rule that refused a request
-// (docs/rust-rewrite/05-permissions-and-roles.md section 5). The numbers
+// (docs/architecture/05-permissions-and-roles.md section 5). The numbers
 // are the rule numbers; H9 never refuses.
 enum HierarchyRule {
   HIERARCHY_RULE_UNSPECIFIED = 0;

@@ -1,4 +1,4 @@
-//! The database (`docs/rust-rewrite/06-server-design.md` section 7.1,
+//! The database (`docs/architecture/06-server-design.md` section 7.1,
 //! decision D-06).
 //!
 //! SQLite through `rusqlite`, compiled in. [`Storage`] owns the one
@@ -125,7 +125,7 @@ const TARGET_MEMBER: i64 = 1;
 /// key: the 32-byte Ed25519 seed. It is made in the transaction that
 /// creates the database ([`Storage::migrate`]) and never changes, so that
 /// no backup, move or restore separates the server from its key
-/// (`docs/rust-rewrite/12-decisions.md`, D-38).
+/// (`docs/architecture/12-decisions.md`, D-38).
 const IDENTITY_KEY: &str = "identity_key";
 
 /// The key of the row of `server_settings` that records the owner.
@@ -151,7 +151,7 @@ const OWNER_KEY_SEEN: &str = "owner_key_seen";
 const OWNER_KEY_SET_ASIDE: &str = "owner_key_set_aside";
 
 /// What `FetchAuditLog` asks for
-/// (`docs/rust-rewrite/07-server-management.md` section 6).
+/// (`docs/architecture/07-server-management.md` section 6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AuditQuery {
     /// Only entries older than this one. The page is then newest first.

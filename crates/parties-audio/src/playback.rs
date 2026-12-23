@@ -40,7 +40,7 @@
 //!   timed by it ([`crate::stream_clock`]).
 //! - Normalisation works on blocks of at most 10 ms.
 //! - A packet marked as end-to-end encrypted is dropped, as
-//!   `docs/rust-rewrite/03-protocol-v2.md` section 6.1 requires of a receiver
+//!   `docs/architecture/03-protocol-v2.md` section 6.1 requires of a receiver
 //!   without a key.
 //!
 //! # The two tests of the settings page

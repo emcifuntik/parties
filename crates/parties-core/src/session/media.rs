@@ -1,5 +1,5 @@
 //! The voice of one session on the media plane
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6).
+//! (`docs/architecture/03-protocol-v2.md` section 6).
 //!
 //! This is the session task's side of the audio path: plain state that the
 //! task owns and drives. It holds no lock of its own and never waits.
@@ -17,7 +17,7 @@
 //! backlog gate admits it ([`crate::voice::queue`]).
 //!
 //! The header is the worker's, with two fields written here
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.1):
+//! (`docs/architecture/03-protocol-v2.md` section 6.1):
 //!
 //! | Field | Value |
 //! |---|---|
@@ -1283,7 +1283,7 @@ mod tests {
         assert_eq!(queued, capacity);
     }
 
-    /// The budget of `docs/rust-rewrite/08-client-design.md` section 9:
+    /// The budget of `docs/architecture/08-client-design.md` section 9:
     /// no allocation per audio frame in steady state. This covers the
     /// session's part of both directions, from the worker's queue to the
     /// call that hands the datagram to the transport and from the

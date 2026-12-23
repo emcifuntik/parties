@@ -1,7 +1,7 @@
 //! The requests of the area "Moderation", and the same actions as calls of
-//! the host (`docs/rust-rewrite/03-protocol-v2.md` section 5.4,
-//! `docs/rust-rewrite/05-permissions-and-roles.md` sections 5 and 8,
-//! `docs/rust-rewrite/04-connection-security.md` section 6.3).
+//! the host (`docs/architecture/03-protocol-v2.md` section 5.4,
+//! `docs/architecture/05-permissions-and-roles.md` sections 5 and 8,
+//! `docs/architecture/04-connection-security.md` section 6.3).
 //!
 //! Every action exists once, as a function that takes who acts: a member,
 //! whose request has passed the gate (permission and rule H5), or nobody,
@@ -55,7 +55,7 @@ use crate::outcome::Outcome;
 use crate::storage::{StorageError, Tx};
 
 /// What to ban: a member, and nothing else
-/// (`docs/rust-rewrite/12-decisions.md`, D-37).
+/// (`docs/architecture/12-decisions.md`, D-37).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BanRequest {
     /// The member to ban. They are removed, and every key of their account
@@ -1048,7 +1048,7 @@ impl World {
     /// picture upload stream. The network part has checked what needs a
     /// decoder: that the bytes are an image of the format given, with the
     /// dimensions of a profile picture
-    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
     /// section 3.4). The world checks the rest: the session was asked for
     /// this picture, it is not larger than a picture may be, and its bytes
     /// have the hash. The picture becomes the member's, and everyone is

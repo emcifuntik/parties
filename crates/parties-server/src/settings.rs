@@ -1,5 +1,5 @@
 //! The runtime settings of a server
-//! (`docs/rust-rewrite/06-server-design.md` section 8, second layer), and
+//! (`docs/architecture/06-server-design.md` section 8, second layer), and
 //! what the host fixes before the database is opened (first layer).
 //!
 //! [`Settings`] is the typed form of the wire message `ServerSettings`. It
@@ -25,7 +25,7 @@ use crate::bounds::{
 use crate::model::PictureHash;
 
 /// How a new identity becomes a member
-/// (`docs/rust-rewrite/04-connection-security.md` section 5.3).
+/// (`docs/architecture/04-connection-security.md` section 5.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum JoinPolicy {
     /// Anyone who connects.
@@ -65,7 +65,7 @@ impl JoinPolicy {
 }
 
 /// What the connectionless server query reveals
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 8).
+/// (`docs/architecture/03-protocol-v2.md` section 8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum QueryVisibility {
     /// The query is not answered.
@@ -101,7 +101,7 @@ impl QueryVisibility {
 
 /// The join password as the server stores it: the Argon2id parameters and
 /// the key derived with them
-/// (`docs/rust-rewrite/04-connection-security.md` section 5.3).
+/// (`docs/architecture/04-connection-security.md` section 5.3).
 ///
 /// The key is enough to make proofs for this server, so it is a secret:
 /// `Debug` does not print it, and it is sent to nobody.
@@ -228,7 +228,7 @@ impl Settings {
     ///
     /// New members come in with a join code, which is the default way to
     /// grow a private community
-    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
     /// section 5); the owner's key is admitted without one. The server
     /// query reveals the name and nothing more, and "last seen" is not
     /// shown, until the operator decides otherwise.
@@ -370,7 +370,7 @@ pub fn new_members_from_wire(policy: &v2::NewMemberPolicy) -> Option<NewMemberPo
 }
 
 /// Where people reach the server from outside: what every join code of the
-/// server carries (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+/// server carries (`docs/architecture/13-profiles-access-and-hardware-keys.md`
 /// section 5.2). The host configures it; the server cannot know it, since
 /// the address it listens on is seldom the address others reach it at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -382,7 +382,7 @@ pub struct PublicAddress {
 }
 
 /// What the host fixes before the server opens its database
-/// (`docs/rust-rewrite/06-server-design.md` section 8, the bootstrap file).
+/// (`docs/architecture/06-server-design.md` section 8, the bootstrap file).
 /// No request changes any of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldConfig {
@@ -415,7 +415,7 @@ pub struct WorldConfig {
     /// would be of no use to the person it is handed to.
     pub public_address: Option<PublicAddress>,
     /// Which defaults a new database starts with
-    /// (`docs/rust-rewrite/05-permissions-and-roles.md` section 9).
+    /// (`docs/architecture/05-permissions-and-roles.md` section 9).
     pub preset: parties_perm::Preset,
 }
 

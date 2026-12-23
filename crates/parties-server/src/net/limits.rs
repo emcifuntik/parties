@@ -1,6 +1,6 @@
 //! Every bound of the network part, by name, with what happens when it is
-//! reached (`docs/rust-rewrite/02-target-architecture.md` section 2,
-//! principle 7; `docs/rust-rewrite/04-connection-security.md` section 8).
+//! reached (`docs/architecture/02-target-architecture.md` section 2,
+//! principle 7; `docs/architecture/04-connection-security.md` section 8).
 //!
 //! The bounds of the protocol itself are in `parties_proto::limits`; those
 //! of the world in [`crate::bounds`]. The ones that a test or an operator
@@ -52,7 +52,7 @@ pub const WORLD_QUEUE: usize = 1024;
 pub const MAX_REQUESTS_IN_FLIGHT: usize = 8;
 
 /// The outbox of a session: control frames written by the world and not
-/// yet taken by the connection (`docs/rust-rewrite/03-protocol-v2.md`
+/// yet taken by the connection (`docs/architecture/03-protocol-v2.md`
 /// section 9, "Outbox per connection").
 pub const OUTBOX_BYTES: usize = MAX_OUTBOX_BYTES;
 
@@ -145,7 +145,7 @@ pub const MAX_TRANSFERS_PER_ADDRESS: usize = MAX_TRANSFERS / 8;
 
 // The role limits on video frames and how often a publisher is told of
 // refused ones are numbers of the protocol: a publisher reasons from them
-// (`docs/rust-rewrite/03-protocol-v2.md` sections 6.3 and 9). They are
+// (`docs/architecture/03-protocol-v2.md` sections 6.3 and 9). They are
 // defined once, in `parties-proto`.
 pub use parties_proto::limits::{
     FRAMES_REFUSED_INTERVAL, VIDEO_BITRATE_TOLERANCE, VIDEO_BITRATE_WINDOW,
@@ -196,7 +196,7 @@ pub const CLOSE_LINGER: Duration = Duration::from_secs(1);
 pub const LEAVE_LINGER: Duration = Duration::from_secs(3);
 
 /// The rate cap of one audio track: 120 datagrams a second
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2), with a burst of
+/// (`docs/architecture/03-protocol-v2.md` section 6.2), with a burst of
 /// 200 ms.
 pub const AUDIO_TRACK_RATE: (f64, f64) = (120.0, 24.0);
 
@@ -211,7 +211,7 @@ pub const PATH_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 pub const MAX_WORLD_SLEEP: Duration = Duration::from_secs(60);
 
 /// The shortest time between two preview pictures of one video track
-/// (`docs/rust-rewrite/03-protocol-v2.md` sections 6.6 and 9): a preview
+/// (`docs/architecture/03-protocol-v2.md` sections 6.6 and 9): a preview
 /// that follows the last one of its track sooner is refused with
 /// `RATE_LIMITED`. Publishers send one a minute.
 pub const MIN_TRACK_PREVIEW_INTERVAL: Duration = parties_proto::limits::MIN_TRACK_PREVIEW_INTERVAL;

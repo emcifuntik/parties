@@ -1,5 +1,5 @@
-//! Admission (`docs/rust-rewrite/03-protocol-v2.md` section 4,
-//! `docs/rust-rewrite/04-connection-security.md` sections 5.3 and 6): join
+//! Admission (`docs/architecture/03-protocol-v2.md` section 4,
+//! `docs/architecture/04-connection-security.md` sections 5.3 and 6): join
 //! policies, the life cycle of a join code, the password proof, bans with a
 //! clock, the identity level, session limits, and the owner from the
 //! configuration (decision D-27).
@@ -1262,7 +1262,7 @@ fn a_snapshot_too_large_to_send_refuses_the_login_before_anything_is_committed()
 
 // ----------------------------------------------------------------------
 // What the review of conflicting decisions settled
-// (docs/rust-rewrite/14-conflicts-review.md)
+// (docs/architecture/14-conflicts-review.md)
 // ----------------------------------------------------------------------
 
 /// Finding C-17: one seat above the cap on sessions is kept for the owner

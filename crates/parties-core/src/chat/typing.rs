@@ -1,4 +1,4 @@
-//! Who is typing (`docs/rust-rewrite/03-protocol-v2.md` section 5.6,
+//! Who is typing (`docs/architecture/03-protocol-v2.md` section 5.6,
 //! "Typing").
 //!
 //! `TypingStarted` shows a member as typing for ten seconds, or until a

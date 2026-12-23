@@ -23,7 +23,7 @@
 //! buffer of each pool it filled charged to the process after the session,
 //! the pool and the device are closed and gone. Neither the process's use
 //! nor the adapter's moves with it, so no memory is held: the counter
-//! misattributes. See `docs/rust-rewrite/08-client-design.md` section 9.1.
+//! misattributes. See `docs/architecture/08-client-design.md` section 9.1.
 //!
 //! Ignored: it captures a screen (or a window) and opens the GPU's
 //! encoder. Run it on purpose, on Windows, with

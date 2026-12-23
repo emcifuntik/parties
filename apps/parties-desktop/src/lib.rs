@@ -1,6 +1,6 @@
 //! The Parties 2.0 client for the desktop: the executable `parties`.
 //!
-//! `docs/rust-rewrite/08-client-design.md` section 1 gives the client
+//! `docs/architecture/08-client-design.md` section 1 gives the client
 //! three layers with one rule each: "the shell knows the operating system,
 //! the UI knows how things look, the core knows everything else". This
 //! crate is the shell. It puts the libraries together (`parties-core` the

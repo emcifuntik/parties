@@ -9,7 +9,6 @@ from.
 | `specs/` | What the implementer builds from, one file per feature |
 | `glass-2026-11/` | The design: Chat in the eight lights (`eight-lights.png` shows them side by side), Home, Settings and the voice block states; `pages/`: the other desktop frames; `iphone/`: the iPhone screens at 2×, with `iphone-sheet-1..4.png` as overviews; `resize/`: one settings page at smaller window sizes (see "Smaller windows") |
 | `implementation-2026-11/` | Captures of the real window, built in `crates/parties-ui` from fixture data |
-| `current-app-2026-11/` | Screenshots the board "Current app" of `design.pen` shows by their path. They go when that board goes |
 
 The pictures inside `design.pen` (avatars, party covers, attachments) are files
 in the repository's `images/` folder, where Pencil writes what it generates.
@@ -43,7 +42,7 @@ with the frame of the same subject in `glass-2026-11/`.
   until the three typefaces are bundled.
 - The dialog of a changed key has no "Trust the new key": the security design
   forbids it on the connect path (question Q17 in
-  [../rust-rewrite/12-decisions.md](../rust-rewrite/12-decisions.md)).
+  [../architecture/12-decisions.md](../architecture/12-decisions.md)).
 - The role editor and the channel overrides list every permission of the
   catalogue, where the frames draw a sample; the page scrolls and the bar of
   unsaved changes stays in view.
@@ -74,7 +73,7 @@ with the frame of the same subject in `glass-2026-11/`.
 | Where on the canvas | What |
 |---|---|
 | x −44…2616, y 0…2684 | The earlier "Screen v3" frames, unchanged |
-| x −44, y 3100 | "Current app · Nov 2026" — the reference screenshot board |
+| x −44, y 3100 | "Current app · Nov 2026" — version 0.1, for reference; its pictures are only in the history |
 | x 4200, y 0 | `Redesign/Components` — tokens in use and the reusable components |
 | x 6200…, y 0 | Core pages: Voice room (the reference screen), Home, Text chat, Stream focus, Streams grid, Share picker |
 | x 6200…, y 1040 | Your settings: Voice and audio, Video and sharing, Profile, Keys and devices, Hotkeys, App and notifications |
@@ -148,7 +147,7 @@ clicking it is how you go back: Settings has no Close button.
 
 ### Removed because the first version does not build it
 
-Decision D-30 in [../rust-rewrite/12-decisions.md](../rust-rewrite/12-decisions.md).
+Decision D-30 in [../architecture/12-decisions.md](../architecture/12-decisions.md).
 These were drawn and then deleted from the Glass frames, so a frame shows what
 is built:
 
@@ -171,7 +170,7 @@ An account can hold several keys; a new one is linked to each party as the
 client connects, and the pages show that progress. `pages/flow-passkey.png`
 has the dialogs (unlock, save in a passkey, linking, not supported here);
 the technical design is in
-[../rust-rewrite/13-profiles-access-and-hardware-keys.md](../rust-rewrite/13-profiles-access-and-hardware-keys.md)
+[../architecture/13-profiles-access-and-hardware-keys.md](../architecture/13-profiles-access-and-hardware-keys.md)
 section 7.
 
 ### Smaller windows
@@ -194,5 +193,5 @@ exactly full (seven section icons plus the picture, Mic and Leave), so this
 layout cannot go lower without scrolling the rail.
 
 The features of the profile, access and hardware keys are specified in
-[../rust-rewrite/13-profiles-access-and-hardware-keys.md](../rust-rewrite/13-profiles-access-and-hardware-keys.md);
+[../architecture/13-profiles-access-and-hardware-keys.md](../architecture/13-profiles-access-and-hardware-keys.md);
 its last section lists which frame draws each of them.

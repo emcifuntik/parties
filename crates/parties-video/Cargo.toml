@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 # This is one of the platform crates that may use `unsafe`
-# (docs/rust-rewrite/02-target-architecture.md section 3,
-# docs/rust-rewrite/11-quality-and-release.md section 3), so it declares its
+# (docs/architecture/02-target-architecture.md section 3,
+# docs/architecture/11-quality-and-release.md section 3), so it declares its
 # own lint table instead of `workspace = true`: the workspace table with
 # `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it is
 # in the capture modules of Windows and macOS or in the list of display
@@ -46,7 +46,7 @@ bytes = { version = "1", default-features = false, features = ["std"] }
 # (`still`): what the members of a room see of a stream before they watch
 # it. Pure Rust; the version the window's image decoder already brings in.
 png = { version = "0.18", default-features = false }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Structured logging (MIT), as section 7 of the same document asks: which
 # video decoder a stream got, what could not be made before it, and a

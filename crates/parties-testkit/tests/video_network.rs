@@ -15,7 +15,7 @@
 //!
 //! A scenario fails when it misses a threshold. The thresholds are not
 //! adjusted here: what a variant misses, and by how much, is the result that
-//! `docs/rust-rewrite/12-decisions.md`, D-02, rests on.
+//! `docs/architecture/12-decisions.md`, D-02, rests on.
 
 use parties_testkit::KitConfig;
 use parties_testkit::scenario::{run_outage, run_video, video_scenario};

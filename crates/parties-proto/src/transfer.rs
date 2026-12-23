@@ -1,7 +1,7 @@
 //! File transfer streams: uploads (`0x02`), downloads (`0x03`) and profile
 //! picture uploads (`0x04`)
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 7;
-//! `docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 3).
+//! (`docs/architecture/03-protocol-v2.md` section 7;
+//! `docs/architecture/13-profiles-access-and-hardware-keys.md` section 3).
 //!
 //! A transfer stream is opened by the client. After the stream type, each
 //! side first writes frames like those of the control stream, with the
@@ -18,7 +18,7 @@
 //! the server asked for ([`check_picture_header`]), or the preview of a
 //! video track the session publishes, which nobody asked for
 //! ([`is_preview`], [`check_preview_header`];
-//! `docs/rust-rewrite/03-protocol-v2.md` section 6.6).
+//! `docs/architecture/03-protocol-v2.md` section 6.6).
 //!
 //! - **Accepted.** The server checks the header before it keeps a byte: the
 //!   token of an upload, the right to read an attachment, the announced

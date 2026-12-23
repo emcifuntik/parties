@@ -1,5 +1,5 @@
 //! The runtime settings of a server as keys and values of a command line
-//! (`docs/rust-rewrite/06-server-design.md` section 8).
+//! (`docs/architecture/06-server-design.md` section 8).
 //!
 //! A key is the name of its field in `ServerSettings` of the schema, so the
 //! names `settings get` prints, the names `settings set` takes and the
@@ -338,7 +338,7 @@ fn visibility_from_name(name: &str) -> Option<v2::QueryVisibility> {
 
 /// One of the numeric limits of a role, which are also the caps a channel
 /// or the server puts on them
-/// (`docs/rust-rewrite/05-permissions-and-roles.md` section 6).
+/// (`docs/architecture/05-permissions-and-roles.md` section 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimitName {
     /// kbit/s.

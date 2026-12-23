@@ -1,5 +1,5 @@
 //! What the review of conflicting decisions settled, seen from outside
-//! (`docs/rust-rewrite/14-conflicts-review.md`, finding C-22): the delay
+//! (`docs/architecture/14-conflicts-review.md`, finding C-22): the delay
 //! of an address after failed authentications, against a real server
 //! over real connections.
 //!

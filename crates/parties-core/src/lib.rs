@@ -1,7 +1,7 @@
 //! The client engine of Parties 2.0.
 //!
 //! This crate is the middle layer of
-//! `docs/rust-rewrite/08-client-design.md` section 1: the shell knows the
+//! `docs/architecture/08-client-design.md` section 1: the shell knows the
 //! operating system, the UI knows how things look, the core knows
 //! everything else. It has no UI dependency and runs headless: the window,
 //! the test kit's bot and `partiesctl` are all "a client that drives an
@@ -240,7 +240,7 @@
 //! asks, without a connection: its name, and when its operator allows it
 //! how many are signed in, how many it admits and whether a new identity
 //! needs a join credential
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 8).
+//! (`docs/architecture/03-protocol-v2.md` section 8).
 //!
 //! - **Two things are asked, and nothing else.** The saved parties the
 //!   engine has no session with, while the host says that somebody looks

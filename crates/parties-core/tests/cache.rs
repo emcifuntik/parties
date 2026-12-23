@@ -1,5 +1,5 @@
 //! The pictures kept on disk, end to end, against the real server
-//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 6.4): a profile
+//! (`docs/architecture/08-client-design.md` sections 2 and 6.4): a profile
 //! picture and an image of a message are fetched once, and neither the
 //! next entry to the party nor the next run of the client fetches them
 //! again. What the server served is counted by the server.

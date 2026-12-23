@@ -1,6 +1,6 @@
 //! Signing in: the identity, the server, and whether its key is trusted
-//! (`docs/rust-rewrite/07-server-management.md` section 7,
-//! `docs/rust-rewrite/04-connection-security.md` section 4).
+//! (`docs/architecture/07-server-management.md` section 7,
+//! `docs/architecture/04-connection-security.md` section 4).
 //!
 //! | The command line gives | The server presents | Outcome |
 //! |---|---|---|
@@ -364,7 +364,7 @@ fn timed_out() -> CtlError {
 }
 
 /// The server on this host, as its data directory describes it
-/// (`docs/rust-rewrite/07-server-management.md` section 7.1): where it
+/// (`docs/architecture/07-server-management.md` section 7.1): where it
 /// listens on loopback, with the key it must present as the trust anchor,
 /// and its local token as the join credential of the sign-in.
 ///

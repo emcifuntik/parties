@@ -1,5 +1,5 @@
 //! Preview pictures of video tracks
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.6): the rules a
+//! (`docs/architecture/03-protocol-v2.md` section 6.6): the rules a
 //! preview keeps, checked by the server that takes one and by the client
 //! that fetched one.
 //!

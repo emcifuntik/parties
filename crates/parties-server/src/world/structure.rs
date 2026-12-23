@@ -1,6 +1,6 @@
 //! The requests of the area "Structure": channels, categories and
-//! overwrites (`docs/rust-rewrite/03-protocol-v2.md` section 5.4,
-//! `docs/rust-rewrite/05-permissions-and-roles.md` sections 2 and 5).
+//! overwrites (`docs/architecture/03-protocol-v2.md` section 5.4,
+//! `docs/architecture/05-permissions-and-roles.md` sections 2 and 5).
 //!
 //! The shape of the tree: a category is always at the top level; a voice or
 //! text channel is at the top level or inside one category. The positions
@@ -10,7 +10,7 @@
 //! An update names the revision of the channel it was based on. When the
 //! channel changed in between, the request is refused with `CONFLICT` and
 //! the response carries the channel as it is now
-//! (`docs/rust-rewrite/07-server-management.md` section 5).
+//! (`docs/architecture/07-server-management.md` section 5).
 //!
 //! What a member cannot see, a request cannot reveal: a hidden channel is
 //! `NOT_FOUND` like one that does not exist, and `ReorderChannels` names

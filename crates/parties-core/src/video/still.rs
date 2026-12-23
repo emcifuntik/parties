@@ -1,6 +1,6 @@
 //! When a share sends a preview picture of itself, for the members of the
-//! room who do not watch it (`docs/rust-rewrite/08-client-design.md`
-//! section 5.5, `docs/rust-rewrite/03-protocol-v2.md` section 6.6).
+//! room who do not watch it (`docs/architecture/08-client-design.md`
+//! section 5.5, `docs/architecture/03-protocol-v2.md` section 6.6).
 //!
 //! Pure: time is an argument. The session's task asks the schedule what is
 //! due and tells it how each step ended; the steps themselves are made

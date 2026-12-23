@@ -1,6 +1,6 @@
 //! The cameras outside a room: what there is to choose from, and the
 //! preview of a settings page
-//! (`docs/rust-rewrite/08-client-design.md` section 5.8).
+//! (`docs/architecture/08-client-design.md` section 5.8).
 //!
 //! A camera in a room is a share ([`VideoControl::share`](super::VideoControl::share)).
 //! Before that a user chooses a camera, and its size and frame rate, and

@@ -1,6 +1,6 @@
 //! Voice: audio datagrams forwarded without decoding
-//! (`docs/rust-rewrite/06-server-design.md` section 6.1,
-//! `docs/rust-rewrite/03-protocol-v2.md` section 6.2).
+//! (`docs/architecture/06-server-design.md` section 6.1,
+//! `docs/architecture/03-protocol-v2.md` section 6.2).
 //!
 //! A datagram is forwarded only when the routing snapshot says so: the
 //! track exists, the sending session owns it, it carries audio, and

@@ -9,7 +9,7 @@
 //!    value. [`schema_has_no_breaking_change`] fails when the `.proto` files
 //!    remove, renumber, rename or retype anything the snapshot lists. It
 //!    stands in for `buf breaking` until CI has that tool
-//!    (`docs/rust-rewrite/11-quality-and-release.md` section 1).
+//!    (`docs/architecture/11-quality-and-release.md` section 1).
 //!
 //! After a change to `proto/`, regenerate 2 and 3 with
 //!
@@ -450,7 +450,7 @@ fn the_envelope_keeps_its_first_fields_for_itself() {
     }
 }
 
-/// The requests of `docs/rust-rewrite/03-protocol-v2.md` section 5.4, as the
+/// The requests of `docs/architecture/03-protocol-v2.md` section 5.4, as the
 /// names of their fields in `ClientFrame`: all of them but `ListSessions`.
 const REQUESTS: &[&str] = &[
     // Session

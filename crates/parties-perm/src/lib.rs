@@ -1,6 +1,6 @@
 //! The permission engine of Parties 2.0.
 //!
-//! One implementation of `docs/rust-rewrite/05-permissions-and-roles.md`,
+//! One implementation of `docs/architecture/05-permissions-and-roles.md`,
 //! used by the server to enforce, by the client to preview, and by
 //! `partiesctl`. Everything here is a pure function of its arguments: no
 //! I/O, no clock, no allocation, no `unsafe`. Time is always passed in.

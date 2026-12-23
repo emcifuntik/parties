@@ -1,5 +1,5 @@
 //! The lock-free queues of the audio path
-//! (`docs/rust-rewrite/02-target-architecture.md` section 6): samples
+//! (`docs/architecture/02-target-architecture.md` section 6): samples
 //! between a device callback and the audio worker, and packets between the
 //! audio worker and the network.
 //!

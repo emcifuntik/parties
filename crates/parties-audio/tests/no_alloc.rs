@@ -1,6 +1,6 @@
 //! The per-frame path does not allocate
-//! (`docs/rust-rewrite/02-target-architecture.md` section 10, memory rule
-//! 2; `docs/rust-rewrite/08-client-design.md` section 9: "Allocations per
+//! (`docs/architecture/02-target-architecture.md` section 10, memory rule
+//! 2; `docs/architecture/08-client-design.md` section 9: "Allocations per
 //! audio or video frame in steady state: zero").
 //!
 //! The allocator of this test binary is `assert_no_alloc`'s: inside

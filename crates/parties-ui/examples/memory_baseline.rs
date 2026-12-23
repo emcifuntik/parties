@@ -1,5 +1,5 @@
 //! The two windows the client's memory is measured against
-//! (docs/rust-rewrite/08-client-design.md section 9.1):
+//! (docs/architecture/08-client-design.md section 9.1):
 //!
 //! - `--mode wgpu` (the default): a bare window with a wgpu surface, set up
 //!   as lurq sets up its own (the adapter it asks for, the same format,

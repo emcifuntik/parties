@@ -1,5 +1,5 @@
 //! Reaching a server and signing in: the steps a first connect and every
-//! reconnect share (`docs/rust-rewrite/03-protocol-v2.md` section 4).
+//! reconnect share (`docs/architecture/03-protocol-v2.md` section 4).
 
 use parties_identity::handshake::{KdfError, KdfParamsError, PasswordKey};
 use parties_identity::{JoinCode, PublicKey, Zeroizing};
@@ -24,19 +24,19 @@ use crate::resolve;
 use crate::state::DisconnectReason;
 
 /// What a new identity presents to become a member
-/// (`docs/rust-rewrite/04-connection-security.md` section 5.3). It is used
+/// (`docs/architecture/04-connection-security.md` section 5.3). It is used
 /// for one connect and never stored.
 #[derive(Clone)]
 pub(crate) enum JoinSecret {
     /// The secret of a join code. The join code a server without an owner
     /// printed at its start makes its bearer the owner
-    /// (`docs/rust-rewrite/07-server-management.md` section 2).
+    /// (`docs/architecture/07-server-management.md` section 2).
     Code(JoinCode),
     /// The join password. The proof made from it is bound to one
     /// connection; the password itself never leaves this process.
     Password(Zeroizing<String>),
     /// The local token of the server's current run, read from its data
-    /// directory (`docs/rust-rewrite/07-server-management.md` section 7.1).
+    /// directory (`docs/architecture/07-server-management.md` section 7.1).
     /// It is good for this sign-in and dies with the server's run: a
     /// session that signed in with it never reconnects
     /// ([`Credentials::signs_in_once`]). The token wipes itself when

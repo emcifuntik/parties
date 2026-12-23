@@ -44,7 +44,7 @@
 //!
 //! | Path | Output | Copies of a decoded picture |
 //! |---|---|---|
-//! | On the card | `Surface::Card`: two planes in shared textures, complete when handed out | One, on the GPU, from the decoder's output surface into the textures (`DecodeStats::gpu_copies`; the exception R-04 of `docs/rust-rewrite/02-target-architecture.md` section 10). None to host memory |
+//! | On the card | `Surface::Card`: two planes in shared textures, complete when handed out | One, on the GPU, from the decoder's output surface into the textures (`DecodeStats::gpu_copies`; the exception R-04 of `docs/architecture/02-target-architecture.md` section 10). None to host memory |
 //! | System memory | [`Surface::Nv12`](crate::frame::Surface::Nv12) | One from the GPU into pinned host memory (`DecodeStats::host_copies`), then one on the CPU into a buffer of the decoder's [`Nv12Pool`](crate::frame::Nv12Pool) (no allocation per picture; a picture is dropped and counted when every buffer is out) |
 //!
 //! **Memory.** Both paths decode in one CUDA context per
@@ -77,7 +77,7 @@
 //!   without decoding, and pictures that come out after the request are
 //!   dropped.
 //! - **No structured exception handler** around the parser
-//!   (`docs/rust-rewrite/08-client-design.md` section 5.4): a driver that
+//!   (`docs/architecture/08-client-design.md` section 5.4): a driver that
 //!   faults after a device reset is not caught.
 //! - **Bitrate refusals can ask for a new encoder**: when the driver refuses a
 //!   reconfiguration and the bitrate has moved more than half again away from

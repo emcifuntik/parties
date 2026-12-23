@@ -1,7 +1,7 @@
 //! What the shell asks of the operating system, each behind a small trait.
 //!
 //! "The shell knows the operating system"
-//! (`docs/rust-rewrite/08-client-design.md` section 1), and this module is
+//! (`docs/architecture/08-client-design.md` section 1), and this module is
 //! where that knowledge is fenced in. Everything above it is written
 //! against these traits; [`crate::os`] implements them for Windows, and
 //! [`fake`] for tests. A shell for macOS is another set of implementations

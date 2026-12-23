@@ -1,6 +1,6 @@
 //! When a session comes back by itself
-//! (`docs/rust-rewrite/08-client-design.md` section 2, "Reconnect";
-//! `docs/rust-rewrite/03-protocol-v2.md` section 10).
+//! (`docs/architecture/08-client-design.md` section 2, "Reconnect";
+//! `docs/architecture/03-protocol-v2.md` section 10).
 //!
 //! The policy goes by close codes, not by error strings:
 //!
@@ -243,7 +243,7 @@ impl Reconnect {
 }
 
 /// What a close code of the server means
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 10, "Client reaction").
+/// (`docs/architecture/03-protocol-v2.md` section 10, "Client reaction").
 #[must_use]
 pub fn verdict_of_close(code: CloseCode) -> Verdict {
     match code.client_reaction() {

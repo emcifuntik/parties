@@ -1,8 +1,8 @@
 //! `partiesctl`, the admin command-line client of Parties 2.0
-//! (`docs/rust-rewrite/07-server-management.md` section 7).
+//! (`docs/architecture/07-server-management.md` section 7).
 //!
 //! It is "a client that drives an `Engine`"
-//! (`docs/rust-rewrite/08-client-design.md` section 1): it signs in to a
+//! (`docs/architecture/08-client-design.md` section 1): it signs in to a
 //! server over the network like any client, with an identity key, and
 //! sends the same requests the window sends. There is no admin port and
 //! no admin password; what a command may do is what the identity's roles
@@ -70,7 +70,7 @@
 //!
 //! On the server's own host, `--local` manages the server for an identity
 //! that is no member or has no rights
-//! (`docs/rust-rewrite/07-server-management.md` section 7.1). This program
+//! (`docs/architecture/07-server-management.md` section 7.1). This program
 //! finds the server's data directory, reads the loopback address, the
 //! server's key and the local token from it ([`local`]), and signs in with
 //! the key as the trust anchor and the token as the join credential. A

@@ -1,6 +1,6 @@
 //! The preview pictures of the streams of a room, for the members who do
-//! not watch them (`docs/rust-rewrite/03-protocol-v2.md` section 6.6,
-//! `docs/rust-rewrite/08-client-design.md` section 5.5).
+//! not watch them (`docs/architecture/03-protocol-v2.md` section 6.6,
+//! `docs/architecture/08-client-design.md` section 5.5).
 //!
 //! # What a share sends
 //!

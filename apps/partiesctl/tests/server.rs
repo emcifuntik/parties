@@ -1,6 +1,6 @@
 //! The program against the real server, in process: what an operator does
 //! with a server that was just started
-//! (`docs/rust-rewrite/07-server-management.md` sections 2, 3 and 7).
+//! (`docs/architecture/07-server-management.md` sections 2, 3 and 7).
 
 mod support;
 

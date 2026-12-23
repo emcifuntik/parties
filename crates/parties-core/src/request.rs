@@ -1,4 +1,4 @@
-//! Typed requests (`docs/rust-rewrite/03-protocol-v2.md` sections 5.1, 5.4
+//! Typed requests (`docs/architecture/03-protocol-v2.md` sections 5.1, 5.4
 //! and 7).
 //!
 //! A request is its message of the schema: `v2::JoinVoice`,

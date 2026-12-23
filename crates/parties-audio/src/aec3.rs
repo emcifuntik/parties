@@ -1,6 +1,6 @@
 //! The echo canceller built into this crate: AEC3, the canceller of the
 //! WebRTC audio processing module, through `sonora`, a port of that
-//! module to Rust (`docs/rust-rewrite/12-decisions.md`, decision D-32).
+//! module to Rust (`docs/architecture/12-decisions.md`, decision D-32).
 //!
 //! AEC3 does what the seam leaves to a canceller ([`crate::echo`]): it
 //! finds the delay between the reference and its echo by itself and

@@ -1,5 +1,5 @@
 //! The roles and settings of a new server
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` section 9), so that the
+//! (`docs/architecture/05-permissions-and-roles.md` section 9), so that the
 //! server, the first-run wizard and the tests share one definition.
 
 use crate::ids::RoleId;

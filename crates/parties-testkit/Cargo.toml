@@ -33,5 +33,5 @@ tokio = { version = "1.44", default-features = false, features = ["macros", "rt"
 # Socket buffer sizes of the relay (MIT OR Apache-2.0): the standard library
 # cannot set them, and the relay itself must never be the bottleneck.
 socket2 = { version = "0.6", default-features = false }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }

@@ -6,7 +6,7 @@
 //! hear each other. [`RoomServer`] is the other kind of test server: it
 //! keeps a small world and answers by itself.
 //!
-//! What it does of `docs/rust-rewrite/03-protocol-v2.md`:
+//! What it does of `docs/architecture/03-protocol-v2.md`:
 //!
 //! - **Admission.** Everyone is admitted. A user id belongs to an identity
 //!   key, so a client that reconnects is the same member. The snapshot is

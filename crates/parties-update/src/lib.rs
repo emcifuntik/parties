@@ -1,8 +1,8 @@
 //! Updates of the desktop client.
 //!
 //! The update channel is how an attacker would reach every user at once
-//! (finding F17 in `docs/rust-rewrite/04-connection-security.md`), so the
-//! rules of `docs/rust-rewrite/11-quality-and-release.md` section 6 are
+//! (finding F17 in `docs/architecture/04-connection-security.md`), so the
+//! rules of `docs/architecture/11-quality-and-release.md` section 6 are
 //! kept in one crate that both ends of an update share:
 //!
 //! | Module | What it holds |
@@ -25,7 +25,7 @@
 //! | [`made_for`] | Which channel a client was made for, readable in its executable and in its package. Pure |
 //! | [`mac`] | What the client and the release command must agree on about `Parties.app`, and what a bundle has to meet to take its place. Pure |
 //!
-//! Depot (`docs/rust-rewrite/17-depot.md`), which lives in another repository,
+//! Depot (`docs/architecture/17-depot.md`), which lives in another repository,
 //! uses the crate too, compiled for WebAssembly: what needs files or a random
 //! number ([`staging`], [`check`], a new release key) is not there.
 //!

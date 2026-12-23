@@ -4,7 +4,7 @@
 //! from the world's state, in one place, so that every question about what
 //! a member may do is answered by the same function over the same inputs.
 //! `World::authorize` is the gate of
-//! `docs/rust-rewrite/05-permissions-and-roles.md` section 7.1: it resolves
+//! `docs/architecture/05-permissions-and-roles.md` section 7.1: it resolves
 //! a [`Requirement`] and returns the proof a handler needs,
 //! [`Authorized`]. Only this module can make one.
 //!
@@ -46,7 +46,7 @@ pub(super) type LocalUsers = BTreeSet<UserId>;
 /// `user`.
 ///
 /// This is the one place where what a local session grants is carried out
-/// (`docs/rust-rewrite/07-server-management.md` section 7): a member with a
+/// (`docs/architecture/07-server-management.md` section 7): a member with a
 /// local session stands where the owner stands, for as long as that session
 /// lasts. Every permission, every limit and every hierarchy rule is then
 /// answered for them as it is for the owner, by the permission engine's own

@@ -1,6 +1,6 @@
 //! The routing table after each kind of change
-//! (`docs/rust-rewrite/06-server-design.md` section 5.3,
-//! `docs/rust-rewrite/05-permissions-and-roles.md` sections 7.4, 7.5 and
+//! (`docs/architecture/06-server-design.md` section 5.3,
+//! `docs/architecture/05-permissions-and-roles.md` sections 7.4, 7.5 and
 //! 8): who owns a track, whether its owner may send, who receives it; and
 //! timeouts, server mutes and the new-member period with a clock.
 

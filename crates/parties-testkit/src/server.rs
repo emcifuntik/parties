@@ -1,7 +1,7 @@
 //! A minimal forwarding server for tests.
 //!
 //! It admits everyone, keeps nothing and checks no permission. What it does
-//! is the media plane of `docs/rust-rewrite/06-server-design.md` section 6:
+//! is the media plane of `docs/architecture/06-server-design.md` section 6:
 //!
 //! - **Audio**: a datagram from one session goes, as the same bytes, to
 //!   every other session, through each recipient's [`DatagramOut`].

@@ -8,7 +8,7 @@
 //! send to one socket, so theirs come in at once: 250 members on loopback,
 //! 40 of them speaking, filled 64 KiB often enough to lose 3 % of the voice,
 //! at a third of the processor time the server had
-//! (`docs/rust-rewrite/11-quality-and-release.md` section 9.1).
+//! (`docs/architecture/11-quality-and-release.md` section 9.1).
 //!
 //! A buffer is memory only while something waits in it, and it cannot grow
 //! into a long delay: at 1 Gbit/s, 4 MiB pass in 34 ms.

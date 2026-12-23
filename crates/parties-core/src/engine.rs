@@ -1,5 +1,5 @@
 //! The engine: the sessions of a client and what they share
-//! (`docs/rust-rewrite/08-client-design.md` section 2).
+//! (`docs/architecture/08-client-design.md` section 2).
 
 use core::net::SocketAddr;
 use core::time::Duration;
@@ -594,7 +594,7 @@ impl Engine {
     /// Connects to a server and signs in.
     ///
     /// The server's key is checked before anything is sent to it
-    /// (`docs/rust-rewrite/04-connection-security.md` section 4):
+    /// (`docs/architecture/04-connection-security.md` section 4):
     ///
     /// - a key that matches the pin of the party, the key the caller
     ///   vouches for ([`ServerRef::with_server_key`]), or a key with the
@@ -773,7 +773,7 @@ impl Engine {
     }
 
     /// Makes a file the user's profile picture
-    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
     /// section 3). The file comes cropped and encoded: 256 by 256 pixels,
     /// JPEG or PNG, at most 128 KiB. The engine checks exactly that, and
     /// decodes nothing.

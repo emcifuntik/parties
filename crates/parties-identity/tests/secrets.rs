@@ -2,7 +2,7 @@
 //! or cloned at all, sensitive types print no secret part, and errors never
 //! quote what they refuse.
 //!
-//! `docs/rust-rewrite/04-connection-security.md` section 9: "Secret types
+//! `docs/architecture/04-connection-security.md` section 9: "Secret types
 //! are zeroed on drop and cannot be formatted for logs."
 
 mod common;

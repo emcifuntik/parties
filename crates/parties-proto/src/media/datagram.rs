@@ -1,4 +1,4 @@
-//! Datagrams (`docs/rust-rewrite/03-protocol-v2.md` section 6.1).
+//! Datagrams (`docs/architecture/03-protocol-v2.md` section 6.1).
 //!
 //! ```text
 //! +------+-----------------+ ...

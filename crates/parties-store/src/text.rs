@@ -1,6 +1,6 @@
 //! The bounds the store puts on names.
 //!
-//! The full rules for names (`docs/rust-rewrite/04-connection-security.md`
+//! The full rules for names (`docs/architecture/04-connection-security.md`
 //! section 7: NFC, trimmed, a length in characters, no control,
 //! bidirectional-override or invisible formatting characters) are applied
 //! where a name crosses the network. The store only keeps names, so it

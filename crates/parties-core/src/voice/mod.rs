@@ -1,6 +1,6 @@
 //! The decisions of the voice path, without devices, sockets or clocks
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6;
-//! `docs/rust-rewrite/08-client-design.md` sections 2 and 4).
+//! (`docs/architecture/03-protocol-v2.md` section 6;
+//! `docs/architecture/08-client-design.md` sections 2 and 4).
 //!
 //! Everything here is a plain value: time and events are arguments. The
 //! session task ([`crate::session`]) and the audio service

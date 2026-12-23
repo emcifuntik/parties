@@ -1,6 +1,6 @@
 //! The requests of the area "Roles": roles and who has them
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.4,
-//! `docs/rust-rewrite/05-permissions-and-roles.md` sections 5 and 6).
+//! (`docs/architecture/03-protocol-v2.md` section 5.4,
+//! `docs/architecture/05-permissions-and-roles.md` sections 5 and 6).
 //!
 //! The positions of the roles are 0 for `@everyone` and 1, 2, 3 and so on
 //! for the others, without a gap. A new role goes directly above

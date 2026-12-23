@@ -1,5 +1,5 @@
 // Area "Voice": voice channels, tracks and subscriptions
-// (docs/rust-rewrite/03-protocol-v2.md sections 5.4, 5.5 and 6).
+// (docs/architecture/03-protocol-v2.md sections 5.4, 5.5 and 6).
 
 syntax = "proto3";
 

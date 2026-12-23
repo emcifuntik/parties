@@ -1,7 +1,7 @@
 //! Sample-rate conversion at the device edge.
 //!
 //! Everything between the devices works at 48 kHz
-//! (`docs/rust-rewrite/08-client-design.md` section 4). A capture device
+//! (`docs/architecture/08-client-design.md` section 4). A capture device
 //! that runs at another rate (WASAPI in shared mode gives a microphone at
 //! the rate of its mix format, often 44.1 kHz, or 16 kHz for a hands-free
 //! headset) is converted here, on the audio worker, right behind the ring.

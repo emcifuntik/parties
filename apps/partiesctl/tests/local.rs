@@ -1,6 +1,6 @@
 //! `--local` against a real server in process, which keeps its local token
 //! the way the `parties-server` executable does
-//! (`docs/rust-rewrite/07-server-management.md` section 7.1).
+//! (`docs/architecture/07-server-management.md` section 7.1).
 //!
 //! `--local` finds the server through its data directory, signs in with
 //! the key of the directory as the trust anchor and the local token as the

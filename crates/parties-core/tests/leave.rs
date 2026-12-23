@@ -1,5 +1,5 @@
 //! A session that is disconnected leaves its server and waits for the
-//! answer (`docs/rust-rewrite/03-protocol-v2.md` section 10): it finishes
+//! answer (`docs/architecture/03-protocol-v2.md` section 10): it finishes
 //! its side of the control stream, the server ends the session and then
 //! finishes its own side, and only then does `disconnect` return. A server
 //! that does not answer costs [`LEAVE_TIMEOUT`] and nothing else.

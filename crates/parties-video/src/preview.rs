@@ -1,7 +1,7 @@
 //! The user's own picture of a capture that lives on the GPU: a small
 //! copy read back to system memory for the preview tile, at the frame
 //! rate of the share
-//! (`docs/rust-rewrite/02-target-architecture.md` section 10, the third
+//! (`docs/architecture/02-target-architecture.md` section 10, the third
 //! exception under "Copies").
 //!
 //! A share is previewed from its source, before the encoder. A picture in

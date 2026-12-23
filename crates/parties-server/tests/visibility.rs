@@ -1,5 +1,5 @@
-//! Visibility (`docs/rust-rewrite/03-protocol-v2.md` section 5.3,
-//! `docs/rust-rewrite/05-permissions-and-roles.md` sections 7.3 and 7.5): a
+//! Visibility (`docs/architecture/03-protocol-v2.md` section 5.3,
+//! `docs/architecture/05-permissions-and-roles.md` sections 7.3 and 7.5): a
 //! member never receives the name, the members or the activity of a channel
 //! it may not view, in the snapshot or in an event.
 //!

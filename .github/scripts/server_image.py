@@ -1,5 +1,5 @@
 """Puts the container image of the server into the registry of GitHub, for both
-kinds of processor under one name (docs/rust-rewrite/11-quality-and-release.md,
+kinds of processor under one name (docs/architecture/11-quality-and-release.md,
 section 5.3).
 
     server_image.py publish <folder>     Brings the images of the folder, gives

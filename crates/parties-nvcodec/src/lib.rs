@@ -4,7 +4,7 @@
 //! The crate is thin, loads the NVIDIA libraries at run time, and wraps every
 //! SDK object in a type that releases it when dropped. It knows nothing of
 //! Parties and can be used on its own; in Parties it is one of the two vendor
-//! wrappers under the codec library (`docs/rust-rewrite/08-client-design.md`
+//! wrappers under the codec library (`docs/architecture/08-client-design.md`
 //! section 5.4, decision D-12).
 //!
 //! | Module | What it holds |
@@ -50,7 +50,7 @@
 //! # Copies
 //!
 //! The paths that share surfaces come first, as the performance rules of
-//! this project ask (`docs/rust-rewrite/02-target-architecture.md` section
+//! this project ask (`docs/architecture/02-target-architecture.md` section
 //! 10):
 //!
 //! | Path | Copies of the picture |

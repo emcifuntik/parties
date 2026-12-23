@@ -83,7 +83,7 @@ pub enum Target {
     /// A server over the network.
     Server(ServerAddress),
     /// The server on this host, with the local token of its data directory
-    /// (`docs/rust-rewrite/07-server-management.md` section 7).
+    /// (`docs/architecture/07-server-management.md` section 7).
     Local {
         /// The server's data directory, when `--server-data` names it;
         /// otherwise the one of `PARTIES_DATA_DIR`, or the server's

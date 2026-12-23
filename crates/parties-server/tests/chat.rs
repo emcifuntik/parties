@@ -1,4 +1,4 @@
-//! Chat (`docs/rust-rewrite/03-protocol-v2.md` sections 5.4, 5.6 and 7):
+//! Chat (`docs/architecture/03-protocol-v2.md` sections 5.4, 5.6 and 7):
 //! messages, mentions, slow mode, reactions, pins, read markers, typing,
 //! uploads and their limits, history in pages, search, and retention by
 //! the clock.

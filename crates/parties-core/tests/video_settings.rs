@@ -1,6 +1,6 @@
 //! The video of a settings page: the cameras with what each offers, the
 //! camera preview outside a room, and the encoders of the machine
-//! (`docs/rust-rewrite/08-client-design.md` section 5.6).
+//! (`docs/architecture/08-client-design.md` section 5.6).
 //!
 //! Nothing here touches a camera or a GPU. The cameras are a desk of the
 //! test's: a host that lists three cameras with scripted modes and opens

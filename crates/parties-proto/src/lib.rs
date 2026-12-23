@@ -1,6 +1,6 @@
 //! The wire schema of Parties protocol 2.0.
 //!
-//! This crate makes `docs/rust-rewrite/03-protocol-v2.md` normative: the
+//! This crate makes `docs/architecture/03-protocol-v2.md` normative: the
 //! control messages, the framing, the media headers, and every limit and
 //! code, in one place that the server, the client and the admin CLI share.
 //! It does no I/O and depends on no other crate of the workspace.
@@ -111,14 +111,14 @@
 //!   `ListSessions`, which the first version leaves out.
 //! - An enum value a receiver does not know is rejected by the code that
 //!   validates the request, never stored
-//!   (`docs/rust-rewrite/04-connection-security.md` section 7). The
+//!   (`docs/architecture/04-connection-security.md` section 7). The
 //!   generated types keep enum fields as `i32` for that reason; use
 //!   `TryFrom<i32>` or the generated accessor.
 //!
 //! # What the snapshot carries for `parties-perm`
 //!
 //! The state snapshot carries exactly what the permission engine models
-//! (`docs/rust-rewrite/05-permissions-and-roles.md`), so a client can run
+//! (`docs/architecture/05-permissions-and-roles.md`), so a client can run
 //! the same resolution the server runs. This crate does not depend on
 //! `parties-perm`; the mapping is by shape:
 //!
@@ -165,7 +165,7 @@ pub mod version;
 ///
 /// Generated from `proto/parties/v2/*.proto`; see the crate documentation.
 /// The comments on the items come from the `.proto` files, where "section"
-/// refers to `docs/rust-rewrite/03-protocol-v2.md`.
+/// refers to `docs/architecture/03-protocol-v2.md`.
 #[allow(missing_docs, clippy::all)]
 pub mod v2 {
     include!("generated/parties.v2.rs");

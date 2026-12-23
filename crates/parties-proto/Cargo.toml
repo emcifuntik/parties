@@ -19,10 +19,10 @@ workspace = true
 bytes = { version = "1", default-features = false, features = ["std"] }
 # Runtime of the generated messages (`Message`, the derive macros).
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Unicode Normalization Form C for the text rules (`src/text.rs`): names are
-# compared and stored in NFC (docs/rust-rewrite/04-connection-security.md
+# compared and stored in NFC (docs/architecture/04-connection-security.md
 # section 7). Tables only, no build script.
 unicode-normalization = { version = "0.1.25", default-features = false, features = ["std"] }
 

@@ -1,5 +1,5 @@
 //! The role limits on forwarded video, against a real server on the
-//! loopback interface (`docs/rust-rewrite/06-server-design.md` section 6.2):
+//! loopback interface (`docs/architecture/06-server-design.md` section 6.2):
 //! a frame over a limit is stopped with `LIMIT_EXCEEDED`, counted by
 //! reason, and never reaches a viewer.
 

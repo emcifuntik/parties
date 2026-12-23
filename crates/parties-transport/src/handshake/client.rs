@@ -1,6 +1,6 @@
 //! The client side of the handshake
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 4,
-//! `docs/rust-rewrite/04-connection-security.md` section 4).
+//! (`docs/architecture/03-protocol-v2.md` section 4,
+//! `docs/architecture/04-connection-security.md` section 4).
 //!
 //! The steps are types, so that none can be skipped:
 //!
@@ -163,7 +163,7 @@ impl TrustedServer {
     }
 
     /// The channel binding of this connection
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 4.1).
+    /// (`docs/architecture/03-protocol-v2.md` section 4.1).
     ///
     /// # Errors
     ///
@@ -328,18 +328,18 @@ impl ServerGreeting {
 }
 
 /// The join credential of a login: at most one
-/// (`docs/rust-rewrite/04-connection-security.md` section 5.3).
+/// (`docs/architecture/04-connection-security.md` section 5.3).
 #[derive(Clone, Debug)]
 pub enum JoinCredential {
     /// The secret of a join code. On a server without an owner, the secret
     /// of the join code the server printed at its start makes its bearer
-    /// the owner (`docs/rust-rewrite/07-server-management.md` section 2).
+    /// the owner (`docs/architecture/07-server-management.md` section 2).
     Code(JoinCode),
     /// The proof of knowledge of the join password, made for this
     /// connection with [`Greeted::exporter`].
     PasswordProof(PasswordProof),
     /// The local token of the running server, read from its data directory
-    /// (`docs/rust-rewrite/07-server-management.md` section 7.1). A server
+    /// (`docs/architecture/07-server-management.md` section 7.1). A server
     /// accepts it only on a connection from a loopback address.
     Local(LocalToken),
 }

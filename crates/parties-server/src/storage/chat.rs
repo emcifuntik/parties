@@ -1,4 +1,4 @@
-//! The chat in the database (`docs/rust-rewrite/03-protocol-v2.md` sections
+//! The chat in the database (`docs/architecture/03-protocol-v2.md` sections
 //! 5.6 and 7): messages, their mentions, reactions and attachments, the
 //! unread markers, and the full-text search.
 //!

@@ -1,5 +1,5 @@
 //! The bootstrap configuration: `server.toml` and its `PARTIES_*`
-//! environment overrides (`docs/rust-rewrite/06-server-design.md`
+//! environment overrides (`docs/architecture/06-server-design.md`
 //! section 8).
 //!
 //! The file is read into a TOML table and checked key by key, so every
@@ -46,7 +46,7 @@
 //! ```
 //!
 //! `[public] address` is the address every join code of the server carries
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section
 //! 5.2): an IPv4 address, an IPv6 address (with or without square
 //! brackets) or a host name, as people outside reach the server. The server
 //! cannot find it out: what it listens on is seldom what others connect

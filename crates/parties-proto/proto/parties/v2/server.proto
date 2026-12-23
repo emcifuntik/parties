@@ -1,7 +1,7 @@
 // Area "Server": the runtime settings, join codes and the statistics
-// (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 5.5,
-// docs/rust-rewrite/07-server-management.md sections 2 and 3,
-// docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5).
+// (docs/architecture/03-protocol-v2.md sections 5.4 and 5.5,
+// docs/architecture/07-server-management.md sections 2 and 3,
+// docs/architecture/13-profiles-access-and-hardware-keys.md section 5).
 // `ListSessions` is not part of the first version (decision D-30); its
 // number is reserved in the envelope. The first owner of a server joins with
 // the join code the server prints at its start (decision D-34).
@@ -84,7 +84,7 @@ message ServerUpdated {
 }
 
 // ---------------------------------------------------------------------------
-// Statistics (docs/rust-rewrite/07-server-management.md section 3)
+// Statistics (docs/architecture/07-server-management.md section 3)
 // ---------------------------------------------------------------------------
 
 // Asks for the live figures of the statistics page. Needs `ManageServer`.
@@ -92,12 +92,12 @@ message FetchServerStats {}
 
 // What the host is configured to do. Shown read-only: none of it can be
 // changed through the protocol
-// (docs/rust-rewrite/07-server-management.md section 8).
+// (docs/architecture/07-server-management.md section 8).
 message HostConfiguration {
   // The addresses the server listens on, as text.
   repeated string listen_addresses = 1;
   uint32 port = 2;
-  // The ceilings of docs/rust-rewrite/06-server-design.md section 8.
+  // The ceilings of docs/architecture/06-server-design.md section 8.
   uint32 max_connections = 3;
   uint32 max_unauthenticated = 4;
   // In MiB.
@@ -199,7 +199,7 @@ message CreateJoinCodeResult {
   // The whole join code, without separators: the address the host
   // configured as the server's public one, the port, the secret and the
   // server's key, in the text form of
-  // docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.2.
+  // docs/architecture/13-profiles-access-and-hardware-keys.md section 5.2.
   // Shown once; the server keeps only a hash of the secret.
   string code = 2;
 }

@@ -1,5 +1,5 @@
-//! What the host can always do (`docs/rust-rewrite/07-server-management.md`
-//! sections 2 and 11, `docs/rust-rewrite/14-conflicts-review.md` findings
+//! What the host can always do (`docs/architecture/07-server-management.md`
+//! sections 2 and 11, `docs/architecture/14-conflicts-review.md` findings
 //! C-3 and C-7, decision D-38): `owner reset` is not undone by the owner
 //! key of the configuration, and a backup restored into an empty directory
 //! is the same server, which its members sign in to again.

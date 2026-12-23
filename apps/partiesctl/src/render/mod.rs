@@ -14,7 +14,7 @@ use parties_proto::v2;
 use crate::output::{Names, Output};
 
 /// The field of the change that marks an audit entry as an action of a
-/// local session (`docs/rust-rewrite/07-server-management.md` sections 6
+/// local session (`docs/architecture/07-server-management.md` sections 6
 /// and 7.1): the server writes it as the entry's first change.
 pub const LOCAL_ORIGIN_FIELD: &str = "origin";
 

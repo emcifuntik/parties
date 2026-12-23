@@ -4,7 +4,7 @@
 What must be true when this is done, in two or three sentences. Why it is needed.
 
 ## Documents
-Section <n> of docs/rust-rewrite/<document>.md. Decisions that bear on it: <D-n>.
+Section <n> of docs/architecture/<document>.md. Decisions that bear on it: <D-n>.
 
 ## Scope
 Crates and files expected to change. New files or crates expected to appear.

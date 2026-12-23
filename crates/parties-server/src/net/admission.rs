@@ -1,6 +1,6 @@
 //! Admission before any per-connection state exists
-//! (`docs/rust-rewrite/06-server-design.md` section 3,
-//! `docs/rust-rewrite/04-connection-security.md` section 6.1).
+//! (`docs/architecture/06-server-design.md` section 3,
+//! `docs/architecture/04-connection-security.md` section 6.1).
 //!
 //! [`AddressTable`] is a pure value: time is an argument, in microseconds
 //! of a monotonic clock. It counts, per source address (per /64 for IPv6),

@@ -1,6 +1,6 @@
 //! The keys of the cache on disk, and the three things done with them:
 //! naming a file, sealing it, and opening it
-//! (`docs/rust-rewrite/08-client-design.md` section 6.4).
+//! (`docs/architecture/08-client-design.md` section 6.4).
 //!
 //! Pure: nothing here touches a file, a clock or a source of random
 //! numbers. The nonce of a file is an argument.
@@ -9,7 +9,7 @@
 //!
 //! A server gives every member that signs in the same 32 random bytes,
 //! its *cache key* (`Ready.picture_cache_key`,
-//! `docs/rust-rewrite/03-protocol-v2.md` section 5.3). The client holds it
+//! `docs/architecture/03-protocol-v2.md` section 5.3). The client holds it
 //! in memory only ([`CacheSecret`]) and derives two keys from it, each for
 //! one use:
 //!

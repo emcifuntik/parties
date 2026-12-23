@@ -1,5 +1,5 @@
 //! Where the audio devices come from: the seam to the platform
-//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 4).
+//! (`docs/architecture/08-client-design.md` sections 2 and 4).
 //!
 //! The engine talks to devices through [`AudioBackend`], the trait of
 //! `parties-audio`. The shell supplies the backend of the operating system

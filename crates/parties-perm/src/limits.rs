@@ -1,4 +1,4 @@
-//! Numeric role limits (`docs/rust-rewrite/05-permissions-and-roles.md`
+//! Numeric role limits (`docs/architecture/05-permissions-and-roles.md`
 //! section 6): "how much", where a permission bit can only answer "whether".
 
 use crate::model::{ChannelView, MemberView, ServerView};

@@ -3,7 +3,7 @@
 //! authenticator that answers in memory
 //! ([`FakeAuthenticator`](parties_ui::live::authenticator::FakeAuthenticator)).
 //! Nothing here asks the system: no dialog opens and no key is touched
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`, sections
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md`, sections
 //! 6.7 and 7).
 
 #![cfg(feature = "live")]

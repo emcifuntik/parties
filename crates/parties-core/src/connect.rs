@@ -1,6 +1,6 @@
 //! Connecting to a server for the first time in a run: which server, which
 //! key is trusted, and what the client database learns
-//! (`docs/rust-rewrite/04-connection-security.md` section 4).
+//! (`docs/architecture/04-connection-security.md` section 4).
 //!
 //! | The client knows | The server presents | Outcome |
 //! |---|---|---|
@@ -147,7 +147,7 @@ impl ServerRef {
     /// Presents the secret of a join code when signing in. On a server
     /// without an owner, the secret of the join code the server printed at
     /// its start makes its bearer the owner
-    /// (`docs/rust-rewrite/07-server-management.md` section 2).
+    /// (`docs/architecture/07-server-management.md` section 2).
     #[must_use]
     pub fn with_join_code(mut self, code: JoinCode) -> Self {
         self.credentials.join = Some(JoinSecret::Code(code));
@@ -164,7 +164,7 @@ impl ServerRef {
     }
 
     /// Presents the local token of a running server when signing in
-    /// (`docs/rust-rewrite/07-server-management.md` section 7.1): what
+    /// (`docs/architecture/07-server-management.md` section 7.1): what
     /// `partiesctl --local` read from the server's data directory. The
     /// server admits its bearer from a loopback address as a local
     /// session, or refuses the sign-in; it never answers with the ordinary
@@ -597,7 +597,7 @@ fn start(
 }
 
 /// A server the client has never seen, waiting for the user's decision
-/// (`docs/rust-rewrite/04-connection-security.md` section 4, "Confirmed by
+/// (`docs/architecture/04-connection-security.md` section 4, "Confirmed by
 /// the user").
 ///
 /// The TLS handshake is done and nothing has been sent. The server's

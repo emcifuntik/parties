@@ -1,97 +1,88 @@
+<div align="center">
+
+<img src="packaging/icons/mark.svg" width="72" alt="">
+
 # Parties
 
-Self-hosted voice chat and screen sharing app. No accounts, no tracking — just connect and talk.
+**Voice rooms, chat and a big shared screen for you and your friends, on a server of your own.**
 
-![Parties screenshot](images/streams.png)
+[Download](https://github.com/Parties-App/parties/releases) ·
+[Run a server](docs/self-hosting.md) ·
+[How it works](docs/architecture/README.md) ·
+[Security](SECURITY.md)
 
-## Features
+<img src="docs/images/tour.webp" width="900" alt="A voice room in Parties while somebody shares a game: rooms on the left, the stream in the middle, members on the right">
 
-- **Voice chat** with Opus codec, noise cancellation (RNNoise), and echo cancellation
-- **Screen sharing** with hardware-accelerated encoding (AV1/H.265/H.264)
-- **Encrypted connections** (QUIC, TLS 1.3) between each client and the server. Not end-to-end: whoever runs the server can read everything on it
-- **Ed25519 identity** — no passwords, no email, just a seed phrase
-- **SFU architecture** — server forwards, never decodes
-- **Self-hosted** — run your own server on any machine
+</div>
 
-## Building
+Parties is a small, fast application for hanging out: you see who sits in which room, and you walk in. There is no
+account with us, no e-mail and no phone number. Somebody you know runs the server, and you join with a code.
 
-### Prerequisites
+- **Voice** with noise suppression, echo cancellation and a volume for every friend.
+- **Screen sharing** of a screen, a window or a game in up to 1440 lines at 60 frames, with its sound. The encoder of your
+  graphics card does the work (AV1, H.265 or H.264), and the server passes the picture on as it is.
+- **Chat** with files, replies, reactions, pins and search.
+- **Roles and permissions** for the party and for each channel, join codes, bans and an audit log, all managed in the
+  application.
+- **Your key is your account.** It is made on your computer and comes back with a recovery phrase.
+- **One open port.** Everything goes over QUIC on UDP 7800.
 
-- CMake 3.25+
-- Clang/LLVM 20+ (clang-cl on Windows)
-- vcpkg (manifest mode, auto-bootstrapped)
-- Ninja
-- macOS/iOS: Xcode, the macOS/iOS SDKs, and `pkg-config`
+| A room | The chat |
+|---|---|
+| <img src="docs/images/room.webp" alt="A voice room with five people, one of them live"> | <img src="docs/images/chat.webp" alt="A text channel with a picture, a file and reactions"> |
+| **Roles** | **Eight lights** |
+| <img src="docs/images/roles.webp" alt="The roles of a party and their permissions"> | <img src="docs/images/lights.webp" alt="The same window in four of its eight colours"> |
 
-### Build
+## Get it
 
-```bash
-cmake --preset default
-cmake --build --preset default
-```
+| | |
+|---|---|
+| **Windows 10 and 11** | `Parties-<version>-windows-x86_64-setup.exe` |
+| **macOS 13 and later** | `Parties-<version>-macos-arm64.dmg`, or `-x86_64.dmg` for a Mac with an Intel processor |
 
-### Presets
+Both are on the page [Releases](https://github.com/Parties-App/parties/releases), signed, and keep themselves up to date.
+Version 2.0 is in beta. An iPhone version is planned.
 
-| Preset | Description |
-|--------|-------------|
-| `default` | Debug build |
-| `release` | Optimized release build |
-| `asan` | RelWithDebInfo + AddressSanitizer |
-| `macos-arm64-debug` | macOS ARM64 Debug app bundle |
-| `macos-arm64-release` | macOS ARM64 Release app bundle |
-| `ios-arm64-debug` | iOS device ARM64 Debug app bundle (unsigned without a team ID) |
-| `ios-arm64-release` | iOS device ARM64 Release app bundle (unsigned without a team ID) |
-| `ios-simulator-arm64-debug` | iOS Simulator ARM64 Debug app bundle |
-
-Apple builds use the same configure/build workflow:
-
-```bash
-cmake --preset macos-arm64-debug
-cmake --build --preset macos-arm64-debug
-
-cmake --preset ios-arm64-debug
-cmake --build --preset ios-arm64-debug
-```
-
-For an Apple Silicon iOS Simulator build, use the matching simulator preset:
+## Run a server
 
 ```sh
-cmake --preset ios-simulator-arm64-debug
-cmake --build --preset ios-simulator-arm64-debug
+docker run -d --name parties --restart unless-stopped \
+  -p 7800:7800/udp -v parties-data:/data \
+  -e PARTIES_PUBLIC_ADDRESS=voice.example.org \
+  ghcr.io/parties-app/parties-server:beta
+
+docker logs parties    # prints the first join code: whoever uses it is the owner
 ```
 
-Pass `-DAPPLE_DEVELOPMENT_TEAM=<TEAM_ID>` while configuring an iOS preset to
-enable automatic signing for device installation or archiving. Without a team
-ID the generated iOS project remains unsigned, which is suitable for CI compile
-checks.
+There are packages for Debian, Ubuntu and Fedora and a service for Windows too, on the same page and with the same version
+as the application. [Hosting a server](docs/self-hosting.md) has every step, from the open port to backups, and says how
+much upload a stream costs.
 
-For production iOS screen verification and a signed TestFlight archive:
+**What the server sees.** Everything between you and the server is encrypted, and your application checks that it is the
+right server. It is not end-to-end encryption: whoever runs the server could read and hear what goes through it. So join
+servers of people you trust, or run your own.
+
+## Build it
+
+You need [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml`), CMake and a C compiler; on Linux also
+`libasound2-dev` and `pkg-config`, on a Mac also `nasm`.
 
 ```sh
-tools/capture-ui-ios.sh
-tools/archive-ios.sh build/ios/Parties.xcarchive <TEAM_ID>
+cargo run --release -p parties-desktop     # the application, on Windows and macOS
+cargo run --release -p parties-serverd     # the server, on Windows and Linux
 ```
 
-The capture script requires a booted simulator and a Debug simulator build.
-The archive script builds Retail Release, packages matching dSYM symbols, and
-verifies the signature before the archive is distributed through Xcode or
-`xcodebuild -exportArchive`. Set `CMAKE` to an absolute CMake executable path
-when it is not on `PATH`. See [designer/README.md](designer/README.md) for the
-screen scenarios and interaction checks.
+| Folder | What is in it |
+|---|---|
+| `crates/` | The parts: protocol, permissions, transport, audio, video, the engine of the client, the window, the server |
+| `apps/` | The programs: the application, the server, `partiesctl`, the installer, the release tool |
+| `docs/` | [Architecture and decisions](docs/architecture/README.md), [hosting](docs/self-hosting.md), design |
+| `l10n/` | Every text a user sees, ready to be translated |
 
-## Architecture
+The window is drawn with [lurq](https://github.com/ivanzaida/lurq). Before you change something, read
+[AGENTS.md](AGENTS.md): it has the rules people and agents follow here, and the checks a change has to pass.
 
-Single QUIC connection on UDP port 7800:
+## Licence
 
-- **Control stream** (stream 0) — bidirectional, length-prefixed messages
-- **Per-frame video streams** (protocol 1.2) — one unidirectional QUIC stream per encoded frame; stream 1 kept for older peers and PLI
-- **Video stream** (stream 1) — reliable screen share frames for pre-1.2 peers, plus PLI keyframe requests
-- **Voice datagrams** — unreliable, unordered Opus packets
-
-See [docs/protocol.md](docs/protocol.md) for the full protocol specification.
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
-
-See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for a full list of third-party dependencies and their licenses.
+[MIT](LICENSE). What others made and Parties uses is in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and in the notices
+that come with every package. The people and the game in the pictures are made up.

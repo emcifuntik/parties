@@ -1,5 +1,5 @@
-//! The role limits on forwarded video (`docs/rust-rewrite/06-server-design.md`
-//! section 6.2, `docs/rust-rewrite/05-permissions.md` on `RoleLimits`).
+//! The role limits on forwarded video (`docs/architecture/06-server-design.md`
+//! section 6.2, `docs/architecture/05-permissions-and-roles.md` on `RoleLimits`).
 //!
 //! The world checks what a track announces when it is published or updated:
 //! the number of video tracks and the height. [`VideoPolicer`] checks the
@@ -22,7 +22,7 @@
 //! How the publisher learns of it, in two ways:
 //!
 //! - **The stop** is the protocol's signal for a refused stream
-//!   (`docs/rust-rewrite/03-protocol-v2.md` section 2.4, `LIMIT_EXCEEDED`).
+//!   (`docs/architecture/03-protocol-v2.md` section 2.4, `LIMIT_EXCEEDED`).
 //!   QUIC delivers it only while the frame is not yet acknowledged whole;
 //!   a small frame that arrived whole before the server looked at it is
 //!   acknowledged, and on a fast path that is nearly every frame.

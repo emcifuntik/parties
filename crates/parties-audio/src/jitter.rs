@@ -82,7 +82,7 @@
 //! A packet may come with the time its first sample was captured
 //! ([`JitterBuffer::push_stamped`]): the sound of a shared screen does,
 //! on the clock of the share's pictures (`AudioFlags::CAPTURE_CLOCK`,
-//! `docs/rust-rewrite/03-protocol-v2.md` section 6.2). The buffer keeps
+//! `docs/architecture/03-protocol-v2.md` section 6.2). The buffer keeps
 //! the stamp with the packet and decides nothing by it; after each
 //! [`JitterBuffer::next_frame`] it says which capture time the frame it
 //! handed out begins at ([`JitterBuffer::frame_stamp`]), so that whoever

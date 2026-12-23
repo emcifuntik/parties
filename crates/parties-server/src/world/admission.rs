@@ -1,6 +1,6 @@
 //! Admission: whether a verified key gets a session
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 4,
-//! `docs/rust-rewrite/04-connection-security.md` sections 5.3 and 6).
+//! (`docs/architecture/03-protocol-v2.md` section 4,
+//! `docs/architecture/04-connection-security.md` sections 5.3 and 6).
 //!
 //! The transport has verified the signature of the login: the key that
 //! signed in is the key of the request. Everything else is decided here, in
@@ -48,7 +48,7 @@
 //!
 //! On a server without an owner, the join code its host printed at its
 //! start is a join code like any other to whoever presents it, and more
-//! (`docs/rust-rewrite/07-server-management.md` section 2, decision D-34):
+//! (`docs/architecture/07-server-management.md` section 2, decision D-34):
 //! it admits its bearer whatever the policy, makes them the owner and is
 //! spent, in the transaction of the login. A member who presents it becomes
 //! the owner too. A ban still refuses its bearer. A code that is wrong or
@@ -143,7 +143,7 @@ impl World {
 
     /// Admits a login that presented the local token of this run from a
     /// loopback address, as a local session
-    /// (`docs/rust-rewrite/07-server-management.md` section 7). The caller
+    /// (`docs/architecture/07-server-management.md` section 7). The caller
     /// has checked both ([`crate::local::local_login`]); the world cannot,
     /// and takes its word.
     ///
@@ -454,7 +454,7 @@ impl World {
 
         // The picture: the hash is sent on every connect, the bytes only
         // when the server does not hold them
-        // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md
+        // (docs/architecture/13-profiles-access-and-hardware-keys.md
         // section 3.2).
         let mut wanted = None;
         let old_picture = member.picture;

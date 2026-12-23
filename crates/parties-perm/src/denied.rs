@@ -5,7 +5,7 @@ use core::fmt;
 use crate::limits::LimitKind;
 use crate::permissions::Permissions;
 
-/// A hierarchy rule of `docs/rust-rewrite/05-permissions-and-roles.md`
+/// A hierarchy rule of `docs/architecture/05-permissions-and-roles.md`
 /// section 5 that can refuse a request.
 ///
 /// H9 is not listed: it states that administrators are still bound by H2, H3

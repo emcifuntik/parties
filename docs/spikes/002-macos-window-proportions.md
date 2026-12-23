@@ -136,6 +136,6 @@ Pictures: none
 
 ## What this settles
 
-- Section of the documents or open decision affected: [08](../rust-rewrite/08-client-design.md) sections 6 and 7.
+- Section of the documents or open decision affected: [08](../architecture/08-client-design.md) sections 6 and 7.
 - Does the result contradict a document? no
 - Next step: a drag by hand, when the client is next looked at on a Mac.

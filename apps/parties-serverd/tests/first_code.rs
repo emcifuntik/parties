@@ -1,5 +1,5 @@
 //! The join code of a server without an owner, as the executable settles
-//! it at a start (`docs/rust-rewrite/07-server-management.md` section 2):
+//! it at a start (`docs/architecture/07-server-management.md` section 2):
 //! made at the first start, the same one again while nobody has used it,
 //! gone once somebody has, and never made for a server that was not told
 //! where people reach it.

@@ -3,7 +3,7 @@
 //! The crate does not depend on the transport (`parties-transport`): the
 //! engine bridges. The send pipeline hands every encoded frame to a
 //! [`FrameTransport`] as an [`OutgoingFrame`], one unidirectional stream
-//! each (`docs/rust-rewrite/03-protocol-v2.md` section 6.3). The receive
+//! each (`docs/architecture/03-protocol-v2.md` section 6.3). The receive
 //! pipeline takes the events of incoming frame streams through
 //! [`ReceiveInput`](crate::receive::ReceiveInput) and puts keyframe requests
 //! on the wire through a [`KeyframeRequestSink`].

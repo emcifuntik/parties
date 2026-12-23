@@ -1,5 +1,5 @@
 //! The handshake on the control stream
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 4).
+//! (`docs/architecture/03-protocol-v2.md` section 4).
 //!
 //! ```text
 //! client                                   server
@@ -37,7 +37,7 @@ use crate::close::ConnectionLost;
 use crate::stream::{FrameReadError, FrameWriteError, StreamError};
 
 /// Why a server refused a login: the typed form of `AuthRefusal`
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 4.2).
+/// (`docs/architecture/03-protocol-v2.md` section 4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Error)]
 pub enum Refusal {
     /// The signature, the proof or the key does not verify.
@@ -87,7 +87,7 @@ impl Refusal {
 
     /// Whether this refusal is a failed authentication, which a server
     /// counts against the address it came from
-    /// (`docs/rust-rewrite/04-connection-security.md` section 6.1): a
+    /// (`docs/architecture/04-connection-security.md` section 6.1): a
     /// signature that does not verify, a ban, and a join credential that is
     /// missing or wrong. The other refusals say how the server is, not who
     /// the peer is: a full server, a member with too many sessions, a
@@ -217,7 +217,7 @@ impl From<FrameWriteError> for Interrupted {
 pub struct ExporterUnavailable;
 
 /// The channel binding of a connection
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 4.1): 32 bytes of the TLS
+/// (`docs/architecture/03-protocol-v2.md` section 4.1): 32 bytes of the TLS
 /// exporter with the label and the empty context of `parties-identity`.
 pub(crate) fn exporter(connection: &quinn::Connection) -> Result<Exporter, ExporterUnavailable> {
     let mut value = [0u8; EXPORTER_LEN];

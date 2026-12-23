@@ -2,7 +2,7 @@
 ### tray, the notifications of the system, the titles of the system's file
 ### dialogs; and a few notices in the window that only a desktop has.
 ###
-### How these files work: docs/rust-rewrite/16-translation.md.
+### How these files work: docs/architecture/16-translation.md.
 
 ## The menu of the icon in the tray
 

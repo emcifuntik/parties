@@ -1,5 +1,5 @@
 //! Server query 2: the answer to a connectionless query
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 8).
+//! (`docs/architecture/03-protocol-v2.md` section 8).
 //!
 //! The transport takes the query datagrams off the server's socket before
 //! the QUIC library sees them (`parties_transport::query`) and queues them,

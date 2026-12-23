@@ -2,7 +2,7 @@
 //!
 //! The protocol uses them for the stream type, for the length of a frame and
 //! for the track id in media headers
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 2, 3 and 6).
+//! (`docs/architecture/03-protocol-v2.md` sections 2, 3 and 6).
 //!
 //! The two most significant bits of the first byte give the length of the
 //! encoding (1, 2, 4 or 8 bytes); the remaining bits hold the value in

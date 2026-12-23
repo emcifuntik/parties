@@ -24,11 +24,11 @@ parties-identity = { path = "../parties-identity", default-features = false }
 # where it runs it, a few times per user action.
 rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
 # SHA-512 of the profile picture
-# (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.1).
+# (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.1).
 sha2 = { version = "0.11", default-features = false }
 # Buffers that held a secret are wiped when dropped.
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 
 # The operating system's credential store, through the keyring project

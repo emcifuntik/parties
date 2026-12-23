@@ -1,5 +1,5 @@
-//! The cache key of a server (`docs/rust-rewrite/06-server-design.md`
-//! section 7.1, `docs/rust-rewrite/03-protocol-v2.md` section 5.3): made
+//! The cache key of a server (`docs/architecture/06-server-design.md`
+//! section 7.1, `docs/architecture/03-protocol-v2.md` section 5.3): made
 //! once, kept in the database, given with the state snapshot of every
 //! login that is accepted, and with nothing else. First against the world
 //! alone, then against a server on the loopback interface.

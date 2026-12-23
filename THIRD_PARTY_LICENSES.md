@@ -14,7 +14,7 @@ cargo run -p parties-release -- licences <client|server> --out <folder> [--targe
 
 The command also writes a bill of materials (CycloneDX) for every program. How the list is put together, and what to do
 when a crate brings no licence text, is in
-[docs/rust-rewrite/11-quality-and-release.md](docs/rust-rewrite/11-quality-and-release.md), section 5.4. Which licences
+[docs/architecture/11-quality-and-release.md](docs/architecture/11-quality-and-release.md), section 5.4. Which licences
 a dependency may have is in [deny.toml](deny.toml).
 
 ## In this repository

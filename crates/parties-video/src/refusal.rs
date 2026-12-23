@@ -3,7 +3,7 @@
 //!
 //! The server holds every video track to the bitrate, the frame rate and
 //! the height its owner's roles allow, and to what the track announced
-//! (`docs/rust-rewrite/06-server-design.md` section 6.2). A frame over one
+//! (`docs/architecture/06-server-design.md` section 6.2). A frame over one
 //! of them has its stream stopped with `LIMIT_EXCEEDED`, and from then on
 //! the server refuses every delta frame of the track until a keyframe
 //! passes: the viewers never got the frame the deltas build on.

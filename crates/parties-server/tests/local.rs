@@ -1,4 +1,4 @@
-//! Local sessions (`docs/rust-rewrite/07-server-management.md` section 7):
+//! Local sessions (`docs/architecture/07-server-management.md` section 7):
 //! what a login that presented the local token is granted by the world,
 //! and what it is not.
 //!

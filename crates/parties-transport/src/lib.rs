@@ -1,6 +1,6 @@
 //! The QUIC layer of Parties protocol 2.0, for the server and the client.
 //!
-//! This crate turns `docs/rust-rewrite/03-protocol-v2.md` into connections:
+//! This crate turns `docs/architecture/03-protocol-v2.md` into connections:
 //! it applies the transport profile, pins the server's key inside the TLS
 //! handshake, runs the handshake of section 4 on the control stream, and
 //! then hands out datagrams and typed streams. It is the only crate that

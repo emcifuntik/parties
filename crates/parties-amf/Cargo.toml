@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# A platform crate (docs/rust-rewrite/02-target-architecture.md section 3): it
+# A platform crate (docs/architecture/02-target-architecture.md section 3): it
 # calls a vendor runtime through hand-written bindings, so it cannot take the
 # workspace table, which forbids `unsafe`. Its own table keeps the rest of the
 # workspace rules and adds the ones that keep `unsafe` honest.
@@ -29,7 +29,7 @@ undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
 
 [dependencies]
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 
 # Direct3D interface types in the public API, and the three system calls the

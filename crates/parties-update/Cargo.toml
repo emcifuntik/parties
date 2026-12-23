@@ -28,7 +28,7 @@ semver = { version = "1", default-features = false, features = ["std"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # The text of a release key does not stay in memory (MIT OR Apache-2.0).
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # `https`: a small blocking HTTP client (MIT OR Apache-2.0): the check runs
 # a few times a day on a thread that may block. Certificates are checked by
@@ -41,7 +41,7 @@ ureq = { version = "~3.5", default-features = false, features = ["platform-verif
 # already uses (Apache-2.0 OR ISC OR MIT).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 
-# Not for Depot (docs/rust-rewrite/17-depot.md), which has no installation and
+# Not for Depot (docs/architecture/17-depot.md), which has no installation and
 # makes no key: it reads names and manifests, on a target without a system.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The random number that places an installation in a staged rollout, and a

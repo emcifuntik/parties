@@ -1,4 +1,4 @@
-//! The server as a whole (`docs/rust-rewrite/07-server-management.md`): the
+//! The server as a whole (`docs/architecture/07-server-management.md`): the
 //! first owner and the join code that makes one, the address join codes
 //! carry, the statistics, and the lists an administrator
 //! reads in pages: members, join codes, the audit log.

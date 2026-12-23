@@ -33,7 +33,7 @@ use super::{AppliedSettings, ShareSettings};
 
 /// The widest and the highest picture a frame header can announce: the
 /// largest even number that fits its 16 bits
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.3).
+/// (`docs/architecture/03-protocol-v2.md` section 6.3).
 pub(crate) const MAX_ANNOUNCED_SIDE: u32 = (u16::MAX - 1) as u32;
 
 /// Where a share stands.
@@ -252,7 +252,7 @@ impl ShareMachine {
 }
 
 /// What the limits of the member's roles leave of the settings of a share
-/// (`docs/rust-rewrite/05-permissions-and-roles.md` section 6).
+/// (`docs/architecture/05-permissions-and-roles.md` section 6).
 ///
 /// The server checks the height a track announces and how many video
 /// tracks a member publishes, and refuses with `LIMIT_EXCEEDED`. It also
@@ -357,7 +357,7 @@ pub(crate) fn codecs_to_wire(codecs: CodecSet) -> Vec<VideoCodec> {
 }
 
 /// The codecs every other session of a room can decode
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.3: "a publisher picks
+/// (`docs/architecture/03-protocol-v2.md` section 6.3: "a publisher picks
 /// a codec every current participant can decode, falling back to H.264").
 /// H.264 is always in the set: it is what a room falls back to when its
 /// members have nothing else in common, and what a member who lists

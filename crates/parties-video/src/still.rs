@@ -1,7 +1,7 @@
 //! The still picture of a stream: a small PNG of a captured frame, which
 //! the members of the room see on the tile of the stream before they watch
-//! it (`docs/rust-rewrite/03-protocol-v2.md` section 6.6,
-//! `docs/rust-rewrite/08-client-design.md` section 5.1).
+//! it (`docs/architecture/03-protocol-v2.md` section 6.6,
+//! `docs/architecture/08-client-design.md` section 5.1).
 //!
 //! Everything here is arithmetic on a picture in system memory: no device,
 //! no thread, no clock. [`still_png`] is the whole of it, and the caller

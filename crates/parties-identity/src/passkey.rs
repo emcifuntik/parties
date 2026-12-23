@@ -1,5 +1,5 @@
 //! The identity key kept in a passkey or behind a hardware key
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` sections 6.7
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` sections 6.7
 //! and 7.2).
 //!
 //! A passkey cannot hold an arbitrary key, but through the PRF extension of
@@ -50,7 +50,7 @@ use crate::phrase::{PhraseV2, RECOVERY_ENTROPY_LEN};
 /// An authenticator keeps a credential under this id and answers no other,
 /// so the value is part of every identity kept this way: a client with
 /// another id finds none of them. It is provisional until the product has
-/// a domain (question Q9 of `docs/rust-rewrite/12-decisions.md`): Apple's
+/// a domain (question Q9 of `docs/architecture/12-decisions.md`): Apple's
 /// systems accept only a domain the application is associated with, and
 /// `.internal` is reserved for names that are nobody's.
 pub const RELYING_PARTY_ID: &str = "parties.internal";

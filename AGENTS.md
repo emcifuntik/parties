@@ -3,7 +3,7 @@
 Voice, chat and screen sharing: a desktop client (Windows, macOS, later iOS) and a server (Windows, Linux) that
 anybody can run. Both are written in Rust and live in this one Cargo workspace.
 
-The design source of truth is [docs/rust-rewrite/](docs/rust-rewrite/README.md). Read the section about a
+The design source of truth is [docs/architecture/](docs/architecture/README.md). Read the section about a
 subsystem before working on it. `12-decisions.md` says what the owner decided and what is only proposed. If code or
 a request contradicts the documents, say so instead of silently picking one, and bring the document up to date in
 the same change.
@@ -11,11 +11,11 @@ the same change.
 ## Layout
 
 ```text
-crates/, apps/       the Cargo workspace (docs/rust-rewrite/02-target-architecture.md, section 3)
+crates/, apps/       the Cargo workspace (docs/architecture/02-target-architecture.md, section 3)
 fuzz/                the fuzz targets, a workspace of their own
 l10n/                every text a user sees
 sounds/              the sounds of the client and the script that makes them
-docs/                rust-rewrite/ (the design documents), self-hosting.md, spikes/ (reports of what was tried)
+docs/                architecture/ (the design documents), self-hosting.md, spikes/ (reports of what was tried)
 design.pen           the design (Pencil); design specs go to docs/design/specs/
 scripts/             gate.ps1, check-limits.ps1
 images/              the pictures design.pen shows

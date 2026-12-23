@@ -1,6 +1,6 @@
 // Area "Session": the requests about the member's own profile, presence,
 // link and keys, and the events of the member directory
-// (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 5.5).
+// (docs/architecture/03-protocol-v2.md sections 5.4 and 5.5).
 
 syntax = "proto3";
 
@@ -65,7 +65,7 @@ message LinkReportResult {
 message LeaveServer {}
 
 // Lists the keys of the member's account
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.4).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 6.4).
 message ListKeys {}
 
 // One key of an account.
@@ -132,7 +132,7 @@ message PresenceUpdated {
 
 // The receiving member's effective permissions or limits changed. The
 // server computes them
-// (docs/rust-rewrite/05-permissions-and-roles.md section 10).
+// (docs/architecture/05-permissions-and-roles.md section 10).
 message PermissionsUpdated {
   // The effective permissions server-wide, as they are now.
   uint64 server_permissions = 1;

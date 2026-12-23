@@ -1,7 +1,7 @@
 """Puts a release on the page "Releases" of the repository: the client and the
 server of one version, under one tag. The page is there for whoever finds the
 project: no client looks for updates there, they come from Depot
-(docs/rust-rewrite/11-quality-and-release.md, section 5.7).
+(docs/architecture/11-quality-and-release.md, section 5.7).
 
     github_release.py look               Before anything is built: whether the
                                          tag is on this commit, or this run may

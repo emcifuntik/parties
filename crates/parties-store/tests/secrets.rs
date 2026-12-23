@@ -1,7 +1,7 @@
 //! Secrets stay in the keystore: they are not in the database file, not in
 //! `Debug` output, and not in errors.
 //!
-//! `docs/rust-rewrite/04-connection-security.md` section 9: the identity key
+//! `docs/architecture/04-connection-security.md` section 9: the identity key
 //! and the recovery entropy are "never in the SQLite file", and "secret
 //! types are zeroed on drop and cannot be formatted for logs".
 

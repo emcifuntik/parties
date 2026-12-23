@@ -2,7 +2,7 @@
 //!
 //! One entry per key: the Ed25519 seed and, when the key comes from a
 //! recovery phrase, what is needed to show that phrase again
-//! (`docs/rust-rewrite/04-connection-security.md` section 9: "identity key
+//! (`docs/architecture/04-connection-security.md` section 9: "identity key
 //! and recovery entropy"). The key of a hardware key has no stored entry:
 //! its seed, without a phrase, is held while the client runs
 //! ([`crate::Keystore::hold`]).

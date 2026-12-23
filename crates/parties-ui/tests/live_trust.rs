@@ -1,7 +1,7 @@
 //! A party whose key changed, end to end against the real server in
 //! process: the reconnect is refused, and a new join code from the owner,
 //! pasted on purpose and confirmed, is the way back
-//! (`docs/rust-rewrite/14-conflicts-review.md`, C-7).
+//! (`docs/architecture/14-conflicts-review.md`, C-7).
 
 #![cfg(feature = "live")]
 

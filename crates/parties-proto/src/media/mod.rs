@@ -1,4 +1,4 @@
-//! The media plane (`docs/rust-rewrite/03-protocol-v2.md` section 6): the
+//! The media plane (`docs/architecture/03-protocol-v2.md` section 6): the
 //! layouts of datagrams and of video frame streams.
 //!
 //! Media headers are fixed binary layouts, little-endian, except the track

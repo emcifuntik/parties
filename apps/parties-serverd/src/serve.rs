@@ -54,7 +54,7 @@ pub enum RunError {
 /// tokens, keys or join codes. The join code of a server without an owner
 /// is no exception: it goes to the console and to `first-join-code.txt`,
 /// and the log gets one line that says where it is (finding C-11 of
-/// `docs/rust-rewrite/14-conflicts-review.md`, which takes back the
+/// `docs/architecture/14-conflicts-review.md`, which takes back the
 /// exception of decision D-34: logs are shipped and kept where the code
 /// must not be).
 pub fn init_logging(config: &Config) {
@@ -294,7 +294,7 @@ pub enum LocalAccessError {
 
 /// Makes the local token of this run, writes it to `local-token.txt` in
 /// the data directory, readable by the server's account only, and tells
-/// the server to accept it (`docs/rust-rewrite/07-server-management.md`
+/// the server to accept it (`docs/architecture/07-server-management.md`
 /// section 7). Returns where the file is.
 ///
 /// The order matters: the server accepts the token only once its file is

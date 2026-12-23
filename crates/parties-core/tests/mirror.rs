@@ -1,6 +1,6 @@
 //! The mirror of a server's state: the snapshot, and what every kind of
 //! event changes and announces
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 5.3 and 5.5).
+//! (`docs/architecture/03-protocol-v2.md` sections 5.3 and 5.5).
 
 mod support;
 

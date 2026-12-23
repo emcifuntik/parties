@@ -1,5 +1,5 @@
 //! TLS for the pinned-key mode
-//! (`docs/rust-rewrite/04-connection-security.md` section 4, "Self-signed").
+//! (`docs/architecture/04-connection-security.md` section 4, "Self-signed").
 //!
 //! A server presents a certificate that is self-signed with its identity
 //! key. A client takes the Ed25519 key out of that certificate and compares

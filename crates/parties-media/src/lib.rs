@@ -1,6 +1,6 @@
 //! The media-transport logic of Parties 2.0.
 //!
-//! The rules are in `docs/rust-rewrite/03-protocol-v2.md` section 6.4. They
+//! The rules are in `docs/architecture/03-protocol-v2.md` section 6.4. They
 //! were tuned against real networks.
 //!
 //! | Module | What it holds |
@@ -19,7 +19,7 @@
 //! # Shape
 //!
 //! Everything here is a plain value or a pure function
-//! (`docs/rust-rewrite/02-target-architecture.md` section 2, principle 4):
+//! (`docs/architecture/02-target-architecture.md` section 2, principle 4):
 //!
 //! - **No clock.** Time is an argument: `now_us`, a reading of a monotonic
 //!   clock in microseconds, as an `i64`. All readings given to one value

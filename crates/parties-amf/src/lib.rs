@@ -2,7 +2,7 @@
 //! video encoders and decoders of AMD GPUs.
 //!
 //! The crate is one of the two codec wrappers of decision D-12
-//! (`docs/rust-rewrite/08-client-design.md` section 5.4). It has no
+//! (`docs/architecture/08-client-design.md` section 5.4). It has no
 //! dependency on the rest of the workspace and no Parties types in its
 //! interface.
 //!

@@ -1,6 +1,6 @@
 // Area "Chat": messages, reactions, pins, read markers, typing, and the
 // announcement of an upload
-// (docs/rust-rewrite/03-protocol-v2.md sections 5.4, 5.5 and 5.6).
+// (docs/architecture/03-protocol-v2.md sections 5.4, 5.5 and 5.6).
 //
 // Every text channel has a chat, and so has every voice channel. History,
 // search and the list of pins are bulk requests (bulk.proto); the bytes of
@@ -80,7 +80,7 @@ message Reaction {
 message MemberJoinedNotice {
   uint64 user_id = 1;
   // The member whose join code they used; 0 when they joined without one
-  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.3).
+  // (docs/architecture/13-profiles-access-and-hardware-keys.md section 5.3).
   uint64 join_code_creator_id = 2;
 }
 

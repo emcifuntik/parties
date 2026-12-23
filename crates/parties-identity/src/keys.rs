@@ -1,7 +1,7 @@
 //! Ed25519 keys and signatures.
 //!
 //! A user identity and a server identity are both an Ed25519 key pair
-//! (`docs/rust-rewrite/04-connection-security.md` sections 4 and 5).
+//! (`docs/architecture/04-connection-security.md` sections 4 and 5).
 //!
 //! | Type | Holds | Secret |
 //! |---|---|---|
@@ -128,7 +128,7 @@ impl SigningKey {
     ///
     /// If the operating system cannot provide random bytes. There is no
     /// sound way to continue without them
-    /// (`docs/rust-rewrite/04-connection-security.md`, finding F21).
+    /// (`docs/architecture/04-connection-security.md`, finding F21).
     #[cfg(feature = "os-rng")]
     #[must_use]
     pub fn generate() -> Self {

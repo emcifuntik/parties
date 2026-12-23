@@ -1,7 +1,7 @@
 //! Video of Parties 2.0: capture, the send and receive pipelines, frames for
 //! display, per-stream statistics.
 //!
-//! The design is `docs/rust-rewrite/08-media-pipeline.md` (the video half)
+//! The design is `docs/architecture/08-client-design.md` (the video half)
 //! with the threading rules of `02-target-architecture.md` section 6. This
 //! crate owns threads and the codecs' lifetimes; the decisions it acts on
 //! are the flow control of `parties-media` (the send controller, the

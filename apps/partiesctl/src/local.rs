@@ -1,5 +1,5 @@
 //! `--local`: the server on this host, found through its data directory
-//! (`docs/rust-rewrite/07-server-management.md` section 7).
+//! (`docs/architecture/07-server-management.md` section 7).
 //!
 //! A running server keeps `local-token.txt` in its data directory, a file
 //! only the server's account can read. It says where the server listens on

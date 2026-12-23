@@ -5,9 +5,9 @@ name: Release
 # wrangler.toml), and the button for it hangs on the file of the same name on the
 # default branch.
 #
-# A release of Parties 2 (docs/rust-rewrite), started by hand: the client and the
+# A release of Parties 2 (docs/architecture), started by hand: the client and the
 # server, of one version, with one approval and at the same time
-# (docs/rust-rewrite/11-quality-and-release.md, sections 5.2, 5.3 and 5.7).
+# (docs/architecture/11-quality-and-release.md, sections 5.2, 5.3 and 5.7).
 #
 # | What | Where it goes |
 # |---|---|

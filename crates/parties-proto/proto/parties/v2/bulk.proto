@@ -1,5 +1,5 @@
 // Area "Bulk": the requests that read a lot and travel on a stream of their
-// own (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 7).
+// own (docs/architecture/03-protocol-v2.md sections 5.4 and 7).
 //
 // A bulk stream has the type `0x01`. The client writes one `ClientFrame`
 // whose body is one of the requests of this file and finishes its side. The
@@ -104,7 +104,7 @@ message PinsPage {
 // ---------------------------------------------------------------------------
 
 // Pages through the member directory
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2), or
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2), or
 // looks members up by id. Every member may ask.
 message ListMembers {
   // Continues a listing: only members with a greater id. 0 starts at the
@@ -147,7 +147,7 @@ message BanPage {
 }
 
 // Lists join codes: the member's own, or with `ManageJoinCodes` everyone's
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 5).
 message ListJoinCodes {
   // Continues a listing: only codes created before this one. 0 starts at
   // the newest.
@@ -168,7 +168,7 @@ message JoinCodePage {
 }
 
 // ---------------------------------------------------------------------------
-// Audit log (docs/rust-rewrite/07-server-management.md section 6)
+// Audit log (docs/architecture/07-server-management.md section 6)
 // ---------------------------------------------------------------------------
 
 // What an audit entry records. The numbers are grouped: 1 to 9 the server,
@@ -224,7 +224,7 @@ enum AuditAction {
   AUDIT_ACTION_JOIN_CODE_REDEEMED = 61;
   AUDIT_ACTION_JOIN_CODE_REVOKED = 62;
   // A burst of wrong join credentials locked an address out
-  // (docs/rust-rewrite/04-connection-security.md section 6.1).
+  // (docs/architecture/04-connection-security.md section 6.1).
   AUDIT_ACTION_JOIN_LOCKOUT = 63;
 }
 
@@ -315,7 +315,7 @@ message AuditPage {
 
 // ---------------------------------------------------------------------------
 // Profile pictures
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.3)
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.3)
 // ---------------------------------------------------------------------------
 
 // Fetches profile pictures by their hashes: the ones of member records that
@@ -350,7 +350,7 @@ message PicturePage {
 
 // ---------------------------------------------------------------------------
 // Preview pictures of video tracks
-// (docs/rust-rewrite/03-protocol-v2.md section 6.6)
+// (docs/architecture/03-protocol-v2.md section 6.6)
 // ---------------------------------------------------------------------------
 
 // Fetches the preview picture the server holds of a video track. Who may

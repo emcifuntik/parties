@@ -1,5 +1,5 @@
 //! Video: frame streams forwarded per the routing snapshot
-//! (`docs/rust-rewrite/06-server-design.md` section 6.2).
+//! (`docs/architecture/06-server-design.md` section 6.2).
 //!
 //! [`ForwardingCore`] decides which frame goes to which viewer and coalesces
 //! the requests for a keyframe. Tracks and subscriptions follow the routing

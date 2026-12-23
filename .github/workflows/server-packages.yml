@@ -1,8 +1,8 @@
 name: Server packages
 
-# The server of 2.0 (docs/rust-rewrite) as something to install: .deb and .rpm,
+# The server of 2.0 (docs/architecture) as something to install: .deb and .rpm,
 # a container image, a zip for Windows. It builds and tries them, and publishes
-# nothing (docs/rust-rewrite/11-quality-and-release.md, section 5.3).
+# nothing (docs/architecture/11-quality-and-release.md, section 5.3).
 #
 # | Who starts it | What it does |
 # |---|---|

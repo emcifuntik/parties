@@ -1,6 +1,6 @@
 //! Requests: the round trip, every class of error, bulk streams, and the
 //! bounds between a session and its callers
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 5.1 and 7).
+//! (`docs/architecture/03-protocol-v2.md` sections 5.1 and 7).
 
 mod support;
 

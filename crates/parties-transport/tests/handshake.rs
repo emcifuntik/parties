@@ -1,4 +1,4 @@
-//! The handshake of `docs/rust-rewrite/03-protocol-v2.md` section 4 between
+//! The handshake of `docs/architecture/03-protocol-v2.md` section 4 between
 //! the crate's client and server, and what the server makes of logins that
 //! do not verify or that the policy refuses.
 

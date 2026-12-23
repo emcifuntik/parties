@@ -1,5 +1,5 @@
 //! The proofs of the 2.0 handshake
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 4).
+//! (`docs/architecture/03-protocol-v2.md` section 4).
 //!
 //! Every proof covers the TLS exporter of the connection it is made on, so
 //! nothing signed for one connection is valid on another, on any server

@@ -1,5 +1,5 @@
 //! The reusable parts of the request gate
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` section 7.1).
+//! (`docs/architecture/05-permissions-and-roles.md` section 7.1).
 //!
 //! The table that maps every request type to its requirement belongs to the
 //! server, which owns the request types. What a requirement is made of does

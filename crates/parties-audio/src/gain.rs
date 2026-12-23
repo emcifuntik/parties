@@ -2,7 +2,7 @@
 //! speech to one level, whoever speaks and however far from the
 //! microphone, and a limiter that keeps the result below full scale.
 //!
-//! This is the "Gain" stage of `docs/rust-rewrite/08-client-design.md` section
+//! This is the "Gain" stage of `docs/architecture/08-client-design.md` section
 //! 4, and it sits where that section puts it: after echo cancellation and
 //! noise suppression, before the gate. What is received has a stage of its own
 //! ([`PlaybackChain::set_normalize`](crate::playback::PlaybackChain::set_normalize)).

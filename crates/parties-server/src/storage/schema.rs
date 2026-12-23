@@ -1,5 +1,5 @@
 //! The schema, as numbered forward-only migrations
-//! (`docs/rust-rewrite/06-server-design.md` section 7.1).
+//! (`docs/architecture/06-server-design.md` section 7.1).
 //!
 //! A migration is never edited once a release has shipped it: a change to
 //! the schema is a new entry at the end of [`MIGRATIONS`]. The number of the
@@ -41,7 +41,7 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS[MIGRATIONS.len() - 1].version;
 /// later migrations, with the code that uses them.
 const MIGRATION_1: &str = r"
 -- Members. `users` holds the account; its keys are in `user_keys`
--- (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.4).
+-- (docs/architecture/13-profiles-access-and-hardware-keys.md section 6.4).
 CREATE TABLE users (
     id               INTEGER PRIMARY KEY,
     display_name     TEXT    NOT NULL,
@@ -70,8 +70,8 @@ CREATE TABLE user_keys (
 
 CREATE INDEX user_keys_by_user ON user_keys(user_id, seq);
 
--- docs/rust-rewrite/05-permissions-and-roles.md section 11, with the
--- revision counter of docs/rust-rewrite/07-server-management.md section 5.
+-- docs/architecture/05-permissions-and-roles.md section 11, with the
+-- revision counter of docs/architecture/07-server-management.md section 5.
 CREATE TABLE roles (
     id           INTEGER PRIMARY KEY,
     name         TEXT    NOT NULL,
@@ -117,7 +117,7 @@ CREATE TABLE overwrites (
     CHECK (allow & deny = 0)
 ) WITHOUT ROWID;
 
--- docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5. The
+-- docs/architecture/13-profiles-access-and-hardware-keys.md section 5. The
 -- code itself is never stored: `code_hash` is SHA-256 over a domain label
 -- and its ten symbols.
 CREATE TABLE join_codes (
@@ -145,7 +145,7 @@ CREATE TABLE join_code_uses (
     PRIMARY KEY (join_code_id, seq)
 ) WITHOUT ROWID;
 
--- docs/rust-rewrite/04-connection-security.md section 6.3: a ban names a
+-- docs/architecture/04-connection-security.md section 6.3: a ban names a
 -- member and nothing else. A banned member is removed, so the ban keeps what
 -- refuses them when they come back: the keys of their account in
 -- `ban_keys`.
@@ -165,7 +165,7 @@ CREATE TABLE ban_keys (
     PRIMARY KEY (ban_id, public_key)
 ) WITHOUT ROWID;
 
--- docs/rust-rewrite/07-server-management.md section 6. `action` and
+-- docs/architecture/07-server-management.md section 6. `action` and
 -- `target_kind` are the numbers of the wire schema's `AuditAction` and
 -- `AuditTargetKind`. No request updates or deletes a row; the retention
 -- setting removes rows by age.
@@ -193,7 +193,7 @@ CREATE TABLE server_settings (
 ) WITHOUT ROWID;
 
 -- The profile pictures the server holds, by hash, with their bytes
--- (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3). A
+-- (docs/architecture/13-profiles-access-and-hardware-keys.md section 3). A
 -- picture is at most 128 KiB and is stored once, however many members use
 -- it. How many members refer to a picture is counted from `users`.
 CREATE TABLE pictures (
@@ -204,7 +204,7 @@ CREATE TABLE pictures (
     data       BLOB    NOT NULL
 ) WITHOUT ROWID;
 
--- Chat (docs/rust-rewrite/03-protocol-v2.md section 5.6). The id of a
+-- Chat (docs/architecture/03-protocol-v2.md section 5.6). The id of a
 -- message says when it was sent, and the messages of a channel sort by id.
 -- A deleted message is a deleted row: a reply to it finds nothing and is
 -- shown as a reply to a deleted message.
@@ -259,7 +259,7 @@ CREATE TRIGGER messages_fts_update AFTER UPDATE OF text ON messages BEGIN
     INSERT INTO messages_fts(rowid, text) VALUES (new.id, new.text);
 END;
 
--- Files (docs/rust-rewrite/03-protocol-v2.md section 7). The bytes are a
+-- Files (docs/architecture/03-protocol-v2.md section 7). The bytes are a
 -- file of the network part, named by the id. A row without a message is an
 -- upload that is announced (`complete` 0, with its token) or finished and
 -- waiting for the message that names it.

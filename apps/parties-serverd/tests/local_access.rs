@@ -1,5 +1,5 @@
 //! Local access as the executable offers it
-//! (`docs/rust-rewrite/07-server-management.md` section 7), in process: the
+//! (`docs/architecture/07-server-management.md` section 7), in process: the
 //! code of `parties-server` run by `serve::run_until`, which is `serve::run`
 //! with something else than Ctrl-C to stop it.
 //!

@@ -1,5 +1,5 @@
 //! The audio worker: the one thread that runs the two chains between the
-//! devices and the network (`docs/rust-rewrite/02-target-architecture.md`
+//! devices and the network (`docs/architecture/02-target-architecture.md`
 //! section 6).
 //!
 //! The callbacks of the devices only move samples through rings, and this

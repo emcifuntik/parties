@@ -1,5 +1,5 @@
 //! The requests of the area "Chat", the ledger of uploads, and retention
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 5.4, 5.6 and 7).
+//! (`docs/architecture/03-protocol-v2.md` sections 5.4, 5.6 and 7).
 //!
 //! Messages live in the database and nowhere else: the world writes one
 //! before it tells anyone, and reads one when a member asks. What it holds

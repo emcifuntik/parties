@@ -1,5 +1,5 @@
 //! The budget of a connection that has not authenticated
-//! (`docs/rust-rewrite/04-connection-security.md` section 6.1): the
+//! (`docs/architecture/04-connection-security.md` section 6.1): the
 //! deadline, one stream, small frames, no datagrams, the order of the
 //! handshake messages. A raw client plays the stranger who ignores the
 //! rules.
@@ -339,7 +339,7 @@ async fn handshake_messages_out_of_place_close_the_connection() {
 async fn a_login_sent_right_behind_hello_is_read_in_order() {
     // A client that already trusts the server's key may send `Authenticate`
     // without waiting for `HelloAck`
-    // (docs/rust-rewrite/03-protocol-v2.md section 4.2).
+    // (docs/architecture/03-protocol-v2.md section 4.2).
     let server = TestServer::start();
     let task = server.serve(admit_everyone());
     let raw = raw::connect(server.address).await;

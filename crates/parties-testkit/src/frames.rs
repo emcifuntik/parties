@@ -3,7 +3,7 @@
 //!
 //! A frame's bytes are "outstanding" from the write until the transport
 //! reports that the peer acknowledged all of the stream
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.4). [`send_frame`] is
+//! (`docs/architecture/03-protocol-v2.md` section 6.4). [`send_frame`] is
 //! that whole life as one future, so that its owner can charge the bytes
 //! before it starts and release them when it ends, however it ends.
 

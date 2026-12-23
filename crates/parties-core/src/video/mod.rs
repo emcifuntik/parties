@@ -1,5 +1,5 @@
 //! The video service of the engine: [`Engine::video`](crate::Engine::video)
-//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 5).
+//! (`docs/architecture/08-client-design.md` sections 2 and 5).
 //!
 //! With it a client shares a screen, a window or a camera into the voice
 //! room it is in, and watches the streams of the others. The pipelines are
@@ -64,7 +64,7 @@
 //!   ends with [`ShareEnd::Limit`].
 //! - **A screen or a window is shared with its sound.** The sound is a
 //!   track of its own, linked to the share's
-//!   (`docs/rust-rewrite/03-protocol-v2.md` section 6.2): captured by the
+//!   (`docs/architecture/03-protocol-v2.md` section 6.2): captured by the
 //!   platform ([`VideoHost::with_stream_audio`]), encoded here (stereo
 //!   Opus, [`STREAM_FRAME_MS`], [`STREAM_BITRATE_BPS`]) and sent as audio
 //!   datagrams. It starts and stops with the share and with
@@ -154,7 +154,7 @@ use crate::session::video::VideoCommand;
 pub use parties_video::stream_audio::StreamAudioError;
 
 /// What a share carries: the two kinds of video track of the protocol
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 5.2). A session has at
+/// (`docs/architecture/03-protocol-v2.md` section 5.2). A session has at
 /// most one share of each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ShareKind {
@@ -335,7 +335,7 @@ impl ShareSettings {
 pub const MAX_SHARE_BITRATE: u32 = VIDEO_MAX_BITRATE;
 
 /// What is left of the settings of a share after the limits of the
-/// member's roles (`docs/rust-rewrite/05-permissions-and-roles.md`
+/// member's roles (`docs/architecture/05-permissions-and-roles.md`
 /// section 6): what the pipeline runs with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppliedSettings {
@@ -540,7 +540,7 @@ pub struct VideoStream {
     pub watch: WatchState,
     /// Which preview picture of the stream the server holds: a number
     /// that grows with every picture its publisher sends, 0 while there
-    /// is none (`docs/rust-rewrite/03-protocol-v2.md` section 6.6).
+    /// is none (`docs/architecture/03-protocol-v2.md` section 6.6).
     pub preview_version: u32,
     /// The preview picture of the stream this session holds: fetched
     /// because the caller shows it

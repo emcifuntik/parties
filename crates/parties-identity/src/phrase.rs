@@ -1,5 +1,5 @@
 //! Recovery phrases and the derivation of the identity key from them
-//! (`docs/rust-rewrite/04-connection-security.md` section 5.2).
+//! (`docs/architecture/04-connection-security.md` section 5.2).
 //!
 //! | Version | Type | Derivation |
 //! |---|---|---|
@@ -199,7 +199,7 @@ impl PhraseV2 {
     /// # Panics
     ///
     /// If the operating system cannot provide random bytes
-    /// (`docs/rust-rewrite/04-connection-security.md`, finding F21).
+    /// (`docs/architecture/04-connection-security.md`, finding F21).
     #[cfg(feature = "os-rng")]
     #[must_use]
     pub fn generate() -> Self {

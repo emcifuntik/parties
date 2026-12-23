@@ -1,4 +1,4 @@
-//! The metrics listener (`docs/rust-rewrite/06-server-design.md` section 9):
+//! The metrics listener (`docs/architecture/06-server-design.md` section 9):
 //! a few lines of HTTP/1.1 on a TCP socket, off unless `[metrics] listen`
 //! is set, on a loopback address unless `allow_remote` says otherwise.
 //!

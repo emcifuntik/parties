@@ -1,4 +1,4 @@
-//! Server query 2 on the wire (`docs/rust-rewrite/03-protocol-v2.md`
+//! Server query 2 on the wire (`docs/architecture/03-protocol-v2.md`
 //! section 8): the server's half, a hook on its socket that sees the query
 //! datagrams before the QUIC library does, and the client's half,
 //! [`query_server`].

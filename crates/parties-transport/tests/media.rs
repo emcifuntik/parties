@@ -1,5 +1,5 @@
 //! The media plane on an authenticated connection
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6): datagrams as the
+//! (`docs/architecture/03-protocol-v2.md` section 6): datagrams as the
 //! types of `parties_proto::media`, the bounded send queue, and one stream
 //! per video frame.
 

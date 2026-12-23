@@ -1,7 +1,7 @@
 //! Congestion control: which controller a connection runs, and
 //! [`CongestionControl::Media`], the controller this crate brings for live
-//! video and voice (`docs/rust-rewrite/06-server-design.md` section 6.3,
-//! decision D-02 in `docs/rust-rewrite/12-decisions.md`).
+//! video and voice (`docs/architecture/06-server-design.md` section 6.3,
+//! decision D-02 in `docs/architecture/12-decisions.md`).
 //!
 //! The controllers of the QUIC library are offered for comparison and as a
 //! fallback. The media controller is a model of the path in the BBR family,

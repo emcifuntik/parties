@@ -1,9 +1,7 @@
 # Hosting a Parties server
 
-This is about the Parties 2.0 server, `parties-server`, and `partiesctl`,
-which manages it from a terminal. The 1.x server is a different program
-(see [README.dockerhub.md](../README.dockerhub.md)); nothing of it is taken
-over.
+This is about `parties-server` and `partiesctl`, which manages it from a
+terminal. Nothing of a server of version 0.1 is taken over.
 
 **Where to get it.** Client and server come out together, with one version.
 The packages of the server are on

@@ -1,5 +1,5 @@
 //! Framing of control and bulk streams
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 3).
+//! (`docs/architecture/03-protocol-v2.md` section 3).
 //!
 //! A stream carries frames of `[length varint][protobuf message]`. The
 //! length counts the bytes of the message only and may be 0: a message whose

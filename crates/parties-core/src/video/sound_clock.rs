@@ -1,6 +1,6 @@
 //! The sound's clock of one watched stream: what joins the audio worker's
 //! knowledge of what is heard to the receive pipeline that shows the
-//! pictures (`docs/rust-rewrite/08-client-design.md` section 5.2, "Sound
+//! pictures (`docs/architecture/08-client-design.md` section 5.2, "Sound
 //! and pictures on one clock").
 //!
 //! ```text

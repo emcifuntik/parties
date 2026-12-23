@@ -20,7 +20,7 @@
 //! | [`key_link`] | 13, 6.4 and 7.4 | [`LinkStatement`]: adding a second key to an account |
 //! | [`wordlist`] | | The BIP-39 English word list |
 //!
-//! The documents are in `docs/rust-rewrite/`. Where they leave an encoding,
+//! The documents are in `docs/architecture/`. Where they leave an encoding,
 //! a label or a parameter open, the module that needs it defines it and says
 //! so in its documentation.
 //!
@@ -120,7 +120,7 @@ pub use zeroize::Zeroizing;
 ///
 /// If the operating system cannot provide random bytes. Every caller makes
 /// a secret from the result, and there is no sound way to continue without
-/// it (`docs/rust-rewrite/04-connection-security.md`, finding F21).
+/// it (`docs/architecture/04-connection-security.md`, finding F21).
 #[cfg(feature = "os-rng")]
 pub(crate) fn fill_random(buffer: &mut [u8]) {
     getrandom::fill(buffer).expect("the operating system's random-number generator failed");

@@ -7,7 +7,7 @@
 //! `(LOG_FILES_KEPT + 1) * LOG_FILE_BYTES`.
 //!
 //! What is never logged, by this crate or the ones it builds on
-//! (`docs/rust-rewrite/02-target-architecture.md` section 7): keys,
+//! (`docs/architecture/02-target-architecture.md` section 7): keys,
 //! recovery phrases, join codes and links, PINs, message text. The wiring
 //! test of this crate searches the log of a whole run for them.
 
@@ -174,7 +174,7 @@ pub fn init(dir: &Path, level: Level) -> Result<(), LogError> {
 
 /// Logs where a panic happened and what it said, then lets the hook that
 /// was there before do its part. A panic is a bug
-/// (`docs/rust-rewrite/02-target-architecture.md` section 7); the log is
+/// (`docs/architecture/02-target-architecture.md` section 7); the log is
 /// where a report of it starts.
 pub fn log_panics() {
     let previous = std::panic::take_hook();

@@ -1,6 +1,6 @@
 //! `parties-server owner show` and `owner reset`: the ownership, from the
 //! host, against a data directory no server is using
-//! (`docs/rust-rewrite/07-server-management.md` section 2).
+//! (`docs/architecture/07-server-management.md` section 2).
 //!
 //! | Command | What it does | Audit |
 //! |---|---|---|

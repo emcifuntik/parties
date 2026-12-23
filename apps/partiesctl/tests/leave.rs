@@ -1,6 +1,6 @@
 //! A command that ends has left the server: the next one with the same key
 //! is never refused for the session of the one before
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 10, the leave).
+//! (`docs/architecture/03-protocol-v2.md` section 10, the leave).
 
 mod support;
 

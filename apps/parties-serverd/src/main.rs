@@ -13,7 +13,7 @@
 //! Without `--config`, `server.toml` in the data directory is read when
 //! there is one.
 //!
-//! Reads the bootstrap configuration (`docs/rust-rewrite/06-server-design.md`
+//! Reads the bootstrap configuration (`docs/architecture/06-server-design.md`
 //! section 8), prepares the data directory (section 7.3), and serves until
 //! Ctrl-C (or `SIGTERM`), when every session is closed with
 //! `SERVER_SHUTDOWN` and the database is closed cleanly.
@@ -21,7 +21,7 @@
 //! At the first start, and at every start while the server has no owner and
 //! the configuration names none, it prints a join code to the console:
 //! whoever joins with it becomes the owner (decision D-34 of
-//! `docs/rust-rewrite/12-decisions.md`). The log gets one line that says
+//! `docs/architecture/12-decisions.md`). The log gets one line that says
 //! where the code is, and never the code. The code holds the public
 //! address of the configuration (`[public] address`); without one, no join
 //! code can be made, and the server says so instead. An unused code is kept
@@ -31,7 +31,7 @@
 //!
 //! While it runs, `local-token.txt` in the data directory holds the local
 //! token of this run, with the loopback address and the key of the server:
-//! what `partiesctl --local` reads (`docs/rust-rewrite/07-server-management.md`
+//! what `partiesctl --local` reads (`docs/architecture/07-server-management.md`
 //! section 7). The file is made at every start, readable by the server's
 //! account only, and removed at a clean stop; when it cannot be restricted
 //! it is not written, and the log says that there is no local access. The

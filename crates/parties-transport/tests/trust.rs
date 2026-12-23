@@ -1,5 +1,5 @@
 //! Server trust inside the TLS handshake
-//! (`docs/rust-rewrite/04-connection-security.md` section 4): the pin, the
+//! (`docs/architecture/04-connection-security.md` section 4): the pin, the
 //! unknown key, rotation, the ALPN token, the channel binding, and admission
 //! before any state exists.
 

@@ -1,7 +1,7 @@
 //! Music shared into a voice room: what an application or the whole
 //! computer plays, sent as a track of its own next to the voice
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.2: an auxiliary audio
-//! track; `docs/rust-rewrite/08-client-design.md` section 5.7).
+//! (`docs/architecture/03-protocol-v2.md` section 6.2: an auxiliary audio
+//! track; `docs/architecture/08-client-design.md` section 5.7).
 //!
 //! | | The voice | Music | The sound of a shared screen |
 //! |---|---|---|---|

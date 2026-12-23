@@ -1,4 +1,4 @@
-//! The data directory (`docs/rust-rewrite/06-server-design.md` section
+//! The data directory (`docs/architecture/06-server-design.md` section
 //! 7.3):
 //!
 //! ```text

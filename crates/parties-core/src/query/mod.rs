@@ -1,5 +1,5 @@
 //! Asking servers how they are, without a connection: the client's side of
-//! the server query (`docs/rust-rewrite/03-protocol-v2.md` section 8).
+//! the server query (`docs/architecture/03-protocol-v2.md` section 8).
 //!
 //! A server answers one small UDP datagram with one signed datagram: its
 //! name, and when its operator allows it how many are signed in, how many

@@ -1,5 +1,5 @@
 //! Every bound of the world that the wire schema does not already name
-//! (`docs/rust-rewrite/02-target-architecture.md` section 2, principle 7).
+//! (`docs/architecture/02-target-architecture.md` section 2, principle 7).
 //!
 //! The bounds of the protocol are in `parties_proto::limits`: the lengths of
 //! texts, the sizes of pages, how many attachments a message has, how many
@@ -25,11 +25,11 @@ pub const MAX_OVERWRITES_PER_CHANNEL: usize = 128;
 pub const MAX_MEMBERS: usize = 100_000;
 
 /// How many keys one account can hold
-/// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 6.4).
+/// (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 6.4).
 pub const MAX_KEYS_PER_ACCOUNT: usize = 8;
 
 /// How many sessions can be connected at once when the host sets no ceiling
-/// (`docs/rust-rewrite/06-server-design.md` section 8, `[ceilings]`).
+/// (`docs/architecture/06-server-design.md` section 8, `[ceilings]`).
 pub const DEFAULT_SESSION_CEILING: u32 = 2000;
 
 /// How many sessions one member may have at once on a new server.
@@ -85,18 +85,18 @@ pub const MAX_BANS: usize = 10_000;
 
 /// How many sessions above the cap on sessions the owner and a local
 /// session may take: one seat is kept for whoever has to be able to get in
-/// when the server is full (`docs/rust-rewrite/07-server-management.md`
+/// when the server is full (`docs/architecture/07-server-management.md`
 /// section 7).
 pub const RESERVED_SESSIONS: usize = 1;
 
 /// How long a member stays "online" in the directory after their last
 /// session ended, in milliseconds. A connection that drops and comes back
 /// within this time causes no presence event
-/// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 2).
+/// (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 2).
 pub const PRESENCE_OFFLINE_GRACE_MS: u64 = 5000;
 
 /// How many speakers are forwarded at once in a large voice channel on a new
-/// server (`docs/rust-rewrite/06-server-design.md` section 1).
+/// server (`docs/architecture/06-server-design.md` section 1).
 pub const DEFAULT_SPEAKER_LIMIT: u32 = 8;
 
 /// How many tokens a search can ask for, as the index counts them: words,

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "about": [
-    "Golden vectors for permission resolution in Parties 2.0 (docs/rust-rewrite/05-permissions-and-roles.md, section 4).",
+    "Golden vectors for permission resolution in Parties 2.0 (docs/architecture/05-permissions-and-roles.md, section 4).",
     "Every case was worked out by hand from the document. An implementation in any language must reproduce 'expect'.",
     "A permission list holds names from permission_bits.json; '#N' stands for bit N and is used for reserved bits.",
     "'expect' is the effective permission set: a list, or the string 'ALL' for every bit from 0 to 62.",

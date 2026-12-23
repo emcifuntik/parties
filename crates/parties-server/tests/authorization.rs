@@ -1,6 +1,6 @@
 //! The authorization matrix
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` section 14,
-//! `docs/rust-rewrite/04-connection-security.md` section 14): every request
+//! (`docs/architecture/05-permissions-and-roles.md` section 14,
+//! `docs/architecture/04-connection-security.md` section 14): every request
 //! of the sixty the wire schema has, refused without its permission and
 //! carried out with it, generated from `requirement()`; a hidden channel
 //! answered like one that does not exist; the hierarchy rules and the

@@ -1,6 +1,6 @@
 //! Attachments on disk and the transfer streams
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 7,
-//! `docs/rust-rewrite/06-server-design.md` section 7).
+//! (`docs/architecture/03-protocol-v2.md` section 7,
+//! `docs/architecture/06-server-design.md` section 7).
 //!
 //! # Layout
 //!
@@ -35,7 +35,7 @@
 //!
 //! The same stream carries the preview picture of a video track
 //! (`PictureUploadHeader.preview_track_id`,
-//! `docs/rust-rewrite/03-protocol-v2.md` section 6.6): a PNG of at most
+//! `docs/architecture/03-protocol-v2.md` section 6.6): a PNG of at most
 //! [`MAX_TRACK_PREVIEW_LEN`] bytes, held in memory. The world is asked
 //! before a byte is read whether the session publishes the track and may
 //! send a preview of it now; the bytes are read up to the announced size

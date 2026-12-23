@@ -1,6 +1,6 @@
 //! The world: the single writer of everything a server knows
-//! (`docs/rust-rewrite/02-target-architecture.md` section 5,
-//! `docs/rust-rewrite/06-server-design.md` section 5).
+//! (`docs/architecture/02-target-architecture.md` section 5,
+//! `docs/architecture/06-server-design.md` section 5).
 //!
 //! [`World`] is a plain value. It has no thread, no socket and no clock of
 //! its own: the task that owns it calls it with the current time, one call
@@ -17,7 +17,7 @@
 //! | `routes` | Building the routing table and the address bans |
 //!
 //! Every call that changes something follows the same steps
-//! (`docs/rust-rewrite/06-server-design.md` section 5.2): authorize,
+//! (`docs/architecture/06-server-design.md` section 5.2): authorize,
 //! validate, persist in one transaction together with the audit entry,
 //! apply to memory, emit events to the sessions that may see them, publish
 //! a new routing table when routing changed. Because the database is
@@ -155,7 +155,7 @@ struct Track {
     /// subset of `subscribers`.
     audio_only: BTreeSet<SessionId>,
     /// Video: the latest preview picture its publisher sent
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 6.6). In memory
+    /// (`docs/architecture/03-protocol-v2.md` section 6.6). In memory
     /// only, and gone with the track.
     preview: Option<TrackPreview>,
 }
@@ -604,7 +604,7 @@ impl World {
     }
 
     /// What the server query may say, before the operator's setting is
-    /// applied, and that setting (`docs/rust-rewrite/03-protocol-v2.md`
+    /// applied, and that setting (`docs/architecture/03-protocol-v2.md`
     /// section 8). The network part caches it and answers queries from the
     /// cache.
     #[must_use]
@@ -755,7 +755,7 @@ impl World {
 
     /// Answers one bulk request of a session: the frames to write to its
     /// bulk stream before the stream is finished
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 7). A request that is
+    /// (`docs/architecture/03-protocol-v2.md` section 7). A request that is
     /// refused gets one frame with the status; a request that does not
     /// travel on a bulk stream is refused with `INVALID`.
     ///
@@ -1486,7 +1486,7 @@ fn hello_info(settings: &Settings) -> HelloInfo {
 
 /// Creates a new server in an empty database: the roles and the new-member
 /// policy of the preset
-/// (`docs/rust-rewrite/05-permissions-and-roles.md` section 9), the default
+/// (`docs/architecture/05-permissions-and-roles.md` section 9), the default
 /// settings, and one text and one voice channel.
 fn seed(
     storage: &mut Storage,

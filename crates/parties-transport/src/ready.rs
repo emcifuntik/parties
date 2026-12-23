@@ -1,5 +1,5 @@
 //! Splitting a state snapshot into `Ready` frames
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.3).
+//! (`docs/architecture/03-protocol-v2.md` section 5.3).
 //!
 //! A snapshot that does not fit one control frame is sent as several
 //! `Ready` frames in a row. Every frame but the last has `more` set, the

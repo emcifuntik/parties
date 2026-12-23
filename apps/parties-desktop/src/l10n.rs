@@ -1,6 +1,6 @@
 //! The texts the client shows outside of its window, from the messages in
 //! `l10n/<language>/desktop.ftl`: how they work is in
-//! `docs/rust-rewrite/16-translation.md`. The texts of the window are in
+//! `docs/architecture/16-translation.md`. The texts of the window are in
 //! `parties_ui::l10n`, and which language is in use is one choice for both
 //! (`parties_l10n::language`).
 

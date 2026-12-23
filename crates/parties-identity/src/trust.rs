@@ -1,5 +1,5 @@
 //! Server trust: pins and rotation statements
-//! (`docs/rust-rewrite/04-connection-security.md` section 4).
+//! (`docs/architecture/04-connection-security.md` section 4).
 //!
 //! A client trusts a server by its identity key. The key it expects is the
 //! **pin**; it is the key of the server a join code named by its hash,

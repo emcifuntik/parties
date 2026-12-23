@@ -87,7 +87,7 @@ pub struct MemberJoinedNotice {
     #[prost(uint64, tag = "1")]
     pub user_id: u64,
     /// The member whose join code they used; 0 when they joined without one
-    /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.3).
+    /// (docs/architecture/13-profiles-access-and-hardware-keys.md section 5.3).
     #[prost(uint64, tag = "2")]
     pub join_code_creator_id: u64,
 }
@@ -355,7 +355,7 @@ pub struct TypingStarted {
     #[prost(uint64, tag = "2")]
     pub user_id: u64,
 }
-/// A ban (docs/rust-rewrite/04-connection-security.md section 6.3): it names
+/// A ban (docs/architecture/04-connection-security.md section 6.3): it names
 /// a member, by the keys of their account, and nothing else.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Ban {
@@ -412,7 +412,7 @@ pub struct UnbanMember {
     pub ban_id: u64,
 }
 /// Times a member out: until the timeout ends they can only read
-/// (docs/rust-rewrite/05-permissions-and-roles.md section 4). Needs
+/// (docs/architecture/05-permissions-and-roles.md section 4). Needs
 /// `TimeoutMembers`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TimeoutMember {
@@ -423,7 +423,7 @@ pub struct TimeoutMember {
     pub duration_seconds: u32,
 }
 /// Sets the name a member has on this server
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 4).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 4).
 /// One's own needs `ChangeNickname` and no rank; someone else's needs
 /// `ManageNicknames`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -436,7 +436,7 @@ pub struct SetNickname {
     pub nickname: ::prost::alloc::string::String,
 }
 /// Removes a member's profile picture
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.4).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.4).
 /// Needs `ManageNicknames`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemovePicture {
@@ -573,7 +573,7 @@ pub struct PasswordKdf {
     pub parallelism: u32,
 }
 /// The restrictions on members who are not yet trusted
-/// (docs/rust-rewrite/05-permissions-and-roles.md section 4, row 2).
+/// (docs/architecture/05-permissions-and-roles.md section 4, row 2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct NewMemberPolicy {
     /// A member who joined less than this long ago is restricted. 0 turns the
@@ -589,7 +589,7 @@ pub struct NewMemberPolicy {
     pub restricted: u64,
 }
 /// Caps on the numeric role limits, server-wide or of one channel
-/// (docs/rust-rewrite/05-permissions-and-roles.md section 6). A limit that is
+/// (docs/architecture/05-permissions-and-roles.md section 6). A limit that is
 /// not set is not capped.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LimitCaps {
@@ -616,13 +616,13 @@ pub struct LimitCaps {
     pub max_published_video_tracks: ::core::option::Option<u32>,
 }
 /// The runtime settings of the server
-/// (docs/rust-rewrite/06-server-design.md section 8). Every member receives
+/// (docs/architecture/06-server-design.md section 8). Every member receives
 /// them; `UpdateServerSettings` changes them. The settings of chat, files and
 /// retention start at field 32.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ServerSettings {
     /// Incremented by every change. An update names the revision it was based
-    /// on (docs/rust-rewrite/07-server-management.md section 5).
+    /// on (docs/architecture/07-server-management.md section 5).
     #[prost(uint64, tag = "1")]
     pub revision: u64,
     #[prost(string, tag = "2")]
@@ -639,7 +639,7 @@ pub struct ServerSettings {
     #[prost(bool, tag = "8")]
     pub join_password_set: bool,
     /// The identity level a new identity needs
-    /// (docs/rust-rewrite/04-connection-security.md section 6.3).
+    /// (docs/architecture/04-connection-security.md section 6.3).
     #[prost(uint32, tag = "9")]
     pub min_identity_level: u32,
     #[prost(message, optional, tag = "10")]
@@ -677,7 +677,7 @@ pub struct ServerSettings {
     /// SHA-512 of the picture of the server; empty for no picture. The bytes
     /// are fetched with `FetchPicture`, like the picture of a member, and
     /// have the bounds of one
-    /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3).
+    /// (docs/architecture/13-profiles-access-and-hardware-keys.md section 3).
     #[prost(bytes = "bytes", tag = "21")]
     pub picture_sha512: ::prost::bytes::Bytes,
     /// The longest chat message in characters. 0 reads as the default of 4000;
@@ -698,12 +698,12 @@ pub struct ServerSettings {
     #[prost(uint32, tag = "36")]
     pub file_storage_quota: u32,
     /// Audit entries older than this many days are removed; 0 keeps them. The
-    /// floor is 30 days (docs/rust-rewrite/07-server-management.md section 6).
+    /// floor is 30 days (docs/architecture/07-server-management.md section 6).
     #[prost(uint32, tag = "37")]
     pub audit_retention_days: u32,
 }
 /// The numeric limits of a role, or the limits that apply to a member
-/// (docs/rust-rewrite/05-permissions-and-roles.md section 6). A role that
+/// (docs/architecture/05-permissions-and-roles.md section 6). A role that
 /// does not set a limit holds 0 for it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RoleLimits {
@@ -729,7 +729,7 @@ pub struct RoleLimits {
     #[prost(uint32, tag = "7")]
     pub max_published_video_tracks: u32,
 }
-/// A role (docs/rust-rewrite/05-permissions-and-roles.md section 2). All
+/// A role (docs/architecture/05-permissions-and-roles.md section 2). All
 /// roles are sent to every member, in full.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Role {
@@ -759,7 +759,7 @@ pub struct Role {
     #[prost(bool, tag = "9")]
     pub mentionable: bool,
     /// Members holding the role must sign in with a hardware key
-    /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.5).
+    /// (docs/architecture/13-profiles-access-and-hardware-keys.md section 6.5).
     #[prost(bool, tag = "10")]
     pub requires_hardware_key: bool,
 }
@@ -831,7 +831,7 @@ pub struct ChannelPermissions {
     pub permissions: u64,
 }
 /// A member of the server
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Member {
     #[prost(uint64, tag = "1")]
@@ -882,7 +882,7 @@ pub struct VoiceState {
     #[prost(bool, tag = "5")]
     pub self_deafened: bool,
     /// The member holds a temporary speak grant in this channel
-    /// (docs/rust-rewrite/05-permissions-and-roles.md section 8).
+    /// (docs/architecture/05-permissions-and-roles.md section 8).
     #[prost(bool, tag = "6")]
     pub speak_granted: bool,
     /// The video codecs this participant can decode (section 6.3).
@@ -943,7 +943,7 @@ pub struct ReadState {
     pub mention_count: u32,
 }
 /// The algorithm of an identity key
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.5).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 6.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum KeyAlgorithm {
@@ -1007,7 +1007,7 @@ impl KdfAlgorithm {
     }
 }
 /// How a new identity becomes a member
-/// (docs/rust-rewrite/04-connection-security.md section 5.3).
+/// (docs/architecture/04-connection-security.md section 5.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum JoinPolicy {
@@ -1048,7 +1048,7 @@ impl JoinPolicy {
     }
 }
 /// The presence of a member
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Presence {
@@ -1123,7 +1123,7 @@ impl VideoCodec {
     }
 }
 /// The file format of a profile picture
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.1).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum PictureFormat {
@@ -1370,7 +1370,7 @@ pub struct ServerUpdated {
 pub struct FetchServerStats {}
 /// What the host is configured to do. Shown read-only: none of it can be
 /// changed through the protocol
-/// (docs/rust-rewrite/07-server-management.md section 8).
+/// (docs/architecture/07-server-management.md section 8).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct HostConfiguration {
     /// The addresses the server listens on, as text.
@@ -1378,7 +1378,7 @@ pub struct HostConfiguration {
     pub listen_addresses: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(uint32, tag = "2")]
     pub port: u32,
-    /// The ceilings of docs/rust-rewrite/06-server-design.md section 8.
+    /// The ceilings of docs/architecture/06-server-design.md section 8.
     #[prost(uint32, tag = "3")]
     pub max_connections: u32,
     #[prost(uint32, tag = "4")]
@@ -1494,7 +1494,7 @@ pub struct CreateJoinCodeResult {
     /// The whole join code, without separators: the address the host
     /// configured as the server's public one, the port, the secret and the
     /// server's key, in the text form of
-    /// docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5.2.
+    /// docs/architecture/13-profiles-access-and-hardware-keys.md section 5.2.
     /// Shown once; the server keeps only a hash of the secret.
     #[prost(string, tag = "2")]
     pub code: ::prost::alloc::string::String,
@@ -1643,7 +1643,7 @@ pub struct PinsPage {
     pub messages: ::prost::alloc::vec::Vec<Message>,
 }
 /// Pages through the member directory
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2), or
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2), or
 /// looks members up by id. Every member may ask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListMembers {
@@ -1697,7 +1697,7 @@ pub struct BanPage {
     pub reached_end: bool,
 }
 /// Lists join codes: the member's own, or with `ManageJoinCodes` everyone's
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 5).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 5).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListJoinCodes {
     /// Continues a listing: only codes created before this one. 0 starts at
@@ -1942,7 +1942,7 @@ pub enum AuditAction {
     JoinCodeRedeemed = 61,
     JoinCodeRevoked = 62,
     /// A burst of wrong join credentials locked an address out
-    /// (docs/rust-rewrite/04-connection-security.md section 6.1).
+    /// (docs/architecture/04-connection-security.md section 6.1).
     JoinLockout = 63,
 }
 impl AuditAction {
@@ -2239,7 +2239,7 @@ pub struct LinkReportResult {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LeaveServer {}
 /// Lists the keys of the member's account
-/// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 6.4).
+/// (docs/architecture/13-profiles-access-and-hardware-keys.md section 6.4).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListKeys {}
 /// One key of an account.
@@ -2319,7 +2319,7 @@ pub struct PresenceUpdated {
 }
 /// The receiving member's effective permissions or limits changed. The
 /// server computes them
-/// (docs/rust-rewrite/05-permissions-and-roles.md section 10).
+/// (docs/architecture/05-permissions-and-roles.md section 10).
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PermissionsUpdated {
     /// The effective permissions server-wide, as they are now.
@@ -2693,7 +2693,7 @@ pub struct ClientFrame {
     #[prost(uint32, tag = "1")]
     pub request_id: u32,
     /// Administrative requests: free text for the audit log
-    /// (docs/rust-rewrite/07-server-management.md section 5). Ignored by the
+    /// (docs/architecture/07-server-management.md section 5). Ignored by the
     /// other requests.
     #[prost(string, tag = "2")]
     pub reason: ::prost::alloc::string::String,
@@ -3103,7 +3103,7 @@ impl StatusCode {
     }
 }
 /// The hierarchy rule that refused a request
-/// (docs/rust-rewrite/05-permissions-and-roles.md section 5). The numbers
+/// (docs/architecture/05-permissions-and-roles.md section 5). The numbers
 /// are the rule numbers; H9 never refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3238,7 +3238,7 @@ pub struct JoinRequirements {
     #[prost(message, optional, tag = "2")]
     pub password_kdf: ::core::option::Option<PasswordKdf>,
     /// The identity level a new identity needs
-    /// (docs/rust-rewrite/04-connection-security.md section 6.3).
+    /// (docs/architecture/04-connection-security.md section 6.3).
     #[prost(uint32, tag = "3")]
     pub min_identity_level: u32,
 }
@@ -3255,7 +3255,7 @@ pub struct Authenticate {
     #[prost(message, optional, tag = "3")]
     pub webauthn: ::core::option::Option<WebAuthnAssertion>,
     /// Reserved for device keys: certificates that link `user_key` to the root
-    /// identity (docs/rust-rewrite/04-connection-security.md section 5.4).
+    /// identity (docs/architecture/04-connection-security.md section 5.4).
     /// Empty in 2.0.
     #[prost(bytes = "bytes", repeated, tag = "4")]
     pub identity_chain: ::prost::alloc::vec::Vec<::prost::bytes::Bytes>,
@@ -3266,7 +3266,7 @@ pub struct Authenticate {
     #[prost(string, tag = "8")]
     pub display_name: ::prost::alloc::string::String,
     /// SHA-512 of the user's profile picture; empty for no picture
-    /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.2).
+    /// (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.2).
     #[prost(bytes = "bytes", tag = "9")]
     pub picture_sha512: ::prost::bytes::Bytes,
     /// At most one join credential. A member needs none.
@@ -3279,12 +3279,12 @@ pub mod authenticate {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum JoinCredential {
         /// The secret of a join code: its ten characters, without the separator
-        /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section
+        /// (docs/architecture/13-profiles-access-and-hardware-keys.md section
         /// 5.2). The rest of a join code, the address and the key of the server,
         /// is what brought the client here and is not sent. On a server without
         /// an owner, the secret of the join code the server printed at its start
         /// admits its bearer and makes them the owner
-        /// (docs/rust-rewrite/07-server-management.md section 2).
+        /// (docs/architecture/07-server-management.md section 2).
         #[prost(string, tag = "6")]
         JoinCode(::prost::alloc::string::String),
         /// The proof of knowledge of the join password.
@@ -3292,7 +3292,7 @@ pub mod authenticate {
         PasswordProof(::prost::bytes::Bytes),
         /// The 32 bytes of the local token of the running server: what
         /// `partiesctl --local` reads from the server's data directory
-        /// (docs/rust-rewrite/07-server-management.md section 7.1). A server
+        /// (docs/architecture/07-server-management.md section 7.1). A server
         /// accepts it only on a connection from a loopback address, and answers
         /// a login that presents it with a local session or with a refusal,
         /// never with the ordinary session of the key. A server that does not
@@ -3373,7 +3373,7 @@ pub struct Ready {
     #[prost(message, repeated, tag = "8")]
     pub channels: ::prost::alloc::vec::Vec<Channel>,
     /// The member's effective permissions server-wide, computed by the server
-    /// (docs/rust-rewrite/05-permissions-and-roles.md section 10).
+    /// (docs/architecture/05-permissions-and-roles.md section 10).
     #[prost(uint64, tag = "9")]
     pub server_permissions: u64,
     /// The member's effective permissions in every channel sent.
@@ -3391,7 +3391,7 @@ pub struct Ready {
     pub tracks: ::prost::alloc::vec::Vec<Track>,
     /// The member directory. Up to 1,000 members: all of them. Above that:
     /// the members who are online, and `members_partial` is set
-    /// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2).
+    /// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
     #[prost(message, repeated, tag = "14")]
     pub members: ::prost::alloc::vec::Vec<Member>,
     /// `members` holds the online members only; the rest is paged on demand.
@@ -3407,7 +3407,7 @@ pub struct Ready {
     /// The cache key of the server: 32 random bytes, the same for every
     /// member and for as long as the server lives. A client seals the pictures
     /// it keeps on disk with keys derived from it, and holds it in memory only
-    /// (section 5.3; docs/rust-rewrite/08-client-design.md section 6.4). Sent
+    /// (section 5.3; docs/architecture/08-client-design.md section 6.4). Sent
     /// in a snapshot only, so only to a session that signed in. Empty from a
     /// server that gives none: its client keeps nothing of it on disk.
     #[prost(bytes = "bytes", tag = "18")]
@@ -3584,7 +3584,7 @@ pub struct PictureUploadHeader {
     #[prost(uint32, tag = "3")]
     pub size: u32,
     /// Not 0: the picture is the preview of this video track of the session
-    /// (docs/rust-rewrite/03-protocol-v2.md section 6.6), not a profile
+    /// (docs/architecture/03-protocol-v2.md section 6.6), not a profile
     /// picture, and nobody asked for it. `sha512` is then empty, `format` is
     /// PNG, and `size` is at most 384 KiB.
     #[prost(uint32, tag = "4")]

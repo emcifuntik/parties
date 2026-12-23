@@ -1,5 +1,5 @@
 //! Permissions from the mirror
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` sections 4 and 10).
+//! (`docs/architecture/05-permissions-and-roles.md` sections 4 and 10).
 //!
 //! The server computes the member's effective permissions and sends them
 //! with the snapshot and in `PermissionsUpdated`. Where it has not sent a

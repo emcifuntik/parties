@@ -1,5 +1,5 @@
 //! A client that finishes its side of the control stream leaves
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 10): the server ends the
+//! (`docs/architecture/03-protocol-v2.md` section 10): the server ends the
 //! session at once, answers the requests sent before the end, then
 //! finishes its own side and closes the connection. A client that stays
 //! after its end gains nothing: its datagrams and streams are no longer
@@ -136,7 +136,7 @@ async fn a_leave_ends_the_session_before_it_is_answered() {
     soon(server.server.shutdown()).await.expect("stopped");
 }
 
-/// `LeaveServer` (finding C-10 of `docs/rust-rewrite/14-conflicts-review.md`):
+/// `LeaveServer` (finding C-10 of `docs/architecture/14-conflicts-review.md`):
 /// the member hears `Removed` with the kind `LEFT` and the answer, and then
 /// the connection closes. The server keeps no such member, and the code
 /// they came in with, spent, does not bring them back.

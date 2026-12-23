@@ -1,7 +1,7 @@
 //! Coming back after a lost connection: driven by close codes, with the
 //! voice channel and the mute state restored
-//! (`docs/rust-rewrite/08-client-design.md` section 2, "Reconnect";
-//! `docs/rust-rewrite/03-protocol-v2.md` section 10).
+//! (`docs/architecture/08-client-design.md` section 2, "Reconnect";
+//! `docs/architecture/03-protocol-v2.md` section 10).
 
 mod support;
 

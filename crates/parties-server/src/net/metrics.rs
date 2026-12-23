@@ -1,6 +1,6 @@
 //! The metrics of the network part, in the text format of Prometheus
-//! (`docs/rust-rewrite/06-server-design.md` section 9,
-//! `docs/rust-rewrite/11-quality-and-release.md`).
+//! (`docs/architecture/06-server-design.md` section 9,
+//! `docs/architecture/11-quality-and-release.md`).
 //!
 //! [`super::Server::metrics_text`] renders them; the executable serves the
 //! text on a listener of its own, off unless configured and bound to

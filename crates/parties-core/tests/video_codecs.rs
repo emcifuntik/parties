@@ -2,7 +2,7 @@
 //! the room only once a probe found a decoder, never probed before a
 //! session is in a voice room, and withdrawn when a watched stream of it
 //! cannot be decoded, after which the publisher switches
-//! (`docs/rust-rewrite/08-client-design.md` section 5.3).
+//! (`docs/architecture/08-client-design.md` section 5.3).
 //!
 //! No GPU is used. The viewer's "hardware" is a probe the test answers,
 //! and its decoders are the software ones: none takes H.265, so an H.265

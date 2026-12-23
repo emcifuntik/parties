@@ -1,5 +1,5 @@
 //! Protocol version and feature negotiation
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 1 and 11).
+//! (`docs/architecture/03-protocol-v2.md` sections 1 and 11).
 //!
 //! The major version is the ALPN token: an incompatible peer fails in the
 //! TLS handshake. Inside one major version, `protocol_minor` and the list of

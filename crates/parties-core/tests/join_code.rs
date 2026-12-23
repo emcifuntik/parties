@@ -1,7 +1,7 @@
 //! Joining with a join code and nothing else, against the real server
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 5,
-//! `docs/rust-rewrite/07-server-management.md` section 2;
-//! `docs/rust-rewrite/12-decisions.md`, D-34).
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 5,
+//! `docs/architecture/07-server-management.md` section 2;
+//! `docs/architecture/12-decisions.md`, D-34).
 //!
 //! A join code holds where the party is, the hash of the party's key and
 //! the secret that admits its bearer. The engine is handed the code a

@@ -2,7 +2,7 @@
 //! settings page, the level byte of the audio datagram, and the
 //! "recently audible" indicator.
 //!
-//! The level byte is described in `docs/rust-rewrite/03-protocol-v2.md`
+//! The level byte is described in `docs/architecture/03-protocol-v2.md`
 //! section 6.1.
 
 use parties_proto::media::datagram::LEVEL_SILENCE;

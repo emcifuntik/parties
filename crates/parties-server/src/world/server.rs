@@ -1,11 +1,11 @@
 //! The requests of the area "Server": the runtime settings, join codes,
 //! the claim of ownership and the statistics
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.4,
-//! `docs/rust-rewrite/07-server-management.md`,
-//! `docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 5).
+//! (`docs/architecture/03-protocol-v2.md` section 5.4,
+//! `docs/architecture/07-server-management.md`,
+//! `docs/architecture/13-profiles-access-and-hardware-keys.md` section 5).
 //!
 //! Settings are validated one by one and against each other; a refusal
-//! names the field (`docs/rust-rewrite/07-server-management.md` section 9).
+//! names the field (`docs/architecture/07-server-management.md` section 9).
 //! What the host fixed is a ceiling no setting passes.
 //!
 //! A join code is shown once, in the response to `CreateJoinCode`: the
@@ -154,7 +154,7 @@ impl World {
             }
             // The bounds keep a proof from being cheap to attack and a
             // client from being exhausted
-            // (docs/rust-rewrite/04-connection-security.md section 5.3).
+            // (docs/architecture/04-connection-security.md section 5.3).
             let params =
                 PasswordKdfParams::new(kdf.memory_kib, kdf.iterations, kdf.parallelism, &kdf.salt)
                     .map_err(|error| Reject::invalid(&format!("join_password: {error}")))?;
@@ -629,7 +629,7 @@ impl World {
     /// Makes the join code of a server that has no owner and returns its
     /// secret: whoever joins with it becomes the owner, whatever the join
     /// policy, and the code is spent by that
-    /// (`docs/rust-rewrite/07-server-management.md` section 2). It does not
+    /// (`docs/architecture/07-server-management.md` section 2). It does not
     /// expire: it is good until it is used, until the server gets an owner
     /// another way, or until it is issued again, which replaces it. The
     /// world keeps a hash. [`World::join_link`] makes the code the host
@@ -665,7 +665,7 @@ impl World {
     }
 
     /// Takes the ownership away, for `parties-server owner reset` on the
-    /// host (`docs/rust-rewrite/07-server-management.md` section 2): the
+    /// host (`docs/architecture/07-server-management.md` section 2): the
     /// server has no owner and no join code that makes one afterwards; the
     /// caller issues one with [`World::issue_owner_code`]. The change is audited as
     /// a change of owner without an actor, with `reason`. Returns the owner
@@ -724,7 +724,7 @@ impl World {
     }
 
     /// The network part locked logins with a join credential out, after a
-    /// burst of wrong ones (`docs/rust-rewrite/04-connection-security.md`
+    /// burst of wrong ones (`docs/architecture/04-connection-security.md`
     /// section 6.1): writes the audit entry. `source` names what was locked
     /// out (an address range, or "all" for the global lockout), `failures`
     /// how many wrong credentials it counted, `until` when the lockout

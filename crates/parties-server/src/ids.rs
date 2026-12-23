@@ -1,4 +1,4 @@
-//! Assigning identifiers (`docs/rust-rewrite/03-protocol-v2.md` section 5.2).
+//! Assigning identifiers (`docs/architecture/03-protocol-v2.md` section 5.2).
 //!
 //! Users, roles, channels, join codes, bans, audit entries and sessions get a
 //! 64-bit time-sortable identifier: 42 bits of milliseconds since

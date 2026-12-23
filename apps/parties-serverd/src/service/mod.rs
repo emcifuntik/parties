@@ -1,5 +1,5 @@
 //! `parties-server service …`: the server as a Windows service
-//! (`docs/rust-rewrite/06-server-design.md` section 10.1).
+//! (`docs/architecture/06-server-design.md` section 10.1).
 //!
 //! | Command | What it does |
 //! |---|---|

@@ -1,5 +1,5 @@
 //! The tasks that move the bytes of a transfer
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 7).
+//! (`docs/architecture/03-protocol-v2.md` section 7).
 //!
 //! Each function here is one step of one transfer and runs as a task of
 //! its own, started and ended by the session task. A step holds one buffer
@@ -422,7 +422,7 @@ pub(crate) async fn cancel_upload(connection: Connection, token: Token) {
 }
 
 /// Sends the user's profile picture on a picture upload stream
-/// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+/// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
 /// section 3.2).
 pub(crate) async fn upload_picture(
     connection: Connection,
@@ -458,7 +458,7 @@ pub(crate) async fn upload_picture(
 
 /// Sends a preview picture of a share of the user: a picture upload
 /// stream whose header names the track
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.6). The server keeps
+/// (`docs/architecture/03-protocol-v2.md` section 6.6). The server keeps
 /// it in memory for the members who do not watch the stream.
 pub(crate) async fn upload_preview(
     connection: Connection,

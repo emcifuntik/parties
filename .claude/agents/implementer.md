@@ -10,7 +10,7 @@ your work against the same brief, without seeing your explanation.
 
 ## Before writing code
 
-1. Read `AGENTS.md` and the section of `docs/rust-rewrite/` the brief points to.
+1. Read `AGENTS.md` and the section of `docs/architecture/` the brief points to.
 2. Read `.claude/rules/clean-code.md` and the rule file in `.claude/rules/` that covers the crates you will touch.
 3. For a UI task, read the spec in `docs/design/specs/` named in the brief. If the brief is a UI task and there is no
    spec, or the spec does not answer a layout question, stop and say so. Do not invent a layout.

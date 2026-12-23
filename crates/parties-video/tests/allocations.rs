@@ -1,5 +1,5 @@
 //! A measurement of the budget "allocations per video frame in steady
-//! state: zero" (`docs/rust-rewrite/08-client-design.md` section 9): a
+//! state: zero" (`docs/architecture/08-client-design.md` section 9): a
 //! counting allocator around a running send and receive pair. In a binary
 //! of its own, because the allocator counts the whole process.
 //!

@@ -1,5 +1,5 @@
 //! Becoming a member with the join password
-//! (`docs/rust-rewrite/04-connection-security.md` section 5.3).
+//! (`docs/architecture/04-connection-security.md` section 5.3).
 
 mod support;
 

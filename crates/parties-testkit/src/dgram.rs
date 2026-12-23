@@ -29,7 +29,7 @@ use crate::stack::{Conn, DATAGRAM_QUEUE_OVERHEAD};
 pub enum DatagramPolicy {
     /// Every datagram is handed to the transport. Its send buffer, bounded
     /// in bytes and dropping the oldest, is the only limit: the proposal of
-    /// `docs/rust-rewrite/03-protocol-v2.md` section 6.2 without the age
+    /// `docs/architecture/03-protocol-v2.md` section 6.2 without the age
     /// check.
     TransportOnly,
     /// The backlog gate on top: media is refused while the queue holds too

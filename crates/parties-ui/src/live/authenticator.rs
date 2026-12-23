@@ -1,7 +1,7 @@
 //! The seam to the passkeys and the security keys of the system.
 //!
 //! An identity key can be kept in a passkey or on a hardware key
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` sections
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` sections
 //! 6.7 and 7). Either way the key is derived from 32 secret bytes a FIDO2
 //! credential gives for a fixed input: the PRF extension of WebAuthn, CTAP
 //! `hmac-secret`. What must be the same on every system (the relying-party

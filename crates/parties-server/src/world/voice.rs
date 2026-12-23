@@ -1,5 +1,5 @@
 //! The requests of the area "Voice": voice channels, tracks and
-//! subscriptions (`docs/rust-rewrite/03-protocol-v2.md` sections 5.4 and
+//! subscriptions (`docs/architecture/03-protocol-v2.md` sections 5.4 and
 //! 6).
 //!
 //! A session is in at most one voice channel. Its tracks and subscriptions
@@ -26,7 +26,7 @@
 //!
 //! The publisher of a video track sends a small PNG of it when the track
 //! starts and once a minute after that
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.6), on a picture
+//! (`docs/architecture/03-protocol-v2.md` section 6.6), on a picture
 //! upload stream. The network part asks [`World::preview_ticket`] before
 //! it reads a byte and hands the bytes to [`World::preview_stored`]:
 //!

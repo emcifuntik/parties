@@ -53,7 +53,7 @@
 //!
 //! The headers also say that AMD grants no licence to the codec standards
 //! themselves (H.264, HEVC and others): see
-//! `docs/rust-rewrite/12-decisions.md`, decision D-18.
+//! `docs/architecture/12-decisions.md`, decision D-18.
 
 #![allow(missing_docs, non_snake_case)]
 

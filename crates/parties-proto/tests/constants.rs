@@ -2,7 +2,7 @@
 //! codes, stream reset codes, limits, rate classes, the ALPN token.
 //!
 //! These values are the protocol. If one of these tests fails, the change
-//! breaks deployed peers, and `docs/rust-rewrite/03-protocol-v2.md` has to
+//! breaks deployed peers, and `docs/architecture/03-protocol-v2.md` has to
 //! change with it.
 
 use std::time::Duration;

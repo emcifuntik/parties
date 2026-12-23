@@ -1,7 +1,7 @@
 // Area "Moderation": kick, ban, timeout, nicknames, and the voice
 // moderation of a member
-// (docs/rust-rewrite/03-protocol-v2.md sections 5.4 and 5.5,
-// docs/rust-rewrite/05-permissions-and-roles.md sections 5 and 8).
+// (docs/architecture/03-protocol-v2.md sections 5.4 and 5.5,
+// docs/architecture/05-permissions-and-roles.md sections 5 and 8).
 //
 // Every request here that names another member needs that member to rank
 // strictly below the actor (rule H5), and writes an audit entry with the
@@ -16,7 +16,7 @@ package parties.v2;
 // State
 // ---------------------------------------------------------------------------
 
-// A ban (docs/rust-rewrite/04-connection-security.md section 6.3): it names
+// A ban (docs/architecture/04-connection-security.md section 6.3): it names
 // a member, by the keys of their account, and nothing else.
 message Ban {
   // Time-sortable, so it also says when the ban was made.
@@ -66,7 +66,7 @@ message UnbanMember {
 }
 
 // Times a member out: until the timeout ends they can only read
-// (docs/rust-rewrite/05-permissions-and-roles.md section 4). Needs
+// (docs/architecture/05-permissions-and-roles.md section 4). Needs
 // `TimeoutMembers`.
 message TimeoutMember {
   uint64 user_id = 1;
@@ -75,7 +75,7 @@ message TimeoutMember {
 }
 
 // Sets the name a member has on this server
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 4).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 4).
 // One's own needs `ChangeNickname` and no rank; someone else's needs
 // `ManageNicknames`.
 message SetNickname {
@@ -86,7 +86,7 @@ message SetNickname {
 }
 
 // Removes a member's profile picture
-// (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.4).
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.4).
 // Needs `ManageNicknames`.
 message RemovePicture {
   uint64 user_id = 1;

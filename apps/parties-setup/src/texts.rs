@@ -1,6 +1,6 @@
 //! What the installer says, from the messages in
 //! `l10n/<language>/setup.ftl`: how they work is in
-//! `docs/rust-rewrite/16-translation.md`. The log is in English, whatever
+//! `docs/architecture/16-translation.md`. The log is in English, whatever
 //! the dialogs are in: it is for whoever is asked for help.
 
 use parties_update::Version;

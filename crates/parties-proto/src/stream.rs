@@ -1,4 +1,4 @@
-//! Stream types (`docs/rust-rewrite/03-protocol-v2.md` section 2).
+//! Stream types (`docs/architecture/03-protocol-v2.md` section 2).
 //!
 //! Every stream starts with its type as a QUIC variable-length integer. The
 //! role of a stream never depends on the order in which streams are opened.
@@ -65,7 +65,7 @@ pub enum StreamType {
     /// `0x03`: one file download. Opened by the client.
     Download,
     /// `0x04`: one profile picture upload
-    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
     /// section 3.4). Opened by the client.
     PictureUpload,
     /// `0x10`: one video frame. Opened by the publisher toward the server

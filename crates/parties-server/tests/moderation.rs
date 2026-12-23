@@ -1,5 +1,5 @@
-//! Moderation (`docs/rust-rewrite/03-protocol-v2.md` section 5.4,
-//! `docs/rust-rewrite/05-permissions-and-roles.md` sections 5 and 8): kick,
+//! Moderation (`docs/architecture/03-protocol-v2.md` section 5.4,
+//! `docs/architecture/05-permissions-and-roles.md` sections 5 and 8): kick,
 //! ban, timeout, nicknames, pictures, and the voice moderation of a member,
 //! as requests of a member who holds the permission and ranks above the
 //! target, each with its audit entry.
@@ -906,7 +906,7 @@ fn the_host_does_the_same_things_without_being_a_member() {
 
 // ----------------------------------------------------------------------
 // What the review of conflicting decisions settled
-// (docs/rust-rewrite/14-conflicts-review.md)
+// (docs/architecture/14-conflicts-review.md)
 // ----------------------------------------------------------------------
 
 /// Finding C-8: a kick revokes the unused join codes of the member it

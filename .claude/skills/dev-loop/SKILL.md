@@ -25,7 +25,7 @@ brief ─► [designer] ─► implementer ─► reviewer ─► APPROVE ─►
 ## 1. Brief
 
 Write the brief before starting any agent. Use [brief-template.md](brief-template.md). It contains the goal, the
-scope (crates and files), testable acceptance criteria, what is out of scope, the section of `docs/rust-rewrite/`, and whether
+scope (crates and files), testable acceptance criteria, what is out of scope, the section of `docs/architecture/`, and whether
 this is a UI task.
 
 - Read the relevant section of the documents yourself first; the criteria come from it and from the user's request.

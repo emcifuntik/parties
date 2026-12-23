@@ -8,7 +8,7 @@
 //! **Written without the screen, a camera or a GPU at hand**: the tests that
 //! would run them are `#[ignore]`d (`tests/capture.rs`). The capture of a
 //! monitor and the picker's lists ran once in the desktop client
-//! (2026-11-15, `docs/rust-rewrite/08-client-design.md` section 5.2.1);
+//! (2026-11-15, `docs/architecture/08-client-design.md` section 5.2.1);
 //! the capture of a window and the camera never ran.
 //!
 //! Every `unsafe` block here calls into the operating system and states,

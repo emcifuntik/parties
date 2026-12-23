@@ -118,7 +118,7 @@
 //! ([`VoiceSettings::output_test`](crate::model::VoiceSettings::output_test)).
 //! Echo cancellation and automatic gain were tested on computed signals
 //! only, never on a microphone and loudspeakers (decisions D-16 and D-32
-//! of `docs/rust-rewrite/12-decisions.md`).
+//! of `docs/architecture/12-decisions.md`).
 //!
 //! The level of the microphone comes up to twenty times a second, and it
 //! does not take a turn: nothing is read, nothing is projected, nothing is

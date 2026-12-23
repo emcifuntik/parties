@@ -1,5 +1,5 @@
 //! The transport profile as configuration
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 1).
+//! (`docs/architecture/03-protocol-v2.md` section 1).
 //!
 //! The defaults are the values of the design documents, taken from
 //! `parties_proto::limits` wherever a constant exists there. Every value is
@@ -17,8 +17,8 @@ use parties_proto::version::{ALPN, PROTOCOL_MINOR};
 use crate::congestion::CongestionControl;
 
 /// How many bytes of datagrams wait to be sent, per connection, before the
-/// oldest are dropped (`docs/rust-rewrite/03-protocol-v2.md` section 6.2,
-/// "Send queue"; `docs/rust-rewrite/06-server-design.md` section 6.1).
+/// oldest are dropped (`docs/architecture/03-protocol-v2.md` section 6.2,
+/// "Send queue"; `docs/architecture/06-server-design.md` section 6.1).
 ///
 /// 32 KiB is roughly 200 ms of eight speakers at 128 kbit/s: 10 frames of
 /// 20 ms each, 320 bytes of Opus plus the header, and the 32 bytes the QUIC
@@ -34,7 +34,7 @@ pub const DEFAULT_DATAGRAM_RECEIVE_BUFFER: usize = 64 * 1024;
 /// server before it has authenticated: four control frames of the
 /// pre-authentication size. With it, the memory an unauthenticated
 /// connection can claim is a small constant
-/// (`docs/rust-rewrite/04-connection-security.md` section 8, rule 3).
+/// (`docs/architecture/04-connection-security.md` section 8, rule 3).
 pub const PRE_AUTH_RECEIVE_WINDOW: u64 = 4 * MAX_CONTROL_FRAME_LEN_PRE_AUTH as u64;
 
 /// How long the server waits for a refused client to acknowledge the
@@ -67,7 +67,7 @@ impl LossDetection {
     /// of 6 and RFC 9002's time threshold. Paths with a few milliseconds of jitter reorder packets;
     /// with a threshold of 3 the test kit's link that loses 2 % had 17 %
     /// declared lost and sent again, with 6 about 4 %
-    /// (`docs/rust-rewrite/12-decisions.md`, D-02, 2026-11-14).
+    /// (`docs/architecture/12-decisions.md`, D-02, 2026-11-14).
     pub const MEDIA: Self = Self {
         packet_threshold: 6,
         time_threshold_permille: 1125,
@@ -119,7 +119,7 @@ impl TransportProfile {
     /// ([`LossDetection::MEDIA`]). On the test kit's scenarios it passes
     /// nine of ten in every run, where the default passes three; the tenth,
     /// 300 ms with 3 % loss, passed in 11 runs of 15
-    /// (`docs/rust-rewrite/12-decisions.md`, D-02, 2026-11-14).
+    /// (`docs/architecture/12-decisions.md`, D-02, 2026-11-14).
     #[must_use]
     pub fn media() -> Self {
         Self {

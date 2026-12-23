@@ -1,5 +1,5 @@
 //! The requests of the area "Bulk": the ones that read a lot and travel on
-//! a stream of their own (`docs/rust-rewrite/03-protocol-v2.md` sections
+//! a stream of their own (`docs/architecture/03-protocol-v2.md` sections
 //! 5.4 and 7).
 //!
 //! Every function here returns the whole page of its request. `World::

@@ -1,5 +1,5 @@
 //! The hierarchy rules H1 to H10
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` section 5).
+//! (`docs/architecture/05-permissions-and-roles.md` section 5).
 //!
 //! Each function answers "may this actor do this to that target" and, on
 //! refusal, says which rule refused ([`Denied::rule`]). The functions check

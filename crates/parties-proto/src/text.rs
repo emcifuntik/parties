@@ -1,6 +1,6 @@
 //! The rules for text that comes from a peer
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 9, "Text";
-//! `docs/rust-rewrite/04-connection-security.md` section 7).
+//! (`docs/architecture/03-protocol-v2.md` section 9, "Text";
+//! `docs/architecture/04-connection-security.md` section 7).
 //!
 //! Text is validated once, at the boundary. The server applies these
 //! functions to every request, and a client applies them before it sends,

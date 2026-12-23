@@ -2,7 +2,7 @@
 ### own (a title, a text, and a button beside "Cancel"), and what it says
 ### when something went wrong.
 ###
-### How these files work: docs/rust-rewrite/16-translation.md.
+### How these files work: docs/architecture/16-translation.md.
 
 ## "Install", "Repair", "Update"
 

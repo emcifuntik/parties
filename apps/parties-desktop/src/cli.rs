@@ -139,7 +139,7 @@ pub enum RendererArg {
 impl Default for RendererArg {
     /// lurq's Direct3D 12 renderer where there is one, on Windows: it
     /// holds far less memory for the same window
-    /// (`docs/rust-rewrite/12-decisions.md`, D-33). The wgpu renderer
+    /// (`docs/architecture/12-decisions.md`, D-33). The wgpu renderer
     /// everywhere else.
     fn default() -> Self {
         if cfg!(windows) {

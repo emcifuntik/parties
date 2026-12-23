@@ -1,5 +1,5 @@
 //! Every queue, pool, buffer and rate of the crate, with what happens when
-//! it is reached (`docs/rust-rewrite/02-target-architecture.md` section 10,
+//! it is reached (`docs/architecture/02-target-architecture.md` section 10,
 //! "Every buffer has an owner and a bound").
 //!
 //! The bounds of the flow control live with it in `parties-media`

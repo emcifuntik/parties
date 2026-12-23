@@ -1,6 +1,6 @@
 //! What a server remembers: the state that is stored in the database and
 //! held in memory by the world
-//! (`docs/rust-rewrite/06-server-design.md` sections 5.1 and 7).
+//! (`docs/architecture/06-server-design.md` sections 5.1 and 7).
 //!
 //! [`Durable`] is that state as one value. The storage loads it
 //! ([`crate::Storage::load`]) and the world holds it
@@ -32,7 +32,7 @@ use crate::ids::BanId;
 use crate::settings::Settings;
 
 /// SHA-512 of a profile picture: how a picture is addressed everywhere
-/// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 3.3).
+/// (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 3.3).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PictureHash(pub [u8; PICTURE_HASH_LEN]);
 
@@ -203,7 +203,7 @@ impl KeyAlgorithm {
 }
 
 /// One key of an account
-/// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 6.4).
+/// (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 6.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountKey {
     /// The algorithm of the key.
@@ -269,7 +269,7 @@ impl MemberState {
 }
 
 /// A join code as the server keeps it. The code itself is not here: only
-/// its hash (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+/// its hash (`docs/architecture/13-profiles-access-and-hardware-keys.md`
 /// section 5.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JoinCodeRecord {
@@ -342,7 +342,7 @@ pub fn canonical_ip(address: IpAddr) -> IpAddr {
     }
 }
 
-/// A ban (`docs/rust-rewrite/04-connection-security.md` section 6.3). It
+/// A ban (`docs/architecture/04-connection-security.md` section 6.3). It
 /// names a member and nothing else: no address.
 ///
 /// A banned member is removed from the server, so the ban cannot name an
@@ -461,7 +461,7 @@ pub struct PictureInfo {
 }
 
 /// An upload that is announced or finished and that no message names yet
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 7). The bytes are a file
+/// (`docs/architecture/03-protocol-v2.md` section 7). The bytes are a file
 /// of the network part, named by the attachment id; this is the record the
 /// world accounts with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -497,7 +497,7 @@ pub struct PendingUpload {
 }
 
 /// The join code of a server without an owner: whoever joins with it
-/// becomes the owner (`docs/rust-rewrite/07-server-management.md`
+/// becomes the owner (`docs/architecture/07-server-management.md`
 /// section 2). The host prints the code; the server keeps the hash of its
 /// secret, as it does for every join code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -509,8 +509,8 @@ pub struct OwnerCode {
 /// The cache key of the server: 32 random bytes it makes at its first
 /// start, keeps in its database for as long as it lives, and gives to
 /// every session that signs in, in the state snapshot and nowhere else
-/// (`docs/rust-rewrite/06-server-design.md` section 7.1;
-/// `docs/rust-rewrite/08-client-design.md` section 6.4). A client seals
+/// (`docs/architecture/06-server-design.md` section 7.1;
+/// `docs/architecture/08-client-design.md` section 6.4). A client seals
 /// the pictures it keeps on disk with keys derived from it and holds it
 /// in memory only, so a member who is removed, and whose client does what
 /// it should, cannot open them afterwards.

@@ -1,5 +1,5 @@
 //! The user's identity: its keys, where each is kept, and where each is
-//! linked (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+//! linked (`docs/architecture/13-profiles-access-and-hardware-keys.md`
 //! sections 6 and 7).
 //!
 //! An identity is a set of keys. One is the **primary** key: the one the
@@ -104,7 +104,7 @@ impl KeyAlgorithm {
 }
 
 /// Where the secret half of a key is kept
-/// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 7.1).
+/// (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyHome {
     /// In the keystore of this device.
@@ -767,7 +767,7 @@ impl Store {
     /// record: the key of a hardware key never has. The caller asks the
     /// operating system for user presence before
     /// it shows the phrase
-    /// (`docs/rust-rewrite/04-connection-security.md` section 9).
+    /// (`docs/architecture/04-connection-security.md` section 9).
     ///
     /// # Errors
     ///

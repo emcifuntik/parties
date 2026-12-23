@@ -1,5 +1,5 @@
-//! Visibility (`docs/rust-rewrite/03-protocol-v2.md` section 5.3,
-//! `docs/rust-rewrite/05-permissions-and-roles.md` section 7.3): a member
+//! Visibility (`docs/architecture/03-protocol-v2.md` section 5.3,
+//! `docs/architecture/05-permissions-and-roles.md` section 7.3): a member
 //! never receives the name, the members or the activity of a channel it may
 //! not view, in the snapshot or in an event. Not even its identifier.
 //!
@@ -28,7 +28,7 @@
 //! states and tracks in it; one that stopped being visible is deleted for
 //! it; changed permissions are sent as `PermissionsUpdated`. It also carries
 //! out what a lost permission means for voice
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` section 7.5).
+//! (`docs/architecture/05-permissions-and-roles.md` section 7.5).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1181,7 +1181,7 @@ impl World {
     /// have now in `channels`.
     ///
     /// First what a lost permission means for voice
-    /// (`docs/rust-rewrite/05-permissions-and-roles.md` section 7.5): a
+    /// (`docs/architecture/05-permissions-and-roles.md` section 7.5): a
     /// session that lost `ViewChannel` or `Connect` in its voice channel
     /// leaves it, and a track whose permission is gone is unpublished. Then
     /// the views: channels that became visible or stopped being visible,

@@ -1,4 +1,4 @@
-//! The transport profile of `docs/rust-rewrite/03-protocol-v2.md` section 1
+//! The transport profile of `docs/architecture/03-protocol-v2.md` section 1
 //! and the bounds of section 9, as the endpoints apply them: defaults,
 //! idle timeout and keep-alive, no session tickets, no server name, and the
 //! windows of a connection before and after authentication.

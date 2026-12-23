@@ -1,6 +1,6 @@
 //! The server query against a real server on the loopback interface
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 8,
-//! `docs/rust-rewrite/06-server-design.md` section 2): the reply is signed
+//! (`docs/architecture/03-protocol-v2.md` section 8,
+//! `docs/architecture/06-server-design.md` section 2): the reply is signed
 //! and says what the world says, a flood gets back fewer bytes than it
 //! sent, a malformed request gets nothing, and QUIC on the same port goes
 //! on meanwhile.

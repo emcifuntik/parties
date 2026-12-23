@@ -190,7 +190,7 @@ pub const MAX_IN_FLIGHT_REQUESTS: usize = 64;
 pub const MAX_REQUEST_OUTBOX_BYTES: usize = 4 * MAX_CONTROL_FRAME_LEN;
 
 /// How many bulk streams a session has open at once: the limit of the
-/// protocol (`docs/rust-rewrite/03-protocol-v2.md` section 7).
+/// protocol (`docs/architecture/03-protocol-v2.md` section 7).
 pub const MAX_BULK_STREAMS: usize = WIRE_BULK_STREAMS as usize;
 
 /// How many bulk requests wait for a free stream.
@@ -239,7 +239,7 @@ pub const VOICE_SEND_BACKLOG: usize = 5;
 pub const DATAGRAM_READ_BATCH: usize = 32;
 
 /// How many audio datagrams per second one track may deliver
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2).
+/// (`docs/architecture/03-protocol-v2.md` section 6.2).
 pub const VOICE_RATE_PER_SECOND: u32 = MAX_AUDIO_DATAGRAMS_PER_SECOND;
 
 /// How many audio datagrams of one track may arrive at once: 600 ms of
@@ -267,7 +267,7 @@ pub const SPEAKING_TICK: Duration = Duration::from_millis(50);
 /// The quietest level, in -dBov, at which a voice packet counts as
 /// audible for the speaking indicator: -60 dBov, the floor of the meters.
 /// The level is the byte of the audio header
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.1).
+/// (`docs/architecture/03-protocol-v2.md` section 6.1).
 pub const SPEAKING_MAX_LEVEL_DBOV: u8 = 60;
 
 /// The largest jump of sequence numbers that is read as loss or
@@ -338,7 +338,7 @@ pub const MAX_OPEN_CHATS: usize = 8;
 pub const MAX_WINDOW_MESSAGES: usize = 400;
 
 /// How many messages a page of history asks for: the default of the
-/// protocol (`docs/rust-rewrite/03-protocol-v2.md` section 9).
+/// protocol (`docs/architecture/03-protocol-v2.md` section 9).
 pub const CHAT_PAGE_MESSAGES: u32 = HISTORY_PAGE.default;
 
 /// How many messages the page asks for that brings a chat up to date after
@@ -362,7 +362,7 @@ pub const MARK_READ_DELAY: Duration = Duration::from_millis(500);
 pub const MAX_PENDING_ACKS: usize = 64;
 
 /// How often typing is told to the server while the user keeps typing
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 5.6).
+/// (`docs/architecture/03-protocol-v2.md` section 5.6).
 pub const TYPING_INTERVAL: Duration = parties_proto::limits::TYPING_INTERVAL;
 
 /// How long a member shows as typing after `TypingStarted` (section 5.6).
@@ -384,7 +384,7 @@ pub const MAX_ACTIVE_UPLOADS: usize = 2;
 
 /// How many downloads of a session run at once. With the uploads that is
 /// the four file streams a connection may have
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 9). A fetch into memory
+/// (`docs/architecture/03-protocol-v2.md` section 9). A fetch into memory
 /// ([`MAX_ACTIVE_INLINE_FETCHES`]) takes one of the four as well: an
 /// upload or a download that finds all four taken waits for one.
 pub const MAX_ACTIVE_DOWNLOADS: usize = 2;
@@ -537,7 +537,7 @@ pub const VIDEO_EGRESS_QUEUE: usize = 8;
 
 /// How many frames of one share are under way at once, each on a stream of
 /// its own: half of the unidirectional streams the server grants a client
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 9), so that a screen and
+/// (`docs/architecture/03-protocol-v2.md` section 9), so that a screen and
 /// a camera together stay within them.
 pub const MAX_FRAMES_IN_FLIGHT: usize = 32;
 
@@ -547,7 +547,7 @@ pub const MAX_FRAMES_IN_FLIGHT: usize = 32;
 /// A server that ends a session (it stops, or it removes the member) ends
 /// the control stream first, so that its last events arrive, and then
 /// closes the connection with the code that says why
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 10). The close follows the
+/// (`docs/architecture/03-protocol-v2.md` section 10). The close follows the
 /// end of the stream by a round trip; this is that, with room.
 pub const CONTROL_END_GRACE: Duration = Duration::from_secs(2);
 
@@ -556,7 +556,7 @@ pub const CONTROL_END_GRACE: Duration = Duration::from_secs(2);
 /// A session that is disconnected, closed with the engine, or dropped
 /// leaves: it finishes its side of the control stream, and the server ends
 /// the session and then finishes its own side
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 10). When that end
+/// (`docs/architecture/03-protocol-v2.md` section 10). When that end
 /// arrives, the session is over on the server too, and the connection is
 /// closed with `NORMAL`. A server that does not answer in this time (a
 /// build from before the answer, a server that is gone) gets the close
@@ -714,7 +714,7 @@ pub const MAX_POLLED_PARTIES: usize = 64;
 pub const MAX_QUERIES_IN_FLIGHT: usize = 8;
 
 /// How often a saved party that answers is asked. A server answers one source
-/// twice a second (`docs/rust-rewrite/03-protocol-v2.md` section 8), and
+/// twice a second (`docs/architecture/03-protocol-v2.md` section 8), and
 /// several clients may share one address.
 pub const QUERY_PERIOD: Duration = Duration::from_secs(5);
 
@@ -744,7 +744,7 @@ pub const QUERY_SILENCE_LIFETIME: Duration = Duration::from_secs(75);
 pub const QUERY_REPLY_BYTES: usize = 2 * parties_proto::query::MAX_REPLY_LEN;
 
 /// The longest name an answer hands out, in characters: the longest name
-/// of a server (`docs/rust-rewrite/03-protocol-v2.md` section 9, "Text").
+/// of a server (`docs/architecture/03-protocol-v2.md` section 9, "Text").
 pub const QUERY_NAME_CHARS: usize = parties_proto::limits::MAX_NAME_CHARS;
 
 /// How many queries one [`Lookups`](crate::Lookups) sends in a minute: the

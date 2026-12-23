@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 # A platform crate may declare its own lint table to allow `unsafe`
-# (docs/rust-rewrite/02-target-architecture.md section 2, principle 5). This
+# (docs/architecture/02-target-architecture.md section 2, principle 5). This
 # one does, for three modules: the capture of the system's sound calls WASAPI
 # and ScreenCaptureKit directly (`src/system_capture/windows.rs`, `macos.rs`),
 # as no dependency wraps either, and on macOS the audio worker asks for real time
@@ -34,7 +34,7 @@ undocumented_unsafe_blocks = "deny"
 [features]
 default = ["aec3"]
 # The echo canceller: AEC3 of the WebRTC audio processing module, through
-# `sonora` (docs/rust-rewrite/12-decisions.md, decision D-32). Without the
+# `sonora` (docs/architecture/12-decisions.md, decision D-32). Without the
 # feature the crate has no canceller and the switch for echo cancellation
 # changes nothing.
 aec3 = ["dep:sonora"]
@@ -62,7 +62,7 @@ rtrb = "0.4"
 # Raises the priority of the audio worker and of the device callback
 # threads.
 thread-priority = "3"
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 
 # The Mach calls of a thread of real time (`src/priority.rs`).

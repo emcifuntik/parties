@@ -1,5 +1,5 @@
 //! Where sources and codecs come from: the seam to the platform
-//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 5).
+//! (`docs/architecture/08-client-design.md` sections 2 and 5).
 //!
 //! The engine captures through [`VideoSource`], the trait of
 //! `parties-video`, and encodes and decodes through its [`Codecs`]. The
@@ -524,7 +524,7 @@ impl VideoHost {
     /// primary registry
     /// ([`Registry::probe_hardware_decoder`](parties_encdec::Registry::probe_hardware_decoder)),
     /// and withdrawn when a watched stream of it cannot be decoded
-    /// (`docs/rust-rewrite/08-client-design.md` section 5.3). Nothing is
+    /// (`docs/architecture/08-client-design.md` section 5.3). Nothing is
     /// probed here: the first probe runs when a session is first in a
     /// voice room. A codec in both `decode` and `governed` is governed.
     #[must_use]

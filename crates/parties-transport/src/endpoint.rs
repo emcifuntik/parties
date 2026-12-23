@@ -1,5 +1,5 @@
 //! Server and client endpoints: the transport profile of
-//! `docs/rust-rewrite/03-protocol-v2.md` section 1 applied to the QUIC
+//! `docs/architecture/03-protocol-v2.md` section 1 applied to the QUIC
 //! library.
 //!
 //! | Item of the profile | Where it is set |
@@ -204,7 +204,7 @@ impl ServerEndpoint {
             .map_err(|error| EndpointError::Tls(error.to_string()))?;
 
         // A connection starts with the budget of an unauthenticated one
-        // (`docs/rust-rewrite/04-connection-security.md` section 6.1): one
+        // (`docs/architecture/04-connection-security.md` section 6.1): one
         // bidirectional stream and a small receive window. The handshake
         // raises both.
         let mut transport = transport(&config.profile)?;
@@ -281,7 +281,7 @@ impl ServerEndpoint {
 }
 
 /// A connection attempt, before the server has spent anything on it
-/// (`docs/rust-rewrite/06-server-design.md` section 3). The four ways to
+/// (`docs/architecture/06-server-design.md` section 3). The four ways to
 /// dispose of it are those of the admission diagram; dropping it refuses
 /// it.
 #[derive(Debug)]

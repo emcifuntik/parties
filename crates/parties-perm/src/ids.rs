@@ -1,7 +1,7 @@
 //! Identifier newtypes used by the permission engine.
 //!
 //! These types belong in `parties-proto`
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.2: users, roles, channels
+//! (`docs/architecture/03-protocol-v2.md` section 5.2: users, roles, channels
 //! and messages are identified by a server-assigned `u64`). That crate does
 //! not exist yet, so the few identifiers the engine needs are defined here.
 //! When `parties-proto` lands, this module becomes a re-export and nothing

@@ -1,5 +1,5 @@
 //! Local access over real connections
-//! (`docs/rust-rewrite/07-server-management.md` section 7.1): a login that
+//! (`docs/architecture/07-server-management.md` section 7.1): a login that
 //! presents the local token in `local_token` of `Authenticate`, from the
 //! loopback interface, against a real server.
 //!

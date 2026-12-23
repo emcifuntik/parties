@@ -1,5 +1,5 @@
 //! The audio service of the engine: [`Engine::audio`](crate::Engine::audio)
-//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 4).
+//! (`docs/architecture/08-client-design.md` sections 2 and 4).
 //!
 //! There is one per engine, not one per session: a client has one
 //! microphone and one pair of speakers, and the session that has the
@@ -33,7 +33,7 @@
 //!   are one value.
 //! - **The audio worker is the one of `parties-audio`**, with its queues
 //!   and its rules for the real-time side
-//!   (`docs/rust-rewrite/02-target-architecture.md` section 6). This
+//!   (`docs/architecture/02-target-architecture.md` section 6). This
 //!   crate puts one thing on that side, and it neither allocates nor
 //!   logs: the wake-up of the session that sends
 //!   (`tokio::sync::Notify::notify_one`), called once after a step that

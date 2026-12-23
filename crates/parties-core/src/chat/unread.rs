@@ -1,4 +1,4 @@
-//! Unread markers (`docs/rust-rewrite/03-protocol-v2.md` section 5.6,
+//! Unread markers (`docs/architecture/03-protocol-v2.md` section 5.6,
 //! "Unread markers").
 //!
 //! `Ready` carries a marker for every channel; after it a client keeps the

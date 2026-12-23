@@ -1,14 +1,14 @@
 //! Every bound of the protocol as a named constant
-//! (`docs/rust-rewrite/02-target-architecture.md` section 2, principle 7:
+//! (`docs/architecture/02-target-architecture.md` section 2, principle 7:
 //! every queue, buffer, stream count and message size has a named bound
 //! here).
 //!
-//! "03" below is `docs/rust-rewrite/03-protocol-v2.md`, "04" is
-//! `docs/rust-rewrite/04-connection-security.md`, "05" is
-//! `docs/rust-rewrite/05-permissions-and-roles.md`, "06" is
-//! `docs/rust-rewrite/06-server-design.md`, "07" is
-//! `docs/rust-rewrite/07-server-management.md` and "13" is
-//! `docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`.
+//! "03" below is `docs/architecture/03-protocol-v2.md`, "04" is
+//! `docs/architecture/04-connection-security.md`, "05" is
+//! `docs/architecture/05-permissions-and-roles.md`, "06" is
+//! `docs/architecture/06-server-design.md`, "07" is
+//! `docs/architecture/07-server-management.md` and "13" is
+//! `docs/architecture/13-profiles-access-and-hardware-keys.md`.
 //!
 //! The rules behind the numbers (04 section 8): nothing is buffered without
 //! a cap that is checked while receiving, and the memory a connection can

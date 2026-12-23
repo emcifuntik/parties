@@ -1,5 +1,5 @@
 //! The model types that resolution and the hierarchy rules read
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` section 2).
+//! (`docs/architecture/05-permissions-and-roles.md` section 2).
 //!
 //! The `*View` types borrow from whatever the caller stores: they hold
 //! slices and references, so building one costs no allocation.

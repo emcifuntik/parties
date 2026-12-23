@@ -1,5 +1,5 @@
 # What `cargo deny check` holds the dependencies to
-# (docs/rust-rewrite/11-quality-and-release.md section 4). It runs in
+# (docs/architecture/11-quality-and-release.md section 4). It runs in
 # .github/workflows/supply-chain.yml.
 
 [graph]
@@ -27,7 +27,7 @@ ignore = []
 [licenses]
 # The allow-list. Any other licence needs an exception for the one crate
 # below, and that exception a line in decision D-18
-# (docs/rust-rewrite/12-decisions.md).
+# (docs/architecture/12-decisions.md).
 allow = [
     "MIT",
     "Apache-2.0",

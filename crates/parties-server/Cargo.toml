@@ -45,7 +45,7 @@ getrandom = { version = "0.4", default-features = false }
 # Comparison in constant time (BSD-3-Clause): the local token against what
 # a login presents. The version `parties-identity` compares join codes with.
 subtle = { version = "2.6", default-features = false }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # The network part (`net`): the backlog gates of datagrams and video, the
 # token buckets of rate limits and the rate estimators, as pure state

@@ -1,5 +1,5 @@
 //! Identity level: a proof of work attached to a public key
-//! (`docs/rust-rewrite/04-connection-security.md` section 6.3).
+//! (`docs/architecture/04-connection-security.md` section 6.3).
 //!
 //! A new identity costs nothing, so a ban on a key alone only stops honest
 //! users. A server can ask for a minimum identity level instead: work that

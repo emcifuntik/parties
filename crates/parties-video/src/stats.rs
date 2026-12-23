@@ -381,7 +381,7 @@ pub struct ReceiveStats {
     pub payload_copies: u64,
     /// Pictures a hardware decoder handed out in system memory: each was
     /// copied off the graphics card once
-    /// (`docs/rust-rewrite/02-target-architecture.md` section 10). The rest
+    /// (`docs/architecture/02-target-architecture.md` section 10). The rest
     /// of a hardware decoder's pictures stayed on the card.
     pub host_copies: u64,
     /// Decode errors since the start, a lost device not counted (that one

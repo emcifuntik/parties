@@ -1,6 +1,6 @@
 //! Passkeys and hardware keys through Windows: the
 //! [`Authenticator`] of the window on `webauthn.dll`
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`, sections
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md`, sections
 //! 6.7 and 7.5).
 //!
 //! What is decided here is plain arithmetic and is tested: which version

@@ -1,5 +1,5 @@
 //! Preview pictures of video tracks in the world
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.6): what the server
+//! (`docs/architecture/03-protocol-v2.md` section 6.6): what the server
 //! takes and from whom, what it refuses and with which status, what it
 //! holds and for how long, who learns of a preview and who may fetch one.
 //! `tests/net.rs` sends one over a real connection.

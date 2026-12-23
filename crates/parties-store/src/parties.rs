@@ -1,5 +1,5 @@
 //! The parties the user has added
-//! (`docs/rust-rewrite/08-client-design.md` section 3).
+//! (`docs/architecture/08-client-design.md` section 3).
 //!
 //! The user interface calls a server a "party" (decision D-29), and so does
 //! this module. A party record holds where the server is, how the list shows
@@ -8,7 +8,7 @@
 //! # Pins
 //!
 //! The pinned server key belongs to the record, not to the address
-//! (`docs/rust-rewrite/04-connection-security.md` section 4): a server that
+//! (`docs/architecture/04-connection-security.md` section 4): a server that
 //! moves keeps its record ([`Store::set_party_address`]), and one key is
 //! pinned by one record at most. A record without a pin is a server the user
 //! has not confirmed yet; the first connection goes through the pinning
@@ -578,7 +578,7 @@ impl Store {
 
     /// Replaces the pin of a party: the deliberate "trust the new key"
     /// action on the party's entry, or a valid rotation statement
-    /// (`docs/rust-rewrite/04-connection-security.md` section 4). The
+    /// (`docs/architecture/04-connection-security.md` section 4). The
     /// connect path never calls this for a key a server merely presented.
     ///
     /// # Errors

@@ -6,7 +6,7 @@
 //! The passkeys and the security keys are the fake of
 //! `parties_desktop::services::fake`: credentials in memory, no dialog,
 //! nothing of the system asked
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`, sections
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md`, sections
 //! 6.7 and 7).
 
 mod support;

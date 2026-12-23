@@ -1,5 +1,5 @@
 //! Fuzzing harnesses for everything in Parties that parses input of a
-//! peer, a file or a link (docs/rust-rewrite/11-quality-and-release.md
+//! peer, a file or a link (docs/architecture/11-quality-and-release.md
 //! section 2.1 has the list of parsers and what covers each).
 //!
 //! A harness is a function over bytes that panics when a property does not

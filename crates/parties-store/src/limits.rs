@@ -9,11 +9,11 @@
 pub const MAX_PARTIES: usize = 256;
 
 /// The longest name of a party, in characters. The limit of a channel or
-/// role name (`docs/rust-rewrite/04-connection-security.md` section 7).
+/// role name (`docs/architecture/04-connection-security.md` section 7).
 pub const MAX_PARTY_NAME_CHARS: usize = 64;
 
 /// The longest display name or nickname, in characters
-/// (`docs/rust-rewrite/04-connection-security.md` section 7).
+/// (`docs/architecture/04-connection-security.md` section 7).
 pub const MAX_DISPLAY_NAME_CHARS: usize = 32;
 
 /// How many keys an identity holds on this device.
@@ -31,7 +31,7 @@ pub const MAX_PUBLIC_KEY_LEN: usize = 256;
 pub const MAX_CREDENTIAL_ID_LEN: usize = 1023;
 
 /// The largest profile picture, in bytes
-/// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section 3.1).
+/// (`docs/architecture/13-profiles-access-and-hardware-keys.md` section 3.1).
 pub const MAX_PICTURE_LEN: usize = 128 * 1024;
 
 /// The length of a picture hash, SHA-512, in bytes.

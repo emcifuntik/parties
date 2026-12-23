@@ -1,6 +1,6 @@
 //! The video codec library of Parties 2.0
-//! (`docs/rust-rewrite/08-client-design.md` section 5.4, decision D-12 in
-//! `docs/rust-rewrite/12-decisions.md`).
+//! (`docs/architecture/08-client-design.md` section 5.4, decision D-12 in
+//! `docs/architecture/12-decisions.md`).
 //!
 //! The second pass brought the backends that need no vendor wrapper:
 //! software H.264 (OpenH264), and Media Foundation encoding and decoding on
@@ -60,7 +60,7 @@
 //! # `unsafe`
 //!
 //! This is one of the platform crates that may use `unsafe`
-//! (`docs/rust-rewrite/11-quality-and-release.md` section 3). The crate
+//! (`docs/architecture/11-quality-and-release.md` section 3). The crate
 //! denies it and allows it block by block, each with a `SAFETY` comment.
 //! The blocks are in:
 //!

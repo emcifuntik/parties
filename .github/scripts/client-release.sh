@@ -16,7 +16,7 @@ refuse() {
 
 for name in PARTIES_UPDATE_FEED PARTIES_UPDATE_KEY PARTIES_WINDOWS_PUBLISHER PARTIES_MAC_PUBLISHER; do
     if [ -z "${!name:-}" ]; then
-        refuse "The variable $name of the repository is not set (docs/rust-rewrite/11-quality-and-release.md, section 5.7)"
+        refuse "The variable $name of the repository is not set (docs/architecture/11-quality-and-release.md, section 5.7)"
     fi
 done
 # As `parties_update::config::FeedUrl` takes it: a folder on a server.

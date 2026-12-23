@@ -1,7 +1,7 @@
 //! Voice, end to end on the loopback interface: engines in a voice room of
 //! a forwarding test server, with synthetic audio devices
-//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 4;
-//! `docs/rust-rewrite/03-protocol-v2.md` section 6).
+//! (`docs/architecture/08-client-design.md` sections 2 and 4;
+//! `docs/architecture/03-protocol-v2.md` section 6).
 //!
 //! No test here opens a device of the machine, plays a sound or records
 //! one. Every engine runs on a virtual microphone that captures the tone
@@ -744,7 +744,7 @@ async fn push_to_talk_and_what_a_user_sets_for_a_member() {
     );
 }
 
-/// The budget of `docs/rust-rewrite/08-client-design.md` section 9 is a
+/// The budget of `docs/architecture/08-client-design.md` section 9 is a
 /// mouth-to-ear delay of at most 150 ms on a good network. This measures
 /// the part of it the engine is responsible for, on loopback and on
 /// synthetic devices: from the first sample of a tone at one engine's

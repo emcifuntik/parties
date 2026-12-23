@@ -3,7 +3,7 @@
 //! knows presents another key.
 //!
 //! A changed key has no "trust it anyway" here: the connection is refused and
-//! the only way on is Disconnect, as `docs/rust-rewrite/04-connection-security.md`
+//! the only way on is Disconnect, as `docs/architecture/04-connection-security.md`
 //! section 4 asks. Trusting a new key is a deliberate act: a new join code
 //! from the party's owner, pasted into the join dialog, which then asks
 //! whether to trust the key it names (the third form of this dialog).

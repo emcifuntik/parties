@@ -1,5 +1,5 @@
 //! The request catalogue as a table
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 5.1, 5.4 and 9): every
+//! (`docs/architecture/03-protocol-v2.md` sections 5.1, 5.4 and 9): every
 //! request with its area, its number in the envelope, the stream it travels
 //! on and its rate class.
 //!

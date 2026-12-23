@@ -1,13 +1,13 @@
 //! Which moment of a watched stream its sound plays right now: what the
 //! pictures of the stream are timed by
-//! (`docs/rust-rewrite/08-client-design.md` section 5.2, "Sound and
+//! (`docs/architecture/08-client-design.md` section 5.2, "Sound and
 //! pictures on one clock").
 //!
 //! A sender that shares a screen with its sound stamps every audio packet
 //! with the time its first sample was captured, on the clock the capture
 //! times of its pictures are read from
 //! ([`AudioFlags::CAPTURE_CLOCK`](parties_proto::media::AudioFlags::CAPTURE_CLOCK),
-//! `docs/rust-rewrite/03-protocol-v2.md` section 6.2). The jitter buffer
+//! `docs/architecture/03-protocol-v2.md` section 6.2). The jitter buffer
 //! keeps the stamp with the packet ([`crate::jitter`]), the stream mix
 //! knows which sample of which packet it mixes next
 //! ([`VoiceMixer::playheads`](crate::mixer::VoiceMixer::playheads)), and

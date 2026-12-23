@@ -1,4 +1,4 @@
-//! Bulk request streams (`docs/rust-rewrite/03-protocol-v2.md` section 7).
+//! Bulk request streams (`docs/architecture/03-protocol-v2.md` section 7).
 //!
 //! A bulk stream has the type [`StreamType::Bulk`](crate::stream::StreamType)
 //! and carries frames with the limit [`FrameCodec::BULK`](crate::frame::FrameCodec):
@@ -23,7 +23,7 @@
 //! The preview picture of a video track is larger than a frame too:
 //! [`track_preview_page`] cuts one into the parts of its page, and
 //! [`track_preview`] puts it together and checks it
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 6.6).
+//! (`docs/architecture/03-protocol-v2.md` section 6.6).
 //!
 //! Profile pictures are larger than a frame. `FetchPicture` therefore
 //! returns [`PicturePart`]s: [`picture_parts`] cuts a picture, [`pictures`]

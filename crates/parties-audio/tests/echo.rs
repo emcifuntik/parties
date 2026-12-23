@@ -10,7 +10,7 @@
 //! run this was written with; they are the same on every run, because
 //! every signal comes from a seeded generator. They say how this canceller
 //! does on these signals, not how it sounds: a listening test is still to
-//! be done (`docs/rust-rewrite/12-decisions.md`, decisions D-16 and D-32).
+//! be done (`docs/architecture/12-decisions.md`, decisions D-16 and D-32).
 //!
 //! The room: a far end that speaks at -20 dB, two loudspeakers that reach
 //! the microphone 10 dB down, 96 reflections over 120 ms, a microphone

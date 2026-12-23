@@ -1,7 +1,7 @@
 //! What the engine samples for a diagnostics view, end to end on the
 //! loopback interface: engines in a voice room of a forwarding test
 //! server, with synthetic audio devices
-//! (`docs/rust-rewrite/08-client-design.md` sections 6.4 and 9).
+//! (`docs/architecture/08-client-design.md` sections 6.4 and 9).
 //!
 //! No test here opens a device of the machine. Time is real: a test waits
 //! for a count to move, with a bound, and waits for a while to say that

@@ -1,6 +1,6 @@
 //! Which codecs this client tells a room it decodes, when a codec depends
 //! on the hardware: pure logic, with time as an argument
-//! (`docs/rust-rewrite/08-client-design.md` section 5.3).
+//! (`docs/architecture/08-client-design.md` section 5.3).
 //!
 //! The software decoders of `parties-encdec` take AV1 and H.264 on every
 //! machine; H.265 is decoded only where a hardware decoder can be made

@@ -14,7 +14,7 @@ files (`cargo fmt` without `--check` is forbidden), no commits. If something nee
 ## Procedure
 
 1. **Read the standard.** `AGENTS.md`, `.claude/rules/clean-code.md`, the rule files in `.claude/rules/` covering
-   the touched crates, the section of `docs/rust-rewrite/` named in the brief, and for UI tasks the spec in
+   the touched crates, the section of `docs/architecture/` named in the brief, and for UI tasks the spec in
    `docs/design/specs/`.
 2. **Run the gate.** `pwsh scripts/gate.ps1`, with `-Test` for the tests the change adds or alters. Do not run the
    whole suite, which runs on GitHub after the push, and never `parties-e2e`. Any failed step is a blocker. A skipped step is not a pass: say

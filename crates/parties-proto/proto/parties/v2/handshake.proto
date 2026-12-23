@@ -1,5 +1,5 @@
 // The handshake on the control stream
-// (docs/rust-rewrite/03-protocol-v2.md section 4).
+// (docs/architecture/03-protocol-v2.md section 4).
 //
 // Until authentication has succeeded, every frame the client sends on the
 // control stream is a `ClientHandshake`, and every frame the server sends up
@@ -67,7 +67,7 @@ message JoinRequirements {
   // `password_proof`.
   PasswordKdf password_kdf = 2;
   // The identity level a new identity needs
-  // (docs/rust-rewrite/04-connection-security.md section 6.3).
+  // (docs/architecture/04-connection-security.md section 6.3).
   uint32 min_identity_level = 3;
 }
 
@@ -80,7 +80,7 @@ message Authenticate {
   // WebAuthn keys only: what the security key returned with the signature.
   WebAuthnAssertion webauthn = 3;
   // Reserved for device keys: certificates that link `user_key` to the root
-  // identity (docs/rust-rewrite/04-connection-security.md section 5.4).
+  // identity (docs/architecture/04-connection-security.md section 5.4).
   // Empty in 2.0.
   repeated bytes identity_chain = 4;
   // The counter of the identity level's proof of work.
@@ -89,18 +89,18 @@ message Authenticate {
   // At most one join credential. A member needs none.
   oneof join_credential {
     // The secret of a join code: its ten characters, without the separator
-    // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section
+    // (docs/architecture/13-profiles-access-and-hardware-keys.md section
     // 5.2). The rest of a join code, the address and the key of the server,
     // is what brought the client here and is not sent. On a server without
     // an owner, the secret of the join code the server printed at its start
     // admits its bearer and makes them the owner
-    // (docs/rust-rewrite/07-server-management.md section 2).
+    // (docs/architecture/07-server-management.md section 2).
     string join_code = 6;
     // The proof of knowledge of the join password.
     bytes password_proof = 7;
     // The 32 bytes of the local token of the running server: what
     // `partiesctl --local` reads from the server's data directory
-    // (docs/rust-rewrite/07-server-management.md section 7.1). A server
+    // (docs/architecture/07-server-management.md section 7.1). A server
     // accepts it only on a connection from a loopback address, and answers
     // a login that presents it with a local session or with a refusal,
     // never with the ordinary session of the key. A server that does not
@@ -110,7 +110,7 @@ message Authenticate {
   // The display name of a new member, or a new default display name.
   string display_name = 8;
   // SHA-512 of the user's profile picture; empty for no picture
-  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3.2).
+  // (docs/architecture/13-profiles-access-and-hardware-keys.md section 3.2).
   bytes picture_sha512 = 9;
 }
 
@@ -186,7 +186,7 @@ message Ready {
   // The channels the member may view, with their overwrites.
   repeated Channel channels = 8;
   // The member's effective permissions server-wide, computed by the server
-  // (docs/rust-rewrite/05-permissions-and-roles.md section 10).
+  // (docs/architecture/05-permissions-and-roles.md section 10).
   uint64 server_permissions = 9;
   // The member's effective permissions in every channel sent.
   repeated ChannelPermissions channel_permissions = 10;
@@ -199,7 +199,7 @@ message Ready {
   repeated Track tracks = 13;
   // The member directory. Up to 1,000 members: all of them. Above that:
   // the members who are online, and `members_partial` is set
-  // (docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 2).
+  // (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
   repeated Member members = 14;
   // `members` holds the online members only; the rest is paged on demand.
   bool members_partial = 15;
@@ -211,7 +211,7 @@ message Ready {
   // The cache key of the server: 32 random bytes, the same for every
   // member and for as long as the server lives. A client seals the pictures
   // it keeps on disk with keys derived from it, and holds it in memory only
-  // (section 5.3; docs/rust-rewrite/08-client-design.md section 6.4). Sent
+  // (section 5.3; docs/architecture/08-client-design.md section 6.4). Sent
   // in a snapshot only, so only to a session that signed in. Empty from a
   // server that gives none: its client keeps nothing of it on disk.
   bytes picture_cache_key = 18;

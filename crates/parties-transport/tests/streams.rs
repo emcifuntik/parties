@@ -1,5 +1,5 @@
 //! Typed streams, the framing on them, and how a connection ends
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 2, 3 and 10).
+//! (`docs/architecture/03-protocol-v2.md` sections 2, 3 and 10).
 
 mod common;
 

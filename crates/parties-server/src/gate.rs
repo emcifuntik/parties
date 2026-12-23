@@ -1,5 +1,5 @@
 //! The request gate: what every request needs before it touches state
-//! (`docs/rust-rewrite/05-permissions-and-roles.md` section 7.1).
+//! (`docs/architecture/05-permissions-and-roles.md` section 7.1).
 //!
 //! [`requirement`] is one exhaustive `match` over the request types of the
 //! wire schema: a request added to the schema does not compile until it has
@@ -32,7 +32,7 @@ pub use parties_proto::request::{Area, RequestKind};
 
 /// Whether a request is administrative: carried out, it writes one entry to
 /// the audit log, with the reason of its frame
-/// (`docs/rust-rewrite/07-server-management.md` sections 5 and 6).
+/// (`docs/architecture/07-server-management.md` sections 5 and 6).
 ///
 /// `LeaveServer` is administrative although it is the member's own: a member who
 /// leaves is on record, as one who is removed is.

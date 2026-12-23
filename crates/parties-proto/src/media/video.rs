@@ -1,4 +1,4 @@
-//! Video frame streams (`docs/rust-rewrite/03-protocol-v2.md` section 6.3).
+//! Video frame streams (`docs/architecture/03-protocol-v2.md` section 6.3).
 //!
 //! One unidirectional stream carries one frame:
 //!

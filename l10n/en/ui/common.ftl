@@ -1,6 +1,6 @@
 ### The texts of the client's window that more than one place uses.
 ###
-### How these files work: docs/rust-rewrite/16-translation.md.
+### How these files work: docs/architecture/16-translation.md.
 
 # The name of this language, in the language itself: how a list of languages
 # shows it.

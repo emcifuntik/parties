@@ -1,7 +1,7 @@
 //! What a forwarding server decides about video, without a transport.
 //!
 //! It is put together from the pieces of `parties-media` as
-//! `docs/rust-rewrite/06-server-design.md` section 6.2 describes:
+//! `docs/architecture/06-server-design.md` section 6.2 describes:
 //!
 //! - one outstanding-byte counter per viewer, compared with the loss-aware
 //!   backlog threshold; over it, the whole frame is dropped for that viewer

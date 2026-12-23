@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 # This is one of the platform crates that may use `unsafe`
-# (docs/rust-rewrite/11-quality-and-release.md section 3), so it declares its
+# (docs/architecture/11-quality-and-release.md section 3), so it declares its
 # own lint table instead of `workspace = true`: the workspace table with
 # `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it
 # carries `#[allow(unsafe_code)]` and a `SAFETY:` comment that states the
@@ -59,7 +59,7 @@ software-av1-asm = ["software-av1", "rav1d/asm", "rav1d/bitdepth_16"]
 # cannot drift. Nothing of it appears in the seams toward the vendor
 # wrappers.
 parties-proto = { path = "../parties-proto" }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Software AV1 decoding: the Rust port of dav1d (BSD-2-Clause). Only 8-bit
 # decoding is compiled in by default, which is all the encoders of Parties

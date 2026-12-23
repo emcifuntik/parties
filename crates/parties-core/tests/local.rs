@@ -1,6 +1,6 @@
 //! Signing in with the local token of a server
 //! ([`ServerRef::with_local_token`];
-//! `docs/rust-rewrite/07-server-management.md` section 7.1): the token
+//! `docs/architecture/07-server-management.md` section 7.1): the token
 //! reaches the server only after the server presented the key the caller
 //! named, the real server admits its bearer as a local session, and the
 //! session never reconnects.

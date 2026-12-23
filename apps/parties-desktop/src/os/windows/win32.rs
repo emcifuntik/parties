@@ -250,7 +250,7 @@ pub fn card_frames(textures: &CardTextures) -> Option<CardFrames> {
 /// The private working set of this process, in bytes: the pages that are
 /// its own and in physical memory right now. It is the figure the task
 /// manager shows as a program's memory, and the one the documents of the
-/// rewrite count as "memory" (`docs/rust-rewrite/08-client-design.md`
+/// rewrite count as "memory" (`docs/architecture/08-client-design.md`
 /// section 9).
 ///
 /// Not the working set, which adds the pages shared with other programs

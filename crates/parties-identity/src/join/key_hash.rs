@@ -1,6 +1,6 @@
 //! The hash by which a join code names the key of its server
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section
-//! 5.5, `docs/rust-rewrite/04-connection-security.md` section 4).
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section
+//! 5.5, `docs/architecture/04-connection-security.md` section 4).
 //!
 //! ```text
 //! key hash = first 16 bytes of SHA-256("parties-join-key-hash-v1" || 0x00 || public key)

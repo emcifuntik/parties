@@ -1,5 +1,5 @@
 //! Pictures on the clock of their sound: lip sync for a watched stream
-//! (`docs/rust-rewrite/08-client-design.md` section 5.2, "Sound and
+//! (`docs/architecture/08-client-design.md` section 5.2, "Sound and
 //! pictures on one clock").
 //!
 //! The sound of a shared screen is played by the audio side of the client

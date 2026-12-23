@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# A platform shell (docs/rust-rewrite/08-client-design.md section 1: "the
+# A platform shell (docs/architecture/08-client-design.md section 1: "the
 # shell knows the operating system"). Four things it needs have no safe
 # wrapper: the state of a key while another program has the focus,
 # showing or hiding its own window, the memory the system counts as the
@@ -101,7 +101,7 @@ tokio = { version = "1.44", default-features = false, features = ["io-util", "ma
 # Logs, to a rotating file in the data directory (MIT).
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Wipes the copies of a secret the file keystore and the recovery-phrase
 # file hold for a moment (MIT OR Apache-2.0).
@@ -112,7 +112,7 @@ time = { version = "0.3", default-features = false, features = ["std", "local-of
 # The clipboard (MIT OR Apache-2.0). Text only: no image support.
 arboard = { version = "3.6", default-features = false }
 # The system's file dialogs (MIT), as
-# docs/rust-rewrite/02-target-architecture.md section 4 names them. No
+# docs/architecture/02-target-architecture.md section 4 names them. No
 # default features: they choose a Linux back end.
 rfd = { version = "0.15", default-features = false }
 # The tray icon and its menu (MIT OR Apache-2.0), as the same section names

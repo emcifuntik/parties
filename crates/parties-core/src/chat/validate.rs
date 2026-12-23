@@ -1,5 +1,5 @@
 //! What a message of a server must look like to become a row
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 5.6 and 9).
+//! (`docs/architecture/03-protocol-v2.md` sections 5.6 and 9).
 //!
 //! A server is not trusted. A message that breaks a rule is not repaired:
 //! it is dropped and counted, wherever it came from.

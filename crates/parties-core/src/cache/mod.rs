@@ -1,7 +1,7 @@
 //! The pictures kept on disk: profile pictures and the attachments that
 //! are shown in place, so that a client that starts again, or enters a
 //! party again, does not fetch them a second time
-//! (`docs/rust-rewrite/08-client-design.md` sections 2 and 6.4).
+//! (`docs/architecture/08-client-design.md` sections 2 and 6.4).
 //!
 //! The engine holds pictures in memory ([`crate::pictures`],
 //! [`crate::transfer::inline`]); those caches are the first level and keep

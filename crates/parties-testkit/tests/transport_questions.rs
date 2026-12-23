@@ -1,4 +1,4 @@
-//! The questions of `docs/rust-rewrite/06-server-design.md` section 6.3,
+//! The questions of `docs/architecture/06-server-design.md` section 6.3,
 //! as measurements.
 //!
 //! These print numbers and assert little: only that the measurement itself

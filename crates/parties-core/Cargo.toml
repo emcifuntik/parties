@@ -55,11 +55,11 @@ sha2 = { version = "0.11", default-features = false }
 getrandom = { version = "0.4", default-features = false }
 # AES-256-GCM, HKDF-SHA-256 and HMAC-SHA-256 (Apache-2.0 AND ISC): the
 # pictures kept on disk are sealed with keys derived from the key a server
-# gives at sign-in (docs/rust-rewrite/08-client-design.md section 6.4).
+# gives at sign-in (docs/architecture/08-client-design.md section 6.4).
 # Already in the tree: it is what QUIC's TLS runs on, so this adds no code
 # to the client and no second implementation of AES.
 ring = { version = "0.17.14", default-features = false }
-# Typed errors (docs/rust-rewrite/02-target-architecture.md section 7).
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
 # Structured logging (MIT), as section 7 of the same document asks: failures
 # that do not end an operation (a record the database refused, a frame of

@@ -1,7 +1,7 @@
 // What file transfer streams carry: uploads (`0x02`), downloads (`0x03`)
 // and profile picture uploads (`0x04`)
-// (docs/rust-rewrite/03-protocol-v2.md section 7,
-// docs/rust-rewrite/13-profiles-access-and-hardware-keys.md section 3).
+// (docs/architecture/03-protocol-v2.md section 7,
+// docs/architecture/13-profiles-access-and-hardware-keys.md section 3).
 //
 // A transfer stream is opened by the client. After the stream type each
 // side first writes frames of `[length varint][message]`, at most 4 KiB
@@ -129,7 +129,7 @@ message PictureUploadHeader {
   // The length of the picture in bytes, at most 128 KiB.
   uint32 size = 3;
   // Not 0: the picture is the preview of this video track of the session
-  // (docs/rust-rewrite/03-protocol-v2.md section 6.6), not a profile
+  // (docs/architecture/03-protocol-v2.md section 6.6), not a profile
   // picture, and nobody asked for it. `sha512` is then empty, `format` is
   // PNG, and `size` is at most 384 KiB.
   uint32 preview_track_id = 4;

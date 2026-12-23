@@ -1,5 +1,5 @@
 //! An authenticated connection: datagrams and typed streams
-//! (`docs/rust-rewrite/03-protocol-v2.md` sections 2 and 6).
+//! (`docs/architecture/03-protocol-v2.md` sections 2 and 6).
 //!
 //! A [`Connection`] exists only after the handshake of section 4 has
 //! succeeded, so everything here is something an authenticated peer may do
@@ -198,7 +198,7 @@ impl Connection {
     }
 
     /// The channel binding of this connection
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 4.1): what the
+    /// (`docs/architecture/03-protocol-v2.md` section 4.1): what the
     /// handshake signed, and what a proof that is made later for this
     /// connection names, such as the proof of `LinkKey`.
     ///

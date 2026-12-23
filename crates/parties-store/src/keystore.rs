@@ -1,5 +1,5 @@
 //! Where secrets live: the [`Keystore`] trait and its two implementations
-//! (`docs/rust-rewrite/04-connection-security.md` section 9).
+//! (`docs/architecture/04-connection-security.md` section 9).
 //!
 //! A keystore is a small map from an entry name to secret bytes, kept by the
 //! operating system and protected by the user's sign-in: Windows Credential
@@ -25,7 +25,7 @@
 //! memory of the process and nowhere else: it is gone when the client ends.
 //! The key a hardware key gives is held, never stored, so that the next run
 //! needs the hardware key again
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` section
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` section
 //! 6.7). Reading does not tell the two apart: [`Keystore::get`] answers
 //! with what is held before it looks at what is stored. [`HeldSecrets`] is
 //! the held half, for every implementation to build on.

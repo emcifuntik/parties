@@ -1,5 +1,5 @@
 //! One connection, from the handshake to its close
-//! (`docs/rust-rewrite/06-server-design.md` sections 3 and 4).
+//! (`docs/architecture/06-server-design.md` sections 3 and 4).
 
 use core::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
@@ -201,7 +201,7 @@ async fn run_session(
 }
 
 /// The client finished its side of the control stream: the session leaves
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 10). Returns how the
+/// (`docs/architecture/03-protocol-v2.md` section 10). Returns how the
 /// connection ended.
 ///
 /// The order is the one of a close: first the datagrams, the bulk and
@@ -869,7 +869,7 @@ async fn video_frame(
 
 /// Refuses a frame over a role limit. The publisher learns it from the
 /// stream's `LIMIT_EXCEEDED` when that arrives in time
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 2.4), and always from
+/// (`docs/architecture/03-protocol-v2.md` section 2.4), and always from
 /// the `FramesRefused` event (section 6.3): at once for the first refusal
 /// of a track, and with the media task's tick for what follows within the
 /// interval ([`super::police::RefusalReports`]).

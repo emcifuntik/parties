@@ -20,8 +20,7 @@ document sets the bar for that.
 | iOS | Build check for device and simulator targets | Does not compile |
 | Docs | Link check on `docs/` | Broken link |
 
-Today CI builds the C++ tree and runs one test. The Rust CI runs the whole
-suite on every platform it can.
+CI runs the whole suite on every platform it can.
 
 On the machine of a developer or an agent the gate is
 `scripts/gate.ps1`: limits, formatting and lints of the packages a change
@@ -63,7 +62,7 @@ wants it to.
   container registry, `ghcr.io/<owner>/parties-rust-deps`, one tag for each
   system and state of `Cargo.lock` (`.github/scripts/deps-cache.sh`). The
   cache of the actions holds 10 GB for a repository, which the four systems
-  and the C++ build outgrow. Only builds of this repository write it; a
+  outgrow. Only builds of this repository write it; a
   pull request from a fork reads it. The packages of the client are built
   without it (section 5.7): a pull request can write to it.
 
@@ -186,10 +185,8 @@ and runs in every test run from then on.
 | Server | Windows | Zip with the executable, which installs itself as a service | Authenticode |
 | `partiesctl` | All server platforms | Shipped with the server | Same |
 
-The pipeline of 1.x already handles macOS notarisation, symbol upload and
-the container image; those steps are carried over, not redesigned. Its
-Sparkle signature and appcast are not: 2.0 has one feed for all systems
-(section 6; for macOS that is proposed, decision D-17).
+There is one feed of updates for all systems (section 6; for macOS that is
+proposed, decision D-17).
 
 ### 5.1 The Windows client
 

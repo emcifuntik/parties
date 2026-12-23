@@ -379,7 +379,7 @@ impl SendHandle {
 
     /// The server reported that it refused frames of the track for a limit
     /// of the publisher's roles, the newest of them with this `frame_seq`
-    /// (the `FramesRefused` event, `docs/rust-rewrite/03-protocol-v2.md`
+    /// (the `FramesRefused` event, `docs/architecture/03-protocol-v2.md`
     /// section 6.3). It is answered like a frame whose stream was seen to
     /// be stopped ([`FrameCompletion::refused`]), and counted once with
     /// it: a report of frames from before the keyframe of the hold that

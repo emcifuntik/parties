@@ -1,6 +1,6 @@
 //! The mirror of one server's state
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.3,
-//! `docs/rust-rewrite/08-client-design.md` section 2).
+//! (`docs/architecture/03-protocol-v2.md` section 5.3,
+//! `docs/architecture/08-client-design.md` section 2).
 //!
 //! A [`SessionState`] is a value: the session task owns the only one that
 //! changes, and hands out copies behind an `Arc` that nobody can change.
@@ -42,7 +42,7 @@ pub(crate) use self::apply::EventFault;
 
 /// What the session keeps about voice across connections: it is not the
 /// server's state but the user's intent, and a reconnect restores it
-/// (`docs/rust-rewrite/08-client-design.md` section 2, "Reconnect").
+/// (`docs/architecture/08-client-design.md` section 2, "Reconnect").
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VoiceIntent {
     /// The voice channel the session is in, or was in when the connection
@@ -280,7 +280,7 @@ impl SessionState {
 
     /// The name a member goes by on this server: the nickname when one is
     /// set, the display name otherwise
-    /// (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md`
+    /// (`docs/architecture/13-profiles-access-and-hardware-keys.md`
     /// section 4).
     #[must_use]
     pub fn member_name(member: &Member) -> &str {

@@ -1,7 +1,7 @@
 //! The test kit of Parties 2.0, and the transport spike.
 //!
 //! Two things live here
-//! (`docs/rust-rewrite/10-migration-plan.md`, Phase 0):
+//! (`docs/architecture/10-migration-plan.md`, Phase 0):
 //!
 //! - **The test kit** the later crates use: a network that misbehaves on
 //!   purpose and scriptable peers, so that a server or a client can be
@@ -10,8 +10,8 @@
 //! - **The scenarios of a bad network**: loss, delay, jitter, a capped link
 //!   and an outage, run against the QUIC stack of the client and the server,
 //!   with thresholds for what a viewer sees and a listener hears. They are the
-//!   evidence for decision D-02 (`docs/rust-rewrite/12-decisions.md`), and
-//!   answer the questions of `docs/rust-rewrite/06-server-design.md` section
+//!   evidence for decision D-02 (`docs/architecture/12-decisions.md`), and
+//!   answer the questions of `docs/architecture/06-server-design.md` section
 //!   6.3.
 //!
 //! | Module | What it holds |

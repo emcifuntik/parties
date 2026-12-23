@@ -1,5 +1,5 @@
 //! Linking a second key to an account
-//! (`docs/rust-rewrite/13-profiles-access-and-hardware-keys.md` sections 6.4
+//! (`docs/architecture/13-profiles-access-and-hardware-keys.md` sections 6.4
 //! and 7.4).
 //!
 //! An account on a server can hold several keys: a spare, a key born from a

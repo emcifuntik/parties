@@ -9,7 +9,7 @@ handoff specs in `docs/design/specs/`. You never touch source code.
 
 The product is a client for voice, chat and screen sharing that people who are not technicians download and use,
 often next to a game. It should look like a serious application, calm and close to what Apple makes. Read document 08
-of `docs/rust-rewrite/` on the part you design before you start.
+of `docs/architecture/` on the part you design before you start.
 
 ## Working in Pencil
 

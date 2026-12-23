@@ -1,7 +1,7 @@
 //! The client's voice path of Parties 2.0: from the microphone to audio
 //! packets, and from audio packets to the speakers.
 //!
-//! Its shape is the one of `docs/rust-rewrite/08-client-design.md` section 4:
+//! Its shape is the one of `docs/architecture/08-client-design.md` section 4:
 //!
 //! ```text
 //! capture callback -> ring -> audio worker:  echo cancellation -> noise suppression -> gain -> gate -> Opus -> packets out
@@ -42,7 +42,7 @@
 //!   in the client.
 //! - **Device callbacks only move samples.** A callback copies between the
 //!   device and a ring and bumps atomics: no allocation, no lock, no
-//!   system call (`docs/rust-rewrite/02-target-architecture.md` section
+//!   system call (`docs/architecture/02-target-architecture.md` section
 //!   6). [`device::cpal_backend`] lists the two exceptions outside steady
 //!   state.
 //! - **One worker does the rest.** [`worker::AudioWorker`] is the only thread
@@ -67,7 +67,7 @@
 //! # What a packet carries
 //!
 //! [`capture`] writes the capture timestamp, the end-of-talkspurt flag and the
-//! level byte into every packet (`docs/rust-rewrite/03-protocol-v2.md` section
+//! level byte into every packet (`docs/architecture/03-protocol-v2.md` section
 //! 6.1). The receive path does not read the end-of-talkspurt flag yet, and
 //! reads the timestamp only where it says which clock it is on
 //! (`AudioFlags::CAPTURE_CLOCK`, the sound of a shared screen): there it tells
@@ -85,10 +85,10 @@
 //! - **A listening test.** Echo cancellation and automatic gain were
 //!   tested on computed signals only (`tests/echo.rs`, [`gain`]), never
 //!   on a microphone and loudspeakers in a room. Decision D-16
-//!   (`docs/rust-rewrite/12-decisions.md`) is gated on that test, and
+//!   (`docs/architecture/12-decisions.md`) is gated on that test, and
 //!   D-32 records what was chosen until then.
 //! - **Voice detection by speech probability**
-//!   (`docs/rust-rewrite/08-client-design.md` section 4). The gate works
+//!   (`docs/architecture/08-client-design.md` section 4). The gate works
 //!   on the level; the probability is reported next to it.
 //! - **A share's sound on a real device.** [`system_capture`] captures it,
 //!   [`auxiliary`] with [`codec::EncoderConfig::STREAM`] sends it and the

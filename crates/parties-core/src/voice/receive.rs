@@ -12,7 +12,7 @@ use crate::limits::{MAX_SEQUENCE_GAP, VOICE_RATE_BURST, VOICE_RATE_PER_SECOND};
 const TOKEN: u64 = 1_000_000;
 
 /// The rate cap of one track
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 6.2: at most 120 audio
+/// (`docs/architecture/03-protocol-v2.md` section 6.2: at most 120 audio
 /// datagrams per second per track; excess is dropped). A server enforces
 /// it; a client does not rely on that.
 ///

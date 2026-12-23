@@ -1,4 +1,4 @@
-//! How a connection ends (`docs/rust-rewrite/03-protocol-v2.md` section 10).
+//! How a connection ends (`docs/architecture/03-protocol-v2.md` section 10).
 //!
 //! This crate closes a connection only with a [`CloseCode`], and reports
 //! the peer's close as one: [`ConnectionLost::ClosedByPeer`]. The reconnect
@@ -82,7 +82,7 @@ const TLS_ALERT_BASE: u64 = 0x100;
 const MAX_REASON_CHARS: usize = 96;
 
 /// A peer's reason as text that is safe to log: escaped and truncated
-/// (`docs/rust-rewrite/02-target-architecture.md` section 7, "Logging").
+/// (`docs/architecture/02-target-architecture.md` section 7, "Logging").
 fn sanitize(reason: &[u8]) -> String {
     String::from_utf8_lossy(reason)
         .chars()

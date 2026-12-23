@@ -1,6 +1,6 @@
 //! The chat of a channel, as state
-//! (`docs/rust-rewrite/03-protocol-v2.md` section 5.6,
-//! `docs/rust-rewrite/08-client-design.md` section 2).
+//! (`docs/architecture/03-protocol-v2.md` section 5.6,
+//! `docs/architecture/08-client-design.md` section 2).
 //!
 //! A session keeps a [`Chat`] for every channel whose chat the user has
 //! open ([`SessionState::chats`](crate::SessionState::chats)), at most
@@ -62,7 +62,7 @@ pub struct MessageKey(u64);
 impl MessageKey {
     /// The bit that marks a key this client made. An id of a server stays
     /// below it until the year 2095
-    /// (`docs/rust-rewrite/03-protocol-v2.md` section 5.2).
+    /// (`docs/architecture/03-protocol-v2.md` section 5.2).
     const LOCAL: u64 = 1 << 63;
 
     /// The key of the message with this id, when it is an id a server can

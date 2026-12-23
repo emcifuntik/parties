@@ -384,7 +384,7 @@ fn push(
     }
 }
 
-/// Leaves the server (`docs/rust-rewrite/03-protocol-v2.md` section 10):
+/// Leaves the server (`docs/architecture/03-protocol-v2.md` section 10):
 /// writes what is still queued on the control stream, finishes it, and
 /// waits for the server to end its side, which it does once the session
 /// is over there. Then the connection is closed with `NORMAL`. All of it
@@ -966,7 +966,7 @@ impl SessionTask {
         }
         if accepted.picture_wanted {
             // The server does not hold the picture the session signed in
-            // with (docs/rust-rewrite/13 section 3.2).
+            // with (docs/architecture/13 section 3.2).
             self.picture_requested();
         }
         self.publish();
@@ -1893,7 +1893,7 @@ fn write_failed(connection: &Connection, error: &FrameWriteError) -> Verdict {
 }
 
 /// Runs one bulk request on a stream of its own
-/// (`docs/rust-rewrite/03-protocol-v2.md` section 7): one framed request,
+/// (`docs/architecture/03-protocol-v2.md` section 7): one framed request,
 /// the frames of the result, the end of the stream.
 async fn bulk_exchange(
     connection: &Connection,
