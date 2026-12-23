@@ -60,11 +60,11 @@ The emulator shows all three. **Decided by the owner (2026-12-23): the support g
 is. What lurq's repository says about it (read the same day): Android is outside its plan for now, by its author's decision, so the
 pull requests are an offer and he may refuse them.
 
-| Pull request to lurq | What it has |
+| Pull request to lurq, open since 2026-12-23 | What it has |
 |---|---|
-| Emoji kept as graphs of shapes | For every system, with tests; it stands by itself |
-| A window in an activity of Android | Start, surface, safe area, fonts, a page of documentation, and lurq's phone demo as a Gradle project |
-| Typing | The software keyboard; on top of the second |
+| ivanzaida/lurq#428: emoji kept as graphs of shapes | For every system, with tests; it stands by itself |
+| ivanzaida/lurq#429: a window in an activity of Android | Start, surface, safe area, fonts, a page of documentation, and lurq's phone demo as a Gradle project |
+| ivanzaida/lurq#430, a draft: typing | The software keyboard; on top of the second |
 
 winit is changed by others already: pull requests are open there for the end of the activity (rust-windowing/winit#4752), the text
 of the keyboard (rust-windowing/winit#4736) and its action key (rust-windowing/winit#4801), for the next version and not for 0.30. Until
