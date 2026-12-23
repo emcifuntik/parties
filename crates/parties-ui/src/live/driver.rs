@@ -78,8 +78,8 @@
 //!
 //! The pictures of the streams on show have a task of their own
 //! ([`keep_pictures`]): it copies each new picture of the engine's slots
-//! into the picture the window draws, and no turn runs for a frame: the
-//! toolkit draws the window again when a picture it shows has new pixels.
+//! into the picture the window draws, and says so (the window of a stream
+//! that is popped out draws for that), and no turn runs for a frame.
 //! The slots do not say when a picture arrives, so while a stream
 //! is on show the task looks at them every [`PICTURE_POLL`]; while none
 //! is, it sleeps until one comes. A copy runs on the thread of the runtime
@@ -178,7 +178,7 @@ use super::source::{
 use super::target::server_ref;
 use super::text;
 use super::updates::Told;
-use super::video::{FreezeBook, Look, PictureCounters, PictureSource, Surface, UndecodableBook};
+use super::video::{FreezeBook, Look, PictureSource, Surface, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
@@ -189,6 +189,7 @@ use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
 
+mod surfaces;
 mod thumbnails;
 mod updates;
 
@@ -651,6 +652,9 @@ pub(super) struct Shared {
     /// The live pictures a host that applies on its own thread has not
     /// been given yet.
     surfaces: Mutex<Option<Vec<StreamSurface>>>,
+    /// How many pictures were drawn into the surfaces that such a host has
+    /// not been told of yet.
+    pictures_unannounced: AtomicU64,
     /// The picture of the camera preview a host that applies on its own
     /// thread has not been given yet: `Some(None)` takes the picture
     /// away.
@@ -746,6 +750,7 @@ impl Shared {
             held: Mutex::default(),
             undecodable: Mutex::default(),
             surfaces: Mutex::new(None),
+            pictures_unannounced: AtomicU64::new(0),
             preview_surface: Mutex::new(None),
             pictures_copied: AtomicU64::new(0),
             pictures_on_card: AtomicU64::new(0),
@@ -837,13 +842,8 @@ impl Shared {
     /// [`ApplyOn::Pump`] and has woken it: applies what the turns since
     /// changed.
     pub(super) fn pump(self: &Arc<Self>, model: &ShellModel) {
-        if let Some(surfaces) = lock(&self.surfaces).take() {
-            model.set_stream_surfaces(surfaces);
-        }
+        self.pump_surfaces(model);
         self.pump_thumbnails(model);
-        if let Some(picture) = lock(&self.preview_surface).take() {
-            model.set_camera_preview_surface(picture);
-        }
         if self.unapplied.swap(false, Ordering::AcqRel) {
             self.turn(model, Input::Refresh, Apply::OnWindowThread);
         }
@@ -1337,35 +1337,6 @@ impl Shared {
         engine.video().frames(session, stream.track)
     }
 
-    /// Gives the window the live pictures there are now. Like the level of
-    /// the microphone it takes no turn; a host that applies on its own
-    /// thread is given them there.
-    fn show_surfaces(&self, model: &ShellModel, surfaces: Vec<StreamSurface>) {
-        if self.options.apply == ApplyOn::Driver {
-            model.set_stream_surfaces(surfaces);
-        } else {
-            *lock(&self.surfaces) = Some(surfaces);
-            self.unapplied.store(true, Ordering::Release);
-            if let Some(wake) = &self.options.wake {
-                wake();
-            }
-        }
-    }
-
-    /// Gives the window the picture of the camera preview, or takes it
-    /// away. Like the pictures of the streams it takes no turn.
-    fn show_preview(&self, model: &ShellModel, picture: Option<ImageData>) {
-        if self.options.apply == ApplyOn::Driver {
-            model.set_camera_preview_surface(picture);
-        } else {
-            *lock(&self.preview_surface) = Some(picture);
-            self.unapplied.store(true, Ordering::Release);
-            if let Some(wake) = &self.options.wake {
-                wake();
-            }
-        }
-    }
-
     /// How many samples of the diagnostics were taken since the core
     /// started.
     pub(super) fn diagnostics_samples(&self) -> u64 {
@@ -1439,25 +1410,6 @@ impl Shared {
         };
         self.diagnostics_samples.fetch_add(1, Ordering::AcqRel);
         lock(&self.diagnostics).record(sample)
-    }
-
-    /// Counts a picture `surface` has just drawn.
-    fn count_picture(&self, surface: &Surface) {
-        let counter = if surface.on_card() {
-            &self.pictures_on_card
-        } else {
-            &self.pictures_copied
-        };
-        counter.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// What became of the pictures of the streams on show so far.
-    pub(super) fn picture_counters(&self) -> PictureCounters {
-        PictureCounters {
-            copied: self.pictures_copied.load(Ordering::Relaxed),
-            on_card: self.pictures_on_card.load(Ordering::Relaxed),
-            undrawable: self.pictures_undrawable.load(Ordering::Relaxed),
-        }
     }
 
     /// Starts to watch a stream.
@@ -4252,12 +4204,14 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
             }
         }
         let mut gone = Vec::new();
+        let mut new_pictures = 0;
         for (index, entry) in drawn.iter_mut().enumerate() {
             match entry.surface.look() {
                 Look::Nothing => entry.quiet += 1,
                 look @ (Look::Drawn | Look::Remade) => {
                     entry.quiet = 0;
                     changed |= look == Look::Remade;
+                    new_pictures += 1;
                     shared.count_picture(&entry.surface);
                     lock(&shared.shown_counts)
                         .entry(entry.stream.stream)
@@ -4329,6 +4283,10 @@ pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
                     })
                     .collect(),
             );
+        }
+        // After the surfaces: a picture that made a new one is in it.
+        if new_pictures > 0 {
+            shared.announce_pictures(&model, new_pictures);
         }
         // Nothing on show: nothing looks until something comes on show.
         // Something on show whose pictures the engine does not have yet:

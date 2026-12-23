@@ -29,9 +29,9 @@ use crate::{
         MemberList, MentionPicker, MessageId, MusicHeard, MusicMenu, Onboarding, OpenList,
         PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop, PopOutPlace,
         Popup, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
-        SettingsPage, SharePicker, ShellState, StorageSettings, StreamSource, StreamView, Switcher,
-        TextChannel, Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu,
-        VoiceRoom, VoiceSettings, WayOut, emoji,
+        SettingsPage, SharePicker, ShellState, StorageSettings, StreamView, Switcher, TextChannel,
+        Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
+        VoiceSettings, WayOut, emoji,
     },
     theme::LightId,
 };
@@ -157,9 +157,6 @@ struct Signals {
     /// The diagnostics that are on show: a slice of its own, so that a
     /// sample a second draws the diagnostics again and nothing else.
     diagnostics: Signal<Diagnostics>,
-    /// The live pictures of the streams on show. Not part of the state: a
-    /// frame is not state ([`ShellModel::set_stream_surfaces`]).
-    stream_surfaces: Signal<Vec<StreamSurface>>,
     /// The small pictures of what the share dialog lists, while it is
     /// open. Not part of the state, like the live pictures of the
     /// streams ([`ShellModel::set_share_thumbnails`]).
@@ -211,38 +208,6 @@ pub enum KeyOutcome {
     Stays,
     /// Nothing is open that the key is for: it goes where it would go.
     Nothing,
-}
-
-/// Where the live picture of one stream is drawn: a picture of the toolkit
-/// whose pixels its owner replaces in place, frame by frame, without the
-/// view model hearing of it. The views know a stream by who shares it and
-/// what it is.
-#[derive(Clone)]
-pub struct StreamSurface {
-    /// Who shares the stream.
-    pub owner: UserId,
-    /// A screen or a camera.
-    pub source: StreamSource,
-    /// The picture. Two surfaces with the same picture are the same.
-    pub image: ImageData,
-}
-
-impl PartialEq for StreamSurface {
-    fn eq(&self, other: &Self) -> bool {
-        self.owner == other.owner
-            && self.source == other.source
-            && self.image.id() == other.image.id()
-    }
-}
-
-impl std::fmt::Debug for StreamSurface {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StreamSurface")
-            .field("owner", &self.owner)
-            .field("source", &self.source)
-            .field("size", &(self.image.width(), self.image.height()))
-            .finish_non_exhaustive()
-    }
 }
 
 /// The small picture of one source of the share dialog, and the icon of
@@ -507,6 +472,7 @@ struct Inner {
     /// How much of it was carried out ([`ShellModel::lets_go`]).
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
+    stream_pictures: stream_surfaces::StreamPictures,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -683,7 +649,6 @@ impl ShellModel {
             list_open: Signal::new(state.open_list.is_some()),
             open_list: Signal::new(state.open_list),
             diagnostics: Signal::new(state.diagnostics),
-            stream_surfaces: Signal::new(Vec::new()),
             share_thumbnails: Signal::new(Vec::new()),
             camera_preview_surface: Signal::new(None),
             camera_drag: Signal::new(None),
@@ -718,6 +683,7 @@ impl ShellModel {
                 let_go: Signal::new(0),
                 let_go_seen: AtomicU64::new(0),
                 updates: updates::UpdatesPlace::new(),
+                stream_pictures: stream_surfaces::StreamPictures::new(),
             }),
         }
     }
@@ -2123,35 +2089,6 @@ impl ShellModel {
 }
 
 impl ShellModel {
-    /// The live pictures of the streams on show, by themselves.
-    ///
-    /// A surface is not part of the state: its pixels change with every
-    /// frame of its stream, in place, and nothing here hears of it. This
-    /// is written when a stream comes on show or leaves, and when the size
-    /// of its picture changes, which makes a new picture; the views that
-    /// draw a stream are drawn again then, and only then. May be called
-    /// from any thread.
-    pub fn set_stream_surfaces(&self, surfaces: Vec<StreamSurface>) {
-        set_if_changed(&self.inner.signals.stream_surfaces, surfaces);
-    }
-
-    /// The live picture of a stream, when it has one. A view that reads it
-    /// is drawn again when the surfaces change.
-    pub fn stream_surface(&self, owner: UserId, source: StreamSource) -> Option<ImageData> {
-        self.inner.signals.stream_surfaces.with(|surfaces| {
-            surfaces
-                .iter()
-                .find(|surface| surface.owner == owner && surface.source == source)
-                .map(|surface| surface.image.clone())
-        })
-    }
-
-    /// The live pictures there are, as an owner of the state or a test
-    /// reads them: nothing follows this read.
-    pub fn stream_surfaces(&self) -> Vec<StreamSurface> {
-        self.inner.signals.stream_surfaces.get_untracked()
-    }
-
     /// The small pictures of what the share dialog lists, by themselves.
     ///
     /// Not part of the state: they are taken while the dialog is open,
@@ -2472,7 +2409,10 @@ impl ShellModel {
     }
 }
 
+mod stream_surfaces;
 mod updates;
+
+pub use self::stream_surfaces::StreamSurface;
 
 #[cfg(test)]
 mod apply_over_tests {
