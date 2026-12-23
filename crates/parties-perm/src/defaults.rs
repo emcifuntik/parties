@@ -96,8 +96,8 @@ pub const COMMUNITY_NEW_MEMBER_PERIOD_MS: u64 = 10 * 60 * 1000;
 pub struct ServerDefaults {
     /// The built-in role, position 0.
     pub everyone: RoleTemplate,
-    /// The Streamer role, position 1: higher video limits and no
-    /// permission of its own.
+    /// The Streamer role, position 1: the video limits it keeps when those
+    /// of `@everyone` are lowered, and no permission of its own.
     pub streamer: RoleTemplate,
     /// The Moderator role, position 2.
     pub moderator: RoleTemplate,
