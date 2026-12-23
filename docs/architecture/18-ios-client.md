@@ -2,9 +2,10 @@
 
 The plan for Phase 6 of [10](10-migration-plan.md): what is there, what is missing, and steps that can each be shown.
 Written on 2026-12-23 from the code and from documentation. Later that day the engine was built for iOS and a first
-window ran in the simulator ([spike 005](../spikes/005-ios-first-window.md)); nothing ran on an iPhone yet. "Seen" is
+window ran in the simulator ([spike 005](../spikes/005-ios-first-window.md)), and then the engine with a connection to
+a server ([spike 006](../spikes/006-ios-connection.md)); nothing ran on an iPhone yet. "Seen" is
 from our code or from the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "tried" is
-from the spike, "assumed" is none of them.
+from the spikes, "assumed" is none of them.
 
 The rules of the client stay: lurq draws every screen, the engine knows nothing of the window, and everything the user
 does is a `Command`.
@@ -20,7 +21,7 @@ does is a `Command`.
 | `parties-core` | Builds the system's video for Windows and macOS only; elsewhere a host with test patterns and the machine's codecs remains, which is enough to watch (seen). Builds for the simulator and for the device (tried) |
 | `parties-video` | No camera on iOS. The one of macOS is AVFoundation too, but its module sits beside ScreenCaptureKit and AppKit (seen) |
 | `parties-audio` | `cpal` has an iOS host, but on the RemoteIO unit, without echo cancellation, and it leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are written for macOS only (seen) |
-| `parties-store` | SQLite is bundled. The keystore answers "unsupported" on iOS (seen). The crate we use on macOS has a second store, `protected`, which is the only one for iOS and needs a signed application (read, its README) |
+| `parties-store` | SQLite is bundled. The keystore answers "unsupported" on iOS (seen). The crate we use on macOS has a second store, `protected`, which is the only one for iOS and needs a signed application (read, its README). It keeps the identity in the simulator (tried); it has to be asked for access after the first unlock, or a reconnect behind a locked screen may not sign in (assumed) |
 | `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen). Builds for the simulator, and its text is drawn (tried) |
 | `parties-desktop` | The composition (engine, database, feed of the window, cues, notifications) is in the desktop application and cannot be used by a phone (seen) |
 | C code | libopus through CMake, SQLite, OpenH264, `ring`. All of it builds with Xcode's SDK (tried) |
@@ -90,7 +91,7 @@ Each ends in something to look at. A step starts when the one before was shown.
 | # | Step | Shown by | Needs from the owner |
 |---|---|---|---|
 | 1 | **First window.** The library, the Xcode project, a lurq window with our theme and fixtures | A picture from the simulator, taken without its window; a report in `docs/spikes/` | Rust's iOS targets on the Mac, and leave to start a simulator. **Shown on 2026-12-23 with a probe; the library and the Xcode project are still to come** |
-| 2 | **A connection.** Keychain, data directory, engine; joins a party on a test server and lists its rooms | A picture, and the log of the server | Nothing new |
+| 2 | **A connection.** Keychain, data directory, engine; joins a party on a test server and lists its rooms | A picture, and the log of the server | Leave for a simulator and a test server. **Shown on 2026-12-23 with a probe; the Keychain is to be added to `parties-store`** |
 | 3 | **Voice.** The voice-processing unit; first in the simulator with silent devices, then on an iPhone | Two people hear each other; echo over the loudspeaker is judged by ear | An iPhone, the identifier and the profile; leave for the microphone |
 | 4 | **Voice in the background.** Locked screen, a phone call in between, headphones in and out, Wi-Fi to mobile data | An hour without a drop, from the log | Time with the phone |
 | 5 | **The phone layout**, drawn in Mazok in `design/parties-phone.mazok`: three directions for the main screens (tabs as in November; one party with voice as a sheet; room and chat together), then every screen of the chosen one. **The owner chose the tabs; their screens are drawn** | The drawings | A look at the screens |
