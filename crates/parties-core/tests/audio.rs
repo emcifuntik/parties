@@ -700,7 +700,6 @@ async fn the_microphone_test_plays_the_microphone_on_the_chosen_output() {
     assert_eq!(loudest(&devices, Duration::from_millis(500)).await, 0.0);
 }
 
-/// The sum of squares of what was played.
 /// Asks for the test sound and waits until it has been played. Returns
 /// the state while it played and what the output was given.
 async fn test_sound(devices: &VirtualBackend, audio: &mut AudioControl) -> (AudioState, Vec<f32>) {
@@ -746,7 +745,8 @@ async fn the_test_sound_plays_on_the_chosen_output_at_its_volume() {
     // sound plays, and the devices stay open after it.
     audio.update_settings(|settings| settings.output_volume = 1.0);
     audio.set_monitoring(true);
-    until(&mut audio, |state| state.input.active.is_some()).await;
+    let both = |state: &AudioState| state.input.active.is_some() && state.output.active.is_some();
+    until(&mut audio, both).await;
     let opened = devices.opened(Direction::Playback);
     let (playing, played) = test_sound(&devices, &mut audio).await;
     assert_eq!(
