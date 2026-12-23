@@ -166,6 +166,12 @@ Findings, numbered on:
 16. **Observed in the source:** a word being composed is taken as ordinary text, so it is not underlined, and an app sees it before the
     user confirms it. Autocorrection works on it all the same.
 17. **Assumed:** that other keyboards (Samsung's, SwiftKey, those for Chinese and Japanese) behave. None was tried.
+18. **Observed, on lurq 0.85.1 and winit as published:** typing works without a patch of winit. Its loop turns when the keyboard writes, and
+    lurq looks at the text then. Only the action key and the end of the activity are lost (finding 10). lurq's own phone demo runs so: its
+    glass, its inputs, the way to the background and back, and a turn were looked at.
+19. **Observed:** an application that targets Android 16 is not given the Back key, and the system ends its activity. With
+    `android:enableOnBackInvokedCallback="false"` in the manifest the key arrives and lurq goes back by itself.
+20. **Observed:** the insets need `android-activity` 0.6.2. winit 0.30 takes 0.6.1 too, where they are missing and lurq does not build.
 
 ## Measurements
 
@@ -186,7 +192,7 @@ Findings, numbered on:
 
 ## Issues observed
 
-Findings 10 to 17.
+Findings 10 to 20.
 
 ## What this settles
 

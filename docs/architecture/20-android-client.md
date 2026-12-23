@@ -56,7 +56,20 @@ The choices:
 | A window in Kotlin on top of the engine | Every screen a second time, with its own faults, for one system. It breaks the rule of one UI layer | Not needed: steps 1 and 2 showed that lurq can do it |
 
 The decision was to fall after step 2: a window that opens, comes back from the background and takes Cyrillic from a software keyboard.
-The emulator shows all three, so the first choice stays proposed. **The owner has not decided yet.**
+The emulator shows all three. **Decided by the owner (2026-12-23): the support goes to lurq as pull requests**, so the first choice it
+is. What lurq's repository says about it (read the same day): Android is outside its plan for now, by its author's decision, so the
+pull requests are an offer and he may refuse them.
+
+| Pull request to lurq | What it has |
+|---|---|
+| Emoji kept as graphs of shapes | For every system, with tests; it stands by itself |
+| A window in an activity of Android | Start, surface, safe area, fonts, a page of documentation, and lurq's phone demo as a Gradle project |
+| Typing | The software keyboard; on top of the second |
+
+winit is changed by others already: pull requests are open there for the end of the activity (rust-windowing/winit#4752), the text
+of the keyboard (rust-windowing/winit#4736) and its action key (rust-windowing/winit#4801), for the next version and not for 0.30. Until
+then the application hangs when the system ends its activity, and "Send" on the keyboard does nothing. Typing itself does not wait for
+winit.
 
 ## 4. How it is put together
 
@@ -137,8 +150,8 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 | 3 | The oldest Android | Android 10 (API 29): 96.6 % of the devices (read, October 2026). Android 8 would add 2.6 % |
 | 4 | The way to people | An APK in the release first, Google Play after it |
 | 5 | What version one can do with pictures | Watch only, as on the iPhone |
-| 6 | May lurq's author be asked about Android, and may our shell be offered to him? | Yes: steps 1 and 2 have something to show |
-| 7 | Is the window lurq's, with the shell of section 3, and may the patches of lurq and winit be kept in the repository until their authors take them? | Yes. Step 3 needs it as soon as `apps/parties-android` is made |
+| 6 | May lurq's author be asked about Android, and may our shell be offered to him? | **Answered 2026-12-23: yes, as pull requests** |
+| 7 | What do we build on until lurq and winit have released it? | Our fork of lurq by commit in `Cargo.toml`, and the patch of winit beside it. Step 3 needs an answer |
 
 ## 9. Risks
 

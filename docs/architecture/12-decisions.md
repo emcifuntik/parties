@@ -995,12 +995,13 @@ corrected with a new version of both.
 **Decided by the owner (2026-12-23):** there will be a client for Android, beside the ones for iOS and Linux. This changes the
 non-goals of [02](02-target-architecture.md) section 1.
 
-**Proposed, and not agreed yet:** the window stays lurq's, with an Android shell that we write and offer upstream; voice, chat and
-watching streams in version one; Android 10 and later; an APK in the release before Google Play. Steps, reasons and questions are in
-[20](20-android-client.md).
+**Decided by the owner (2026-12-23):** the window stays lurq's, and the support of Android that it lacks goes to lurq as pull requests.
+
+**Proposed, and not agreed yet:** voice, chat and watching streams in version one; Android 10 and later; an APK in the release before
+Google Play. Steps, reasons and questions are in [20](20-android-client.md).
 
 **State:** the engine builds for Android, and the window runs in an emulator on a patched lurq and winit
-([spike 003](../spikes/003-lurq-on-android.md)). Text of the software keyboard does not arrive yet; no phone was tried.
+([spike 003](../spikes/003-lurq-on-android.md)). It takes text from a software keyboard there; no phone was tried.
 **Costs:** lurq does not support Android, so its shell there is ours to write and to keep.
 
 ## 2. Questions for the project owner
