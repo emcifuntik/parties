@@ -96,6 +96,34 @@ None. This is what the virtual displays showed.
 Pictures: [the window under X11](assets/004/window-x11.png); [the same text at 125%](assets/004/scale-125.png), XWayland above,
 Wayland below.
 
+## The client itself, later the same day
+
+The change of step L2 of [19](../architecture/19-linux-client.md) on commit `7a9535a`: a debug build, on the same kind of virtual
+displays, against a server built from the same source on the loopback interface. The devices were silent, the video a test pattern.
+
+```sh
+PARTIES_PORT=27801 PARTIES_PUBLIC_ADDRESS=127.0.0.1 parties-server --data-dir srv &
+DISPLAY=:21 parties --data-dir d1 --keystore file --audio none --video none --no-hotkeys &
+```
+
+| Check, each seen once | Result |
+|---|---|
+| Opens under X11 and under Wayland (weston), draws the first-run page | pass |
+| Ends by itself when its window is closed, exit code 0 | pass, under X11 |
+| A second start with the same data directory hands over and ends | pass |
+| Makes an identity, joins with a join code, sends a message, enters a voice room | pass, under X11 |
+| Copied text reaches another program: the button "Copy", and Ctrl+C in the message field | pass, under X11: finding 7 is mended |
+| Typing under a Russian layout, one key every 40 ms or so | pass |
+| "Save as file" without a portal | nothing happens and nothing is said; the client goes on |
+| Two clients: one shares a test pattern of 720p, the other watches ([picture](assets/004/client-stream.png)) | pass: 30 frames a second, H.264 in software, no frame lost, shown from memory |
+| Processor at rest on the first-run page | under 10 ms in 5 s, in both |
+
+Not checked: sound, real capture, a real graphics card, a real desktop, freezing of the client itself under Wayland (only the small
+window was put out of sight there), and the keystore, which Linux has none of yet.
+
+`xdotool type` lost Cyrillic letters in the client when it typed fast. It changes the layout for each letter; with a real Russian layout
+nothing was lost. The first-run page speaks of "Windows Hello" on Linux too.
+
 ## Issues observed
 
 - WSL mounts the folder of the X sockets read-only, so sway could not start XWayland. A mount namespace of its own solved it.

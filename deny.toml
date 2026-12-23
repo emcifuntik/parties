@@ -50,14 +50,6 @@ allow = ["BSL-1.0"]
 name = "to_method"
 allow = ["CC0-1.0"]
 
-[[licenses.exceptions]]
-name = "target-lexicon"
-allow = ["Apache-2.0 WITH LLVM-exception"]
-
-[[licenses.exceptions]]
-name = "option-ext"
-allow = ["MPL-2.0"]
-
 [bans]
 # Two versions of a crate are a matter of size, not of safety.
 multiple-versions = "allow"

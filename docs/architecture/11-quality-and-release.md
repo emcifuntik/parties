@@ -20,7 +20,9 @@ document sets the bar for that.
 | iOS | Build check for device and simulator targets | Does not compile |
 | Docs | Link check on `docs/` | Broken link |
 
-CI runs the whole suite on every platform it can.
+CI runs the whole suite on every platform it can. On Linux that is all but
+the runner of the end-to-end tests and the installer of Windows; the client
+is in it, although it is not released there ([19](19-linux-client.md)).
 
 On the machine of a developer or an agent the gate is
 `scripts/gate.ps1`: limits, formatting and lints of the packages a change

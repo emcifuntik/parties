@@ -1,14 +1,16 @@
 # 19 — The Linux desktop client
 
 > Status: plan, 2026-12-23. The owner asked for the client (D-44); everything else here is proposed.
-> The window was tried on virtual displays in Linux ([spike 004](../spikes/004-lurq-on-linux.md)); nothing else here was run
-> there. "Read" is from sources on disk, "run" says what ran, "reported" is from the web, "assumed" is neither.
+> The window was tried on virtual displays in Linux ([spike 004](../spikes/004-lurq-on-linux.md)). The client compiles there
+> (section 3) and was tried there on such displays, with silent devices and test patterns. "Read" is from sources on disk, "run" says what ran,
+> "reported" is from the web, "assumed" is neither.
 
 ## 1. In short
 
 - The engine and everything below it already build for Linux, because `partiesctl` stands on them: the packages of the
   server were built and tried on x86-64 and arm64 ([11](11-quality-and-release.md) section 5.3).
-- `parties-desktop` cannot compile for Linux today (section 3). What stands in the way is small.
+- `parties-desktop` compiles for Linux since 2026-12-23 (section 3), without the services Linux has no code for. Without a
+  keystore only a trial starts (section 2).
 - lurq says "Linux is not supported", and yet our window opens, draws and takes input there (run). On Wayland it cannot be
   hidden or placed, and freezes while nobody sees it. Under X11, XWayland included, it works, apart from copying text.
 - So the window runs under X11 first, with two small mends of our own and no patch of lurq (section 4).
@@ -28,12 +30,17 @@ Read, unless it says otherwise.
 | `parties-encdec` | OpenH264 both ways, `rav1d` for AV1. No H.265 at all, no AV1 encoder | A hardware backend; an own entry in `Platform` instead of `Other` |
 | `parties-nvcodec` | Compiles; `Library::open` answers `UnsupportedPlatform`, and frames come in as Direct3D 11 textures only | The names of the Linux libraries, `dlopen`, frames through CUDA |
 | `parties-amf` | Compiles as a stub | Nothing planned: section 5.4 |
-| `parties-ui` | Left out of the Linux job, never compiled there | A font family of its own, a card for decoded pictures, texts that name things of Windows |
-| `parties-desktop` | Left out as well | Section 3 |
+| `parties-ui` | Compiles; in the Ubuntu job of `rust.yml` | A font family of its own, a card for decoded pictures, texts that name things of Windows |
+| `parties-desktop` | Compiles; in that job too. The clipboard and the file dialogs are there | The services below |
 | `parties-update` | `PLATFORM` is "other", so no update is ever offered | A platform name and an installer: section 6 |
 | `parties-setup` | Windows only, stays so | — |
 
-The services of `parties-desktop` (`src/os/mod.rs`) have a branch for other systems, which answers `Unsupported`:
+What `parties-desktop` has for Linux is in `src/os/linux`: the clipboard (section 4.1), and a tray that answers `Unsupported`,
+so that a close of the window quits. The file dialogs are those of the portal, or of `zenity` where there is none. The
+other services answer `Unsupported` or nothing in `src/os/mod.rs`, and the client goes on.
+
+**The keystore is the exception.** Without one `Shell::start` fails, and the client ends with "there is no keystore for this
+platform" (run). Until step L3 brings one it starts only for a trial, with `--keystore file`, which a debug build alone allows.
 
 | Service | Proposed on Linux |
 |---|---|
@@ -48,16 +55,23 @@ The services of `parties-desktop` (`src/os/mod.rs`) have a branch for other syst
 | Passkeys, hardware keys | None at first; the window says so already |
 | Light and dark | lurq cannot tell on Linux. The portal `Settings` can |
 
-## 3. Why the client does not compile yet
+## 3. What kept the client from compiling
 
-- `ab_glyph` 0.2.32 in our lock file does not compile beside `owned_ttf_parser` 0.25.3 (run). `ab_glyph` 0.2.33 does. Only
-  Linux builds them. With it `parties-ui` compiles unchanged.
-- `rfd` (file dialogs) is taken without its default features. On Linux it then compiles its portal code without the crate
-  that code needs. It wants the feature `xdg-portal`, for Linux alone.
-- `tray-icon` brings GTK 3 and `libappindicator` (run: `cargo tree --target x86_64-unknown-linux-gnu -p parties-desktop`).
-  It needs a GTK event loop on the thread of the window, where winit runs its own. It should not be built on Linux, which
-  also ends a licence exception of D-18 (`option-ext`).
-- What else the compiler finds in `parties-desktop` is not known: the trial built `parties-ui` only.
+Three dependencies, and nothing in our own code. What was done:
+
+- `ab_glyph` is 0.2.33 in our lock file: 0.2.32 does not compile beside `owned_ttf_parser` 0.25.3. Only Linux builds them.
+- `rfd` (file dialogs) has the features `xdg-portal` and `tokio`, for Linux alone. Without them it compiles its portal code
+  without the crate that code needs. The other runtime it offers, `async-std`, is discontinued. The shell opens dialogs from
+  the blocking threads of its own runtime, so the one `rfd` needs is there.
+- `tray-icon` is not built for Linux. It brings GTK 3 and `libappindicator` and needs a GTK event loop on the thread of the
+  window, where winit runs its own. With it went two licence exceptions of D-18 (`option-ext`, `target-lexicon`).
+
+**Run (2026-12-23, Ubuntu 24.04 in WSL 2):** clippy over all targets of `parties-ui` and `parties-desktop`, and the tests of the
+system services, of the one client per data directory, of the paths and of the command line. A dialog on a session bus
+without a portal chose nothing, and a text copied under Xvfb through another clipboard of the process stayed. Two clients in
+virtual displays joined a server, wrote, entered a voice room and watched a test pattern
+([spike 004](../spikes/004-lurq-on-linux.md)). The other
+tests of both packages have not run on Linux: GitHub runs them after the push.
 
 ## 4. lurq on Linux
 
@@ -78,7 +92,7 @@ Hiding, the place of the window, staying above others under X11, and the last ro
 | Files dropped into the window | Yes | **No**: winit sends no such event |
 | Moving and resizing a window without a frame | Yes | Yes |
 | Knowing that nobody can see the window | Yes, when fully covered | Never told |
-| Copy and paste | Pastes; **copied text is lost at once** | Only through XWayland |
+| Copy and paste | Yes; without our mend copied text is lost at once | Only through XWayland |
 | Sharp at 125% | Yes in an X11 session, blurred under XWayland | Yes |
 | Going on while nobody sees the window | Yes | **No**: the interface freezes, see below |
 
@@ -88,10 +102,11 @@ later (L7). Rounded corners are not made by the system.
 
 **The freeze (run):** on Wayland a compositor takes no frames of a window that is minimised or on another workspace. The driver
 then waits inside `present`, on the thread of the interface, for as long as that lasts. The present mode `Mailbox`, which lurq
-lets us choose, ended that with Mesa's software driver. Real drivers were not tried.
+lets us choose, ended that with Mesa's software driver. Real drivers were not tried. The client asks for it on Linux
+(`crates/parties-ui/src/window.rs`).
 
 **The clipboard (run):** lurq opens a clipboard for each copy and closes it, and under X11 the text goes with it. The client
-keeps one open of its own on Linux.
+keeps one open of its own on Linux for as long as it runs (`src/os/linux/clipboard.rs`), and copies through it.
 
 ### 4.2 What this suggests
 
@@ -165,7 +180,7 @@ Each ends with something to show, and each piece goes through `/dev-loop`.
 | # | Step | What is shown |
 |---|---|---|
 | L1 | Trial of lurq: **done** | [Spike 004](../spikes/004-lurq-on-linux.md) |
-| L2 | The client compiles; `rust.yml` compiles `parties-ui` and `parties-desktop` on Ubuntu | A green job, and the client against test patterns and silent devices in a virtual display |
+| L2 | The client compiles: **done** and tried in a virtual display; not run on GitHub yet; `rust.yml` compiles `parties-ui` and `parties-desktop` on Ubuntu | A green job, and the client against test patterns and silent devices in a virtual display |
 | L3 | Shell and voice: tray, keystore, notifications, links, start at sign-in, one client, shortcuts, sound | Two clients talk, one of them on a real Linux desktop |
 | L4 | AppImage, `.deb` and `.rpm`, not published | Installed and removed on clean systems of each family |
 | L5 | Watching streams, from memory | A stream of Windows seen on Linux, with processor use measured |

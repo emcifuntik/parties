@@ -74,11 +74,12 @@ jobs:
           # when those of Apple's own have none for hours.
           - os: macos-15-intel
             packages: --workspace --exclude parties-setup
-          # The client targets Windows, macOS and iOS; the server targets
-          # Windows and Linux. Linux therefore skips the client and what
-          # drives it; the fuzz targets of the server have their own step.
+          # The client compiles for Linux and is not released there yet
+          # (docs/architecture/19-linux-client.md). What drives it needs a
+          # desktop and is left out, and so is its installer for Windows;
+          # the fuzz targets of the server have their own step.
           - os: ubuntu-latest
-            packages: --workspace --exclude parties-ui --exclude parties-desktop --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
+            packages: --workspace --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -90,12 +91,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      # `partiesctl` plays sound through ALSA.
+      # `partiesctl` and the client play sound through ALSA; the AV1 decoder
+      # of the client has parts in assembly.
       - name: Libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake libasound2-dev pkg-config
+          sudo apt-get install -y --no-install-recommends cmake libasound2-dev nasm pkg-config
       - run: rustup show
       # The dependencies are compiled once for a Cargo.lock and kept in the
       # packages of the repository. Without them the build only takes longer.
@@ -106,7 +108,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .github/scripts/deps-cache.sh pull ${{ matrix.os }}
-      # The assembly of the AV1 decoder, on x86 only.
+      # The assembly of the AV1 decoder, on x86 only. Linux has it already.
       - name: Assembler
         if: matrix.os == 'macos-15-intel'
         run: brew install nasm

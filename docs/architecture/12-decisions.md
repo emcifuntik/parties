@@ -420,15 +420,17 @@ to be cleared with the rest.
 Recorded exceptions to the allow-list of
 [11](11-quality-and-release.md) section 4, found on 2026-12-22 in the
 licence fields of the locked dependencies; `deny.toml` names the same ones
-and nothing else. The first three rows are permissive, as this decision
-asks; the last is **for the owner to confirm**:
+and nothing else. All are permissive, as this decision asks:
 
 | Crate | Licence | Where |
 |---|---|---|
 | `clipboard-win`, `error-code` | BSL-1.0 | The clipboard of the Windows client |
 | `to_method` | CC0-1.0 | `rav1d`, the AV1 decoder of the client |
-| `target-lexicon` | Apache-2.0 WITH LLVM-exception | Only while building the client on Linux, which is not shipped |
-| `option-ext` | MPL-2.0 (weak copyleft, for changes of its own files) | `tray-icon` on Linux only: a client that is not shipped |
+
+Two more, `option-ext` (MPL-2.0) and `target-lexicon` (Apache-2.0 WITH
+LLVM-exception), came with `tray-icon` on Linux only. They went on
+2026-12-23, when it was no longer built there
+([19](19-linux-client.md) section 3).
 
 Every package carries the licence texts of what is in it, and each program
 has a bill of materials: [11](11-quality-and-release.md) section 5.4. What
@@ -1006,7 +1008,9 @@ shortcuts, x86-64 only, and an AppImage with updates from Depot beside a `.deb` 
 [19](19-linux-client.md).
 
 **State:** surveyed. The window was tried on virtual displays ([spike 004](../spikes/004-lurq-on-linux.md)): it works under X11
-and XWayland apart from copying text, and has gaps under Wayland. No client has run on Linux.
+and XWayland apart from copying text, and has gaps under Wayland. The client compiles for Linux since the same day and
+keeps copied text. Two clients were tried on virtual displays: chat, a voice room and a test pattern. It is not released there, and
+starts only for a trial while there is no keystore.
 **Costs:** lurq does not support Linux, so faults of its window there are ours to find and to mend.
 
 ## 2. Questions for the project owner
