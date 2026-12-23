@@ -207,11 +207,25 @@ fn a_command_line_that_is_not_one_does_nothing() {
         &["licences", "--out", "dist"],
         &["licences", "server"],
         &["licences", "toaster", "--out", "dist"],
+        &["take-back", "feed"],
+        &["take-back", "--secret", "key"],
+        &["plan", "--version", "2.0.1", "--channel", "beta", "feed"],
         &["verify", "feed"],
         &["verify", "feed", "--key", "00"],
     ] {
         assert!(read(args).is_err(), "{args:?}");
     }
+}
+
+#[test]
+fn the_release_key_may_come_from_the_standard_input() {
+    assert_eq!(
+        read(&["take-back", "--secret", "-", "feed"]),
+        Ok(Command::TakeBack {
+            secret: "-".into(),
+            folder: "feed".into(),
+        })
+    );
 }
 
 #[test]

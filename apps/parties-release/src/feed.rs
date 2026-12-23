@@ -51,13 +51,25 @@ impl Terms {
         if self.channels.is_empty() {
             return Err(ReleaseError::refused("name a channel"));
         }
-        if self.channels.contains(&Channel::Stable) && !version.pre.is_empty() {
-            return Err(ReleaseError::refused(format!(
-                "{version} is a test version: it does not go to the stable channel"
-            )));
-        }
-        Ok(())
+        self.channels
+            .iter()
+            .try_for_each(|channel| check_channel(channel, version))
     }
+}
+
+/// Whether `version` may go to `channel` at all.
+pub(crate) fn check_channel(channel: &Channel, version: &Version) -> Result<(), ReleaseError> {
+    if *channel == Channel::Stable && !version.pre.is_empty() {
+        return Err(ReleaseError::refused(format!(
+            "{version} is a test version: it does not go to the stable channel"
+        )));
+    }
+    Ok(())
+}
+
+/// Reads a share of the users in percent.
+pub(crate) fn parse_rollout(text: &str) -> Option<u8> {
+    text.parse().ok().filter(|percent| *percent <= 100)
 }
 
 /// The size and the digest of a file.
@@ -141,14 +153,8 @@ pub fn sign(
     let mut sealed = Vec::new();
     for channel in &terms.channels {
         let path = manifest_path(out, channel)?;
-        if let Some(earlier) = signed_before(&path, &secret.public())?
-            && earlier > signed
-        {
-            return Err(ReleaseError::refused(format!(
-                "{} was signed at {earlier}, and the clock of this machine says {signed}: \
-                 clients would refuse the new one",
-                path.display()
-            )));
+        if let Some(earlier) = signed_before(&path, &secret.public())? {
+            check_order(&path, earlier, signed)?;
         }
         let manifest = Manifest {
             channel: channel.clone(),
@@ -174,6 +180,59 @@ pub fn sign(
     // What a client will be told, read the way a client reads it.
     signed_packages(&secret.public(), out)?;
     Ok(written)
+}
+
+/// Takes back what is out: signs every manifest in the feed at `folder` again,
+/// so that its release is offered to nobody. That needs the manifests alone:
+/// whatever became of the packages, it can be done. Returns the manifests.
+///
+/// # Errors
+///
+/// A [`ReleaseError`]; no manifest was changed then.
+pub fn take_back(
+    secret: &ReleaseSecret,
+    signed: SignedAt,
+    folder: &Path,
+) -> Result<Vec<PathBuf>, ReleaseError> {
+    let mut sealed = Vec::new();
+    for channel in channels_in(folder)? {
+        let path = manifest_path(folder, &channel)?;
+        let Some(manifest) = read_manifest(folder, &channel, &secret.public())? else {
+            continue;
+        };
+        check_order(&path, manifest.signed, signed)?;
+        let manifest = Manifest {
+            signed,
+            rollout: 0,
+            ..manifest
+        };
+        let bytes = manifest
+            .seal(secret)
+            .map_err(|error| ReleaseError::refused(error.to_string()))?;
+        sealed.push((path, bytes));
+    }
+    if sealed.is_empty() {
+        return Err(no_manifest(folder));
+    }
+    let mut written = Vec::new();
+    for (path, bytes) in sealed {
+        fs::write(&path, bytes).map_err(file(&path))?;
+        written.push(path);
+    }
+    Ok(written)
+}
+
+/// Refuses to sign at `signed` over the manifest at `path`, which was signed
+/// at `earlier`, when that is later.
+fn check_order(path: &Path, earlier: SignedAt, signed: SignedAt) -> Result<(), ReleaseError> {
+    if earlier > signed {
+        return Err(ReleaseError::refused(format!(
+            "{} was signed at {earlier}, and the clock of this machine says {signed}: \
+             clients would refuse the new one",
+            path.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Where the manifest of `channel` is in the feed at `folder`.
@@ -222,6 +281,44 @@ fn signed_before(path: &Path, key: &ReleaseKey) -> Result<Option<SignedAt>, Rele
     Ok(Manifest::open(&bytes, key)
         .ok()
         .map(|manifest| manifest.signed))
+}
+
+/// The manifest of `channel` in the feed at `folder`, checked as a client
+/// checks it. `None` when there is none.
+pub(crate) fn read_manifest(
+    folder: &Path,
+    channel: &Channel,
+    key: &ReleaseKey,
+) -> Result<Option<Manifest>, ReleaseError> {
+    let path = manifest_path(folder, channel)?;
+    let length = match fs::metadata(&path) {
+        Ok(known) => known.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(file(&path)(error)),
+    };
+    if length > MAX_MANIFEST_LEN {
+        return Err(ReleaseError::refused(format!(
+            "{} is too long for a manifest",
+            path.display()
+        )));
+    }
+    let bytes = fs::read(&path).map_err(file(&path))?;
+    let manifest = Manifest::open(&bytes, key)
+        .map_err(|error| ReleaseError::refused(format!("{}: {error}", path.display())))?;
+    if manifest.channel != *channel {
+        return Err(ReleaseError::refused(format!(
+            "{} is the manifest of another channel",
+            path.display()
+        )));
+    }
+    Ok(Some(manifest))
+}
+
+fn no_manifest(folder: &Path) -> ReleaseError {
+    ReleaseError::refused(format!(
+        "{} holds no folder of a channel with a manifest",
+        folder.display()
+    ))
 }
 
 /// The channels of the feed in `folder`: its folders with a manifest, in
@@ -278,23 +375,9 @@ struct SignedPackage {
 fn signed_packages(key: &ReleaseKey, folder: &Path) -> Result<Vec<SignedPackage>, ReleaseError> {
     let mut found = Vec::new();
     for channel in channels_in(folder)? {
-        let path = manifest_path(folder, &channel)?;
-        let length = fs::metadata(&path).map_err(file(&path))?.len();
-        if length > MAX_MANIFEST_LEN {
-            return Err(ReleaseError::refused(format!(
-                "{} is too long for a manifest",
-                path.display()
-            )));
-        }
-        let bytes = fs::read(&path).map_err(file(&path))?;
-        let manifest = Manifest::open(&bytes, key)
-            .map_err(|error| ReleaseError::refused(format!("{}: {error}", path.display())))?;
-        if manifest.channel != channel {
-            return Err(ReleaseError::refused(format!(
-                "{} is the manifest of another channel",
-                path.display()
-            )));
-        }
+        let Some(manifest) = read_manifest(folder, &channel, key)? else {
+            continue;
+        };
         for package in &manifest.packages {
             let path = place(folder, FeedFile::Package(&channel, &package.name))?;
             let (size, sha256) = measure(&path)?;
@@ -322,10 +405,7 @@ fn signed_packages(key: &ReleaseKey, folder: &Path) -> Result<Vec<SignedPackage>
         }
     }
     if found.is_empty() {
-        return Err(ReleaseError::refused(format!(
-            "{} holds no folder of a channel with a manifest",
-            folder.display()
-        )));
+        return Err(no_manifest(folder));
     }
     Ok(found)
 }

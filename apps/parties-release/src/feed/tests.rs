@@ -344,3 +344,54 @@ fn whatever_got_out_can_be_taken_back() {
         world.sign(&["mixer"], 100, &[right]).expect("signed");
     }
 }
+
+#[test]
+fn a_release_is_taken_back_without_its_packages() {
+    let world = World::new();
+    let package = world.package("Parties-2.0.1-windows-x86_64-setup.exe");
+    let written = world
+        .sign(&["stable", "beta"], 100, &[package])
+        .expect("signed");
+    for channel in ["stable", "beta"] {
+        let folder = world.out().join(channel);
+        fs::remove_file(folder.join("Parties-2.0.1-windows-x86_64-setup.exe")).expect("gone");
+    }
+    let read = |path: &PathBuf| {
+        let sealed = fs::read(path).expect("there");
+        Manifest::open(&sealed, &world.secret.public()).expect("signed")
+    };
+    let before: Vec<Manifest> = written.iter().map(read).collect();
+    let at = |signed| SignedAt::parse(signed).expect("a moment");
+
+    // A clock that is behind: clients would not hear of it.
+    let refused = take_back(&world.secret, at("2026-12-22T10:20:29Z"), &world.out());
+    let refused = refused.expect_err("refused").to_string();
+    assert!(refused.contains("clock"), "{refused}");
+    assert_eq!(written.iter().map(read).collect::<Vec<_>>(), before);
+
+    let signed = at("2026-12-23T08:00:00Z");
+    let again = take_back(&world.secret, signed, &world.out()).expect("taken back");
+    assert_eq!(again.len(), 2);
+    for (path, before) in written.iter().zip(before) {
+        let expected = Manifest {
+            signed,
+            rollout: 0,
+            ..before
+        };
+        assert_eq!(read(path), expected);
+    }
+}
+
+#[test]
+fn nothing_is_taken_back_that_is_not_ours() {
+    let world = World::new();
+    let signed = SignedAt::parse("2026-12-23T08:00:00Z").expect("a moment");
+    fs::create_dir_all(world.out()).expect("made");
+    assert!(take_back(&world.secret, signed, &world.out()).is_err());
+    let package = world.package("Parties-2.0.1-windows-x86_64-setup.exe");
+    let written = world.sign(&["beta"], 100, &[package]).expect("signed");
+    let before = fs::read(&written[0]).expect("there");
+    let other = ReleaseSecret::generate().expect("a key");
+    assert!(take_back(&other, signed, &world.out()).is_err());
+    assert_eq!(fs::read(&written[0]).expect("there"), before);
+}

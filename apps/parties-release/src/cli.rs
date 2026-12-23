@@ -9,94 +9,13 @@ use parties_update::{Channel, ReleaseKey, SignedAt};
 use crate::feed::Terms;
 use crate::licences::{self, Product};
 use crate::macos::Notary;
+use crate::plan::{Wish, plan};
 use crate::windows::Order;
 use crate::{ReleaseError, feed, key, macos, windows};
 
-/// What `parties-release` says about itself.
-pub const HELP: &str = "\
-Makes a release of the Parties client.
+mod help;
 
-  parties-release keygen <FILE>
-      Make the release key and write it into the new file FILE. Do it once,
-      on an offline machine or medium, and keep a second copy: without the
-      key no client can be updated. Only its public half is printed.
-
-  parties-release public-key <FILE>
-      Print the public half of the release key in FILE.
-
-  parties-release windows --out <DIR> --feed <URL> --key <HEX>
-                          [--channel <NAME>]
-                          [--sign-with <PROGRAM> [--publisher <NAME>]]
-  parties-release windows --out <DIR> --without-updates
-                          [--sign-with <PROGRAM>]
-      Build the Windows installer of the version in the workspace.
-        --feed       The https:// folder the client looks for updates in
-        --key        The public release key the client trusts
-        --channel    The channel the client is made for, `stable` if none is
-                     named: `stable`, `beta` or the name of a feature. It is
-                     what a client follows whose user chose nothing
-        --sign-with  A program that signs the executable it is called with
-        --publisher  The name in that certificate; the client then installs
-                     nothing that is signed by another
-
-  parties-release windows-programs --out <DIR> --feed <URL> --key <HEX>
-                                   [--channel <NAME>] [--publisher <NAME>]
-  parties-release windows-programs --out <DIR> --without-updates
-  parties-release windows-installer --programs <DIR> --out <DIR>
-                                    [--publisher <NAME>]
-      The same in two parts, for a build that signs on another machine: the
-      first puts what the installer is made of into DIR, the second packs it.
-      Sign the .exe files of the first in between, and the installer after the
-      second. With --publisher the second takes only what that name signed.
-
-  parties-release macos-app --binary <FILE> --out <DIR>
-                            [--sign-with <IDENTITY>] [--do-not-start]
-      Put the built client FILE into the bundle Parties.app in DIR and sign
-      it: with an identity of the keychain, or for this machine only.
-        --do-not-start  Do not ask the client for its version, for a machine
-                        where it must not run beside the key. Ask it where it
-                        was built: `parties --version`
-
-  parties-release macos-image --binary <FILE> --out <DIR>
-                              [--sign-with <IDENTITY>
-                               [--notarise-with <PROFILE>
-                                [--keychain <FILE>]]]
-                              [--do-not-start]
-      The same, and the disk image people download beside it. Both say first
-      which channel the client was made for: that is decided when it is built,
-      by PARTIES_UPDATE_FEED, _KEY and _CHANNEL.
-        --notarise-with  Have Apple look at the image, with the credentials
-                         that `xcrun notarytool store-credentials <PROFILE>`
-                         put into the keychain
-        --keychain       The keychain that has them, if not the usual one
-
-  parties-release licences <client|server> --out <DIR> [--target <TRIPLE>]
-      Write what a package has to say about the work of other people:
-      THIRD-PARTY-NOTICES.txt with the licences of all of it, and a software
-      bill of materials (CycloneDX) for each program. It fails, and names
-      the crate, when a licence has no text. The target is this machine's
-      unless another is named. The command `windows` does this by itself.
-
-  parties-release manifest --secret <FILE> --out <DIR>
-                           --channel <NAME> [--channel ...] --data <NUMBER>
-                           [--rollout <PERCENT>] <PACKAGE>...
-      Sign a release: write its manifest into the folder of each channel in
-      DIR, with the packages beside it. A release for everybody goes to
-      `stable` and `beta`; any other name is a feature, whose client is made
-      for it (`windows --channel`) and goes there alone. A package says what
-      its client was made for, and one that was made for another channel is
-      refused. Run it again with another percentage to offer it to more
-      users. 0 stops it, whatever its packages were made for. The manifest
-      carries the time of this machine's clock, and clients refuse one that
-      is older than another they saw: the clock must be right.
-        --data  The version of the data the client opens, as
-                `parties --data-version` prints it. Nobody whose data is
-                newer is offered the release
-
-  parties-release verify --key <HEX> <DIR>
-      Check a feed on the disk the way a client will, and that every package
-      was made for the channel it is on.
-";
+pub use help::HELP;
 
 /// What was asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +65,22 @@ pub enum Command {
         terms: Terms,
         /// The packages.
         packages: Vec<PathBuf>,
+    },
+    /// `take-back`.
+    TakeBack {
+        /// The file of the release key.
+        secret: PathBuf,
+        /// The folder of the feed.
+        folder: PathBuf,
+    },
+    /// `plan`.
+    Plan {
+        /// The public release key.
+        key: ReleaseKey,
+        /// What was asked for, not judged yet.
+        wish: Wish,
+        /// The folder with the manifests that are out.
+        folder: PathBuf,
     },
     /// `verify`.
     Verify {
@@ -254,6 +189,15 @@ impl Given {
     }
 }
 
+/// The public release key out of the option `--key`.
+fn public_key(given: &mut Given) -> Result<ReleaseKey, CliError> {
+    let key = given.text("--key")?;
+    key.and_then(|text| ReleaseKey::parse(&text)).map_or_else(
+        || wrong("--key is the public release key of 64 hexadecimal digits"),
+        Ok,
+    )
+}
+
 /// Where a release goes, and to whom, out of the options of `manifest`.
 fn terms(given: &mut Given) -> Result<Terms, CliError> {
     let mut channels = Vec::new();
@@ -276,9 +220,9 @@ fn terms(given: &mut Given) -> Result<Terms, CliError> {
     };
     let rollout = match given.text("--rollout")? {
         None => 100,
-        Some(text) => match text.parse() {
-            Ok(percent) if percent <= 100 => percent,
-            _ => return wrong("--rollout is a number from 0 to 100"),
+        Some(text) => match feed::parse_rollout(&text) {
+            Some(percent) => percent,
+            None => return wrong("--rollout is a number from 0 to 100"),
         },
     };
     Ok(Terms {
@@ -400,20 +344,41 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliErr
                 packages: given.rest,
             }
         }
+        "take-back" => {
+            let mut given = Given::read(args, &["--secret"], &[])?;
+            Command::TakeBack {
+                secret: given.needed("--secret")?,
+                folder: given.only("folder")?,
+            }
+        }
+        "plan" => {
+            let known = &["--key", "--version", "--channel", "--rollout"];
+            let mut given = Given::read(args, known, &[])?;
+            Command::Plan {
+                key: public_key(&mut given)?,
+                wish: Wish {
+                    version: given.text("--version")?.unwrap_or_default(),
+                    channel: given.text("--channel")?.unwrap_or_default(),
+                    rollout: given.text("--rollout")?,
+                },
+                folder: given.only("folder")?,
+            }
+        }
         "verify" => {
             let mut given = Given::read(args, &["--key"], &[])?;
-            let key = given
-                .text("--key")?
-                .and_then(|text| ReleaseKey::parse(&text));
-            let Some(key) = key else {
-                return wrong("--key is the public release key of 64 hexadecimal digits");
-            };
             Command::Verify {
-                key,
+                key: public_key(&mut given)?,
                 folder: given.only("folder")?,
             }
         }
         other => return wrong(format!("unknown command {other}")),
+    })
+}
+
+/// When a manifest is signed.
+fn now() -> Result<SignedAt, ReleaseError> {
+    SignedAt::of(SystemTime::now()).ok_or_else(|| {
+        ReleaseError::refused("the clock of this machine is wrong: a manifest is dated")
     })
 }
 
@@ -428,7 +393,8 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
         Command::Keygen(path) => {
             let public = key::generate(path)?;
             format!(
-                "The release key is in {}. Keep it offline, with a second copy.\n\
+                "The release key is in {}. Keep that file offline, with a second copy. The release \
+                 workflow gets its text as the secret PARTIES_RELEASE_KEY.\n\
                  Its public half, for --key:\n{public}",
                 path.display()
             )
@@ -488,10 +454,7 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
             terms,
             packages,
         } => {
-            let signed = SignedAt::of(SystemTime::now()).ok_or_else(|| {
-                ReleaseError::refused("the clock of this machine is wrong: a manifest is dated")
-            })?;
-            feed::sign(&key::read(secret)?, terms, signed, packages, out)?;
+            feed::sign(&key::read(secret)?, terms, now()?, packages, out)?;
             let not_checked = if terms.offers_nothing() {
                 "\nThe release is offered to nobody. Whether its packages were made for these \
                  channels was not checked: `verify` does."
@@ -504,6 +467,13 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
                 out.display()
             )
         }
+        Command::TakeBack { secret, folder } => {
+            let written = feed::take_back(&key::read(secret)?, now()?, folder)?;
+            let written = written.iter().map(|path| path.display().to_string());
+            let written = written.collect::<Vec<_>>().join("\n");
+            format!("Offered to nobody, once they are on the server:\n{written}")
+        }
+        Command::Plan { key, wish, folder } => plan(wish, key, folder)?.lines(),
         Command::Verify { key, folder } => feed::verify(key, folder)?.join("\n"),
     })
 }

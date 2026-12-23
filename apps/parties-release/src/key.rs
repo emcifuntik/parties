@@ -1,4 +1,5 @@
-//! The release key: made once, on the machine that keeps it.
+//! The release key: made once, by whoever answers for the releases. A copy
+//! stays offline, and the release workflow on GitHub has it as a secret.
 //!
 //! The file is the key. Whoever has it can give every client an update,
 //! so it is written where it was asked for and nowhere else, it is never
@@ -54,14 +55,23 @@ pub fn generate(path: &Path) -> Result<ReleaseKey, ReleaseError> {
     Ok(secret.public())
 }
 
-/// Reads the release key from its file.
+/// Stands for the standard input in the place of the file of the key: the
+/// release workflow has the key as a secret, and this way no file holds it.
+const STANDARD_INPUT: &str = "-";
+
+/// Reads the release key from its file, or from the standard input for `-`.
 ///
 /// # Errors
 ///
 /// A [`ReleaseError`] when the file cannot be read or holds no key. It
 /// says nothing of what the file holds.
 pub fn read(path: &Path) -> Result<ReleaseSecret, ReleaseError> {
-    let text = Zeroizing::new(std::fs::read_to_string(path).map_err(file(path))?);
+    let text = if path == Path::new(STANDARD_INPUT) {
+        std::io::read_to_string(std::io::stdin())
+    } else {
+        std::fs::read_to_string(path)
+    };
+    let text = Zeroizing::new(text.map_err(file(path))?);
     ReleaseSecret::from_file(&text)
         .ok_or_else(|| ReleaseError::refused(format!("{} holds no release key", path.display())))
 }

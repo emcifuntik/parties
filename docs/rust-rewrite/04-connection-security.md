@@ -407,7 +407,9 @@ reaches every user at once.
 
 - Update metadata and packages are signed with a dedicated release key
   (Ed25519). The public key is compiled into the client. The signature is
-  checked on the exact bytes that get installed.
+  checked on the exact bytes that get installed. The key is a secret of the
+  release workflow, in an environment that waits for the owner's approval, with
+  a copy kept offline: what that costs is in decision D-17.
 - Platform code signing (Authenticode, Developer ID, notarisation) stays, as
   a second, independent check. The client also pins the expected publisher
   when its build names one: on Windows the name in the certificate, on macOS

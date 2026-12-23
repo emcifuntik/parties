@@ -1,7 +1,7 @@
 //! The release key: the pair a manifest is signed with.
 //!
-//! The public half is compiled into the client. The secret half is kept
-//! offline by whoever makes releases.
+//! The public half is compiled into the client. The secret half is a secret of
+//! the release workflow, with a copy that whoever makes releases keeps offline.
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use zeroize::Zeroizing;

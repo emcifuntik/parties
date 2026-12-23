@@ -126,9 +126,9 @@ impl Staging {
 
     /// Takes a manifest of `channel` that was signed at `signed`, and
     /// remembers it. Refused with the newest one that was taken when that
-    /// one was signed later. How old a manifest is does not matter: the
-    /// release key is offline, and nobody signs one again only to say that
-    /// there is nothing new.
+    /// one was signed later. How old a manifest is does not matter: a
+    /// person agrees to every use of the release key, and nobody does only to
+    /// say that there is nothing new.
     ///
     /// # Errors
     ///

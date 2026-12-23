@@ -171,7 +171,7 @@ and runs in every test run from then on.
 | Licence allow-list | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode; MPL-2.0 case by case. Copyleft and proprietary licences need an explicit, recorded exception (see D-18) |
 | Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover; a schedule against the lockfile of the last release is still to be added when there is one |
 | Dependency review | New direct dependencies are justified in the change that adds them; prefer widely used crates; avoid build scripts that download |
-| Build provenance | Release builds run only from protected tags in an isolated job; actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
+| Build provenance | A release of the client is built by a run that is started by hand on a named branch, and goes out after an approval (section 5.7). Still to do: actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
 | Licence notices and bill of materials | Made from the crates that are linked, for every package and program: section 5.4. A crate without its licence text fails the tests of `parties-release` |
 | Embedded dependency list | Release binaries embed their dependency versions so an installed binary can be audited |
 | Reproducibility | The server binary and container image aim to be reproducible from the tag |
@@ -209,17 +209,31 @@ One file, `Parties-<version>-windows-x86_64-setup.exe`
 
 ### 5.2 Making a release
 
-The command is `apps/parties-release`; `--help` lists everything.
+**A release is started by hand on GitHub** and does the rest by itself, but for one click: section 5.7 has
+what it does, and what has to be set up once.
 
-**Once:** make the release key on an offline machine or medium, and keep a
-second copy. The key is never printed, and a file inside a Git work tree is
-refused.
+1. On the page of the repository: Actions → "Client packages" → "Run workflow". Choose the branch
+   (`feature/rust-rewrite` until version 2 is on `main`), and type:
 
-```powershell
-cargo run --release -p parties-release -- keygen E:\parties-release.key
-```
+   | Field | What to type |
+   |---|---|
+   | Version | One that is higher than the last on that channel: `2.1.0`, or a test version, `2.1.0-beta.1`. Nothing is changed in the repository for it |
+   | Channel | `beta` is filled in. `stable` has to be typed. Any other name is a feature |
+   | Percent | Empty for everybody, or a number such as `10` |
 
-It prints the public half, which is not a secret: every build is given it.
+2. After a while the run asks for approval (`publish`), and its page shows what it will do, with the
+   digests. The packages are its artifact `handover-packages`: try them, and approve.
+3. The packages and the manifests go into Depot. A version for `stable` or `beta` then comes onto
+   the page "Releases" too.
+
+| To | Do |
+|---|---|
+| Offer it to more users | The same again, with the same version and channel and a larger percentage. Nothing is built |
+| Take it back | The same with `0`. Clients that have it already keep it: a mistake is corrected with a higher version. The page "Releases" is not touched: delete the release there by hand if nobody is to find it |
+| Go on after a failure | "Re-run failed jobs" on the page of the run, or a new run with the same version and channel. What is out is never replaced |
+
+A version goes to one place first. What is out on `beta` cannot be typed for `stable` later: that is another
+build, with a number of its own.
 
 **Which channels.** A release for everybody goes to `stable` and `beta`, a test
 version (`2.1.0-beta.1`) to `beta` alone: `stable` takes none. Any other name is a
@@ -231,24 +245,22 @@ itself (`crates/parties-update/src/channel.rs`). A client is **made** for a chan
 feature is built for that feature and goes there alone. `stable` and `beta` are one
 client, and a build for either goes to both.
 
-**A package says what its client was made for.** The client has it in its executable
-as it is compiled, and whoever packs it reads it there and writes it on the package: into
-the list of files inside the Windows installer, and into the identifier in the signature
-of the disk image (`org.parties.client.image.<channel>`), because what is in an image can
-be read on a Mac alone. `manifest` and `verify` read it on every system, and refuse a
-package on a channel it was not made for. Without that, a build whose channel was forgotten
-would be offered to everybody on the feature again after every restart, and the build
-of a feature on `beta` would take whoever never chose into the feature. A client without
-an updater is refused everywhere (`crates/parties-update/src/made_for.rs`).
+**A package says what its client was made for.** The client has it in its executable as it is
+compiled, and whoever packs it reads it there and writes it on the package: into the list of files
+inside the Windows installer, and into the identifier in the signature of the disk image
+(`org.parties.client.image.<channel>`), because what is in an image can be read on a Mac alone. The
+workflow builds for the channel that was typed. `manifest` and `verify` read it on every system, and
+refuse a package on a channel it was not made for. Without that, a build whose channel was forgotten
+would be offered to everybody on the feature again after every restart, and the build of a feature
+on `beta` would take whoever never chose into the feature. A client without an updater is refused
+everywhere (`crates/parties-update/src/made_for.rs`).
 
-**For every release:**
+**What the workflow does, by hand.** For a feed on another server, or to try it. The command is
+`apps/parties-release`; `--help` lists everything. Depot itself takes packages from the workflow alone.
 
-1. Set `version` in the `Cargo.toml` of the workspace, run
-   `cargo update --workspace` so that `Cargo.lock` follows, commit, and tag it
-   `client-v<version>`. The tag makes the signed packages on GitHub (section
-   5.7), and then steps 2 and 3 are done: fetch the three artifacts of the run,
-   compare the files with the digests on its page and go on with step 4. By
-   hand they are:
+1. Put the version into the workspace, on every machine that builds:
+   `python .github/scripts/set_version.py 2.0.1`. It changes the `version` in `Cargo.toml` and the ones of
+   our crates in `Cargo.lock`, and is not committed.
 2. On the Windows build machine, which never sees the release key:
 
    ```powershell
@@ -308,20 +320,12 @@ an updater is refused everywhere (`crates/parties-update/src/made_for.rs`).
    parties-release verify --key <public key> feed
    ```
 
-   The server is Depot. Only a run of the release workflow may bring it packages
-   ([17](17-depot.md) section 2), and that part of the workflow is not written yet. The
-   manifest needs nothing but its signature:
-
-   ```sh
-   curl --fail-with-body -T feed/stable/manifest https://depot.parties.app/client/stable/manifest
-   ```
-
    Besides what a client checks, it looks whether each package was made for the
    channel it is on.
 
 6. Offer it to more users by signing again with a larger `--rollout`.
-   `--rollout 0` stops offering it. Clients that have it already keep it: a
-   mistake is corrected with a higher version. Whatever got out can be stopped,
+   `--rollout 0` stops offering it, and so does `parties-release take-back`, which
+   needs the manifests alone and no packages. Whatever got out can be stopped,
    also a package that was not made for the channel it is on: with 0 the command
    does not look at that, and says so. `verify` still refuses such a feed.
 
@@ -333,8 +337,8 @@ release (`--out`): the command then refuses to go back in time. `verify`
 prints the dates.
 
 **Where the feed is.** `https://depot.parties.app/client`, served by Depot
-([17](17-depot.md), decision D-41); not deployed yet. That is the value of `--feed` and
-`PARTIES_UPDATE_FEED`. For a client it is a folder of plain files on an HTTPS server
+([17](17-depot.md), decision D-41); not deployed yet. That is the value of
+`PARTIES_UPDATE_FEED` and `--feed`. For a client it is a folder of plain files on an HTTPS server
 that answers without redirects, so any such server can hold one. A channel is a folder in it, with its manifest and its packages:
 
 ```text
@@ -490,56 +494,178 @@ releases of 1.x are signed and notarised with them, and the workflow of section
 an identity the image has an ad hoc signature, for the sake of the channel in it. How
 such a client updates itself is in section 6.1.
 
-### 5.7 Client packages
+### 5.7 The release workflow
 
-`.github/workflows/client-packages.yml` makes the signed packages of the client
-on a tag `client-v<version>` and publishes nothing: the results are artifacts of
-the run, one for each system, with the package, the bills of materials and
-SHA-256 checksums. The feed is not signed there, because the release key is not
-on GitHub; the page of the run says what to do next (step 4 of section 5.2).
-**Not written yet:** starting it by hand with a version and a channel, uploading the packages
-into Depot, and the release on GitHub (decision D-41). Until then nothing brings
-packages into Depot.
+`.github/workflows/client-packages.yml` makes a release of the client: section 5.2 says how it is
+used. It is started by hand and in no other way. The packages go into Depot, from where every client
+updates itself, and onto the page "Releases" of the repository, for people who find the project
+there. No client looks there, and nothing an updater reads is there: decision D-41.
 
-**State 2026-12-23: written, never run on GitHub, and never tried with the real
-certificates, the signing service or Apple.** What was tried is below.
+**State 2026-12-23: written, never run on GitHub, and never tried with the real certificates, the
+signing service, Apple, Depot on Cloudflare or the API of GitHub.** What was tried is below.
 
-| Job | What it does | Compiles | Secrets |
+| Job | What it does | Compiles | Secrets and permissions |
 |---|---|---|---|
-| `version` | Tries two of the scripts; fails when the tag names another version than the `Cargo.toml` or a variable is not what it should be, and decides whether the client gets an updater (`.github/scripts/client-release.sh`) | no | none |
-| `windows-programs` | Builds the client and the uninstaller; `parties-release windows-programs` | yes | none |
-| `windows-programs-signed` | Has both signed (`.github/scripts/sign-windows.ps1`) | no | the signing service |
+| `version` | Refuses wrong variables and another branch (`client-release.sh`). Builds the release command, which judges what was typed by the manifests that are out and says whether to build (`depot.py plan`). Looks whether the tag is free. Tries the scripts of the later jobs | the release command | none |
+| `windows-programs` | Builds the client and the uninstaller (`parties-release windows-programs`) and asks the client for its version and its data | yes | none |
+| `windows-programs-signed` | Has both signed (`sign-windows.ps1`) | no | the signing service |
 | `windows-installer` | Looks at both signatures again and builds the installer around them; `parties-release windows-installer` | yes | none |
 | `windows` | Has the installer signed, adds the checksums | no | the signing service |
-| `macos-client` | On a Mac of each kind: builds the client and asks it for its version | yes | none |
+| `macos-client` | On a Mac of each kind: builds the client and asks it the same | yes | none |
 | `macos-release-command` | On a Mac of each kind: builds `parties-release` and nothing else | yes | none |
-| `macos` | `parties-release macos-image --do-not-start`: packs, signs, has Apple look at it; then asks whether the signature, the notarisation and the ticket are good (`.github/scripts/check-mac-image.sh`) | no | the certificate, then the credentials for Apple |
-| `next` | Writes the page of the run, with the digests of the packages | no | none |
+| `macos` | `parties-release macos-image --do-not-start`: packs, signs, has Apple look at it; then asks whether the signature, the notarisation and the ticket are good (`check-mac-image.sh`) | no | the certificate, then the credentials for Apple |
+| `packages` | Compares the packages with the digests of the jobs that made them, and the versions of the data (`gather-packages.sh`). For a version that is out it fetches them from Depot instead (`depot.py fetch`). Writes on the page of the run what there is to agree to | no | none |
+| `publish` | **Waits for the approval.** Packages to Depot, a second look at what is out, the signature, the manifests, reading back | no | `id-token: write`, and the release key in the one step that signs (`sign-release.sh`) |
+| `github` | The release on GitHub (`github_release.py`); none for a feature | no | `contents: write` |
 
-A compiler runs the build scripts and macros of hundreds of crates, so no job
-that compiles has a secret in its environment, and a secret is named in the one
-step that needs it. The jobs hand over what they made as artifacts `handover-*`
-that are gone after a day. They are unpacked outside the checkout, whose scripts
-get the secrets, and on the Mac only when the two steps with secrets are done.
-All of it is built from nothing.
+The scripts are in `.github/scripts`. For a version that is out, everything between `version` and
+`packages` is left out, and with the percentage 0 `packages` as well.
+
+**The version** is in no commit. The repository says 0.0.0, and each job that builds puts the typed
+one into `Cargo.toml` and `Cargo.lock` after its checkout (`set_version.py`), which leaves
+everything else as the commit has it: `--locked` goes on to refuse a lock file that does not fit.
+
+**The channel** is compiled into the client, from what was typed and after it was judged. A package
+that was made for another channel than the one it is signed for is refused by the release command,
+so a feature cannot go out as `stable` build.
+
+**Signing and publishing are one job.** Two were considered, so that the key and the token for Depot
+are never in one place. But whoever has the key can publish anything without a token, and the token
+without the key publishes nothing: to part them protects nobody, needs a second approval, and leaves
+a signed manifest among the artifacts, which anybody with an account may download and bring to Depot before
+its time. What can write into the repository is in a job of its own, which has neither. The key goes to
+the command through a pipe: it is on no command line and in no file.
+
+**Reading back.** Depot empties its cache after a publication, and says so when it could not; then
+an old manifest may stay for 15 minutes. So the step asks until the manifest that is served is the
+signed one, byte for byte, and for 17 minutes at the most. Then it downloads every package and
+checks all of it as a client does (`parties-release verify`). If the old manifest is still there
+after that time, the job fails and says so: it is published then, but nobody has seen that clients
+get it.
+
+**The release on GitHub.** `stable` makes a release that becomes the latest one, `beta` a
+pre-release, which never does. The tag is `client-v<version>` on the commit that was built. It has
+the three packages, the bills of materials, one `SHA256SUMS`, and a text that says which file is for
+which computer, and that version 1 does not update to version 2 by itself. It is a draft until every
+file is there, and what is published is never changed. **The first `stable` release ends the updates
+of 1.x**, because these clients ask GitHub for the latest release and find nothing for them in it.
+That is the cutover (decision D-37).
+
+**Until the cutover GitHub refuses to make the tag.** By its documentation the token of a run may
+not make a tag or a release on a commit whose files under `.github/workflows` are not the ones of
+the default branch, and it answers 403 or 404 without a reason. Then the job `github` fails, with
+the version out in Depot, and its message has the two commands that make the tag by hand. After them
+"Re-run failed jobs" does the rest.
+
+#### Setting it up
+
+Once, by hand, by the owner of the repository. Depot comes first, but for its last look:
+[17](17-depot.md) section 7.
+
+1. **The release key.** On your own computer, onto a medium that is kept offline:
+
+   ```powershell
+   cargo run --release -p parties-release -- keygen E:\parties-release.key
+   ```
+
+   It prints the public half, 64 digits, which is no secret. Make a second copy of the file. If both
+   are lost, and the secret of step 2 with them, no client can be updated any more.
+
+2. **The environment.** Settings → Environments → New environment: `release`, with exactly this
+   name. Make it before the first run: GitHub makes one that is missing by itself, and that one lets
+   everybody through.
+
+   | Setting | Value |
+   |---|---|
+   | Required reviewers | You. Leave "Prevent self-review" off: you approve what you started yourself |
+   | Allow administrators to bypass configured protection rules | Off |
+   | Deployment branches and tags | "Selected branches and tags": `main` and `feature/rust-rewrite` |
+   | Environment secrets | `PARTIES_RELEASE_KEY`: the whole text of the file of step 1, both lines |
+
+   The secret belongs to the environment and not to the repository: only there it waits for the approval.
+
+3. **The variables.** Settings → Secrets and variables → Actions → Variables → New repository variable:
+
+   | Variable | Value |
+   |---|---|
+   | `PARTIES_UPDATE_FEED` | `https://depot.parties.app/client` |
+   | `PARTIES_UPDATE_KEY` | The 64 digits of step 1. The same as `RELEASE_KEY` of Depot |
+   | `PARTIES_WINDOWS_PUBLISHER` | The name in the certificate for Windows, as Windows shows it and not the whole subject |
+   | `PARTIES_MAC_PUBLISHER` | The identifier of the developer team, ten capital letters and digits. The same as the secret `MACOS_TEAM_ID` |
+
+   All four are needed: without one, or with one that has another form, nothing is built.
+
+4. **The secrets for signing** are the ones of 1.x and are there: `HOME_CODE_SIGN_URL`,
+   `HOME_CODE_SIGN_TOKEN`, `HOME_CF_ACCESS_CLIENT_ID`, `HOME_CF_ACCESS_CLIENT_SECRET`,
+   `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_APPLE_ID`, `MACOS_APP_PASSWORD`,
+   `MACOS_TEAM_ID`.
+
+5. **The button.** GitHub shows "Run workflow" only for a workflow whose file is on the default
+   branch; a run can then be started for any branch that has the file too. Its documentation does
+   not say whose fields are shown, so both files have the same. Until version 2 is there, `main`
+   needs this small file as `.github/workflows/client-packages.yml`. It does nothing but send people
+   to the right branch:
+
+   ```yaml
+   name: Client packages
+
+   # Version 2 is on the branch feature/rust-rewrite, with the real file. GitHub
+   # shows the button "Run workflow" only for a file on the default branch.
+   on:
+     workflow_dispatch:
+       inputs:
+         version:
+           description: "Version, such as 2.1.0 or 2.1.0-beta.1. One that is out is not built again"
+           type: string
+           required: true
+         channel:
+           description: "Channel: beta, stable, or the name of a feature"
+           type: string
+           required: true
+           default: beta
+         rollout:
+           description: "Percent of the users it is offered to. Empty: everybody, or as it is out. 0 takes it back"
+           type: string
+           required: false
+
+   permissions: {}
+
+   jobs:
+     another-branch:
+       runs-on: ubuntu-latest
+       steps:
+         - run: |
+             echo "::error::Version 2 is not on this branch: choose feature/rust-rewrite at 'Use workflow from'"
+             exit 1
+   ```
+
+**At the cutover** the real file comes to `main` with everything else. Then `feature/rust-rewrite`
+goes from `GITHUB_BRANCHES` in `apps/parties-depot/wrangler.toml` (and `wrangler deploy`), and from
+the branches of the environment.
+
+#### Who could do what
+
+A compiler runs the build scripts and macros of hundreds of crates, so no job that compiles has a
+secret in its environment, and a secret is named in the one step that needs it. The jobs hand over
+what they made as artifacts `handover-*` that are gone after a day; the packages and the release
+command stay for 30, as long as a run may wait for its approval. They are unpacked outside the
+checkout, whose scripts get the secrets, and on the Mac only when the two steps with secrets are
+done. All of it is built from nothing.
 
 No job that signs starts the client. What does run beside the open keychain, next
 to the programs of the system and of the Rust toolchain, is the release command.
 It is built in a job of its own, where the client's 370 or so crates are not
 compiled, only the 58 it is made of (60 on Intel, our own six among them).
 
-**Who could have replaced a hand-over since.** Every job of the run: an artifact
-belongs to the run and not to the job that made it, and another one can be put in
-its place under the same name. So a job gives the digest of its files as an
-output, which is its own, and whoever takes them compares first and stops when
-they differ, when one is missing or too many, or when there is no digest
-(`.github/scripts/handover.sh`). That goes for each of the five hand-overs: the
-Windows programs, the signed ones, the installer, the client for the Mac and the
-release command. Without it the build of the client for the Mac could have put a
-release command of its own beside the key. The finished packages go to a person,
-so their digests are on the page of the run, written by the last job from the
-outputs of the two that sign. Those lines count, and not the files `SHA256SUMS-*`
-in the artifacts: whoever replaces a package there replaces them with it.
+**Who could have replaced a hand-over since.** Every job of the run: an artifact belongs to the run
+and not to the job that made it, and another one can be put in its place under the same name. So a
+job gives the digest of its files as an output, which is its own, and whoever takes them compares
+first and stops when they differ, when one is missing or too many, or when there is no digest
+(`.github/scripts/handover.sh`). That goes for each hand-over: the Windows programs, the signed
+ones, the installer, the client for the Mac, both release commands, and the packages on their way to
+Depot and to GitHub. Without it the build of a client could have put a release command of its own
+beside a key. The files `SHA256SUMS-*` in the artifacts count for nothing: whoever replaces a
+package there replaces them with it.
 
 **What stays open.**
 
@@ -553,9 +679,17 @@ in the artifacts: whoever replaces a package there replaces them with it.
   It is imported with `-x`, as one that is not to be exported, but on macOS 26.7.3
   that changed nothing: the key was still marked as extractable, and a program on
   the list could export it.
-- Every job may write a part of the page of the run, so a building job could show
-  digests of its own there. The right ones are under the name `next`, and in the
-  log of that job.
+- The release command runs beside the release key, and it is made of 58 crates. Whatever got into
+  one of them could take the key with it. The approval comes before that, and nobody sees such a
+  thing in it.
+- Whoever takes over the account of the owner, or may change this workflow and approve a run, can
+  sign an update for every client. That is the price of a key on GitHub (decision D-17).
+- Every job may write a part of the page of the run, so a building job could show digests of its own
+  there. The right ones are under the name `packages`, and what is published is compared again
+  without that page.
+- To replace the release key by another one is not something the workflow can do: it checks what is
+  out with the same key it checks the new manifest with. That needs steps by hand, which are not
+  written.
 - That another job can replace an artifact and cannot write an output is taken from
   the documentation of GitHub. Neither was tried.
 - The actions are named by their version and not by their commit, as in the other
@@ -566,30 +700,21 @@ is not known of the machines of GitHub; the log says when it was not asked. The
 proof does not hang on it: `codesign` has to find the image and the client
 notarised, and `stapler` the ticket in the image.
 
-The secrets are the ones of 1.x: `HOME_CODE_SIGN_URL`, `HOME_CODE_SIGN_TOKEN`,
-`HOME_CF_ACCESS_CLIENT_ID`, `HOME_CF_ACCESS_CLIENT_SECRET`,
-`MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_APPLE_ID`,
-`MACOS_APP_PASSWORD`, `MACOS_TEAM_ID`. **Before the first run** these variables of
-the repository have to be set, which are no secrets:
+A variable that is missing or has another form stops the run before anything is built, and so do 64
+digits that are no key.
 
-| Variable | What it is | Without it |
-|---|---|---|
-| `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` | The address of the feed, `https://depot.parties.app/client`, and the public release key | A version such as `2.0.1` is refused. A test version (`2.0.1-beta.1`) is built without an updater, and the page of the run says so |
-| `PARTIES_WINDOWS_PUBLISHER` | The name in the certificate for Windows, as Windows shows it and not the whole subject | Nothing is built |
-| `PARTIES_MAC_PUBLISHER` | The identifier of the developer team, ten capital letters and digits | Nothing is built |
-
-One that is set and is not such a value stops the run before anything is built.
-What the look at the form does not see, such as 64 digits that are no key, the
-release command refuses when it builds for Windows, and nothing for a Mac is
-signed before that.
-
-A signature by anybody else than these two fails the run, and a client with an
-updater takes updates from them alone.
+A signature by anybody else than the two publishers fails the run, and a client takes updates from
+them alone.
 
 | Tried on 2026-12-23 | With what |
 |---|---|
 | `sign-windows.ps1`: a good answer, one after two bad ones, an error, a refusal, a redirect, an empty answer, text, the executable as it was, one cut off, another signer, no answer, nobody there, an address without a scheme | With the `curl` of Git for Windows, which the releases of 1.x use, on Windows against a stand-in for the service on the same machine (`.github/scripts/test_sign_windows.py`, which the workflow runs too) |
-| `client-release.sh` | Tags of this version and of others, versions with and without a pre-release part, variables that are missing or are not what they should be (`.github/scripts/test-client-release.sh`, which the workflow runs too) |
+| `client-release.sh` | Variables that are missing or are not what they should be, and branches Depot does not take (`test-client-release.sh`, which the workflow runs too) |
+| What is typed: wrong versions and channels, with markup and the characters of a shell, a lower version, one that is out elsewhere, 0 for one that is not out | The release command and `depot.py` (`apps/parties-release/src/plan/tests.rs`, `test_depot.py`) |
+| `set_version.py`: only the versions of our own crates change, with either end of lines; `cargo --locked` takes the result, and refuses it without the change of the lock file | On Windows, with the files of the repository and with a small workspace (`test_set_version.py`, which the workflow runs too) |
+| `depot.py`, `sign-release.sh`: a release from its plan to the look back; more users, taking back, fetching; a job that ends half way, a server that fails now and then, a second try; another run that was quicker; a wrong key; a cache with the old manifest, also for ever; other bytes behind the manifest | On Windows, with Depot itself in the local runtime of Cloudflare, tokens that were made for the test and stand-ins for the packages (`test_depot.py`, which the job `depot` of `rust.yml` runs too) |
+| `github_release.py`: each kind of release, uploads that fail, a second and a third try, files of another build, a tag by hand, a refused tag | On Windows, with a stand-in for the API made after its documentation (`test_github_release.py`, which the workflow runs too) |
+| `gather-packages.sh`, `client-says.sh`: the right packages, a changed one, one more, one less, clients that differ in their data | On Windows, with made-up files (`test-gather-packages.sh`, which the workflow runs too) |
 | `handover.sh`: the right files, a changed one, one more, one less, another name, an empty folder, nothing there, no digest, a part of one | On Windows and on the MacBook (`.github/scripts/test-handover.sh`, which the workflow runs too, on Linux) |
 | The two stages of the installer | On a Windows PC, once, with a made-up version, feed and publisher and without a signature: the second refuses the programs while a publisher is named, packs them without one, and `parties-release manifest` and `verify` take the result. The installer was not started |
 | `signing-keychain.sh`: making the keychain, a wrong password, putting credentials into it that Apple was not asked about, deleting it; and that a key imported with `-x` still signs, for a small program on its list | On a MacBook, with a certificate made for the trial. Not tried: the step that puts it on the list of the user, and `codesign` with a key in it, because that certificate is one no Mac trusts |
@@ -618,7 +743,7 @@ sequenceDiagram
 
 | Rule | Reason |
 |---|---|
-| The release key is separate from the code-signing certificates and kept offline or in hardware | A stolen or mis-issued code-signing certificate alone cannot push an update (finding F17) |
+| The release key is separate from the code-signing certificates. It is a secret of the environment `release` on GitHub, behind an approval, with a copy that is kept offline | A stolen or mis-issued code-signing certificate alone cannot push an update (finding F17) |
 | The manifest lists every package with size and hash | The check covers the whole package, not one executable |
 | Verification and installation use the same file handle or a verified copy in a private directory | Closes the verify-then-copy gap |
 | Stable and beta channels, and features for whoever chooses one; staged rollout by percentage | A bad release reaches few users first |
@@ -673,13 +798,11 @@ way, with one feed and one key:
   (`parties_store::SCHEMA_VERSION`). A client whose data is newer, because a feature
   changed it, is not offered that release, whatever the channel: the card says so,
   and the next release that can open it is offered.
-- **Replay.** The client remembers for each channel when the newest manifest
-  it took was signed (`updates/newest-<channel>`), features too, and refuses an older one,
-  so that whoever holds the feed cannot bring back a release that was taken
-  back. A manifest that is merely old is no error, because the release key
-  is offline and nothing is signed without a release: from 90 days on the
-  log says so. Whoever holds the feed can still keep serving the newest
-  manifest a client knows.
+- **Replay.** The client remembers for each channel when the newest manifest it took was signed
+  (`updates/newest-<channel>`), features too, and refuses an older one, so that whoever holds the
+  feed cannot bring back a release that was taken back. A manifest that is merely old is no error,
+  because nothing is signed without a release: from 90 days on the log says so. Whoever holds the
+  feed can still keep serving the newest manifest a client knows.
 - **Download.** HTTPS only, checked against the certificates the system
   trusts, no redirects, no more bytes than the manifest names. The list and a manifest
   have to be there whole within 20 seconds, a package within 75 minutes. It goes into

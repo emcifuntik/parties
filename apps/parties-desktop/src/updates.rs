@@ -451,8 +451,8 @@ impl Updater {
     }
 
     /// Writes down that the feed had nothing new for a long time. It is no
-    /// error: the release key is offline, and a manifest is signed when
-    /// there is a release. It may also be a feed that somebody holds back.
+    /// error: a manifest is signed when there is a release, and not to say
+    /// that there is none. It may also be a feed that somebody holds back.
     fn note_an_old_manifest(&self, channel: &Channel) {
         if let Some(signed) = self.staging.newest(channel)
             && signed.age(SystemTime::now()) > OLD_MANIFEST

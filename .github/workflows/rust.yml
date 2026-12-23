@@ -195,6 +195,9 @@ jobs:
           npm ci --prefix apps/parties-depot
       - name: Tests in the local runtime
         run: cargo test -p parties-depot --test local --locked -- --ignored
+      # What client-packages.yml publishes a release with.
+      - name: Scripts of the release
+        run: python3 .github/scripts/test_depot.py
 
   # Three states of the dependencies for each of the four systems.
   prune:

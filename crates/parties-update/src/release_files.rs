@@ -30,12 +30,12 @@ const PACKAGE_ENDS: [(&str, &str); 4] = [
 const BILL_END: &str = ".cdx.json";
 /// The programs of the client that have one.
 const PROGRAMS: [&str; 2] = ["parties", "parties-setup"];
-/// The targets of the compiler they are built for.
-const TARGETS: [&str; 4] = [
-    "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
-    "aarch64-pc-windows-msvc",
-    "x86_64-pc-windows-msvc",
+/// The targets of the compiler they are built for, by platform.
+const TARGETS: [(&str, &str); 4] = [
+    ("macos-arm64", "aarch64-apple-darwin"),
+    ("macos-x86_64", "x86_64-apple-darwin"),
+    ("windows-aarch64", "aarch64-pc-windows-msvc"),
+    ("windows-x86_64", "x86_64-pc-windows-msvc"),
 ];
 
 /// The start of the name of a file with digests.
@@ -62,6 +62,14 @@ pub fn read_package_name(name: &str) -> Option<(Version, String)> {
     })
 }
 
+/// The target of the compiler the client for `platform` is built for. `None`
+/// for a platform that has no packages.
+#[must_use]
+pub fn target_of(platform: &str) -> Option<&'static str> {
+    let (_, target) = TARGETS.iter().find(|(known, _)| *known == platform)?;
+    Some(target)
+}
+
 /// The name of the bill of materials of `program`, in `version` for a target
 /// of the compiler.
 #[must_use]
@@ -84,7 +92,7 @@ fn is_bill(name: &str) -> bool {
     };
     PROGRAMS.iter().any(|program| {
         let mut targets = TARGETS.iter();
-        targets.any(|target| version_of(program, target).is_some())
+        targets.any(|(_, target)| version_of(program, target).is_some())
     })
 }
 
@@ -115,6 +123,10 @@ mod tests {
                 "{name}"
             );
         }
+        for (platform, _) in PACKAGE_ENDS {
+            assert!(target_of(platform).is_some(), "{platform}");
+        }
+        assert_eq!(target_of("other"), None);
         let name = |platform| package_name(&Version::new(2, 0, 1), platform);
         assert_eq!(
             name("macos-arm64").as_deref(),

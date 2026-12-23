@@ -221,9 +221,10 @@ the join code its operator gives them.
 
 ## 6. Cutover
 
-1. **2.0 release.** A 1.x client fails the TLS handshake of a 2.0 server
-   (another ALPN token), and the reverse; neither side carries code for the
-   other.
+1. **2.0 release.** The first `stable` version of the client is the cutover: it
+   becomes the latest release on GitHub, and 1.x clients find no updates any
+   more (D-37). A 1.x client fails the TLS handshake of a 2.0 server (another
+   ALPN token), and the reverse; neither side carries code for the other.
 2. **Operators** start new 2.0 servers (section 5); no first join code is
    needed where `[owner] key` names the owner.
 3. **1.x end of life** is announced with the 2.0 release; the C++ tree is

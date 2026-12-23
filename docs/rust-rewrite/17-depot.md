@@ -9,7 +9,7 @@ it, and every client looks here for updates and nowhere else. The program is
 > **State 2026-12-23:** written, and tried on one computer in Cloudflare's
 > local runtime (`workerd`, with its stand-ins for R2 and KV). **It was never
 > deployed.** What that leaves open is section 9. The workflow that uploads
-> is not written yet ([11](11-quality-and-release.md) section 5.7).
+> ([11](11-quality-and-release.md) section 5.7) was never run either.
 
 To set it up, go to section 7. To take a release back, section 8.
 
@@ -282,10 +282,11 @@ Once, by hand, by whoever owns the domain. Every value goes into `[vars]` of
    | `ACCESS_TEAM` | `https://<team>.cloudflareaccess.com` | Zero Trust → Settings: the team name. It is also in the address of the sign-in page |
    | `ACCESS_AUDIENCE` | 64 digits | The application of step 4, "Additional settings": "Application Audience (AUD) Tag" |
    | `GITHUB_REPOSITORY_ID`, `GITHUB_WORKFLOW` | Filled in | They change only with another repository or file |
-   | `GITHUB_BRANCHES` | `main` | The branches a release may be made from, with commas |
+   | `GITHUB_BRANCHES` | Filled in: `main,feature/rust-rewrite` | The branches a release may be made from, with a comma and no space. The second one goes at the cutover, when version 2 is on `main` |
 
-6. **On GitHub:** Settings → Environments → New: `release`. Only a job in this environment may
-   upload. Limit it to the branches of `GITHUB_BRANCHES`; it can also ask you before each run.
+6. **On GitHub:** the environment `release`, with you as its reviewer and the branches of `GITHUB_BRANCHES`,
+   the release key and the variables: [11](11-quality-and-release.md) section 5.7, "Setting it up".
+   Only a job in this environment may upload.
 
 7. **Deploy.** The domain `depot.parties.app` and its certificate are made with it.
    `parties.app` has to be a zone of the same account, without a record of that name.
@@ -321,19 +322,23 @@ the answers of that version may then be served again until their time is over (s
 
 ## 8. Taking a release back
 
-1. Sign the same release again with `--rollout 0`, into the folder it was signed in
-   ([11](11-quality-and-release.md) section 5.2, step 6).
-2. Publish it. The signature is the permission, so no other sign-in is needed:
+Start the release workflow again with the same version and channel and the percentage `0`, and
+approve it ([11](11-quality-and-release.md) section 5.2). A version on `stable` is taken back from
+`beta` too. Clients that have it keep it: correct a mistake with a higher version. The page shows
+"taken back".
 
-   ```sh
-   curl --fail-with-body -T feed/stable/manifest https://depot.parties.app/client/stable/manifest
-   ```
+**When GitHub does not work,** the offline copy of the release key does it. The signature is the
+permission, so no other sign-in is needed. For each channel the version is on:
 
-   The answer says whether the cache was emptied. If not, clients see it after 15 minutes at the
-   latest. To try again sooner, wait a minute and begin again with step 1: the same manifest a
-   second time does nothing.
-3. The page shows "taken back". Do the same for `beta` when the release is there too.
-4. Clients that have it keep it: correct a mistake with a higher version.
+```sh
+mkdir -p feed/stable
+curl --fail-with-body -o feed/stable/manifest https://depot.parties.app/client/stable/manifest
+parties-release take-back --secret <release key> feed
+curl --fail-with-body -T feed/stable/manifest https://depot.parties.app/client/stable/manifest
+```
+
+The answer says whether the cache was emptied. If not, clients see it after 15 minutes at the
+latest. To try again sooner, wait a minute and begin again: the same manifest a second time does nothing.
 
 A **feature** can also be deleted on the page. Its clients then go back to Stable or
 Beta by themselves. A release of `stable` or `beta` is never deleted, only taken back.

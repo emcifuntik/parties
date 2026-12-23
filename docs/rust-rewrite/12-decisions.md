@@ -344,10 +344,20 @@ on 2026-12-22 and has not decided. The proposal before it was Sparkle.
 - **Trust.** The manifest is signed with an Ed25519 release key that is
   separate from code signing; its public half is compiled into the client.
   Every rule of [11](11-quality-and-release.md) section 6 holds.
+- **Where the key is (decided by the owner, 2026-12-23).** It is a secret on GitHub, so that a
+  release that is started by hand signs and publishes itself. The rule before was that it never
+  leaves an offline medium; now a copy of it is there. **What that costs:** whoever takes over the
+  owner's account on GitHub, or gets something into the release command, can sign an update for
+  every client, and no second thing stands against it. With an offline key they could not. **What is
+  left against it:** the key is in the environment `release`, which gives it out only after the
+  owner approved that run and only to the branches named there; one step of one job has it, and that
+  job compiles nothing. Whoever has the key alone still needs the signature of the publisher, which
+  a client asks for on both systems; but those secrets are on GitHub too. If the key was stolen,
+  users have to install by hand a client with another one.
 - **Authenticode and the Developer ID are those of 1.x.** The workflow
   `client-packages.yml` signs with the same certificates and secrets on both
   systems, and never in a job that compiles
-  ([11](11-quality-and-release.md) section 5.7). It is written and was never
+  ([11](11-quality-and-release.md) section 5.7). The workflow is written and was never
   run: signing and notarising a 2.0 client was not tried. A client checks
   the publisher only when its build names the one it expects: the name in the
   certificate, or on a Mac the developer team.
@@ -837,6 +847,13 @@ section 2). The client holds the key in memory only.
    video frame without a capture time (1.4). An input of an old form is
    invalid input and gets the error any invalid input gets; it is not
    recognised by name.
+
+   **No client updates itself from 1.x (or 0.1) to 2.0 either** (the owner again, 2026-12-23):
+   nothing is built, named or published so that an old client would find 2.0. Whoever has the old
+   one installs 2.0 by hand, and the text of every release on GitHub says so. Old clients look at
+   the latest release there. A `beta` of 2.0 is a pre-release and never the latest, so it changes
+   nothing for them. **The first `stable` 2.0 becomes the latest, and with it they get no updates
+   any more, of 1.x neither. That release is the cutover.**
 2. **No bans by address.** A ban names a member, by the key of their
    account, and nothing else: no single address, no range, no subnet. The
    address fields of a ban are gone from the protocol, the server's checks
@@ -904,17 +921,22 @@ message and what has no room for a longer text.
 about 0.3 MB ([08](08-client-design.md) section 6.3).
 
 ### D-41 — Updates come from Depot, a service of our own on Cloudflare
-**Decided by the owner (2026-12-23):** the client no longer looks for updates on
-GitHub. They come from `depot.parties.app`, built on Workers, KV and R2 alone, with
-manifests kept in the cache for 15 minutes and never longer. A run on GitHub uploads into it. Releases go
-to the releases page of GitHub as well, for whoever finds the repository, but no
-client looks there. Channels are managed on a page behind Zero Trust, where
-a feature is deleted with all its files. Nothing brings a client of 1.x over.
+**Decided by the owner (2026-12-23):** the client no longer looks for updates on GitHub. They come
+from `depot.parties.app`, built on Workers, KV and R2 alone, with manifests kept in the cache for 15
+minutes and never longer. A run on GitHub uploads into it, started by hand with a version and a
+channel: `beta` is filled in, `stable` has to be typed. Releases go to the releases page of GitHub
+as well, for whoever finds the repository, but no client looks there. Channels are managed on a page
+behind Zero Trust, where a feature is deleted with all its files. Nothing brings a client of 1.x
+over.
 
 **Proposed and built; not deployed:**
 
 - A run shows who it is with the token GitHub signs for it (OIDC), so there is
   no password for uploading that could leak or has to be changed.
+- A run waits for the owner's approval before anything goes out. The same workflow offers a version
+  that is out to more users or takes it back, without building ([11](11-quality-and-release.md)
+  section 5.7).
+- A feature has no release on GitHub: it is in Depot alone.
 - To publish is to bring a manifest signed with the release key, and nothing else
   is asked. Depot never has that key, and holds no other secret: whoever takes it over can
   keep updates away and cannot make one.

@@ -8,7 +8,8 @@
 //! | `windows-programs`, `windows-installer` | [`windows`] | The same where the signature is made elsewhere: a workflow |
 //! | `macos-app`, `macos-image` | [`macos`] | On a Mac |
 //! | `licences` | [`licences`] | Where the sources are: a workflow, or an image being built |
-//! | `manifest`, `verify` | [`feed`], [`made_for`] | Where the release key is; `verify` anywhere |
+//! | `manifest`, `take-back` | [`feed`], [`made_for`] | Where the release key is |
+//! | `verify`, `plan` | [`feed`], [`plan`] | Anywhere |
 //!
 //! The release key and the build do not meet: the build needs the public
 //! half, and the signature needs the finished installer and nothing of the
@@ -20,6 +21,7 @@ pub mod key;
 pub mod licences;
 pub mod macos;
 pub mod made_for;
+pub mod plan;
 #[cfg(test)]
 mod testing;
 pub mod windows;
