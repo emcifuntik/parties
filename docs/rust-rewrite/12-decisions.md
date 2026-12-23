@@ -958,6 +958,27 @@ What this repository relies on, and where the rest is written: [17](17-depot.md)
 **Costs:** we depend on one provider. The feed is a folder of plain files, so another server can
 take its place, but clients that are out keep the address they were built with.
 
+### D-42 — The server is released with the client, by the same button
+**Asked for by the owner (2026-12-23):** the server is released too, for Windows and for Linux, and as a
+Docker image.
+
+**Proposed, written and never run (2026-12-23)** ([11](11-quality-and-release.md) section 5.3):
+
+- One button and one version for both. A version that is built for `stable` or `beta` has its server;
+  a feature has none, and offering a version to more users or taking it back leaves the server alone.
+- One approval for both. The server goes out after the client. When it fails, the client is out all
+  the same; when the client is not published, neither is the server.
+- It goes onto the page "Releases" of GitHub, under `server-v<version>`, and never as the latest
+  release. It is not in Depot, because the server does not update itself.
+- The image is `ghcr.io/parties-app/parties-server`, for x86-64 and arm64: a tag for each version, which
+  never changes, `beta` for the highest version, and `latest` for the highest that was released as `stable`.
+  It is in the registry of GitHub alone and not on Docker Hub.
+- The programs for Windows are signed with the certificate of the client. The packages for Linux and
+  the image are not signed yet.
+
+**Costs:** a release takes the machines of the server too, and a mistake in the server is corrected with a
+new version of both.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |

@@ -1,6 +1,7 @@
-"""Puts a release of the client on the page "Releases" of the repository, for
-whoever finds the project there. No client looks for updates there: they come
-from Depot (docs/rust-rewrite/11-quality-and-release.md, section 5.7).
+"""Puts a release on the page "Releases" of the repository. The client is there
+for whoever finds the project: no client looks for updates there, they come from
+Depot. The server is there and in the registry of images alone
+(docs/rust-rewrite/11-quality-and-release.md, sections 5.3 and 5.7).
 
     github_release.py look               Before anything is built: whether the
                                          tag is free, or is on this commit.
@@ -9,12 +10,15 @@ from Depot (docs/rust-rewrite/11-quality-and-release.md, section 5.7).
                                          first one began, and what is published
                                          is never changed.
 
-`stable` is a release and becomes the latest one, unless a higher one is there;
-`beta` is a pre-release, which never does. A feature has none. Both commands
-need VERSION, CHANNEL and COMMIT; `publish` needs GITHUB_REPOSITORY,
-GITHUB_API_URL, GITHUB_TOKEN and what `depot.py offered` said, NEWEST, as well.
+`stable` is a release, and the one of the client becomes the latest one, unless
+a higher one is there; `beta` is a pre-release, which never does, and neither
+does the server. A feature has none. Both commands need PRODUCT, `client` or
+`server`, VERSION, CHANNEL and COMMIT; `publish` needs GITHUB_REPOSITORY,
+GITHUB_API_URL, GITHUB_TOKEN and for the client what `depot.py offered` said,
+NEWEST, as well.
 """
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -28,12 +32,7 @@ KINDS = ("stable", "beta")
 # As many releases as are looked through: a hundred for each page.
 MAX_PAGES = 10
 SUMS = "SHA256SUMS"
-FOR_WHOM = {
-    "windows-x86_64-setup.exe": "Windows, on a PC with a 64-bit processor of Intel or AMD",
-    "macos-arm64.dmg": "Mac with Apple silicon (M1 and later), macOS 13 or later",
-    "macos-x86_64.dmg": "Mac with an Intel processor, macOS 13 or later",
-}
-NOTES = """\
+CLIENT_NOTES = """\
 {what}
 
 | Your computer | File |
@@ -46,12 +45,93 @@ checksum of every file, and the `.cdx.json` files list what each program is made
 **Version 1 and older does not update to version 2 by itself.** Whoever has it downloads version 2 here and
 installs it by hand. Nothing is taken over from it.
 """
+SERVER_NOTES = """\
+{what}
+
+| Your computer | File |
+|---|---|
+{files}
+
+With Docker, on a processor of Intel, AMD or ARM:
+
+```sh
+docker run -d --name parties --restart unless-stopped -p 7800:7800/udp -v parties-data:/data \\
+  -e PARTIES_PUBLIC_ADDRESS=voice.example.org ghcr.io/{owner}/parties-server:{version}
+docker logs parties
+```
+
+[How to host a server](https://github.com/{repository}/blob/{tag}/docs/self-hosting.md) says what comes before and
+after that: the port to open, the first join code, backups, updates.
+
+The other files are for whoever wants to check: `{sums}` has the checksum of every file, and the `.cdx.json` files
+list what each program is made of.
+
+**Nothing is taken over from version 1.** Its server is another program, and a server of version 2 starts anew: with
+its own data, its own key and new join codes.
+"""
+
+
+@dataclasses.dataclass(frozen=True)
+class Product:
+    tag: str
+    title: str
+    package: str
+    # The end of the name of each package that has to be there, and for whom it is.
+    packages: dict
+    notes: str
+    # What the notes say first of a release.
+    what: str
+    # Whether it is what the page shows first. The clients of version 1 ask for that one.
+    may_be_latest: bool
+    # What is there already when only the page is missing.
+    elsewhere: str
+
+
+PRODUCTS = {
+    "client": Product(
+        tag="client-v",
+        title="Parties",
+        package="Parties",
+        packages={
+            "windows-x86_64-setup.exe": "Windows, on a PC with a 64-bit processor of Intel or AMD",
+            "macos-arm64.dmg": "Mac with Apple silicon (M1 and later), macOS 13 or later",
+            "macos-x86_64.dmg": "Mac with an Intel processor, macOS 13 or later",
+        },
+        notes=CLIENT_NOTES,
+        what="The client of Parties.",
+        may_be_latest=True,
+        elsewhere="The version is out in Depot, and only the page is missing.",
+    ),
+    "server": Product(
+        tag="server-v",
+        title="Parties server",
+        package="parties-server",
+        packages={
+            "windows-x86_64.zip": "Windows 10, Windows Server 2019 or later, with a 64-bit processor of Intel or AMD",
+            "linux-x86_64.deb": "Debian 12, Ubuntu 24.04 or later, with a 64-bit processor of Intel or AMD",
+            "linux-arm64.deb": "Debian 12, Ubuntu 24.04 or later, with a 64-bit processor of ARM",
+            "linux-x86_64.rpm": "Fedora, with a 64-bit processor of Intel or AMD",
+            "linux-arm64.rpm": "Fedora, with a 64-bit processor of ARM",
+        },
+        notes=SERVER_NOTES,
+        what="The server of Parties, for whoever hosts one, with `partiesctl`, which manages it from a terminal.",
+        may_be_latest=False,
+        elsewhere="The client of this version is out, and the page with the packages of the server is missing.",
+    ),
+}
+
+
+def product():
+    name = setting("PRODUCT")
+    if name not in PRODUCTS:
+        raise Refused(f"PRODUCT is one of: {', '.join(PRODUCTS)}")
+    return PRODUCTS[name]
 
 
 def tag():
     if setting("CHANNEL") not in KINDS:
         raise Refused("a feature is in Depot alone and has no release here")
-    return f"client-v{setting('VERSION')}"
+    return f"{product().tag}{setting('VERSION')}"
 
 
 def check_tag(commit):
@@ -129,12 +209,13 @@ def find():
 def is_latest():
     """Whether this one is what the page "Releases" shows first. The run that
     makes it may be tried again when a higher version is out."""
-    if setting("CHANNEL") != "stable" or setting("NEWEST") != "true":
+    kind = product()
+    if not kind.may_be_latest or setting("CHANNEL") != "stable" or setting("NEWEST") != "true":
         return False
     return not any(
-        re.fullmatch(r"client-v\d+\.\d+\.\d+", release["tag_name"])
+        re.fullmatch(rf"{kind.tag}\d+\.\d+\.\d+", release["tag_name"])
         and not (release["draft"] or release["prerelease"])
-        and numbers(release["tag_name"].removeprefix("client-v")) > numbers(setting("VERSION"))
+        and numbers(release["tag_name"].removeprefix(kind.tag)) > numbers(setting("VERSION"))
         for release in releases()
     )
 
@@ -146,8 +227,8 @@ def expect_allowed(what, answer, *good):
         commit = setting("COMMIT")
         raise Refused(
             f"{what}: GitHub does not let this run make the tag (it answered {answer.status}). That is so while the "
-            "workflows of this commit are not the ones of the default branch. The version is out in Depot, and only "
-            f"the page is missing. Make the tag yourself:\n    git tag {tag()} {commit}\n    git push origin {tag()}\n"
+            f"workflows of this commit are not the ones of the default branch. {product().elsewhere} "
+            f"Make the tag yourself:\n    git tag {tag()} {commit}\n    git push origin {tag()}\n"
             'and then press "Re-run failed jobs" on the page of this run'
         )
     return expect(what, answer, *good)
@@ -173,7 +254,7 @@ class File:
 def files_of(folder):
     paths = [path for path in folder.iterdir() if path.name != SUMS]
     files = {path.name: File(path) for path in sorted(paths)}
-    for end in FOR_WHOM:
+    for end in product().packages:
         if package(end) not in files:
             raise Refused(f"{package(end)} is missing")
     sums = folder / SUMS
@@ -184,20 +265,28 @@ def files_of(folder):
 
 
 def package(end):
-    return f"Parties-{setting('VERSION')}-{end}"
+    return f"{product().package}-{setting('VERSION')}-{end}"
 
 
 def notes():
-    is_beta = setting("CHANNEL") == "beta"
-    what = "A test version, for whoever wants to try early what comes next." if is_beta else "The client of Parties."
-    rows = [f"| {whom} | `{package(end)}` |" for end, whom in FOR_WHOM.items()]
-    return NOTES.format(what=what, files="\n".join(rows), sums=SUMS)
+    is_beta, repository = setting("CHANNEL") == "beta", setting("GITHUB_REPOSITORY")
+    what = "A test version, for whoever wants to try early what comes next." if is_beta else product().what
+    rows = [f"| {whom} | `{package(end)}` |" for end, whom in product().packages.items()]
+    return product().notes.format(
+        what=what,
+        files="\n".join(rows),
+        sums=SUMS,
+        version=setting("VERSION"),
+        tag=tag(),
+        repository=repository,
+        owner=repository.split("/")[0].lower(),
+    )
 
 
 def value_of(is_draft, is_tagged):
     value = {
         "tag_name": tag(),
-        "name": f"Parties {setting('VERSION')}",
+        "name": f"{product().title} {setting('VERSION')}",
         "body": notes(),
         "draft": is_draft,
         "prerelease": setting("CHANNEL") != "stable",

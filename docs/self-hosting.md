@@ -5,8 +5,27 @@ which manages it from a terminal. The 1.x server is a different program
 (see [README.dockerhub.md](../README.dockerhub.md)); nothing of it is taken
 over.
 
-Nothing is published yet. The packages are results of the workflow
-`Server packages`; the container image is built from the source.
+**Where to get it.** The packages are on
+[the page "Releases"](https://github.com/Parties-App/parties/releases), under
+the tags that begin with `server-v`; the newest one on that page may be a
+client, which has a release of its own. The container image is
+`ghcr.io/parties-app/parties-server`. Client and server of one version come
+out together.
+
+| Your computer | File, or image |
+|---|---|
+| Windows | `parties-server-<version>-windows-x86_64.zip` |
+| Debian, Ubuntu | `parties-server-<version>-linux-x86_64.deb`, or `-arm64.deb` for a processor of ARM |
+| Fedora | `parties-server-<version>-linux-x86_64.rpm`, or `-arm64.rpm` |
+| Docker, on either processor | `ghcr.io/parties-app/parties-server:latest` |
+
+A version with a hyphen, such as `2.0.0-beta.1`, is a test version. Until the
+first version without one is out there is no image `latest`: use `beta`.
+
+`SHA256SUMS` on the same page has the checksum of every file. On Linux, in the
+folder with what you downloaded: `sha256sum --check --ignore-missing SHA256SUMS`.
+The two programs for Windows are signed; the packages for Linux and the image
+are not.
 
 The licences of the software of others that is in the server are in
 `THIRD-PARTY-NOTICES.txt`: in the zip, in `/usr/share/doc/parties-server`
@@ -100,7 +119,7 @@ too (but not to `service start`, `stop`, `status` and `uninstall`), and
 ## Install on Debian and Ubuntu
 
 ```sh
-sudo apt install ./parties-server_*.deb
+sudo apt install ./parties-server-*-linux-x86_64.deb       # -arm64.deb on ARM
 sudo nano /etc/parties/server.toml       # address, under [public]
 sudo parties-server check-config
 sudo ufw allow 7800/udp                  # if you use ufw
@@ -111,7 +130,7 @@ sudo cat /var/lib/parties/first-join-code.txt
 ## Install on Fedora
 
 ```sh
-sudo dnf install ./parties-server-*.rpm
+sudo dnf install ./parties-server-*-linux-x86_64.rpm       # -arm64.rpm on ARM
 sudo nano /etc/parties/server.toml       # address, under [public]
 sudo parties-server check-config
 sudo firewall-cmd --permanent --add-port=7800/udp
@@ -129,18 +148,24 @@ the ALSA library, which is installed with it, and plays no sound.
 
 ## Run in Docker
 
-There is no published image yet. Build it from the root of the repository
-(Docker 23 or later):
-
 ```sh
-docker build -f packaging/server/Dockerfile -t parties-server .
 docker run -d --name parties --restart unless-stopped \
   -p 7800:7800/udp \
   -v parties-data:/data \
   -e PARTIES_PUBLIC_ADDRESS=voice.example.org \
-  parties-server
+  ghcr.io/parties-app/parties-server:latest
 docker logs parties                      # prints the first join code
 ```
+
+| Tag of the image | What you get |
+|---|---|
+| `latest` | The newest version for everybody. There is none before the first one is out |
+| `beta` | The newest version of all, test versions too |
+| `2.1.0` | That version, and never another |
+
+To build it yourself, from the root of the repository (Docker 23 or later):
+`docker build -f packaging/server/Dockerfile -t parties-server .`, and write
+`parties-server` in the place of the image above.
 
 The server runs as user 65532 and keeps everything in the volume at `/data`.
 A directory of the host in its place has to belong to that user:
@@ -358,10 +383,10 @@ Read the notes of the release, and make a backup first.
 
 | | |
 |---|---|
-| Debian, Ubuntu | `sudo apt install ./parties-server_<version>.deb`; a running server is restarted |
-| Fedora | `sudo dnf install ./parties-server-<version>.rpm`; the same |
+| Debian, Ubuntu | `sudo apt install ./parties-server-<version>-linux-x86_64.deb`; a running server is restarted |
+| Fedora | `sudo dnf install ./parties-server-<version>-linux-x86_64.rpm`; the same |
 | Windows | `.\parties-server service stop`, copy the new `.exe` files over the old ones, `.\parties-server service start` |
-| Docker | Build the new image, `docker rm -f parties`, and the `docker run` from above; the volume keeps the data |
+| Docker | `docker pull ghcr.io/parties-app/parties-server:latest`, `docker rm -f parties`, and the `docker run` from above; the volume keeps the data |
 
 Your configuration and data stay. When a new version changes the database, it
 copies the old one to `backups/parties-v….db` first. An older server does not

@@ -1,44 +1,113 @@
 name: Server packages
 
-# The Rust server (docs/rust-rewrite) as something to install: .deb and .rpm,
-# a container image, a zip for Windows. Nothing is published from here: the
-# results are artifacts of the run, for whoever makes the release. The 1.x
-# server is released by release.yml, on tags of the form v*.
+# The server of 2.0 (docs/rust-rewrite) as something to install: .deb and .rpm,
+# a container image, a zip for Windows. It builds and tries them, and publishes
+# nothing (docs/rust-rewrite/11-quality-and-release.md, section 5.3). The server
+# of 1.x is released by release.yml, on tags of the form v*.
+#
+# | Who starts it | What it does |
+# |---|---|
+# | client-packages.yml, with a version for `stable` or `beta` | All of it, and has the programs for Windows signed. That workflow publishes the results after the client |
+# | A push that changes how the packages are made | The same with a made-up version, without a secret and without a signature |
+#
+# Nothing starts on a tag: server-v<version> is what a release leaves behind.
+#
+# As in client-packages.yml no job that compiles has a secret, the one that has
+# them compiles nothing and starts nothing that was built, and whoever takes
+# files from another job compares them first (handover.sh). They stay for as
+# long as a release may wait for its approval, and its jobs can be tried again.
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The version, as the release command read it"
+        type: string
+        required: true
+      channel:
+        description: "stable or beta"
+        type: string
+        required: true
+    secrets:
+      HOME_CODE_SIGN_URL:
+        required: true
+      HOME_CODE_SIGN_TOKEN:
+        required: true
+      HOME_CF_ACCESS_CLIENT_ID:
+        required: true
+      HOME_CF_ACCESS_CLIENT_SECRET:
+        required: true
+    outputs:
+      packages:
+        description: "The digest of the files in the artifact handover-server-packages"
+        value: ${{ jobs.packages.outputs.digest }}
+      image-x86_64:
+        description: "The digest of the file in handover-server-image-x86_64"
+        value: ${{ jobs.container.outputs.x86_64 }}
+      image-arm64:
+        description: "The digest of the file in handover-server-image-arm64"
+        value: ${{ jobs.container.outputs.arm64 }}
   push:
-    tags: ["server-v*"]
-  workflow_dispatch:
+    branches: [main, feature/rust-rewrite]
+    paths:
+      - ".github/workflows/server-packages.yml"
+      - ".github/scripts/github_release.py"
+      - ".github/scripts/handover.sh"
+      - ".github/scripts/local_github.py"
+      - ".github/scripts/server_image.py"
+      - ".github/scripts/services.py"
+      - ".github/scripts/set_version.py"
+      - ".github/scripts/sign-windows.ps1"
+      - ".github/scripts/test-handover.sh"
+      - ".github/scripts/test_server_*.py"
+      - "apps/parties-serverd/Cargo.toml"
+      - "packaging/server/**"
 
 permissions:
   contents: read
 
+# In a run of client-packages.yml `github` is that run. A release has a group of
+# its own, so that nothing ends it and it waits for nothing.
 concurrency:
-  group: server-packages-${{ github.ref }}
-  cancel-in-progress: true
+  group: server-packages-${{ inputs.version && github.run_id || github.ref }}
+  cancel-in-progress: ${{ !inputs.version }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
+defaults:
+  run:
+    # With `pipefail`, on every system.
+    shell: bash
+
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      # A test version for a push: the packages have to take one.
+      version: ${{ inputs.version || '0.0.0-beta.1' }}
     steps:
       - uses: actions/checkout@v6
-      # The version of the packages, and what `parties-server --version`
-      # says, is the one in Cargo.toml. A tag that says another is a mistake.
-      - id: version
-        run: |
-          version="$(cargo metadata --locked --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "parties-serverd") | .version')"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "server-v$version" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME and the version in Cargo.toml is $version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        with:
+          persist-credentials: false
+      - if: inputs.version != ''
+        env:
+          PRODUCT: server
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          COMMIT: ${{ github.sha }}
+        run: python3 .github/scripts/github_release.py look
+      # What publishes the results.
+      - run: |
+          bash .github/scripts/test-handover.sh
+          python3 .github/scripts/test_server_release.py
+          python3 .github/scripts/test_server_image.py
+
+  # -------------------------------------------------------------------------
+  # Linux: the two packages, and each on a system it is for.
+  # -------------------------------------------------------------------------
 
   linux:
     needs: version
@@ -48,22 +117,31 @@ jobs:
         include:
           - arch: x86_64
             os: ubuntu-24.04
-          - arch: aarch64
+          - arch: arm64
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     # The oldest C library the packages are for: Debian 12, and so Ubuntu
     # 24.04 and every supported Fedora. The version is the one of
     # rust-toolchain.toml.
     container: rust:1.97.1-bookworm
     env:
       RUSTUP_TOOLCHAIN: 1.97.1
+      VERSION: ${{ needs.version.outputs.version }}
+    # One for each processor: every leg writes the outputs of the job.
+    outputs:
+      x86_64: ${{ steps.digest.outputs.x86_64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       # CMake builds Opus; the ALSA headers are for the client engine that
       # partiesctl is built on.
       - run: |
           apt-get update
-          apt-get install -y --no-install-recommends cmake libasound2-dev pkg-config
+          apt-get install -y --no-install-recommends cmake libasound2-dev pkg-config python3
+      - run: python3 .github/scripts/set_version.py "$VERSION"
       - name: Test
         run: cargo test --locked -p parties-serverd -p partiesctl
       - name: Build
@@ -79,41 +157,68 @@ jobs:
           mkdir -p dist
           cargo run --locked -p parties-release -- licences server --out target/licences
           cp target/licences/*.cdx.json dist/
+      # `~` sorts below the end of a version for both, so a test version is
+      # older than the version it is for. Left alone, cargo-deb writes it for
+      # most test versions and not for all, and the .rpm is refused for its
+      # hyphen. The files are named like every other file of a release: GitHub
+      # changes a name with a `~` in it.
       - name: Packages
         run: |
-          cargo deb -p parties-serverd --no-build --no-strip --output dist/
-          cargo generate-rpm -p apps/parties-serverd --output dist/
-          cd dist
-          sha256sum -- * > SHA256SUMS-${{ matrix.arch }}
-          cat SHA256SUMS-${{ matrix.arch }}
+          numbered="$(sed 's/-/~/' <<< "$VERSION")"
+          file="dist/parties-server-$VERSION-linux-${{ matrix.arch }}"
+          cargo deb -p parties-serverd --no-build --no-strip --deb-version "$numbered-1" --output "$file.deb"
+          cargo generate-rpm -p apps/parties-serverd --output "$file.rpm" \
+            --set-metadata "version = \"$(tr - _ <<< "$numbered")\""
+          ls -l dist
+      - id: digest
+        run: bash .github/scripts/handover.sh digest ${{ matrix.arch }} dist
       - uses: actions/upload-artifact@v7
         with:
-          name: parties-server-linux-${{ matrix.arch }}
+          name: handover-server-linux-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # The .deb on a machine with a running systemd, from the installation to
   # the purge: the sandbox of the unit is tried here and nowhere else.
   debian-package:
-    needs: linux
+    needs: [version, linux]
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: x86_64
             os: ubuntu-24.04
-          - arch: aarch64
+          - arch: arm64
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: parties-server-linux-${{ matrix.arch }}
+          name: handover-server-linux-${{ matrix.arch }}
+          path: packages
+      - env:
+          DIGEST: ${{ needs.linux.outputs[matrix.arch] }}
+        run: bash .github/scripts/handover.sh check "$DIGEST" packages
       - name: Install
         run: |
-          dpkg-deb --contents ./*.deb | grep -F /usr/share/doc/parties-server/THIRD-PARTY-NOTICES.txt
+          package="packages/parties-server-$VERSION-linux-${{ matrix.arch }}.deb"
+          dpkg-deb --contents "$package" | grep -F /usr/share/doc/parties-server/THIRD-PARTY-NOTICES.txt
+          numbered="$(dpkg-deb --field "$package" Version)"
+          echo "The package has the version $numbered"
+          if [[ $VERSION == *-* ]]; then
+            dpkg --compare-versions "$numbered" lt "${VERSION%%-*}-1"
+          fi
           sudo apt-get update
-          sudo apt-get install -y ./*.deb
+          sudo apt-get install -y "./$package"
+          test "$(parties-server --version)" = "parties-server $VERSION"
           systemd-analyze verify /usr/lib/systemd/system/parties-server.service
           # Installed, and not started.
           if systemctl is-active parties-server; then exit 1; fi
@@ -145,7 +250,7 @@ jobs:
           systemctl is-active parties-server
       - name: Install again, remove, purge
         run: |
-          sudo apt-get install -y --reinstall ./*.deb
+          sudo apt-get install -y --reinstall "./packages/parties-server-$VERSION-linux-${{ matrix.arch }}.deb"
           sleep 3
           systemctl is-active parties-server
           sudo grep '^address = "127.0.0.1"' /etc/parties/server.toml
@@ -159,22 +264,46 @@ jobs:
   # The .rpm on Fedora, in a container: the files, the account and the
   # dependencies, without systemd.
   fedora-package:
-    needs: linux
+    needs: [version, linux]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     container: fedora:latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
+      # The image has no git, which the checkout asks for first.
+      - run: dnf install -y git-core
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: parties-server-linux-x86_64
+          name: handover-server-linux-x86_64
+          path: packages
+      - env:
+          DIGEST: ${{ needs.linux.outputs.x86_64 }}
+        run: bash .github/scripts/handover.sh check "$DIGEST" packages
       - run: |
-          rpm -qlp ./*.rpm | grep -F /usr/share/licenses/parties-server/THIRD-PARTY-NOTICES.txt
-          dnf install -y ./*.rpm
+          package="packages/parties-server-$VERSION-linux-x86_64.rpm"
+          rpm -qlp "$package" | grep -F /usr/share/licenses/parties-server/THIRD-PARTY-NOTICES.txt
+          numbered="$(rpm -qp --queryformat '%{VERSION}' "$package")"
+          echo "The package has the version $numbered"
+          if [[ $VERSION == *-* ]]; then
+            test "$(rpm --eval "%{lua:print(rpm.vercmp('$numbered', '${VERSION%%-*}'))}")" = -1
+          fi
+          dnf install -y "./$package"
           id parties
           test "$(stat -c '%U %a' /var/lib/parties)" = "parties 700"
           parties-server check-config | grep -F 'configuration file: /var/lib/parties/server.toml'
+          test "$(parties-server --version)" = "parties-server $VERSION"
           partiesctl --version
           rpm -e parties-server
           test -d /var/lib/parties
+
+  # -------------------------------------------------------------------------
+  # The image. What is tried and what is handed over is one file: the driver
+  # `docker` cannot write it, so there is a builder of the other kind.
+  # -------------------------------------------------------------------------
 
   container:
     needs: version
@@ -184,14 +313,34 @@ jobs:
         include:
           - arch: x86_64
             os: ubuntu-24.04
-          - arch: aarch64
+          - arch: arm64
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     env:
+      VERSION: ${{ needs.version.outputs.version }}
       IMAGE: parties-server:${{ needs.version.outputs.version }}
+      FILE: image/parties-server-image-${{ matrix.arch }}.tar
+    outputs:
+      x86_64: ${{ steps.digest.outputs.x86_64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v6
-      - run: docker build -f packaging/server/Dockerfile -t "$IMAGE" .
+        with:
+          persist-credentials: false
+      # The build reads Cargo.toml and Cargo.lock of this folder.
+      - run: python3 .github/scripts/set_version.py "$VERSION"
+      - name: Build
+        run: |
+          mkdir image
+          docker buildx create --use --driver docker-container
+          docker buildx build -f packaging/server/Dockerfile -t "$IMAGE" \
+            --provenance=false --sbom=false \
+            --label org.opencontainers.image.version="$VERSION" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --output "type=docker,oci-mediatypes=true,dest=$FILE" .
+          docker load --input "$FILE"
       - name: Try it
         run: |
           docker run -d --name server --read-only --cap-drop ALL \
@@ -204,6 +353,7 @@ jobs:
           done
           docker logs server
           test "$state" = healthy
+          test "$(docker exec server parties-server --version)" = "parties-server $VERSION"
           docker exec server partiesctl --version
           docker exec server parties-server backup
           docker cp server:/usr/share/doc - | tar -t > documents
@@ -212,22 +362,36 @@ jobs:
           done
           docker stop server
           test "$(docker inspect -f '{{.State.ExitCode}}' server)" = 0
-      - run: docker save "$IMAGE" | gzip > parties-server-image-${{ matrix.arch }}.tar.gz
+      - id: digest
+        run: bash .github/scripts/handover.sh digest ${{ matrix.arch }} image
       - uses: actions/upload-artifact@v7
         with:
-          name: parties-server-image-${{ matrix.arch }}
-          path: parties-server-image-${{ matrix.arch }}.tar.gz
+          name: handover-server-image-${{ matrix.arch }}
+          path: image/
           if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
-  windows:
+  # -------------------------------------------------------------------------
+  # Windows: build; sign, for a release; pack.
+  # -------------------------------------------------------------------------
+
+  windows-programs:
     needs: version
     runs-on: windows-latest
+    timeout-minutes: 180
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
     env:
+      VERSION: ${{ needs.version.outputs.version }}
       # The C runtime inside the program: a server without the Visual C++
       # redistributable runs it.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python .github/scripts/set_version.py "$VERSION"
       # rust-toolchain.toml selects the toolchain and its components.
       - run: rustup show
       - name: Test
@@ -236,24 +400,210 @@ jobs:
         run: cargo build --release --locked -p parties-serverd -p partiesctl
       - name: Licences
         run: cargo run --locked -p parties-release -- licences server --out target/licences
-      # Not signed: the certificate is not in this workflow.
+      - id: digest
+        run: |
+          mkdir programs
+          cp target/release/parties-server.exe target/release/partiesctl.exe programs/
+          cp target/licences/THIRD-PARTY-NOTICES.txt target/licences/*.cdx.json programs/
+          bash .github/scripts/handover.sh digest digest programs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-server-windows-programs-not-signed
+          path: programs/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  windows-programs-signed:
+    needs: windows-programs
+    if: inputs.version != ''
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-windows-programs-not-signed
+          path: ${{ runner.temp }}/programs
+      - env:
+          DIGEST: ${{ needs.windows-programs.outputs.digest }}
+        run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/programs"
+      - name: Sign
+        shell: pwsh
+        env:
+          HOME_CODE_SIGN_URL: ${{ secrets.HOME_CODE_SIGN_URL }}
+          HOME_CODE_SIGN_TOKEN: ${{ secrets.HOME_CODE_SIGN_TOKEN }}
+          HOME_CF_ACCESS_CLIENT_ID: ${{ secrets.HOME_CF_ACCESS_CLIENT_ID }}
+          HOME_CF_ACCESS_CLIENT_SECRET: ${{ secrets.HOME_CF_ACCESS_CLIENT_SECRET }}
+          PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+        run: |
+          .github/scripts/sign-windows.ps1 -From $env:RUNNER_TEMP/programs -To $env:RUNNER_TEMP/signed `
+            -Publisher $env:PUBLISHER
+      # The notices and the bills of materials go with them.
+      - run: |
+          rm "$RUNNER_TEMP"/programs/*.exe
+          cp "$RUNNER_TEMP"/programs/* "$RUNNER_TEMP/signed/"
+      - id: digest
+        run: bash .github/scripts/handover.sh digest digest "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-server-windows-programs
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  windows:
+    needs: [version, windows-programs, windows-programs-signed]
+    # A push has nothing signed.
+    if: >-
+      !cancelled() && needs.windows-programs.result == 'success' &&
+      (inputs.version == '' || needs.windows-programs-signed.result == 'success')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-windows-programs${{ inputs.version == '' && '-not-signed' || '' }}
+          path: ${{ runner.temp }}/programs
+      - env:
+          SIGNED: ${{ needs.windows-programs-signed.outputs.digest }}
+          NOT_SIGNED: ${{ needs.windows-programs.outputs.digest }}
+          IS_RELEASE: ${{ inputs.version != '' }}
+        run: |
+          if [ "$IS_RELEASE" = true ]; then digest=$SIGNED; else digest=$NOT_SIGNED; fi
+          bash .github/scripts/handover.sh check "$digest" "$RUNNER_TEMP/programs"
       - name: Zip
         shell: pwsh
         run: |
-          $name = "parties-server-${{ needs.version.outputs.version }}-windows-x86_64"
-          New-Item -ItemType Directory -Path "dist/$name" | Out-Null
-          Copy-Item target/release/parties-server.exe, target/release/partiesctl.exe,
-            packaging/server/server.toml, docs/self-hosting.md, LICENSE,
-            target/licences/THIRD-PARTY-NOTICES.txt "dist/$name"
-          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
-          Remove-Item -Recurse "dist/$name"
-          Copy-Item target/licences/*.cdx.json dist
-          $sums = Get-ChildItem dist | Sort-Object Name | ForEach-Object {
-            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          $ErrorActionPreference = 'Stop'
+          $programs = "$env:RUNNER_TEMP/programs"
+          $name = "parties-server-$env:VERSION-windows-x86_64"
+          New-Item -ItemType Directory -Path dist, "$env:RUNNER_TEMP/$name" | Out-Null
+          Copy-Item "$programs/parties-server.exe", "$programs/partiesctl.exe", "$programs/THIRD-PARTY-NOTICES.txt",
+            packaging/server/server.toml, docs/self-hosting.md, LICENSE "$env:RUNNER_TEMP/$name"
+          Compress-Archive -Path "$env:RUNNER_TEMP/$name" -DestinationPath "dist/$name.zip"
+          Copy-Item "$programs/*.cdx.json" dist
+      # What people get, out of the zip.
+      - name: Signatures
+        if: inputs.version != ''
+        shell: pwsh
+        env:
+          PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive "dist/parties-server-$env:VERSION-windows-x86_64.zip" "$env:RUNNER_TEMP/signatures"
+          $programs = @(Get-ChildItem "$env:RUNNER_TEMP/signatures" -Recurse -Filter *.exe)
+          if ($programs.Count -ne 2) { throw 'The zip has not two programs' }
+          foreach ($program in $programs) {
+            $env:PARTIES_SIGNED = $program.FullName
+            if ((& apps/parties-release/res/signer.ps1) -cne $env:PUBLISHER.Trim()) {
+              throw "$($program.Name) is signed in another name than the publisher"
+            }
+            Write-Host "$($program.Name) is signed by the publisher, with a time stamp"
           }
-          $sums | Out-File -Encoding ascii "dist/SHA256SUMS-windows"
+      - name: Try it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $name = "parties-server-$env:VERSION-windows-x86_64"
+          Expand-Archive "dist/$name.zip" "$env:RUNNER_TEMP/tried"
+          Set-Location "$env:RUNNER_TEMP/tried/$name"
+          if ((.\parties-server.exe --version) -cne "parties-server $env:VERSION") { throw 'It has another version' }
+          .\partiesctl.exe --version
+          .\parties-server.exe check-config --config server.toml --data-dir data
+      - id: digest
+        run: bash .github/scripts/handover.sh digest digest dist
       - uses: actions/upload-artifact@v7
         with:
-          name: parties-server-windows-x86_64
+          name: handover-server-windows
           path: dist/
           if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # -------------------------------------------------------------------------
+  # What goes onto the page "Releases", all in one place. The image goes its
+  # own way.
+  # -------------------------------------------------------------------------
+
+  packages:
+    needs: [version, linux, debian-package, fedora-package, windows]
+    # Without `!cancelled()` the job that is left out for a push would leave
+    # this one out too.
+    if: >-
+      !cancelled() && needs.linux.result == 'success' && needs.debian-package.result == 'success' &&
+      needs.fedora-package.result == 'success' && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-linux-x86_64
+          path: ${{ runner.temp }}/linux-x86_64
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-linux-arm64
+          path: ${{ runner.temp }}/linux-arm64
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-windows
+          path: ${{ runner.temp }}/windows
+      - id: digest
+        env:
+          X86_64: ${{ needs.linux.outputs.x86_64 }}
+          ARM64: ${{ needs.linux.outputs.arm64 }}
+          WINDOWS: ${{ needs.windows.outputs.digest }}
+        run: |
+          cd "$RUNNER_TEMP"
+          scripts="$GITHUB_WORKSPACE/.github/scripts"
+          bash "$scripts/handover.sh" check "$X86_64" linux-x86_64
+          bash "$scripts/handover.sh" check "$ARM64" linux-arm64
+          bash "$scripts/handover.sh" check "$WINDOWS" windows
+          mkdir packages
+          cp linux-x86_64/* linux-arm64/* windows/* packages/
+          bash "$scripts/handover.sh" digest digest packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-server-packages
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+      - name: What was made
+        env:
+          IS_RELEASE: ${{ inputs.version != '' }}
+        run: |
+          {
+            echo "## The packages of the Parties server $VERSION are built and tried"
+            echo
+            if [ "$IS_RELEASE" = true ]; then
+              echo "They are in the artifact \`handover-server-packages\`. They and the image are published after the client,"
+              echo "with the same approval."
+            else
+              echo "This was a trial: nothing is signed, and nothing will be published."
+            fi
+            echo
+            echo "\`\`\`text"
+            (cd "$RUNNER_TEMP/packages" && sha256sum -- *)
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"

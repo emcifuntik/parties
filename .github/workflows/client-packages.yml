@@ -7,6 +7,11 @@ name: Client packages
 # (docs/rust-rewrite/11-quality-and-release.md, sections 5.2 and 5.7). The
 # client of 1.x is released by release.yml, on tags of the form v*.
 #
+# A version that is built for `stable` or `beta` has its server too: the job
+# `server` makes the packages and the image (server-packages.yml), and the jobs
+# behind `publish` bring them out (section 5.3). No job of the client needs one
+# of the server, so whatever goes wrong there changes nothing here.
+#
 # | What was typed | What happens |
 # |---|---|
 # | A version that is not out | It is built, signed, published |
@@ -108,6 +113,7 @@ jobs:
         run: python3 .github/scripts/depot.py plan "$RUNNER_TEMP/plan"
       - if: steps.plan.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
         env:
+          PRODUCT: client
           COMMIT: ${{ github.sha }}
         run: python3 .github/scripts/github_release.py look
       # Everything else has its page written by the job `packages`.
@@ -492,6 +498,24 @@ jobs:
           overwrite: true
 
   # -------------------------------------------------------------------------
+  # The server of the same version, beside the client. A feature has none, and
+  # one that is out was built with its client.
+  # -------------------------------------------------------------------------
+
+  server:
+    needs: version
+    if: needs.version.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
+    uses: ./.github/workflows/server-packages.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      channel: ${{ inputs.channel }}
+    secrets:
+      HOME_CODE_SIGN_URL: ${{ secrets.HOME_CODE_SIGN_URL }}
+      HOME_CODE_SIGN_TOKEN: ${{ secrets.HOME_CODE_SIGN_TOKEN }}
+      HOME_CF_ACCESS_CLIENT_ID: ${{ secrets.HOME_CF_ACCESS_CLIENT_ID }}
+      HOME_CF_ACCESS_CLIENT_SECRET: ${{ secrets.HOME_CF_ACCESS_CLIENT_SECRET }}
+
+  # -------------------------------------------------------------------------
   # The packages of the release, built above or fetched from Depot.
   # -------------------------------------------------------------------------
 
@@ -687,6 +711,7 @@ jobs:
     permissions:
       contents: write
     env:
+      PRODUCT: client
       VERSION: ${{ needs.version.outputs.version }}
       CHANNEL: ${{ inputs.channel }}
       COMMIT: ${{ needs.packages.outputs.commit }}
@@ -713,3 +738,77 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           NEWEST: ${{ steps.depot.outputs.newest }}
         run: python3 .github/scripts/github_release.py publish "$RUNNER_TEMP/packages"
+
+  # -------------------------------------------------------------------------
+  # The server, once the client of its version is out. One approval is for
+  # both: these jobs are not in the environment, and have nothing of it. They
+  # are here and not in server-packages.yml, because a workflow that is called
+  # may ask for no permission its caller does not give to all of it.
+  # -------------------------------------------------------------------------
+
+  server-github:
+    needs: [version, server, publish]
+    if: "!cancelled() && needs.server.result == 'success' && needs.publish.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      PRODUCT: server
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-packages
+          path: ${{ runner.temp }}/packages
+      - env:
+          DIGEST: ${{ needs.server.outputs.packages }}
+        run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/packages"
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/github_release.py publish "$RUNNER_TEMP/packages"
+
+  server-image:
+    needs: [version, server, publish]
+    if: "!cancelled() && needs.server.result == 'success' && needs.publish.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    # One after another, whatever version they bring: each looks which version
+    # is the highest before it moves `beta` and `latest`. Nobody is left out of
+    # the queue, as the one before the last would be without `max`.
+    concurrency:
+      group: server-image
+      queue: max
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-image-x86_64
+          path: ${{ runner.temp }}/images
+      - uses: actions/download-artifact@v7
+        with:
+          name: handover-server-image-arm64
+          path: ${{ runner.temp }}/images
+      - env:
+          X86_64: ${{ needs.server.outputs.image-x86_64 }}
+          ARM64: ${{ needs.server.outputs.image-arm64 }}
+        run: |
+          bash .github/scripts/handover.sh check "$X86_64" "$RUNNER_TEMP/images/parties-server-image-x86_64.tar"
+          bash .github/scripts/handover.sh check "$ARM64" "$RUNNER_TEMP/images/parties-server-image-arm64.tar"
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/server_image.py publish "$RUNNER_TEMP/images"

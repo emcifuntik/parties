@@ -170,7 +170,7 @@ and runs in every test run from then on.
 | Licence allow-list | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode; MPL-2.0 case by case. Copyleft and proprietary licences need an explicit, recorded exception (see D-18) |
 | Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover; a schedule against the lockfile of the last release is still to be added when there is one |
 | Dependency review | New direct dependencies are justified in the change that adds them; prefer widely used crates; avoid build scripts that download |
-| Build provenance | A release of the client is built by a run that is started by hand on a named branch, and goes out after an approval (section 5.7). Still to do: actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
+| Build provenance | A release of the client and its server is built by a run that is started by hand on a named branch, and goes out after an approval (section 5.7). Still to do: actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
 | Licence notices and bill of materials | Made from the crates that are linked, for every package and program: section 5.4. A crate without its licence text fails the tests of `parties-release` |
 | Embedded dependency list | Release binaries embed their dependency versions so an installed binary can be audited |
 | Reproducibility | The server binary and container image aim to be reproducible from the tag |
@@ -182,8 +182,8 @@ and runs in every test run from then on.
 | Client | Windows | Per-user installer with auto-start option; today's zip is not enough for a public product | Authenticode, plus the release-key signature on the update manifest |
 | Client | macOS | Notarised DMG | Developer ID, hardened runtime, notarisation, update feed signature |
 | Client | iOS | App Store / TestFlight build | Apple distribution |
-| Server | Linux | `.deb`, `.rpm`, container image, each for x86-64 and arm64 | Checksums and signatures; signed image |
-| Server | Windows | Signed executable with service install | Authenticode |
+| Server | Linux | `.deb`, `.rpm`, container image, each for x86-64 and arm64 | Checksums. Signatures of the packages and the image are still to do |
+| Server | Windows | Zip with the executable, which installs itself as a service | Authenticode |
 | `partiesctl` | All server platforms | Shipped with the server | Same |
 
 The pipeline of 1.x already handles macOS notarisation, symbol upload and
@@ -225,11 +225,16 @@ what it does, and what has to be set up once.
 3. The packages and the manifests go into Depot. A version for `stable` or `beta` then comes onto
    the page "Releases" too. Until the cutover that last job, `github`, probably ends red: the
    updates are out before it, and its message says what to do (section 5.7).
+4. **The server comes out with it.** While the client is built, so are the packages and the image of
+   the server of the same version, and after `publish` they go onto the page "Releases", under a tag
+   of their own, and into the registry of images. There is nothing to type and nothing more to
+   approve. A failure there does not touch the client. The first time, the image is
+   private until you make it public: section 5.3 has the clicks. A feature has no server.
 
 | To | Do |
 |---|---|
 | Offer it to more users | The same again, with the same version and channel and a larger percentage. Nothing is built |
-| Take it back | The same with `0`. Clients that have it already keep it: a mistake is corrected with a higher version. The page "Releases" is not touched: delete the release there by hand if nobody is to find it |
+| Take it back | The same with `0`. Clients that have it already keep it: a mistake is corrected with a higher version. The page "Releases" is not touched, and neither is the server: delete the release there by hand if nobody is to find it |
 | Go on after a failure | "Re-run failed jobs" on the page of the run, or a new run with the same version and channel. What is out is never replaced, and what another run published or took back meanwhile is not undone: the run ends and says what is out now |
 
 A version goes to one place first. What is out on `beta` cannot be typed for `stable` later: that is another
@@ -388,29 +393,100 @@ in its folder only.
 
 ### 5.3 Server packages
 
-`.github/workflows/server-packages.yml` builds them on a tag `server-v*` (or
-by hand) and publishes nothing: the results are artifacts of the run. State
-2026-12-22: written, and **never run**.
+The server comes out with the client: the same button, the same version, one approval. When
+`client-packages.yml` (section 5.7) builds a version for `stable` or `beta`, it calls
+`.github/workflows/server-packages.yml`, which makes and tries everything below and publishes nothing.
+After the client is out, two jobs of `client-packages.yml` publish it. A feature has no server. Offering a
+version to more users and taking one back do not touch the server: a server release that is bad is
+followed by a higher version, or deleted by hand.
 
-| Job | What it does |
+A push to `main` or `feature/rust-rewrite` that changes how the packages are made runs the same file
+as a trial: with the made-up version 0.0.0-beta.1, without a secret, without a signature. A tag starts
+nothing.
+
+**State 2026-12-23: written, and never run on GitHub.** No package was installed, no image was built
+and none was pushed. What was tried is at the end of this section.
+
+| Job of `server-packages.yml` | What it does |
 |---|---|
-| `version` | Fails when the tag names another version than the workspace's `Cargo.toml`, so that a package and `parties-server --version` agree |
-| `linux` | On x86-64 and arm64, in a Debian 12 container (the oldest glibc the packages are for): tests, builds, the licence notices and bills of materials (section 5.4), `cargo-deb` and `cargo-generate-rpm` (pinned; their metadata is in `apps/parties-serverd/Cargo.toml`), checksums |
-| `debian-package` | Installs the `.deb` on a machine with systemd, runs the server under its unit, manages it with `partiesctl --local`, runs the offline commands as `root`, installs again, removes, purges |
-| `fedora-package` | Installs and removes the `.rpm` in a Fedora container, without systemd |
-| `container` | Builds the image, runs it read-only and without capabilities until its health check passes, stops it, saves it as a file |
-| `windows` | Tests and builds with the C runtime linked in (no Visual C++ redistributable is needed), and makes the zip with a checksum |
+| `version` | For a release: refuses a version whose tag `server-v<version>` is on another commit. Tries the scripts that publish |
+| `linux` | On x86-64 and arm64, in a Debian 12 container (the oldest glibc the packages are for): tests, builds, the licence notices and bills of materials (section 5.4), `cargo-deb` and `cargo-generate-rpm` (pinned; their metadata is in `apps/parties-serverd/Cargo.toml`) |
+| `debian-package` | Installs the `.deb` on a machine with systemd, looks that a test version sorts below its version, runs the server under its unit, manages it with `partiesctl --local`, runs the offline commands as `root`, installs again, removes, purges |
+| `fedora-package` | The same look at the version, then installs and removes the `.rpm` for x86-64 in a Fedora container, without systemd. The one for arm64 is not tried |
+| `container` | On x86-64 and arm64: builds the image into a file, loads that file, runs it read-only and without capabilities until its health check passes, stops it, and hands over the same file |
+| `windows-programs` | Tests and builds with the C runtime linked in (no Visual C++ redistributable is needed) |
+| `windows-programs-signed` | For a release: has both programs signed (`sign-windows.ps1`), as the client's are. The one job with a secret; it compiles nothing and starts nothing |
+| `windows` | Makes the zip, looks at the signatures of the two programs in it, starts them |
+| `packages` | Compares all with the digests of the jobs that made it, and puts it into one artifact |
 
-Every one of them carries `LICENSE` (the `.deb` as its `copyright` file) and
+| Job of `client-packages.yml` | What it does | Permission |
+|---|---|---|
+| `server-github` | The release on GitHub, tag `server-v<version>` (`github_release.py` with `PRODUCT=server`) | `contents: write` |
+| `server-image` | The image, `ghcr.io/parties-app/parties-server` (`server_image.py`) | `packages: write` |
+
+Both wait for `publish`, are not in the environment `release` and have nothing of the release key. They are in the
+file of the caller because a called workflow gets no permission that its caller does not give to all of it. No job of
+the client needs a job of the server: when the server fails, the client goes out all the same, and the run is
+red at its end. When the client is not published, neither is the server.
+
+**On the page "Releases"** are the zip for Windows, a `.deb` and an `.rpm` for each processor, the bills of materials
+and one `SHA256SUMS`. A `beta` is a pre-release. **The server never becomes the latest release**, that is the client's.
+It is not in Depot, because the server does not update itself; the path `/server` there stays reserved.
+
+**The version in the packages.** The files are named `parties-server-<version>-linux-x86_64.deb` and so on, because
+GitHub changes the name of a file with a `~` in it. Inside, the hyphen of a test version is a `~`, which both package
+managers sort below the end: `2.0.0~beta.1` is older than `2.0.0`. The workflow writes that itself.
+`cargo-deb` does it only when the test version has a letter and a digit, so `2.0.0-rc` would count as
+newer than `2.0.0`, and `cargo-generate-rpm` refuses the hyphen and makes no package.
+
+**The tags of the image.**
+
+| Tag | What it is |
+|---|---|
+| `<version>` | What was built, for both processors. With another content it is refused |
+| `beta` | The highest version of all, `stable` ones too |
+| `latest` | The highest version that was typed for `stable`. Before the first one there is none |
+
+A version for `beta` that is no test version never becomes `latest`: the image says in an annotation
+which channel it was for. An older version whose job is tried again takes neither tag from a newer
+one. The job has a concurrency group of its own for that, with a queue, so that two releases do not
+look at the same moment and neither is thrown out. What is pushed is the file that was tried, byte for byte.
+
+**The first push.** GitHub makes the package by itself and keeps it **private**, also when the repository is public.
+The job then has published everything, looks whether somebody without an account gets it, and ends red with what to do.
+Once, by the owner:
+
+1. On the page of the organisation: Packages → `parties-server` → Package settings → Danger Zone →
+   Change visibility → Public. This cannot be taken back. If Public cannot be chosen: Settings of
+   the organisation → Packages → Package Creation → Public, and again.
+2. On the page of the run: "Re-run failed jobs". Nothing is pushed again, and it ends green.
+
+If the job says instead that it may not write, a package of that name belongs to something else: Package
+settings → Manage Actions access → Add repository, with the role Write.
+
+**Trying again.** "Re-run failed jobs" finishes what was begun, for as long as the artifacts are there, 30 days. What
+is published is not changed. A **new run** of the same version does not build and so has no server: its client is out.
+If the server of a version cannot be built at all, it comes with the next version.
+
+**Until the cutover** GitHub refuses the tag of the server as it does the one of the client (section 5.7). Each of the
+two jobs prints its own two commands. The image needs no tag and is not concerned.
+
+Every package carries `LICENSE` (the `.deb` as its `copyright` file) and
 `THIRD-PARTY-NOTICES.txt`; the bills of materials are among the results, in
 the checksums too. The container image has one library of Debian beside the
 programs, `libasound`, under the LGPL 2.1: its notice, the licence and the
 address of its source package are in `/usr/share/doc/libasound2`.
 
-Still missing from the table above: signatures (Authenticode for the zip, a
-key for packages and image) and a place to publish to. The actions are named
-by version as in the other workflows, not pinned by commit as section 4
-asks.
+Still missing from the table above: a signature of the packages for Linux and of the image. The actions are named
+by version as in the other workflows, not pinned by commit as section 4 asks.
+
+| Tried on 2026-12-23 | With what |
+|---|---|
+| `github_release.py` for the server: a beta and a stable release that is not the latest, the text of the page, a refused tag and its commands, a missing package | On Windows, with a stand-in for the API of GitHub (`test_server_release.py`) |
+| `server_image.py`: the first beta, a stable version over a beta, an older one after a newer one, the same again, a version that is there with other content, uploads that fail, a token that ran out, a private package, a package of somebody else, a file that is another image or is not whole | On Windows, with a stand-in for the registry and made-up images (`test_server_image.py`) |
+| The requests that read (a token for anybody, tags over several pages, a manifest, whether a layer is there) | Once, with the registry of GitHub itself and a public image of somebody else |
+| The version and the name in both packages, for `2.0.0-beta.1`, `2.0.0-rc` and `2.0.0` | On Windows, once, with the pinned versions of both tools, our metadata and stand-ins for the programs. That `dpkg` and `rpm` sort them so was not run: the two jobs above look |
+| Not tried | Everything that only GitHub can show: the call of one workflow by the other, the containers and systemd, Docker, the signing service, writing into the registry, the queue |
 
 ### 5.4 Licence notices and bills of materials
 
@@ -496,8 +572,8 @@ such a client updates itself is in section 6.1.
 
 ### 5.7 The release workflow
 
-`.github/workflows/client-packages.yml` makes a release of the client: section 5.2 says how it is
-used. It is started by hand and in no other way. The packages go into Depot, from where every client
+`.github/workflows/client-packages.yml` makes a release of the client, and of the server beside it
+(section 5.3): section 5.2 says how it is used. It is started by hand and in no other way. The packages go into Depot, from where every client
 updates itself, and onto the page "Releases" of the repository, for people who find the project
 there. No client looks there, and nothing an updater reads is there: decision D-41.
 
@@ -517,6 +593,8 @@ signing service, Apple, Depot on Cloudflare or the API of GitHub.** What was tri
 | `packages` | Compares the packages with the digests of the jobs that made them, and the versions of the data (`gather-packages.sh`). For a version that is out it fetches them from Depot instead (`depot.py fetch`). Writes on the page of the run what there is to agree to | no | none |
 | `publish` | **Waits for the approval.** Packages to Depot, a second look at what is out (`depot.py look-again`), the signature, the manifests, reading back | no | `id-token: write`, and the release key in the one step that signs (`sign-release.sh`) |
 | `github` | The release on GitHub (`github_release.py`); none for a feature | no | `contents: write` |
+| `server` | Calls `server-packages.yml` for a version that is built for `stable` or `beta`: section 5.3 | yes, but not in the job that signs | the signing service, in one job |
+| `server-github`, `server-image` | After `publish`: the server onto the page "Releases", and its image into the registry | no | `contents: write` the one, `packages: write` the other |
 
 The scripts are in `.github/scripts`. For a version that is out, everything between `version` and
 `packages` is left out, and with the percentage 0 `packages` as well: then `version` writes what
@@ -586,7 +664,8 @@ these clients ask GitHub for the latest release and find nothing for them in it.
 not make a tag or a release on a commit whose files under `.github/workflows` are not the ones of
 the default branch, and it answers 403 or 404 without a reason. Then the job `github` fails, with
 the version out in Depot, and its message has the two commands that make the tag by hand. After them
-"Re-run failed jobs" does the rest.
+"Re-run failed jobs" does the rest. The job `server-github` fails in the same way, with two commands for the
+tag of the server: do both before you press the button.
 
 #### Setting it up
 
@@ -698,6 +777,9 @@ out in the [document of Depot][depot] section 7, in the repository of Depot.
    - The last job, `github`, probably ends red until the cutover, because GitHub does not let it make
      the tag. Its message has two commands: run them in a clone of the repository, and press "Re-run
      failed jobs". Then the version is on the page "Releases" too.
+   - The jobs of the server, `server-github` and `server-image`, probably end red the first time too: the
+     one for the same reason, with two commands of its own, the other because GitHub keeps a new image
+     private. Section 5.3 says what to click.
 
 **At the cutover** the real file comes to `main` with everything else. Then `feature/rust-rewrite`
 goes from the branches of the environment and from `branches` in `.github/scripts/client-release.sh`,
@@ -711,7 +793,8 @@ and from the links at the end of `docs/depot.md`.
 A compiler runs the build scripts and macros of hundreds of crates, so no job that compiles has a
 secret in its environment, and a secret is named in the one step that needs it. The jobs hand over
 what they made as artifacts `handover-*` that are gone after a day; the packages and the release
-command stay for 30, as long as a run may wait for its approval. They are unpacked outside the
+command stay for 30, as long as a run may wait for its approval. So do all of the server's, for whoever tries
+its jobs again. They are unpacked outside the
 checkout, whose scripts get the secrets, and on the Mac only when the two steps with secrets are
 done. All of it is built from nothing.
 
@@ -734,7 +817,7 @@ package there replaces them with it.
 
 - A job can put anything into what it makes itself. What the building jobs compile
   becomes the client, the uninstaller, the installer and the release command, and
-  is signed: a signature says who made a package, not that it is good.
+  is signed, and so are the two programs of the server: a signature says who made a package, not that it is good.
 - Whatever gets into the release command through its own crates runs beside the
   keychain, and can have `codesign` sign other things and use the profile of
   `notarytool`. `codesign` alone is on the list of programs that may use the key,
@@ -779,7 +862,7 @@ them alone.
 | What is typed: wrong versions and channels, with markup and the characters of a shell, numbers Windows does not take, a lower version, one that is out elsewhere, 0 for one that is not out | The release command and `depot.py` (`apps/parties-release/src/plan/tests.rs`, `test_depot.py`) |
 | `set_version.py`: only the versions of our own crates change, with either end of lines; `cargo --locked` takes the result, and refuses it without the change of the lock file | On Windows, with the files of the repository and with a small workspace (`test_set_version.py`, which the workflow runs too) |
 | `depot.py`, `sign-release.sh`: a release from its plan to the look back; more users, taking back, fetching; a job that ends half way, a server that fails now and then, a second try; one that ended between two channels; a red run that is tried again after the release was taken back, and a run for `stable` that waits while `beta` is taken back; a feature that was deleted since, and its name used again; a taking back that was planned between the two channels of another run; whether a version is still offered; another run that was quicker, by days or by seconds; a wrong key; a cache with the old manifest, also for ever; other bytes behind the manifest | On Windows, with Depot itself in the local runtime of Cloudflare, tokens that were made for the test and stand-ins for the packages (`test_depot.py`, which the job `depot` of `rust.yml` runs too) |
-| `github_release.py`: each kind of release, uploads that fail, a second and a third try, files of another build, a tag by hand, a refused tag, an older release after a higher one | On Windows, with a stand-in for the API made after its documentation (`test_github_release.py`, which the workflow runs too) |
+| `github_release.py` for the client: each kind of release, uploads that fail, a second and a third try, files of another build, a tag by hand, a refused tag, an older release after a higher one | On Windows, with a stand-in for the API made after its documentation (`test_github_release.py`, which the workflow and `rust.yml` run too) |
 | `gather-packages.sh`, `client-says.sh`: the right packages, a changed one, one more, one less, clients that differ in their data | On Windows, with made-up files (`test-gather-packages.sh`, which the workflow runs too) |
 | `handover.sh`: the right files, a changed one, one more, one less, another name, an empty folder, nothing there, no digest, a part of one | On Windows and on the MacBook (`.github/scripts/test-handover.sh`, which the workflow runs too, on Linux) |
 | The two stages of the installer | On a Windows PC, once, with a made-up version, feed and publisher and without a signature: the second refuses the programs while a publisher is named, packs them without one, and `parties-release manifest` and `verify` take the result. The installer was not started |

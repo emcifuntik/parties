@@ -184,6 +184,15 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # They need no Depot: what stands in for GitHub is on this machine.
+      - name: Scripts for the page "Releases" and the image of the server
+        id: pages
+        run: |
+          {
+            python3 .github/scripts/test_github_release.py
+            python3 .github/scripts/test_server_release.py
+            python3 .github/scripts/test_server_image.py
+          } 2>&1 | tee "$RUNNER_TEMP/depot.log"
       # `submodules` and not `recursive`: it needs a crate of this repository,
       # and nothing of its submodules.
       - uses: actions/checkout@v6
@@ -217,8 +226,8 @@ jobs:
         id: scripts
         run: python3 .github/scripts/test_depot.py 2>&1 | tee "$RUNNER_TEMP/depot.log"
       - name: What the tests found
-        if: ${{ failure() && (steps.rules.outcome == 'failure' || steps.scripts.outcome == 'failure') }}
-        run: python3 .github/scripts/annotate.py Depot "$RUNNER_TEMP/depot.log"
+        if: ${{ failure() && (steps.pages.outcome == 'failure' || steps.rules.outcome == 'failure' || steps.scripts.outcome == 'failure') }}
+        run: python3 .github/scripts/annotate.py Release "$RUNNER_TEMP/depot.log"
 
   # Three states of the dependencies for each of the four systems.
   prune:

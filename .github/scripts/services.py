@@ -20,8 +20,8 @@ class Refused(Exception):
 
 
 class Answer:
-    def __init__(self, status, body):
-        self.status, self.body = status, body
+    def __init__(self, status, body, headers):
+        self.status, self.body, self.headers = status, body, headers
 
     def text(self):
         return self.body.decode("utf-8", "replace").strip()
@@ -80,11 +80,11 @@ def _once(method, address, headers, body, into):
             reply = error
         with reply:
             if into is None or reply.status != 200:
-                return Answer(reply.status, reply.read(LARGEST_ANSWER))
+                return Answer(reply.status, reply.read(LARGEST_ANSWER), reply.headers)
             with into.open("wb") as file:
                 while piece := reply.read(1 << 20):
                     file.write(piece)
-            return Answer(reply.status, b"")
+            return Answer(reply.status, b"", reply.headers)
     finally:
         if source is not body:
             source.close()
