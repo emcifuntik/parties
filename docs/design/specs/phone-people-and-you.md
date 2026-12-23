@@ -1,0 +1,343 @@
+# Phone: joining, keys, people and You
+
+Source: `design/parties-phone.mazok`, section "A · Tabs" — frames: A4 Join a party (`ko8500`), A5 Check the key (`bau5t4`),
+A13 The key changed (`2fpejl`), A16 First start (`jhx01p`), A6 Members (`z0nuuj`), A7 A member (`8rspo3`), A8 You (`vlrbr8`),
+A14 Keys (`qls6kq`), A15 Voice and audio (`jvrdmd`). Sets: Member row, Setting row, Slider, Switch, Wide button.
+
+Brief: how somebody gets into the application and into a party, whom they meet there, and their own page with the
+settings a phone has.
+
+Built on `phone-frame.md`: page, head, tokens, sizes of text, states of buttons, sheets, back and the table of places hold
+here. "**Not drawn**" marks what this spec adds. Several things in these nine frames cannot be built as drawn, because the
+client works otherwise; each is marked "**Differs**" and listed under Open questions.
+
+## Structure
+
+### Shared parts
+
+**A page of the whole window** (A4, A5, A13, A16): no strip, no tabs. Column, fill:
+
+```text
++- Row 60                   back 44 x 44, padding 0 12 (not on First start, which has nothing to go back to)
++- ScrollVertical, flex 1
+|  +- title                 Display, wraps, padding 0 20
+|  +- hint                  Body, text_secondary, wraps, padding 8 20 12 20
+|  +- panel                 margin 4 12 8 12, padding 16, spacing 12
++- foot                     Column, fill, spacing 8, padding 8 12 F 12: a line (Detail, text_muted, centred, wraps), wide buttons
+```
+
+F is the larger of 12 and the safe area's bottom plus 4 (34 gives the drawn 38). With the keyboard up the foot stays 8 over it
+and its line goes.
+
+**Wide button**: fill x 52, `RADIUS_CONTROL`, label `LabelStrong` centred, an icon of 20 before it with spacing 8. Accent: `send`,
+`on_accent`. Plain: `control`, `text`. Danger: `control_danger`, `danger_label`.
+
+**Field**: a label `Control` `text_secondary`, 6 over a box fill x 52, `field`, `RADIUS_CONTROL`, padding 0 14, text `Body`.
+
+**Setting row**: Row, fill x 52, spacing 12: icon 20 `text_secondary`, name `Label` `text` flex 1, value `Control` `text_muted` (gives way
+first), `Next` 16 `text_muted`. A hairline between rows. A **switch row** has the switch at the end: 52 x 32, `RADIUS` half of it,
+`switch_track` / `accent`, knob 24 `switch_knob`; a line under the name `Detail` `text_muted` makes the row grow to fit it. The
+whole row is the target.
+
+**Slider**: Row title: name `Label` flex 1, value `Control` `text_muted`; under it 44 high: track 4 `switch_track`, the part before the knob
+`accent`, knob 22 `slider_thumb`. The finger may land anywhere on the 44.
+
+### 1. Join a party (A4)
+
+Open while `join` is some. Title "Join a party", hint `phone-join-hint`. Panel:
+
+1. field "Join code", placeholder "Paste a join code". It takes the focus only when the page was opened by the user, not by
+   a link. Under it the line of section "What the code holds" below.
+2. field "Your name in this party", filled with the user's name by the state.
+
+Foot: wide button accent "Join". **Differs**: the drawing says "Next, you check the key of the party." and "Continue". A join code
+names the key of its party, the client checks it by itself, and nobody is asked: "Join" leads straight into the party. The
+line is not shown.
+
+**Differs**: "Scan a QR code" is not built: there is no function that reads one. A QR code of Parties holds a link; the camera of
+the phone opens it, and the link opens this page with the code in the field.
+
+| What the code holds (`join.holds`, `join.server`) | Line under the field, `Detail` |
+|---|---|
+| Nothing | none (the hint above says it) |
+| Unfinished | `join-unfinished`, `text_muted` |
+| Invalid | its reason, `danger_label` |
+| Party | `join-leads-to`, and `join-key-line`; for a code that admits nobody `join-address-only` |
+| … NotAsked | `join-nothing-sent` |
+| … Looking | dot `idle`, `join-looking` |
+| … Answers | dot `idle`, `join-answers` |
+| … Found | a Row 48 on `card`: the party's name `BodyStrong`, `home-online-count` `Caption`; `join-needs-code` when it asks for one |
+| … Unreachable | dot `do_not_disturb`, `join-unreachable` and `join-ask-for-new` |
+| `join.error` | that sentence in place of all of it, `Warning` 16, `danger_label` |
+
+### 2. Check the key (A5)
+
+Open while `trust.kind` is `FirstContact`. This happens when a party of the list is connected to whose key this phone has not
+kept; never after a join code. Title `trust-title`, hint `phone-trust-hint`.
+
+Panel: "Key of the party" `Control` `text_secondary`; the key in a box, fill, at least 64 high, `field`, `RADIUS_CONTROL`, padding 12 14:
+`CodeLarge` `text`, centred, wraps between words (**differs**: the drawing has groups of digits; the client gives the key of a party
+as six words, and the text of the state is shown as it is); then, only when `matches_link` is true, a Row spacing 8: `CheckCircle` 20 `online`,
+`trust-matches-link` `Control`; then `phone-trust-remember` `Detail` `text_secondary`.
+
+Foot: "Trust and join" accent, "Cancel" plain. The desktop's switch "Remember this key" is not here: the drawing says that it is
+remembered, and `remember` is true from the start.
+
+### 3. The key changed (A13)
+
+One page for both other kinds of `trust`; the panel has the border of `control_danger`, spacing 14, the keys as in section 2:
+
+| | `KeyChanged` | `NewKeyInCode` |
+|---|---|---|
+| Comes when | the party answers with another key than the kept one | a join code names another key than the kept one |
+| Title | `phone-key-changed` | `trust-new-title` |
+| Hint | `phone-key-changed-hint` | `trust-new-body` |
+| First key, `text` | `phone-key-known`, `known`; `trust-known-since` `Caption` | `trust-trusted-key`, `known` |
+| Second key, `danger_label` | `phone-key-now`, `presented` | `trust-in-code`, `named` |
+| Line in the panel | `phone-key-way-back` | `trust-new-warning` |
+| Buttons | "Stay out" accent | "Stay out" accent, "Trust the new key" danger |
+
+**Differs**: the drawing offers "Trust the new key" when the server shows another key. The client refuses that on purpose
+(`docs/architecture/04-connection-security.md`, section 4): a new join code from the owner is the way back. The button stands only
+where it can be done.
+
+### 4. First start (A16)
+
+`model.onboarding()` decides the step.
+
+**Create** — title `phone-name-title`, padding 72 20 0 20 (24 in a window lower than 700), hint `phone-name-hint`. Panel, spacing 14:
+picture 64 round, `control`, `Plus` 20, or the chosen picture; the field "Your name", 52. Foot: `phone-key-made-here`, "Continue"
+accent; under it `onboarding-have-key` as a plain button (**not drawn**). The key is kept on the device (`KeyHome::Device`, the state's own
+start); the other places are not offered in version one.
+
+**Backup** (**not drawn**, and the state always has it after Create) — title `backup-title`, hint `backup-only-way`. Panel: twelve words in two
+columns of six, each a Row 40: number `Control` `text_muted`, 24 wide, word `CodeBody` `text`; then `Warning` 20 `idle` with `backup-anyone`
+`Detail`. Foot: a check row 52 "I wrote it down", "Continue" accent, 0.4 and deaf until it is checked. No "Copy" and no "Save as file":
+both need what the platform cannot do yet.
+
+**Restore** (**not drawn**) — back leads to Create. Title `restore-title-phrase`, hint `phone-restore-hint` (`restore-line-phrase` when the key of a known
+identity is missing). Panel: one field of three lines for the twelve words, `CodeBody`, no corrections by the keyboard, under it
+`restore-progress`; when all are there the fingerprint `Code` with `restore-key-of-phrase` and `restore-check-fingerprint`. Foot: "Restore this key" accent.
+Only the way "Recovery phrase" is offered; an identity whose key is in a passkey or a hardware key cannot be unlocked on a phone in
+version one, and is not made there.
+
+### 5. Members (A6)
+
+Head: back, "Members", line `phone-room-line` with the party and its number of people. Panel, padding 8, scrolls:
+
+- search: a field 48 high, `RADIUS_BLOCK`, `Search` 18 `text_muted` before it, `Close` 44 x 44 once it holds a text;
+- for each group: title and count `Control` `text_muted`, padding 6 10; its rows.
+
+**Member row**: fill x 56, padding 0 10, spacing 12: picture 40 with the presence, a dot of 13 at the lower right with a ring of 2 in `presence_ring`
+(ring in `accent` around the picture while speaking); Column flex 1: name `BodyStrong`, `status` `Caption` `text_muted`. Offline: 0.6.
+At the end, when `members.hidden` is not 0: `members-show-more` as a line of text, not as a button.
+
+### 6. A member (A7)
+
+A sheet, detent Content (`phone-frame.md`), padding 8 16 S 16 under the grabber, spacing 16:
+
+| Part | What | When |
+|---|---|---|
+| Head | Row spacing 16: picture 72, a ring of 3 `accent` while speaking; name `HeadingLarge`, under it role and `status`: "Moderator, in General" `Control` `text_secondary` | always |
+| Volume | slider "Volume for you", 0 to 200 %, value `common-percent` | not oneself |
+| Mute for me | wide button plain, `SpeakerOff`; while on: `control_danger`, "Muted for me", and the slider at 0.4 and deaf | not oneself |
+| Moderation | Column on `control`, `RADIUS_BLOCK`, padding 0 16, hairlines | `actions.mute` or `actions.kick` |
+| … Server mute | Row 56, `MicOff` 20, `Label`, switch | `actions.mute` |
+| … Kick | Row 56, `Kick` 20, `Label`, both `danger_label` | `actions.kick` |
+| Key | Row: `member-key` `Control` `text_muted`, the fingerprint `Code` `text_secondary` | `fingerprint` is not empty |
+
+**Differs**: "Move to another room" is not built: there is no command for it.
+In the drawing "Key" always stands; a party of today's protocol does not tell a member's key, so the row is mostly absent.
+
+### 7. You (A8)
+
+Head "You" (`Display`). It scrolls:
+
+- panel, padding 16, spacing 16: Row spacing 14 (picture 64; name `HeadingLarge` and `phone-name-and-picture` `Control` `text_muted`; `Edit` in an icon button
+  44), whole row one target; then the presence: three segments of flex 1 x 44, spacing 8, `control`, `RADIUS_CONTROL`, spacing 6, dot 8 or
+  `DoNotDisturb` 14, label `Control`; chosen: `control_lit`, label `text`;
+- panel, padding 4 16: the setting rows.
+
+| Row | Value | Leads to |
+|---|---|---|
+| `Mic` "Voice and audio" | none (**differs**, section 9) | A15 |
+| `Key` "Keys" | `phone-keys-count` | A14 |
+| `Bell` "Notifications" | "Mentions" when that switch is on, else "On" / "Off" | section 10; drawn once the phone can notify |
+| `Palette` "Appearance" | the name of the light | section 10 |
+| `Storage` "Storage" (**not drawn**) | what is in use | section 10 |
+| `Info` "About" | — | section 10 |
+
+At 360 wide "Do not disturb" wraps to two lines `Caption`; the three segments stay equal and grow to 52.
+
+### 8. Keys (A14)
+
+Head: back, "Keys". Hint `phone-keys-hint` `Body`, padding 8 20 12. Panel, padding 4 16: for this phone's own key a Row of at least 64: `Fingerprint` 20,
+Column: `phone-this-phone` `Label`, fingerprint `Code` `text_muted` and `phone-used-now` `Caption`. Then one row for each `keys.keys`: sign of its
+kind, name, detail, and an icon button `Trash` 44.
+
+Under it a wide button plain "Show recovery phrase" (**not drawn**): it opens the words in a sheet (as Backup, with "Close").
+
+**Differs**: "Add a key" and the hardware key held to the phone are not built. Keys of these kinds come to the phone after the
+first version (`docs/architecture/18-ios-client.md`, section 4).
+
+### 9. Voice and audio (A15)
+
+Head: back, "Voice and audio".
+
+- Panel, padding 16, spacing 16: slider "Sensitivity" -60 to 0 dB, value `common-decibels`, under it the level as a bar of 4 on the same scale
+  (`accent` over the threshold, `text_muted` under it; **not drawn**: without it nobody can find the right place) and
+  `voice-sensitivity-hint` `Detail`; slider "Output volume", value `common-percent`.
+- Panel, padding 4 16: row `Play` "Test microphone"; while it runs `Mic` "Stop test" in `accent`, with `voice-test-headphones` under it.
+
+**Differs**: the row "Input mode" is not built. The other mode is "Push to talk", which holds a key, and a phone has none: the row would
+offer one choice. On a phone the mode is voice activity.
+
+The switches for noise, echo and gain are not on the phone: the phone does all three by itself. Neither is the choice of devices.
+
+### 10. The other pages (**not drawn**, made of the parts above)
+
+| Page | What is on it | `settings_page` |
+|---|---|---|
+| Name and picture | picture 96 with "Change picture" and "Remove"; field "Display name"; `profile-picture-hint` | `Profile` |
+| Notifications | switch rows Mentions, Someone joins your room, A stream started; slider "Sound volume"; `phone-notify-hint`; while Do not disturb is on, `app-do-not-disturb` over them | `AppAndNotifications` |
+| Appearance | the eight lights as circles of 44, four in a row, the chosen one ringed, its name under them; switch rows "Reduce transparency", "Reduce motion", "Show images in chat" | `Appearance` |
+| Storage | "In use" with its value, button "Clear" plain | `Storage` |
+| About | "Version", "Build", and the language once there is more than one | none: view state |
+
+Not on the phone: Hotkeys, Video and sharing (until the phone sends its camera), start with the system, minimised, tray, the overlay,
+the logs folder, and everything about updates: an application store does that.
+
+**Adjusting a picture** (`crop`): a page of the whole window: the picture in a square of the width less 24, round mask, moved by one finger
+and made larger by two; slider "Zoom"; foot "Save picture" accent, "Choose another" plain.
+
+## Tokens
+
+From `phone-frame.md`, and `field` (FFFFFF0F / 1A), `card`, `switch_track` (FFFFFF29), `switch_knob`, `slider_thumb`, `presence_ring`
+(the drawing's 12171D), `tile_party`. No new ones.
+
+## States
+
+| Element | Default | Pressed | Focused | Disabled |
+|---|---|---|---|---|
+| Field | border of `field`, placeholder `text_muted` | — | border `accent`, caret `accent`; also by touch | 0.4 while "Looking" after Join |
+| Setting, member, switch row | no fill | `row_hover` | `focus_ring` | 0.4, deaf |
+| Switch, segment | off / on | 72 % | ring | 0.4 |
+| Slider | — | knob 26 (`motion::state_fill`) | ring around the knob | 0.4, deaf |
+| Join | needs a whole code: 0.4 and deaf before | 72 % | ring | while it connects: `join-looking` as its label |
+
+| Page | Empty | Loading | Failed |
+|---|---|---|---|
+| Join | nothing typed | "Looking for the party…" | the sentence of the state; the fields keep their text |
+| Members | the search finds nobody: `prompt-no-such-name` `Body` `text_muted`, centred | the list is there with the party | Connection lost: the list stays, rows open, moderation 0.4 |
+| Keys | only this phone | — | the notice of the existing error |
+| Voice and audio | no microphone: `voice-no-microphone`; not allowed: `voice-microphone-not-allowed` in `danger_label` over the slider, which is deaf | — | — |
+| First start | no name: "Continue" is 0.4 and deaf | making the key: "Continue" deaf | the sentence of the state in `danger_label` over the button |
+
+One member, many: a party of 5000 members scrolls in a virtualized list with its group titles. Long names end in an ellipsis; a key
+never does, it wraps. A sheet higher than the window scrolls in itself.
+
+## Behaviour
+
+- **Join** opens over the page the user is on, as a page, and closes by back (`CancelJoin`). When the join goes through, the state
+  shows the party: Parties has Your parties and the party under each other, and the page of Join is gone.
+- **Return** on the join code goes to the name; on the name it joins; on "Your name" it continues; on "Display name" it saves
+  and puts the keyboard away. Leaving that field saves too.
+- **Paste**: a long press in a field brings the system's own menu.
+- **Check the key** has no default: Return does nothing, and back means Cancel. A tap beside does not exist, it is a page.
+- **First start**: back on Create leaves the application to the system; on Backup it does nothing; on Restore it leads to Create.
+- **The sheet of a member** follows the state: when the member leaves the party it goes down. Its slider acts at once, each
+  step of 1 %, with `Haptic::Selection` at 100 %. Dragging the slider does not drag the sheet.
+- **Kick** asks first: the question of the state is a sheet in its place.
+- **Presence** acts at once.
+- **A swipe on a member's row** does nothing; a long press does what a tap does.
+- **Motion**: pages and sheets as in `phone-frame.md`; First start changes its step by `Enter::Page`; a line under the join code by `Enter::Fade`.
+- **Focus order**: back, fields, buttons from top to bottom; in the sheet: slider, mute, moderation.
+- **Sizes**: at 360 x 640 with the keyboard up, Join shows the field that is written in and the button; the rest scrolls. Sideways the whole
+  window pages are a column of at most 480 in the middle, and the foot scrolls with the content when less than 200 are left over it.
+  What gives way first: the top padding of First start, the line in the foot, then the content scrolls.
+
+## Commands
+
+| What the user does | Sent |
+|---|---|
+| Write the code, the name | the signals `join_code_dialog_signal()`, `join_name_signal()` |
+| Join; back | `ContinueJoin`; `CancelJoin` |
+| Trust and join, Trust the new key | `TrustParty` |
+| Cancel, Stay out, back | `CancelTrust` |
+| First start: picture, continue | `ChangePicture`, `CreateIdentity`; the name is `onboarding_name_signal()` |
+| … I wrote it down, continue | `SetPhraseWritten(bool)`, `FinishBackup` |
+| … I already have a key, restore, back | `ShowRestore`, `SetRestoreMethod(RestoreMethod::Phrase)`, `RestoreIdentity`, `BackToCreate` |
+| Search members | `member_search_signal()` |
+| A member; put the sheet away | `ToggleProfileCard(user)` |
+| Volume for you; mute for me | `card_volume_signal()`; `SetMutedForMe(bool)` |
+| Server mute; kick | `Admin(SetServerMute(user, bool))`; `Admin(KickMember(user))`, then `AcceptPrompt` or `CancelPrompt` |
+| **Move to another room** | **no command exists** |
+| **Scan a QR code** | **no command exists** |
+| Presence | `SetPresence(presence)` |
+| A row of You | `ShowSettingsPage(page)`; the page itself is view state |
+| Name, picture | `CommitDisplayName`, `ChangePicture`, `RemovePicture`; `SaveCrop`, `CancelCrop`, `ChooseAnotherPicture` |
+| Keys | `ShowRecoveryPhrase`, `KeyDialogCancel`, `RemoveKey(id)` (asks first) |
+| Voice | `sensitivity_signal()`, `output_volume_signal()`, `TestMicrophone` |
+| Notifications | `SetAppSwitch(switch, bool)`, `sound_volume_signal()` |
+| Appearance | `SetLight(id)`, `SetBackdropBlur(bool)`, `SetReduceMotion(bool)`, `SetShowChatImages(bool)` |
+| Storage | `ClearPictureCache` |
+
+The level of the microphone is measured only while `switcher.view` is `Settings` and `settings_page` is `VoiceAndAudio`, and the size of the
+cache only on `Storage`: that is why You sends both (`phone-frame.md`, places). Leaving the page ends a running test.
+
+**State shown**: `join`, `trust`, `onboarding`, `members`, `profile_card`, `me`, `profile`, `home.identity`, `keys`, `voice`, `app`, `storage`, `crop`, `key_dialog`, `prompt`.
+
+**Texts that exist**: all `join-*`, `trust-*`, `backup-*`, `restore-*`, `member-*`, `voice-*`, `app-*`, `settings-*`, `storage-*`, `crop-*` keys named above; `presence-*`,
+`profile-change-picture`, `profile-display-name`, `profile-picture-hint`, `profile-name-placeholder`, `common-cancel`, `common-continue`, `common-remove`, `common-close`,
+`members-search`, `control-members`, `prompt-no-such-name`, `kick-title`, `kick-body`, `kick-accept`, `keys-show-phrase`, `settings-page-*`, `light-*`, `control-zoom`.
+Texts with "computer", "Windows Hello" or "Esc" in them are not used on the phone.
+
+**New texts** in `l10n/en/ui/phone.ftl`:
+
+| Key | Text |
+|---|---|
+| `phone-join-hint` | Paste the join code or the link you were sent. It carries the address too. |
+| `phone-trust-hint` | This phone has not been in this party yet. Compare the key with the one a member shows you. |
+| `phone-trust-key` | Key of the party |
+| `phone-trust-remember` | Parties remembers this key. If the party ever shows another one, you are warned before anything is sent. |
+| `phone-key-changed` | { $party } has another key |
+| `phone-key-changed-hint` | You are not connected and nothing was sent. Ask the owner whether they moved the party. |
+| `phone-key-known`, `phone-key-now` | The key you trusted; The key it shows now |
+| `phone-key-way-back` | If the key is meant to be new, the owner can give you a new join code. It brings you back. |
+| `phone-stay-out` | Stay out |
+| `phone-name-title` | What do your friends call you? |
+| `phone-name-hint` | Others see this name and picture. You can change both later. |
+| `phone-key-made-here` | A key for you is made on this phone and stays on it. |
+| `phone-restore-hint` | Type the twelve words you wrote down, in their order. |
+| `phone-name-and-picture` | Name and picture |
+| `phone-notifications`, `phone-about` | Notifications; About |
+| `phone-on`, `phone-off` | On; Off |
+| `phone-keys-count` | 1 key / { $count } keys |
+| `phone-keys-hint` | A key is how a party knows that it is you. There is no password and no account. |
+| `phone-this-phone`, `phone-used-now` | This phone; Used now |
+| `phone-notify-hint` | Notices come while you are in a voice room. |
+| `phone-version` | Version |
+
+## Assets
+
+Icons that exist: `Ticket`, `CheckCircle`, `Warning`, `Search`, `Close`, `SpeakerOff`, `MicOff`, `Kick`, `Edit`, `DoNotDisturb`, `Mic`, `Key`, `Bell`, `Palette`, `Storage`, `Info`,
+`Fingerprint`, `Trash`, `Play`, `Plus`, `Check`. `Next` and `Previous` from `phone-frame.md`. No pictures.
+
+## Needs new lurq component
+
+None. The system's own choice of a photo is in lurq 0.85.0 (read, not tried). A reader of QR codes would need the camera and is not part of this.
+
+## Open questions
+
+1. **Check the key (A5)** never follows a join code: the code itself carries the key. Is the page wanted only for the rare case that
+   is left, as written here, or should a first join show the key once, for information? The second needs a new state.
+2. **The key changed (A13)**: written without "Trust the new key" where the client refuses it. The drawing should lose the button for that
+   case; to be confirmed.
+3. **Move to another room**: needs a command, and a permission that the party checks. Left out of version one.
+4. **Scan a QR code**: left out; the camera of the phone does it by the link. Its own reader could come with the camera.
+5. **Ban** exists as a command (`Admin(BanMember)`) and is not in the drawing. Left out.
+6. **Recovery phrase**: the drawing of First start has neither the twelve words nor the way back in for somebody who has a key. The
+   steps here use the desktop's texts and no drawing. Should the phone ask for them at the first start, or later from Keys?
+   The state always asks at the first start.
+7. **"Use another identity"** and the names in each party (`EditPartyName`) are not on the phone in version one.
+8. **Reporting and blocking**: see `phone-chat.md`.
