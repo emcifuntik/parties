@@ -995,6 +995,9 @@ could fail alone. The first release, `2.0.0-beta.1`, is from before: the client 
 **State:** the packages and the image of the server were built and tried on GitHub on 2026-12-23. A release of both
 together has not run yet.
 
+**Costs:** a release takes the machines of the server too, and waits for the slowest of all. A mistake in either is
+corrected with a new version of both.
+
 ### D-43 — The phone has four tabs
 **Decided by the owner (2026-12-23):** the phone client is arranged as tabs at the bottom: Parties, Room, Chat, You.
 They chose it from three drawn directions; the others were one party with voice as a sheet over it, and room and chat
@@ -1008,8 +1011,6 @@ on one screen. The screens are drawn in Mazok, in `design/parties-phone.mazok`.
 - A stream fills the phone when it is turned sideways.
 
 The other questions of [18](18-ios-client.md) section 6 are open.
-**Costs:** a release takes the machines of the server too, and waits for the slowest of all. A mistake in either is
-corrected with a new version of both.
 
 ## 2. Questions for the project owner
 
