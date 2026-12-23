@@ -390,6 +390,12 @@ original file name. The client and its installer have the icon
 itself, so no resource compiler is needed. The test `resources` of each
 program reads the built executable back.
 
+This icon and `apps/parties-release/res/AppIcon.icns` of macOS are the mark
+of the title bar: `confetti` of Phosphor Icons (MIT, named in the notices of
+section 5.4) on the accent of the light Night. `packaging/icons/make.py`
+makes both files from the drawings next to it; up to 20 pixels it takes the
+simplified one.
+
 ### 5.6 The macOS client
 
 Before a build on a Mac, run `sh packaging/macos/patch-lurq.sh` once. lurq
