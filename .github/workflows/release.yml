@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       VCPKG_DOWNLOADS: ${{ github.workspace }}/.vcpkg-downloads
-      VCPKG_BINARY_SOURCES: "clear;nuget,https://nuget.pkg.github.com/emcifuntik/index.json,readwrite"
+      VCPKG_BINARY_SOURCES: "clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite"
     steps:
       - uses: actions/checkout@v6
         with:
@@ -45,12 +45,12 @@ jobs:
         shell: pwsh
         run: |
           &(vcpkg fetch nuget | Select-Object -Last 1) sources add `
-            -Source "https://nuget.pkg.github.com/emcifuntik/index.json" `
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" `
             -StorePasswordInClearText -Name GitHubPackages `
-            -UserName "emcifuntik" -Password "${{ secrets.GITHUB_TOKEN }}"
+            -UserName "${{ github.repository_owner }}" -Password "${{ secrets.GITHUB_TOKEN }}"
           &(vcpkg fetch nuget | Select-Object -Last 1) setapikey `
             "${{ secrets.GITHUB_TOKEN }}" `
-            -Source "https://nuget.pkg.github.com/emcifuntik/index.json"
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
 
       - name: Install LLVM 22
         run: |
@@ -317,7 +317,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           DMG_NAME="parties-client-macos-${GITHUB_REF_NAME}.dmg"
           DMG_SIZE=$(stat -f%z "$DMG_NAME")
-          DMG_URL="https://github.com/emcifuntik/parties/releases/download/${GITHUB_REF_NAME}/${DMG_NAME}"
+          DMG_URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/${DMG_NAME}"
 
           cat > appcast.xml << 'APPCAST_HEADER'
           <?xml version="1.0" encoding="utf-8"?>

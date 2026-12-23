@@ -176,7 +176,7 @@ jobs:
       # Which Depot: the one that is deployed, or this job proves nothing about
       # it. After every deployment put its commit here, all 40 digits. The page
       # of the run in https://github.com/Parties-App/depot has it.
-      DEPOT_COMMIT: "f0302848b1d53a142e954f7e1f07b97a96ff3c86"
+      DEPOT_COMMIT: "58706e3f3cb246ee6a40c6fb2b1629fffb1bf78d"
       # Where the scripts look for it.
       PARTIES_DEPOT: ${{ github.workspace }}/depot
       WRANGLER_SEND_METRICS: "false"

@@ -123,4 +123,4 @@ Your fingerprint is shown in the Parties client under your identity settings.
 
 ## Source Code
 
-[github.com/emcifuntik/miniaudio-rnnoise](https://github.com/emcifuntik/miniaudio-rnnoise)
+[github.com/Parties-App/parties](https://github.com/Parties-App/parties)

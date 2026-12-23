@@ -64,7 +64,7 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 #   cargo run -p parties-release -- licences server --out target/licences
 [package.metadata.deb]
 name = "parties-server"
-maintainer = "The Parties project <https://github.com/emcifuntik/parties/issues>"
+maintainer = "The Parties project <https://github.com/Parties-App/parties/issues>"
 copyright = "2026 Yauhen Pahrabniak"
 license-file = ["../../LICENSE", "0"]
 extended-description = """\
