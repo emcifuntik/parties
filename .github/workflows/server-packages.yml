@@ -331,7 +331,9 @@ jobs:
       # The build reads Cargo.toml and Cargo.lock of this folder.
       - run: python3 .github/scripts/set_version.py "$VERSION"
       - name: Build
+        id: build
         run: |
+          exec > >(tee "$RUNNER_TEMP/log") 2>&1
           mkdir image
           docker buildx create --use --driver docker-container
           docker buildx build -f packaging/server/Dockerfile -t "$IMAGE" \
@@ -341,6 +343,9 @@ jobs:
             --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
             --output "type=docker,oci-mediatypes=true,dest=$FILE" .
           docker load --input "$FILE"
+      - name: What went wrong
+        if: failure() && steps.build.outcome == 'failure'
+        run: python3 .github/scripts/annotate.py Image "$RUNNER_TEMP/log"
       - name: Try it
         run: |
           docker run -d --name server --read-only --cap-drop ALL \
