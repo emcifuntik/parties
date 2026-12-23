@@ -1,8 +1,10 @@
 # Design
 
-The design source is `design.pen` in the repository root (a Pencil document).
-This folder holds pictures that go with it, and the specs the client is built
-from.
+Designs are made in Mazok, one `.mazok` file per subject in `design/` in the
+repository root (decided by the owner, 2026-12-23). What was designed before is
+in `design.pen` in the repository root, a Pencil document, kept for reference.
+This folder holds pictures that go with the design, and the specs the client is
+built from.
 
 | Folder | Contents |
 |---|---|

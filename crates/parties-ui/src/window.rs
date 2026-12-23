@@ -64,37 +64,16 @@ pub fn app() -> App {
 
 /// An empty tree that renders with wgpu (Direct3D 12 on Windows).
 pub fn tree() -> Tree {
-    tree_with(Renderer::Wgpu, None)
+    tree_with(None)
 }
 
-/// Which of lurq's renderers draws the window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Renderer {
-    /// lurq's wgpu renderer (Direct3D 12 on Windows).
-    #[default]
-    Wgpu,
-    /// lurq's own Direct3D 12 renderer: Windows only; elsewhere the wgpu
-    /// one draws.
-    Dx12,
-}
-
-/// An empty tree that renders with `renderer` and has the keyframes of the
-/// interface's motion. With `on_gpu_memory`, the wgpu renderer gives it
-/// what it holds on the graphics card, at most every
-/// [`GPU_MEMORY_INTERVAL`] while the window draws; the Direct3D 12
-/// renderer has no such report and never calls it.
-pub fn tree_with(renderer: Renderer, on_gpu_memory: Option<OnGpuMemory>) -> Tree {
+/// An empty tree that renders with wgpu and has the keyframes of the
+/// interface's motion. With `on_gpu_memory`, the renderer gives it what it
+/// holds on the graphics card, at most every [`GPU_MEMORY_INTERVAL`] while
+/// the window draws.
+pub fn tree_with(on_gpu_memory: Option<OnGpuMemory>) -> Tree {
     let mut tree = Tree::new();
     theme::motion::install(&mut tree);
-    #[cfg(windows)]
-    if renderer == Renderer::Dx12 {
-        tree.set_render_engine_factory(
-            || Box::new(lurq::app::dx12_render::Dx12RenderEngine::new()),
-        );
-        return tree;
-    }
-    #[cfg(not(windows))]
-    let _ = renderer;
     tree.set_render_engine_factory(move || {
         let mut engine = WgpuRenderEngine::new();
         if let Some(on_report) = &on_gpu_memory {
@@ -417,11 +396,8 @@ pub struct StartOptions {
     pub on_moved: Option<Box<dyn FnMut(i32, i32)>>,
     /// The window changed its size, in physical pixels.
     pub on_resized: Option<Box<dyn FnMut(u32, u32)>>,
-    /// Which renderer draws the window.
-    pub renderer: Renderer,
     /// Given what the renderer holds on the graphics card, at most every
-    /// [`GPU_MEMORY_INTERVAL`] while the window draws (the wgpu renderer
-    /// only).
+    /// [`GPU_MEMORY_INTERVAL`] while the window draws.
     pub on_gpu_memory: Option<OnGpuMemory>,
     /// Keeps the window of a popped-out stream in the proportions of its
     /// picture while an edge is dragged. Without it nothing does.
@@ -439,7 +415,6 @@ impl core::fmt::Debug for StartOptions {
             .field("size", &self.size)
             .field("without_focus", &self.without_focus)
             .field("hidden", &self.hidden)
-            .field("renderer", &self.renderer)
             .finish_non_exhaustive()
     }
 }
@@ -669,7 +644,7 @@ fn name_the_menu(app: &App, host: Host) {
 /// a close closes, and a way to run its own work on the window's thread.
 pub fn run_with(model: ShellModel, options: StartOptions) {
     let mut app = app();
-    let mut tree = tree_with(options.renderer, options.on_gpu_memory);
+    let mut tree = tree_with(options.on_gpu_memory);
     let slot = HostSlot::default();
     #[cfg(feature = "mcp")]
     let tree_model = model.clone();

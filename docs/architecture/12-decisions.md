@@ -668,7 +668,13 @@ one line away should ours fall short.
   backend of our own.
 
 ### D-33 — The window's renderer on Windows
-**Decided by the owner (2026-12-16), as a trial:** on Windows the window is
+**Over since 2026-12-23: wgpu draws the window everywhere.** The author of
+lurq is going to remove the toolkit's own Direct3D 12 renderer, as the owner
+reported, and the option `--renderer` went with it. The large blocks that were
+the reason for it are gone: since 0.85 lurq asks wgpu for memory sparingly.
+What the change costs is in [08](08-client-design.md) section 9.1.
+
+**What was decided before, by the owner (2026-12-16), as a trial:** on Windows the window was
 drawn by lurq's own Direct3D 12 renderer; `--renderer wgpu` selects the
 wgpu renderer, which stays the one everywhere else. The reason is memory:
 the same client holds about 150 MB less on the graphics card and 30 MB

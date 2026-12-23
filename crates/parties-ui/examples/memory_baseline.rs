@@ -199,7 +199,7 @@ impl Component for Blank {
 
 fn run_lurq(options: &Options) {
     let mut app = App::new();
-    let mut tree = window::tree_with(window::Renderer::Wgpu, Some(Arc::new(print_memory)));
+    let mut tree = window::tree_with(Some(Arc::new(print_memory)));
     tree.mount_root::<Blank>(&mut app, options.seconds);
     let mut shell = window::frameless(WinitWindow::new(app, tree)).with_start_without_focus(true);
     if let Some((x, y)) = options.position {

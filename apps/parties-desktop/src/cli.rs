@@ -70,10 +70,6 @@ Options:
                           that is removed comes back only with its recovery
                           phrase or its key.
   --verbose               Log at debug level.
-  --renderer <wgpu|dx12>  Which of the toolkit's renderers draws the window.
-                          `dx12` is its own Direct3D 12 renderer (Windows
-                          only, and the default there); `wgpu` is the
-                          default everywhere else.
   --log-memory            Log, every few seconds while the window draws,
                           what its renderer holds on the graphics card, and
                           the bytes on the heap in a build with the feature
@@ -127,29 +123,6 @@ pub enum VideoArg {
     None,
 }
 
-/// Which of the toolkit's renderers draws the window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RendererArg {
-    /// The wgpu renderer.
-    Wgpu,
-    /// lurq's own Direct3D 12 renderer.
-    Dx12,
-}
-
-impl Default for RendererArg {
-    /// lurq's Direct3D 12 renderer where there is one, on Windows: it
-    /// holds far less memory for the same window
-    /// (`docs/architecture/12-decisions.md`, D-33). The wgpu renderer
-    /// everywhere else.
-    fn default() -> Self {
-        if cfg!(windows) {
-            Self::Dx12
-        } else {
-            Self::Wgpu
-        }
-    }
-}
-
 /// A start of the client, as its arguments describe it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Options {
@@ -181,8 +154,6 @@ pub struct Options {
     pub forget_identity: bool,
     /// `--verbose`.
     pub verbose: bool,
-    /// `--renderer`.
-    pub renderer: RendererArg,
     /// `--log-memory`.
     pub log_memory: bool,
     /// `--mcp`.
@@ -209,7 +180,6 @@ impl core::fmt::Debug for Options {
             .field("start_with_system", &self.start_with_system)
             .field("forget_identity", &self.forget_identity)
             .field("verbose", &self.verbose)
-            .field("renderer", &self.renderer)
             .field("log_memory", &self.log_memory)
             .field("mcp", &self.mcp)
             .field("link", &self.link.as_ref().map(|_| "..."))
@@ -354,18 +324,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
                         return Err(CliError::BadValue {
                             option: "--video",
                             expected: "system, patterns or none",
-                        });
-                    }
-                };
-            }
-            "--renderer" => {
-                options.renderer = match value("--renderer")?.as_str() {
-                    "wgpu" => RendererArg::Wgpu,
-                    "dx12" => RendererArg::Dx12,
-                    _ => {
-                        return Err(CliError::BadValue {
-                            option: "--renderer",
-                            expected: "wgpu or dx12",
                         });
                     }
                 };
