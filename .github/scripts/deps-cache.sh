@@ -88,7 +88,7 @@ case $1 in
         rm -f ./*.zst
         ;;
     prune)
-        versions=users/$owner/packages/container/$package/versions
+        versions=orgs/$owner/packages/container/$package/versions
         gh api --paginate "$versions?per_page=100" --jq '.[].id' | tail -n +$(($2 + 1)) | while read -r id; do
             gh api --method DELETE "$versions/$id" && echo "deleted version $id"
         done
