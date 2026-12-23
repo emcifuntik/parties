@@ -167,14 +167,18 @@ fn a_font_the_system_has_under_the_same_name_is_not_drawn_in() {
     );
     app.load_font(named(geist_mono, "Inter"));
     app.load_font(named(inter, "Geist Mono"));
+    // A computer may have a real Inter, which then answers to that name. That
+    // a font can be loaded under another name shows with names none has.
+    app.load_font(named(geist_mono, "Nobod"));
+    app.load_font(named(inter, "Nobody Has"));
     theme::install(&mut app);
 
     let of = |family: &str| TextStyle {
         font_family: family.into(),
         ..TextStyle::default()
     };
-    assert_geist_mono(&app, &of("Inter"), "the Inter of the system");
-    assert_inter(&app, &of("Geist Mono"), 400, "the Geist Mono of the system");
+    assert_geist_mono(&app, &of("Nobod"), "a renamed Geist Mono");
+    assert_inter(&app, &of("Nobody Has"), 400, "a renamed Inter");
     assert_roles(&app);
 }
 
