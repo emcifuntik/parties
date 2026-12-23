@@ -8,11 +8,20 @@
 //
 // It writes one line of JSON when Depot runs, { address, issuers }, and then
 // one for every line it reads: { key, header, claims } becomes { token }. It
-// ends when there is no more to read.
+// ends when there is no more to read. Where a tool is not installed the first
+// line is { missing } instead, and it ends at once.
 
 import { createServer } from 'node:http';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { missing } from '../../build.mjs';
+
+const say = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const tools = missing();
+if (tools.length > 0) {
+    say({ missing: tools });
+    process.exit(0);
+}
 
 // Nothing goes out: no telemetry, no question about where this computer is, no
 // log outside the storage of the tests.
@@ -22,7 +31,6 @@ process.env.WRANGLER_WRITE_LOGS = 'false';
 const { unstable_startWorker: startWorker } = await import('wrangler');
 
 const HERE = '127.0.0.1';
-const say = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 // What the runtime prints is not for the test to read.
 console.log = console.info = console.error;
 

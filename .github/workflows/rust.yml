@@ -185,10 +185,13 @@ jobs:
           node-version: 24
       - name: Clippy
         run: cargo clippy -p parties-depot --target wasm32-unknown-unknown --locked -- -D warnings
-      # The version that goes with the crate `worker` in Cargo.lock.
+      # In the versions of the crates `worker` and `wasm-bindgen` in Cargo.lock:
+      # apps/parties-depot/build.mjs asks for exactly these, and nothing is
+      # downloaded while it builds.
       - name: Tools
         run: |
           cargo install worker-build --version 0.9.0 --locked
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
           npm ci --prefix apps/parties-depot
       - name: Tests in the local runtime
         run: cargo test -p parties-depot --test local --locked -- --ignored

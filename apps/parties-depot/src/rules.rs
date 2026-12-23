@@ -8,6 +8,8 @@ const EVENT: &str = "workflow_dispatch";
 /// The environment the job that uploads runs in. GitHub lets the operator
 /// say there who may approve it, and from which branches.
 const ENVIRONMENT: &str = "release";
+/// The machines of GitHub, and not one of somebody's own.
+const MACHINE: &str = "github-hosted";
 
 /// A set of rules for a token.
 pub trait Rules {
@@ -75,6 +77,9 @@ impl Rules for GithubRules {
         // The workflow of the very branch it runs on.
         let workflow = format!("{}/{}@{on}", self.repository, self.workflow);
         claims.must_be("workflow_ref", &workflow)?;
+        // The job is one of that file, and not of another that it calls.
+        claims.may_be("job_workflow_ref", &workflow)?;
+        claims.may_be("runner_environment", MACHINE)?;
         let (commit, number) = (claims.text("sha")?, claims.text("run_number")?);
         if !is_commit(commit) {
             return Err(TokenError::Claim("sha"));

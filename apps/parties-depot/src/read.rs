@@ -7,7 +7,7 @@ use crate::answer::{Answer, Body, Keep, Refusal};
 use crate::copies::{FEATURES_COPY, manifest_copy};
 use crate::record::{ChannelRecord, FileRecord, Folder, Life, Release, ReleasedPackage};
 use crate::world::{Trouble, World};
-use crate::{Depot, Outcome, SHA256_HEADER};
+use crate::{Depot, Outcome, ReadChannel, SHA256_HEADER};
 
 /// The type of what a program reads or a person saves.
 const BYTES: &str = "application/octet-stream";
@@ -90,32 +90,43 @@ fn file_path(channel: &Channel, name: &str) -> String {
     format!("/client/{channel}/{name}")
 }
 
+/// The record of a channel that is there: 404 for one that never was, 410
+/// for one that was deleted or is being deleted.
+fn live(read: Option<ReadChannel>) -> Result<ChannelRecord, Refusal> {
+    let record = read.ok_or_else(Refusal::not_found)?.record;
+    match record.life {
+        Life::Live => Ok(record),
+        Life::Deleting | Life::Deleted => Err(Refusal::gone()),
+    }
+}
+
 impl<W: World> Depot<'_, W> {
     /// The list of features: always there, if only with its first line.
     pub(crate) async fn features(&self) -> Outcome<W> {
-        let list = match self.world.copy(FEATURES_COPY).await {
-            Ok(Some(list)) => list,
-            Ok(None) | Err(Trouble) => {
-                let list = self.list_features().await?;
-                self.renew_features().await;
-                list.into_bytes()
+        match self.list_features().await {
+            Ok(list) => {
+                let body = Body::Bytes(list.into_bytes());
+                Ok(Answer::new(200, Keep::QuarterHour, TEXT, body))
             }
-        };
-        Ok(Answer::new(200, Keep::QuarterHour, TEXT, Body::Bytes(list)))
+            Err(Trouble) => self.stand_by(FEATURES_COPY).await,
+        }
+    }
+
+    /// Answers with a copy, because R2 does not answer. For a moment only:
+    /// it may be an old one.
+    async fn stand_by(&self, key: &str) -> Outcome<W> {
+        self.world.log("R2 did not answer: the copy is read");
+        let copy = self.world.copy(key).await?.ok_or(Trouble)?;
+        Ok(Answer::new(200, Keep::Briefly, TEXT, Body::Bytes(copy)))
     }
 
     /// The manifest of a channel, byte for byte.
     pub(crate) async fn manifest(&self, channel: &Channel) -> Outcome<W> {
-        let manifest = match self.world.copy(&manifest_copy(channel)).await {
-            Ok(Some(manifest)) => manifest,
-            Ok(None) | Err(Trouble) => {
-                let manifest = self.channel(channel).await?.manifest;
-                let manifest = manifest.ok_or_else(Refusal::not_found)?;
-                self.renew_manifest(channel).await;
-                manifest.into_bytes()
-            }
+        let Ok(read) = self.read_channel(channel).await else {
+            return self.stand_by(&manifest_copy(channel)).await;
         };
-        let body = Body::Bytes(manifest);
+        let manifest = live(read)?.manifest.ok_or_else(Refusal::not_found)?;
+        let body = Body::Bytes(manifest.into_bytes());
         Ok(Answer::new(200, Keep::QuarterHour, TEXT, body))
     }
 
@@ -126,8 +137,8 @@ impl<W: World> Depot<'_, W> {
         name: &str,
         only_its_size: bool,
     ) -> Outcome<W> {
-        let folder = self.channel(channel).await?.folder(channel);
-        let read = self.read_file(&folder, name).await?;
+        let record = self.channel(channel).await?;
+        let read = self.read_file(&record.folder(channel), name).await?;
         let (file, _) = read.ok_or_else(Refusal::not_found)?;
         let body = if only_its_size {
             Body::Empty
@@ -135,8 +146,8 @@ impl<W: World> Depot<'_, W> {
             let opened = self.world.open(&file.bytes).await?;
             Body::File(opened.ok_or_else(Refusal::not_found)?)
         };
-        let keep = if file.published {
-            Keep::ForGood
+        let keep = if record.has_published(name, &file) {
+            Keep::Day
         } else {
             Keep::Never
         };
@@ -165,15 +176,9 @@ impl<W: World> Depot<'_, W> {
         Ok(Answer::new(302, Keep::QuarterHour, TEXT, Body::Empty).with("Location", path))
     }
 
-    /// The record of a channel for whoever reads: 404 for one that never
-    /// was, 410 for one that was deleted or is being deleted.
+    /// The record of a channel for whoever reads.
     async fn channel(&self, channel: &Channel) -> Result<ChannelRecord, Refusal> {
-        let read = self.read_channel(channel).await?;
-        let record = read.ok_or_else(Refusal::not_found)?.record;
-        match record.life {
-            Life::Live => Ok(record),
-            Life::Deleting | Life::Deleted => Err(Refusal::gone()),
-        }
+        live(self.read_channel(channel).await?)
     }
 
     /// Reads the record of a file, with its ETag.

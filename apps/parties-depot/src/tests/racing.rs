@@ -2,7 +2,7 @@
 
 use parties_update::Manifest;
 
-use crate::testing::{Got, Trial, finish, interleave, manifest, package, packages, secret};
+use crate::testing::{Call, Got, Trial, finish, interleave, manifest, package, packages, secret};
 
 const WINDOWS: &str = "windows-x86_64";
 
@@ -41,6 +41,16 @@ fn run<A, B>(
     interleave(one, other, |step| order.get(step).copied().unwrap_or(true))
 }
 
+/// A Depot that has the keys of both issuers: whoever waits for the other
+/// one to fetch them would give up when that one is stopped for long.
+fn trial() -> Trial {
+    let trial = Trial::new();
+    let name = package("2.0.1", WINDOWS);
+    assert_eq!(trial.upload("other", &name, b"other").status, 201);
+    assert_eq!(trial.delete("nothing").status, 404);
+    trial
+}
+
 fn release(of: &str, minute: u8, bytes: &[u8]) -> Manifest {
     manifest("mixer", of, minute, 100, packages(of, &[(WINDOWS, bytes)]))
 }
@@ -50,8 +60,7 @@ fn release(of: &str, minute: u8, bytes: &[u8]) -> Manifest {
 fn is_whole(trial: &Trial, expected: &Manifest) {
     let sealed = expected.seal(&secret()).expect("sealed");
     assert_eq!(trial.get("/client/mixer/manifest").body, sealed);
-    trial.world.copies.borrow_mut().clear();
-    assert_eq!(trial.get("/client/mixer/manifest").body, sealed);
+    assert_eq!(trial.world.copies.borrow()["manifest/mixer"], sealed);
     for package in &expected.packages {
         let got = trial.get(&format!("/client/mixer/{}", package.name));
         assert_eq!(got.body.len() as u64, package.size);
@@ -64,7 +73,7 @@ fn is_whole(trial: &Trial, expected: &Manifest) {
 fn of_two_publications_the_newer_one_stands() {
     let (older, newer) = (release("2.0.1", 1, b"one"), release("2.0.2", 2, b"two"));
     for order in orders() {
-        let trial = Trial::new();
+        let trial = trial();
         trial.upload("mixer", &older.packages[0].name, b"one");
         trial.upload("mixer", &newer.packages[0].name, b"two");
         let (first, second) = run(&order, trial.publishing(&older), trial.publishing(&newer));
@@ -79,7 +88,7 @@ fn of_two_publications_the_newer_one_stands() {
 #[test]
 fn two_features_published_at_once_are_both_listed() {
     for order in orders() {
-        let trial = Trial::new();
+        let trial = trial();
         let name = package("2.0.1", WINDOWS);
         let of = |feature: &str| {
             manifest(
@@ -108,12 +117,28 @@ fn two_features_published_at_once_are_both_listed() {
 
 #[test]
 fn an_upload_never_changes_what_is_being_published() {
+    never_changes_what_is_being_published(false);
+}
+
+#[test]
+fn nor_does_one_after_a_publication_that_ended_half_way() {
+    never_changes_what_is_being_published(true);
+}
+
+/// `is_claimed`: another publication claimed the file before and went no
+/// further.
+fn never_changes_what_is_being_published(is_claimed: bool) {
     let first = release("2.0.1", 1, b"first");
     let name = first.packages[0].name.clone();
     let mut both = 0;
     for order in orders() {
-        let trial = Trial::new();
+        let trial = trial();
         trial.upload("mixer", &name, b"first");
+        if is_claimed {
+            trial.world.fails.replace(vec![(Call::Write, 1)]);
+            assert_eq!(trial.publish(&first).status, 503);
+            trial.world.fails.take();
+        }
         let (published, uploaded): (Got, Got) = run(
             &order,
             trial.publishing(&first),
@@ -138,7 +163,7 @@ fn of_two_uploads_of_a_name_one_is_there_whole() {
     let name = package("2.0.1", WINDOWS);
     for order in orders() {
         for is_there in [false, true] {
-            let trial = Trial::new();
+            let trial = trial();
             if is_there {
                 trial.upload("mixer", &name, b"one");
             }
@@ -163,7 +188,7 @@ fn of_two_uploads_of_a_name_one_is_there_whole() {
 fn a_deleted_feature_stays_deleted_whoever_comes_meanwhile() {
     let next = release("2.0.2", 2, b"two");
     for order in orders() {
-        let trial = Trial::new();
+        let trial = trial();
         trial.release("mixer", "2.0.1", 1, 100);
         trial.upload("mixer", &next.packages[0].name, b"two");
         let (deleted, published) = run(&order, trial.deleting("mixer"), trial.publishing(&next));
@@ -182,7 +207,7 @@ fn a_late_deletion_takes_nothing_of_what_came_after_it() {
     let name = next.packages[0].name.clone();
     let mut survived = 0;
     for order in orders() {
-        let trial = Trial::new();
+        let trial = trial();
         trial.release("mixer", "2.0.1", 1, 100);
         let again = async {
             trial.deleting("mixer").await;
@@ -206,7 +231,7 @@ fn a_file_that_comes_during_a_deletion_is_never_published_broken() {
     let next = release("2.0.2", 2, b"two");
     let name = next.packages[0].name.clone();
     for order in orders() {
-        let trial = Trial::new();
+        let trial = trial();
         trial.release("mixer", "2.0.1", 1, 100);
         let (deleted, uploaded) = run(
             &order,

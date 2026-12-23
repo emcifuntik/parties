@@ -1,8 +1,11 @@
 //! Calls of the platform that the `worker` crate has no function for.
 
+use core::panic::AssertUnwindSafe;
+
+use js_sys::futures::{JsFuture, future_to_promise};
 use js_sys::{Array, Function, JSON, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast as _, JsValue};
-use worker::{Error, Result};
+use worker::{Error, Response, Result, console_log, web_sys};
 
 use crate::world::RsaKey;
 
@@ -25,7 +28,24 @@ async fn call(on: &JsValue, method: &str, arguments: &[JsValue]) -> Result<JsVal
         .map_err(|_| Error::RustError(format!("there is no {method}")))?;
     let list: Array = arguments.iter().cloned().collect();
     let promise: Promise = function.apply(on, &list)?.dyn_into()?;
-    Ok(js_sys::futures::JsFuture::from(promise).await?)
+    Ok(JsFuture::from(promise).await?)
+}
+
+/// Does all of `work` and returns its answer. The platform stops what a
+/// request does when its client goes away, unless it was told to wait for it
+/// (`waitUntil`): then for at most half a minute more.
+pub async fn to_its_end(
+    context: &JsValue,
+    work: impl Future<Output = Result<Response>> + 'static,
+) -> Result<Response> {
+    let promise = future_to_promise(AssertUnwindSafe(async move {
+        let response = web_sys::Response::from(work.await?);
+        Ok(response.into())
+    }));
+    let wait_until: Function = Reflect::get(context, &"waitUntil".into())?.dyn_into()?;
+    wait_until.call1(context, &promise)?;
+    let response = JsFuture::from(promise).await?;
+    Ok(response.dyn_into::<web_sys::Response>()?.into())
 }
 
 /// The WebCrypto of the platform.
@@ -61,11 +81,12 @@ pub async fn put_body(
 }
 
 /// Takes every answer whose path starts with one of `paths` out of the cache
-/// in front of the Worker.
+/// in front of the Worker. Without a cache there is nothing to do.
 pub async fn purge(context: &JsValue, paths: &[String]) -> Result<()> {
     let cache = Reflect::get(context, &"cache".into())?;
     if cache.is_undefined() {
-        return Err(Error::RustError("there is no cache".to_owned()));
+        console_log!("there is no cache in front of this Worker");
+        return Ok(());
     }
     let list: Array = paths.iter().map(|path| JsValue::from_str(path)).collect();
     let answer = call(

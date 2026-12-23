@@ -79,6 +79,7 @@ apps/
   parties-serverd/         server executable (`parties-server`)
   partiesctl/              admin command-line client
   parties-load/            load test of the server; not shipped
+  parties-depot/           the service the updates come from, a Worker of Cloudflare
 fuzz/                      the harnesses for cargo-fuzz, outside the workspace
 xtask/                     packaging of the other products, iOS archive, schema checks
 ```
@@ -103,6 +104,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-l10n-build` | fluent-syntax | Forbidden | A build dependency only; reads `l10n/` |
 | `parties-resources-build` | None | Forbidden | A build dependency; a test of each program reads the executable back with it. [11](11-quality-and-release.md) section 5.5 |
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer and the release command. Depends on no workspace crate. Decision D-17 |
+| `parties-depot` | `parties-update`, serde, sha2; `worker` in a build for WebAssembly only | Forbidden | What it decides knows nothing of Cloudflare and is tested natively; one module is the platform. [17](17-depot.md), decision D-41 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
 | `parties-fuzz`, `parties-load` | what they test | Allowed, used in one module each (an allocator that counts; processor time and memory of a process) | Not shipped. [11](11-quality-and-release.md) sections 2.1 and 9.1 |

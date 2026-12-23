@@ -2,15 +2,19 @@
 //!
 //! The mark goes first, and from then on everything in the folder of the
 //! feature is answered with "gone": its clients go back to `stable` or
-//! `beta`. Then the copies go, then the files in batches. A request does a
-//! bounded number of batches; whatever is left, because there was too much
-//! or because something failed, is done by the next request for the same
-//! feature. The mark stays until something is published there again.
+//! `beta`. Then the copies go and the cache is emptied, then the files go in
+//! batches. A request does a bounded number of batches; whatever is left,
+//! because there was too much or because something failed, is done by the
+//! next request for the same feature. The mark stays until something is
+//! published there again.
+//!
+//! The cache is emptied once more at the end: an answer that was on its way
+//! when the mark was set may have got into it since.
 
 use parties_update::Channel;
 
 use crate::answer::{Answer, Keep, Refusal};
-use crate::record::{Folder, Life};
+use crate::record::{ChannelRecord, Folder, Life, Owed};
 use crate::world::{Trouble, When, World};
 use crate::{Depot, Headers, Outcome, ReadChannel};
 
@@ -25,12 +29,7 @@ impl<W: World> Depot<'_, W> {
     /// Deletes a feature: 200 when it is done, 202 when the same request has
     /// to come again for the rest.
     pub(crate) async fn delete(&self, channel: &Channel, headers: &Headers) -> Outcome<W> {
-        let rules = self.needs(&self.config.access)?;
-        let token = headers
-            .access
-            .as_deref()
-            .ok_or_else(|| Refusal::unknown_sender("this is behind Cloudflare Access"))?;
-        self.admit(token, rules).await?;
+        let rules = self.admit_person(headers).await?;
         // The browser adds what lets a person in to every request, also to
         // one that another page makes.
         let is_from_here = headers.origin.as_deref() == Some(&*rules.origin)
@@ -48,27 +47,41 @@ impl<W: World> Depot<'_, W> {
             return Err(Refusal::forbidden(text));
         }
         let marked = self.set_mark(channel).await?;
-        let is_withdrawn = self.withdraw(channel).await;
+        let owed = self.follow(channel, marked.record.owed).await;
         let folder = marked.record.folder(channel);
         if !self.remove_files(&folder).await? {
+            if owed != marked.record.owed {
+                // The next request does not do again what is done.
+                let mark = ChannelRecord {
+                    owed,
+                    ..marked.record
+                };
+                self.write_channel(channel, &mark, &When::Unchanged(marked.etag))
+                    .await?;
+            }
             let text = "a part of the files is still there: ask again";
             return Ok(Answer::text(202, Keep::Never, text));
         }
-        // Another request may have come to the same end: then it is written.
-        let done = marked.record.mark(Life::Deleted);
-        self.write_channel(channel, &done, &When::Unchanged(marked.etag))
-            .await?;
+        let done = ChannelRecord {
+            owed: Owed {
+                cache: true,
+                ..owed
+            },
+            ..marked.record.mark(Life::Deleted)
+        };
+        let when = When::Unchanged(marked.etag);
+        let Some(etag) = self.write_channel(channel, &done, &when).await? else {
+            // Another request has come to the same end, and does the rest.
+            return Ok(Answer::text(200, Keep::Never, "it is deleted"));
+        };
         self.world
             .log(&format!("the feature {channel} was deleted"));
-        // Once more: a file that was on its way out when the mark was set
-        // may have got into the cache since.
-        let is_purged = self.world.purge(&everything_of(channel)).await;
-        let text = if is_withdrawn && is_purged {
-            "it is deleted"
-        } else {
-            "it is deleted; the copies or the cache could not be emptied: some clients see it later"
-        };
-        Ok(Answer::text(200, Keep::Never, text))
+        if self.settle(channel, done, etag).await.is_nothing() {
+            return Ok(Answer::text(200, Keep::Never, "it is deleted"));
+        }
+        Err(Refusal::unavailable(
+            "its files are deleted, but the copies or the cache could not be emptied: delete it again in a minute",
+        ))
     }
 
     /// Writes that the channel is being deleted. Returns that record.
@@ -86,21 +99,15 @@ impl<W: World> Depot<'_, W> {
                     "there are as many names of deleted features as there may be: remove some by hand",
                 ));
             }
-            let mark = record.mark(Life::Deleting);
-            self.write_channel(channel, &mark, &When::Unchanged(etag))
-                .await?;
+            let record = record.mark(Life::Deleting);
+            let when = When::Unchanged(etag);
+            if let Some(etag) = self.write_channel(channel, &record, &when).await? {
+                return Ok(ReadChannel { record, etag });
+            }
         }
         Err(Refusal::conflict(
             "the feature was changed at the same time: try again",
         ))
-    }
-
-    /// Takes the feature out of the copies and out of the cache.
-    async fn withdraw(&self, channel: &Channel) -> bool {
-        let is_unread = self.renew_manifest(channel).await;
-        let is_unlisted = self.renew_features().await;
-        let is_purged = self.world.purge(&everything_of(channel)).await;
-        is_unread && is_unlisted && is_purged
     }
 
     /// Removes files in batches. `false` when there may be more.
@@ -119,9 +126,4 @@ impl<W: World> Depot<'_, W> {
         }
         Ok(false)
     }
-}
-
-/// The paths of everything a client may have read of a channel.
-fn everything_of(channel: &Channel) -> Vec<String> {
-    vec![format!("/client/{channel}/"), "/client/features".to_owned()]
 }

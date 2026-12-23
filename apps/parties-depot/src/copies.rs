@@ -1,6 +1,9 @@
-//! The copies in KV: the manifest of each channel and the list of features.
-//! They are there to be read quickly everywhere, are made from R2 and may be
-//! lost at any time.
+//! What follows a change of a channel: the copies in KV and the cache.
+//!
+//! KV holds the last manifest of each channel and the last list of features.
+//! They are read **only when R2 does not answer**: another place on the
+//! network may see the copy before the last one for a while, and nothing old
+//! may come back in this way while all is well.
 //!
 //! KV has no conditions, so a slow request could put an old copy in the
 //! place of a new one. Therefore whoever writes a copy looks at R2 again
@@ -10,9 +13,9 @@
 use parties_update::Channel;
 use parties_update::features::{self, Feature, MAX_FEATURES};
 
-use crate::record::{CHANNELS, Life, Summary};
-use crate::world::{MAX_LISTED, Trouble, World};
-use crate::{Depot, ReadChannel};
+use crate::Depot;
+use crate::record::{CHANNELS, ChannelRecord, Life, Owed, Summary};
+use crate::world::{MAX_LISTED, Trouble, When, World};
 
 /// The copy of the list of features.
 pub const FEATURES_COPY: &str = "features";
@@ -38,52 +41,73 @@ pub fn manifest_copy(channel: &Channel) -> String {
     format!("manifest/{channel}")
 }
 
-fn etag(read: &Option<ReadChannel>) -> Option<&str> {
-    read.as_ref().map(|read| &*read.etag)
-}
-
-/// The paths of what a published manifest changes.
+/// The paths of everything that was answered about a channel. All of it goes
+/// with every change: a package that was not there a moment ago is "not
+/// found" for a minute, and one of a deleted feature may have had the same
+/// name and other bytes.
 #[must_use]
-pub fn changed_by_a_release(channel: &Channel) -> Vec<String> {
-    let names = ["manifest", "releases.json", "latest/"];
-    let paths = names.map(|name| format!("/client/{channel}/{name}"));
-    let list = "/client/features".to_owned();
-    paths.into_iter().chain([list]).collect()
+pub fn everything_of(channel: &Channel) -> Vec<String> {
+    vec![format!("/client/{channel}/"), "/client/features".to_owned()]
 }
 
 impl<W: World> Depot<'_, W> {
-    /// Makes the copy of a manifest anew. `false` when it did not work: the
-    /// copy may be an old one then, until it runs out.
-    pub(crate) async fn renew_manifest(&self, channel: &Channel) -> bool {
-        self.try_renew_manifest(channel).await == Ok(true)
+    /// Does what `record` owes, which was just written or read with this
+    /// ETag, and writes down what is done. Returns what is still owed.
+    pub(crate) async fn settle(
+        &self,
+        channel: &Channel,
+        record: ChannelRecord,
+        etag: String,
+    ) -> Owed {
+        let owed = self.follow(channel, record.owed).await;
+        if owed != record.owed {
+            let settled = ChannelRecord { owed, ..record };
+            let when = When::Unchanged(etag);
+            // Where that does not work, or the channel has changed since, it
+            // is done once more by whoever brings the same again.
+            let _ = self.write_channel(channel, &settled, &when).await;
+        }
+        owed
     }
 
-    async fn try_renew_manifest(&self, channel: &Channel) -> Result<bool, Trouble> {
+    /// Does what is owed, and returns what still is.
+    pub(crate) async fn follow(&self, channel: &Channel, owed: Owed) -> Owed {
+        Owed {
+            copies: owed.copies && self.renew_copies(channel).await != Ok(true),
+            cache: owed.cache && !self.world.purge(&everything_of(channel)).await,
+        }
+    }
+
+    /// Makes the copies anew that a channel is in. `false` when R2 changed
+    /// again and again.
+    async fn renew_copies(&self, channel: &Channel) -> Result<bool, Trouble> {
+        let is_renewed = self.renew_manifest(channel).await?;
+        Ok(is_renewed && (!channel.is_feature() || self.renew_features().await?))
+    }
+
+    async fn renew_manifest(&self, channel: &Channel) -> Result<bool, Trouble> {
         let key = manifest_copy(channel);
-        let mut read = self.read_channel(channel).await?;
+        // A channel that goes has no manifest any more.
+        let read = async || {
+            let read = self.read_channel(channel).await?;
+            Ok(read.and_then(|read| read.record.manifest))
+        };
+        let mut manifest = read().await?;
         for _ in 0..RENEWALS {
-            // A channel that goes has no manifest any more.
-            let manifest = read.as_ref().and_then(|read| read.record.manifest.as_ref());
-            match manifest {
+            match &manifest {
                 Some(manifest) => self.world.put_copy(&key, manifest.as_bytes()).await?,
                 None => self.world.remove_copy(&key).await?,
             }
-            let now = self.read_channel(channel).await?;
-            if etag(&now) == etag(&read) {
+            let now = read().await?;
+            if now == manifest {
                 return Ok(true);
             }
-            read = now;
+            manifest = now;
         }
         Ok(false)
     }
 
-    /// Makes the copy of the list of features anew. As
-    /// [`Self::renew_manifest`].
-    pub(crate) async fn renew_features(&self) -> bool {
-        self.try_renew_features().await == Ok(true)
-    }
-
-    async fn try_renew_features(&self) -> Result<bool, Trouble> {
+    async fn renew_features(&self) -> Result<bool, Trouble> {
         let mut list = self.list_features().await?;
         for _ in 0..RENEWALS {
             self.world.put_copy(FEATURES_COPY, list.as_bytes()).await?;

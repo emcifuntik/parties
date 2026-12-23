@@ -6,10 +6,12 @@ compatibility_date = "2026-12-01"
 # The one address: nobody comes past Cloudflare Access through another.
 workers_dev = false
 preview_urls = false
+# What wrangler does here is nobody else's business.
+send_metrics = false
 routes = [{ pattern = "depot.parties.app", custom_domain = true }]
 
 [build]
-command = "worker-build --release"
+command = "node build.mjs"
 
 # The cache in front of the Worker. How long an answer stays in it is said by
 # the answer.
@@ -35,12 +37,12 @@ RELEASE_KEY = ""
 GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_REPOSITORY = "emcifuntik/parties"
 # The number of the repository: `gh api repos/{owner}/{repo} --jq .id`.
-GITHUB_REPOSITORY_ID = ""
+GITHUB_REPOSITORY_ID = "1152435402"
 # The file of the workflow: `.github/workflows/<name>.yml`.
-GITHUB_WORKFLOW = ""
+GITHUB_WORKFLOW = ".github/workflows/client-packages.yml"
 # The branches it may run on, with commas between them.
 GITHUB_BRANCHES = "main"
-# Who may delete a feature: `https://<team>.cloudflareaccess.com`, and the
-# audience tag of the application in front of /admin.
+# Who may see /admin and delete a feature: `https://<team>.cloudflareaccess.com`,
+# and the audience tag of the application in front of /admin.
 ACCESS_TEAM = ""
 ACCESS_AUDIENCE = ""

@@ -5,7 +5,7 @@ use parties_update::{Channel, Manifest, SignedAt};
 use serde_json::{Value, json};
 
 use crate::record::{ChannelRecord, Life, MAX_RELEASES, channel_key};
-use crate::testing::{Call, Trial, finish, manifest, package, packages, secret};
+use crate::testing::{Call, KV_LAG, Trial, finish, manifest, package, packages, secret};
 use crate::{Headers, SHA256_HEADER};
 
 const EMPTY_LIST: &str = "PARTIES-FEATURES 1\n";
@@ -48,7 +48,7 @@ fn every_answer_says_how_long_it_is_kept() {
         (
             "/client/mixer/Parties-2.0.1-windows-x86_64-setup.exe",
             200,
-            "public, max-age=31536000, immutable",
+            "public, max-age=86400",
         ),
         (
             "/client/mixer/Parties-2.0.2-macos-arm64.dmg",
@@ -89,24 +89,6 @@ fn a_file_comes_with_its_length_and_its_digest() {
 }
 
 #[test]
-fn a_lost_copy_is_made_anew() {
-    let trial = Trial::new();
-    let release = trial.release("mixer", "2.0.1", 1, 100);
-    let sealed = release.seal(&secret()).expect("sealed");
-    let copies = trial.world.copies.borrow().clone();
-    assert_eq!(copies.get("manifest/mixer"), Some(&sealed));
-    let list = trial.get("/client/features").body;
-    trial.world.copies.borrow_mut().clear();
-    assert_eq!(trial.get("/client/mixer/manifest").body, sealed);
-    assert_eq!(trial.get("/client/features").body, list);
-    assert_eq!(*trial.world.copies.borrow(), copies);
-    // KV answers from then on.
-    trial.world.calls.borrow_mut().clear();
-    assert_eq!(trial.get("/client/mixer/manifest").body, sealed);
-    assert_eq!(*trial.world.calls.borrow(), [Call::Copy]);
-}
-
-#[test]
 fn a_failure_is_never_taken_for_the_end_of_a_feature() {
     let trial = Trial::new();
     trial.release("mixer", "2.0.1", 1, 100);
@@ -143,6 +125,7 @@ fn a_failure_is_never_taken_for_the_end_of_a_feature() {
     finish(crate::world::Shelf::remove(&trial.world, &bytes)).expect("removed");
     assert_eq!(trial.get(file).status, 404);
     trial.world.copies.borrow_mut().clear();
+    trial.world.now.set(KV_LAG);
     trial.world.place("channels/mixer", b"{", "{");
     for path in &paths[..4] {
         assert_eq!(trial.get(path).status, 503, "{path}");
@@ -203,11 +186,7 @@ fn odd_requests_ask_nobody() {
         assert_eq!(trial.get(path).status, 404, "{path}");
         let calls = trial.world.calls.borrow();
         assert!(calls.len() <= 2, "{path}: {calls:?}");
-        assert!(
-            calls
-                .iter()
-                .all(|call| matches!(call, Call::Copy | Call::Read))
-        );
+        assert!(calls.iter().all(|call| *call == Call::Read));
     }
 }
 
@@ -380,7 +359,6 @@ fn there_are_only_so_many_features() {
     for number in 0..5 {
         place(&format!("g{number}"));
     }
-    trial.world.copies.borrow_mut().clear();
     let list = features::read(&trial.get("/client/features").body).expect("a list");
     assert_eq!(list.len(), MAX_FEATURES);
     assert_eq!(record.life, Life::Live);

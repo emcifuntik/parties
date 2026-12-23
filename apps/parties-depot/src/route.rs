@@ -41,8 +41,20 @@ pub enum Route<'p> {
     Upload(Channel, &'p str),
     /// Publish a manifest.
     Publish(Channel),
+    /// The page for managing channels.
+    Admin,
     /// Delete a channel.
     Delete(Channel),
+}
+
+/// The page for managing channels, and the folder of what it asks for.
+pub const ADMIN: &str = "/admin";
+
+/// Whether `path` is one of the page for managing channels, there or not.
+#[must_use]
+pub fn is_admin(path: &str) -> bool {
+    let rest = path.strip_prefix(ADMIN);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// The methods of an address that is only read.
@@ -68,6 +80,9 @@ pub fn route<'p>(method: &str, path: &'p str, has_query: bool) -> Result<Route<'
     };
     if path == "/" {
         return read(Route::Root);
+    }
+    if path == ADMIN {
+        return read(Route::Admin);
     }
     if let Some(name) = path.strip_prefix("/admin/channels/") {
         let channel = Channel::parse(name).ok_or_else(Refusal::not_found)?;

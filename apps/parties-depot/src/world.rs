@@ -69,15 +69,16 @@ pub trait Shelf {
     /// Reads a small object.
     fn read(&self, key: &str) -> impl Future<Output = Result<Option<Small>, Trouble>>;
 
-    /// Writes a small object with a summary for the list. `false` when the
-    /// condition does not hold; nothing was written then.
+    /// Writes a small object with a summary for the list, and returns its
+    /// ETag. `None` when the condition does not hold; nothing was written
+    /// then.
     fn write(
         &self,
         key: &str,
         bytes: &[u8],
         summary: &str,
         when: &When,
-    ) -> impl Future<Output = Result<bool, Trouble>>;
+    ) -> impl Future<Output = Result<Option<String>, Trouble>>;
 
     /// Stores the body of a request under a new key.
     fn store(
@@ -106,8 +107,8 @@ pub trait Shelf {
     fn remove(&self, keys: &[String]) -> impl Future<Output = Result<(), Trouble>>;
 }
 
-/// The copies for reading: KV. Another place on the network may read the
-/// copy before the last one for a while.
+/// The copies for when the shelf does not answer: KV. Another place on the
+/// network may read the copy before the last one for a while.
 pub trait Copies {
     /// Reads a copy.
     fn copy(&self, key: &str) -> impl Future<Output = Result<Option<Vec<u8>>, Trouble>>;
@@ -142,6 +143,9 @@ pub trait Outside {
 
     /// Fetches the keys of an issuer of tokens.
     fn fetch_keys(&self, address: &str) -> impl Future<Output = Result<Vec<u8>, Trouble>>;
+
+    /// Waits a tenth of a second.
+    fn pause(&self) -> impl Future<Output = ()>;
 
     /// Whether `signature` is one of RSASSA-PKCS1-v1_5 with SHA-256 over
     /// `message`.

@@ -12,7 +12,8 @@
 //!
 //! Both records are written on the condition that they are still what was
 //! read. That one rule closes the races ([`crate::publish`],
-//! [`crate::upload`], [`crate::delete`]).
+//! [`crate::upload`], [`crate::delete`]). The ETag of R2 is a digest of the
+//! bytes, so whoever wants another request to notice has to change some.
 
 use parties_update::features::Feature;
 use parties_update::{Channel, FeatureName, Manifest, SignedAt, Version, hex, parse_version};
@@ -26,6 +27,9 @@ pub const MAX_RELEASES: usize = 30;
 
 /// Where the records of the channels are.
 pub const CHANNELS: &str = "channels/";
+
+/// Where the files of the channels are.
+pub const FILES: &str = "files/";
 
 /// The key of the record of a channel.
 #[must_use]
@@ -59,7 +63,7 @@ impl Folder {
     /// start with.
     #[must_use]
     pub fn all(&self) -> String {
-        format!("files/{}/", self.channel)
+        format!("{FILES}{}/", self.channel)
     }
 
     /// Whether `key` is in this folder or in one from before it.
@@ -69,6 +73,29 @@ impl Folder {
         let number = rest.and_then(|rest| rest.split('/').next()?.parse::<u32>().ok());
         number.is_some_and(|number| number <= self.number)
     }
+}
+
+/// What an object among the files of a channel is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The record of a file.
+    Name,
+    /// The bytes of one.
+    Bytes,
+}
+
+/// Reads the key of such an object: the channel, what it is, and the name of
+/// the file.
+#[must_use]
+pub fn read_file_key(key: &str) -> Option<(&str, Part, &str)> {
+    let mut parts = key.strip_prefix(FILES)?.split('/');
+    let (channel, _, part, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let part = match part {
+        "names" => Part::Name,
+        "bytes" => Part::Bytes,
+        _ => return None,
+    };
+    Some((channel, part, name))
 }
 
 /// Whether a channel is there.
@@ -81,6 +108,30 @@ pub enum Life {
     Deleting,
     /// It was deleted. The record is the mark that says so.
     Deleted,
+}
+
+/// What has to follow a change of a channel and is not done yet. Whoever
+/// brings the same change again does this, and nothing else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owed {
+    /// The copies in KV are to be made anew.
+    pub copies: bool,
+    /// The cache is to be emptied.
+    pub cache: bool,
+}
+
+impl Owed {
+    /// Everything: right after a change.
+    pub const ALL: Self = Self {
+        copies: true,
+        cache: true,
+    };
+
+    /// Whether all of it is done.
+    #[must_use]
+    pub const fn is_nothing(self) -> bool {
+        !self.copies && !self.cache
+    }
 }
 
 /// A package of a release.
@@ -128,6 +179,11 @@ pub struct ChannelRecord {
     pub signed: Option<String>,
     /// The releases, the one whose manifest was signed last first.
     pub releases: Vec<Release>,
+    /// What this state of the channel still needs.
+    pub owed: Owed,
+    /// How often a file was replaced that a publication had claimed. It is
+    /// there to be another record then: [`crate::upload`].
+    pub replaced: u32,
 }
 
 impl ChannelRecord {
@@ -140,6 +196,11 @@ impl ChannelRecord {
             manifest: None,
             signed: None,
             releases: Vec::new(),
+            owed: Owed {
+                copies: false,
+                cache: false,
+            },
+            replaced: 0,
         }
     }
 
@@ -150,6 +211,8 @@ impl ChannelRecord {
             life,
             deletions: self.deletions + u32::from(life == Life::Deleted),
             signed: self.signed.clone(),
+            owed: Owed::ALL,
+            replaced: self.replaced,
             ..Self::new()
         }
     }
@@ -198,7 +261,29 @@ impl ChannelRecord {
                 .chain(earlier.cloned())
                 .take(MAX_RELEASES)
                 .collect(),
+            owed: Owed::ALL,
+            replaced: self.replaced,
         }
+    }
+
+    /// Whether a file is a package of one of the [`Self::releases`].
+    #[must_use]
+    pub fn names(&self, file: &str) -> bool {
+        self.packages().any(|package| package.name == file)
+    }
+
+    /// The packages of the [`Self::releases`].
+    pub fn packages(&self) -> impl Iterator<Item = &ReleasedPackage> {
+        self.releases.iter().flat_map(|release| &release.packages)
+    }
+
+    /// Whether `file`, which has the name `name` here, was published. That
+    /// is said by this record, and by the file's own only when its release
+    /// is not among the [`Self::releases`] any more: a publication that ended
+    /// half way published nothing.
+    #[must_use]
+    pub fn has_published(&self, name: &str, file: &FileRecord) -> bool {
+        file.published || self.names(name)
     }
 
     /// The package for `platform` of the newest release that is offered to
@@ -216,6 +301,7 @@ impl ChannelRecord {
     pub fn summary(&self) -> Summary {
         Summary {
             life: self.life,
+            owed: self.owed,
             release: self.releases.first().map(|release| ReleaseSummary {
                 version: release.version.clone(),
                 signed: release.signed.clone(),
@@ -243,6 +329,8 @@ impl Default for ChannelRecord {
 pub struct Summary {
     /// Whether it is there.
     pub life: Life,
+    /// What it still needs.
+    pub owed: Owed,
     /// The release whose manifest is published.
     pub release: Option<ReleaseSummary>,
 }
@@ -263,6 +351,17 @@ pub struct ReleaseSummary {
 }
 
 impl Summary {
+    /// Whether the deletion of the channel was begun and is not done, up to
+    /// the copies and the cache.
+    #[must_use]
+    pub fn is_half_deleted(&self) -> bool {
+        match self.life {
+            Life::Live => false,
+            Life::Deleting => true,
+            Life::Deleted => !self.owed.is_nothing(),
+        }
+    }
+
     /// What the list of features says about the feature `name`: `None` when
     /// it has nothing for whoever chooses it now. A feature whose release
     /// was taken back is left out: a client that chose it would wait for a
@@ -293,8 +392,12 @@ pub struct FileRecord {
     pub commit: String,
     /// The number of the run that uploaded it.
     pub run: String,
-    /// Whether a manifest named it. Then it never changes again.
+    /// Whether it was published with a release that is not among the ones
+    /// of the channel's record any more: [`ChannelRecord::has_published`].
     pub published: bool,
+    /// The last publication that was about to name it, by a name nobody else
+    /// has. It is there to be another record then: [`crate::upload`].
+    pub claimed: Option<String>,
     /// The key of the bytes.
     pub bytes: String,
 }

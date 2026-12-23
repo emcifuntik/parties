@@ -37,7 +37,7 @@ fn a_feature_goes_whole_and_the_others_stay() {
     trial.world.purged.borrow_mut().clear();
     let done = trial.delete("mixer");
     assert_eq!((done.status, done.text()), (200, "it is deleted\n"));
-    assert_eq!(done.header("Cache-Control"), "no-store");
+    assert_eq!(done.header("Cache-Control"), "private, no-store");
     for path in paths("mixer") {
         let got = trial.get(&path);
         assert_eq!(got.status, 410, "{path}");

@@ -2,8 +2,9 @@
 //! this computer. What needs Cloudflare itself (the cache in front, its
 //! purge, real tokens) is not here: `docs/rust-rewrite/17-depot.md`.
 //!
-//! They need node, `npm ci` in this package and `worker-build`, so nobody's
-//! own run does them unasked:
+//! They need node, `npm ci` in this package, `worker-build` and
+//! `wasm-bindgen`, so nobody's own run does them unasked. Without one of these
+//! they say how to get it:
 //!
 //! ```text
 //! cargo test -p parties-depot --test local -- --ignored
@@ -62,16 +63,16 @@ fn release(name: &str, version: &str, minute: u8) -> Manifest {
     let release = manifest(name, version, minute, &files);
     let published = depot().publish(name, &release);
     assert_eq!(published.status, 201, "{published:?}");
-    // There is no cache in front of a local Worker, so it cannot be emptied.
+    // There is no cache in front of a local Worker: nothing is to be emptied.
     assert!(
-        published.text().contains("up to 15 minutes"),
+        published.text().contains("usually at once"),
         "{published:?}"
     );
     release
 }
 
 #[test]
-#[ignore = "needs node, npm ci and worker-build"]
+#[ignore = "needs node, npm ci, worker-build and wasm-bindgen"]
 fn the_client_finds_verifies_and_downloads_a_release() {
     release("stable", "2.0.1", 1);
     for platform in PLATFORMS {
@@ -97,7 +98,7 @@ fn the_client_finds_verifies_and_downloads_a_release() {
 }
 
 #[test]
-#[ignore = "needs node, npm ci and worker-build"]
+#[ignore = "needs node, npm ci, worker-build and wasm-bindgen"]
 fn a_deleted_feature_sends_its_clients_back() {
     release("tabs", "2.1.0", 1);
     release("mixer", "2.1.0", 1);
@@ -155,7 +156,7 @@ fn a_deleted_feature_sends_its_clients_back() {
 }
 
 #[test]
-#[ignore = "needs node, npm ci and worker-build"]
+#[ignore = "needs node, npm ci, worker-build and wasm-bindgen"]
 fn only_a_run_of_the_workflow_uploads() {
     let name = package("2.0.1", "windows-x86_64");
     let path = format!("/client/uploads/{name}");
@@ -184,7 +185,7 @@ fn only_a_run_of_the_workflow_uploads() {
 }
 
 #[test]
-#[ignore = "needs node, npm ci and worker-build"]
+#[ignore = "needs node, npm ci, worker-build and wasm-bindgen"]
 fn a_published_file_stays_what_it_is() {
     let name = package("2.0.1", "windows-x86_64");
     let path = format!("/client/files/{name}");
@@ -207,10 +208,7 @@ fn a_published_file_stays_what_it_is() {
     assert_eq!(upload(b"second"), 200);
     let got = depot().get(&path);
     assert_eq!(got.body, b"second");
-    assert_eq!(
-        got.header("Cache-Control"),
-        "public, max-age=31536000, immutable"
-    );
+    assert_eq!(got.header("Cache-Control"), "public, max-age=86400");
     assert_eq!(got.header("Parties-Sha256"), digest(b"second"));
     assert_eq!(got.header("ETag"), format!("\"{}\"", digest(b"second")));
     assert_eq!(got.header("Content-Length"), "6");
@@ -219,7 +217,7 @@ fn a_published_file_stays_what_it_is() {
 }
 
 #[test]
-#[ignore = "needs node, npm ci and worker-build"]
+#[ignore = "needs node, npm ci, worker-build and wasm-bindgen"]
 fn a_manifest_that_does_not_fit_is_refused() {
     let first = release("manifests", "2.0.1", 10);
     let path = "/client/manifests/manifest";
@@ -262,7 +260,7 @@ fn raw(line: &str) -> String {
 }
 
 #[test]
-#[ignore = "needs node, npm ci and worker-build"]
+#[ignore = "needs node, npm ci, worker-build and wasm-bindgen"]
 fn odd_requests_get_small_plain_answers() {
     release("odd", "2.0.1", 1);
     let long = format!("GET /client/odd/{}", "a".repeat(5000));
@@ -307,4 +305,42 @@ fn odd_requests_get_small_plain_answers() {
     );
     let Got { status, .. } = depot().get("/client/nothing/manifest");
     assert_eq!(status, 404);
+}
+
+#[test]
+#[ignore = "needs node, npm ci, worker-build and wasm-bindgen"]
+fn the_page_shows_the_channels_to_whoever_access_let_in() {
+    release("page-shown", "2.0.1", 1);
+    let shown = |token: Option<String>| {
+        let headers: Vec<_> = token
+            .map(|token| ("Cf-Access-Jwt-Assertion", token))
+            .into_iter()
+            .collect();
+        depot().send("GET", "/admin", &headers, None)
+    };
+    let page = shown(Some(depot().token("access", &access_claims())));
+    assert_eq!(page.status, 200, "{page:?}");
+    assert_eq!(page.header("Content-Type"), "text/html; charset=utf-8");
+    assert_eq!(page.header("Cache-Control"), "private, no-store");
+    assert!(
+        page.header("Content-Security-Policy")
+            .starts_with("default-src 'none'")
+    );
+    let row = page
+        .text()
+        .split("<li>")
+        .find(|row| row.contains("<h3>page-shown<"));
+    let row = row.expect("the channel");
+    assert!(row.contains("1 version<span> · 3 files · "), "{row}");
+    assert!(row.contains("data-name=\"page-shown\""), "{row}");
+    // Without a token, with one of a run on GitHub, and with one of somebody
+    // who only says to be Access.
+    let github = depot().token("github", &github_claims());
+    let stranger = depot().token_named("access", "stranger", &access_claims());
+    for (token, status) in [(None, 401), (Some(github), 403), (Some(stranger), 403)] {
+        let got = shown(token);
+        assert_eq!(got.status, status, "{got:?}");
+        assert_eq!(got.header("Cache-Control"), "private, no-store");
+        assert!(!got.text().contains("page-shown"));
+    }
 }

@@ -5,15 +5,19 @@
 //! The bytes of an upload go under a key of their own that nobody writes
 //! again. What a name stands for is said by its [`FileRecord`], and that is
 //! only ever written on the condition that it is still the one that was
-//! read. A publication turns the records of its packages into published ones
-//! under the same condition, before it writes the manifest
-//! ([`crate::publish`]). So of an upload and a publication that both read
-//! the old record only one can write it:
+//! read.
 //!
-//! | First | Then |
+//! What is published is said by the record of the channel. A publication
+//! reads that and the records of its files, writes into each file that it
+//! claims it, and then writes the channel, each on the condition that it is
+//! what was read ([`crate::publish`]). An upload reads the channel and the
+//! file as well, and then writes the file. So:
+//!
+//! | The file, as the upload read it | What keeps the two apart |
 //! |---|---|
-//! | The upload | The publication finds another record than the one it checked, checks again, and names the file as another one than its manifest speaks of |
-//! | The publication | The upload is refused, and its bytes go |
+//! | Not claimed | Whoever writes the file first: the other one finds another record. The publication then checks again, and says that the file is another one than its manifest speaks of |
+//! | Claimed, not published: a publication is under way, or one ended half way | The upload changes the record of the **channel** first. A publication that claimed the file before cannot write its manifest any more. One that reads the channel only now claims the file anew, and then the upload cannot write it |
+//! | Published | It is refused |
 //!
 //! The bytes a record stood for are removed only by the upload that took
 //! their place, so they are never ones of a published record.
@@ -60,13 +64,14 @@ impl<W: World> Depot<'_, W> {
 
         let before = self.read_channel(channel).await?;
         self.check_room(channel, before.as_ref()).await?;
-        let folder = match &before {
-            None => ChannelRecord::new().folder(channel),
-            Some(read) => read.record.folder(channel),
+        let (channel_record, when_channel) = match before {
+            None => (ChannelRecord::new(), When::New),
+            Some(read) => (read.record, When::Unchanged(read.etag)),
         };
+        let folder = channel_record.folder(channel);
         let read = self.read_file(&folder, name).await?;
         if let Some((file, _)) = &read
-            && file.published
+            && channel_record.has_published(name, file)
         {
             if (file.size, &*file.sha256) != (size, named) {
                 return Err(already_published(name));
@@ -85,19 +90,31 @@ impl<W: World> Depot<'_, W> {
             commit: run.commit,
             run: run.number,
             published: false,
+            claimed: None,
             bytes,
         };
+        if read
+            .as_ref()
+            .is_some_and(|(file, _)| file.claimed.is_some())
+        {
+            let changed = ChannelRecord {
+                replaced: channel_record.replaced.wrapping_add(1),
+                ..channel_record
+            };
+            let written = self.write_channel(channel, &changed, &when_channel).await?;
+            if written.is_none() {
+                return self.changed_meanwhile(name, file.bytes).await;
+            }
+        }
         let when = match &read {
             None => When::New,
             Some((_, etag)) => When::Unchanged(etag.clone()),
         };
         let text = self.write_out(&file)?;
         let key = folder.file_key(name);
-        if !self.world.write(&key, text.as_bytes(), "", &when).await? {
-            // Nobody knows of them. When they stay, nothing is wrong.
-            let _ = self.world.remove(&[file.bytes]).await;
-            let text = format!("{name} was changed at the same time: try again");
-            return Err(Refusal::conflict(text));
+        let written = self.world.write(&key, text.as_bytes(), "", &when).await?;
+        if written.is_none() {
+            return self.changed_meanwhile(name, file.bytes).await;
         }
         let is_new = read.is_none();
         if let Some((old, _)) = read {
@@ -110,6 +127,14 @@ impl<W: World> Depot<'_, W> {
         }
         let status = if is_new { 201 } else { 200 };
         Ok(Answer::text(status, Keep::Never, "it is there"))
+    }
+
+    /// Refuses an upload because another request was quicker.
+    async fn changed_meanwhile(&self, name: &str, bytes: String) -> Outcome<W> {
+        // Nobody knows of them. When they stay, nothing is wrong.
+        let _ = self.world.remove(&[bytes]).await;
+        let text = format!("{name} was changed at the same time: try again");
+        Err(Refusal::conflict(text))
     }
 
     /// Whether a file may come into the channel now.
@@ -138,7 +163,8 @@ impl<W: World> Depot<'_, W> {
         let mut now = self.read_channel(channel).await?;
         if now.is_none() {
             let record = ChannelRecord::new();
-            if self.write_channel(channel, &record, &When::New).await? {
+            let written = self.write_channel(channel, &record, &When::New).await?;
+            if written.is_some() {
                 return Ok(true);
             }
             // Another file of the release made it, or more has happened.

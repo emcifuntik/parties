@@ -143,6 +143,7 @@ how to get from one to the other.
 | 14 | [Review for conflicting decisions](14-conflicts-review.md) | What was found on 2026-12-16 where two decisions, or a decision and the code, contradict each other; what was decided for each, what waits for the owner, and the state of every fix |
 | 15 | [End-to-end tests of the running client](15-end-to-end-tests.md) | The client driven through MCP as a person drives it: the test build, the runner `apps/parties-e2e`, what every screen is checked for, the rules |
 | 16 | [Translating the client](16-translation.md) | Where the texts of the client and its installer are, how a language is added, what checks one, and what is not translated |
+| 17 | [Depot](17-depot.md) | The service at `depot.parties.app` the updates come from: what it answers, whom it trusts, how it is set up, how a release is taken back |
 
 Suggested order: 12 for the open questions, then 01, 02, 10 for the shape of
 the work, then the topic documents as needed.

@@ -903,6 +903,31 @@ message and what has no room for a longer text.
 **Costs:** the program grows by the reader of Fluent, and the installer by
 about 0.3 MB ([08](08-client-design.md) section 6.3).
 
+### D-41 — Updates come from Depot, a service of our own on Cloudflare
+**Decided by the owner (2026-12-23):** the client no longer looks for updates on
+GitHub. They come from `depot.parties.app`, built on Workers, KV and R2 alone, with
+manifests kept in the cache for 15 minutes. A run on GitHub uploads into it. Releases go
+to the releases page of GitHub as well, for whoever finds the repository, but no
+client looks there. Channels are managed on a page behind Zero Trust, where
+a feature is deleted with all its files. Nothing brings a client of 1.x over.
+
+**Proposed and built; not deployed:**
+
+- A run shows who it is with the token GitHub signs for it (OIDC), so there is
+  no password for uploading that could leak or has to be changed.
+- To publish is to bring a manifest signed with the release key, and nothing else
+  is asked. Depot never has that key, and holds no other secret: whoever takes it over can
+  keep updates away and cannot make one.
+- The Worker is written in Rust, so that names, channels and manifests are judged by the very
+  code the client judges them with (`parties-update`). JavaScript would have been
+  smaller and closer to Cloudflare's examples, with a second copy of these rules.
+- R2 is the truth, and every answer comes from it. KV may show an old value for a minute, and two
+  writes of one key can overtake each other there, so it only stands by for when R2 fails.
+
+What it is, how it is set up and what was never tried: [17](17-depot.md).
+**Costs:** we depend on one provider. The feed is a folder of plain files, so another server can
+take its place, but clients that are out keep the address they were built with.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |

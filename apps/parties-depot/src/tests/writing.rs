@@ -5,9 +5,11 @@ use parties_update::manifest::MAX_MANIFEST_LEN;
 use serde_json::json;
 
 use crate::Headers;
+use crate::record::MAX_RELEASES;
 use crate::testing::{
-    ACCESS_KEY, Call, GITHUB_KEY, NOW, Trial, access_claims, access_token, finish, github_claims,
-    github_token, manifest, package, packages, secret, secret_of, token, upload_headers,
+    ACCESS_KEY, Call, GITHUB_KEY, NOW, Steps, Trial, access_claims, access_token, finish,
+    github_claims, github_token, manifest, package, packages, secret, secret_of, token,
+    upload_headers,
 };
 use crate::token::{ASK_AGAIN_AFTER, KEYS_KEPT};
 use crate::upload::MAX_UPLOAD_LEN;
@@ -112,6 +114,24 @@ fn who_may_not_upload_is_refused_before_the_body_is_read() {
             403,
         ),
         (
+            "a job of another file",
+            with_claim(
+                "job_workflow_ref",
+                json!("other/parties/x.yml@refs/heads/main"),
+            ),
+            403,
+        ),
+        (
+            "a job of no file",
+            with_claim("job_workflow_ref", json!(null)),
+            403,
+        ),
+        (
+            "a machine of somebody",
+            with_claim("runner_environment", json!("self-hosted")),
+            403,
+        ),
+        (
             "no environment",
             with_claim("environment", json!(null)),
             403,
@@ -136,10 +156,7 @@ fn who_may_not_upload_is_refused_before_the_body_is_read() {
 #[test]
 fn keys_are_fetched_once() {
     let trial = Trial::new();
-    let fetched = || {
-        let calls = trial.world.calls.borrow();
-        calls.iter().filter(|call| **call == Call::Keys).count()
-    };
+    let fetched = || trial.world.count(Call::Keys);
     let unknown = || {
         let header = json!({"alg": "RS256", "kid": "new"});
         let mut claims = github_claims();
@@ -168,6 +185,34 @@ fn keys_are_fetched_once() {
         assert_eq!(unknown().status, 503);
     }
     assert_eq!(fetched(), 3);
+}
+
+#[test]
+fn requests_at_the_same_time_ask_the_issuer_once() {
+    for name in [GITHUB_KEY, "new"] {
+        let trial = Trial::new();
+        let header = json!({"alg": "RS256", "kid": name});
+        let sent = |file: usize| {
+            let name = package(&format!("2.0.{file}"), WINDOWS);
+            let mut headers = upload_headers(b"good");
+            let token = token(&header, &github_claims(), GITHUB_KEY);
+            headers.authorization = Some(format!("Bearer {token}"));
+            let path = format!("/client/mixer/{name}");
+            let trial = &trial;
+            Steps::of(async move { trial.send("PUT", &path, headers, b"good").await.status })
+        };
+        let mut uploads: Vec<_> = (0..8).map(sent).collect();
+        for _ in 0..200 {
+            for upload in &mut uploads {
+                upload.go();
+            }
+        }
+        let expected = if name == GITHUB_KEY { 201 } else { 403 };
+        for upload in uploads {
+            assert_eq!(upload.finish(), expected);
+        }
+        assert_eq!(trial.world.count(Call::Keys), 1);
+    }
 }
 
 #[test]
@@ -250,52 +295,48 @@ fn an_upload_that_fails_leaves_the_file_from_before() {
 }
 
 #[test]
-fn a_release_is_published_and_the_cache_emptied() {
+fn a_publication_that_ended_half_way_freezes_nothing() {
     let trial = Trial::new();
-    let release = trial.release("mixer", "2.0.1", 1, 100);
-    let sealed = release.seal(&secret()).expect("sealed");
-    assert_eq!(trial.get("/client/mixer/manifest").body, sealed);
+    let name = package("2.0.1", WINDOWS);
+    let release = |minute, bytes: &[u8]| {
+        let packages = packages("2.0.1", &[(WINDOWS, bytes)]);
+        manifest("mixer", "2.0.1", minute, 100, packages)
+    };
+    trial.upload("mixer", &name, b"first");
+    // The file is claimed, and the channel is not written.
+    trial.world.fails.replace(vec![(Call::Write, 1)]);
+    assert_eq!(trial.publish(&release(1, b"first")).status, 503);
+    trial.world.fails.take();
+    assert_eq!(trial.get("/client/mixer/manifest").status, 404);
+    let kept = trial.get(&address());
     assert_eq!(
-        *trial.world.purged.borrow(),
-        [
-            "/client/mixer/manifest",
-            "/client/mixer/releases.json",
-            "/client/mixer/latest/",
-            "/client/features",
-        ]
+        (kept.status, kept.header("Cache-Control")),
+        (200, "no-store")
     );
-    // Again: the same answer, and what did not work before is tried again.
-    let before = trial.world.everything();
-    trial.world.copies.borrow_mut().clear();
-    let again = trial.publish(&release);
-    assert_eq!(
-        (again.status, again.text()),
-        (200, "it is published already\n")
-    );
-    assert_eq!(trial.world.everything(), before);
-    assert!(trial.world.copies.borrow().contains_key("manifest/mixer"));
+    // Another build of the version takes its place.
+    assert_eq!(trial.upload("mixer", &name, b"other").status, 200);
+    assert_eq!(trial.publish(&release(1, b"first")).status, 409);
+    assert_eq!(trial.publish(&release(2, b"other")).status, 201);
+    assert_eq!(trial.get(&address()).text(), "other");
+    assert_eq!(trial.upload("mixer", &name, b"third").status, 409);
 }
 
 #[test]
-fn a_release_stands_when_the_cache_cannot_be_emptied() {
+fn a_file_stays_published_when_its_release_is_not_listed_any_more() {
     let trial = Trial::new();
-    let name = package("2.0.1", WINDOWS);
-    trial.upload("mixer", &name, b"good");
-    let release = manifest(
-        "mixer",
-        "2.0.1",
-        1,
-        100,
-        packages("2.0.1", &[(WINDOWS, b"good")]),
-    );
-    trial.world.fails.replace(vec![(Call::Purge, 0)]);
-    let got = trial.publish(&release);
-    assert_eq!(got.status, 201);
-    assert!(got.text().contains("up to 15 minutes"), "{}", got.text());
-    trial.world.fails.replace(vec![(Call::PutCopy, 0)]);
-    let got = trial.publish(&release);
-    assert_eq!(got.status, 200);
-    assert!(got.text().contains("an hour later"), "{}", got.text());
+    let count = u8::try_from(MAX_RELEASES).expect("few");
+    for number in 0..=count {
+        trial.release("beta", &format!("2.0.{number}"), number, 100);
+    }
+    for (number, is_listed) in [(0, false), (1, true)] {
+        let name = package(&format!("2.0.{number}"), WINDOWS);
+        let list = trial.get("/client/beta/releases.json");
+        assert_eq!(list.text().contains(&name), is_listed);
+        let got = trial.get(&format!("/client/beta/{name}"));
+        assert_eq!(got.header("Cache-Control"), "public, max-age=86400");
+        let refused = trial.upload("beta", &name, b"other");
+        assert_eq!(refused.status, 409, "{refused:?}");
+    }
 }
 
 #[test]

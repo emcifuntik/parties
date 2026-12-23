@@ -8,6 +8,7 @@ use core::time::Duration;
 use std::rc::Rc;
 
 use worker::kv::KvStore;
+use worker::wasm_bindgen::JsValue;
 use worker::{
     Bucket, Conditional, Context, Date, Delay, Env, Fetch, Method, Request, RequestInit,
     RequestRedirect, Response, ResponseBody, ResponseBuilder, Result, console_error, console_log,
@@ -32,11 +33,10 @@ const SUMMARY: &str = "summary";
 /// How long a place on the network keeps a copy it read, in seconds: the
 /// least there can be.
 const COPY_CACHE: u64 = 30;
-/// How long a copy is there, in seconds. An old one that could not be
-/// written anew is gone by then.
-const COPY_LIFETIME: u64 = 60 * 60;
 /// One key of R2 and of KV can be written once in a second.
 const AGAIN_AFTER: Duration = Duration::from_millis(1100);
+/// A pause: [`Outside::pause`].
+const PAUSE: Duration = Duration::from_millis(100);
 
 /// What R2 says about bytes with another digest.
 const OTHER_DIGEST: &str = "(10037)";
@@ -49,16 +49,11 @@ thread_local! {
 #[event(fetch)]
 async fn fetch(request: Request, env: Env, context: Context) -> Result<Response> {
     let config = Config::read(|name| env.var(name).ok().map(|value| value.to_string()));
+    let platform = JsValue::from(context.as_ref());
     let world = Cloudflare {
         bucket: env.bucket(BUCKET)?,
         copies: env.kv(COPIES)?,
         context,
-    };
-    let keys = KEYS.with(Rc::clone);
-    let depot = Depot {
-        world: &world,
-        config: &config,
-        keys: &keys,
     };
     let header = |name| request.headers().get(name).ok().flatten();
     let headers = Headers {
@@ -71,14 +66,29 @@ async fn fetch(request: Request, env: Env, context: Context) -> Result<Response>
     };
     let (method, path) = (request.method(), request.path());
     let has_query = request.inner().url().contains('?');
-    let answer = depot.answer(crate::Request {
-        method: method.as_ref(),
-        path: &path,
-        has_query,
-        headers,
-        body: request,
-    });
-    respond(answer.await)
+    let is_change = !matches!(method, Method::Get | Method::Head);
+    let work = async move {
+        let keys = KEYS.with(Rc::clone);
+        let depot = Depot {
+            world: &world,
+            config: &config,
+            keys: &keys,
+        };
+        let answer = depot.answer(crate::Request {
+            method: method.as_ref(),
+            path: &path,
+            has_query,
+            headers,
+            body: request,
+        });
+        respond(answer.await)
+    };
+    if is_change {
+        // What was begun is finished, also when whoever asked goes away.
+        js::to_its_end(&platform, work).await
+    } else {
+        work.await
+    }
 }
 
 fn respond(answer: Answer<ResponseBody>) -> Result<Response> {
@@ -146,7 +156,7 @@ impl Shelf for Cloudflare {
         bytes: &[u8],
         summary: &str,
         when: &When,
-    ) -> core::result::Result<bool, Trouble> {
+    ) -> core::result::Result<Option<String>, Trouble> {
         let condition = match when {
             When::New => Conditional {
                 etag_does_not_match: Some("*".to_owned()),
@@ -166,7 +176,7 @@ impl Shelf for Cloudflare {
                 .await
         });
         let written = written.await.map_err(trouble("R2 did not write"))?;
-        Ok(written.is_some())
+        Ok(written.map(|object| object.etag()))
     }
 
     async fn store(
@@ -243,7 +253,7 @@ impl Copies for Cloudflare {
     async fn put_copy(&self, key: &str, bytes: &[u8]) -> core::result::Result<(), Trouble> {
         let written = patiently(async || {
             let put = self.copies.put_bytes(key, bytes)?;
-            put.expiration_ttl(COPY_LIFETIME).execute().await
+            put.execute().await
         });
         written.await.map_err(trouble("KV did not write"))
     }
@@ -281,6 +291,10 @@ impl Outside for Cloudflare {
             return Err(failed(worker::Error::RustError(text)));
         }
         answer.bytes().await.map_err(&failed)
+    }
+
+    async fn pause(&self) {
+        Delay::from(PAUSE).await;
     }
 
     async fn verify(

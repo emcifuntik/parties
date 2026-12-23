@@ -1,13 +1,8 @@
-//! A platform in memory, and requests to a Depot on it.
-//!
-//! Every call of the platform waits once before it does anything, so that a
-//! test can let two requests run into each other in any order.
+//! A Depot in memory, and requests to it. The platform is [`memory`]; how
+//! requests run beside each other is [`running`].
 
-use core::cell::{Cell, RefCell};
-use core::future::Future;
-use core::pin::{Pin, pin};
-use core::task::{Context, Poll, Waker};
-use std::collections::BTreeMap;
+mod memory;
+mod running;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,323 +16,16 @@ use sha2::{Digest as _, Sha256};
 use crate::answer::{Answer, Body};
 use crate::config::Config;
 use crate::token::KeyMemory;
-use crate::world::{
-    Copies, Listed, Outside, Page, RsaKey, Shelf, Small, Stored, Trouble, When, World,
-};
 use crate::{Depot, Headers, Request};
+
+pub use memory::{ACCESS_KEY, Call, GITHUB_KEY, KV_LAG, Memory};
+pub use running::{Steps, finish, interleave};
 
 pub const NOW: u64 = 1_800_000_000;
 pub const ADDRESS: &str = "https://depot.example.org";
 pub const ISSUER: &str = "https://issuer.example.org";
 pub const TEAM: &str = "https://team.example.org";
 pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
-#[derive(Clone)]
-struct Object {
-    bytes: Vec<u8>,
-    summary: String,
-    etag: String,
-}
-
-/// What a call of the platform was.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Call {
-    Read,
-    Write,
-    Store,
-    Size,
-    Open,
-    List,
-    Remove,
-    Copy,
-    PutCopy,
-    RemoveCopy,
-    Purge,
-    Keys,
-    Verify,
-    Whole,
-}
-
-#[derive(Default)]
-pub struct Memory {
-    objects: RefCell<BTreeMap<String, Object>>,
-    pub copies: RefCell<BTreeMap<String, Vec<u8>>>,
-    pub purged: RefCell<Vec<String>>,
-    pub lines: RefCell<Vec<String>>,
-    pub calls: RefCell<Vec<Call>>,
-    /// Which calls fail from now on, and after how many that work.
-    pub fails: RefCell<Vec<(Call, usize)>>,
-    pub now: Cell<u64>,
-    counter: Cell<u64>,
-}
-
-/// Lets the other request go on once.
-async fn turn() {
-    let mut waited = false;
-    core::future::poll_fn(|_| {
-        if waited {
-            return Poll::Ready(());
-        }
-        waited = true;
-        Poll::Pending
-    })
-    .await;
-}
-
-impl Memory {
-    async fn called(&self, call: Call) -> Result<(), Trouble> {
-        turn().await;
-        self.calls.borrow_mut().push(call);
-        for (failing, left) in self.fails.borrow_mut().iter_mut() {
-            if *failing == call {
-                if *left == 0 {
-                    return Err(Trouble);
-                }
-                *left -= 1;
-            }
-        }
-        Ok(())
-    }
-
-    fn next(&self) -> u64 {
-        self.counter.set(self.counter.get() + 1);
-        self.counter.get()
-    }
-
-    /// The keys of everything in R2 that starts with `prefix`.
-    pub fn keys(&self, prefix: &str) -> Vec<String> {
-        let objects = self.objects.borrow();
-        let keys = objects.keys().filter(|key| key.starts_with(prefix));
-        keys.cloned().collect()
-    }
-
-    /// Everything in R2, to compare.
-    pub fn everything(&self) -> Vec<(String, Vec<u8>)> {
-        let objects = self.objects.borrow();
-        let all = objects.iter();
-        all.map(|(key, object)| (key.clone(), object.bytes.clone()))
-            .collect()
-    }
-
-    /// Puts an object there, past Depot.
-    pub fn place(&self, key: &str, bytes: &[u8], summary: &str) {
-        let object = Object {
-            bytes: bytes.to_vec(),
-            summary: summary.to_owned(),
-            etag: format!("etag-{}", self.next()),
-        };
-        self.objects.borrow_mut().insert(key.to_owned(), object);
-    }
-}
-
-impl Shelf for Memory {
-    type Upload = Vec<u8>;
-    type File = Vec<u8>;
-
-    async fn read(&self, key: &str) -> Result<Option<Small>, Trouble> {
-        self.called(Call::Read).await?;
-        let objects = self.objects.borrow();
-        Ok(objects.get(key).map(|object| Small {
-            bytes: object.bytes.clone(),
-            etag: object.etag.clone(),
-        }))
-    }
-
-    async fn write(
-        &self,
-        key: &str,
-        bytes: &[u8],
-        summary: &str,
-        when: &When,
-    ) -> Result<bool, Trouble> {
-        self.called(Call::Write).await?;
-        let etag = self
-            .objects
-            .borrow()
-            .get(key)
-            .map(|object| object.etag.clone());
-        let holds = match when {
-            When::New => etag.is_none(),
-            When::Unchanged(read) => etag.as_ref() == Some(read),
-        };
-        if holds {
-            self.place(key, bytes, summary);
-        }
-        Ok(holds)
-    }
-
-    async fn store(&self, key: &str, body: Vec<u8>, sha256: &[u8; 32]) -> Result<Stored, Trouble> {
-        self.called(Call::Store).await?;
-        if Sha256::digest(&body)[..] != sha256[..] {
-            return Ok(Stored::OtherDigest);
-        }
-        assert!(self.keys(key).is_empty(), "a new name was had before");
-        self.place(key, &body, "");
-        Ok(Stored::Whole)
-    }
-
-    async fn size(&self, key: &str) -> Result<Option<u64>, Trouble> {
-        self.called(Call::Size).await?;
-        let objects = self.objects.borrow();
-        Ok(objects.get(key).map(|object| object.bytes.len() as u64))
-    }
-
-    async fn open(&self, key: &str) -> Result<Option<Vec<u8>>, Trouble> {
-        self.called(Call::Open).await?;
-        let objects = self.objects.borrow();
-        Ok(objects.get(key).map(|object| object.bytes.clone()))
-    }
-
-    async fn list(&self, prefix: &str, from: Option<&str>, limit: u32) -> Result<Page, Trouble> {
-        self.called(Call::List).await?;
-        assert!(limit <= crate::world::MAX_LISTED);
-        let objects = self.objects.borrow();
-        let mut rest = objects
-            .iter()
-            .filter(|(key, _)| key.starts_with(prefix))
-            .filter(|(key, _)| from.is_none_or(|from| key.as_str() >= from));
-        let listed = |(key, object): (&String, &Object)| Listed {
-            key: key.clone(),
-            size: object.bytes.len() as u64,
-            summary: Some(object.summary.clone()),
-        };
-        Ok(Page {
-            objects: rest.by_ref().take(limit as usize).map(listed).collect(),
-            next: rest.next().map(|(key, _)| key.clone()),
-        })
-    }
-
-    async fn remove(&self, keys: &[String]) -> Result<(), Trouble> {
-        self.called(Call::Remove).await?;
-        assert!(keys.len() <= crate::world::MAX_LISTED as usize);
-        for key in keys {
-            self.objects.borrow_mut().remove(key);
-        }
-        Ok(())
-    }
-}
-
-impl Copies for Memory {
-    async fn copy(&self, key: &str) -> Result<Option<Vec<u8>>, Trouble> {
-        self.called(Call::Copy).await?;
-        Ok(self.copies.borrow().get(key).cloned())
-    }
-
-    async fn put_copy(&self, key: &str, bytes: &[u8]) -> Result<(), Trouble> {
-        self.called(Call::PutCopy).await?;
-        self.copies
-            .borrow_mut()
-            .insert(key.to_owned(), bytes.to_vec());
-        Ok(())
-    }
-
-    async fn remove_copy(&self, key: &str) -> Result<(), Trouble> {
-        self.called(Call::RemoveCopy).await?;
-        self.copies.borrow_mut().remove(key);
-        Ok(())
-    }
-}
-
-/// A key of the tests by its name. Its "signature" is a digest with it.
-fn key(name: &str) -> RsaKey {
-    RsaKey {
-        n: name.repeat(400).chars().take(400).collect(),
-        e: "AQAB".to_owned(),
-    }
-}
-
-fn sign_with(key: &RsaKey, message: &[u8]) -> Vec<u8> {
-    Sha256::digest([key.n.as_bytes(), message].concat()).to_vec()
-}
-
-/// The names of the keys GitHub and Access have here.
-pub const GITHUB_KEY: &str = "github";
-pub const ACCESS_KEY: &str = "access";
-
-impl Outside for Memory {
-    fn now(&self) -> u64 {
-        NOW + self.now.get()
-    }
-
-    fn new_name(&self) -> Result<String, Trouble> {
-        Ok(format!("n{}", self.next()))
-    }
-
-    async fn purge(&self, paths: &[String]) -> bool {
-        if self.called(Call::Purge).await.is_err() {
-            return false;
-        }
-        self.purged.borrow_mut().extend_from_slice(paths);
-        true
-    }
-
-    async fn fetch_keys(&self, address: &str) -> Result<Vec<u8>, Trouble> {
-        self.called(Call::Keys).await?;
-        let name = match address {
-            "https://issuer.example.org/.well-known/jwks" => GITHUB_KEY,
-            "https://team.example.org/cdn-cgi/access/certs" => ACCESS_KEY,
-            other => panic!("nobody has keys at {other}"),
-        };
-        let RsaKey { n, e } = key(name);
-        let list = json!({"keys": [{"kid": name, "kty": "RSA", "alg": "RS256", "n": n, "e": e}]});
-        Ok(list.to_string().into_bytes())
-    }
-
-    async fn verify(&self, key: &RsaKey, message: &[u8], sig: &[u8]) -> Result<bool, Trouble> {
-        self.called(Call::Verify).await?;
-        Ok(sign_with(key, message) == sig)
-    }
-
-    fn log(&self, line: &str) {
-        self.lines.borrow_mut().push(line.to_owned());
-    }
-}
-
-impl World for Memory {
-    async fn whole(&self, body: Vec<u8>) -> Result<Vec<u8>, Trouble> {
-        self.called(Call::Whole).await?;
-        Ok(body)
-    }
-}
-
-/// Runs a future to its end.
-pub fn finish<T>(future: impl Future<Output = T>) -> T {
-    let mut future = pin!(future);
-    let mut context = Context::from_waker(Waker::noop());
-    loop {
-        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
-            return value;
-        }
-    }
-}
-
-/// Runs two futures: `first_goes(step)` says which of them goes on.
-pub fn interleave<A, B>(
-    one: impl Future<Output = A>,
-    other: impl Future<Output = B>,
-    first_goes: impl Fn(usize) -> bool,
-) -> (A, B) {
-    fn go<T>(future: Pin<&mut impl Future<Output = T>>, value: &mut Option<T>) {
-        if value.is_none()
-            && let Poll::Ready(ready) = future.poll(&mut Context::from_waker(Waker::noop()))
-        {
-            *value = Some(ready);
-        }
-    }
-    let (mut one, mut other) = (pin!(one), pin!(other));
-    let (mut a, mut b) = (None, None);
-    for step in 0.. {
-        if (first_goes(step) || b.is_some()) && a.is_none() {
-            go(one.as_mut(), &mut a);
-        } else {
-            go(other.as_mut(), &mut b);
-        }
-        if a.is_some() && b.is_some() {
-            break;
-        }
-    }
-    (a.expect("done"), b.expect("done"))
-}
 
 /// The claims of a token of a good run.
 pub fn github_claims() -> Value {
@@ -362,7 +50,7 @@ pub fn access_claims() -> Value {
 pub fn token(header: &Value, claims: &Value, key_name: &str) -> String {
     let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
     let message = format!("{}.{}", part(header), part(claims));
-    let signature = sign_with(&key(key_name), message.as_bytes());
+    let signature = memory::sign_with(&memory::key(key_name), message.as_bytes());
     format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature))
 }
 
@@ -466,7 +154,7 @@ pub struct Trial {
 }
 
 /// What a request came to, for a test to compare.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Got {
     pub status: u16,
     pub body: Vec<u8>,
@@ -527,6 +215,21 @@ impl Trial {
 
     pub fn get(&self, path: &str) -> Got {
         finish(self.send("GET", path, Headers::default(), &[]))
+    }
+
+    /// Asks through the cache, as everybody does.
+    pub async fn visiting(&self, path: &str) -> Got {
+        if let Some(got) = self.world.cached(path) {
+            return got;
+        }
+        let got = self.send("GET", path, Headers::default(), &[]).await;
+        self.world.cache(path, &got);
+        got
+    }
+
+    /// The same at one moment.
+    pub fn visit(&self, path: &str) -> Got {
+        finish(self.visiting(path))
     }
 
     pub async fn uploading(&self, name: &str, file: &str, bytes: &[u8]) -> Got {

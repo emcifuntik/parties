@@ -308,6 +308,14 @@ an updater is refused everywhere (`crates/parties-update/src/made_for.rs`).
    parties-release verify --key <public key> feed
    ```
 
+   The server is Depot. Only a run of the release workflow may bring it packages
+   ([17](17-depot.md) section 2), and that part of the workflow is not written yet. The
+   manifest needs nothing but its signature:
+
+   ```sh
+   curl --fail-with-body -T feed/stable/manifest https://depot.parties.app/client/stable/manifest
+   ```
+
    Besides what a client checks, it looks whether each package was made for the
    channel it is on.
 
@@ -324,8 +332,10 @@ refuse every later one until that date. Sign into the folder of the last
 release (`--out`): the command then refuses to go back in time. `verify`
 prints the dates.
 
-The feed is a folder of plain files on an HTTPS server that answers without
-redirects. A channel is a folder in it, with its manifest and its packages:
+**Where the feed is.** `https://depot.parties.app/client`, served by Depot
+([17](17-depot.md), decision D-41); not deployed yet. That is the value of `--feed` and
+`PARTIES_UPDATE_FEED`. For a client it is a folder of plain files on an HTTPS server
+that answers without redirects, so any such server can hold one. A channel is a folder in it, with its manifest and its packages:
 
 ```text
 <feed>/features
@@ -339,11 +349,12 @@ redirects. A channel is a folder in it, with its manifest and its packages:
 ```
 
 `features` lists what the dialog "Features" of the client offers (section 6).
-`parties-release` does not write it: it is made from the manifests by whatever
-serves the feed. A feed without features has a list with its first line alone; when the
+`parties-release` does not write it: Depot makes it from the manifests, and another
+server would have to. A feed without features has a list with its first line alone; when the
 file is not there, the dialog says that the features could not be loaded.
 
-A feature is ended by answering **410** for its manifest. 404 does not end one.
+A feature is ended by answering **410** for its manifest. 404 does not end one. Depot
+does that for a feature that was deleted on its page.
 
 Serve the manifests with a short cache lifetime. Keep a package for as long
 as a manifest names it, and never replace one under the same name.
@@ -486,6 +497,9 @@ on a tag `client-v<version>` and publishes nothing: the results are artifacts of
 the run, one for each system, with the package, the bills of materials and
 SHA-256 checksums. The feed is not signed there, because the release key is not
 on GitHub; the page of the run says what to do next (step 4 of section 5.2).
+**Not written yet:** starting it by hand with a version and a channel, uploading the packages
+into Depot, and the release on GitHub (decision D-41). Until then nothing brings
+packages into Depot.
 
 **State 2026-12-23: written, never run on GitHub, and never tried with the real
 certificates, the signing service or Apple.** What was tried is below.
@@ -560,7 +574,7 @@ the repository have to be set, which are no secrets:
 
 | Variable | What it is | Without it |
 |---|---|---|
-| `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` | The address of the feed and the public release key | A version such as `2.0.1` is refused. A test version (`2.0.1-beta.1`) is built without an updater, and the page of the run says so |
+| `PARTIES_UPDATE_FEED`, `PARTIES_UPDATE_KEY` | The address of the feed, `https://depot.parties.app/client`, and the public release key | A version such as `2.0.1` is refused. A test version (`2.0.1-beta.1`) is built without an updater, and the page of the run says so |
 | `PARTIES_WINDOWS_PUBLISHER` | The name in the certificate for Windows, as Windows shows it and not the whole subject | Nothing is built |
 | `PARTIES_MAC_PUBLISHER` | The identifier of the developer team, ten capital letters and digits | Nothing is built |
 
@@ -583,6 +597,8 @@ updater takes updates from them alone.
 | The two jobs of the Mac, without a certificate | On the MacBook, by hand: the client is built for macOS 13.0 with its C code, and packed by a release command that was built before. That `--do-not-start` starts nothing is a test. Not tried: a Mac with an Intel processor |
 
 ## 6. Update channel
+
+The feed is Depot, at `https://depot.parties.app/client` ([17](17-depot.md)).
 
 ```mermaid
 sequenceDiagram

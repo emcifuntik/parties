@@ -66,10 +66,14 @@ impl Depot {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .expect("node");
+            .expect("node, from https://nodejs.org, has to be on PATH");
         let input = program.stdin.take().expect("its input");
         let mut output = BufReader::new(program.stdout.take().expect("its output"));
         let ready = next(&mut output);
+        if let Some(tools) = ready["missing"].as_array() {
+            let tools: Vec<&str> = tools.iter().filter_map(Value::as_str).collect();
+            panic!("these tests need more tools:\n  {}", tools.join("\n  "));
+        }
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -183,7 +187,11 @@ impl Feed for Depot {
 fn next(output: &mut impl BufRead) -> Value {
     let mut line = String::new();
     output.read_line(&mut line).expect("a line");
-    serde_json::from_str(&line).expect("Depot did not start: its output is above")
+    assert!(
+        !line.is_empty(),
+        "node ended: why is in what it wrote above"
+    );
+    serde_json::from_str(&line).expect("a line of JSON")
 }
 
 fn now() -> u64 {

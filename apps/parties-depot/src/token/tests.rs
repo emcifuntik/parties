@@ -274,10 +274,14 @@ fn the_issuer_is_asked_rarely() {
     let look = |name, now| match memory.look("a", name, now) {
         Lookup::Key(_) => "key",
         Lookup::Ask => "ask",
+        Lookup::Wait => "wait",
         Lookup::Unknown => "unknown",
         Lookup::NotReached => "not reached",
     };
     assert_eq!(look(GITHUB_KEY, 1000), "ask");
+    // One asks at a time, until so long has passed that it was given up.
+    assert_eq!(look(GITHUB_KEY, 1000), "wait");
+    assert_eq!(look(ACCESS_KEY, 1000 + ASK_AGAIN_AFTER - 1), "wait");
     memory.keep("a", keys(&[GITHUB_KEY]), 1000);
     assert_eq!(look(GITHUB_KEY, 1000), "key");
     // Another issuer has its own.
@@ -285,6 +289,7 @@ fn the_issuer_is_asked_rarely() {
     // An unknown name asks again once in a while and not each time.
     assert_eq!(look(ACCESS_KEY, 1000 + ASK_AGAIN_AFTER - 1), "unknown");
     assert_eq!(look(ACCESS_KEY, 1000 + ASK_AGAIN_AFTER), "ask");
+    assert_eq!(look(ACCESS_KEY, 1000 + 2 * ASK_AGAIN_AFTER), "ask");
     // The issuer does not answer: what is known is used on, until it is old.
     memory.keep("a", None, 1100);
     assert_eq!(look(GITHUB_KEY, 1101), "key");

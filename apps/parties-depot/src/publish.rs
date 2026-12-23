@@ -9,13 +9,19 @@
 //! The record of the channel is written on the condition that it is still
 //! the one that was read. Whoever loses reads again and is judged again, so
 //! the manifest that was signed later stands, whichever came first.
+//!
+//! # The same manifest again
+//!
+//! A manifest is public, so anybody can bring the one that is there. What
+//! still has to follow is in the channel's record
+//! ([`Owed`]): when that is nothing, the answer costs one read and changes
+//! nothing.
 
 use parties_update::manifest::{MAX_MANIFEST_LEN, ManifestError};
 use parties_update::{Channel, Manifest, Package, hex};
 
 use crate::answer::{Answer, Keep, Refusal};
-use crate::copies::changed_by_a_release;
-use crate::record::{ChannelRecord, FileRecord, Folder, Life};
+use crate::record::{ChannelRecord, FileRecord, Folder, Life, Owed};
 use crate::rules::Run;
 use crate::upload::being_deleted;
 use crate::world::{Trouble, When, World};
@@ -65,27 +71,35 @@ impl<W: World> Depot<'_, W> {
             .map_err(|_| Refusal::bad("the manifest is not written in ASCII"))?;
         for _ in 0..ATTEMPTS {
             let read = self.read_channel(channel).await?;
-            let (before, when) = match read {
-                None => (ChannelRecord::new(), When::New),
-                Some(read) => (read.record, When::Unchanged(read.etag)),
+            let (before, etag) = match read {
+                None => (ChannelRecord::new(), None),
+                Some(read) => (read.record, Some(read.etag)),
             };
             if before.life == Life::Deleting {
                 return Err(being_deleted(channel));
             }
-            if matches!(standing(&before, &manifest, &text)?, Standing::Same) {
-                // Whoever asks twice may do so because something of the rest
-                // did not work.
-                return Ok(self.tell(channel, 200, "it is published already").await);
+            if let Some(etag) = &etag
+                && matches!(standing(&before, &manifest, &text)?, Standing::Same)
+            {
+                let mut owed = before.owed;
+                if !owed.is_nothing() {
+                    owed = self.settle(channel, before, etag.clone()).await;
+                }
+                return Ok(told(200, "it is published already", owed));
             }
             let folder = before.folder(channel);
             let checked = self.check_packages(&folder, &manifest.packages).await?;
             let run = run_of(&checked);
-            if !self.fix_files(&folder, checked).await? {
+            let after = before.published(&manifest, &text, &run);
+            if !(self.claim(&folder, &before, checked).await?
+                && self.keep_what_leaves(&folder, &before, &after).await?)
+            {
                 continue;
             }
-            let after = before.published(&manifest, &text, &run);
-            if self.write_channel(channel, &after, &when).await? {
-                return Ok(self.tell(channel, 201, "it is published").await);
+            let when = etag.map_or(When::New, When::Unchanged);
+            if let Some(etag) = self.write_channel(channel, &after, &when).await? {
+                let owed = self.settle(channel, after, etag).await;
+                return Ok(told(201, "it is published", owed));
             }
         }
         Err(Refusal::conflict(
@@ -127,42 +141,89 @@ impl<W: World> Depot<'_, W> {
         }
     }
 
-    /// Makes the checked files ones that never change again. `false` when
-    /// one of them was replaced since: it has to be checked again.
-    async fn fix_files(&self, folder: &Folder, checked: Vec<Checked>) -> Result<bool, Trouble> {
+    /// Writes into the records of the checked files that this publication is
+    /// about to name them, so that an upload that has read one of them cannot
+    /// replace it any more ([`crate::upload`]). `false` when one of them was
+    /// changed since: it has to be checked again.
+    async fn claim(
+        &self,
+        folder: &Folder,
+        before: &ChannelRecord,
+        checked: Vec<Checked>,
+    ) -> Result<bool, Trouble> {
         for Checked { name, file, etag } in checked {
-            if file.published {
+            if before.has_published(&name, &file) {
                 continue;
             }
-            let published = FileRecord {
-                published: true,
+            let claimed = FileRecord {
+                claimed: Some(self.world.new_name()?),
                 ..file
             };
-            let text = self.write_out(&published)?;
-            let key = folder.file_key(&name);
-            let when = When::Unchanged(etag);
-            if !self.world.write(&key, text.as_bytes(), "", &when).await? {
+            if !self.write_file(folder, &name, &claimed, etag).await? {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    /// Makes the copies anew and empties the cache, and says how far that
-    /// got. The release stands whatever comes of it.
-    async fn tell(&self, channel: &Channel, status: u16, text: &str) -> Answer<W::File> {
-        let is_copied = self.renew_manifest(channel).await;
-        let is_listed = !channel.is_feature() || self.renew_features().await;
-        let is_purged = self.world.purge(&changed_by_a_release(channel)).await;
-        let text = if !(is_copied && is_listed) {
-            format!("{text}; the copies could not be renewed: some clients see it an hour later")
-        } else if !is_purged {
-            format!("{text}; the cache could not be emptied: it takes up to 15 minutes")
-        } else {
-            text.to_owned()
-        };
-        Answer::text(status, Keep::Never, &text)
+    /// The files of a release that is not in the record of the channel any
+    /// more say themselves that they are published. They are, so nothing is
+    /// wrong when the publication goes no further. `false` as above.
+    async fn keep_what_leaves(
+        &self,
+        folder: &Folder,
+        before: &ChannelRecord,
+        after: &ChannelRecord,
+    ) -> Result<bool, Trouble> {
+        for package in before.packages() {
+            let name = &package.name;
+            if after.names(name) {
+                continue;
+            }
+            let Some((file, etag)) = self.read_file(folder, name).await? else {
+                continue;
+            };
+            let kept = FileRecord {
+                published: true,
+                ..file
+            };
+            if !self.write_file(folder, name, &kept, etag).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
+
+    async fn write_file(
+        &self,
+        folder: &Folder,
+        name: &str,
+        file: &FileRecord,
+        etag: String,
+    ) -> Result<bool, Trouble> {
+        let text = self.write_out(file)?;
+        let key = folder.file_key(name);
+        let when = When::Unchanged(etag);
+        let written = self.world.write(&key, text.as_bytes(), "", &when).await?;
+        Ok(written.is_some())
+    }
+}
+
+/// What whoever published reads. The release stands, whatever is still owed.
+fn told<F>(status: u16, text: &str, owed: Owed) -> Answer<F> {
+    let mut text = text.to_owned();
+    text += if owed.cache {
+        "; the cache could not be emptied, so clients see it after 15 minutes at the latest"
+    } else {
+        ": clients see it usually at once, and after 15 minutes at the latest"
+    };
+    if owed.copies {
+        text += "; the copy for when R2 fails is still the old one";
+    }
+    if !owed.is_nothing() {
+        text += "; bring the same manifest again to try that once more";
+    }
+    Answer::text(status, Keep::Never, &text)
 }
 
 /// The run the packages came from: the one of the first, in the order of the

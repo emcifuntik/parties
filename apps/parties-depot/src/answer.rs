@@ -8,14 +8,18 @@ pub enum Keep {
     /// Not at all: answers to whoever writes, a file that is not published
     /// yet, a failure of Depot itself.
     Never,
+    /// Not at all, and by nobody in between: everything of the page for
+    /// managing channels.
+    Private,
     /// A minute: what is not there. Somebody who asks for it again and again
     /// does not run the Worker each time, and a new release is not hidden
-    /// behind an old "not found".
+    /// behind an old "not found". And what KV had when R2 did not answer.
     Briefly,
     /// A quarter of an hour: what a new release changes.
     QuarterHour,
-    /// For good: a published package never changes.
-    ForGood,
+    /// A day: a published package. It never changes, but the name of a
+    /// deleted feature can be used again, and then nothing old may stay long.
+    Day,
 }
 
 impl Keep {
@@ -24,15 +28,16 @@ impl Keep {
     pub const fn header(self) -> &'static str {
         match self {
             Self::Never => "no-store",
+            Self::Private => "private, no-store",
             Self::Briefly => "public, max-age=60",
             Self::QuarterHour => "public, max-age=900",
-            Self::ForGood => "public, max-age=31536000, immutable",
+            Self::Day => "public, max-age=86400",
         }
     }
 }
 
 /// The body of an answer.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body<F> {
     /// None.
     Empty,
@@ -43,7 +48,7 @@ pub enum Body<F> {
 }
 
 /// An answer.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer<F> {
     /// The status.
     pub status: u16,
@@ -53,6 +58,8 @@ pub struct Answer<F> {
     pub body: Body<F>,
 }
 
+/// The header that says how long an answer may be kept.
+const CACHE_CONTROL: &str = "Cache-Control";
 /// The type of a line for a person.
 const PLAIN_TEXT: &str = "text/plain; charset=utf-8";
 
@@ -65,7 +72,7 @@ impl<F> Answer<F> {
             status,
             headers: vec![
                 ("Content-Type", kind.to_owned()),
-                ("Cache-Control", keep.header().to_owned()),
+                (CACHE_CONTROL, keep.header().to_owned()),
                 ("X-Content-Type-Options", "nosniff".to_owned()),
             ],
             body,
@@ -82,6 +89,17 @@ impl<F> Answer<F> {
     #[must_use]
     pub fn with(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.headers.push((name, value.into()));
+        self
+    }
+
+    /// Kept in another way than it says.
+    #[must_use]
+    pub fn kept(mut self, keep: Keep) -> Self {
+        for (name, value) in &mut self.headers {
+            if *name == CACHE_CONTROL {
+                keep.header().clone_into(value);
+            }
+        }
         self
     }
 

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090B0F">
+<title>Depot</title>
+<link rel="icon" href="data:,">
+<style nonce="{nonce}">{STYLE}</style>
+</head>
+<body>
+<header>
+<p class="brand"><span class="mark" aria-hidden="true">{MARK}</span>Parties</p>
+<h1>Depot</h1>
+<p class="lead">Where the updates come from.</p>
+</header>
+<main>
+<section class="panel" aria-labelledby="everybody-title">
+<div class="head"><div><h2 id="everybody-title">For everybody</h2>
+<p>Installed clients live on these two, so they cannot be deleted.</p></div></div>
+<ul>{everybody}</ul>
+</section>
+<section class="panel" aria-labelledby="features-title">
+<div class="head"><div><h2 id="features-title">Features{count}</h2>
+<p>Test builds. The clients of a deleted one go back to Stable or Beta.</p></div>{filter}</div>
+{features}
+</section>
+{deleted}{partly}
+<noscript><p class="muted">Deleting a feature needs JavaScript.</p></noscript>
+</main>
+<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+<form method="dialog">
+<h2 id="ask-title"></h2>
+<p id="ask-text"></p>
+<label id="ask-name"><span></span>
+<input type="text" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<p id="ask-state" role="status"></p>
+<div class="buttons"><button type="button" id="ask-no">Cancel</button>
+<button type="submit" id="ask-yes" class="danger">Delete</button></div>
+</form>
+</dialog>
+<script nonce="{nonce}">{SCRIPT}</script>
+</body>
+</html>

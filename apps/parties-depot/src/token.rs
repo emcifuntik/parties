@@ -152,6 +152,18 @@ impl Claims {
         is_it.then_some(()).ok_or(TokenError::Claim(name))
     }
 
+    /// Checks that a claim is this text where there is one.
+    ///
+    /// # Errors
+    ///
+    /// [`TokenError::Claim`].
+    pub fn may_be(&self, name: &'static str, expected: &str) -> Result<(), TokenError> {
+        if self.0.contains_key(name) {
+            return self.must_be(name, expected);
+        }
+        Ok(())
+    }
+
     /// Checks whom the token is for: `aud` is a text or a list of them.
     ///
     /// # Errors
@@ -224,13 +236,16 @@ pub fn read_keys(file: &[u8]) -> Option<BTreeMap<String, RsaKey>> {
     )
 }
 
-/// Where a key is to be had.
+/// Where a key is to be had. Whoever is told [`Lookup::Ask`] is the only one
+/// for [`ASK_AGAIN_AFTER`], and has to say what came of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup {
     /// Here.
     Key(RsaKey),
     /// From the issuer.
     Ask,
+    /// From another request that asks the issuer at this moment.
+    Wait,
     /// Nowhere: the issuer was asked a moment ago and does not have it.
     Unknown,
     /// Nowhere now: the issuer was asked a moment ago and did not answer.
@@ -243,7 +258,19 @@ struct Kept {
     keys: BTreeMap<String, RsaKey>,
     fetched: u64,
     asked: u64,
-    answered: bool,
+    came: Came,
+}
+
+/// What came of asking an issuer.
+#[derive(Clone, Copy, Debug, Default)]
+enum Came {
+    /// Nothing yet.
+    #[default]
+    Nothing,
+    /// Its keys.
+    Keys,
+    /// It did not answer, or not with keys.
+    NoKeys,
 }
 
 /// The keys that were fetched, by the address they came from. The Worker has
@@ -255,21 +282,23 @@ impl KeyMemory {
     /// Looks for the key `name` of the issuer whose keys are at `address`.
     #[must_use]
     pub fn look(&self, address: &str, name: &str, now: u64) -> Lookup {
-        let memory = self.0.borrow();
-        let Some(kept) = memory.get(address) else {
-            return Lookup::Ask;
-        };
+        let mut memory = self.0.borrow_mut();
+        let is_new = !memory.contains_key(address);
+        let kept = memory.entry(address.to_owned()).or_default();
         if now < kept.fetched.saturating_add(KEYS_KEPT)
             && let Some(key) = kept.keys.get(name)
         {
             return Lookup::Key(key.clone());
         }
-        if now >= kept.asked.saturating_add(ASK_AGAIN_AFTER) {
-            Lookup::Ask
-        } else if kept.answered {
-            Lookup::Unknown
-        } else {
-            Lookup::NotReached
+        if is_new || now >= kept.asked.saturating_add(ASK_AGAIN_AFTER) {
+            kept.asked = now;
+            kept.came = Came::Nothing;
+            return Lookup::Ask;
+        }
+        match kept.came {
+            Came::Nothing => Lookup::Wait,
+            Came::Keys => Lookup::Unknown,
+            Came::NoKeys => Lookup::NotReached,
         }
     }
 
@@ -279,8 +308,9 @@ impl KeyMemory {
         let mut memory = self.0.borrow_mut();
         let kept = memory.entry(address.to_owned()).or_default();
         kept.asked = now;
-        kept.answered = keys.is_some();
+        kept.came = Came::NoKeys;
         if let Some(keys) = keys {
+            kept.came = Came::Keys;
             kept.keys = keys;
             kept.fetched = now;
         }

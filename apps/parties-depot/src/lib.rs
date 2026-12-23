@@ -12,16 +12,18 @@
 //! | [`read`] | The feed: features, manifests, files, releases |
 //! | [`upload`] | A run of the release workflow brings a file |
 //! | [`publish`] | Whoever has the release key brings a manifest |
+//! | [`admin`] | The page for managing channels |
 //! | [`delete`] | A person who came through Cloudflare Access deletes a feature |
 //! | [`token`], [`rules`] | The signed tokens of the first and the last |
 //! | [`record`] | What is kept in R2 |
-//! | [`copies`] | What is kept in KV, and made anew from R2 |
+//! | [`copies`] | What follows a change: the copies in KV, the cache |
 //! | [`config`], [`answer`] | What the operator sets; what is answered |
 //! | [`world`] | What is needed of the platform |
 //! | `cloudflare` | The platform. Only there in a build for WebAssembly |
 //!
 //! Everything but the last decides and is tested natively.
 
+pub mod admin;
 pub mod answer;
 #[cfg(target_family = "wasm")]
 mod cloudflare;
@@ -93,6 +95,10 @@ impl Headers {
 /// names it, and whoever downloads reads it.
 pub const SHA256_HEADER: &str = "Parties-Sha256";
 
+/// How often a request looks whether another one has fetched the keys of an
+/// issuer: about five seconds.
+const MAX_PAUSES: usize = 50;
+
 /// Depot.
 #[derive(Debug)]
 pub struct Depot<'a, W> {
@@ -120,12 +126,16 @@ impl<W: World> Depot<'_, W> {
     /// Answers a request. Never fails, whatever came.
     pub async fn answer(&self, request: Request<'_, W::Upload>) -> Answer<W::File> {
         let is_head = request.method == "HEAD";
+        let is_admin = route::is_admin(request.path);
         let mut answer = match self.outcome(request).await {
             Ok(answer) => answer,
             Err(refusal) => refusal.into_answer(),
         };
         if is_head {
             answer.body = Body::Empty;
+        }
+        if is_admin {
+            answer = answer.kept(Keep::Private);
         }
         answer
     }
@@ -144,6 +154,7 @@ impl<W: World> Depot<'_, W> {
             Route::Latest(channel, platform) => self.latest(&channel, platform).await,
             Route::Upload(channel, name) => self.upload(&channel, name, &headers, body).await,
             Route::Publish(channel) => self.publish(&channel, &headers, body).await,
+            Route::Admin => self.admin(&headers).await,
             Route::Delete(channel) => self.delete(&channel, &headers).await,
         }
     }
@@ -169,13 +180,14 @@ impl<W: World> Depot<'_, W> {
         }))
     }
 
-    /// Writes the record of a channel, if it is still what was read.
+    /// Writes the record of a channel, if it is still what was read, and
+    /// returns its ETag.
     async fn write_channel(
         &self,
         channel: &Channel,
         record: &ChannelRecord,
         when: &When,
-    ) -> Result<bool, Trouble> {
+    ) -> Result<Option<String>, Trouble> {
         let text = self.write_out(record)?;
         let summary = self.write_out(&record.summary())?;
         let key = channel_key(channel);
@@ -207,19 +219,24 @@ impl<W: World> Depot<'_, W> {
         let now = self.world.now();
         let sender = rules.check(&token.claims, now).map_err(refused)?;
         let address = rules.keys_address();
-        let mut found = self.keys.look(&address, &token.key_name, now);
-        if found == Lookup::Ask {
-            let fetched = self.world.fetch_keys(&address).await;
-            let keys = fetched.ok().and_then(|file| read_keys(&file));
-            self.keys.keep(&address, keys, now);
-            found = self.keys.look(&address, &token.key_name, now);
-        }
-        let key = match found {
-            Lookup::Key(key) => key,
-            Lookup::Unknown => return Err(refused(TokenError::UnknownKey)),
-            Lookup::Ask | Lookup::NotReached => {
-                let text = "the keys of the issuer of the token could not be read: try again";
-                return Err(Refusal::unavailable(text));
+        let mut pauses = 0;
+        let key = loop {
+            match self.keys.look(&address, &token.key_name, now) {
+                Lookup::Key(key) => break key,
+                Lookup::Ask => {
+                    let fetched = self.world.fetch_keys(&address).await;
+                    let keys = fetched.ok().and_then(|file| read_keys(&file));
+                    self.keys.keep(&address, keys, now);
+                }
+                Lookup::Wait if pauses < MAX_PAUSES => {
+                    pauses += 1;
+                    self.world.pause().await;
+                }
+                Lookup::Unknown => return Err(refused(TokenError::UnknownKey)),
+                Lookup::Wait | Lookup::NotReached => {
+                    let text = "the keys of the issuer of the token could not be read: try again";
+                    return Err(Refusal::unavailable(text));
+                }
             }
         };
         let world = self.world;
