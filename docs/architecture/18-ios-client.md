@@ -20,7 +20,7 @@ does is a `Command`.
 | `parties-video` | No camera on iOS. The one of macOS is AVFoundation too, but its module sits beside ScreenCaptureKit and AppKit (seen) |
 | `parties-audio` | `cpal` has an iOS host, but on the RemoteIO unit, without echo cancellation, and it leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are written for macOS only (seen) |
 | `parties-store` | SQLite is bundled. The keystore answers "unsupported" on iOS (seen). The crate we use on macOS has a second store, `protected`, which is the only one for iOS and needs a signed application (read, its README) |
-| `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone. The text family falls back to the generic `sans-serif` (seen) |
+| `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen) |
 | `parties-desktop` | The composition (engine, database, feed of the window, cues, notifications) is in the desktop application and cannot be used by a phone (seen) |
 | C code | libopus through CMake, SQLite, OpenH264, `ring`. The `cmake` crate names iOS (seen). Assumed to build with Xcode's SDK |
 
@@ -93,7 +93,7 @@ Each ends in something to look at. A step starts when the one before was shown.
 | 2 | **A connection.** Keychain, data directory, engine; joins a party on a test server and lists its rooms | A picture, and the log of the server | Nothing new |
 | 3 | **Voice.** The voice-processing unit; first in the simulator with silent devices, then on an iPhone | Two people hear each other; echo over the loudspeaker is judged by ear | An iPhone, the identifier and the profile; leave for the microphone |
 | 4 | **Voice in the background.** Locked screen, a phone call in between, headphones in and out, Wi-Fi to mobile data | An hour without a drop, from the log | Time with the phone |
-| 5 | **The phone layout**, drawn: a few alternatives for the main screens, then every screen of the chosen one | The drawings | The choice |
+| 5 | **The phone layout**, drawn in Mazok in `design/parties-phone.mazok`: three directions for the main screens (tabs as in November; one party with voice as a sheet; room and chat together), then every screen of the chosen one | The drawings | The choice |
 | 6 | **The layout built**: parties, rooms, chat, voice, settings; built and tested on Windows as an emulated phone first | Pictures at three sizes, then the simulator | — |
 | 7 | **Watching**: decoding with VideoToolbox, one stream filling the screen, turned sideways, several at once | A stream from a computer on the phone, with frame rate and temperature after 30 minutes | — |
 | 8 | **Being a good application**: CallKit, files and photos in the chat, notifications in a voice room, links, copying a text | A checklist gone through on the phone | An answer about CallKit in China |
@@ -126,7 +126,7 @@ From the review guidelines, read on 2026-12-23:
 | 4 | Which iPhone the trials run on | — |
 | 5 | Messages while the application is closed | Not in version one: it takes a relay run by the project, for Android too |
 | 6 | Reporting and blocking | Start early, for all clients at once |
-| 7 | Where the phone screens are drawn: `design.pen` or a new Mazok file | A new Mazok file |
+| 7 | Where the phone screens are drawn | Answered on 2026-12-23: in Mazok, in a file of their own |
 
 Answers go into [12](12-decisions.md) as D-43.
 
