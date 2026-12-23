@@ -71,8 +71,13 @@ Three dependencies, and nothing in our own code. What was done:
 system services, of the one client per data directory, of the paths and of the command line. A dialog on a session bus
 without a portal chose nothing, and a text copied under Xvfb through another clipboard of the process stayed. Two clients in
 virtual displays joined a server, wrote, entered a voice room and watched a test pattern
-([spike 004](../spikes/004-lurq-on-linux.md)). The other
-tests of both packages have not run on Linux: GitHub runs them after the push.
+([spike 004](../spikes/004-lurq-on-linux.md)).
+
+**Run on GitHub (2026-12-23, Ubuntu):** the whole suite. What failed: nine test files of `parties-ui`, and one test of the server
+that lost the first bytes of a download, a fault of that test. The window names no font on Linux, so text is drawn in whatever is
+found, on GitHub in DejaVu Sans, which is wider than Segoe UI: sizes are off, and one English line is cut in the smallest window.
+Naming an installed font would not end that, since every distribution has another. It ends with the font that is to be built into
+every client, Inter. One more test counted on the window being at rest and met its fade-in. Both faults of tests are mended.
 
 ## 4. lurq on Linux
 
@@ -181,7 +186,7 @@ Each ends with something to show, and each piece goes through `/dev-loop`.
 | # | Step | What is shown |
 |---|---|---|
 | L1 | Trial of lurq: **done** | [Spike 004](../spikes/004-lurq-on-linux.md) |
-| L2 | The client compiles: **done** and tried in a virtual display; not run on GitHub yet; `rust.yml` compiles `parties-ui` and `parties-desktop` on Ubuntu | A green job, and the client against test patterns and silent devices in a virtual display |
+| L2 | The client compiles: **done** and tried in a virtual display. On GitHub its tests wait for the built-in font (section 3); `rust.yml` compiles `parties-ui` and `parties-desktop` on Ubuntu | A green job, and the client against test patterns and silent devices in a virtual display |
 | L3 | Shell and voice: tray, keystore, notifications, links, start at sign-in, one client, shortcuts, sound | Two clients talk, one of them on a real Linux desktop |
 | L4 | AppImage, `.deb` and `.rpm`, not published | Installed and removed on clean systems of each family |
 | L5 | Watching streams, from memory | A stream of Windows seen on Linux, with processor use measured |
