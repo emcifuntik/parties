@@ -238,19 +238,18 @@
 //!   that the party says is a PNG, a JPEG, a GIF or a WebP, of at most
 //!   [`limits::MAX_PREVIEW_FILE_BYTES`], among the newest
 //!   [`limits::MAX_SHOWN_PREVIEWS`] images of the chat on show, is fetched
-//!   without being asked for ([`route::wanted_previews`]). The engine
-//!   fetches the file into memory, once, and checks it against its hash;
-//!   the driver then reads from its bytes what it is (never from its name
-//!   or from what the party called it), decodes it within bounds on the
-//!   blocking pool, one file at a time, and keeps a small copy
-//!   ([`preview`]), which is what the window is given
-//!   ([`source::Previews`]). Until the copy is there the frame of the
-//!   picture is empty; a file that is no picture after all, one beyond the
-//!   bounds, one that is too long and an image that is not among the
-//!   newest is a file card, as every file was. A press on the picture
-//!   saves the file, like the button of a file card. An animation is its
-//!   first picture, and a photograph that says how it is to be turned is
-//!   turned.
+//!   without being asked for once the party has a message that names it
+//!   ([`route::wanted_previews`]). The engine fetches the file into
+//!   memory, once, and checks it against its hash; the driver then reads
+//!   from its bytes what it is (never from its name or what the party
+//!   called it), decodes it within bounds on the blocking pool, one file
+//!   at a time, and keeps a small copy ([`preview`]), which is what the
+//!   window is given ([`source::Previews`]). Until the copy is there the
+//!   frame is empty; a file that is no picture after all, one beyond the
+//!   bounds, one that is too long, one of a message that was not sent and
+//!   an image that is not among the newest is a file card. A press on the
+//!   picture saves the file, like the button of a file card. An animation
+//!   is its first picture, and a photograph is turned as it says.
 //! - **Fetching by itself tells the party something, and costs
 //!   something.** The party sees a download of each image a member's
 //!   window showed. It knows already that the member receives the

@@ -19,8 +19,8 @@ use super::super::limits::{
 use super::super::project::project;
 use super::super::source::{OwnPicture, SessionKey};
 use super::super::testing::{
-    EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, chat, data, member, message,
-    one_party, role, table, transfer, voice_state,
+    EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, chat, data, image, member,
+    message, one_party, role, table, transfer, voice_state,
 };
 use super::super::view::{Drawer, MentionAsk, Owned, Picked};
 use super::*;
@@ -29,6 +29,8 @@ use crate::model::{
     MentionQuery, MentionTarget, Message, MessageId, Picture, PictureCrop, RoleId, SettingsPage,
     SystemPart, ToastKind, Transfer, UserId,
 };
+
+mod undelivered_images;
 
 const THUMBS_UP: &str = "\u{1f44d}";
 const FIRE: &str = "\u{1f525}";
@@ -2263,20 +2265,6 @@ fn a_channel_counts_its_unread_mentions_and_a_message_says_that_it_names_the_use
 }
 
 // --- The pictures of images ---
-
-/// The record of a file that says it is a picture of `kind`, `size` bytes
-/// long, with a hash of its own.
-fn image(id: u64, kind: &str, size: u64) -> v2::Attachment {
-    v2::Attachment {
-        id,
-        name: format!("picture-{id}"),
-        size,
-        media_type: kind.to_owned(),
-        sha512: vec![u8::try_from(id % 251).unwrap(); 64].into(),
-        width: 0,
-        height: 0,
-    }
-}
 
 fn hash_of(attachment: &v2::Attachment) -> PictureHash {
     PictureHash::from_slice(&attachment.sha512).expect("a hash")

@@ -215,7 +215,9 @@ somebody looks. What the documents left open and the crate settles:
   8 MiB; each file once, by its hash, whatever the number of messages and
   servers that carry it; two at a time, and never on one of the four file
   streams an upload or a download waits for; a file the server did not
-  send is asked for again after a minute. The files are kept in a cache of
+  send is asked for again after a minute. A server refuses a file that no
+  message names yet, so it is asked for only once the server has the
+  message. The files are kept in a cache of
   32 MiB and 256 files, least recently used first out, in memory, and
   behind that on disk (the next item). The
   engine fetches what it is asked for and nothing else, and does not look
@@ -2237,6 +2239,11 @@ has four parts, three of them pure:
 - **The pictures of images.** An image of the chat on show is fetched by
   itself and drawn as a picture: a file the party calls a PNG, a JPEG, a
   GIF or a WebP, of at most 8 MiB, among the newest 48 images of the chat.
+  Only a file that a delivered message names is fetched: the party hands
+  out no other. An image in a message on its way is the empty frame until
+  the message is delivered, or the picture when the window has it; in a
+  message that was not sent it is a file card, which offers no picture,
+  unless a delivered message shows the same file as a picture.
   The engine fetches the file (section 2); the window reads from its bytes
   what it is, decodes it off its own thread with the bounds 8192 pixels a
   side and 128 MiB of pixels, one file at a time, turns it as its EXIF
@@ -2284,7 +2291,8 @@ has four parts, three of them pure:
   member's window fetched, and when: that the chat was on show. It knows
   already that the member receives the messages. Nothing is fetched for a
   chat that is not what the window draws, nor in a window that is in the
-  tray or minimised; each file is fetched once. "Show images in chat"
+  tray or minimised, nor for a message the party does not have; each file
+  is fetched once. "Show images in chat"
   turns it off: a switch in the card "Chat" of the Appearance page, a
   row of the client database (`appearance.show_chat_images`), on in a
   new client. Off, an image is a file card with "Show image" beside its
