@@ -2064,8 +2064,10 @@ visible only to `parties-ui` and the shells.
 three panels of the desktop, and `PhoneShell` (`components/phone/`), one page
 at a time over four tabs. Both take the same `ShellModel`, so a phone has the
 state, the commands and the rules of the layers of the desktop; the root is
-chosen by the shell that opens the window, with the sizes of its texts
-(`theme::install` or `theme::install_for_phone`). What only a phone has, the
+chosen by the shell that opens the window (`StartOptions::form`), and with it
+the sizes of its texts. A phone's window opens no other for a popped-out
+stream, and tells its host of a "back" by a key that found nothing to go back
+to (`StartOptions::on_back`). What only a phone has, the
 chosen tab and the pages of each, is view state of its root. One module,
 `phone/places.rs`, says which view of the state every page is, in both
 directions; no page sends `ShowView`, `ShowRoom` or `ShowChat` on its own.

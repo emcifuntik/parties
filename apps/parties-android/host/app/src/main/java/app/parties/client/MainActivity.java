@@ -3,6 +3,7 @@ package app.parties.client;
 import android.Manifest;
 import android.os.Bundle;
 import android.os.Process;
+import android.view.KeyEvent;
 
 import androidx.annotation.NonNull;
 import androidx.core.view.WindowCompat;
@@ -91,6 +92,18 @@ public class MainActivity extends GameActivity {
   /** Called by the library, by its name, on a thread of its own: the user is in no room any more. */
   void endCall() {
     runOnUiThread(() -> CallService.end(this));
+  }
+
+  /** Called by the library, by its name, on a thread of its own: the user went back from the first page. */
+  void toBackground() {
+    // Not `finish`, which would end the call with the activity.
+    runOnUiThread(() -> moveTaskToBack(true));
+  }
+
+  /** One press of Back is one step back however long it is held: the window does not tell a repeated key from a new one. */
+  @Override
+  public boolean onKeyDown(int key, KeyEvent event) {
+    return key == KeyEvent.KEYCODE_BACK && event.getRepeatCount() > 0 || super.onKeyDown(key, event);
   }
 
   @Override

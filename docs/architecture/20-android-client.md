@@ -2,10 +2,12 @@
 
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
 > **Steps 1 to 3 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md),
-> [spike 010](../spikes/010-android-connection.md)). No phone was tried. The client is `apps/parties-android`; it joins a party and chats, in
-> the layout of the desktop. **Step 4, voice, works in the emulator** ([spike 011](../spikes/011-android-voice.md)) and is not done: the echo,
+> [spike 010](../spikes/010-android-connection.md)). No phone was tried. The client is `apps/parties-android`. It joined a party and
+> chatted in the layout of the desktop; since step 6 it has the phone layout, whose first run, joining and chat are still empty pages.
+> **Step 4, voice, works in the emulator** ([spike 011](../spikes/011-android-voice.md)) and is not done: the echo,
 > the earpiece and headsets need a phone. **Step 5, voice in the background, works in the emulator**
-> ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone. "Run" is what was seen in the emulator of
+> ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone.
+> **Step 6, the phone layout, works in the emulator as far as its pages are built** ([spike 014](../spikes/014-android-phone-layout.md)). "Run" is what was seen in the emulator of
 > Android 16, "checked" is the type checker alone,
 > "seen" is from our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
 
@@ -30,7 +32,7 @@
 | `parties-encdec` | Checked. AV1 and H.264 decode on the processor. The platform counts as `Other` (seen) | MediaCodec, decoding first. Without it a phone cannot show H.265, and AV1 on the processor costs battery |
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
 | `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore and the sound are connected; the video is what the engine brings itself. The interface sounds (`cues`) are not played |
-| `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity | The phone layout |
+| `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
 | `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need, in a crate of its own: [18](18-ios-client.md) section 2 |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
@@ -129,6 +131,29 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
   activity asks for it and the bars are transparent, or the safe area of lurq would count them a second time (run on Android 16
   only).
 
+### The phone layout
+
+Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) and run in the emulator of Android 16
+([spike 014](../spikes/014-android-phone-layout.md)). **Not tried: the keyboard in this layout, a stream, a phone.**
+
+- **The window has the form of a phone** (`Form::Phone`): `PhoneShell`, the texts at its sizes, and no second window. The safe area, the
+  keyboard and the size of a turned phone come from lurq; nothing of the layout is Android's.
+- **Back goes to the pages first**: a press closes a sheet, a page, or leads to the tab "Parties". winit gives it as the key
+  `BrowserBack` and answers the system that it was used, whatever comes of it (seen, `platform_impl/android/mod.rs` of 0.30.13), so the
+  system does nothing by itself. A press that finds nothing to go back to is told to the host (`StartOptions::on_back`).
+- **From the first page Back leaves the screen as the Home button does** (`MainActivity.toBackground`, `moveTaskToBack`): the activity does
+  not end, and a call goes on. A finger from the edge that lurq takes for a way back does not do it; with the gestures of the
+  system such a finger is the system's Back, and comes as the key (run).
+- **A key that is held is one step.** Android repeats it, and lurq does not tell a repeat from a press, so the activity drops the repeats (run).
+- **While the keyboard is up Back sends it away** (run in spike 003 with the inputs of the trial), and the system gives us no key for it
+  (assumed). Should one reach the window all the same, the layout sends the keyboard away and moves no page.
+- **The icons in the bars are light for good**, set in the theme of the activity: all eight lights of the window are dark. That theme is a
+  dark one too, so the window is not white before it is drawn when the phone itself is in light mode. A stream that fills the
+  phone does not hide the bars; over a white picture their icons are hard to read (assumed).
+- **The size of text chosen in the system is not followed yet** (run): the shared layout has one size for each role.
+- **What the phone cannot do is not offered.** The layout has no control for the camera, for sharing the screen or for choosing a file. It
+  shows what is only of use once copied, a join code and the address of a party, where `copies_texts` says so, and here it says no.
+
 ### Voice
 
 Built for x86-64 and arm64. Run in the emulator of Android 16 ([spike 011](../spikes/011-android-voice.md)): the dialog of the permission, a
@@ -217,7 +242,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 | 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 010](../spikes/010-android-connection.md) | — |
 | 4 | **Works in the emulator, 2026-12-23; not done before a phone was tried. Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | A phone |
 | 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
-| 6 | **The phone layout** of the iOS work on Android: back, insets, sizes | Pictures at three sizes | — |
+| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before chat, the first run and "You" are there and the keyboard was tried. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
 | 7 | **Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | — |
 | 8 | **Being a good application**: files and photos, clipboard, links, notifications in a call | A checklist gone through on the phone | — |
 | 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |

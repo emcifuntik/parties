@@ -10,17 +10,17 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jni::EnvUnowned;
 use jni::objects::JClass;
+use jni::{EnvUnowned, jni_sig, jni_str};
 use parties_audio::device::aaudio_backend::AaudioBackend;
 use parties_core::audio::AudioHost;
 use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
-use parties_ui::window::{self, AndroidApp, StartOptions};
+use parties_ui::window::{self, AndroidApp, Form, StartOptions};
 
 use crate::call_audio::PhoneCallAudio;
 use crate::call_notification::CallNotification;
 use crate::client::{Client, StartError};
-use crate::java::{Activity, JavaError};
+use crate::java::{Activity, JavaError, with_java};
 use crate::logging;
 use crate::orders::{Line, Order};
 
@@ -98,6 +98,23 @@ extern "system" fn Java_app_parties_client_MainActivity_activityEnds(
     LINE.end();
 }
 
+/// Leaves the screen as the Home button does it. Nothing ends: a voice room
+/// goes on, and the window is found again as it was left.
+fn to_background(activity: &Activity) {
+    let told = with_java(|env| {
+        env.call_method(
+            activity.object(),
+            jni_str!("toBackground"),
+            jni_sig!("()V"),
+            &[],
+        )?
+        .v()
+    });
+    if let Err(error) = told {
+        tracing::warn!(%error, "the application was not taken to the background");
+    }
+}
+
 /// Starts the client, shows its window until the loop of it ends, and stops
 /// the client.
 fn run(app: AndroidApp) -> Result<(), ActivityError> {
@@ -111,12 +128,14 @@ fn run(app: AndroidApp) -> Result<(), ActivityError> {
     let activity = Activity::of(&app)?;
     let call = PhoneCallAudio::of(&activity)?;
     let sound = Arc::new(move || AudioHost::devices(AaudioBackend::new(call.clone())));
-    let notification = Arc::new(CallNotification(activity));
+    let notification = Arc::new(CallNotification(activity.clone()));
     let client = Client::start(&data, keystore, sound, notification)?;
     LINE.answer(client.orders());
     if !LINE.has_ended() {
         WINDOW_OPENED.store(true, Ordering::Release);
         let options = StartOptions {
+            form: Form::Phone,
+            on_back: Some(Arc::new(move || to_background(&activity))),
             on_start: Some(Box::new(|host| LINE.window_opens(move || host.close()))),
             ..StartOptions::default()
         };

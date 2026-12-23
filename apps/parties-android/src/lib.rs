@@ -18,8 +18,8 @@
 //! | [`logging`] | What goes to the log of the system |
 //! | [`orders`] | What Java tells the client: the buttons, and that the activity ends |
 //!
-//! It shows the window of the desktop until the phone layout is there. The
-//! camera, the screen and the clipboard of the phone are not connected yet.
+//! The camera, the screen, the clipboard and the files of the phone are not
+//! connected yet.
 
 #[cfg(target_os = "android")]
 mod activity;
