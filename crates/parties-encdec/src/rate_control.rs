@@ -80,11 +80,11 @@ pub const fn saturate_u32(value: u64) -> u32 {
     }
 }
 
-/// The rate control of a stream of `bitrate` bits per second at `fps`
-/// frames per second (`make_stream_cbr_rate_control`). See the
-/// [module documentation](self) for the policy.
 /// The rate control of a stream of `bitrate` bits per second at `fps` frames
 /// per second. See the [module documentation](self) for the policy.
+///
+/// A frame rate of 0 is taken as 30. Two frame intervals that do not fit
+/// 32 bits saturate.
 #[must_use]
 pub const fn make_stream_cbr_rate_control(bitrate: u32, fps: u32) -> StreamRateControl {
     let safe_fps = if fps == 0 { FALLBACK_FPS } else { fps };

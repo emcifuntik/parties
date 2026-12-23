@@ -37,11 +37,11 @@ account with us, no e-mail and no phone number. Somebody you know runs the serve
 
 | | |
 |---|---|
-| **Windows 10 and 11** | `Parties-<version>-windows-x86_64-setup.exe` |
+| **Windows 11**, and 10 from version 2004 | `Parties-<version>-windows-x86_64-setup.exe` |
 | **macOS 13 and later** | `Parties-<version>-macos-arm64.dmg`, or `-x86_64.dmg` for a Mac with an Intel processor |
 
 Both are on the page [Releases](https://github.com/Parties-App/parties/releases), signed, and keep themselves up to date.
-Version 2.0 is in beta. An iPhone version is planned.
+Version 2.0 is in beta, and nobody has tried it on Windows 10 yet. An iPhone version is planned.
 
 ## Run a server
 
@@ -55,7 +55,7 @@ docker logs parties    # prints the first join code: whoever uses it is the owne
 ```
 
 There are packages for Debian, Ubuntu and Fedora and a service for Windows too, on the same page and with the same version
-as the application. [Hosting a server](docs/self-hosting.md) has every step, from the open port to backups, and says how
+as the application. All of this, the image too, begins with `2.0.0-beta.2`. [Hosting a server](docs/self-hosting.md) has every step, from the open port to backups, and says how
 much upload a stream costs.
 
 **What the server sees.** Everything between you and the server is encrypted, and your application checks that it is the
@@ -64,10 +64,12 @@ servers of people you trust, or run your own.
 
 ## Build it
 
-You need [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml`), CMake and a C compiler; on Linux also
-`libasound2-dev` and `pkg-config`, on a Mac also `nasm`.
+You need [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml`), CMake and a C compiler. The application
+also needs [nasm](https://nasm.us) on Windows and on a Mac with an Intel processor, and the server `libasound2-dev` and
+`pkg-config` on Linux.
 
 ```sh
+sh packaging/macos/patch-lurq.sh           # on a Mac only, once
 cargo run --release -p parties-desktop     # the application, on Windows and macOS
 cargo run --release -p parties-serverd     # the server, on Windows and Linux
 ```

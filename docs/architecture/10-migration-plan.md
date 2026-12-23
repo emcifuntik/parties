@@ -28,6 +28,9 @@ Two things soften the "big bang":
 
 ## 2. Rules while both code bases exist
 
+Since 2026-12-23 the C++ version is on `main` alone, until the cutover; it left
+the branch of the rewrite that day.
+
 1. The C++ tree gets security fixes and critical bug fixes only. The interim
    hardening list is in [04](04-connection-security.md) section 13.
 2. No new feature lands in C++. New features are designed against 2.0.

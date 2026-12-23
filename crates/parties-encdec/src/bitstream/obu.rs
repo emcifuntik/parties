@@ -56,7 +56,6 @@ impl ObuHeader {
 }
 
 /// The first OBU of type `target_type` in `data`: its header, its
-/// extension byte and size field when it has them, and its payload
 /// extension byte and size field when it has them, and its payload.
 ///
 /// - A header byte with the forbidden bit set is skipped, and the scan

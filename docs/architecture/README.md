@@ -8,6 +8,8 @@ How to install and run a server is in [self-hosting.md](../self-hosting.md).
 
 ## Documents
 
+Number 01 described version 0.1, which was written in C++; it is in the history.
+
 | # | Document | Read it for |
 |---|---|---|
 | 02 | [Architecture](02-target-architecture.md) | The crates, who depends on whom, the tasks at run time |

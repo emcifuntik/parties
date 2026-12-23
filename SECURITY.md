@@ -4,7 +4,7 @@
 
 | Version | |
 |---|---|
-| 2.x | The latest release gets security fixes. There is no release yet; until then, the branch it is developed on |
+| 2.x | The latest release gets security fixes. So far there are only test versions (`-beta`): the newest of them gets the fixes |
 | 0.1.x | Replaced by 2.0 |
 
 > **For the owner to fill in before the first release:** whether 0.1.x still

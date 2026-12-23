@@ -1,4 +1,4 @@
-//! Sending datagrams with the 1.3 backlog gate, on a transport that does
+//! Sending datagrams with the backlog gate, on a transport that does
 //! not say when a datagram leaves its queue.
 //!
 //! `parties_media::DatagramSendBacklog` needs to know when each datagram was

@@ -23,7 +23,7 @@
 //! [`poll_playout`](VideoReceiveRouter::poll_playout) finds it due. With
 //! `playout` off, frames go to the sink at once.
 //!
-//! # 1.4 and 2.0
+//! # What it is given
 //!
 //! A stream is named by the [`TrackId`] of the published track. The caller has
 //! decoded the stream header already (it had to, to learn the track) and

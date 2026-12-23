@@ -45,8 +45,7 @@ client, federation between servers. The design keeps the door open for each
 
 ## 3. Workspace layout
 
-The Cargo workspace lives at the repository root next to the existing CMake
-tree until cutover (decision D-13).
+The Cargo workspace lives at the repository root (decision D-13).
 
 ```
 Cargo.toml                 workspace, shared lints, dependency versions
@@ -140,7 +139,7 @@ Crate names below are candidates. Each is checked for maintenance, licence and
 platform support when its phase starts, and `cargo-deny` enforces the licence
 policy (see [11](11-quality-and-release.md)).
 
-| Concern | Today (C++) | Target (Rust) | Notes |
+| Concern | Version 0.1 (C++) | Now (Rust) | Notes |
 |---|---|---|---|
 | QUIC | MsQuic + 4 patches | `quinn` + `rustls` | D-02. Verified against quinn 0.11.12 docs: datagrams with a bounded drop-oldest send buffer, per-stream priority, TLS exporter, pluggable congestion controller, custom UDP socket, `Incoming::retry/refuse/ignore` |
 | Server query | MsQuic patch 0001 | Socket wrapper in `parties-transport` | Intercepts query datagrams before the QUIC library sees them; no fork of the QUIC stack |

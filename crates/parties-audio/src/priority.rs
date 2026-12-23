@@ -1,7 +1,6 @@
 //! How the audio threads ask the system to be woken in time.
 //!
-//! On Windows a thread of the highest priority is of that
-//! kind. macOS gathers the timers of ordinary threads, whatever their
+//! On Windows the highest priority of a thread is enough for that. macOS gathers the timers of ordinary threads, whatever their
 //! priority: on Apple's machines at GitHub a sleep of 16 ms came back up to
 //! 60 ms late, and up to 0.5 ms late on a thread that says how often it
 //! runs and for how long. The audio worker says so there. The threads that

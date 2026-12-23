@@ -604,7 +604,7 @@ before anyone has looked at its configuration.
 `/data`. The image sets `PARTIES_METRICS_LISTEN=127.0.0.1:9187`, and
 `parties-server healthcheck` is its health check. The console of a container
 is its log, so the first join code is in `docker logs`; it is worth nothing
-once it was used. The `Dockerfile` in the root is the one of the 1.x server.
+once it was used.
 
 ## 11. Failure handling
 
