@@ -689,7 +689,7 @@ async fn files_go_up_resume_and_come_down_with_their_hash() {
         .await;
 
     // The friend downloads it.
-    let (mut send, recv) = soon(friend.session.connection.open_stream(StreamType::Download))
+    let (mut send, mut recv) = soon(friend.session.connection.open_stream(StreamType::Download))
         .await
         .expect("a download stream");
     let mut header = BytesMut::new();
@@ -705,9 +705,12 @@ async fn files_go_up_resume_and_come_down_with_their_hash() {
         .await
         .expect("written");
     send.finish().expect("finished");
-    let mut reader = FrameReader::<v2::DownloadReply>::new(recv, FrameCodec::TRANSFER);
-    let accepted = match soon(reader.next())
-        .await
+    // Read whole and then taken apart: the first bytes of the file may come
+    // together with the reply.
+    let whole = soon(recv.read_to_end(1 << 20)).await.expect("the bytes");
+    let mut rest = BytesMut::from(&whole[..]);
+    let accepted = match FrameCodec::TRANSFER
+        .decode_message::<v2::DownloadReply>(&mut rest)
         .expect("a reply")
         .expect("a frame")
         .kind
@@ -717,9 +720,6 @@ async fn files_go_up_resume_and_come_down_with_their_hash() {
     };
     assert_eq!(accepted.size, data.len() as u64);
     assert_eq!(accepted.sha512, sha512(&data));
-    let rest = soon(reader.stream_mut().read_to_end(1 << 20))
-        .await
-        .expect("the bytes");
     assert_eq!(sha512(&rest), sha512(&data));
     let _ = &mut friend;
 
