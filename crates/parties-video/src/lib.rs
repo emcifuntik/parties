@@ -96,6 +96,10 @@ pub mod still;
 pub mod stream_audio;
 mod sync;
 pub mod transport;
+mod waiting_reader;
+#[cfg(test)]
+#[path = "../tests/support/waiting_slot.rs"]
+mod waiting_slot;
 
 pub use codecs::Codecs;
 pub use delivery::{DeliveryMeter, DeliveryStats};
@@ -116,3 +120,4 @@ pub use stats::{
 };
 pub use sync::live_threads;
 pub use transport::{FrameCompletion, FrameTransport, KeyframeRequestSink, OutgoingFrame};
+pub use waiting_reader::WaitingReader;

@@ -19,7 +19,7 @@
 //! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches with the camera of its owner in a corner, or the user's own shares |
 //! | [`MAX_ROOM_MUSIC`] | The window keeps how the user hears the music of no more members of the room than this; the tile of the music of a member beyond it shows it as it was sent, whatever was set |
 //! | [`MAX_SHOWN_STILLS`] | The tiles of the room show the preview pictures of no more streams than this at once; a stream beyond it has a tile without a picture |
-//! | [`PICTURE_POLL`], [`SLOT_POLL`], [`QUIET_LOOKS`] | How often the pictures of the streams on show are looked for, and how often the engine is asked where they are; not bounds of anything that grows |
+//! | [`SURFACE_CHECK`], [`SLOT_POLL`] | How often the streams on show are looked at when no picture comes, and how often the engine is asked for the pictures of one that has none yet; not bounds of anything that grows |
 //! | [`THUMBNAIL_REFRESH`], [`THUMBNAIL_ROUNDS_PER_LISTING`] | How often the small pictures of the sources of the share dialog are taken anew while it is open, and how often it asks again what there is to share; not bounds of anything that grows: there is one picture and one icon per listed source ([`MAX_SHARE_TARGETS`]), of at most 432 x 244 and 48 x 48 pixels, and none once the dialog closed |
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
 //! | [`MAX_UNDRAWN_REMEMBERED`] | The streams the window has said it cannot draw are remembered up to this many; beyond it the oldest is forgotten, and would be said again |
@@ -132,11 +132,19 @@ pub const MAX_SHOWN_STILLS: usize = parties_core::limits::MAX_SHOWN_STREAM_PREVI
 /// more than this many play music at once is not one anybody listens to.
 pub const MAX_ROOM_MUSIC: usize = 64;
 
-/// How often the driver looks for a new picture of the streams on show.
-/// The picture slots of the engine say nothing when a picture arrives, so
-/// they are looked at; a look is one comparison of two numbers per stream,
-/// and nothing looks while no stream is on show.
-pub const PICTURE_POLL: Duration = Duration::from_millis(4);
+/// How often the driver looks at the streams on show, and at the camera
+/// preview, when no picture wakes it. A new picture does; this is for what
+/// says nothing:
+///
+/// - The engine keeps pictures of the user's own share, and of the camera
+///   preview, only for a second after the last read
+///   (`parties_core::video::PreviewSlot`). A source that pauses for longer
+///   would find nobody who reads, keep nothing and wake nobody: this has to
+///   stay well under that second.
+/// - The toolkit finds out how it draws a picture after it was given one.
+/// - A stream that has been without a picture for this long may have another
+///   slot by now: the engine is asked.
+pub const SURFACE_CHECK: Duration = Duration::from_millis(250);
 
 /// How often the small pictures of the share dialog are taken anew while
 /// it is open: a round over the sources of the tab on show starts this
@@ -154,11 +162,6 @@ pub const THUMBNAIL_ROUNDS_PER_LISTING: u32 = 3;
 /// that is on show and has none yet: a share that is starting, a stream the
 /// party has not confirmed.
 pub const SLOT_POLL: Duration = Duration::from_millis(50);
-
-/// After this many looks in a row that found no picture, the driver asks
-/// the engine whether the stream still has the slot it reads: about a
-/// quarter of a second of [`PICTURE_POLL`]s.
-pub const QUIET_LOOKS: u32 = 64;
 
 /// The longest side of a picture the window draws, in pixels: what the
 /// codecs of the engine take at most.
