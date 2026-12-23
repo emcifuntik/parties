@@ -991,6 +991,18 @@ together has not run yet.
 **Costs:** a release takes the machines of the server too, and waits for the slowest of all. A mistake in either is
 corrected with a new version of both.
 
+### D-45 — An Android client
+**Decided by the owner (2026-12-23):** there will be a client for Android, beside the ones for iOS and Linux. This changes the
+non-goals of [02](02-target-architecture.md) section 1.
+
+**Proposed, and not agreed yet:** the window stays lurq's, with an Android shell that we write and offer upstream; voice, chat and
+watching streams in version one; Android 10 and later; an APK in the release before Google Play. Steps, reasons and questions are in
+[20](20-android-client.md).
+
+**State:** the engine and the window pass the type checker for Android, the window on a patched lurq
+([spike 003](../spikes/003-lurq-on-android.md)). Nothing was linked or started.
+**Costs:** lurq does not support Android, so its shell there is ours to write and to keep.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |
@@ -999,7 +1011,7 @@ corrected with a new version of both.
 | Q2 | How many people will work on this, and with how much Rust experience? | Turns phase sizes into dates and decides which phases run in parallel |
 | Q3 | Answered 2026-11-10: the UI is built with lurq (D-04). Texture import on Metal and an iOS shell are in lurq 0.85. Open in its place: who adds accessibility to lurq, and when? | These sit on the critical path of video, iOS and a public launch |
 | Q4 | Are optional project-run services acceptable (push relay, server directory, join-link landing page)? | Without a relay there is no mobile push |
-| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
+| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? Answered for Android 2026-12-23: yes (D-45) | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
 | Q6 | Is end-to-end media encryption required at launch? | D-11; a large scope change |
 | Q7 | Should the launch client stay connected to several servers at once? | D-14; affects the main navigation design |
 | Q8 | Should the interim hardening of the 1.4 server be done now? | Answered 2026-11-10: yes for the two critical findings (F1, F2), done as protocol 1.5. The rest of [04](04-connection-security.md) section 13 is still open |

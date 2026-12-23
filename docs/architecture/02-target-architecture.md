@@ -18,6 +18,7 @@
 Non-goals for the first Rust release: Android, a Linux desktop client, a web
 client, federation between servers. The design keeps the door open for each
 (see [09-feature-parity.md](09-feature-parity.md)).
+The Android client was asked for on 2026-12-23 and is planned in [20](20-android-client.md) (D-45).
 
 ## 2. Design principles
 
