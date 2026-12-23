@@ -1014,7 +1014,8 @@ Google Play. Steps, reasons and questions are in [20](20-android-client.md).
 **State:** the engine builds for Android, and the window runs in an emulator on a patched lurq and winit
 ([spike 003](../spikes/003-lurq-on-android.md)). It takes text from a software keyboard there; no phone was tried.
 `apps/parties-android` puts the engine, the keystore and the window together: in the emulator it joins a party and chats
-([spike 007](../spikes/007-android-connection.md)). It has the layout of the desktop and no sound yet.
+([spike 007](../spikes/007-android-connection.md)). It has the layout of the desktop. Voice works there both ways
+([spike 008](../spikes/008-android-voice.md)); the echo and headsets need a phone.
 **Costs:** lurq does not support Android, so its shell there is ours to write, and to keep until lurq has taken it.
 
 ### D-46 — One font in every client, built in

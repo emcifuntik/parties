@@ -13,9 +13,10 @@ publish = false
 # (docs/architecture/20-android-client.md, section 4).
 [workspace]
 
-# The rules of the workspace, but for `unsafe_code`: the system finds
-# `android_main` by its name, and naming a function for it counts as unsafe.
-# `src/activity.rs` allows it there and nowhere else.
+# The rules of the workspace, but for `unsafe_code`, which two places allow:
+# the system finds `android_main` by its name, and naming a function for it
+# counts as unsafe (`src/activity.rs`); and the activity comes to us as a
+# pointer (`src/call_audio.rs`).
 [lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
@@ -25,12 +26,15 @@ all = { level = "warn", priority = -1 }
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
 
 [lib]
 # What the activity loads, and what the tests link.
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+# The devices of the phone, and what a call asks of the system.
+parties-audio = { path = "../../crates/parties-audio" }
 # The engine: sessions, the mirror of each server's state, voice.
 parties-core = { path = "../../crates/parties-core" }
 # The client database and the keystore of the system.
@@ -46,6 +50,11 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 # Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# The calls to the activity's own Java, in the version `android-activity` has
+# (MIT OR Apache-2.0).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
 
 [dev-dependencies]
 # The recovery phrase of an identity made for a test.

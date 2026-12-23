@@ -17,7 +17,9 @@ pub(crate) fn raise_worker() {
 pub(crate) use macos::raise_worker;
 
 /// Raises the priority of a thread of the device: `THREAD_PRIORITY_HIGHEST`
-/// on Windows.
+/// on Windows. The callbacks of AAudio come on threads the system made for
+/// them.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn raise_device_callback() {
     #[cfg(not(target_os = "macos"))]
     {

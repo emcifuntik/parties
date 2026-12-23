@@ -2554,6 +2554,8 @@ dependencies = [
 name = "parties-android"
 version = "0.0.0"
 dependencies = [
+ "jni 0.22.4",
+ "parties-audio",
  "parties-core",
  "parties-identity",
  "parties-store",
@@ -2574,6 +2576,7 @@ dependencies = [
  "cpal",
  "libc",
  "mach2",
+ "ndk",
  "nnnoiseless",
  "objc2 0.6.5",
  "objc2-avf-audio",
@@ -2588,6 +2591,7 @@ dependencies = [
  "sonora",
  "thiserror 2.0.21",
  "thread-priority",
+ "tracing",
  "windows",
  "windows-core",
 ]

@@ -3,9 +3,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use parties_audio::device::DeviceError;
+use parties_audio::device::aaudio_backend::AaudioBackend;
+use parties_core::audio::AudioHost;
 use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
 use parties_ui::window::{self, AndroidApp, StartOptions};
 
+use crate::call_audio::PhoneCallAudio;
 use crate::client::{Client, StartError};
 use crate::logging;
 
@@ -26,6 +30,9 @@ enum ActivityError {
     /// The keystore of the system could not be opened.
     #[error("the keystore could not be opened: {0}")]
     Keystore(#[from] KeystoreError),
+    /// Java did not hand over the sound of the phone.
+    #[error("the sound of the phone could not be reached: {0}")]
+    Sound(#[from] DeviceError),
     /// The client did not start.
     #[error(transparent)]
     Start(#[from] StartError),
@@ -55,7 +62,9 @@ fn run(activity: AndroidApp) -> Result<(), ActivityError> {
         .internal_data_path()
         .ok_or(ActivityError::NoDataDirectory)?;
     let keystore = Arc::new(OsKeystore::open(KEYSTORE_SERVICE)?);
-    let client = Client::start(&data, keystore)?;
+    let call = PhoneCallAudio::of(&activity)?;
+    let sound = Arc::new(move || AudioHost::devices(AaudioBackend::new(call.clone())));
+    let client = Client::start(&data, keystore, sound)?;
     WINDOW_OPENED.store(true, Ordering::Release);
     window::run_in(activity, client.model(), StartOptions::default());
     client.stop();

@@ -6,7 +6,10 @@
 //! | this one | [`AudioBackend`], [`AudioStream`], the types they speak in, and [`DeviceWatcher`] |
 //! | [`manager`] | Opening and switching streams with a way back when the new device fails |
 //! | [`virtual_device`] | The null device and the loopback device, for tests and for running without hardware |
-//! | [`cpal_backend`] | The real devices, through `cpal` |
+//! | [`cpal_backend`] | The real devices of a computer, through `cpal` |
+//! | `aaudio_backend` | The real devices of an Android phone, through AAudio |
+//! | [`call`] | The call of a phone: its devices, its mode, when it begins and ends |
+//! | `callback` | What the callback of a device does with its samples |
 //! | `permission` | Whether the system lets the program hear the microphone |
 //!
 //! # The contract of a stream
@@ -30,8 +33,8 @@
 //!
 //! # Notifications
 //!
-//! `cpal` reports a lost or invalidated stream to the stream's error
-//! callback, and nothing about devices that come and go. So changes of the
+//! `cpal` and AAudio report a lost or invalidated stream to the stream's
+//! error callback, and nothing about devices that come and go. So changes of the
 //! device list and of the default device are found by listing the devices
 //! at an interval ([`DEVICE_POLL_INTERVAL_MS`]) and comparing
 //! ([`DeviceWatcher`]). Listing is done by the thread that owns the
@@ -44,8 +47,14 @@ use thiserror::Error;
 
 use crate::ring::{SampleConsumer, SampleProducer};
 
+#[cfg(target_os = "android")]
+pub mod aaudio_backend;
+pub mod call;
+mod callback;
+#[cfg(not(target_os = "android"))]
 pub mod cpal_backend;
 pub mod manager;
+#[cfg(not(target_os = "android"))]
 mod permission;
 pub mod virtual_device;
 
@@ -225,6 +234,24 @@ impl StreamHealth {
         self.status.store(value, Ordering::Relaxed);
     }
 
+    /// What the start of a stream says when the device may go away between
+    /// the opening and the start, as on a phone whose route moves late.
+    /// `disconnected` is what the stream knows of itself. Such a stream is
+    /// an open one that broke: it is recorded as
+    /// [`StreamStatus::Invalidated`] and its owner opens it again. Any other
+    /// failure stays one.
+    pub fn started(
+        &self,
+        result: Result<(), DeviceError>,
+        disconnected: bool,
+    ) -> Result<(), DeviceError> {
+        if result.is_err() && (disconnected || self.status() == StreamStatus::Invalidated) {
+            self.set_status(StreamStatus::Invalidated);
+            return Ok(());
+        }
+        result
+    }
+
     /// Counts an underrun or overrun of the device. Safe in a callback.
     pub fn note_xrun(&self) {
         self.xruns.fetch_add(1, Ordering::Relaxed);
@@ -244,7 +271,8 @@ pub trait AudioStream {
     /// The device the stream runs on.
     fn device(&self) -> &DeviceInfo;
 
-    /// Starts the stream. A new stream is stopped.
+    /// Starts the stream. A new stream is stopped. One whose device went
+    /// away since it was opened may start and say so in its health.
     fn start(&mut self) -> Result<(), DeviceError>;
 
     /// Stops the stream; it can be started again.
@@ -428,6 +456,22 @@ mod tests {
         assert_eq!(stream.prime(), 1_440);
         assert_eq!(stream.samples.queued(), 2_880);
         assert_eq!(start_lead_frames(Some(1_024)), 3_072);
+    }
+
+    #[test]
+    fn a_stream_that_broke_before_its_start_is_open_and_broken() {
+        let refused = || Err(DeviceError::Backend("the state is wrong".to_owned()));
+        // The stream knows it, or the error callback was faster.
+        for (known, status) in [(true, StreamStatus::Ok), (false, StreamStatus::Invalidated)] {
+            let health = StreamHealth::default();
+            health.set_status(status);
+            assert_eq!(health.started(refused(), known), Ok(()));
+            assert_eq!(health.status(), StreamStatus::Invalidated);
+        }
+        // Any other refusal is one, and nothing opens the stream again.
+        let health = StreamHealth::default();
+        assert_eq!(health.started(refused(), false), refused());
+        assert_eq!(health.status(), StreamStatus::Ok);
     }
 
     fn list(devices: &[&str], default: Option<&str>) -> DeviceList {

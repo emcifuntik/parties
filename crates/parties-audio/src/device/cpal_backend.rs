@@ -3,13 +3,9 @@
 //!
 //! # What a callback does
 //!
-//! The capture callback converts each frame of the device to one mono
-//! `f32` sample (the mean of its channels) and writes it to the ring. The
-//! playback callback reads stereo frames from the ring and writes them to
-//! the first two channels of the device (their mean, on a mono device),
-//! silence to the rest, and silence for frames the ring does not have.
-//! Both count themselves in the [`StreamHealth`] of the stream. That is
-//! arithmetic and atomics: no allocation, no lock, no system call.
+//! It moves samples between the device and the ring, by the code every
+//! backend shares (`callback`), and converts them where the device has
+//! another type than `f32`: no allocation, no lock, no system call.
 //!
 //! Two things happen on a callback thread outside that rule, and neither
 //! in steady state:
@@ -45,7 +41,7 @@ use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 
 use super::{
     AudioBackend, AudioStream, CaptureStream, DeviceChoice, DeviceError, DeviceId, DeviceInfo,
-    DeviceList, Direction, PlaybackStream, StreamHealth, StreamStatus, ring_capacity,
+    DeviceList, Direction, PlaybackStream, StreamHealth, StreamStatus, callback, ring_capacity,
 };
 use crate::constants::SAMPLE_RATE;
 use crate::ring::{SampleConsumer, SampleProducer, sample_ring};
@@ -158,26 +154,14 @@ where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let channels = usize::from(config.channels).max(1);
-    let scale = 1.0 / channels as f32;
+    let channels = usize::from(config.channels);
     let error_health = Arc::clone(&health);
     let mut priority = RaisePriority::new();
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
             priority.once();
-            health.note_callback();
-            let frames = data.len() / channels;
-            sink.write_from_iter(
-                frames,
-                data.chunks_exact(channels).map(|frame| {
-                    let mut sum = 0.0_f32;
-                    for &sample in frame {
-                        sum += f32::from_sample(sample);
-                    }
-                    sum * scale
-                }),
-            );
+            callback::capture(data, channels, &mut sink, &health, f32::from_sample);
         },
         move |error| record_error(&error_health, &error),
         None,
@@ -193,33 +177,14 @@ fn build_playback<T>(
 where
     T: SizedSample + FromSample<f32>,
 {
-    let channels = usize::from(config.channels).max(1);
+    let channels = usize::from(config.channels);
     let error_health = Arc::clone(&health);
     let mut priority = RaisePriority::new();
     device.build_output_stream(
         config,
         move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
             priority.once();
-            health.note_callback();
-            let frames = output.len() / channels;
-            let got = source.read_stereo_frames(frames, |index, left, right| {
-                let frame = &mut output[index * channels..(index + 1) * channels];
-                if let [only] = frame {
-                    *only = T::from_sample((left + right) * 0.5);
-                } else {
-                    frame[0] = T::from_sample(left);
-                    frame[1] = T::from_sample(right);
-                    for extra in &mut frame[2..] {
-                        *extra = T::EQUILIBRIUM;
-                    }
-                }
-            });
-            if got < frames {
-                for sample in &mut output[got * channels..] {
-                    *sample = T::EQUILIBRIUM;
-                }
-                source.note_underflow((frames - got) * 2);
-            }
+            callback::playback(output, channels, &mut source, &health, T::from_sample);
         },
         move |error| record_error(&error_health, &error),
         None,
@@ -531,5 +496,17 @@ mod tests {
         assert!(usable_format(SampleFormat::F32));
         assert!(usable_format(SampleFormat::I16));
         assert!(!usable_format(SampleFormat::I24));
+    }
+
+    #[test]
+    fn the_silence_of_a_format_without_a_sign_is_its_middle() {
+        let (_worker, mut source) = sample_ring(4);
+        let health = StreamHealth::default();
+        let mut bytes = [7_u8; 4];
+        callback::playback(&mut bytes, 2, &mut source, &health, u8::from_sample);
+        assert_eq!(bytes, [u8::EQUILIBRIUM; 4]);
+        let mut words = [7_u16; 4];
+        callback::playback(&mut words, 2, &mut source, &health, u16::from_sample);
+        assert_eq!(words, [u16::EQUILIBRIUM; 4]);
     }
 }

@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- Voice. The microphone is asked for when it is first used; the second is given with the installation, and is for the
+       mode of a call and the choice of its device. A phone or a tablet without a microphone can still listen. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
   <!-- No backup and no copy to another phone: the identity key is sealed with a key that stays on this one, so a copy
        could not be opened there.
        Without `enableOnBackInvokedCallback="false"` Android 16 ends the activity on Back and gives the window no key. -->

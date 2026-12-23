@@ -93,7 +93,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-identity` | ed25519-dalek, sha2, hkdf, hmac, pbkdf2, argon2, zeroize | Forbidden | Secrets are `Zeroize` types that do not implement `Debug`. Holds the handshake labels and proofs; depends on no workspace crate |
 | `parties-transport` | quinn, rustls, rcgen, tokio, `parties-proto`, `parties-identity` | Forbidden | The only crate of the product that names the QUIC library |
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
-| `parties-audio` | cpal, opus, DSP crates, `parties-proto` | Allowed where no dependency wraps the system (`system_capture/windows.rs`: WASAPI process loopback; `system_capture/macos.rs`: ScreenCaptureKit; on macOS real time for the worker and the permission for the microphone); denied elsewhere | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive, and the capture of the system's sound for a share |
+| `parties-audio` | cpal, on Android ndk instead, opus, DSP crates, `parties-proto` | Allowed where no dependency wraps the system (`system_capture/windows.rs`: WASAPI process loopback; `system_capture/macos.rs`: ScreenCaptureKit; on macOS real time for the worker and the permission for the microphone; on Android the buffer AAudio gives a callback, `device/aaudio_backend.rs`); denied elsewhere | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive, and the capture of the system's sound for a share |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
 | `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
 | `parties-video` | `parties-encdec`, wgpu, windows, objc2-* | Allowed | Capture and pipelines; see [08](08-client-design.md) |
@@ -106,7 +106,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer, the release command and Depot, the service the updates come from, which has a repository of its own ([17](17-depot.md)). Depends on no workspace crate. Decision D-17 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
-| `parties-android` | core, store, transport, ui; lurq from our fork | Denied; allowed for the name `android_main`, by which the activity finds the library | Outside the workspace, with a lock file of its own: [20](20-android-client.md) section 4 |
+| `parties-android` | core, audio, store, transport, ui; jni; lurq from our fork | Denied; allowed for the name `android_main`, by which the activity finds the library, and for the activity's reference, which comes as a pointer (`call_audio.rs`) | Outside the workspace, with a lock file of its own: [20](20-android-client.md) section 4 |
 | `parties-fuzz`, `parties-load` | what they test | Allowed, used in one module each (an allocator that counts; processor time and memory of a process) | Not shipped. [11](11-quality-and-release.md) sections 2.1 and 9.1 |
 
 ```mermaid
@@ -157,7 +157,7 @@ policy (see [11](11-quality-and-release.md)).
 | Logging | spdlog | `tracing` + `tracing-subscriber` | Structured fields, per-module levels |
 | Crash reports | sentry-native, sentry-cocoa | `sentry` crate; sentry-cocoa stays in the iOS host | |
 | Profiling | Tracy | `tracing-tracy` (opt-in feature) | |
-| Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on Apple | D-16 |
+| Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on Apple; custom AAudio backend on Android | D-16, [20](20-android-client.md) |
 | Opus | libopus | libopus through `opus` | The one C dependency that stays for certain. The crate builds libopus 1.5 from bundled sources with CMake and a C compiler. Built with `cl.exe` on Windows, that build was found to fall back to a scratch buffer shared by all threads; with `clang-cl` (`CC=clang-cl`) it does not. `parties-audio` holds a process-wide lock around libopus so that it is right either way: see its `codec` module |
 | Noise suppression | RNNoise | `nnnoiseless` (pure Rust RNNoise port) | DeepFilterNet as a later quality option |
 | Echo cancellation | speexdsp | WebRTC audio processing on desktop, VoiceProcessingIO on Apple | D-16; D-32 proposes the port of it to Rust, `sonora`, which `parties-audio` uses |

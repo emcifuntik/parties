@@ -37,7 +37,6 @@ use lurq::{
         app_state::WindowOptions,
         component::Component,
         ctx::{Ctx, Timeout},
-        menu::{ApplicationMenu, MenuBar},
         wgpu_render::WgpuRenderEngine,
         window::{AppEvent, WindowHandle},
         winit_shell::WinitWindow,
@@ -58,6 +57,8 @@ use crate::{
     theme,
     theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
 };
+
+mod menu;
 
 /// A lurq app with the Parties fonts and typography roles installed.
 pub fn app() -> App {
@@ -622,26 +623,6 @@ impl Component for Hosted {
     }
 }
 
-/// Gives the application its name in the menu bar of macOS, and "Quit"
-/// there its meaning: the application ends, where a close of its window may
-/// only hide it. No other system draws this menu.
-fn name_the_menu(app: &App, host: Host) {
-    let menu = ApplicationMenu {
-        name: l10n::APP.into(),
-        ..ApplicationMenu::default()
-    };
-    let quit = menu.quit.id.clone();
-    app.set_menu_bar(MenuBar {
-        application: menu,
-        menus: Vec::new(),
-    });
-    app.menu_controller().on_activate(move |item| {
-        if *item == *quit {
-            host.close();
-        }
-    });
-}
-
 /// Opens the main window on `model` as a host wants it, and runs until it
 /// is closed. It is [`run`] with what a platform shell adds: a place on
 /// the screen, a start that leaves the focus where it is, a say in whether
@@ -688,7 +669,7 @@ fn main_window(model: ShellModel, options: StartOptions) -> WinitWindow {
         }
     }
     if let Some(host) = &host {
-        name_the_menu(&app, host.clone());
+        menu::name_the_menu(&app, host.clone());
     }
     if let (Some(host), Some(on_start)) = (host, options.on_start) {
         on_start(host);

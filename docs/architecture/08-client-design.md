@@ -618,6 +618,7 @@ Platform specifics:
 | Windows | WASAPI shared mode | Software chain (decision D-16): AEC3 through a port to Rust (decision D-32), RNNoise, the gain above |
 | macOS | CoreAudio | Software chain by default; the system voice-processing unit as an option |
 | iOS | `AVAudioSession` (play-and-record, voice chat mode) owned by the Swift host; the voice-processing I/O unit | The system unit. It is far better than a software canceller on a phone speaker and cheaper on battery |
+| Android | AAudio for a call, a backend of our own (`parties_audio::device::aaudio_backend`, on Android alone); the mode, the device and the permission through Java (`device::call`). Run in an emulator, not on a phone: [20](20-android-client.md) section 4 | The one of the system, which the voice preset asks for; the software canceller can be turned on |
 
 macOS wakes ordinary threads together to save power, whatever their
 priority or quality of service. Measured on a machine of GitHub (Intel,
