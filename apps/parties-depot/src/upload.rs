@@ -93,7 +93,7 @@ impl<W: World> Depot<'_, W> {
             .is_some_and(|(file, _)| file.claimed.is_some())
         {
             let changed = ChannelRecord {
-                replaced: channel_record.replaced.wrapping_add(1),
+                replaced: Some(self.world.new_name()?),
                 ..channel_record
             };
             let written = self.write_channel(channel, &changed, &when_channel).await?;

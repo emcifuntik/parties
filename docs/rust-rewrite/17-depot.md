@@ -135,7 +135,7 @@ on it. There may be 200 features.
 keeps an answer for up to 15 minutes. After a publication or a deletion, Depot writes the copies
 and takes everything of the channel out of the cache.
 
-The 15 minutes hold also when Depot fails. Without a word against it, Cloudflare goes on with an
+The 15 minutes, and the day for a package, hold also when Depot fails. Without a word against it, Cloudflare goes on with an
 old answer for as long as a Worker gives errors. Every answer that is kept therefore says
 `must-revalidate`, and by Cloudflare's documentation whoever asks then gets the error. A client
 that gets an error keeps what it has and asks again later.
@@ -354,6 +354,10 @@ If the release key itself was stolen, Depot cannot help: a client trusts that ke
   cache, and a rollback puts an earlier version back, so what it answered before can come again within
   its time: 15 minutes, a day for a package. Whether emptying the cache reaches the answers of other
   versions is not in the documentation. A manifest stays within its 15 minutes either way;
+- a way past the cache that is known and left open. Some headers of a request are a part of the key in the
+  cache (`Cloudflare-Workers-Version-Key`, `X-Forwarded-Host`, `Forwarded` and others, on Cloudflare's page
+  "Cache keys"). Whoever sends another value each time gets the Worker each time: one list of R2 for the
+  features, one or two reads for anything else. Some proxies add such headers, so they are not refused;
 - tokens of the real GitHub and of the real Access. The tests make keys of their own and serve them;
 - the limits of processor time and of writes, how long KV takes, the domain, an upload over a real line;
 - every step of section 7.

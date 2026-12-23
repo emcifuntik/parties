@@ -159,6 +159,57 @@ fn never_changes_what_is_being_published(is_claimed: bool) {
 }
 
 #[test]
+fn two_uploads_at_once_never_change_what_is_being_published() {
+    const MAC: &str = "macos-arm64";
+    let of = |minute, mac: &[u8]| {
+        let files: &[(&str, &[u8])] = &[(MAC, mac), (WINDOWS, b"first")];
+        manifest("mixer", "2.0.1", minute, 100, packages("2.0.1", files))
+    };
+    let (half, next) = (of(1, b"old"), of(2, b"new"));
+    let (windows, mac) = (package("2.0.1", WINDOWS), package("2.0.1", MAC));
+    let mut both = 0;
+    // The upload is stopped around its look at the channel, and again around
+    // its own write there. The other upload and the publication go on in
+    // between, as far as to around the claims.
+    for (reads, others, writes) in (2..5)
+        .flat_map(|reads| (10..26).map(move |others| (reads, others)))
+        .flat_map(|(reads, others)| (2..8).map(move |writes| (reads, others, writes)))
+    {
+        let trial = trial();
+        trial.upload("mixer", &windows, b"first");
+        trial.upload("mixer", &mac, b"old");
+        // This one claims both files, and goes no further.
+        trial.world.fails.replace(vec![(Call::Write, 2)]);
+        assert_eq!(trial.publish(&half).status, 503);
+        trial.world.fails.take();
+        let first_stop = reads + others;
+        let order: Vec<bool> = (0..first_stop + writes)
+            .map(|step| step < reads || step >= first_stop)
+            .chain([false; 80])
+            .collect();
+        let other = async {
+            let uploaded = trial.uploading("mixer", &mac, b"new").await;
+            (uploaded, trial.publishing(&next).await)
+        };
+        let (uploaded, (replaced, published)) =
+            run(&order, trial.uploading("mixer", &windows, b"other"), other);
+        match (uploaded.status, replaced.status, published.status) {
+            (409, 200, 201) => {
+                is_whole(&trial, &next);
+                both += 1;
+            }
+            // The upload was quicker than the publication, or than the
+            // other upload.
+            (200, 200 | 409, 409) => {
+                assert_eq!(trial.get("/client/mixer/manifest").status, 404);
+            }
+            _ => panic!("{reads} {others} {writes}: {uploaded:?} {replaced:?} {published:?}"),
+        }
+    }
+    assert!(both > 0, "the publication was never the first");
+}
+
+#[test]
 fn of_two_uploads_of_a_name_one_is_there_whole() {
     let name = package("2.0.1", WINDOWS);
     for order in orders() {

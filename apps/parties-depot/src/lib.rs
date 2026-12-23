@@ -208,6 +208,11 @@ impl<W: World> Depot<'_, W> {
 
     /// Writes a record on a condition, and returns its ETag. `None` when
     /// another request was quicker.
+    ///
+    /// Whoever finds the very bytes there that it wanted to write takes them
+    /// for its own. So two requests that must exclude each other may never
+    /// write the same bytes: such a record has a name in it that nobody else
+    /// has ([`World::new_name`]).
     async fn write_record(
         &self,
         key: &str,

@@ -182,9 +182,11 @@ pub struct ChannelRecord {
     pub releases: Vec<Release>,
     /// What this state of the channel still needs.
     pub owed: Owed,
-    /// How often a file was replaced that a publication had claimed. It is
-    /// there to be another record then: [`crate::upload`].
-    pub replaced: u32,
+    /// The name the last upload gave itself that took the place of a file a
+    /// publication had claimed. It makes the record another one than every
+    /// one before it, and than the one of an upload that comes at the same
+    /// time: [`crate::upload`].
+    pub replaced: Option<String>,
 }
 
 impl ChannelRecord {
@@ -201,7 +203,7 @@ impl ChannelRecord {
                 copies: false,
                 cache: false,
             },
-            replaced: 0,
+            replaced: None,
         }
     }
 
@@ -213,7 +215,7 @@ impl ChannelRecord {
             deletions: self.deletions + u32::from(life == Life::Deleted),
             signed: self.signed.clone(),
             owed: Owed::ALL,
-            replaced: self.replaced,
+            replaced: self.replaced.clone(),
             ..Self::new()
         }
     }
@@ -263,7 +265,7 @@ impl ChannelRecord {
                 .take(MAX_RELEASES)
                 .collect(),
             owed: Owed::ALL,
-            replaced: self.replaced,
+            replaced: self.replaced.clone(),
         }
     }
 
