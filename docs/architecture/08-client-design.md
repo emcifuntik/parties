@@ -1736,7 +1736,7 @@ What it provides, according to its guide:
 
 | Need | lurq |
 |---|---|
-| Rendering | A `wgpu` renderer and a DX12 renderer on Windows; one renderer state per window |
+| Rendering | A `wgpu` renderer (Direct3D 12 on Windows, Metal on macOS); one renderer state per window |
 | State binding | Signals, stores, memos and effects; view models map onto them directly |
 | Windows | Several windows per app; frameless windows with custom chrome, drag and resize zones; close interception; native menu bar on macOS |
 | Long lists | `VirtualizedList` with keyed rows and height estimates |
@@ -2420,7 +2420,8 @@ has four parts, three of them pure:
   the way back, and draws no picture of it: the stream is still the one
   stream on show, and is watched once. Its own window is on the screen
   for as long as it is open, so its pictures are taken whatever the main
-  window shows, the tray included. The window leaves with the stream:
+  window shows, the tray included; how it comes to draw them is under
+  "Pictures" below. The window leaves with the stream:
   when it ends, when the room is left, when another party comes in
   front. What is decided is in the state (`StreamView::popped_out`) and
   tested there; the root of the main window opens the second window
@@ -2487,12 +2488,13 @@ has four parts, three of them pure:
   into a buffer the toolkit hands back, on a thread of the runtime, and
   it is counted. The view model hears of
   a surface when a stream comes on show, leaves or changes its size, and
-  never of a frame: no turn runs for one and nothing is projected.
-  The window draws one frame for a picture that was copied, and none for
+  of a frame only that there is one: no turn runs for one and nothing is
+  projected.
+  The main window draws one frame for a new picture, and none for
   the display: the picture of the toolkit (`StreamingImage::new_nv12`)
   wakes its window when it gets new pixels, and the window draws again
   only a picture whose version it has not drawn (lurq 0.65 and later).
-  No pass of the window's components runs for a picture: the window
+  No pass of the main window's components runs for a picture: the window
   presents the render list of its last pass with the new picture put in.
   Before 2026-12-20 the picture was one the toolkit redrew at the rate of
   the display for as long as it was on show: the camera preview of 30
@@ -2504,6 +2506,28 @@ has four parts, three of them pure:
   (`tests/shell.rs`: one second of 144 refreshes with 30 pictures asks
   for no pass, and each picture is a new version of the one on show);
   the rate of a real window was not measured.
+  **The window of a popped-out stream has to be told.** lurq 0.85.0 does
+  this for its main window alone. A second window is drawn only when
+  something of its own tree changed, and a new picture is no such thing,
+  though the loop turns without a rest until it is drawn (`winit_shell.rs`:
+  `video_to_present`, `check_redraw`, `about_to_wait`). Measured on
+  Windows, that window drew no frame in 5 seconds of a stream of 60 a
+  second. So the driver counts the pictures it has put into the
+  surfaces in a signal of the view model outside the state
+  (`ShellModel::announce_pictures`), after the pictures and never before,
+  and the picture in that window, a small component of its own
+  (`PopOutPicture`), reads the count: it alone is rendered anew for a
+  picture. A component that is rendered inside a pass makes lurq add a
+  second pass, so the count also starts a callback of that window for one
+  frame: lurq renders what is due before such callbacks, ahead of the
+  pass, and a picture costs one pass. Nothing in the main window
+  reads the count, where it would be a second reason to draw. The
+  announcement can go when lurq draws a second window for a new picture as
+  it does the main one. Tested without a window (`tests/pop_out.rs`,
+  `tests/live_pop_out.rs`), and measured in windows beside the screen: 57
+  to 59 frames a second of a stream of 60 in 15 runs of 16, 52 in one
+  with pauses nobody explained, and the thread of the windows at 1 to 3 %
+  of a core ([spike 005](../spikes/005-pop-out-frames.md)).
   Nothing is copied while the room is not in view. The slots of the
   engine do not say when a picture arrives, so the task looks at them
   every 4 ms while a stream is on show and not at all otherwise.
@@ -3063,8 +3087,10 @@ never draws a frame for ends with an error after 45 seconds.
    gap itself: a pass whose timeline draws something else by now does
    not reuse the list (`can_reuse_cached_render_list`), and a playing
    picture's frames carry the frames a movement asks for meanwhile. The
-   window has no pacing of its own for pictures any more. A movement over
-   a running stream is to be looked at in the next run on a screen.
+   main window has no pacing of its own for pictures any more; the window
+   of a popped-out stream is told of each ("Pictures" in section 6.4). A
+   movement over a running stream is to be looked at in the next run on a
+   screen.
 4. *What leaves takes everything inside it through its way out.* When a
    container with presence keeps a child that was removed, lurq turns the
    whole subtree to its exit animations (`Node::begin_exit`), and keeps
@@ -3598,8 +3624,8 @@ window is `crates/parties-ui/examples/memory_baseline.rs`.
 | Sharing: adds the capture ring (4 textures of the screen's size, 126 MiB at 3840x2160), the scaler's targets (32 MiB), the Direct3D 11 device and NVENC | +335 MB | +386 MB | +64 MB | 15 MB |
 | Watching: adds NVDEC with its CUDA context, the decoder's surfaces, the NV12 pool and the streamed picture (before the decoder's cuts below; the decoder alone now 227 MB of GPU memory) | +496 MB | +653 MB | +158 MB | 25 MB |
 
-The same client on lurq's Direct3D 12 renderer (`--renderer dx12`), which
-reserves no large blocks:
+The same client on lurq's own Direct3D 12 renderer, which was the default on
+Windows from 2026-12-16 to 2026-12-23 and reserves no large blocks:
 
 | State | wgpu: working set, private, GPU | lurq's DX12: working set, private, GPU |
 |---|---|---|
@@ -3611,8 +3637,21 @@ reserves no large blocks:
 The private working set (what the task manager calls memory) of the
 client in a voice room on that renderer is 60 MB. Its captures of the room,
 the share, the watched stream and the menus looked the same as on wgpu;
-the owner made it the default on Windows on 2026-12-16, as a trial
-(decision D-33); `--renderer wgpu` brings the other back.
+it went when its author gave it up (decision D-33).
+
+Measured again on 2026-12-23 with lurq 0.85, which asks wgpu for memory
+sparingly: the first screen of a new client, without the debug checks of the
+libraries, 20 seconds after the start, in a window off the screen, both
+clients at once, the last two of three runs alike:
+
+| Renderer | Working set | Private | GPU |
+|---|---|---|---|
+| wgpu | 145 MB | 181 MB | 93 MB |
+| lurq's DX12 | 112 MB | 188 MB | 111 MB |
+
+So going to wgpu costs about 33 MB of working set and gives back 18 MB on the
+graphics card. A share and a watched stream were not measured again.
+
 Two buffers in place of three in the capture's frame pool changed nothing
 (the system's buffers are not charged to the process), so it stays at
 three.

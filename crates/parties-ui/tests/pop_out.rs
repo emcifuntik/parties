@@ -190,6 +190,42 @@ fn the_button_of_the_bar_moves_the_stream_to_a_window_of_its_own() {
 }
 
 #[test]
+fn a_new_picture_draws_the_window_of_the_stream_again_and_nothing_else() {
+    let mut shell = Harness::with(fixtures::glass_pop_out(&Pictures::none()));
+    let pixels = |grey: u8| vec![grey; 320 * 180 * 3 / 2];
+    let image = StreamingImage::new_nv12(pixels(128), 320, 180);
+    shell.model.set_stream_surfaces(vec![StreamSurface {
+        image: image.image_data(),
+        ..surface(StreamSource::Screen, 320, 180)
+    }]);
+    shell.pass();
+    let mut window = Window::on(&shell.model);
+    assert!(!window.tree.needs_redraw() && !shell.tree.needs_redraw());
+
+    // A render of the whole window writes where it is over the remembered
+    // place: another one stays while only the picture is rendered.
+    let elsewhere = PopOutPlace {
+        x: 7000,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    shell.model.set_pop_out_place(elsewhere);
+    for grey in 0..3 {
+        image.set_nv12(pixels(grey));
+        shell.model.announce_pictures(1);
+        assert!(window.tree.needs_redraw(), "picture {grey}");
+        assert!(!shell.tree.needs_redraw(), "the main window has no part");
+        window.pass();
+        assert!(!window.tree.needs_redraw(), "at rest after {grey}");
+        assert!(!window.tree.has_active_timeline(), "still after {grey}");
+    }
+    assert_eq!(shell.model.pop_out_place(), Some(elsewhere));
+    window.hover();
+    assert_ne!(shell.model.pop_out_place(), Some(elsewhere));
+}
+
+#[test]
 fn a_stream_cannot_be_popped_out_and_on_the_whole_screen_at_once() {
     let mut shell = Harness::stream();
     shell.click("stream-fullscreen");

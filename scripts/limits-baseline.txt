@@ -219,7 +219,7 @@
 885 0 crates/parties-ui/src/fixtures/core/admin.rs
 1441 3 crates/parties-ui/src/fixtures/mod.rs
 607 0 crates/parties-ui/src/fixtures/party_admin.rs
-4863 0 crates/parties-ui/src/live/driver.rs
+4821 0 crates/parties-ui/src/live/driver.rs
 837 0 crates/parties-ui/src/live/effect.rs
 711 0 crates/parties-ui/src/live/lists.rs
 1217 0 crates/parties-ui/src/live/mod.rs
@@ -251,7 +251,7 @@
 776 0 crates/parties-ui/src/model/chat.rs
 1112 0 crates/parties-ui/src/model/party_admin.rs
 927 0 crates/parties-ui/src/theme/motion.rs
-2666 0 crates/parties-ui/src/view_model.rs
+2606 0 crates/parties-ui/src/view_model.rs
 725 0 crates/parties-ui/src/window.rs
 647 0 crates/parties-ui/tests/chat.rs
 606 0 crates/parties-ui/tests/keyboard.rs

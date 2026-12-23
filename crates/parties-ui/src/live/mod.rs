@@ -383,13 +383,13 @@
 //!   pictures of the toolkit: one copy for a picture in memory, none for
 //!   one a hardware decoder left on the graphics card ([`video`]). The view
 //!   model hears of a surface when a stream comes on show, leaves, or
-//!   changes its size ([`ShellModel::set_stream_surfaces`]), and never of
-//!   a frame: no turn runs for one, nothing is projected, nothing is
-//!   compared. Nothing is copied while the room is not in view
+//!   changes its size ([`ShellModel::set_stream_surfaces`]), and of a frame
+//!   only that there is one ([`ShellModel::announce_pictures`]): no turn
+//!   runs, nothing is projected. Nothing is copied while the room is not in view
 //!   ([`route::shown_streams`]). The slots say nothing when a picture
 //!   arrives, so the task looks at them every [`limits::PICTURE_POLL`]
 //!   while a stream is on show, and not at all otherwise. With
-//!   [`ApplyOn::Pump`] the surfaces are given to the view model in
+//!   [`ApplyOn::Pump`] the view model hears of both in
 //!   [`LiveCore::pump`]; the pixels of a surface the window has are still
 //!   replaced from the driver's thread, which writes no signal.
 //! - **A stream this device cannot decode says so**, in place of its

@@ -22,9 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parties_core::EngineConfig;
-use parties_desktop::cli::{
-    self, AudioArg, Invocation, KeystoreArg, Options, RendererArg, VideoArg,
-};
+use parties_desktop::cli::{self, AudioArg, Invocation, KeystoreArg, Options, VideoArg};
 use parties_desktop::instance::{self, Handover};
 use parties_desktop::os::{self, SystemOptions};
 use parties_desktop::paths::{self, DataDir};
@@ -33,7 +31,7 @@ use parties_desktop::policy::{self, Start};
 use parties_desktop::shell::{Setup, Shell};
 use parties_desktop::updates::UpdateSetup;
 use parties_desktop::{logging, services::TrayEvent};
-use parties_ui::window::{Host, Renderer, StartOptions};
+use parties_ui::window::{Host, StartOptions};
 
 /// How long the runtime gets to end its tasks after the client stopped.
 const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(5);
@@ -381,10 +379,6 @@ fn run(options: Options) -> Result<(), String> {
                 shell.window_resized(width, height);
             }
         })),
-        renderer: match options.renderer {
-            RendererArg::Wgpu => Renderer::Wgpu,
-            RendererArg::Dx12 => Renderer::Dx12,
-        },
         on_gpu_memory: options
             .log_memory
             .then(|| -> parties_ui::window::OnGpuMemory { Arc::new(log_memory) }),

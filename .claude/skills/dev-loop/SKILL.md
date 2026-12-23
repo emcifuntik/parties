@@ -43,12 +43,12 @@ Show the user the brief in a few lines and continue; do not wait for approval un
 A UI task is one that adds or changes a layout the user sees: a page, a panel, a dialog, a new control. A corrected
 text or a fixed bug in an existing control skips this step, and so does everything else.
 
-Start `designer` with the brief. It works in `design.pen` through Pencil and writes
+Start `designer` with the brief. It works in the files of `design/` through Mazok and writes
 `docs/design/specs/<feature>.md`. When it returns:
 
 - If it reports open questions that change the layout, put them to the user before implementing.
 - If it flagged "needs new lurq component", tell the user: that is work outside this repo.
-- If Pencil was unavailable, stop the loop and report. Do not let the implementer improvise the UI.
+- If Mazok was unavailable, stop the loop and report. Do not let the implementer improvise the UI.
 
 Add the spec path to the brief.
 

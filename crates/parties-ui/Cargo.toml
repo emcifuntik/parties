@@ -12,11 +12,10 @@ workspace = true
 
 [features]
 default = ["window", "live"]
-# The window shell: winit event loop, the wgpu renderer and, on Windows,
-# lurq's own Direct3D 12 renderer (`window::Renderer`), and pasting from
+# The window shell: winit event loop, the wgpu renderer, and pasting from
 # the clipboard of the system into text inputs. Without it the
 # crate only builds element trees, which is all the headless tests need.
-window = ["lurq/winit", "lurq/wgpu", "lurq/dx12", "lurq/clipboard"]
+window = ["lurq/winit", "lurq/wgpu", "lurq/clipboard"]
 # The client core behind the window (the module `live`): the engine's state
 # becomes the window's state, and the user's commands become requests.
 # Without it the window only shows fixture data.
@@ -101,9 +100,9 @@ parties-l10n-build = { path = "../parties-l10n-build" }
 # The made-up language of the tests, which finds a text that did not come
 # out of `l10n/` and a control that has no room for a longer one.
 parties-l10n = { path = "../parties-l10n", features = ["pseudo"] }
-# The example saves frames (`--capture`), prints frame timings (`--profile`)
-# and can draw with lurq's own Direct3D 12 renderer (`--renderer dx12`).
-lurq = { version = "0.85", default-features = false, features = ["screenshot", "perf_profile", "dx12"] }
+# The examples save frames (`--capture`) and print frame timings (`--profile`,
+# and all of `stream_frames`).
+lurq = { version = "0.85", default-features = false, features = ["screenshot", "perf_profile"] }
 # The tests of `live` run the engine against a scripted server in one
 # process, on several worker threads so that the two ends really run
 # concurrently.
@@ -141,4 +140,8 @@ required-features = ["window"]
 
 [[example]]
 name = "memory_baseline"
+required-features = ["window"]
+
+[[example]]
+name = "stream_frames"
 required-features = ["window"]
