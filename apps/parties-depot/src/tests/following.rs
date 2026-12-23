@@ -4,7 +4,8 @@ use parties_update::{Manifest, SignedAt};
 
 use crate::delete::{BATCH, BATCHES};
 use crate::testing::{
-    Call, KV_LAG, Steps, Trial, finish, manifest, package, packages, secret, version,
+    Call, KV_LAG, Steps, Trial, finish, github_claims, github_token, manifest, package, packages,
+    secret, version,
 };
 
 const WINDOWS: &str = "windows-x86_64";
@@ -192,20 +193,140 @@ fn only_what_is_missing_is_done_again() {
         let first = trial.publish(&release);
         assert_eq!(first.status, 201, "{first:?}");
         assert!(first.text().contains(words), "{}", first.text());
-        assert!(first.text().contains("bring the same manifest again"));
+        assert!(
+            first
+                .text()
+                .contains("the next try of the release workflow")
+        );
         assert_eq!(trial.get(MANIFEST).status, 200);
         trial.world.calls.borrow_mut().clear();
+        let token = || github_token(&github_claims());
         // It fails again: nothing is written.
-        assert_eq!(trial.publish(&release).status, 200);
+        assert_eq!(trial.publish_as(&release, token()).status, 200);
         assert_eq!(trial.world.count(Call::Write), 0);
         trial.world.fails.take();
-        assert_eq!(trial.publish(&release).status, 200);
+        // Somebody else gets the same answer, and has nothing done.
+        trial.world.calls.borrow_mut().clear();
+        let stranger = trial.publish(&release);
+        assert_eq!(stranger.status, 200);
+        assert!(stranger.text().contains(words), "{}", stranger.text());
+        assert_eq!(*trial.world.calls.borrow(), [Call::Whole, Call::Read]);
+        assert_eq!(trial.publish_as(&release, token()).status, 200);
         assert_eq!(trial.world.count(done), 0, "{fails:?}");
         trial.world.calls.borrow_mut().clear();
-        assert_eq!(trial.publish(&release).status, 200);
+        assert_eq!(trial.publish_as(&release, token()).status, 200);
         for call in DEAR {
             assert_eq!(trial.world.count(call), 0, "{fails:?}: {call:?}");
         }
+    }
+}
+
+/// A Depot in which the publication of a release stopped right after its
+/// record was written, and the manifest.
+fn stopped() -> (Trial, Manifest) {
+    let trial = Trial::new();
+    trial.upload("mixer", &package("2.0.1", WINDOWS), b"good");
+    let packages = packages("2.0.1", &[(WINDOWS, b"good")]);
+    let release = manifest("mixer", "2.0.1", 1, 100, packages);
+    let mut publication = Steps::of(trial.publishing(&release));
+    let is_there = || trial.world.keys("channels/mixer").len() == 1;
+    let writes = trial.world.count(Call::Write);
+    // The file is claimed, and the channel is written.
+    publication.go_until(|| is_there() && trial.world.count(Call::Write) == writes + 2);
+    drop(publication);
+    trial.world.calls.borrow_mut().clear();
+    (trial, release)
+}
+
+#[test]
+fn strangers_do_nothing_for_a_publication_that_stopped() {
+    let (trial, release) = stopped();
+    let before = trial.world.everything();
+    let mut strangers: Vec<_> = (0..50)
+        .map(|_| Steps::of(trial.publishing(&release)))
+        .collect();
+    for _ in 0..20 {
+        for stranger in &mut strangers {
+            stranger.go();
+        }
+    }
+    for stranger in strangers {
+        let got = stranger.finish();
+        assert_eq!(got.status, 200, "{got:?}");
+        assert!(got.text().contains("the cache was not emptied"));
+        assert!(got.text().contains("the next try of the release workflow"));
+    }
+    let calls = trial.world.calls.borrow().clone();
+    let count = |call| calls.iter().filter(|one| **one == call).count();
+    assert_eq!((calls.len(), count(Call::Read)), (100, 50), "{calls:?}");
+    assert_eq!(trial.world.everything(), before);
+}
+
+#[test]
+fn only_a_run_of_the_workflow_finishes_a_publication_that_stopped() {
+    let (trial, release) = stopped();
+    let before = trial.world.everything();
+    let mut other = github_claims();
+    other["repository_id"] = serde_json::json!("75");
+    for wrong in [github_token(&other), "a.b.c".to_owned(), String::new()] {
+        assert_eq!(trial.publish_as(&release, wrong).status, 403);
+        for call in DEAR {
+            assert_eq!(trial.world.count(call), 0, "{call:?}");
+        }
+    }
+    assert_eq!(trial.world.everything(), before);
+    // Two tries of the workflow, and strangers between them.
+    let sealed = release.seal(&secret()).expect("sealed");
+    let runs = [0, 1].map(|_| {
+        let token = github_token(&github_claims());
+        Steps::of(trial.putting_as("mixer", &sealed, Some(token)))
+    });
+    let strangers = [0, 1, 2].map(|_| Steps::of(trial.publishing(&release)));
+    let mut all: Vec<_> = runs.into_iter().chain(strangers).collect();
+    for _ in 0..100 {
+        for one in &mut all {
+            one.go();
+        }
+    }
+    for one in all {
+        assert_eq!(one.finish().status, 200);
+    }
+    let purges = trial.world.count(Call::Purge);
+    assert!((1..=2).contains(&purges), "{purges}");
+    assert_eq!(trial.world.copies.borrow()["manifest/mixer"], sealed);
+    let done = trial.publish(&release);
+    assert!(done.text().contains("usually at once"), "{}", done.text());
+}
+
+#[test]
+fn nothing_old_is_served_when_depot_fails() {
+    let trial = Trial::new();
+    trial.release("mixer", "2.0.1", 1, 100);
+    let all: Vec<_> = paths().into_iter().collect();
+    for path in &all {
+        assert!(matches!(trial.visit(path).status, 200 | 302), "{path}");
+    }
+    let not_there = "/client/tabs/manifest";
+    assert_eq!(trial.visit(not_there).status, 404);
+    trial.world.fails.replace(vec![
+        (Call::Read, 0),
+        (Call::List, 0),
+        (Call::Open, 0),
+        (Call::Copy, 0),
+    ]);
+    // Until its time is over an answer stays, whatever happens.
+    trial.world.now.set(899);
+    for path in &all {
+        assert!(matches!(trial.visit(path).status, 200 | 302), "{path}");
+    }
+    trial.world.now.set(900);
+    for path in all.iter().filter(|path| !path.ends_with(".exe")) {
+        assert_eq!(trial.visit(path).status, 503, "{path}");
+    }
+    assert_eq!(trial.visit(not_there).status, 503);
+    trial.world.now.set(86_400);
+    for path in &all {
+        assert_eq!(trial.visit(path).status, 503, "{path}");
     }
 }
 
@@ -228,7 +349,10 @@ fn a_copy_answers_only_when_r2_does_not() {
         .replace(vec![(Call::Read, 0), (Call::List, 0)]);
     let got = trial.get(MANIFEST);
     assert_eq!((got.status, &got.body), (200, &old));
-    assert_eq!(got.header("Cache-Control"), "public, max-age=60");
+    assert_eq!(
+        got.header("Cache-Control"),
+        "public, max-age=60, must-revalidate"
+    );
     trial.world.now.set(2 * KV_LAG);
     assert_eq!(trial.get(MANIFEST).body, new);
     let list = trial.get(LIST);
@@ -236,7 +360,10 @@ fn a_copy_answers_only_when_r2_does_not() {
         list.text()
             .contains(&format!("mixer {} ", version("2.0.1")))
     );
-    assert_eq!(list.header("Cache-Control"), "public, max-age=60");
+    assert_eq!(
+        list.header("Cache-Control"),
+        "public, max-age=60, must-revalidate"
+    );
     // Without a copy it is a failure, and never the end of a feature.
     assert_eq!(trial.get("/client/tabs/manifest").status, 503);
     // The copy goes with the feature.

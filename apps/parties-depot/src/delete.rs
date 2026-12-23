@@ -15,7 +15,7 @@ use parties_update::Channel;
 
 use crate::answer::{Answer, Keep, Refusal};
 use crate::record::{ChannelRecord, Folder, Life, Owed};
-use crate::world::{Trouble, When, World};
+use crate::world::{Detail, Trouble, When, World};
 use crate::{Depot, Headers, Outcome, ReadChannel};
 
 /// The most objects that are removed at once.
@@ -113,7 +113,10 @@ impl<W: World> Depot<'_, W> {
     /// Removes files in batches. `false` when there may be more.
     async fn remove_files(&self, folder: &Folder) -> Result<bool, Trouble> {
         for _ in 0..BATCHES {
-            let page = self.world.list(&folder.all(), None, BATCH).await?;
+            let page = self
+                .world
+                .list(&folder.all(), None, BATCH, Detail::Size)
+                .await?;
             let keys = page.objects.into_iter().map(|one| one.key);
             // Not what came after another request finished this deletion.
             let keys: Vec<String> = keys.filter(|key| folder.reaches(key)).collect();

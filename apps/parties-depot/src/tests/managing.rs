@@ -65,7 +65,10 @@ fn nothing_of_it_is_open_or_kept() {
     assert_eq!(done.header("Cache-Control"), "private, no-store");
     // Only what is below it.
     let other = trial.get("/administration");
-    assert_eq!(other.header("Cache-Control"), "public, max-age=60");
+    assert_eq!(
+        other.header("Cache-Control"),
+        "public, max-age=60, must-revalidate"
+    );
 }
 
 #[test]
@@ -255,4 +258,41 @@ fn what_it_costs_is_bounded() {
         finish(trial.send("GET", "/admin", headers, &[])).status,
         503
     );
+}
+
+#[test]
+fn it_counts_forty_thousand_objects() {
+    let trial = Trial::new();
+    // With the record of the file and its bytes.
+    trial.release("mixer", "2.0.1", 1, 100);
+    for number in 2..40_000 {
+        let key = format!("files/mixer/0/bytes/f/{number}");
+        trial.world.place(&key, &[0; 10], "");
+    }
+    let note = "too small";
+    assert!(!page(&trial).text().contains(note));
+    trial.world.place("files/mixer/0/bytes/f/40000", b"", "");
+    assert!(page(&trial).text().contains(note));
+}
+
+#[test]
+fn it_shows_every_channel_there_may_be() {
+    let trial = Trial::new();
+    trial.release("mixer", "2.0.1", 1, 100);
+    let place = |name: String, from: &str| {
+        let key = format!("channels/{from}");
+        let objects =
+            crate::world::Shelf::list(&trial.world, &key, None, 1, crate::world::Detail::Summary);
+        let summary = finish(objects).expect("listed").objects.remove(0).summary;
+        let summary = summary.expect("a summary");
+        trial
+            .world
+            .place(&format!("channels/{name}"), b"{}", &summary);
+    };
+    for number in 1..crate::copies::MAX_DELETED {
+        place(format!("old-{number:03}"), "mixer");
+    }
+    let list = trial.get("/client/features");
+    assert_eq!(list.text().lines().count(), 201, "at most 200 are listed");
+    assert_eq!(page(&trial).text().matches("data-name=\"old-").count(), 499);
 }

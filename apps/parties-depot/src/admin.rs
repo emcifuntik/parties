@@ -15,7 +15,7 @@ use parties_update::release_files::read_package_name;
 use crate::answer::{Answer, Body, Keep, Refusal};
 use crate::record::{FILES, Life, Part, Summary, read_file_key};
 use crate::rules::AccessRules;
-use crate::world::{MAX_LISTED, Trouble, World};
+use crate::world::{Detail, MAX_LISTED, Trouble, World};
 use crate::{Depot, Headers, Outcome};
 
 /// The most parts of the list of files that are read for one page: forty
@@ -136,7 +136,10 @@ impl<W: World> Depot<'_, W> {
         let mut counted: BTreeMap<String, Contents> = BTreeMap::new();
         let mut from = None;
         for _ in 0..MAX_PAGES {
-            let page = self.world.list(FILES, from.as_deref(), MAX_LISTED).await?;
+            let page = self
+                .world
+                .list(FILES, from.as_deref(), MAX_LISTED, Detail::Size)
+                .await?;
             for object in &page.objects {
                 let Some((channel, part, name)) = read_file_key(&object.key) else {
                     continue;

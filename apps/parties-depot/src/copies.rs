@@ -15,7 +15,7 @@ use parties_update::features::{self, Feature, MAX_FEATURES};
 
 use crate::Depot;
 use crate::record::{CHANNELS, ChannelRecord, Life, Owed, Summary};
-use crate::world::{MAX_LISTED, Trouble, When, World};
+use crate::world::{Detail, MAX_LISTED, Trouble, When, World};
 
 /// The copy of the list of features.
 pub const FEATURES_COPY: &str = "features";
@@ -25,8 +25,8 @@ pub const FEATURES_COPY: &str = "features";
 const RENEWALS: usize = 4;
 
 /// The most parts of a list that are read: there are at most
-/// [`MAX_FEATURES`] features and [`MAX_DELETED`] marks, and R2 may put less
-/// than a thousand into a part.
+/// [`MAX_FEATURES`] features and [`MAX_DELETED`] marks, and with their
+/// summaries R2 may put less than a thousand into a part.
 const MAX_PAGES: usize = 20;
 
 /// The most names of deleted features that are kept. At the bound no other
@@ -63,8 +63,8 @@ impl<W: World> Depot<'_, W> {
         if owed != record.owed {
             let settled = ChannelRecord { owed, ..record };
             let when = When::Unchanged(etag);
-            // Where that does not work, or the channel has changed since, it
-            // is done once more by whoever brings the same again.
+            // Where that does not work, or the channel has changed since, the
+            // next one who may does it once more.
             let _ = self.write_channel(channel, &settled, &when).await;
         }
         owed
@@ -148,7 +148,7 @@ impl<W: World> Depot<'_, W> {
         for _ in 0..MAX_PAGES {
             let page = self
                 .world
-                .list(CHANNELS, from.as_deref(), MAX_LISTED)
+                .list(CHANNELS, from.as_deref(), MAX_LISTED, Detail::Summary)
                 .await?;
             for listed in page.objects {
                 let name = listed.key.strip_prefix(CHANNELS).unwrap_or_default();

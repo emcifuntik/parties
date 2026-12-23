@@ -34,6 +34,9 @@ To set it up, go to section 7. To take a release back, section 8.
   included, is always 5xx.
 - An address with a query (`?x=1`) is 404 without anything being read. Each would
   be a copy of its own in the cache.
+- Reading never takes an `Authorization`, nor an `Upgrade: websocket`. Cloudflare hands both
+  to the Worker without a look into the cache, so they are refused (400) before anything is
+  read. `/admin` is never in the cache and takes them.
 - `/server` is kept free for the packages of the server.
 
 `releases.json` has the form 1. A page that finds another number should not
@@ -67,8 +70,8 @@ cannot give anybody a program.
   and digest the manifest names, and whether the manifest is newer than the last
   one. A manifest that was signed earlier is refused, also for a name that was deleted since.
 - A manifest is public, so anybody can bring the one that is published. That costs one
-  read and changes nothing. Only while something of the publication is still to be done
-  (section 4) does it do that part again, whoever brings it.
+  read and changes nothing, also while something of the publication is still to be done
+  (section 4). Only a run of the workflow, with the token of an upload, has that part done again.
 - **What Depot does not check:** which channel a package was made for. That is
   inside of the package, and reading it takes more processor time than a request has. The release
   command checks it before it signs ([11](11-quality-and-release.md) section 5.2).
@@ -132,12 +135,19 @@ on it. There may be 200 features.
 keeps an answer for up to 15 minutes. After a publication or a deletion, Depot writes the copies
 and takes everything of the channel out of the cache.
 
+The 15 minutes hold also when Depot fails. Without a word against it, Cloudflare goes on with an
+old answer for as long as a Worker gives errors. Every answer that is kept therefore says
+`must-revalidate`, and by Cloudflare's documentation whoever asks then gets the error. A client
+that gets an error keeps what it has and asks again later.
+
 - An answer that is on its way at that moment can get into the cache behind it, and stays
   for its 15 minutes. This is accepted.
-- When the cache could not be emptied, the answer says so. Bring the same manifest again, or
-  delete the feature again, and only what is missing is done. Cloudflare allows about five a minute.
-- While that is still to be done, anybody can cause it by bringing the public manifest. It can
-  only succeed once, and it is what the operator wants.
+- When the cache could not be emptied or a copy not written, the answer says so. The next try of
+  the workflow does what is missing and nothing else, and so does deleting the feature again. Whoever
+  publishes by hand signs the release once more and publishes that. Cloudflare allows about five a minute.
+- One case takes longer: a copy that could not be written, and R2 failing before somebody has mended
+  that. Then the manifest before the last one is served for as long as R2 fails. A client does not go
+  back to a manifest that was signed before one it has seen.
 - A package may be kept for a day. When the name of a deleted feature is used again, everything under
   it is taken out with the first publication. One accepted gap: a download of the old package that began
   before the deletion and ends after that publication could be kept under the same version. A client
@@ -193,6 +203,30 @@ more than what Cloudflare would count.
 | A deletion of about 220 objects (once) | 94 ms |
 
 Another run on the same day, while other programs ran, took up to twice as much.
+
+The two answers that grow with what is there were measured on that day as well, while other programs
+ran. The last column is what the profiler of the runtime counts for the program
+alone, which is nearer to what Cloudflare counts, with the profiler's own cost in it.
+
+| Request | What is there | `workerd` | The program |
+|---|---|---|---|
+| `/client/features` | Nothing | 6.3 ms | 3.8 ms |
+| | 5 features | 5.3 ms | 3.5 ms |
+| | 50 features | 8.0 ms | 2.2 ms |
+| | 200 features, as many as there may be | 11.5 ms | 2.8 ms |
+| | 200 features and 200 marks of deleted ones | 15.2 ms | 3.7 ms |
+| `/admin` | 5 features, 15 files | 6.8 ms | 3.9 ms |
+| | 100 features, 300 files | 18.8 ms | 4.8 ms |
+| | 200 features, 600 files | 31.5 ms | 9.6 ms |
+| | 200 features, 2,100 files | not measured | 15.9 ms |
+| | 200 features, 5,100 files | 188 ms | not measured |
+
+So the list of features has room at every size there may be. **`/admin` gets tight at about 600 files**,
+which is some 60 releases with their bills of materials, all channels together, or 200 small features:
+from there on it may need more than the 10 ms of the free plan, and Cloudflare may then end the request
+with error 1102. Nothing else depends on the page: clients, uploads and publications go on. The operator
+deletes features that are done, or takes the paid plan and deploys once more: a version keeps the limit of
+the plan it was deployed under.
 
 Of the publication, the code of Depot takes little: opening a manifest and
 checking its signature 0.08 ms (0.83 ms the first time), reading and writing the largest record
@@ -282,7 +316,8 @@ Once, by hand, by whoever owns the domain. Every value goes into `[vars]` of
    `npx wrangler tail` shows the log while you try. A 503 says there which setting is missing.
 
 After a change of the program or of a setting: `npx wrangler deploy` again. The cache begins
-empty with every version of the Worker. `npx wrangler rollback` goes back to the one before.
+empty with every version of the Worker. `npx wrangler rollback` goes back to the one before, and
+the answers of that version may then be served again until their time is over (section 9).
 
 ## 8. Taking a release back
 
@@ -294,7 +329,9 @@ empty with every version of the Worker. `npx wrangler rollback` goes back to the
    curl --fail-with-body -T feed/stable/manifest https://depot.parties.app/client/stable/manifest
    ```
 
-   The answer says whether the cache was emptied. If not, send it again after a minute.
+   The answer says whether the cache was emptied. If not, clients see it after 15 minutes at the
+   latest. To try again sooner, wait a minute and begin again with step 1: the same manifest a
+   second time does nothing.
 3. The page shows "taken back". Do the same for `beta` when the release is there too.
 4. Clients that have it keep it: correct a mistake with a higher version.
 
@@ -313,6 +350,10 @@ If the release key itself was stolen, Depot cannot help: a client trusts that ke
   that lags;
 - that the work goes on when a client goes away: the local runtime finished it without being told to
   as well, so a test there proves nothing;
+- which answers there are after `wrangler rollback`. The version of the Worker is a part of the key in the
+  cache, and a rollback puts an earlier version back, so what it answered before can come again within
+  its time: 15 minutes, a day for a package. Whether emptying the cache reaches the answers of other
+  versions is not in the documentation. A manifest stays within its 15 minutes either way;
 - tokens of the real GitHub and of the real Access. The tests make keys of their own and serve them;
 - the limits of processor time and of writes, how long KV takes, the domain, an upload over a real line;
 - every step of section 7.
@@ -343,6 +384,7 @@ download three programs without comparing them with a checksum. It is not left t
 | `esbuild` | `package-lock.json`, with a checksum: `wrangler` needs it as well |
 | `wasm-opt` | Left out (`--no-opt`). The Worker is 1.3 MB instead of 0.8 MB (351 kB instead of 274 kB compressed), of the 64 MB there may be |
 
+The program is built with `--locked`: with what `Cargo.lock` says, or not at all.
 Without one of these tools the build stops and says which command installs it. Whoever calls `worker-build` alone gets the
 downloads. The packages of npm run no scripts when they are installed (`.npmrc`).
 

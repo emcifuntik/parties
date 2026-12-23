@@ -223,6 +223,11 @@ impl Trial {
             return got;
         }
         let got = self.send("GET", path, Headers::default(), &[]).await;
+        if got.status >= 500
+            && let Some(old) = self.world.stale(path)
+        {
+            return old;
+        }
         self.world.cache(path, &got);
         got
     }
@@ -242,7 +247,13 @@ impl Trial {
     }
 
     pub async fn putting(&self, name: &str, manifest: &[u8]) -> Got {
+        self.putting_as(name, manifest, None).await
+    }
+
+    /// Brings a manifest, with a token or without.
+    pub async fn putting_as(&self, name: &str, manifest: &[u8], token: Option<String>) -> Got {
         let headers = Headers {
+            authorization: token.map(|token| format!("Bearer {token}")),
             content_length: Some(manifest.len().to_string()),
             ..Headers::default()
         };
@@ -257,6 +268,12 @@ impl Trial {
 
     pub fn publish(&self, manifest: &Manifest) -> Got {
         finish(self.publishing(manifest))
+    }
+
+    /// Publishes as the release workflow does: it says who it is as well.
+    pub fn publish_as(&self, manifest: &Manifest, token: String) -> Got {
+        let sealed = manifest.seal(&secret()).expect("sealed");
+        finish(self.putting_as(manifest.channel.as_str(), &sealed, Some(token)))
     }
 
     /// Uploads a release with one package and publishes it.

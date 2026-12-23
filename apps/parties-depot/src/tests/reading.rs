@@ -5,7 +5,9 @@ use parties_update::{Channel, Manifest, SignedAt};
 use serde_json::{Value, json};
 
 use crate::record::{ChannelRecord, Life, MAX_RELEASES, channel_key};
-use crate::testing::{Call, KV_LAG, Trial, finish, manifest, package, packages, secret};
+use crate::testing::{
+    Call, KV_LAG, Trial, access_claims, access_token, finish, manifest, package, packages, secret,
+};
 use crate::{Headers, SHA256_HEADER};
 
 const EMPTY_LIST: &str = "PARTIES-FEATURES 1\n";
@@ -26,7 +28,10 @@ fn an_empty_depot_answers_plainly() {
     ] {
         let got = trial.get(path);
         assert_eq!((got.status, got.text()), (404, "not found\n"), "{path}");
-        assert_eq!(got.header("Cache-Control"), "public, max-age=60");
+        assert_eq!(
+            got.header("Cache-Control"),
+            "public, max-age=60, must-revalidate"
+        );
     }
     assert_eq!(trial.get("/").status, 200);
 }
@@ -37,18 +42,30 @@ fn every_answer_says_how_long_it_is_kept() {
     trial.release("mixer", "2.0.1", 1, 100);
     trial.upload("mixer", &package("2.0.2", "macos-arm64"), b"not published");
     for (path, status, kept) in [
-        ("/client/features", 200, "public, max-age=900"),
-        ("/client/mixer/manifest", 200, "public, max-age=900"),
-        ("/client/mixer/releases.json", 200, "public, max-age=900"),
+        (
+            "/client/features",
+            200,
+            "public, max-age=900, must-revalidate",
+        ),
+        (
+            "/client/mixer/manifest",
+            200,
+            "public, max-age=900, must-revalidate",
+        ),
+        (
+            "/client/mixer/releases.json",
+            200,
+            "public, max-age=900, must-revalidate",
+        ),
         (
             "/client/mixer/latest/windows-x86_64",
             302,
-            "public, max-age=900",
+            "public, max-age=900, must-revalidate",
         ),
         (
             "/client/mixer/Parties-2.0.1-windows-x86_64-setup.exe",
             200,
-            "public, max-age=86400",
+            "public, max-age=86400, must-revalidate",
         ),
         (
             "/client/mixer/Parties-2.0.2-macos-arm64.dmg",
@@ -58,7 +75,7 @@ fn every_answer_says_how_long_it_is_kept() {
         (
             "/client/mixer/Parties-2.0.3-macos-arm64.dmg",
             404,
-            "public, max-age=60",
+            "public, max-age=60, must-revalidate",
         ),
     ] {
         let got = trial.get(path);
@@ -362,4 +379,61 @@ fn there_are_only_so_many_features() {
     let list = features::read(&trial.get("/client/features").body).expect("a list");
     assert_eq!(list.len(), MAX_FEATURES);
     assert_eq!(record.life, Life::Live);
+}
+
+#[test]
+fn what_would_pass_the_cache_is_refused_before_anything_is_read() {
+    let trial = Trial::new();
+    trial.release("mixer", "2.0.1", 1, 100);
+    let with = |authorization: Option<&str>, upgrade: Option<&str>| Headers {
+        authorization: authorization.map(str::to_owned),
+        upgrade: upgrade.map(str::to_owned),
+        ..Headers::default()
+    };
+    let paths = [
+        "/",
+        "/client/features",
+        "/client/mixer/manifest",
+        "/client/mixer/releases.json",
+        "/client/mixer/latest/windows-x86_64",
+        "/client/mixer/Parties-2.0.1-windows-x86_64-setup.exe",
+        "/client/tabs/manifest",
+    ];
+    trial.world.calls.borrow_mut().clear();
+    for path in paths {
+        for method in ["GET", "HEAD"] {
+            for headers in [
+                with(Some("Bearer x"), None),
+                with(Some(""), None),
+                with(None, Some("websocket")),
+                with(None, Some("h2c, WebSocket")),
+            ] {
+                let got = finish(trial.send(method, path, headers, &[]));
+                assert_eq!(got.status, 400, "{method} {path}");
+                // The next one, without them, does not get this answer.
+                assert_eq!(got.header("Cache-Control"), "no-store");
+                assert!(got.body.len() < 100);
+            }
+        }
+    }
+    assert_eq!(*trial.world.calls.borrow(), []);
+    // Another protocol is no way past it.
+    let got = finish(trial.send(
+        "GET",
+        "/client/mixer/manifest",
+        with(None, Some("h2c")),
+        &[],
+    ));
+    assert_eq!(got.status, 200);
+    // The page is never in a cache.
+    for headers in [with(Some("Bearer x"), None), with(None, Some("websocket"))] {
+        let headers = Headers {
+            access: Some(access_token(&access_claims())),
+            ..headers
+        };
+        assert_eq!(
+            finish(trial.send("GET", "/admin", headers, &[])).status,
+            200
+        );
+    }
 }

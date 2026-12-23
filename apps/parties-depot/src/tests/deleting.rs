@@ -41,7 +41,10 @@ fn a_feature_goes_whole_and_the_others_stay() {
     for path in paths("mixer") {
         let got = trial.get(&path);
         assert_eq!(got.status, 410, "{path}");
-        assert_eq!(got.header("Cache-Control"), "public, max-age=60");
+        assert_eq!(
+            got.header("Cache-Control"),
+            "public, max-age=60, must-revalidate"
+        );
     }
     assert_eq!(trial.world.keys("files/mixer/"), Vec::<String>::new());
     assert!(!trial.world.copies.borrow().contains_key("manifest/mixer"));

@@ -19,9 +19,9 @@ use crate::answer::{Answer, Body};
 use crate::config::Config;
 use crate::token::KeyMemory;
 use crate::world::{
-    Copies, Listed, Outside, Page, RsaKey, Shelf, Small, Stored, Trouble, When, World,
+    Copies, Detail, Listed, Outside, Page, RsaKey, Shelf, Small, Stored, Trouble, When, World,
 };
-use crate::{Depot, Headers, SHA256_HEADER};
+use crate::{Depot, Headers, SHA256_HEADER, route};
 
 /// The binding of the bucket.
 const BUCKET: &str = "SHELF";
@@ -63,10 +63,11 @@ async fn fetch(request: Request, env: Env, context: Context) -> Result<Response>
         access: header("Cf-Access-Jwt-Assertion"),
         origin: header("Origin"),
         fetch_site: header("Sec-Fetch-Site"),
+        upgrade: header("Upgrade"),
     };
     let (method, path) = (request.method(), request.path());
     let has_query = request.inner().url().contains('?');
-    let is_change = !matches!(method, Method::Get | Method::Head);
+    let is_finished_anyway = route::is_finished_anyway(method.as_ref(), &path);
     let work = async move {
         let keys = KEYS.with(Rc::clone);
         let depot = Depot {
@@ -83,8 +84,7 @@ async fn fetch(request: Request, env: Env, context: Context) -> Result<Response>
         });
         respond(answer.await)
     };
-    if is_change {
-        // What was begun is finished, also when whoever asked goes away.
+    if is_finished_anyway {
         js::to_its_end(&platform, work).await
     } else {
         work.await
@@ -212,23 +212,28 @@ impl Shelf for Cloudflare {
         prefix: &str,
         from: Option<&str>,
         limit: u32,
+        detail: Detail,
     ) -> core::result::Result<Page, Trouble> {
         let failed = trouble("R2 did not list");
-        let mut list = self
-            .bucket
-            .list()
-            .prefix(prefix)
-            .limit(limit)
-            .include(vec![worker::Include::CustomMetadata]);
+        let has_summaries = detail == Detail::Summary;
+        let mut list = self.bucket.list().prefix(prefix).limit(limit);
+        if has_summaries {
+            list = list.include(vec![worker::Include::CustomMetadata]);
+        }
         if let Some(from) = from {
             list = list.cursor(from);
         }
         let list = list.execute().await.map_err(&failed)?;
         let listed = |object: worker::Object| {
+            let summary = if has_summaries {
+                object.custom_metadata()?.remove(SUMMARY)
+            } else {
+                None
+            };
             Ok(Listed {
                 key: object.key(),
                 size: object.size(),
-                summary: object.custom_metadata()?.remove(SUMMARY),
+                summary,
             })
         };
         let objects: Result<Vec<Listed>> = list.objects().into_iter().map(listed).collect();

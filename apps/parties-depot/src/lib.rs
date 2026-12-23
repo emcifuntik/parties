@@ -80,6 +80,8 @@ pub struct Headers {
     pub origin: Option<String>,
     /// `Sec-Fetch-Site`: whether that page is of the same address.
     pub fetch_site: Option<String>,
+    /// `Upgrade`: another protocol that is wanted.
+    pub upgrade: Option<String>,
 }
 
 impl Headers {
@@ -88,6 +90,13 @@ impl Headers {
         let length = self.content_length.as_deref()?;
         let is_number = length.bytes().all(|byte| byte.is_ascii_digit());
         length.parse().ok().filter(|_| is_number)
+    }
+
+    /// Whether Cloudflare hands a request with these on without a look into
+    /// the cache.
+    fn pass_the_cache(&self) -> bool {
+        let upgrade = self.upgrade.as_deref().unwrap_or_default();
+        self.authorization.is_some() || upgrade.to_ascii_lowercase().contains("websocket")
     }
 }
 
@@ -142,6 +151,11 @@ impl<W: World> Depot<'_, W> {
 
     async fn outcome(&self, request: Request<'_, W::Upload>) -> Outcome<W> {
         let Request { headers, body, .. } = request;
+        let is_feed = route::is_read(request.method) && !route::is_admin(request.path);
+        if is_feed && headers.pass_the_cache() {
+            let text = "to read takes neither an Authorization nor an Upgrade";
+            return Err(Refusal::bad(text));
+        }
         match route::route(request.method, request.path, request.has_query)? {
             Route::Root => {
                 let text = "Depot: the updates of Parties are here";
@@ -180,20 +194,40 @@ impl<W: World> Depot<'_, W> {
         }))
     }
 
-    /// Writes the record of a channel, if it is still what was read, and
-    /// returns its ETag.
+    /// Writes the record of a channel: [`Depot::write_record`].
     async fn write_channel(
         &self,
         channel: &Channel,
         record: &ChannelRecord,
         when: &When,
     ) -> Result<Option<String>, Trouble> {
-        let text = self.write_out(record)?;
         let summary = self.write_out(&record.summary())?;
-        let key = channel_key(channel);
-        self.world
-            .write(&key, text.as_bytes(), &summary, when)
+        self.write_record(&channel_key(channel), record, &summary, when)
             .await
+    }
+
+    /// Writes a record on a condition, and returns its ETag. `None` when
+    /// another request was quicker.
+    async fn write_record(
+        &self,
+        key: &str,
+        record: &impl serde::Serialize,
+        summary: &str,
+        when: &When,
+    ) -> Result<Option<String>, Trouble> {
+        let text = self.write_out(record)?;
+        let written = self
+            .world
+            .write(key, text.as_bytes(), summary, when)
+            .await?;
+        if written.is_some() {
+            return Ok(written);
+        }
+        // R2 may write and say that it failed. The second try then finds
+        // another record than the one that was read: this very one.
+        let there = self.world.read(key).await?;
+        let ours = there.filter(|there| there.bytes == text.as_bytes());
+        Ok(ours.map(|there| there.etag))
     }
 
     /// Reads a record of our own.

@@ -12,10 +12,10 @@
 //!
 //! # The same manifest again
 //!
-//! A manifest is public, so anybody can bring the one that is there. What
-//! still has to follow is in the channel's record
-//! ([`Owed`]): when that is nothing, the answer costs one read and changes
-//! nothing.
+//! A manifest is public, so anybody can bring the one that is there. That
+//! costs one read and changes nothing. What still has to follow the
+//! publication is in the channel's record ([`Owed`]), and only a run of the
+//! release workflow, with the token of an upload, has it done once more.
 
 use parties_update::manifest::{MAX_MANIFEST_LEN, ManifestError};
 use parties_update::{Channel, Manifest, Package, hex};
@@ -82,7 +82,8 @@ impl<W: World> Depot<'_, W> {
                 && matches!(standing(&before, &manifest, &text)?, Standing::Same)
             {
                 let mut owed = before.owed;
-                if !owed.is_nothing() {
+                if !owed.is_nothing() && headers.authorization.is_some() {
+                    self.admit_run(headers).await?;
                     owed = self.settle(channel, before, etag.clone()).await;
                 }
                 return Ok(told(200, "it is published already", owed));
@@ -201,10 +202,10 @@ impl<W: World> Depot<'_, W> {
         file: &FileRecord,
         etag: String,
     ) -> Result<bool, Trouble> {
-        let text = self.write_out(file)?;
-        let key = folder.file_key(name);
         let when = When::Unchanged(etag);
-        let written = self.world.write(&key, text.as_bytes(), "", &when).await?;
+        let written = self
+            .write_record(&folder.file_key(name), file, "", &when)
+            .await?;
         Ok(written.is_some())
     }
 }
@@ -213,7 +214,7 @@ impl<W: World> Depot<'_, W> {
 fn told<F>(status: u16, text: &str, owed: Owed) -> Answer<F> {
     let mut text = text.to_owned();
     text += if owed.cache {
-        "; the cache could not be emptied, so clients see it after 15 minutes at the latest"
+        "; the cache was not emptied, so clients see it after 15 minutes at the latest"
     } else {
         ": clients see it usually at once, and after 15 minutes at the latest"
     };
@@ -221,7 +222,8 @@ fn told<F>(status: u16, text: &str, owed: Owed) -> Answer<F> {
         text += "; the copy for when R2 fails is still the old one";
     }
     if !owed.is_nothing() {
-        text += "; bring the same manifest again to try that once more";
+        text +=
+            "; the next try of the release workflow does that, or a manifest that is signed anew";
     }
     Answer::text(status, Keep::Never, &text)
 }

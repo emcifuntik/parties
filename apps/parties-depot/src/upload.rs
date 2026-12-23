@@ -26,6 +26,7 @@ use parties_update::{Channel, hex};
 
 use crate::answer::{Answer, Keep, Refusal};
 use crate::record::{ChannelRecord, FileRecord, Folder, Life};
+use crate::rules::Run;
 use crate::world::{Stored, Trouble, When, World};
 use crate::{Depot, Headers, Outcome, ReadChannel, SHA256_HEADER};
 
@@ -43,13 +44,7 @@ impl<W: World> Depot<'_, W> {
         headers: &Headers,
         body: W::Upload,
     ) -> Outcome<W> {
-        let rules = self.needs(&self.config.github)?;
-        let token = headers
-            .authorization
-            .as_deref()
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .ok_or_else(|| Refusal::unknown_sender("an upload needs the token of a run"))?;
-        let run = self.admit(token, rules).await?;
+        let run = self.admit_run(headers).await?;
         let size = match headers.length() {
             None => return Err(Refusal::length_required()),
             Some(0) => return Err(Refusal::bad("the file is empty")),
@@ -110,9 +105,8 @@ impl<W: World> Depot<'_, W> {
             None => When::New,
             Some((_, etag)) => When::Unchanged(etag.clone()),
         };
-        let text = self.write_out(&file)?;
         let key = folder.file_key(name);
-        let written = self.world.write(&key, text.as_bytes(), "", &when).await?;
+        let written = self.write_record(&key, &file, "", &when).await?;
         if written.is_none() {
             return self.changed_meanwhile(name, file.bytes).await;
         }
@@ -127,6 +121,17 @@ impl<W: World> Depot<'_, W> {
         }
         let status = if is_new { 201 } else { 200 };
         Ok(Answer::text(status, Keep::Never, "it is there"))
+    }
+
+    /// Lets in a run of the release workflow, by the token GitHub gave it.
+    pub(crate) async fn admit_run(&self, headers: &Headers) -> Result<Run, Refusal> {
+        let rules = self.needs(&self.config.github)?;
+        let token = headers
+            .authorization
+            .as_deref()
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or_else(|| Refusal::unknown_sender("this needs the token of a run"))?;
+        self.admit(token, rules).await
     }
 
     /// Refuses an upload because another request was quicker.

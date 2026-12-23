@@ -906,7 +906,7 @@ about 0.3 MB ([08](08-client-design.md) section 6.3).
 ### D-41 — Updates come from Depot, a service of our own on Cloudflare
 **Decided by the owner (2026-12-23):** the client no longer looks for updates on
 GitHub. They come from `depot.parties.app`, built on Workers, KV and R2 alone, with
-manifests kept in the cache for 15 minutes. A run on GitHub uploads into it. Releases go
+manifests kept in the cache for 15 minutes and never longer. A run on GitHub uploads into it. Releases go
 to the releases page of GitHub as well, for whoever finds the repository, but no
 client looks there. Channels are managed on a page behind Zero Trust, where
 a feature is deleted with all its files. Nothing brings a client of 1.x over.
@@ -921,6 +921,8 @@ a feature is deleted with all its files. Nothing brings a client of 1.x over.
 - The Worker is written in Rust, so that names, channels and manifests are judged by the very
   code the client judges them with (`parties-update`). JavaScript would have been
   smaller and closer to Cloudflare's examples, with a second copy of these rules.
+- After those 15 minutes nobody gets the old answer, also when Depot fails: it is an error then, and
+  a client keeps what it has. The other way is what Cloudflare does by itself.
 - R2 is the truth, and every answer comes from it. KV may show an old value for a minute, and two
   writes of one key can overtake each other there, so it only stands by for when R2 fails.
 

@@ -60,6 +60,21 @@ pub fn is_admin(path: &str) -> bool {
 /// The methods of an address that is only read.
 const READ: &str = "GET, HEAD";
 
+/// Whether `method` only reads.
+#[must_use]
+pub fn is_read(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD")
+}
+
+/// Whether a request is worked on to its end although whoever sent it is gone:
+/// a change, so that nothing is left half done, and the page for managing
+/// channels, because it may be the one that fetches the keys of Access while
+/// other requests wait for them.
+#[must_use]
+pub fn is_finished_anyway(method: &str, path: &str) -> bool {
+    !is_read(method) || is_admin(path)
+}
+
 /// What `method` and `path` ask for. `has_query` is whether anything comes
 /// after the path: no address of Depot has a query, and one would get past
 /// the cache, which keeps an answer for each.
@@ -71,7 +86,7 @@ pub fn route<'p>(method: &str, path: &'p str, has_query: bool) -> Result<Route<'
     if path.len() > MAX_PATH_LEN || has_query {
         return Err(Refusal::not_found());
     }
-    let reads = matches!(method, "GET" | "HEAD");
+    let reads = is_read(method);
     let read = |route| reads.then_some(route).ok_or(Refusal::method(READ));
     let read_or_put = |route, put| match method {
         "PUT" => Ok(put),
@@ -226,6 +241,25 @@ mod tests {
             assert_eq!(refused.status(), 405, "{method} {path}");
             let answer = refused.into_answer::<()>();
             assert_eq!(answer.header("Allow"), Some(allow), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn whoever_goes_away_leaves_nothing_half_done() {
+        for (method, path, is_finished) in [
+            ("GET", "/client/features", false),
+            ("HEAD", "/client/stable/manifest", false),
+            ("GET", "/administration", false),
+            ("GET", "/admin", true),
+            ("HEAD", "/admin", true),
+            ("PUT", "/client/stable/manifest", true),
+            ("DELETE", "/admin/channels/mixer", true),
+        ] {
+            assert_eq!(
+                is_finished_anyway(method, path),
+                is_finished,
+                "{method} {path}"
+            );
         }
     }
 }

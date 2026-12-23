@@ -23,7 +23,8 @@ enabled = true
 binding = "SHELF"
 bucket_name = "parties-depot"
 
-# The copies for reading. The namespace is made with the first deployment.
+# The copies for when R2 does not answer: nobody reads them while it does.
+# The namespace is made by hand, and its `id` goes under the binding.
 [[kv_namespaces]]
 binding = "COPIES"
 

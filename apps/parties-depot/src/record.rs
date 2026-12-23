@@ -110,8 +110,9 @@ pub enum Life {
     Deleted,
 }
 
-/// What has to follow a change of a channel and is not done yet. Whoever
-/// brings the same change again does this, and nothing else.
+/// What has to follow a change of a channel and is not done yet. The next try
+/// of the release workflow, or of the person who deletes, does this and
+/// nothing else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Owed {
     /// The copies in KV are to be made anew.

@@ -35,6 +35,15 @@ pub enum Stored {
     OtherDigest,
 }
 
+/// What a list says about an object beside its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detail {
+    /// Its size.
+    Size,
+    /// The summary as well. R2 then puts fewer objects into a part.
+    Summary,
+}
+
 /// An object in a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -42,7 +51,7 @@ pub struct Listed {
     pub key: String,
     /// Its size, in bytes.
     pub size: u64,
-    /// The summary it was written with.
+    /// The summary it was written with, where [`Detail::Summary`] is wanted.
     pub summary: Option<String>,
 }
 
@@ -100,6 +109,7 @@ pub trait Shelf {
         prefix: &str,
         from: Option<&str>,
         limit: u32,
+        detail: Detail,
     ) -> impl Future<Output = Result<Page, Trouble>>;
 
     /// Removes objects, at most [`MAX_LISTED`]. One that is not there is

@@ -2,7 +2,9 @@
 
 use crate::world::Trouble;
 
-/// How long an answer may be kept by a cache.
+/// How long an answer may be kept by a cache. After that nobody gets it any
+/// more: without `must-revalidate` Cloudflare would go on with the old answer
+/// for as long as the Worker fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keep {
     /// Not at all: answers to whoever writes, a file that is not published
@@ -29,9 +31,9 @@ impl Keep {
         match self {
             Self::Never => "no-store",
             Self::Private => "private, no-store",
-            Self::Briefly => "public, max-age=60",
-            Self::QuarterHour => "public, max-age=900",
-            Self::Day => "public, max-age=86400",
+            Self::Briefly => "public, max-age=60, must-revalidate",
+            Self::QuarterHour => "public, max-age=900, must-revalidate",
+            Self::Day => "public, max-age=86400, must-revalidate",
         }
     }
 }

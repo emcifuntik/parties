@@ -52,7 +52,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         console.error(`The Worker cannot be built. Missing:\n  ${tools.join('\n  ')}`);
         process.exit(1);
     }
+    // `worker-build` asks `cargo metadata` first, which writes a lock file that
+    // does not fit anew: after that `--locked` finds nothing wrong.
+    const metadata = ['metadata', '--locked', '--format-version', '1'];
+    const locked = spawnSync('cargo', metadata, { cwd: here, stdio: ['ignore', 'ignore', 'inherit'] });
+    if (locked.status !== 0) {
+        console.error('The Worker is built with what Cargo.lock says, and that could not be read.');
+        process.exit(1);
+    }
     const env = { ...process.env, WASM_BINDGEN_BIN: 'wasm-bindgen', ESBUILD_BIN: esbuild() };
-    const done = spawnSync('worker-build', ['--release', '--no-opt'], { cwd: here, env, stdio: 'inherit' });
+    // What comes after the two hyphens goes to `cargo build`.
+    const options = ['--release', '--no-opt', '--', '--locked'];
+    const done = spawnSync('worker-build', options, { cwd: here, env, stdio: 'inherit' });
     process.exit(done.status ?? 1);
 }

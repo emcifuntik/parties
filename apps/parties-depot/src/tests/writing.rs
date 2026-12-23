@@ -333,7 +333,10 @@ fn a_file_stays_published_when_its_release_is_not_listed_any_more() {
         let list = trial.get("/client/beta/releases.json");
         assert_eq!(list.text().contains(&name), is_listed);
         let got = trial.get(&format!("/client/beta/{name}"));
-        assert_eq!(got.header("Cache-Control"), "public, max-age=86400");
+        assert_eq!(
+            got.header("Cache-Control"),
+            "public, max-age=86400, must-revalidate"
+        );
         let refused = trial.upload("beta", &name, b"other");
         assert_eq!(refused.status, 409, "{refused:?}");
     }
@@ -485,4 +488,67 @@ fn the_share_of_a_release_is_raised_with_a_new_manifest() {
             .text()
             .contains("rollout 100\n")
     );
+}
+
+/// Every write of a request once done by R2 and reported as failed: whatever
+/// the answer is, what was there or what came is whole, and a second try is
+/// enough.
+#[test]
+fn a_write_that_was_done_and_reported_as_failed_harms_nothing() {
+    let name = package("2.0.1", WINDOWS);
+    let next = manifest(
+        "mixer",
+        "2.0.1",
+        2,
+        100,
+        packages("2.0.1", &[(WINDOWS, b"second")]),
+    );
+    for writes in 0..6 {
+        // A file in the place of another one that a publication had claimed.
+        let trial = Trial::new();
+        trial.upload("mixer", &name, b"first");
+        let first = packages("2.0.1", &[(WINDOWS, b"first")]);
+        trial.world.fails.replace(vec![(Call::Write, 1)]);
+        let half = trial.publish(&manifest("mixer", "2.0.1", 1, 100, first));
+        assert_eq!(half.status, 503);
+        trial.world.fails.take();
+        trial.world.stutters.set(Some(writes));
+        let uploaded = trial.upload("mixer", &name, b"second");
+        assert_eq!(uploaded.status, 200, "{writes}: {uploaded:?}");
+        assert_eq!(trial.get(&address()).text(), "second", "{writes}");
+        assert_eq!(trial.world.keys("files/mixer/0/bytes/").len(), 1);
+
+        trial.world.stutters.set(Some(writes));
+        let published = trial.publish(&next);
+        assert_eq!(published.status, 201, "{writes}: {published:?}");
+        assert!(published.text().contains("usually at once"), "{writes}");
+        assert_eq!(trial.get(&address()).text(), "second", "{writes}");
+
+        trial.world.stutters.set(Some(writes));
+        assert_eq!(trial.delete("mixer").status, 200, "{writes}");
+        assert_eq!(trial.get(&address()).status, 410, "{writes}");
+        assert_eq!(trial.world.keys("files/mixer/"), Vec::<String>::new());
+        trial.world.stutters.set(None);
+        let page = trial.world.keys("channels/");
+        assert_eq!(page, ["channels/mixer"]);
+        let mark = finish(crate::world::Shelf::read(&trial.world, "channels/mixer"));
+        let mark = mark.expect("read").expect("there").bytes;
+        let mark: serde_json::Value = serde_json::from_slice(&mark).expect("JSON");
+        assert_eq!(mark["owed"], json!({"copies": false, "cache": false}));
+    }
+}
+
+#[test]
+fn a_new_file_stays_when_nobody_can_say_whether_it_was_written() {
+    let trial = Trial::new();
+    let name = package("2.0.1", WINDOWS);
+    trial.upload("mixer", &name, b"first");
+    // The record is written, that is reported as failed, and then R2 does not
+    // read either.
+    trial.world.stutters.set(Some(0));
+    trial.world.fails.replace(vec![(Call::Read, 2)]);
+    assert_eq!(trial.upload("mixer", &name, b"second").status, 503);
+    trial.world.fails.take();
+    trial.world.stutters.set(None);
+    assert_eq!(trial.get(&address()).text(), "second");
 }

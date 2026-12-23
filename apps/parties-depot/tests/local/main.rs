@@ -208,7 +208,10 @@ fn a_published_file_stays_what_it_is() {
     assert_eq!(upload(b"second"), 200);
     let got = depot().get(&path);
     assert_eq!(got.body, b"second");
-    assert_eq!(got.header("Cache-Control"), "public, max-age=86400");
+    assert_eq!(
+        got.header("Cache-Control"),
+        "public, max-age=86400, must-revalidate"
+    );
     assert_eq!(got.header("Parties-Sha256"), digest(b"second"));
     assert_eq!(got.header("ETag"), format!("\"{}\"", digest(b"second")));
     assert_eq!(got.header("Content-Length"), "6");
@@ -247,12 +250,12 @@ fn a_manifest_that_does_not_fit_is_refused() {
     assert_eq!(depot().get(path).body, sealed);
 }
 
-/// Sends a request line as it is: a client library would make another one of
-/// it.
-fn raw(line: &str) -> String {
+/// Sends a request line and headers as they are: a client library would make
+/// other ones of them.
+fn raw(line: &str, headers: &str) -> String {
     let host = depot().address.trim_start_matches("http://");
     let mut stream = TcpStream::connect(host).expect("connected");
-    let request = format!("{line} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    let request = format!("{line} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n");
     stream.write_all(request.as_bytes()).expect("sent");
     let mut answer = String::new();
     stream.read_to_string(&mut answer).expect("an answer");
@@ -281,7 +284,7 @@ fn odd_requests_get_small_plain_answers() {
         ("DELETE /client/odd/manifest", 405),
         ("OPTIONS /client/odd/manifest", 405),
     ] {
-        let answer = raw(line);
+        let answer = raw(line, "");
         let first = answer.lines().next().unwrap_or_default();
         let expected = format!("HTTP/1.1 {status} ");
         assert!(first.starts_with(&expected), "{line:.80}: {first}");
@@ -293,6 +296,20 @@ fn odd_requests_get_small_plain_answers() {
         assert!(headers.contains("cache-control: "), "{line:.80}");
         assert!(!headers.contains("set-cookie"), "{line:.80}");
         assert!(answer.len() < 1000, "{line:.80}: {answer}");
+    }
+    // What would get past the cache of Cloudflare does not get into the
+    // storage either, and does not reach the page any less.
+    for headers in ["Authorization: Bearer x\r\n", "Upgrade: websocket\r\n"] {
+        for (line, status) in [
+            ("GET /client/features", 400),
+            ("HEAD /client/odd/manifest", 400),
+            ("GET /admin", 401),
+        ] {
+            let answer = raw(line, headers);
+            let expected = format!("HTTP/1.1 {status} ");
+            assert!(answer.starts_with(&expected), "{line} {headers}: {answer}");
+            assert!(answer.to_ascii_lowercase().contains("no-store"), "{line}");
+        }
     }
     // No file of the feed is anything else than what it is over the network.
     let stable = channel("odd");

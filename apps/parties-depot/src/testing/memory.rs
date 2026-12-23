@@ -10,12 +10,16 @@ use sha2::{Digest as _, Sha256};
 
 use super::{Got, ISSUER, NOW, TEAM};
 use crate::world::{
-    Copies, Listed, Outside, Page, RsaKey, Shelf, Small, Stored, Trouble, When, World,
+    Copies, Detail, Listed, Outside, Page, RsaKey, Shelf, Small, Stored, Trouble, When, World,
 };
 
 /// How long a place on the network reads the copy before the last one, in
 /// seconds: what KV says of itself.
 pub const KV_LAG: u64 = 60;
+
+/// The most objects in a part of a list with summaries, as the local runtime
+/// has it.
+const MAX_SUMMARIES: usize = 100;
 
 /// A copy as it was before it was changed, and when that was.
 struct Before {
@@ -55,13 +59,16 @@ pub struct Memory {
     pub copies: RefCell<BTreeMap<String, Vec<u8>>>,
     /// What is still read of the copies that were changed a moment ago.
     lagging: RefCell<BTreeMap<String, Before>>,
-    /// What the cache has, by its path, and until when.
+    /// What the cache has, by its path, and until when it is fresh.
     cached: RefCell<BTreeMap<String, (Got, u64)>>,
     pub purged: RefCell<Vec<String>>,
     pub lines: RefCell<Vec<String>>,
     pub calls: RefCell<Vec<Call>>,
     /// Which calls fail from now on, and after how many that work.
     pub fails: RefCell<Vec<(Call, usize)>>,
+    /// After how many writes R2 does one and says that it failed. The
+    /// platform tries once more, and then the condition does not hold.
+    pub stutters: Cell<Option<usize>>,
     pub now: Cell<u64>,
     counter: Cell<u64>,
 }
@@ -106,6 +113,15 @@ impl Memory {
         calls.iter().filter(|one| **one == call).count()
     }
 
+    /// What the cache has under `path` although its time is over, for when the
+    /// Worker fails. `must-revalidate` forbids it.
+    pub fn stale(&self, path: &str) -> Option<Got> {
+        let cached = self.cached.borrow();
+        let (got, _) = cached.get(path)?;
+        let is_forbidden = got.header("Cache-Control").contains("must-revalidate");
+        (!is_forbidden).then(|| got.clone())
+    }
+
     /// What the cache has under `path`.
     pub fn cached(&self, path: &str) -> Option<Got> {
         let cached = self.cached.borrow();
@@ -115,8 +131,8 @@ impl Memory {
 
     /// Keeps an answer as the cache does.
     pub fn cache(&self, path: &str, got: &Got) {
-        let kept = got.header("Cache-Control").strip_prefix("public, max-age=");
-        if let Some(kept) = kept {
+        let mut directives = got.header("Cache-Control").split(", ");
+        if let Some(kept) = directives.find_map(|one| one.strip_prefix("max-age=")) {
             let until = self.now() + kept.parse::<u64>().expect("seconds");
             let entry = (got.clone(), until);
             self.cached.borrow_mut().insert(path.to_owned(), entry);
@@ -199,7 +215,9 @@ impl Shelf for Memory {
             return Ok(None);
         }
         self.place(key, bytes, summary);
-        Ok(Some(etag_of(bytes)))
+        let left = self.stutters.get();
+        self.stutters.set(left.and_then(|left| left.checked_sub(1)));
+        Ok((left != Some(0)).then(|| etag_of(bytes)))
     }
 
     async fn store(&self, key: &str, body: Vec<u8>, sha256: &[u8; 32]) -> Result<Stored, Trouble> {
@@ -224,9 +242,21 @@ impl Shelf for Memory {
         Ok(objects.get(key).map(|object| object.bytes.clone()))
     }
 
-    async fn list(&self, prefix: &str, from: Option<&str>, limit: u32) -> Result<Page, Trouble> {
+    async fn list(
+        &self,
+        prefix: &str,
+        from: Option<&str>,
+        limit: u32,
+        detail: Detail,
+    ) -> Result<Page, Trouble> {
         self.called(Call::List).await?;
         assert!(limit <= crate::world::MAX_LISTED);
+        let has_summaries = detail == Detail::Summary;
+        let limit = if has_summaries {
+            MAX_SUMMARIES.min(limit as usize)
+        } else {
+            limit as usize
+        };
         let objects = self.objects.borrow();
         let mut rest = objects
             .iter()
@@ -235,10 +265,10 @@ impl Shelf for Memory {
         let listed = |(key, object): (&String, &Object)| Listed {
             key: key.clone(),
             size: object.bytes.len() as u64,
-            summary: Some(object.summary.clone()),
+            summary: has_summaries.then(|| object.summary.clone()),
         };
         Ok(Page {
-            objects: rest.by_ref().take(limit as usize).map(listed).collect(),
+            objects: rest.by_ref().take(limit).map(listed).collect(),
             next: rest.next().map(|(key, _)| key.clone()),
         })
     }
