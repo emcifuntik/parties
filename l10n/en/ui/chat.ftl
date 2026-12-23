@@ -131,3 +131,29 @@ chat-quoted-deleted = The message was deleted
 
 # In place of the text of a message that is only a file.
 chat-quoted-file = A file
+
+## A picture of a message: its menu, and the viewer that shows it large
+
+picture-menu-open = Open
+picture-menu-stop = Stop saving
+
+# The button that stops saving the picture. There is little room for it.
+picture-stop = Stop
+
+# Over a picture that is on its way, beside how far it is.
+picture-loading = Loading
+picture-not-loaded = The picture did not load
+picture-not-loaded-why = Check your connection, then try again.
+picture-not-shown = This picture cannot be shown here
+picture-not-shown-why = Save it and open it in another app.
+
+# Which picture of a message is shown: 2 of 5.
+# $number (Number) - its place among them
+# $count (Number) - how many the message has
+picture-count = { $number } of { $count }
+
+# Who sent a picture, and when.
+# $author (String) - who sent it
+# $day (String) - the day as the rule over the messages names it: "Today"
+# $time (String) - the time of day
+picture-sent = { $author } · { $day }, { $time }
