@@ -1,0 +1,7 @@
+/target/
+# What Gradle makes, and the library build.ps1 puts there for it.
+/host/.gradle/
+/host/build/
+/host/app/build/
+/host/app/src/main/jniLibs/
+/host/local.properties

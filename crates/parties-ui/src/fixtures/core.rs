@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use self::own_voice::{own_activity, set_muted, sync_own_activity};
 use self::{admin::AdminCore, middle::Middle};
 use super::{
     FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, chat as chats, crop_of,
@@ -18,10 +19,9 @@ use crate::{
         CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, JoinDialog,
         JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS,
         MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
-        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
-        RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StorageSettings,
-        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
-        VoiceBlockMenu,
+        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod, RoomId,
+        RoomMember, RoomRef, ShareKind, ShellState, StorageSettings, StreamSource, StreamView,
+        Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View, VoiceBlockMenu,
     },
     msg,
 };
@@ -81,7 +81,7 @@ impl FixtureCore {
                     state.center = CenterView::Room;
                 }
             }
-            Command::LeaveRoom => leave_room(state),
+            Command::LeaveRoom | Command::GiveUpRoom => leave_room(state),
             Command::ShowRoom => self.middle.show_room(state),
             Command::ShowChat => state.center = CenterView::Chat,
             Command::ShowLists => self.middle.show_lists(state),
@@ -144,14 +144,8 @@ impl FixtureCore {
                     inset.corner = corner;
                 }
             }
-            Command::ToggleMute => {
-                state.me.muted = !state.me.muted;
-                if !state.me.muted {
-                    // Speaking while deafened makes no sense: unmuting turns the sound back on.
-                    state.me.deafened = false;
-                }
-                sync_own_activity(state);
-            }
+            Command::ToggleMute => set_muted(state, !state.me.muted),
+            Command::SetMuted(muted) => set_muted(state, muted),
             Command::ToggleDeafen => {
                 state.me.deafened = !state.me.deafened;
                 sync_own_activity(state);
@@ -895,31 +889,6 @@ fn toggle_menu(state: &mut ShellState, menu: VoiceBlockMenu) {
     };
 }
 
-fn own_activity(state: &ShellState) -> RoomActivity {
-    if state.me.deafened {
-        RoomActivity::Deafened
-    } else if state.me.muted {
-        RoomActivity::Muted
-    } else {
-        RoomActivity::Listening
-    }
-}
-
-/// Copies the user's mute state to their entry in the room they are in.
-fn sync_own_activity(state: &mut ShellState) {
-    let activity = own_activity(state);
-    let user = state.me.user;
-    for member in state
-        .voice_rooms
-        .iter_mut()
-        .flat_map(|room| &mut room.members)
-    {
-        if member.user == user {
-            member.activity = activity;
-        }
-    }
-}
-
 fn set_own_status(state: &mut ShellState) {
     let status = match &state.me.room {
         Some(room) => msg::voice_in_room(&room.name),
@@ -1344,6 +1313,7 @@ mod admin;
 pub(crate) mod chat;
 mod lists;
 mod middle;
+mod own_voice;
 #[cfg(test)]
 mod tests;
 mod updates;

@@ -8,7 +8,10 @@
 //! ```
 //!
 //! It plays nothing but silence, and what the microphone picks up goes
-//! nowhere: the packets are counted and dropped.
+//! nowhere: the packets are counted and dropped. Not for Android, where the
+//! backend needs an activity.
+
+#![cfg(not(target_os = "android"))]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

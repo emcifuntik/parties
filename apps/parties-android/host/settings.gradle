@@ -1,0 +1,4 @@
+pluginManagement { repositories { google(); mavenCentral() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = 'parties-android'
+include ':app'

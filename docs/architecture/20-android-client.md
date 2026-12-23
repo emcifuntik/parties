@@ -1,0 +1,303 @@
+# 20 — The Android client
+
+> Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
+> **Steps 1 to 3 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md),
+> [spike 010](../spikes/010-android-connection.md)). No phone was tried. The client is `apps/parties-android`. It joined a party and
+> chatted in the layout of the desktop; since step 6 it has the phone layout, whose first run, joining and chat are still empty pages.
+> **Step 4, voice, works in the emulator** ([spike 011](../spikes/011-android-voice.md)) and is not done: the echo,
+> the earpiece and headsets need a phone. **Step 5, voice in the background, works in the emulator**
+> ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone.
+> **Step 6, the phone layout, works in the emulator as far as its pages are built** ([spike 014](../spikes/014-android-phone-layout.md)). "Run" is what was seen in the emulator of
+> Android 16, "checked" is the type checker alone,
+> "seen" is from our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
+
+## 1. In short
+
+- The engine builds for Android with its C code and without a change; 183 of its tests pass in the emulator, a real server among them.
+- lurq as published does not support Android. What it lacked is a shell for the system, not a renderer or a layout. We wrote it, and
+  lurq's author takes it as experimental (section 3); until it is merged we build on a fork.
+- Our window opens, draws, turns, comes back from the background and takes text and emoji from a software keyboard in the emulator, on a
+  patched lurq and winit.
+- The phone layout is one for both phones and belongs to the iOS work ([18](18-ios-client.md)).
+- Version one: voice, chat and watching streams. The camera comes after it, one's own screen after that.
+
+## 2. What the workspace has for Android
+
+| Part | Today | Missing |
+|---|---|---|
+| `parties-proto`, `-perm`, `-identity`, `-media`, `-l10n` | Checked | Nothing |
+| `parties-transport` | Checked. `ring` has assembly for this target (builds with the NDK); connections, media and trust run | Nothing seen so far. Wi-Fi to mobile data during a call: run, without a reconnect ([spike 012](../spikes/012-android-voice-in-the-background.md)) |
+| `parties-store` | Checked; SQLite is bundled. `OsKeystore` puts the identity key into a file sealed with a key of Android's Keystore, through `android-native-keyring-store`, a crate of the project we use on Windows and macOS; it reaches Java by itself. Run: a second start signs in with the identity of the first | The crate does not say when the system could not write the file (seen), so a full disk may lose a new identity key without a word. If its very first write fails, the next run finds a key without the file's configuration, and the keystore does not open until the application's data is cleared (read in its source) |
+| `parties-audio` | A backend of our own on AAudio, through the crate `ndk` (`device/aaudio_backend.rs`). Run: a room is heard and the microphone reaches it. The one of `cpal` asks for neither the voice preset nor the voice usage (seen), so the system's echo cancellation would stay off; `cpal` is not built for Android. Section 4. A telephone call interrupts a room and it comes back: run | AAudio's own count of underruns is not read; what our ring lacked is counted, as everywhere |
+| `parties-encdec` | Checked. AV1 and H.264 decode on the processor. The platform counts as `Other` (seen) | MediaCodec, decoding first. Without it a phone cannot show H.265, and AV1 on the processor costs battery |
+| `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
+| `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore and the sound are connected; the video is what the engine brings itself. The interface sounds (`cues`) are not played |
+| `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
+| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need, in a crate of its own: [18](18-ios-client.md) section 2 |
+| `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
+
+C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. All of it builds with NDK r30, for x86-64 and arm64.
+
+## 3. The window
+
+What lurq needs, from the trial and from its source:
+
+| Need | State |
+|---|---|
+| Start, surface taken and given back, safe area with the keyboard, fonts | Written in the trial in about 120 lines; run |
+| Fallback fonts for each script and for emoji | A list as `ios_fallback.rs` is one |
+| Text input | Written in the trial in 214 lines; run. `GameActivity` keeps the text of the input and hands it over whole; the shell compares and applies it. On iOS the same task took 1816 lines. Not there: the underline of a word being composed, and the bar with "copy" and "paste" |
+| Emoji | Written in the trial in 350 lines; run. The system's font keeps them in a format lurq does not draw |
+| Clipboard, links, haptics, the settings of the system, files and photos | Not written; each is a call into Java |
+| The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. The patch is not carried: the Back key goes to the application, and where Android ends the activity we close the window ourselves and then end the process (section 4; run) |
+| Pictures of a hardware decoder without a copy | lurq shares textures by handle on Windows and Apple only (seen). Through memory it works on every system; an `AHardwareBuffer` in Vulkan comes after it |
+| Screen readers | Nothing in lurq for Android, as on iOS |
+
+The choices:
+
+| Choice | Costs | Judgement |
+|---|---|---|
+| **An Android shell in lurq**, written by us, carried as a patch at first and offered upstream | About 700 lines so far, and 30 in winit; the clipboard, links, haptics and files are still to come. Every new lurq is tried by us until its author takes it | **Proposed.** One window for all systems, as `AGENTS.md` asks. The iOS shell shows that the toolkit allows for it |
+| Ask lurq's author for Android and wait | Nothing of ours, and no date | Worth asking at once, beside the first |
+| A window in Kotlin on top of the engine | Every screen a second time, with its own faults, for one system. It breaks the rule of one UI layer | Not needed: steps 1 and 2 showed that lurq can do it |
+
+The decision was to fall after step 2: a window that opens, comes back from the background and takes Cyrillic from a software keyboard.
+The emulator shows all three. **Decided by the owner (2026-12-23): the support goes to lurq as pull requests**, so the first choice it
+is. lurq's author reviewed them the same day and takes Android, as experimental ([his
+answer](https://github.com/ivanzaida/lurq/pull/429)).
+
+| Pull request to lurq, opened on 2026-12-23 | What it has |
+|---|---|
+| ivanzaida/lurq#428: emoji kept as graphs of shapes | For every system, with tests; it stands by itself |
+| ivanzaida/lurq#429: a window in an activity of Android, **merged on 2026-12-23** | Start, surface, safe area, fonts, a page of documentation, and lurq's phone demo as a Gradle project |
+| ivanzaida/lurq#430: typing | The software keyboard; on top of the second |
+
+winit is changed by others already: pull requests are open there for the end of the activity (rust-windowing/winit#4752), the text
+of the keyboard (rust-windowing/winit#4736) and its action key (rust-windowing/winit#4801), for the next version and not for 0.30. Until
+then "Send" on the keyboard does nothing, and an application has to close its window itself when the system ends its activity, as ours does. Typing itself does not wait for
+winit.
+
+## 4. How it is put together
+
+```text
+apps/parties-android/
+  src/        the library: `android_main`, PlatformServices of Android
+  host/       the Gradle project: manifest, activity, `CallAudio.java`, `CallService.java`, `Permissions.java`
+  build.ps1   builds the library and puts it where Gradle packs it; with `-Lint` it lints it
+crates/parties-audio/src/device/          `aaudio_backend.rs`, the streams; `call.rs`, the rules of a call
+crates/parties-encdec/src/backends/       MediaCodec (not written)
+l10n/en/android.ftl                       the texts of the notification
+```
+
+To build it, with `ANDROID_NDK_HOME` naming NDK r30, and Java and the SDK of section 7 for Gradle 8.13:
+
+```powershell
+pwsh apps/parties-android/build.ps1 -Target x86_64-linux-android   # the emulator; without -Target an arm64 phone
+cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/outputs/apk/debug/app-debug.apk
+```
+
+- **It is a workspace of its own, on our fork of lurq.** Its `Cargo.toml` replaces lurq with one commit of
+  `emcifuntik/lurq`, which holds the three pull requests of section 3, until lurq has them (the owner, 2026-12-23). A patch counts for a
+  whole workspace, so inside the main one Windows and macOS would be built on the fork too. The price is a second `Cargo.lock`, which has
+  to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
+  Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-store` or `parties-ui`, whose code for Android is compiled
+  nowhere else (of those three it finds what does not compile, and no lint); GitHub's workflows do not know it yet.
+- **The start and the end.** `android_main` opens the keystore, makes `client.sqlite` in the application's own directory
+  (`internal_data_path`), starts the engine and opens the window; when the window's loop returns, it stops the engine. A start that fails
+  is a line in `logcat` (tag `RustStdoutStderr`) and ends the activity.
+- **The engine belongs to the run of the activity, and the process ends with it** (run). winit 0.30 makes one window in a
+  process and does not leave its loop when the system ends the activity, both from spike 003; here is what stands in for that:
+  1. `MainActivity.onDestroy` tells the library to close its window. That works without a surface, and is remembered when there is no
+     window yet.
+  2. The window's loop ends, the room is left, the engine stops, and `android_main` returns, for which the main thread waits. Leaving and
+     stopping have three seconds at most (`STOP`, `RUNTIME_SHUTDOWN` in `src/client.rs`); Android calls an application hung after five.
+  3. The service and its notification go, and the activity ends its own process. The next start is a new one.
+
+  **What it costs: closing the application ends the call**, by swiping it away or because the system took the activity; a call goes on
+  behind another application and behind a locked screen. A start in the very moment the old process ends may be lost with it, and the user
+  taps again (assumed). Where the system puts a second activity into the process before it destroys the first, the first is told to end
+  and waited for, three seconds at most; then the second ends, with a line in `logcat`, and the process with it (not tried).
+- **Nothing is backed up.** The key that seals the identity stays on the phone, so a copy of the data could not be opened on another one:
+  `allowBackup="false"`, and rules that exclude everything for the move to a new phone, which that attribute does not stop on
+  the phones of some makers from Android 12 on (read in Android's documentation, not tried).
+- **The manifest asks for `INTERNET`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`** and what a call in the background needs (below). The third is
+  granted with the installation; without it the mode of the phone and the speakerphone do not change (read in Android's `AudioService`). `BLUETOOTH_CONNECT` is not asked for:
+  neither the documentation nor the annotations of the calls we make name it (seen in the sources and the annotations of platform 36), but
+  no Bluetooth device was tried. The microphone is not required, so that a device without one can install the client. AndroidX adds one more to the package, `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which the
+  application declares for itself and which gives it nothing of the system's.
+- **Not connected yet:** the time zone and the language of the phone. The window is in English until the user chooses another language,
+  and shows times in UTC. The picture cache on disk is off: pictures are fetched again after each start.
+- **The window lies under the bars of the system on every version.** From Android 15 on the system wants that; for the earlier ones the
+  activity asks for it and the bars are transparent, or the safe area of lurq would count them a second time (run on Android 16
+  only).
+
+### The phone layout
+
+Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) and run in the emulator of Android 16
+([spike 014](../spikes/014-android-phone-layout.md)). **Not tried: the keyboard in this layout, a stream, a phone.**
+
+- **The window has the form of a phone** (`Form::Phone`): `PhoneShell`, the texts at its sizes, and no second window. The safe area, the
+  keyboard and the size of a turned phone come from lurq; nothing of the layout is Android's.
+- **Back goes to the pages first**: a press closes a sheet, a page, or leads to the tab "Parties". winit gives it as the key
+  `BrowserBack` and answers the system that it was used, whatever comes of it (seen, `platform_impl/android/mod.rs` of 0.30.13), so the
+  system does nothing by itself. A press that finds nothing to go back to is told to the host (`StartOptions::on_back`).
+- **From the first page Back leaves the screen as the Home button does** (`MainActivity.toBackground`, `moveTaskToBack`): the activity does
+  not end, and a call goes on. A finger from the edge that lurq takes for a way back does not do it; with the gestures of the
+  system such a finger is the system's Back, and comes as the key (run).
+- **A key that is held is one step.** Android repeats it, and lurq does not tell a repeat from a press, so the activity drops the repeats (run).
+- **While the keyboard is up Back sends it away** (run in spike 003 with the inputs of the trial), and the system gives us no key for it
+  (assumed). Should one reach the window all the same, the layout sends the keyboard away and moves no page.
+- **The icons in the bars are light for good**, set in the theme of the activity: all eight lights of the window are dark. That theme is a
+  dark one too, so the window is not white before it is drawn when the phone itself is in light mode. A stream that fills the
+  phone does not hide the bars; over a white picture their icons are hard to read (assumed).
+- **The size of text chosen in the system is not followed yet** (run): the shared layout has one size for each role.
+- **What the phone cannot do is not offered.** The layout has no control for the camera, for sharing the screen or for choosing a file. It
+  shows what is only of use once copied, a join code and the address of a party, where `copies_texts` says so, and here it says no.
+
+### Voice
+
+Built for x86-64 and arm64. Run in the emulator of Android 16 ([spike 011](../spikes/011-android-voice.md)): the dialog of the permission, a
+refusal, sound both ways, the mode of the phone, leaving and joining again. **Not tried: whether people understand each other, the echo, the
+earpiece and any headset, a change between them, a phone, another version of Android.** The emulator showed no echo cancellation at work.
+
+| Part | Where | What |
+|---|---|---|
+| Streams | `parties-audio`, `device/aaudio_backend.rs` | Microphone with the preset `VoiceCommunication`, playback with the usage `VoiceCommunication` and the content `Speech`; 48 kHz, 32-bit float, shared, low latency, playback with a buffer of two bursts. A stream AAudio disconnects, as it does when the route changes, is opened again at the next look, once a second; also one that was disconnected before it started, because the route moves some time after it was asked for |
+| The rules of a call | `parties-audio`, `device/call.rs` | When a call begins and ends, the list of devices, the default one. Without a system, so tested on every platform |
+| What the system does | `host/`, `CallAudio.java`, called through `src/call_audio.rs` | The mode of the phone, the audio focus, the devices, the permission |
+
+- **A call begins with the first open stream and ends a second after the last**: `MODE_IN_COMMUNICATION` in between, `MODE_NORMAL` after it.
+  A stream is closed before it is opened again, and a call that ended there would move the route and break the new stream. The end gives
+  back what we asked for; if another application is in a call, the system returns to its mode by itself (read in Android's `AudioService`,
+  versions 10 and 12). The microphone is open only while something needs it, as on the desktop.
+- **The devices** are what the system offers for calls. A headset has the name the system knows it by; the phone's own are "Speaker",
+  "Earpiece" and "Wired headset" in every language, because the backend does not know the language of the window. The list of microphones
+  has one entry, "Microphone": the system takes the one that goes with the route.
+- **The default** is a headset, the one in use before any other, then Bluetooth, wired, USB, hearing aid; without one the loudspeaker. The
+  earpiece is used only when the user chooses it.
+- **A device is told from others by its kind and its name, and saved by its name alone**, as on the desktop: after a new start the first
+  device of that name is taken. The address of a Bluetooth headset would tell two of the same name apart; it is left out because
+  identifiers go to the log. Two such headsets are one entry.
+- **Android 10 and 11 have no Bluetooth in a call.** There the only switch is the speakerphone: the loudspeaker, or else the wired or USB
+  headset, or else the earpiece. From Android 12 on the application chooses the device, Bluetooth among them.
+- **The microphone is asked for with the first room**, by the dialog of the system, once in a run of the program. Playback works
+  meanwhile and after a refusal. The client looks again every second, so a permission given later in the settings of the system works
+  without a new start.
+- **Cancelling the echo is left to the system**, which the preset and the mode of the phone ask for it. Our own canceller is off and can be
+  turned on.
+
+### Voice in the background
+
+Run in the emulator of Android 16 ([spike 012](../spikes/012-android-voice-in-the-background.md)): the service, the notification and its
+buttons, a locked screen in deep sleep, a phone call, Wi-Fi to mobile data, the server away and back, the application swiped away and opened
+again. **Not tried: a phone, an hour, the battery, another version of Android, another application that takes the sound.**
+
+| Part | Where | What |
+|---|---|---|
+| Which room it is | `src/call.rs`, `src/call_watch.rs` | From the state of the engine: the room of the session that has the microphone, its party, whether the user is muted, whether the server is away. A task waits for changes and tells Java only of a change of what is shown |
+| The buttons | `src/orders.rs` | "Mute" or "Unmute" and "Leave" become `Command`s, carried out by that task, because the thread of the window sleeps in the background. At most `MAX_WAITING_ORDERS` presses wait |
+| The service and the notification | `host/`, `CallService.java`, through `src/call_notification.rs` | A foreground service that nobody else can start |
+| The questions for permissions | `host/`, `Permissions.java` | Both in one go, never two dialogs at once |
+| Interruptions | `parties-audio`, `device/call.rs`; what Android says of it in `src/call_state.rs` | Below |
+
+- **The service follows the user's room, not the streams**: a user who is muted has no microphone open, and a room whose server is away has no
+  stream at all. It starts with the room, while the window is in front, and stops when the room is left; a move straight
+  into a room of another party keeps it. While the session comes
+  back by itself the notification says "Reconnecting…".
+- **Its type is `microphone`** once the microphone is allowed, `mediaPlayback` before that, after a refusal and on Android 10, which has no type
+  for the microphone. Android 14 gives the first only while the application is in front (read): the type is asked for again when
+  the user has answered the question and when the window comes back. If the system refuses the service, that is a line in `logcat`, and the call
+  goes on for as long as Android lets it.
+- **A partial wake lock** keeps the processor awake while the service runs.
+- **The notification** is silent, names the room and the party, each at most `MAX_NAME_CHARS` characters, and opens the window. A locked screen
+  that hides private content shows "In a voice room" without the names. A user whom a moderator muted gets no "Unmute", which would do nothing.
+  From Android 13 on it needs a permission, asked for with the first room; without it all but the notification works (read).
+- **"Leave" while the server is away gives up the session of the room**, and no other that is away too (`Command::GiveUpRoom`): the server cannot be told, and the session would
+  come back into the room.
+- **A telephone call interrupts the room.** While another application has the audio focus for a time, or the phone is in the mode of a
+  telephone call, both streams are closed and the window says "Paused during a phone call"; they come back by themselves. It is looked at once
+  a second, and each look lets the call run on (`INTERRUPTED_LINGERS`), so the focus, the mode and the device are not given back meanwhile:
+  the end of the interruption would not be heard of. If it never ends, the room stays silent until the user leaves it. The text is the same when
+  it was not a telephone but, say, an assistant: the system does not say who took the focus.
+- **The focus lost for good does not end the room**, nor does a refusal: the user entered the room and hears it beside what plays. After such a
+  loss Android gives no word of an end (read), so waiting for one would silence the room for ever. What may go on more quietly goes on as it is.
+- **The permissions** for it, all given with the installation but the last: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`,
+  `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK`, `POST_NOTIFICATIONS`.
+
+What it is to become:
+
+- **Outside a voice room the system stops the application** some time after it left the screen, as on an iPhone. Messages then wait
+  until it is opened. Push notifications take a relay run by the project (question Q4) and are not in version one.
+- **The host stays thin**: Java only where the system wants Java. The rules are in Rust.
+- **`parties://`** is an intent filter. The camera asks for a permission when first used, as the microphone does, not at the start.
+
+## 5. Steps
+
+Each ends in something to look at, and a step starts when the one before was shown.
+
+| # | Step | Shown by | Needs from the owner |
+|---|---|---|---|
+| 1 | **Done 2026-12-23. First window.** NDK, Gradle project, library; the window with our theme and fixtures, away and back, turned | Pictures from an emulator that runs without a window and without sound; spike 003 goes on | The tools of section 7 |
+| 2 | **Done 2026-12-23 in the emulator, not on a phone. Typing.** The software keyboard: Latin, Cyrillic, emoji, corrections, the input above the keyboard | A recording from the emulator, then a phone. **Here the choice of section 3 is made** | A phone, or word that the emulator will do |
+| 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 010](../spikes/010-android-connection.md) | — |
+| 4 | **Works in the emulator, 2026-12-23; not done before a phone was tried. Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | A phone |
+| 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
+| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before chat, the first run and "You" are there and the keyboard was tried. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
+| 7 | **Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | — |
+| 8 | **Being a good application**: files and photos, clipboard, links, notifications in a call | A checklist gone through on the phone | — |
+| 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |
+| 10 | After version one: the camera, then the screen with MediaProjection | A picture on another client | Leave for camera and screen |
+
+## 6. How it reaches people
+
+Read on Google's pages on 2026-12-23:
+
+| Rule | For us |
+|---|---|
+| Google asks for verified developers since 2026-09-30, at first only where an application comes from a participating shop in Brazil, Indonesia, Singapore or Thailand, and "globally for all apps on certified Android devices in 2027". The full account costs 25 US dollars and wants an identity checked. Applications of others then take a one-time setup by the user, with a day of waiting | An APK from our page is not touched by it today, as we read it. During 2027 it needs a verified account all the same, so the account is not a question of Google Play alone |
+| Google Play: new applications target Android 16 (API 36) | We target 36 from the start |
+| Google Play: a new personal account needs a closed test with 12 testers for 14 days before the first release | Two weeks to plan for. An account of an organisation is not named there |
+| Google Play: 64-bit code must work with memory pages of 16 KB | The NDK does so by itself since r28; the libraries we take ready-made are to be checked |
+| Google Play reviews each type of foreground service | `microphone` for the call, `mediaPlayback` for who only listens; both are to be declared |
+
+The key that signs an APK can never change without every user installing anew. It is made once, by the owner, and kept like the release
+key. Client and server are one release (D-42): the APK becomes one more file of it once the owner agrees. An APK from our page is not
+updated by Android; whether the client asks Depot, as on Windows, or the user looks for himself is open. **Nothing of the release was
+changed.**
+
+## 7. Tools
+
+Here before: Android Studio with Java 21, the SDK with platform 36 and build tools, `adb`, the emulator with hardware acceleration,
+images of Android 16. Installed on 2026-12-23, for steps 1 and 2:
+
+| Tool | Size | From |
+|---|---|---|
+| NDK r30, the long-term version | 728 MB to download (read), 2.1 GB on the disk (measured) | Google |
+| Rust's targets `aarch64-linux-android` and `x86_64-linux-android` for 1.97.1 | 140 MB each on disk (measured on another toolchain) | rustup |
+| `GameActivity` and the plugin of Gradle, with what they need | Not known, assumed under 300 MB | Google's Maven repository |
+| A virtual device from the Android 16 image that is here | No download; some GB on the disk while it exists (assumed) | — |
+
+Later, before step 9: an image of the oldest Android we promise; the one of Android 9 that is here takes 2.8 GB on the disk (measured).
+
+## 8. Questions for the owner
+
+| # | Question | Proposed |
+|---|---|---|
+| 1 | May the tools of section 7 be installed, and the emulator started without a window and without sound? | **Answered 2026-12-23: yes.** Installed the same day |
+| 2 | Is there an Android phone for trials, and which? | Needed at step 4 at the latest: an emulator says nothing about echo, touch or battery |
+| 3 | The oldest Android | Android 10 (API 29): 96.6 % of the devices (read, October 2026). Android 8 would add 2.6 % |
+| 4 | The way to people | An APK in the release first, Google Play after it |
+| 5 | What version one can do with pictures | Watch only, as on the iPhone |
+| 6 | May lurq's author be asked about Android, and may our shell be offered to him? | **Answered 2026-12-23: yes, as pull requests** |
+| 7 | What do we build on until lurq and winit have released it? | **Answered 2026-12-23: our fork of lurq, by commit, until lurq has the support itself.** The patch of winit is not taken: with the Back key given to the application the activity does not end that way, and where Android ends it the window is closed from our side |
+
+## 9. Risks
+
+| Risk | Answer |
+|---|---|
+| lurq cannot be made to run well at a sensible price | Steps 1 and 2 come first and are small; the engine loses nothing by it |
+| We alone keep Android alive in lurq | Offered upstream early; until then each new lurq is tried on the emulator before we take it |
+| Makers of phones end applications in the background, a service or not | Step 5 on a real phone; more than one maker before a release |
+| The system's echo cancellation differs from phone to phone | Our own canceller is there and can be turned on; judged by ear in step 4 |
+| `GameActivity` writes the text of every input to the log of the system (run: a join code stood there), so recovery phrases too. Only the application itself and a computer on the USB cable can read it there | Before step 9: the shrinker of the Android build takes those calls out, and a trial shows that the log is clean |
+| `unsafe` and Java bridges spread through the client | They live in `apps/parties-android` and the platform crates, behind safe interfaces |

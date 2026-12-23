@@ -1,0 +1,20 @@
+### What the Android client says outside of its window: the notification of
+### the voice room the user is in.
+###
+### How these files work: docs/architecture/16-translation.md.
+
+## The notification
+##
+## Its title is the name of the voice room, and its text the name of the
+## party.
+
+# The text in place of the party's name while the connection is lost.
+call-reconnecting = Reconnecting…
+# The buttons. They have little room.
+call-mute = Mute
+call-unmute = Unmute
+call-leave = Leave
+# In place of both names on a locked screen that hides what is private.
+call-hidden = In a voice room
+# The name of this kind of notification in the settings of Android.
+call-channel = Voice room

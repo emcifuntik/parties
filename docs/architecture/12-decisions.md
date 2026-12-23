@@ -1014,6 +1014,27 @@ on one screen. The screens are drawn in Mazok, in `design/parties-phone.mazok`.
 
 The other questions of [18](18-ios-client.md) section 6 are open.
 
+### D-45 — An Android client
+**Decided by the owner (2026-12-23):** there will be a client for Android, beside the ones for iOS and Linux. This changes the
+non-goals of [02](02-target-architecture.md) section 1.
+
+**Decided by the owner (2026-12-23):** the window stays lurq's, and the support of Android that it lacks goes to lurq as pull requests.
+
+**Decided by the owner (2026-12-23):** until lurq has that support, the Android client is built on our fork of lurq, pinned to a
+commit. The other clients stay on the lurq of crates.io, so `apps/parties-android` is a workspace of its own.
+
+**Proposed, and not agreed yet:** voice, chat and watching streams in version one; Android 10 and later; an APK in the release before
+Google Play. Steps, reasons and questions are in [20](20-android-client.md).
+
+**State:** the engine builds for Android, and the window runs in an emulator on a patched lurq and winit
+([spike 003](../spikes/003-lurq-on-android.md)). It takes text from a software keyboard there; no phone was tried.
+`apps/parties-android` puts the engine, the keystore and the window together: in the emulator it joins a party and chats
+([spike 010](../spikes/010-android-connection.md)). It has the phone layout of D-43, some pages of which are still empty
+([spike 014](../spikes/014-android-phone-layout.md)). Voice works there both ways
+([spike 011](../spikes/011-android-voice.md)); the echo and headsets need a phone. A call goes on in the background there
+([spike 012](../spikes/012-android-voice-in-the-background.md)).
+**Costs:** lurq does not support Android, so its shell there is ours to write, and to keep until lurq has taken it.
+
 ### D-46 — One font in every client, built in
 **Decided by the owner (2026-12-23):** Inter for titles and text in all clients, built into the program. Asked about
 the codes, the owner decided the same day that Geist Mono stays for codes and fingerprints and is built in too.
@@ -1043,7 +1064,7 @@ the codes, the owner decided the same day that Geist Mono stays for codes and fi
 | Q2 | How many people will work on this, and with how much Rust experience? | Turns phase sizes into dates and decides which phases run in parallel |
 | Q3 | Answered 2026-11-10: the UI is built with lurq (D-04). Texture import on Metal and an iOS shell are in lurq 0.85. Open in its place: who adds accessibility to lurq, and when? | These sit on the critical path of video, iOS and a public launch |
 | Q4 | Are optional project-run services acceptable (push relay, server directory, join-link landing page)? | Without a relay there is no mobile push |
-| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
+| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? Answered for Android 2026-12-23: yes (D-45) | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
 | Q6 | Is end-to-end media encryption required at launch? | D-11; a large scope change |
 | Q7 | Should the launch client stay connected to several servers at once? | D-14; affects the main navigation design |
 | Q8 | Should the interim hardening of the 1.4 server be done now? | Answered 2026-11-10: yes for the two critical findings (F1, F2), done as protocol 1.5. The rest of [04](04-connection-security.md) section 13 is still open |

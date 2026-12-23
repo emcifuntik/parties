@@ -620,6 +620,7 @@ Platform specifics:
 | Windows | WASAPI shared mode | Software chain (decision D-16): AEC3 through a port to Rust (decision D-32), RNNoise, the gain above |
 | macOS | CoreAudio | Software chain by default; the system voice-processing unit as an option |
 | iOS | `AVAudioSession` (play-and-record, voice chat mode) owned by the Swift host; the voice-processing I/O unit | The system unit. It is far better than a software canceller on a phone speaker and cheaper on battery |
+| Android | AAudio for a call, a backend of our own (`parties_audio::device::aaudio_backend`, on Android alone); the mode, the device and the permission through Java (`device::call`). Run in an emulator, not on a phone: [20](20-android-client.md) section 4 | The one of the system, which the voice preset asks for; the software canceller can be turned on |
 
 macOS wakes ordinary threads together to save power, whatever their
 priority or quality of service. Measured on a machine of GitHub (Intel,
@@ -2063,8 +2064,10 @@ visible only to `parties-ui` and the shells.
 three panels of the desktop, and `PhoneShell` (`components/phone/`), one page
 at a time over four tabs. Both take the same `ShellModel`, so a phone has the
 state, the commands and the rules of the layers of the desktop; the root is
-chosen by the shell that opens the window, with the sizes of its texts
-(`theme::install` or `theme::install_for_phone`). What only a phone has, the
+chosen by the shell that opens the window (`StartOptions::form`), and with it
+the sizes of its texts. A phone's window opens no other for a popped-out
+stream, and tells its host of a "back" by a key that found nothing to go back
+to (`StartOptions::on_back`). What only a phone has, the
 chosen tab and the pages of each, is view state of its root. One module,
 `phone/places.rs`, says which view of the state every page is, in both
 directions; no page sends `ShowView`, `ShowRoom`, `ShowChat` or `ShowLists`

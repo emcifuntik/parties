@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- Voice. The microphone is asked for when it is first used; the second is given with the installation, and is for the
+       mode of a call and the choice of its device. A phone or a tablet without a microphone can still listen. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+  <!-- A voice room that goes on in the background: a service in the foreground, with a type for the microphone and, for
+       who only listens, one for what is played; the processor that stays awake for it while the screen is off; and its
+       notification, which is asked for with the first room and is all that is missing when the user says no. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- No backup and no copy to another phone: the identity key is sealed with a key that stays on this one, so a copy
+       could not be opened there.
+       Without `enableOnBackInvokedCallback="false"` Android 16 ends the activity on Back and gives the window no key. -->
+  <application
+    android:label="Parties"
+    android:theme="@style/Parties"
+    android:allowBackup="false"
+    android:dataExtractionRules="@xml/data_extraction_rules"
+    android:enableOnBackInvokedCallback="false">
+    <!-- Every change of the configuration there is, all taken by the window itself. For one that is not named the
+         system ends the activity and starts another in the same process, which winit 0.30 does not survive:
+         docs/spikes/003-lurq-on-android.md. -->
+    <activity
+      android:name=".MainActivity"
+      android:exported="true"
+      android:launchMode="singleTask"
+      android:windowSoftInputMode="adjustResize"
+      android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|layoutDirection|colorMode|grammaticalGender|fontScale|fontWeightAdjustment|assetsPaths">
+      <meta-data android:name="android.app.lib_name" android:value="parties_android"/>
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <service
+      android:name=".CallService"
+      android:exported="false"
+      android:foregroundServiceType="microphone|mediaPlayback"/>
+  </application>
+</manifest>

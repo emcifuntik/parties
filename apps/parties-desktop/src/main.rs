@@ -387,6 +387,7 @@ fn run(options: Options) -> Result<(), String> {
         hold_shape: os::hold_shape(),
         #[cfg(feature = "mcp")]
         mcp,
+        ..StartOptions::default()
     };
     parties_ui::window::run_with(shell.model(), start);
 

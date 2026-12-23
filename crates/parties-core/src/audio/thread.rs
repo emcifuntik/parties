@@ -116,9 +116,9 @@ struct Dir {
 }
 
 impl Dir {
-    /// Only the word of the user is missing.
-    fn waits_for_the_user(&self) -> bool {
-        matches!(&self.problem, Some(DeviceProblem::Unavailable(error)) if error.is_permission())
+    /// What keeps the device from opening can go at any moment.
+    fn waits(&self) -> bool {
+        matches!(&self.problem, Some(DeviceProblem::Unavailable(error)) if error.may_pass())
     }
 }
 
@@ -874,10 +874,10 @@ impl Control {
         });
         // A ring the worker did not get is opened again in the next round.
         dir.applied = told.then_some(wish.clone());
-        // A microphone that waits for the word of the user is tried every
-        // second, and is one line in the log.
+        // A device that waits, for the word of the user or the end of a
+        // phone call, is tried every second, and is one line in the log.
         let dir = self.dir(direction);
-        if !(dir.waits_for_the_user() && dir.problem == before) {
+        if !(dir.waits() && dir.problem == before) {
             self.log_opened(direction, &wish, sample_rate);
         }
         self.publish(direction);
@@ -984,8 +984,8 @@ impl Control {
             }
         }
         for direction in [Direction::Capture, Direction::Playback] {
-            // The user may have let the program hear the microphone since.
-            if touched[direction as usize] || self.dir(direction).waits_for_the_user() {
+            // What the device waited for may have come since.
+            if touched[direction as usize] || self.dir(direction).waits() {
                 self.revisit(direction);
             }
         }

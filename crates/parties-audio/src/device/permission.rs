@@ -3,7 +3,8 @@
 //! macOS asks the user once, and until they agree a microphone opens like
 //! any other and gives silence: nothing in the stream tells a refusal from
 //! a quiet room. So the system is asked before the stream is opened.
-//! Elsewhere a microphone the program may not use does not open.
+//! Elsewhere a microphone the program may not use does not open. On Android
+//! the application asks ([`super::call::CallAudio::microphone`]).
 
 use super::DeviceError;
 

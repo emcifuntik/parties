@@ -133,7 +133,7 @@ Each feature gets a tier:
 | Management from the client | Yes | Yes | Channels and roles only | Launch | [07](07-server-management.md) |
 | Admin command line / query interface | API | ServerQuery | No | Launch | `partiesctl` |
 | One-command server install | — | Yes | Docker image | Launch | Keep; add packages and a Windows service |
-| Android client | Yes | Yes | No | Soon | The UI toolkit and core are chosen with this in mind |
+| Android client | Yes | Yes | No | Soon | Asked for on 2026-12-23 (D-45), planned in [20](20-android-client.md). The core is ready for it, the UI toolkit is not |
 | Linux desktop client | Yes | Yes | No | Soon | Mostly capture and audio backends |
 | Push notifications on mobile | Yes | Yes | No | Soon | Needs a relay, section 9 |
 | Bots and webhooks | Yes | Plugins, ServerQuery | No | Soon | A bot is a headless client with a role; publish the protocol |

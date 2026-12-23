@@ -9,11 +9,12 @@ publish.workspace = true
 
 # A platform crate may declare its own lint table to allow `unsafe`
 # (docs/architecture/02-target-architecture.md section 2, principle 5). This
-# one does, for three modules: the capture of the system's sound calls WASAPI
+# one does, for these modules: the capture of the system's sound calls WASAPI
 # and ScreenCaptureKit directly (`src/system_capture/windows.rs`, `macos.rs`),
-# as no dependency wraps either, and on macOS the audio worker asks for real time
+# as no dependency wraps either; on macOS the audio worker asks for real time
 # (`src/priority.rs`) and the user is asked for the microphone
-# (`src/device/permission.rs`). The table is the workspace table with `unsafe_code` lowered from
+# (`src/device/permission.rs`); and on Android the callbacks get the samples
+# of AAudio as a pointer (`src/device/aaudio_backend.rs`). The table is the workspace table with `unsafe_code` lowered from
 # `forbid` to `deny`, because a `forbid` cannot be lifted for one module.
 # Those modules alone allow `unsafe_code`; every block in them has a
 # `SAFETY:` comment that states the invariant, and
@@ -54,8 +55,6 @@ nnnoiseless = { version = "0.5", default-features = false }
 # (AEC3) is the one of `aec3.rs`. BSD-3-Clause, like the C++ it is a port
 # of; Rust only, so nothing but the Rust toolchain builds it.
 sonora = { version = "0.3", optional = true }
-# Audio devices: WASAPI on Windows, CoreAudio on Apple systems.
-cpal = "0.18"
 # The lock-free single-producer single-consumer ring buffer between a device
 # callback and the audio worker.
 rtrb = "0.4"
@@ -64,6 +63,19 @@ rtrb = "0.4"
 thread-priority = "3"
 # Typed errors (docs/architecture/02-target-architecture.md section 7).
 thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# Audio devices: WASAPI on Windows, CoreAudio on Apple systems. Its backend for
+# Android asks for neither the voice preset nor the voice usage, which the
+# echo cancellation of the system needs.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = "0.18"
+
+# AAudio, for the devices of Android (`src/device/aaudio_backend.rs`). Presets
+# and usages came with API level 28. (MIT OR Apache-2.0)
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-28"] }
+# A stream that does not close is a line in the log. (MIT)
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 # The Mach calls of a thread of real time (`src/priority.rs`).
 # (BSD-2-Clause OR MIT OR Apache-2.0; `cpal` brings it.)

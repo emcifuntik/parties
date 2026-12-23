@@ -29,6 +29,7 @@ Number 01 described version 0.1, which was written in C++; it is in the history.
 | 16 | [Translation](16-translation.md) | Where the texts are and how a language is added |
 | 17 | [Depot](17-depot.md) | Where updates come from |
 | 18 | [iOS client](18-ios-client.md) | What is there for the iPhone, the steps to TestFlight, the open questions |
+| 20 | [Android client](20-android-client.md) | What there is for Android, what lurq lacks there, the steps and the open questions |
 
 Reports of what was tried on real machines are in [spikes](../spikes/).
 

@@ -5,6 +5,8 @@
 //! [`run_with`] is for the platform shell, which also decides where the
 //! window opens, whether it takes the focus, what a close does, and has
 //! work of its own for the window's thread ([`StartOptions`], [`Host`]).
+//! On Android the window is that of an activity, and `run_in` opens it.
+//! It has the application of a desktop or that of a phone ([`Form`]).
 //!
 //! # The window of a popped-out stream
 //!
@@ -36,7 +38,6 @@ use lurq::{
         app_state::WindowOptions,
         component::Component,
         ctx::{Ctx, Timeout},
-        menu::{ApplicationMenu, MenuBar},
         wgpu_render::WgpuRenderEngine,
         window::{AppEvent, WindowHandle},
         winit_shell::WinitWindow,
@@ -45,22 +46,29 @@ use lurq::{
     node::Element,
 };
 
+pub use self::{
+    form::{Form, app, frameless},
+    gpu_memory::{
+        GPU_MEMORY_INTERVAL, GpuAllocations, GpuMemory, MAX_GPU_MEMORY_KINDS, OnGpuMemory,
+    },
+};
 pub use crate::components::pop_out::{HoldShape, NativeWindow};
+#[cfg(target_os = "android")]
+pub use lurq::app::winit_shell::AndroidApp;
+
+use self::gpu_memory::GpuMemoryProbe;
 use crate::{
     PopOut, Shell, ShellModel,
     components::pop_out::{self, PopOutProps, native},
     l10n,
     model::{PopOutPlace, Proportions},
     theme,
-    theme::metrics::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH},
+    theme::metrics::{WINDOW_HEIGHT, WINDOW_WIDTH},
 };
 
-/// A lurq app with the Parties fonts and typography roles installed.
-pub fn app() -> App {
-    let mut app = App::new();
-    theme::install(&mut app);
-    app
-}
+mod form;
+mod gpu_memory;
+mod menu;
 
 /// An empty tree that renders with wgpu (Direct3D 12 on Windows).
 pub fn tree() -> Tree {
@@ -82,149 +90,6 @@ pub fn tree_with(on_gpu_memory: Option<OnGpuMemory>) -> Tree {
         Box::new(engine)
     });
     tree
-}
-
-/// How often [`StartOptions::on_gpu_memory`] is called at most. A window
-/// that does not draw is not asked: the report is taken before a frame.
-pub const GPU_MEMORY_INTERVAL: Duration = Duration::from_secs(5);
-
-/// How many kinds of allocation a [`GpuMemory`] lists; the smallest of the
-/// rest are summed into one line.
-pub const MAX_GPU_MEMORY_KINDS: usize = 24;
-
-/// What the window's renderer holds on the graphics card, as wgpu's
-/// allocator reports it. It covers the textures and buffers lurq makes
-/// through wgpu (atlases, layers and the glass's blur targets, images,
-/// staging buffers), not the swap chain (the system's), nor what the
-/// engine's codecs or the capture hold on their own devices.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GpuMemory {
-    /// Bytes of the memory blocks the allocator holds, used or not: what
-    /// the process is charged.
-    pub reserved: u64,
-    /// Bytes of the allocations in those blocks.
-    pub allocated: u64,
-    /// The size of each block, in the allocator's order.
-    pub blocks: Vec<u64>,
-    /// The allocations by name, largest first, at most
-    /// [`MAX_GPU_MEMORY_KINDS`].
-    pub kinds: Vec<GpuAllocations>,
-}
-
-/// The allocations of one name in a [`GpuMemory`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GpuAllocations {
-    /// The label the resource was made with; "(others)" for the sum of the
-    /// kinds that did not fit, "(unnamed)" for none.
-    pub name: String,
-    /// How many allocations have it.
-    pub count: u32,
-    /// Their bytes.
-    pub bytes: u64,
-}
-
-impl GpuMemory {
-    /// The report of an allocator: its totals, its blocks, and its
-    /// allocations as names and sizes, summed by name.
-    pub fn from_parts<'a>(
-        reserved: u64,
-        allocated: u64,
-        blocks: impl IntoIterator<Item = u64>,
-        allocations: impl IntoIterator<Item = (&'a str, u64)>,
-    ) -> Self {
-        let mut kinds: Vec<GpuAllocations> = Vec::new();
-        for (name, size) in allocations {
-            let name = if name.is_empty() { "(unnamed)" } else { name };
-            match kinds.iter_mut().find(|kind| kind.name == name) {
-                Some(kind) => {
-                    kind.count = kind.count.saturating_add(1);
-                    kind.bytes = kind.bytes.saturating_add(size);
-                }
-                None => kinds.push(GpuAllocations {
-                    name: name.to_owned(),
-                    count: 1,
-                    bytes: size,
-                }),
-            }
-        }
-        kinds.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-        if kinds.len() > MAX_GPU_MEMORY_KINDS {
-            let rest = kinds.split_off(MAX_GPU_MEMORY_KINDS - 1);
-            kinds.push(GpuAllocations {
-                name: "(others)".to_owned(),
-                count: rest.iter().map(|kind| kind.count).sum(),
-                bytes: rest.iter().map(|kind| kind.bytes).sum(),
-            });
-        }
-        Self {
-            reserved,
-            allocated,
-            blocks: blocks.into_iter().collect(),
-            kinds,
-        }
-    }
-}
-
-/// Called with what the renderer holds on the graphics card.
-pub type OnGpuMemory = Arc<dyn Fn(&GpuMemory) + Send + Sync>;
-
-/// Takes the allocator's report before a frame, at most every
-/// [`GPU_MEMORY_INTERVAL`].
-struct GpuMemoryProbe {
-    on_report: OnGpuMemory,
-    last: Option<std::time::Instant>,
-}
-
-impl GpuMemoryProbe {
-    fn new(on_report: OnGpuMemory) -> Self {
-        Self {
-            on_report,
-            last: None,
-        }
-    }
-}
-
-impl lurq::app::wgpu_render::WgpuFrameExtension for GpuMemoryProbe {
-    fn prepare(
-        &mut self,
-        gpu: &lurq::app::wgpu_render::SharedWgpuContext,
-        _frame: lurq::app::wgpu_render::WgpuFrameInfo<'_>,
-    ) {
-        let now = std::time::Instant::now();
-        if self
-            .last
-            .is_some_and(|last| now.duration_since(last) < GPU_MEMORY_INTERVAL)
-        {
-            return;
-        }
-        self.last = Some(now);
-        // `None` on a back end without an allocator report (not Direct3D
-        // 12 or Vulkan).
-        if let Some(report) = gpu.device.generate_allocator_report() {
-            let memory = GpuMemory::from_parts(
-                report.total_reserved_bytes,
-                report.total_allocated_bytes,
-                report.blocks.iter().map(|block| block.size),
-                report
-                    .allocations
-                    .iter()
-                    .map(|allocation| (allocation.name.as_str(), allocation.size)),
-            );
-            (self.on_report)(&memory);
-        }
-    }
-}
-
-/// Applies the main window's settings: title, the design's size, the
-/// smallest size the three-panel layout supports, and no system frame (the
-/// shell draws the title bar and asks the system for rounded corners).
-pub fn frameless(window: WinitWindow) -> WinitWindow {
-    window
-        .with_title(l10n::APP)
-        .with_size(WINDOW_WIDTH, WINDOW_HEIGHT)
-        .with_min_size(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
-        .with_decorations(false)
-        .with_rounded_corners(true)
 }
 
 /// Longer than any way in of the interface: what [`open_complete`] moves
@@ -358,6 +223,9 @@ pub type OnWake = Arc<dyn Fn() + Send + Sync>;
 /// The host's answer to a close: `true` closes the window.
 pub type OnClose = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Told that the user went back from the first page.
+pub type OnBack = Arc<dyn Fn() + Send + Sync>;
+
 /// Given a link the system opens the application with.
 pub type OnLink = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -365,6 +233,8 @@ pub type OnLink = Arc<dyn Fn(String) + Send + Sync>;
 /// it. The default is what [`run`] does.
 #[derive(Default)]
 pub struct StartOptions {
+    /// Which application the window has: that of a desktop, if nobody says.
+    pub form: Form,
     /// Where the window opens, in physical pixels of the screen; the
     /// system's choice when `None`.
     pub position: Option<(i32, i32)>,
@@ -380,6 +250,12 @@ pub struct StartOptions {
     /// which ends [`run_with`]; `false` keeps it open, for a host that
     /// hides it in a tray instead. Without it a close closes.
     pub on_close: Option<OnClose>,
+    /// Told on the window's thread when the user goes back by a key, as is
+    /// the "back" of a phone's system, and the application of
+    /// [`Form::Phone`] has no way back left; the desktop's never calls it.
+    /// The key counts as taken: what follows is the host's to do. Without
+    /// it nothing follows.
+    pub on_back: Option<OnBack>,
     /// Given each link the system opens the running application with, on
     /// the window's thread: on macOS, where such a link is an event of the
     /// application and not an argument of a new process. The link that
@@ -411,6 +287,7 @@ pub struct StartOptions {
 impl core::fmt::Debug for StartOptions {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("StartOptions")
+            .field("form", &self.form)
             .field("position", &self.position)
             .field("size", &self.size)
             .field("without_focus", &self.without_focus)
@@ -524,6 +401,8 @@ type HostSlot = Arc<Mutex<Option<Host>>>;
 #[derive(Clone)]
 struct HostedProps {
     model: ShellModel,
+    form: Form,
+    on_back: Option<OnBack>,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
     on_link: Option<OnLink>,
@@ -541,9 +420,10 @@ impl PartialEq for HostedProps {
     }
 }
 
-/// The shell, with what a host hangs on the window: a timer of no length
+/// The application, with what a host hangs on the window: a timer of no length
 /// that runs the host's work on the window's thread, and the answer to a
-/// close. It also opens the window of a stream that was popped out.
+/// close. On a desktop it also opens the window of a stream that was popped
+/// out.
 struct Hosted {
     /// Kept so that the timer lives as long as the window.
     _wake: Timeout,
@@ -608,6 +488,9 @@ impl Component for Hosted {
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let props = ctx.props::<HostedProps>().clone();
+        if props.form == Form::Phone {
+            return form::phone(ctx, props.model, props.on_back);
+        }
         follow_pop_out(
             ctx,
             &props.model,
@@ -618,66 +501,70 @@ impl Component for Hosted {
     }
 }
 
-/// Gives the application its name in the menu bar of macOS, and "Quit"
-/// there its meaning: the application ends, where a close of its window may
-/// only hide it. No other system draws this menu.
-fn name_the_menu(app: &App, host: Host) {
-    let menu = ApplicationMenu {
-        name: l10n::APP.into(),
-        ..ApplicationMenu::default()
-    };
-    let quit = menu.quit.id.clone();
-    app.set_menu_bar(MenuBar {
-        application: menu,
-        menus: Vec::new(),
-    });
-    app.menu_controller().on_activate(move |item| {
-        if *item == *quit {
-            host.close();
-        }
-    });
-}
-
 /// Opens the main window on `model` as a host wants it, and runs until it
 /// is closed. It is [`run`] with what a platform shell adds: a place on
 /// the screen, a start that leaves the focus where it is, a say in whether
 /// a close closes, and a way to run its own work on the window's thread.
 pub fn run_with(model: ShellModel, options: StartOptions) {
-    let mut app = app();
-    let mut tree = tree_with(options.on_gpu_memory);
+    main_window(&model, options).run();
+}
+
+/// [`run_with`] in an activity of Android, the one `android_main` is given:
+/// the system makes the window there and says how large it is, so the place
+/// and the size of the options count for nothing.
+#[cfg(target_os = "android")]
+pub fn run_in(activity: AndroidApp, model: ShellModel, options: StartOptions) {
+    main_window(&model, options).run_in(activity);
+}
+
+/// The main window of [`run_with`] on `model`, complete and not opened: its
+/// application, its tree, and what its host holds. Without a window of the
+/// system it is what a test looks at.
+pub fn mounted(model: &ShellModel, options: &StartOptions) -> (App, Tree, Option<Host>) {
+    let mut app = options.form.app();
+    let mut tree = tree_with(options.on_gpu_memory.clone());
     let slot = HostSlot::default();
-    #[cfg(feature = "mcp")]
-    let tree_model = model.clone();
     tree.mount_root::<Hosted>(
         &mut app,
         HostedProps {
-            model,
-            on_wake: options.on_wake,
-            on_close: options.on_close,
-            on_link: options.on_link,
+            model: model.clone(),
+            form: options.form,
+            on_back: options.on_back.clone(),
+            on_wake: options.on_wake.clone(),
+            on_close: options.on_close.clone(),
+            on_link: options.on_link.clone(),
             hidden: options.hidden,
-            hold_shape: options.hold_shape,
+            hold_shape: options.hold_shape.clone(),
             host: Arc::clone(&slot),
         },
     );
-    open_complete(&mut tree, &mut app, options.size);
+    let size = options.size.unwrap_or(options.form.size());
+    open_complete(&mut tree, &mut app, Some(size));
     let host = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     #[cfg(feature = "mcp")]
-    if let Some(mcp) = options.mcp {
+    if let Some(mcp) = options.mcp.clone() {
         let window = host.as_ref().map(|host| host.window.clone());
-        let handle = crate::mcp::enable(&mut tree, &tree_model, window, mcp);
+        let handle = crate::mcp::enable(&mut tree, model, window, mcp);
         if handle.port() == 0 {
             eprintln!("parties: the MCP endpoint could not start");
         }
     }
+    (app, tree, host)
+}
+
+/// [`mounted`] in the window of the system it opens in.
+fn main_window(model: &ShellModel, options: StartOptions) -> WinitWindow {
+    let (app, tree, host) = mounted(model, &options);
     if let Some(host) = &host {
-        name_the_menu(&app, host.clone());
+        menu::name_the_menu(&app, host.clone());
     }
     if let (Some(host), Some(on_start)) = (host, options.on_start) {
         on_start(host);
     }
 
-    let mut window = frameless(WinitWindow::new(app, tree))
+    let mut window = options
+        .form
+        .framed(WinitWindow::new(app, tree))
         // A hidden macOS application that took the focus would leave the
         // user in front of nothing.
         .with_start_without_focus(
@@ -696,5 +583,5 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     if let Some(on_resized) = options.on_resized {
         window = window.on_size_changed(on_resized);
     }
-    window.run();
+    window
 }

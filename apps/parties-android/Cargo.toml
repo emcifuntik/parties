@@ -1,0 +1,84 @@
+[package]
+name = "parties-android"
+description = "The Parties 2.0 client for Android: the library its activity loads, which puts the engine, the client database, the keystore and the window together."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+# A workspace of its own, with its own lock file: the window needs a lurq that
+# runs on Android, which is a fork until lurq has the support itself, and no
+# other client is built on that fork
+# (docs/architecture/20-android-client.md, section 4).
+[workspace]
+
+# The rules of the workspace, but for `unsafe_code`, which two files allow:
+# the system finds `android_main` and the native methods of Java by their
+# names, and naming a function for them counts as unsafe (`src/activity.rs`);
+# and the activity comes to us as a pointer (`src/java.rs`).
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[lib]
+# What the activity loads, and what the tests link.
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+# The devices of the phone, and what a call asks of the system.
+parties-audio = { path = "../../crates/parties-audio" }
+# The engine: sessions, the mirror of each server's state, voice.
+parties-core = { path = "../../crates/parties-core" }
+# The texts outside of the window (the notification of a call), and which
+# language is in use.
+parties-l10n = { path = "../../crates/parties-l10n" }
+# The client database and the keystore of the system.
+parties-store = { path = "../../crates/parties-store" }
+# What the client says about itself in the handshake.
+parties-transport = { path = "../../crates/parties-transport" }
+# The window, and `live`, which feeds it from the engine.
+parties-ui = { path = "../../crates/parties-ui" }
+# The runtime the engine and the driver run on (MIT).
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt-multi-thread", "sync", "time"] }
+# Logs, which end in the log of the system (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+# The calls to the activity's own Java, in the version `android-activity` has
+# (MIT OR Apache-2.0).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../../crates/parties-l10n-build" }
+
+[dev-dependencies]
+# The recovery phrase of an identity made for a test.
+parties-identity = { path = "../../crates/parties-identity", default-features = false }
+# A directory per test for the data of the client.
+tempfile = "3"
+
+# The test of a call runs the client against a real server in the same
+# process. On Android the tests are only linted, and the server is not built
+# there.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+parties-server = { path = "../../crates/parties-server" }
+
+[patch.crates-io]
+# lurq with a window in an activity of Android, its software keyboard and its
+# emoji: our pull requests ivanzaida/lurq#428, #429 and #430 in one branch.
+# Goes when lurq has them.
+lurq = { git = "https://github.com/emcifuntik/lurq", rev = "6041ef602df458952bb7da54264b954bf95296b6" }
+# As in the workspace.
+rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }
