@@ -548,7 +548,8 @@ same as well: a taking back that was planned for `stable` alone ends when the ve
 again does not bring back what was taken back since, nor a feature that was deleted: Depot answers
 410 for that one and 404 for one that never was, and the run keeps the two apart. A taking back does
 not wait for a run of the same version that nobody has agreed to: it has a concurrency group of its
-own.
+own. A run that is stopped by this look has brought its packages already. They stay in Depot and are
+offered to nobody; a later build of the same version takes their place.
 
 **What is left of that.** Right before each manifest is brought, the job looks once more. Between
 that look and the arrival of the manifest lies about a second (estimated, not measured). What
@@ -574,7 +575,7 @@ way, Depot names the later commit for `beta`, on `/admin` and in `releases.json`
 **The release on GitHub.** `stable` makes a release that becomes the latest one, `beta` a
 pre-release, which never does. The job may be tried again long after its version went out, so it
 asks Depot first (`depot.py offered`). A version that was taken back gets no page, and the run says
-so. One that is not the highest any more, in Depot or on the page, gets its page and does not become
+so; Depot knows that of the last 30 releases of a channel. One that is not the highest any more, in Depot or on the page, gets its page and does not become
 the latest. The tag is `client-v<version>` on the commit that was built. It has the three packages,
 the bills of materials, one `SHA256SUMS`, and a text that says which file is for which computer, and
 that version 1 does not update to version 2 by itself. It is a draft until every file is there, and
