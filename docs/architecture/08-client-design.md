@@ -936,10 +936,10 @@ capture with the sound at 137 and 156). Not in it: what a platform's capture sta
 an output device does with a sample after it took it (a shared-mode
 device of Windows plays it about one period, 10 ms, later: the pictures
 lead the room by that), and the window's own way from the slot to the
-screen (it looks at the slot every 4 ms and draws at the display's
-rate). Nothing delays the sound for pictures that come after it: on a
-path where frames take longer than the sound's buffer is deep, they are
-late and counted.
+screen (a picture in the slot wakes the task that takes it, and the
+window draws at the display's rate). Nothing delays the sound for
+pictures that come after it: on a path where frames take longer than the
+sound's buffer is deep, they are late and counted.
 
 **Watching and seeing are two things.** Watching a stream is the user's
 choice and lasts until they end it, leave the room, or the stream ends.
@@ -2528,15 +2528,32 @@ has four parts, three of them pure:
   to 59 frames a second of a stream of 60 in 15 runs of 16, 52 in one
   with pauses nobody explained, and the thread of the windows at 1 to 3 %
   of a core ([spike 005](../spikes/005-pop-out-frames.md)).
-  Nothing is copied while the room is not in view. The slots of the
-  engine do not say when a picture arrives, so the task looks at them
-  every 4 ms while a stream is on show and not at all otherwise.
+  Nothing is copied while the room is not in view.
+  **A picture wakes the task that takes it.** A slot of the engine keeps
+  the waker of the one reader that waits on it
+  (`parties_video::WaitingReader`, `VideoFrames::poll_newer`) and wakes it
+  after a picture was put in and the slot's lock released: the thread of
+  the decoder or the capture waits for nobody. The reader registers before
+  it looks at the slot, so a picture that comes between the two is not
+  missed. The task waits on the slots of every stream on show, and on that
+  of the camera preview, in the same way. Next to that it looks at them
+  every 250 ms (`SURFACE_CHECK`), for what wakes nobody: the engine keeps
+  pictures of the user's own share and of the camera preview only for a
+  second after the last read, so a source that paused for longer would
+  never be shown again; the toolkit says how it draws a picture after it
+  was given one; and a stream that has been quiet that long may have
+  another slot by now. A stream on show that has no slot yet is asked for
+  every 50 ms (`SLOT_POLL`). While nothing is on show, nothing runs.
+  Until 2026-12-23 the task looked at the slots every 4 ms, which on
+  Windows was every 10 to 15: a picture was some 11 ms old (median) when
+  it was in the surface. Since then it is less than 0.1 ms old (median);
+  on a busy machine 95 % were there within 9 ms, and single ones took up
+  to 43 ([spike 006](../spikes/006-picture-wait.md)).
   The user's own preview of a captured screen or window is a small copy
   the engine reads back, as NV12 in memory, at most 1280 x 720, at the
   frame rate of the share (section 5.2.1); only a preview whose reader
   failed reaches the window as the capture's texture, which is not drawn,
-  and the window says so once. A picture slot that could be waited on
-  would remove the looking.
+  and the window says so once.
 - **Pictures on the graphics card** (Windows, since 2026-12-22). The way of
   a picture, with everything that is copied:
 
