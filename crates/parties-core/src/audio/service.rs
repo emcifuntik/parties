@@ -93,7 +93,7 @@ impl Wish {
     }
 
     /// The wish as the state shows it, before the devices are known.
-    fn shown(&self) -> (DeviceChoice, Option<String>) {
+    pub(super) fn shown(&self) -> (DeviceChoice, Option<String>) {
         match self {
             Self::Default => (DeviceChoice::Default, None),
             Self::Device(id) => (DeviceChoice::Specific(id.clone()), None),

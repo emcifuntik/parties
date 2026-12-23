@@ -44,7 +44,7 @@ use parties_proto::ids::TrackId;
 
 use super::host::{AudioHost, AudioHostFactory, HostBackend};
 use super::service::{Inner, Route, Wish, lock};
-use super::{AudioFault, AudioLevels, AudioSettings, DeviceProblem, DeviceState, InputMode};
+use super::{AudioFault, AudioLevels, AudioSettings, DeviceProblem, InputMode};
 use crate::engine::SessionId;
 use crate::limits::{
     AUDIO_TICK, DROPOUT_LOG_INTERVAL, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK,
@@ -416,7 +416,7 @@ impl Control {
 
     /// Plays the test sound that was asked for, on the output device that
     /// runs. Without one the sound is given up: the state says why nothing
-    /// is played ([`DeviceState::problem`]).
+    /// is played ([`DeviceState::problem`](super::DeviceState::problem)).
     fn play_test_sound(&mut self, view: &View) {
         let Some(device) = self.manager.device(Direction::Playback).cloned() else {
             // The output did not open, and the round said so. A direction
@@ -798,29 +798,26 @@ impl Control {
     fn publish(&self, direction: Direction) {
         let dir = self.dir(direction);
         let wish = self.wish(direction);
-        let (resolved, missing) = wish.resolve(&dir.list);
         let (choice, wanted_name) = match wish {
-            Wish::Default => (DeviceChoice::Default, None),
-            Wish::Device(id) => (DeviceChoice::Specific(id.clone()), None),
+            Wish::Default | Wish::Device(_) => wish.shown(),
             // A name stands for the device that has it, once there is one.
-            Wish::Named(_) => (resolved, missing),
+            Wish::Named(_) => wish.resolve(&dir.list),
         };
         let active = self.manager.device(direction).cloned();
+        let listed = &dir.list.devices;
+        let wanted = lock(&self.inner.wanted);
         self.inner.update_state(|state| {
-            let shown: &mut DeviceState = match direction {
-                Direction::Capture => &mut state.input,
-                Direction::Playback => &mut state.output,
+            let (shown, wished) = match direction {
+                Direction::Capture => (&mut state.input, &wanted.input),
+                Direction::Playback => (&mut state.output, &wanted.output),
             };
-            shown.devices = dir
-                .list
-                .devices
-                .iter()
-                .take(MAX_LISTED_DEVICES)
-                .cloned()
-                .collect();
+            shown.devices = listed.iter().take(MAX_LISTED_DEVICES).cloned().collect();
             shown.default.clone_from(&dir.list.default);
-            shown.choice = choice;
-            shown.wanted_name = wanted_name;
+            // Chosen while this round ran: that choice is on show already.
+            if wished == wish {
+                shown.choice = choice;
+                shown.wanted_name = wanted_name;
+            }
             shown.active = active;
             shown.problem.clone_from(&dir.problem);
         });
@@ -1174,3 +1171,6 @@ pub(super) fn run(inner: &Arc<Inner>, host: AudioHostFactory, woken: &Receiver<(
         control.stop();
     }
 }
+
+#[cfg(test)]
+mod tests;
