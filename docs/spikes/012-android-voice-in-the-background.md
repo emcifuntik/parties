@@ -1,4 +1,4 @@
-# Spike 009: a call in the background on Android
+# Spike 012: a call in the background on Android
 
 **Date:** 2026-12-23  
 **Question:** does a voice room go on when the client is in the background, the screen is locked, a phone call comes, the network changes or

@@ -21,7 +21,7 @@ pub mod typography;
 pub use lights::{LIGHTS, Light, LightId};
 pub use motion::{Animated, Enter, Exit, Motion};
 pub use tokens::{Glass, Surface, Tokens};
-pub use typography::TextRole;
+pub use typography::{TextRole, TypeScale};
 
 /// Prepares a lurq [`App`](lurq::app::App) for the Parties UI: registers the
 /// font families and the typography roles. Colours do not live in lurq's
@@ -30,5 +30,11 @@ pub use typography::TextRole;
 /// The keyframes of the interface's motion live in a tree, not in the app:
 /// give every tree the views are mounted in to [`motion::install`] as well.
 pub fn install(app: &mut lurq::app::App) {
-    typography::install(app);
+    typography::install(app, TypeScale::Desktop);
+}
+
+/// [`install`] for an application whose window is a
+/// [`PhoneShell`](crate::PhoneShell): the same roles at the sizes of a phone.
+pub fn install_for_phone(app: &mut lurq::app::App) {
+    typography::install(app, TypeScale::Phone);
 }

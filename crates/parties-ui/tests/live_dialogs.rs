@@ -8,8 +8,10 @@
 
 mod live_support;
 
+use std::sync::Arc;
+
 use live_support::{
-    GENERAL, LOBBY, Live, ME, Peer, TestServer, channel, member, phrase_of, snapshot,
+    GENERAL, LOBBY, Live, ME, Peer, Setup, TestServer, channel, member, phrase_of, snapshot,
 };
 use parties_perm::Permissions;
 use parties_proto::v2::client_frame::Body;
@@ -17,6 +19,7 @@ use parties_proto::v2::response::Payload;
 use parties_proto::v2::{self, ChannelKind, event};
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
+use parties_ui::live::LiveOptions;
 use parties_ui::model::{
     AdminChannel, ChannelId, JoinPolicy, KeyDialog, ListField, PartyId, PartySettingsPage,
     PickPurpose, Prompt, RoleId, RoomId, SettingsPage, UserId, View,
@@ -59,6 +62,20 @@ fn party_of(live: &Live) -> PartyId {
         View::Party(party) => party,
         other => panic!("the window is on {other:?}, not on a party"),
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_window_knows_whether_there_is_a_clipboard() {
+    assert!(!Live::start().await.model.copies_texts());
+    let live = Live::with(Setup {
+        options: LiveOptions {
+            clipboard: Some(Arc::new(|_text: &str| {})),
+            ..LiveOptions::default()
+        },
+        ..Setup::default()
+    })
+    .await;
+    assert!(live.model.copies_texts());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

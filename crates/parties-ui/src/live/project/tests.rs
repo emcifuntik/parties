@@ -403,7 +403,7 @@ fn the_banner_is_about_the_party_in_front_when_two_are_lost() {
     view.front = Some(2);
 
     let banner = project(&sources, &view, NOW).reconnecting.unwrap();
-    assert_eq!(banner.party, "Cinema Sunday");
+    assert_eq!(banner.party_id, Some(PartyId(2)));
     assert_eq!(banner.rejoin, None);
 
     // With no party in front it is the first that is trying.
@@ -693,8 +693,8 @@ fn a_room_lists_who_is_in_it_and_what_they_do() {
     assert_eq!(room.streams[0].source, StreamSource::Screen);
     assert_eq!(room.streams[0].quality, "1440p, AV1");
     assert_eq!(
-        state.me.room.as_ref().map(|room| room.name.as_str()),
-        Some("Lobby")
+        (state.me.room.as_ref()).map(|room| (room.name.as_str(), room.party_id)),
+        Some(("Lobby", PartyId(1)))
     );
     // The members panel says where they are.
     let kai = state

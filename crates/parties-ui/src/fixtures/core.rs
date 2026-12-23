@@ -954,11 +954,8 @@ fn join_room(state: &mut ShellState, room: RoomId) {
             activity,
         },
     );
-    state.me.room = Some(RoomRef {
-        id: room,
-        name: target.name.clone(),
-        party: None,
-    });
+    let party = state.switcher.connected.unwrap_or(super::NIGHT_SHIFT);
+    state.me.room = Some(RoomRef::here(room, &target.name, party));
     set_own_status(state);
 }
 

@@ -1,4 +1,4 @@
-# Spike 007: a connection from Android
+# Spike 010: a connection from Android
 
 **Date:** 2026-12-23  
 **Question:** do the engine, the keystore, the client database and the window work together in an application on Android, against a real

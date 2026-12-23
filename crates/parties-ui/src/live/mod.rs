@@ -729,6 +729,7 @@ pub mod cameras;
 pub mod diagnostics;
 mod driver;
 pub mod effect;
+mod error;
 pub mod limits;
 pub mod lists;
 pub mod picture;
@@ -749,13 +750,14 @@ use std::sync::Arc;
 
 use lurq::core::effect::Effect as Watch;
 use parties_core::{Engine, PlatformServices};
-use parties_store::{Store, StoreError};
+use parties_store::Store;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use self::driver::Shared;
 pub use self::driver::ThumbnailCounters;
 pub use self::effect::{Effect, Outcome};
+pub use self::error::LiveError;
 use self::limits::{EFFECT_QUEUE_CAPACITY, MAX_EFFECTS_IN_FLIGHT, STOP_POLL};
 pub use self::project::project;
 pub use self::route::{route, settle};
@@ -881,33 +883,6 @@ impl core::fmt::Debug for LiveOptions {
     }
 }
 
-/// Why a live core could not be started.
-#[derive(Debug)]
-pub enum LiveError {
-    /// The client database could not be read.
-    Store(StoreError),
-    /// The runtime of the engine is shutting down.
-    ShuttingDown,
-}
-
-impl core::fmt::Display for LiveError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Store(error) => write!(f, "the client database could not be read: {error}"),
-            Self::ShuttingDown => f.write_str("the runtime is shutting down"),
-        }
-    }
-}
-
-impl std::error::Error for LiveError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Store(error) => Some(error),
-            Self::ShuttingDown => None,
-        }
-    }
-}
-
 /// A running live core: the view model it feeds, and the way to stop it.
 ///
 /// The engine lives as long as the core runs. [`LiveCore::stop`] ends the
@@ -993,6 +968,7 @@ impl LiveCore {
         };
         let first = project(&sources, &view, platform.now().unix_millis());
         let (effects, queue) = mpsc::channel(EFFECT_QUEUE_CAPACITY);
+        let copies_texts = options.clipboard.is_some();
         let shared = Arc::new(Shared::new(
             engine,
             platform,
@@ -1006,6 +982,7 @@ impl LiveCore {
             let shared = Arc::clone(&shared);
             Arc::new(move |model: &ShellModel, command| shared.command(model, command))
         });
+        model.set_copies_texts(copies_texts);
         let permits = Arc::new(Semaphore::new(MAX_EFFECTS_IN_FLIGHT));
         let tasks = vec![
             tokio::spawn(driver::run_effects(

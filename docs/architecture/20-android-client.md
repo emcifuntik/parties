@@ -2,10 +2,10 @@
 
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
 > **Steps 1 to 3 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md),
-> [spike 007](../spikes/007-android-connection.md)). No phone was tried. The client is `apps/parties-android`; it joins a party and chats, in
-> the layout of the desktop. **Step 4, voice, works in the emulator** ([spike 008](../spikes/008-android-voice.md)) and is not done: the echo,
+> [spike 010](../spikes/010-android-connection.md)). No phone was tried. The client is `apps/parties-android`; it joins a party and chats, in
+> the layout of the desktop. **Step 4, voice, works in the emulator** ([spike 011](../spikes/011-android-voice.md)) and is not done: the echo,
 > the earpiece and headsets need a phone. **Step 5, voice in the background, works in the emulator**
-> ([spike 009](../spikes/009-android-voice-in-the-background.md)); an hour of it needs a phone. "Run" is what was seen in the emulator of
+> ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone. "Run" is what was seen in the emulator of
 > Android 16, "checked" is the type checker alone,
 > "seen" is from our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
 
@@ -24,7 +24,7 @@
 | Part | Today | Missing |
 |---|---|---|
 | `parties-proto`, `-perm`, `-identity`, `-media`, `-l10n` | Checked | Nothing |
-| `parties-transport` | Checked. `ring` has assembly for this target (builds with the NDK); connections, media and trust run | Nothing seen so far. Wi-Fi to mobile data during a call: run, without a reconnect ([spike 009](../spikes/009-android-voice-in-the-background.md)) |
+| `parties-transport` | Checked. `ring` has assembly for this target (builds with the NDK); connections, media and trust run | Nothing seen so far. Wi-Fi to mobile data during a call: run, without a reconnect ([spike 012](../spikes/012-android-voice-in-the-background.md)) |
 | `parties-store` | Checked; SQLite is bundled. `OsKeystore` puts the identity key into a file sealed with a key of Android's Keystore, through `android-native-keyring-store`, a crate of the project we use on Windows and macOS; it reaches Java by itself. Run: a second start signs in with the identity of the first | The crate does not say when the system could not write the file (seen), so a full disk may lose a new identity key without a word. If its very first write fails, the next run finds a key without the file's configuration, and the keystore does not open until the application's data is cleared (read in its source) |
 | `parties-audio` | A backend of our own on AAudio, through the crate `ndk` (`device/aaudio_backend.rs`). Run: a room is heard and the microphone reaches it. The one of `cpal` asks for neither the voice preset nor the voice usage (seen), so the system's echo cancellation would stay off; `cpal` is not built for Android. Section 4. A telephone call interrupts a room and it comes back: run | AAudio's own count of underruns is not read; what our ring lacked is counted, as everywhere |
 | `parties-encdec` | Checked. AV1 and H.264 decode on the processor. The platform counts as `Other` (seen) | MediaCodec, decoding first. Without it a phone cannot show H.265, and AV1 on the processor costs battery |
@@ -131,7 +131,7 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
 
 ### Voice
 
-Built for x86-64 and arm64. Run in the emulator of Android 16 ([spike 008](../spikes/008-android-voice.md)): the dialog of the permission, a
+Built for x86-64 and arm64. Run in the emulator of Android 16 ([spike 011](../spikes/011-android-voice.md)): the dialog of the permission, a
 refusal, sound both ways, the mode of the phone, leaving and joining again. **Not tried: whether people understand each other, the echo, the
 earpiece and any headset, a change between them, a phone, another version of Android.** The emulator showed no echo cancellation at work.
 
@@ -163,7 +163,7 @@ earpiece and any headset, a change between them, a phone, another version of And
 
 ### Voice in the background
 
-Run in the emulator of Android 16 ([spike 009](../spikes/009-android-voice-in-the-background.md)): the service, the notification and its
+Run in the emulator of Android 16 ([spike 012](../spikes/012-android-voice-in-the-background.md)): the service, the notification and its
 buttons, a locked screen in deep sleep, a phone call, Wi-Fi to mobile data, the server away and back, the application swiped away and opened
 again. **Not tried: a phone, an hour, the battery, another version of Android, another application that takes the sound.**
 
@@ -214,7 +214,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 |---|---|---|---|
 | 1 | **Done 2026-12-23. First window.** NDK, Gradle project, library; the window with our theme and fixtures, away and back, turned | Pictures from an emulator that runs without a window and without sound; spike 003 goes on | The tools of section 7 |
 | 2 | **Done 2026-12-23 in the emulator, not on a phone. Typing.** The software keyboard: Latin, Cyrillic, emoji, corrections, the input above the keyboard | A recording from the emulator, then a phone. **Here the choice of section 3 is made** | A phone, or word that the emulator will do |
-| 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 007](../spikes/007-android-connection.md) | — |
+| 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 010](../spikes/010-android-connection.md) | — |
 | 4 | **Works in the emulator, 2026-12-23; not done before a phone was tried. Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | A phone |
 | 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
 | 6 | **The phone layout** of the iOS work on Android: back, insets, sizes | Pictures at three sizes | — |

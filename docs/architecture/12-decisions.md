@@ -996,8 +996,23 @@ could fail alone. The first release, `2.0.0-beta.1`, is from before: the client 
 
 **State:** the packages and the image of the server were built and tried on GitHub on 2026-12-23. A release of both
 together has not run yet.
+
 **Costs:** a release takes the machines of the server too, and waits for the slowest of all. A mistake in either is
 corrected with a new version of both.
+
+### D-43 — The phone has four tabs
+**Decided by the owner (2026-12-23):** the phone client is arranged as tabs at the bottom: Parties, Room, Chat, You.
+They chose it from three drawn directions; the others were one party with voice as a sheet over it, and room and chat
+on one screen. The screens are drawn in Mazok, in `design/parties-phone.mazok`.
+
+**Proposed with it, and not put to the owner one by one:**
+
+- The layout is one for iPhone and Android, and knows of neither.
+- While you are in a voice room, a strip above the tabs shows it on every page, with the microphone and the way out.
+  On the page of the room its place is taken by the four controls.
+- A stream fills the phone when it is turned sideways.
+
+The other questions of [18](18-ios-client.md) section 6 are open.
 
 ### D-45 — An Android client
 **Decided by the owner (2026-12-23):** there will be a client for Android, beside the ones for iOS and Linux. This changes the
@@ -1014,9 +1029,9 @@ Google Play. Steps, reasons and questions are in [20](20-android-client.md).
 **State:** the engine builds for Android, and the window runs in an emulator on a patched lurq and winit
 ([spike 003](../spikes/003-lurq-on-android.md)). It takes text from a software keyboard there; no phone was tried.
 `apps/parties-android` puts the engine, the keystore and the window together: in the emulator it joins a party and chats
-([spike 007](../spikes/007-android-connection.md)). It has the layout of the desktop. Voice works there both ways
-([spike 008](../spikes/008-android-voice.md)); the echo and headsets need a phone. A call goes on in the background there
-([spike 009](../spikes/009-android-voice-in-the-background.md)).
+([spike 010](../spikes/010-android-connection.md)). It has the layout of the desktop. Voice works there both ways
+([spike 011](../spikes/011-android-voice.md)); the echo and headsets need a phone. A call goes on in the background there
+([spike 012](../spikes/012-android-voice-in-the-background.md)).
 **Costs:** lurq does not support Android, so its shell there is ours to write, and to keep until lurq has taken it.
 
 ### D-46 — One font in every client, built in

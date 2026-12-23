@@ -1139,7 +1139,7 @@ viewer's. It also showed:
   cropped it to the tile; the viewer's view showed it whole. Fixed: a
   tile draws the whole picture, as large as fits, with the fill of the
   tile around it, by the one rule the stream view has too
-  (`stream_view::stream_picture`); a picture in the proportions of its
+  (`stream_picture::stream_picture`); a picture in the proportions of its
   tile fills it as before. Not seen in a window since.
 - The line beside "Share audio" in the share dialog, which says whose
   sound goes out and offers no choice (section 6.4), was drawn as the
@@ -1742,7 +1742,7 @@ What it provides, according to its guide:
 | Rendering | A `wgpu` renderer (Direct3D 12 on Windows, Metal on macOS); one renderer state per window |
 | State binding | Signals, stores, memos and effects; view models map onto them directly |
 | Windows | Several windows per app; frameless windows with custom chrome, drag and resize zones; close interception; native menu bar on macOS |
-| Long lists | `VirtualizedList` with keyed rows and height estimates |
+| Long lists | `VirtualizedList` with keyed rows and height estimates; on the pages of the phone `phone/long_list.rs`, whose rows have known heights and share one scroll with other panels |
 | Chat text | Selectable `Text` and `Markdown` with selection across elements; text inputs with clipboard and IME composition |
 | App plumbing | Router, forms, modals, internationalisation, persistent storage, async queries |
 | Theme | Palette, typography, radius, spacing and shadow roles, each extensible with application-defined entries |
@@ -2059,6 +2059,32 @@ visible only to `parties-ui` and the shells.
 | `desktop.rcss` / `mobile.rcss` | Two layout shells over shared components |
 | Custom elements: video frame, level meter, diagnostics graph, gradient circle, selectable text | Custom components; video and graphs render through `wgpu` |
 | Designer with fixtures and screenshots | Fixtures built from recorded core state, lurq's screenshot capture for regression images in CI, and its DevTools and MCP server for inspection |
+
+**Two roots, one model.** `parties-ui` has two root components: `Shell`, the
+three panels of the desktop, and `PhoneShell` (`components/phone/`), one page
+at a time over four tabs. Both take the same `ShellModel`, so a phone has the
+state, the commands and the rules of the layers of the desktop; the root is
+chosen by the shell that opens the window, with the sizes of its texts
+(`theme::install` or `theme::install_for_phone`). What only a phone has, the
+chosen tab and the pages of each, is view state of its root. One module,
+`phone/places.rs`, says which view of the state every page is, in both
+directions; no page sends `ShowView`, `ShowRoom` or `ShowChat` on its own.
+What a phone draws is in `docs/design/specs/phone-frame.md`. The example
+`phone_shell` opens it on fixture data and takes its pictures.
+
+The voice room of a phone, with its streams and a stream that fills the
+phone, is in `docs/design/specs/phone-room.md`. It draws the same state as
+the room of the desktop: the picture of a stream has one home,
+`components/stream_picture.rs`, and whether it fills the window is
+`StreamView::fullscreen` on both. That a phone was turned is read off the
+size of its window (`phone/turning.rs`), and changes that state by the
+command the button sends.
+
+What the platform under the window can do is no part of the state. Whether a
+copied text reaches a clipboard is `ShellModel::copies_texts`: the live core
+sets it once, from whether the shell gave it one (`LiveOptions::clipboard`),
+and a view asks nothing else before it offers what is of use only once
+copied.
 
 The typography contract in `AGENTS.md` (semantic roles, two font families,
 Inter as primary) carries over unchanged in intent.

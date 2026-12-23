@@ -25,6 +25,8 @@ pub const RADIUS_CONTROL: f32 = 12.0;
 pub const RADIUS_CHIP: f32 = 8.0;
 /// Corner radius of a floating menu.
 pub const RADIUS_MENU: f32 = 16.0;
+/// Corner radius of a sheet that comes up from the lower edge of a phone.
+pub const RADIUS_SHEET: f32 = 28.0;
 
 /// Backdrop blur of a glass panel and of a floating menu.
 ///
@@ -69,6 +71,12 @@ impl Surface {
             border: tint.alpha(border),
             radius,
         }
+    }
+
+    /// This surface with nothing showing through it.
+    pub fn opaque(mut self) -> Self {
+        self.fill = opaque(self.fill);
+        self
     }
 }
 
@@ -203,6 +211,8 @@ pub struct Tokens {
     // State.
     pub online: Color,
     pub idle: Color,
+    /// The border of what says that the connection is lost.
+    pub idle_line: Color,
     pub do_not_disturb: Color,
     pub danger_label: Color,
     pub danger_icon: Color,
@@ -217,6 +227,8 @@ pub struct Tokens {
     pub crop_backdrop: Color,
     pub crop_dim: Color,
     pub crop_ring: Color,
+    /// Around a stream that fills a phone.
+    pub behind_video: Color,
 
     // Lines.
     pub hairline: Color,
@@ -355,6 +367,7 @@ impl Tokens {
 
             online: rgba(0x59D4_99FF),
             idle: rgba(0xFFC5_33FF),
+            idle_line: rgba(0xFFC5_3366),
             do_not_disturb: DANGER.opaque(),
             danger_label: rgba(0xFF93_8DFF),
             danger_icon: rgba(0xFF7A_73FF),
@@ -364,6 +377,7 @@ impl Tokens {
             crop_backdrop: rgba(0x080B_0FFF),
             crop_dim: rgba(0x0507_0A8C),
             crop_ring: rgba(0xFFFF_FFF2),
+            behind_video: rgba(0x0000_00FF),
 
             hairline: rgba(0xFFFF_FF14),
             divider: rgba(0xFFFF_FF24),

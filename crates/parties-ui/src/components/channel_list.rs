@@ -24,8 +24,8 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, CenterView, PartyHeader, PartyIcon, RoomActivity, RoomId, RoomMember,
-        TextChannel, UserId, VoiceRoom,
+        AdminChannel, CenterView, PartyHeader, RoomActivity, RoomId, RoomMember, TextChannel,
+        UserId, VoiceRoom,
     },
     msg,
     theme::{
@@ -186,15 +186,6 @@ impl Component for ChannelList {
     }
 }
 
-const fn party_icon(icon: PartyIcon) -> Icon {
-    match icon {
-        PartyIcon::Moon => Icon::PartyMoon,
-        PartyIcon::Film => Icon::PartyFilm,
-        PartyIcon::Shield => Icon::PartyShield,
-        PartyIcon::Server => Icon::PartyServer,
-    }
-}
-
 fn party_header(
     tokens: &Tokens,
     model: &ShellModel,
@@ -226,7 +217,7 @@ fn party_header(
                 Some(picture) => party_picture(picture, 36.0, tokens.tile_party.radius)
                     .id("party-picture")
                     .into(),
-                None => Element::from(icon(party_icon(party.icon), 18.0, tokens.text)),
+                None => Element::from(icon(Icon::of_party(party.icon), 18.0, tokens.text)),
             }),
         )
         .child(
@@ -654,13 +645,12 @@ fn voice_room(
 }
 
 fn activity_mark(tokens: &Tokens, activity: RoomActivity) -> Option<(Icon, Color)> {
-    match activity {
-        RoomActivity::Listening => None,
-        RoomActivity::Speaking => Some((Icon::Speaking, tokens.accent)),
-        RoomActivity::SharingScreen => Some((Icon::Sharing, tokens.text_secondary)),
-        RoomActivity::Muted => Some((Icon::MicOff, tokens.text_muted)),
-        RoomActivity::Deafened => Some((Icon::SpeakerOff, tokens.text_muted)),
-    }
+    let color = match activity {
+        RoomActivity::Speaking => tokens.accent,
+        RoomActivity::SharingScreen => tokens.text_secondary,
+        _ => tokens.text_muted,
+    };
+    Icon::of_activity(activity).map(|glyph| (glyph, color))
 }
 
 /// The user's own row while they rename themself: the field in place of

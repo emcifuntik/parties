@@ -8,12 +8,14 @@
 pub mod app;
 mod core;
 pub mod diagnostics;
+mod notices;
 mod party_admin;
 
 use std::path::{Path, PathBuf};
 
 pub use self::{
     core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
+    notices::glass_notices,
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
 };
 use crate::msg;
@@ -26,12 +28,12 @@ use crate::{
         KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message,
         MessageId, MusicChoice, MusicMenu, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
         PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
-        Picture, PictureCrop, Presence, Profile, Reaction, Reconnecting, ReplyReference,
-        RestoreIdentity, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
-        SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
+        Picture, PictureCrop, Presence, Profile, Reaction, ReplyReference, RestoreIdentity,
+        RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState,
+        SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
         StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
-        TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UserId, VideoSettings,
-        View, VoiceRoom, VoiceSettings,
+        TextChannel, Transfer, TrustDialog, TrustKind, UserId, VideoSettings, View, VoiceRoom,
+        VoiceSettings,
     },
     theme::LightId,
 };
@@ -460,11 +462,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             name: "tuxick".to_owned(),
             avatar: tuxick,
             presence: Presence::Online,
-            room: Some(RoomRef {
-                id: ROOM_GENERAL,
-                name: "General".to_owned(),
-                party: None,
-            }),
+            room: Some(RoomRef::here(ROOM_GENERAL, "General", NIGHT_SHIFT)),
             latency_ms: Some(24),
             muted: false,
             deafened: false,
@@ -1084,34 +1082,6 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
 pub fn glass_share(pictures: &Pictures) -> ShellState {
     let mut state = glass_room(pictures);
     state.share = Some(share_picker(pictures, "General", ShareKind::Window));
-    state
-}
-
-/// What the window says without being asked, as the sheet of system states
-/// of the Glass design draws it: the banner of a reconnect and the three
-/// kinds of short notice.
-pub fn glass_notices(pictures: &Pictures) -> ShellState {
-    let mut state = glass_shell(pictures);
-    state.reconnecting = Some(Reconnecting {
-        party: "Night Shift".to_owned(),
-        attempt: 2,
-        next_try: msg::in_seconds(4),
-        rejoin: Some("General".to_owned()),
-    });
-    let toast = |id, kind, text: &str| Toast {
-        id,
-        kind,
-        text: text.to_owned(),
-    };
-    state.toasts = vec![
-        toast(1, ToastKind::Done, msg::copied_join_code()),
-        toast(
-            2,
-            ToastKind::Member(Avatar::monogram("Nadia")),
-            "Nadia joined with your join code",
-        ),
-        toast(3, ToastKind::Failed, "Could not reach night.example.org"),
-    ];
     state
 }
 

@@ -26,7 +26,8 @@
 //!   [`picture_caption`]: the line under a picture.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`stream_view`]: the same panel while a
-//!   stream is watched. [`pop_out`]: what the window of a stream that was
+//!   stream is watched. [`stream_picture`]: the picture of a stream, live
+//!   or a still. [`pop_out`]: what the window of a stream that was
 //!   popped out draws.
 //! - [`diagnostics`]: the diagnostics card of a stream and of a share of
 //!   the user, and the overlay that shows the session as a whole.
@@ -38,6 +39,8 @@
 //!   channels and chat; its navigation and the Overview page. The other
 //!   pages: [`party_channels`], [`party_roles`], [`party_members`],
 //!   [`party_codes`], [`party_audit`].
+//! - [`phone`]: the other root, for a screen held in the hand; tabs with
+//!   stacked pages in place of panels side by side.
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
 //!   [`control`]: what every button, row and card that can be pressed is
 //!   made from, for the mouse and the keyboard alike.
@@ -82,6 +85,7 @@ pub mod party_codes;
 pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
+pub mod phone;
 pub(crate) mod picture;
 mod picture_caption;
 pub mod picture_crop;
@@ -99,6 +103,7 @@ pub mod settings_video;
 pub mod settings_voice;
 pub mod share_picker;
 pub mod shell;
+pub(crate) mod stream_picture;
 pub mod stream_view;
 pub mod surface;
 pub mod title_bar;
@@ -106,6 +111,7 @@ pub mod trust_dialog;
 pub mod updates_card;
 pub mod voice_block;
 pub mod voice_menus;
+pub(crate) mod window_root;
 
 use std::{
     collections::HashSet,
@@ -326,6 +332,12 @@ impl<L: PartialEq, K: Eq + Hash> Arrivals<L, K> {
                 first
             }
         }
+    }
+
+    /// The next list is drawn for the first time, whichever it is: this one
+    /// goes out of sight, and stands still when it is seen again.
+    pub(crate) fn forget(&self) {
+        *self.opened.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 

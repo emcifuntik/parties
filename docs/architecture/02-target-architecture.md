@@ -261,8 +261,9 @@ comes. Details: [08-client-design.md](08-client-design.md).
 
 The toolchain is pinned in `rust-toolchain.toml` and bumped deliberately. The
 iOS app is an Xcode project that links the `parties-ios` static library; the
-Swift host owns only what must be native (app lifecycle, audio session,
-CallKit, push registration). See [08](08-client-design.md) section 7.
+Swift host owns only what must be native (audio session, CallKit, push
+registration). lurq starts UIKit and owns the life cycle ([18](18-ios-client.md)
+section 2). See [08](08-client-design.md) section 7.
 
 ## 9. Foreign-code boundaries in the final state
 

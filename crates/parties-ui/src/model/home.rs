@@ -48,7 +48,8 @@ pub enum PartyLink {
         capacity: u32,
         latency_ms: u32,
     },
-    /// It does not answer. `last_seen` is ready to show: "3 days ago".
+    /// It does not answer. `last_seen` is ready to show: "3 days ago", or
+    /// [`Self::NEVER_SEEN`].
     Offline { last_seen: String },
     /// Something answers the server query at its address, with another
     /// key than the one the client has pinned for the party: whoever is
@@ -60,6 +61,10 @@ pub enum PartyLink {
 }
 
 impl PartyLink {
+    /// What stands for the time in [`Self::Offline`] of a party that never
+    /// answered on this device.
+    pub const NEVER_SEEN: &str = "never";
+
     /// The party answers right now.
     pub const fn is_online(&self) -> bool {
         matches!(self, Self::Connected { .. } | Self::Reachable { .. })
@@ -67,6 +72,24 @@ impl PartyLink {
 
     pub const fn is_connected(&self) -> bool {
         matches!(self, Self::Connected { .. })
+    }
+
+    /// Who is there, of a party that answers: "12 of 64 online". It may keep
+    /// its numbers to its members, and it may have no limit.
+    pub fn attendance(&self) -> Option<String> {
+        match self {
+            Self::Connected {
+                online, capacity, ..
+            } => Some(msg::home_members_online(online, capacity)),
+            Self::Reachable {
+                online, capacity, ..
+            } => Some(match (online, capacity) {
+                (Some(online), 0) => msg::home_online_count(online),
+                (Some(online), capacity) => msg::home_members_online(online, capacity),
+                (None, _) => msg::home_party_online().to_owned(),
+            }),
+            Self::Offline { .. } | Self::OtherServer | Self::Reconnecting { .. } => None,
+        }
     }
 }
 
