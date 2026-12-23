@@ -1736,7 +1736,7 @@ What it provides, according to its guide:
 
 | Need | lurq |
 |---|---|
-| Rendering | A `wgpu` renderer and a DX12 renderer on Windows; one renderer state per window |
+| Rendering | A `wgpu` renderer (Direct3D 12 on Windows, Metal on macOS); one renderer state per window |
 | State binding | Signals, stores, memos and effects; view models map onto them directly |
 | Windows | Several windows per app; frameless windows with custom chrome, drag and resize zones; close interception; native menu bar on macOS |
 | Long lists | `VirtualizedList` with keyed rows and height estimates |
@@ -3598,8 +3598,8 @@ window is `crates/parties-ui/examples/memory_baseline.rs`.
 | Sharing: adds the capture ring (4 textures of the screen's size, 126 MiB at 3840x2160), the scaler's targets (32 MiB), the Direct3D 11 device and NVENC | +335 MB | +386 MB | +64 MB | 15 MB |
 | Watching: adds NVDEC with its CUDA context, the decoder's surfaces, the NV12 pool and the streamed picture (before the decoder's cuts below; the decoder alone now 227 MB of GPU memory) | +496 MB | +653 MB | +158 MB | 25 MB |
 
-The same client on lurq's Direct3D 12 renderer (`--renderer dx12`), which
-reserves no large blocks:
+The same client on lurq's own Direct3D 12 renderer, which was the default on
+Windows from 2026-12-16 to 2026-12-23 and reserves no large blocks:
 
 | State | wgpu: working set, private, GPU | lurq's DX12: working set, private, GPU |
 |---|---|---|
@@ -3611,8 +3611,7 @@ reserves no large blocks:
 The private working set (what the task manager calls memory) of the
 client in a voice room on that renderer is 60 MB. Its captures of the room,
 the share, the watched stream and the menus looked the same as on wgpu;
-the owner made it the default on Windows on 2026-12-16, as a trial
-(decision D-33); `--renderer wgpu` brings the other back.
+it went when its author gave it up (decision D-33).
 Two buffers in place of three in the capture's frame pool changed nothing
 (the system's buffers are not charged to the process), so it stays at
 three.

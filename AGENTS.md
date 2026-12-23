@@ -16,7 +16,8 @@ fuzz/                the fuzz targets, a workspace of their own
 l10n/                every text a user sees
 sounds/              the sounds of the client and the script that makes them
 docs/                architecture/ (the design documents), self-hosting.md, spikes/ (reports of what was tried)
-design.pen           the design (Pencil); design specs go to docs/design/specs/
+design/              designs made in Mazok, one `.mazok` file per subject; their specs go to docs/design/specs/
+design.pen           the design of the desktop client up to December 2026 (Pencil), for reference
 scripts/             gate.ps1, check-limits.ps1
 images/              the pictures design.pen shows
 packaging/           installers, images, service files
@@ -62,7 +63,7 @@ the limits came are listed in `scripts/limits-baseline.txt`: they may shrink and
 ## How work gets done
 
 Changes that are not trivial go through the agent loop (`/dev-loop <task>`): **designer** (UI tasks only, works in
-Pencil) → **implementer** → **reviewer** → fixes, until the reviewer approves or three review rounds are used up.
+Mazok) → **implementer** → **reviewer** → fixes, until the reviewer approves or three review rounds are used up.
 
 - The designer is the only writer of the design, the implementer the only writer of code; the reviewer writes
   nothing. The session that runs the loop does not write the code itself, or the review stops being independent.

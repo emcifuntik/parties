@@ -83,8 +83,6 @@
 //!   measure frames, not idleness.
 //! - `--no-blur`: draw the glass without its backdrop blur (the menus are
 //!   then opaque), to measure what the blur costs.
-//! - `--renderer wgpu|dx12`: wgpu, which the application uses and is the
-//!   default, or lurq's own Direct3D 12 renderer (Windows only).
 //!
 //! The capture is in physical pixels: on a display scaled to 150% the
 //! 1440 x 900 window gives a 2160 x 1350 picture. To capture at 100% on such
@@ -809,22 +807,6 @@ impl Recorder {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Renderer {
-    Wgpu,
-    Dx12,
-}
-
-/// Makes `tree` draw with lurq's own Direct3D 12 renderer.
-#[cfg(windows)]
-fn use_dx12(tree: &mut Tree) {
-    tree.set_render_engine_factory(|| Box::new(lurq::app::dx12_render::Dx12RenderEngine::new()));
-}
-
-/// Only Windows has that renderer; `parse_options` refuses it elsewhere.
-#[cfg(not(windows))]
-fn use_dx12(_tree: &mut Tree) {}
-
 /// The view `--view` names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StartView {
@@ -865,7 +847,6 @@ struct Options {
     exercise: bool,
     sweep: bool,
     backdrop_blur: bool,
-    renderer: Renderer,
     size: Option<(u32, u32)>,
     position: Option<(i32, i32)>,
     record: Option<PathBuf>,
@@ -886,7 +867,7 @@ fn usage(problem: &str) -> ! {
     eprintln!(
         "usage: glass_shell [--capture <path>] [--view home|settings|party|room|stream|join|trust|key-changed] [--page <settings page>] [--parties <n>] [--party-page <party settings page>] [--menu \
          stream|presence] [--light <name>] [--profile] [--seconds <n>] [--exercise] [--sweep] [--no-blur] \
-         [--renderer wgpu|dx12] [--size <width>x<height>] [--position <x>,<y>] [--reduce-motion] [--long-names] [--names \"<name>|...\"] \
+         [--size <width>x<height>] [--position <x>,<y>] [--reduce-motion] [--long-names] [--names \"<name>|...\"] \
          [--record <dir> [--frames <n>] [--every <ms>] [--act \"<step> ...\"] [--crop <id>[:<margin>]|<x>,<y>,<w>,<h>] [--tile <px>]]"
     );
     std::process::exit(2);
@@ -907,7 +888,6 @@ fn parse_options() -> Options {
         exercise: false,
         sweep: false,
         backdrop_blur: true,
-        renderer: Renderer::Wgpu,
         size: None,
         position: None,
         record: None,
@@ -1057,14 +1037,6 @@ fn parse_options() -> Options {
             "--exercise" => options.exercise = true,
             "--sweep" => options.sweep = true,
             "--no-blur" => options.backdrop_blur = false,
-            "--renderer" => {
-                options.renderer = match value("--renderer").as_str() {
-                    "wgpu" => Renderer::Wgpu,
-                    "dx12" if cfg!(windows) => Renderer::Dx12,
-                    "dx12" => usage("the dx12 renderer is for Windows only"),
-                    other => usage(&format!("unknown renderer {other}: use wgpu or dx12")),
-                };
-            }
             "--size" => {
                 let size = value("--size");
                 options.size = size
@@ -1189,9 +1161,6 @@ fn main() {
 
     let mut app = window::app();
     let mut tree = window::tree();
-    if options.renderer == Renderer::Dx12 {
-        use_dx12(&mut tree);
-    }
     // A recording of lurq's profiler has the GPU time of the frames, which
     // arrives a frame or more after each of them.
     let profile_recording = options.profile.then(|| {
