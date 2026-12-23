@@ -38,8 +38,8 @@ Document 08.
 
 ## Design handoff
 
-- UI is implemented from `docs/design/specs/<feature>.md`, written by the designer from `design.pen`.
-- Do not open or edit `.pen` files from code tasks. If the spec is missing or ambiguous, ask for a design pass
+- UI is implemented from `docs/design/specs/<feature>.md`, written by the designer from the Mazok files in `design/`.
+- Do not open or edit `.mazok` or `.pen` files from code tasks. If the spec is missing or ambiguous, ask for a design pass
   instead of improvising a layout.
 
 ## Trying it

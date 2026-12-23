@@ -57,8 +57,6 @@ fn every_option_of_a_trial_is_read() {
         "--no-autostart-change",
         "--verbose",
         "--log-memory",
-        "--renderer",
-        "dx12",
     ]);
     assert_eq!(options.data_dir, Some(PathBuf::from("trial")));
     assert_eq!(options.position, Some((-1920, 40)));
@@ -69,18 +67,6 @@ fn every_option_of_a_trial_is_read() {
     assert_eq!(options.keystore, KeystoreArg::File);
     assert_eq!(options.audio, AudioArg::None);
     assert_eq!(options.video, VideoArg::None);
-    assert_eq!(options.renderer, RendererArg::Dx12);
-}
-
-#[test]
-fn the_window_is_drawn_by_the_toolkits_direct3d_on_windows_unless_asked() {
-    let renderer = options(&[]).renderer;
-    if cfg!(windows) {
-        assert_eq!(renderer, RendererArg::Dx12);
-    } else {
-        assert_eq!(renderer, RendererArg::Wgpu);
-    }
-    assert_eq!(options(&["--renderer", "wgpu"]).renderer, RendererArg::Wgpu);
 }
 
 #[test]
@@ -146,7 +132,6 @@ fn the_help_names_every_option() {
         "--open-link",
         "--verbose",
         "--log-memory",
-        "--renderer",
         "--mcp",
         "--help",
         "--version",
@@ -185,10 +170,6 @@ fn what_is_not_an_option_is_refused() {
     ));
     assert!(matches!(
         run(&["--audio", "loud"]),
-        Err(CliError::BadValue { .. })
-    ));
-    assert!(matches!(
-        run(&["--renderer", "vulkan"]),
         Err(CliError::BadValue { .. })
     ));
 }
