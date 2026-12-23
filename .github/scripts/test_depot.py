@@ -493,7 +493,7 @@ class Release(unittest.TestCase):
             (self.here / "plan/feed").mkdir(parents=True)
             is_good, _, said = self.sign(packages, {"channels": channels, "rollout": "100"})
             self.assertFalse(is_good, said)
-            self.assertIn("video", said)
+            self.assertRegex(said, "(?m)^::error::.*video")
             self.assertEqual(list((self.here / "plan/feed").rglob("manifest")), [])
             shutil.rmtree(self.here / "plan")
 
@@ -506,9 +506,10 @@ class Release(unittest.TestCase):
             shutil.rmtree(self.here / "plan/feed")
             (self.here / "plan/feed").mkdir()
         other = "PARTIES-RELEASE-KEY 1\n" + "5a" * 32
-        for key in ("", "not a key", other):
-            is_good, _, said = self.sign(packages, plan, key=key)
-            self.assertFalse(is_good, said)
+        digits = self.key.split()[-1]
+        for key, words in (("", "has no secret"), ("not a key", "both lines"), (digits, "both lines"), (other, "public half")):
+            said = self.refused(self.sign(packages, plan, key=key), words)
+            self.assertNotIn(digits, said)
             self.assertFalse("5a5a" in said or "not a key" in said, said)
             shutil.rmtree(self.here / "plan/feed")
             (self.here / "plan/feed").mkdir()
