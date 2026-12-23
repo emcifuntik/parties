@@ -28,6 +28,7 @@ Number 01 described version 0.1, which was written in C++; it is in the history.
 | 15 | [End-to-end tests](15-end-to-end-tests.md) | The running client, driven as a person drives it |
 | 16 | [Translation](16-translation.md) | Where the texts are and how a language is added |
 | 17 | [Depot](17-depot.md) | Where updates come from |
+| 19 | [Linux client](19-linux-client.md) | The plan for it: what is missing, the trial of lurq, the steps, the open questions |
 
 Reports of what was tried on real machines are in [spikes](../spikes/).
 
