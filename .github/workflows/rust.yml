@@ -194,10 +194,15 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           npm ci --prefix apps/parties-depot
       - name: Tests in the local runtime
-        run: cargo test -p parties-depot --test local --locked -- --ignored
+        id: local
+        run: cargo test -p parties-depot --test local --locked -- --ignored 2>&1 | tee "$RUNNER_TEMP/depot.log"
       # What client-packages.yml publishes a release with.
       - name: Scripts of the release
-        run: python3 .github/scripts/test_depot.py
+        id: scripts
+        run: python3 .github/scripts/test_depot.py 2>&1 | tee "$RUNNER_TEMP/depot.log"
+      - name: What the tests found
+        if: ${{ failure() && (steps.local.outcome == 'failure' || steps.scripts.outcome == 'failure') }}
+        run: python3 .github/scripts/annotate.py Depot "$RUNNER_TEMP/depot.log"
 
   # Three states of the dependencies for each of the four systems.
   prune:

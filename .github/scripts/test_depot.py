@@ -68,7 +68,7 @@ class Release(unittest.TestCase):
         self.front.audiences, self.front.brought = [], []
         self.front.kept, self.front.failures = {}, []
         self.front.depot = self.depot
-        self.seen = ""
+        self.seen, self.published = "", 0
 
     def new_depot(self):
         """A Depot with nothing in it, for a test that uses `stable` and `beta`."""
@@ -81,6 +81,7 @@ class Release(unittest.TestCase):
         """Runs a step, and returns its outputs and what it said."""
         out = self.here / "outputs"
         out.write_text("", encoding="utf-8")
+        is_publishing = command[1].endswith("depot.py") and command[2] == "publish"
         environment = {
             **{name: value for name, value in os.environ.items() if name not in TYPED},
             "PARTIES_UPDATE_FEED": f"{self.origin}/client/",
@@ -93,7 +94,7 @@ class Release(unittest.TestCase):
             "PAUSE": "0.05",
             **more,
         }
-        if command[1].endswith("depot.py") and command[2] == "publish":
+        if is_publishing:
             # What the step before it said.
             environment["SEEN"] = self.seen
         done = subprocess.run(
@@ -101,6 +102,8 @@ class Release(unittest.TestCase):
         )
         said = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
         self.seen = said.get("seen", self.seen)
+        if is_publishing:
+            self.published = int(time.time())
         return done.returncode == 0, said, done.stdout
 
     def script(self, command, folder, **more):
@@ -138,7 +141,6 @@ class Release(unittest.TestCase):
         first = self.works(self.plan(version, channel, "0"))
         nothing = self.here / "nothing"
         self.works(self.look_again(first, channel, nothing))
-        time.sleep(1.1)
         self.works(self.sign(nothing, first))
         self.publish(first)
         return first
@@ -163,6 +165,10 @@ class Release(unittest.TestCase):
         return packages
 
     def sign(self, packages, plan, data="4", key=None):
+        # A manifest says the second it was signed in, and Depot takes one of
+        # the two that were signed in the same. People are never that quick.
+        while int(time.time()) <= self.published:
+            time.sleep(0.05)
         more = {"CHANNELS": plan["channels"], "ROLLOUT": plan["rollout"], "DATA": data}
         key = self.key if key is None else key
         script = str(HERE / "sign-release.sh")
@@ -221,7 +227,6 @@ class Release(unittest.TestCase):
             {file.name: file.read_bytes() for file in fetched.iterdir()},
             {file.name: file.read_bytes() for file in packages.iterdir()},
         )
-        time.sleep(1.1)
         self.works(self.sign(fetched, plan, data=plan["data"]))
         self.works(self.script("upload", fetched, CHANNELS=plan["channels"]))
         self.publish(plan)
@@ -229,7 +234,6 @@ class Release(unittest.TestCase):
 
         # And takes it back, without any package.
         plan = self.works(self.plan("2.0.1", "stable", "0"))
-        time.sleep(1.1)
         self.works(self.sign(self.here / "nothing", plan))
         self.publish(plan)
         for channel in ("stable", "beta"):
@@ -252,7 +256,6 @@ class Release(unittest.TestCase):
             self.works(self.sign(packages, first))
             self.works(self.script("upload", packages, CHANNELS="half-way"))
             self.publish(first)
-            time.sleep(1.1)
         self.assertEqual(self.served("half-way/manifest")[0], 200)
         # The same version and share with other packages is not of this run.
         other = self.here / "other"
@@ -277,7 +280,6 @@ class Release(unittest.TestCase):
         self.works(self.script("upload", packages, CHANNELS="stable beta"))
         self.works(self.script("publish", self.here / "plan/feed", CHANNELS="stable"))
         self.assertEqual(self.served("beta/manifest")[0], 404)
-        time.sleep(1.1)
         self.works(self.look_again(first, "stable", packages))
         self.works(self.sign(packages, first))
         self.publish(first)
@@ -317,7 +319,6 @@ class Release(unittest.TestCase):
         # The name can be used again, by a run that has seen that.
         second = self.works(self.plan("2.0.1", "mixer"))
         self.assertEqual(second["seen"], "mixer:deleted")
-        time.sleep(1.1)
         self.works(self.look_again(second, "mixer", packages))
         self.works(self.sign(packages, second))
         self.works(self.script("upload", packages, CHANNELS="mixer"))
@@ -325,7 +326,6 @@ class Release(unittest.TestCase):
         self.assertEqual(self.served("mixer/manifest")[0], 200)
 
         # The same between the second look and the manifest.
-        time.sleep(1.1)
         third = self.works(self.plan("2.0.1", "mixer", "50"))
         self.works(self.look_again(third, "mixer", packages))
         self.works(self.sign(packages, third))
@@ -387,7 +387,6 @@ class Release(unittest.TestCase):
         higher = self.served("quicker/manifest")
         shutil.rmtree(self.here / "plan")
         shutil.move(self.here / "kept", self.here / "plan")
-        time.sleep(1.1)
         self.works(self.sign(packages, first))
         feed = self.here / "plan/feed"
         self.front.brought.clear()
@@ -433,7 +432,6 @@ class Release(unittest.TestCase):
         self.works(self.script("upload", packages, CHANNELS="stable beta"))
         self.works(self.script("publish", self.here / "plan/feed", CHANNELS="stable"))
         self.front.depot.commit = later
-        time.sleep(1.1)
         again = self.works(self.plan("2.0.9", "stable"))
         self.works(self.sign(packages, again))
         self.works(self.script("upload", packages, CHANNELS="stable beta"))

@@ -14,8 +14,10 @@ LONGEST = 3500
 
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 # An error of rustc, clippy, cargo or cargo-deny; what a failed test printed;
-# the list of the tests that failed.
-START = re.compile(r"^(error\b|warning: \S+@\S+: |---- .* stdout ----|test .* FAILED$|\s+\S+ \(signal|failures:$)")
+# the list of the tests that failed; a failed test of Python.
+START = re.compile(
+    r"^(error\b|warning: \S+@\S+: |---- .* stdout ----|test .* FAILED$|\s+\S+ \(signal|failures:$|(ERROR|FAIL): \S+ \()"
+)
 
 # A build script that failed says why some paragraphs further down, among
 # what it told cargo. It ends where cargo goes on.
