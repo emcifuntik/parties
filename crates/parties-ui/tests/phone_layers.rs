@@ -406,7 +406,7 @@ fn the_page_is_pressed_beside_the_notices() {
     phone.press("phone-tab-you");
     assert!(phone.exists("phone-you"));
     phone.change(|state| state.toasts.clear());
-    assert_eq!(notices(&mut phone), []);
+    assert!(notices(&mut phone).is_empty());
     // Where they were the head is.
     phone.press("phone-tab-parties");
     phone.press("phone-back");

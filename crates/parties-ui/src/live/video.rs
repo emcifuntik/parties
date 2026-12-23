@@ -53,15 +53,15 @@
 //!   picture in memory cannot be spared.
 //! - **No turn per picture.** The picture of the toolkit is given new
 //!   pixels in place. The view model learns of a surface when it is made
-//!   and when the size of its stream changes; a frame changes nothing the
-//!   projection makes.
-//! - **One frame of the window per picture.** Each new picture wakes the
-//!   windows that draw the toolkit's picture, and a window draws it again
-//!   only for a picture it has not drawn: a camera preview of 30 pictures
-//!   a second has a window of 144 Hz draw 30 times a second, and a stream
-//!   that stands still has it draw nothing. The copy wakes the window from
-//!   the thread it runs on; no turn and no render of a component runs for
-//!   it.
+//!   and when the size of its stream changes; a frame is counted there
+//!   (`ShellModel::announce_pictures`) and changes nothing of the state.
+//! - **One frame of the window per picture.** A camera preview of 30
+//!   pictures a second has a window of 144 Hz draw 30 times a second, and a
+//!   stream that stands still has it draw nothing. The main window is drawn
+//!   by the toolkit, which each new picture wakes: no component is rendered.
+//!   A stream in a window of its own is drawn because the picture there, one
+//!   small component, follows that count: lurq 0.85.0 draws a second window
+//!   for nothing else.
 //! - **A captured texture is not drawn.** The user's own preview of a
 //!   captured screen is a small copy the capture's device reads back for it
 //!   (`parties_core::video::preview`, at most 1280 x 720, at the frame

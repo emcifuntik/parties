@@ -49,7 +49,7 @@ use lurq::{
 use super::{
     control::{Named, arrow, control},
     icon::{Icon, icon},
-    stream_view::{problem, stream_picture},
+    stream_view::problem,
     surface::{FILL, surfaced},
     swallow_press,
 };
@@ -60,6 +60,10 @@ use crate::{
     theme::{Animated, Enter, Exit, Motion, Surface, Tokens, tokens::RADIUS_CONTROL},
     view_model::ShellModel,
 };
+
+mod picture;
+
+use self::picture::{PopOutPicture, PopOutPictureProps};
 
 /// The title of the window: what the taskbar shows.
 pub fn title() -> &'static str {
@@ -420,18 +424,10 @@ fn content(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, view: &Stre
     if !view.problem.is_empty() {
         return problem(tokens, &view.problem).into();
     }
-    match stream_picture(model, stream) {
-        Some(picture) => Stack::new()
-            .id("pop-out-picture")
-            .width(FILL)
-            .height(FILL)
-            // The window is moved by what is under the pointer: the picture
-            // lets the press through to the window.
-            .pointer_events_none()
-            .child(picture)
-            .into(),
-        None => Stack::new().width(FILL).height(FILL).into(),
-    }
+    Element::component::<PopOutPicture>(PopOutPictureProps {
+        model: model.clone(),
+        stream: stream.clone(),
+    })
 }
 
 /// The two controls, at the top right: back into the main window, and

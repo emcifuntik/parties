@@ -101,7 +101,8 @@ parties-l10n-build = { path = "../parties-l10n-build" }
 # The made-up language of the tests, which finds a text that did not come
 # out of `l10n/` and a control that has no room for a longer one.
 parties-l10n = { path = "../parties-l10n", features = ["pseudo"] }
-# The example saves frames (`--capture`) and prints frame timings (`--profile`).
+# The examples save frames (`--capture`) and print frame timings (`--profile`,
+# and all of `stream_frames`).
 lurq = { version = "0.85", default-features = false, features = ["screenshot", "perf_profile"] }
 # The tests of `live` run the engine against a scripted server in one
 # process, on several worker threads so that the two ends really run
@@ -144,4 +145,8 @@ required-features = ["window"]
 
 [[example]]
 name = "memory_baseline"
+required-features = ["window"]
+
+[[example]]
+name = "stream_frames"
 required-features = ["window"]

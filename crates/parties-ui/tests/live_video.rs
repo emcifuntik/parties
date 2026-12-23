@@ -479,10 +479,8 @@ async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(600)).await;
-    assert!(
-        live.model.stream_surfaces().is_empty(),
-        "no surface before the pump"
-    );
+    assert!(live.model.stream_surfaces().is_empty(), "no surface yet");
+    assert_eq!(live.model.pictures_drawn(), 0, "none is announced");
     assert!(!live.state().me.streams.screen, "and no state");
 
     // The window's thread takes both.
@@ -499,8 +497,10 @@ async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
     .await;
     assert_eq!((preview.owner, preview.source), (me, StreamSource::Screen));
     // The pictures themselves need no pump: they are drawn into the
-    // surface the window has, which wakes the window for each.
+    // surface the window has. That they were is said on the pump.
     assert_moving(&numbers(&preview, 6).await, "the preview");
+    live.core.pump();
+    assert!(live.model.pictures_drawn() >= 6, "each is announced");
 
     // Stopping takes the surface away, on the pump again.
     live.dispatch(Command::ChooseShare(StreamSource::Screen));
