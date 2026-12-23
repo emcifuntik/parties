@@ -785,9 +785,9 @@ async fn each_number_moves_for_its_own_reason() {
             starts_after: Duration::ZERO,
             lasts: Duration::from_millis(1_500),
         }));
-    // The line of a long freeze since the outage began: one a busy
-    // machine caused before it is older, and may be the longest of the
-    // minute without being the outage's.
+    // The line of the outage's own freeze: it ended after the outage began,
+    // and lasted as long, less what the playout may hold back. A machine
+    // that stalls on the side of the one who shares makes shorter ones.
     let outage_line = |card: &StreamCard| {
         let since = outage_at.elapsed().as_secs_f64() + 1.0;
         card.freezes
@@ -796,12 +796,12 @@ async fn each_number_moves_for_its_own_reason() {
                 let mut parts = line.text.split(" \u{b7} ");
                 let age = parts.next().and_then(number);
                 let ms = parts.next().and_then(number);
-                age.is_some_and(|age| age <= since) && ms.is_some_and(|ms| ms >= 400.0)
+                age.is_some_and(|age| age <= since) && ms.is_some_and(|ms| ms >= 1_200.0)
             })
             .cloned()
     };
     let frozen = card_shows(jonas, "the freeze of the outage", |card| {
-        longest_freeze_ms(card) >= 400.0 && outage_line(card).is_some()
+        longest_freeze_ms(card) >= 1_200.0 && outage_line(card).is_some()
     })
     .await;
     stage.jonas_link.clear();
