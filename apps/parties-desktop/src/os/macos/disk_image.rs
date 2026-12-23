@@ -17,8 +17,10 @@ const DETACH_LIMIT: Duration = Duration::from_secs(30);
 /// How long an image is waited for whose opening was given up. A helper of
 /// the system opens it, and finishes that although `hdiutil` is gone: it
 /// took 0.1 seconds where that was tried
-/// (`docs/spikes/001-macos-updates.md`).
-const LATE: Duration = Duration::from_secs(5);
+/// (`docs/spikes/001-macos-updates.md`). Far more than that, for a slow
+/// machine: nothing waits for it but the thread of an installation that has
+/// failed after [`ATTACH_LIMIT`].
+const LATE: Duration = Duration::from_secs(30);
 /// How often it is looked for.
 const LOOK: Duration = Duration::from_millis(10);
 
@@ -38,14 +40,16 @@ impl OpenImage {
     /// opens the image long after it was given up: that is closed by the
     /// next attempt, or by [`close`] at the next start.
     pub fn open(image: &Path, volume: &Path) -> Result<Self, ServiceError> {
-        Self::opened_by(&mut attach(image, volume), volume, ATTACH_LIMIT)
+        Self::opened_by(&mut attach(image, volume), volume, ATTACH_LIMIT, LATE)
     }
 
-    /// Runs `attach`, which opens an image as the folder `volume`.
+    /// Runs `attach`, which opens an image as the folder `volume`, for
+    /// `limit` at most, and waits for one that opens after that for `late`.
     fn opened_by(
         attach: &mut Command,
         volume: &Path,
         limit: Duration,
+        late: Duration,
     ) -> Result<Self, ServiceError> {
         close(volume);
         DirBuilder::new()
@@ -61,7 +65,7 @@ impl OpenImage {
             if matches!(error, ToolError::Stopped(_)) {
                 // The folder has to be there as long: the system also opens
                 // the image where the folder was.
-                wait_for(volume, LATE);
+                wait_for(volume, late);
             }
             return Err(error.into());
         }
@@ -168,15 +172,18 @@ mod tests {
         let temp = tempfile::tempdir().expect("a directory");
         let (image, volume) = image_in(temp.path());
         // The shell is stopped, and what it asked for happens after that,
-        // as with `hdiutil` and its helper.
+        // as with `hdiutil` and its helper: a second after the shell is
+        // gone, however long that took.
         let ended = volume.with_file_name("ended");
-        let script = "(sleep 1; \"$@\"; echo $? > \"$0\") & sleep 60";
+        let script =
+            "(while kill -0 $$; do sleep 0.1; done; sleep 1; \"$@\"; echo $? > \"$0\") & sleep 60";
         let mut late = Command::new("/bin/sh");
         late.args(["-c", script])
             .args([ended.as_os_str(), HDIUTIL.as_ref()])
             .args(attach(&image, &volume).get_args());
-        let limit = Duration::from_millis(200);
-        let error = OpenImage::opened_by(&mut late, &volume, limit).expect_err("given up");
+        let limit = Duration::from_secs(2);
+        let opened = OpenImage::opened_by(&mut late, &volume, limit, LONG);
+        let error = opened.expect_err("given up");
         assert!(error.to_string().contains("took too long"), "{error}");
         let end = Instant::now() + LONG;
         while fs::read_to_string(&ended).unwrap_or_default().is_empty() {
@@ -185,7 +192,8 @@ mod tests {
         }
         // It did open, although nobody waited for the shell any more.
         assert_eq!(fs::read_to_string(&ended).expect("there"), "0\n");
-        assert!(!is_open(&volume) && !is_attached(&image));
-        assert!(!volume.exists());
+        assert!(!is_open(&volume), "it is still open as the folder");
+        assert!(!is_attached(&image), "the system still has the image");
+        assert!(!volume.exists(), "the folder is still there");
     }
 }

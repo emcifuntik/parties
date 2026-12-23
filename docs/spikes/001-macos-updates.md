@@ -155,7 +155,7 @@ codesign --verify --deep --strict '-R=info[LSMinimumSystemVersion] <= "26.7.3"' 
    afterwards in 32 of 53 cases.
 6. **Observed:** `codesign` compares versions part by part as numbers, and a version with fewer parts is the older one. A
    signed bundle that needs macOS 99.0 meets every other requirement a client asks for.
-7. **Assumed:** that five seconds of waiting are enough on a Mac that is so slow that opening an image takes longer than
+7. **Assumed:** that 30 seconds of waiting are enough on a Mac that is so slow that opening an image takes longer than
    two minutes. If not, the image is closed at the next start of the client.
 
 ## Measurements
