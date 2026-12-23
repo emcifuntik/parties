@@ -9,8 +9,10 @@
 //!
 //! It is not told what a package was made for, it reads it:
 //!
-//! 1. The client has it in its executable as it is compiled, in the clear
-//!    ([`mark`]). Nobody writes it a second time.
+//! 1. The build script of the client reads the settings of the updater the
+//!    way the client does, fails when they are wrong, and otherwise puts what
+//!    they say into the executable, in the clear ([`MadeFor::of_build`],
+//!    [`mark`]). Nobody writes it a second time.
 //! 2. Whoever packs the client reads it there ([`read_mark`]) and puts it
 //!    into the package: into the list of files on Windows
 //!    ([`crate::bundle::Bundle::made_for`]), into the signature of the disk
@@ -20,6 +22,7 @@
 use core::fmt;
 
 use crate::channel::{Channel, MAX_FEATURE_NAME_LEN};
+use crate::config::{ConfigError, UpdateConfig};
 
 /// What a client was made for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +37,23 @@ pub enum MadeFor {
 const NO_UPDATES: &str = "-";
 
 impl MadeFor {
+    /// What a build makes of the values it was given, those of
+    /// [`UpdateConfig::read`]: without any, a client without an updater.
+    ///
+    /// # Errors
+    ///
+    /// As [`UpdateConfig::read`]. The build has to fail then: a client that
+    /// cannot read its own settings has no updater, and nobody would know.
+    pub fn of_build(
+        feed: Option<&str>,
+        key: Option<&str>,
+        channel: Option<&str>,
+        publisher: Option<&str>,
+    ) -> Result<Self, ConfigError> {
+        let updater = UpdateConfig::read(feed, key, channel, publisher)?;
+        Ok(updater.map_or(Self::NoUpdates, |updater| Self::Channel(updater.channel)))
+    }
+
     /// Reads what [`fmt::Display`] writes.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
@@ -67,42 +87,26 @@ const END: u8 = b'\n';
 /// The length of a mark: zeros follow a shorter name.
 pub const MARK_LEN: usize = START.len() + MAX_FEATURE_NAME_LEN + 1;
 
-/// What the executable of a client says it was made for, from the values its
-/// build was given: the ones of [`crate::config::UpdateConfig::read`], and
-/// read the same way. A channel that is none makes a mark that is none.
+/// What the executable of a client has in it, from the text of its
+/// [`MadeFor`].
 ///
 /// # Panics
 ///
-/// When the channel is longer than a name can be. In a constant that is an
-/// error of the build.
+/// When the text is longer than one can be. In a constant that is an error of
+/// the build.
 #[must_use]
-pub const fn mark(feed: Option<&str>, key: Option<&str>, channel: Option<&str>) -> [u8; MARK_LEN] {
-    let name = if given(feed).is_empty() || given(key).is_empty() {
-        NO_UPDATES.as_bytes()
-    } else if given(channel).is_empty() {
-        crate::channel::STABLE.as_bytes()
-    } else {
-        given(channel)
-    };
+pub const fn mark(made_for: &str) -> [u8; MARK_LEN] {
     assert!(
-        name.len() <= MAX_FEATURE_NAME_LEN,
-        "PARTIES_UPDATE_CHANNEL is too long for the name of a channel"
+        made_for.len() <= MAX_FEATURE_NAME_LEN,
+        "no channel has so long a name"
     );
     let mut mark = [0; MARK_LEN];
     let (start, rest) = mark.split_at_mut(START.len());
     start.copy_from_slice(START.as_bytes());
-    let (place, rest) = rest.split_at_mut(name.len());
-    place.copy_from_slice(name);
+    let (place, rest) = rest.split_at_mut(made_for.len());
+    place.copy_from_slice(made_for.as_bytes());
     rest[0] = END;
     mark
-}
-
-/// The value without the blanks around it; nothing for a missing one.
-const fn given(value: Option<&str>) -> &[u8] {
-    match value {
-        Some(value) => value.as_bytes().trim_ascii(),
-        None => &[],
-    }
 }
 
 /// Finds the [`mark`] in an executable. `None` when there is none, or two
@@ -135,7 +139,6 @@ pub fn read_mark(executable: &[u8]) -> Option<MadeFor> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::UpdateConfig;
     use crate::key::ReleaseSecret;
 
     const FEED: Option<&str> = Some("https://updates.example.org/parties");
@@ -152,27 +155,66 @@ mod tests {
             .to_string();
         let key = Some(key.as_str());
         let longest = "a".repeat(MAX_FEATURE_NAME_LEN);
-        for (feed, key, channel) in [
-            (FEED, key, None),
-            (FEED, key, Some("")),
-            (FEED, key, Some(" beta\n")),
-            (FEED, key, Some("new-mixer")),
-            (FEED, key, Some(longest.as_str())),
-            (None, None, None),
-            (Some(" "), Some(""), Some("")),
+        for (feed, key, channel, expected) in [
+            (FEED, key, None, "stable"),
+            (FEED, key, Some(""), "stable"),
+            (FEED, key, Some(" beta\n"), "beta"),
+            (FEED, key, Some("new-mixer"), "new-mixer"),
+            (FEED, key, Some(longest.as_str()), longest.as_str()),
+            // Nothing at all is a client without an updater.
+            (None, None, None, NO_UPDATES),
+            (Some(" "), Some(""), Some(""), NO_UPDATES),
         ] {
-            let updater = UpdateConfig::read(feed, key, channel, None).expect("settings");
-            let expected = updater.map_or(MadeFor::NoUpdates, |it| MadeFor::Channel(it.channel));
-            let executable = [b"MZ code", &mark(feed, key, channel)[..], b"more code"].concat();
-            assert_eq!(read_mark(&executable), Some(expected), "{channel:?}");
+            let made_for = MadeFor::of_build(feed, key, channel, None).expect("settings");
+            assert_eq!(made_for.to_string(), expected);
+            let executable = [b"MZ code", &mark(expected)[..], b"more code"].concat();
+            assert_eq!(read_mark(&executable), Some(made_for), "{channel:?}");
         }
-        // Half of the settings make no updater, and a channel that is none
-        // is not taken for another one.
-        let half = mark(FEED, None, Some("beta"));
-        assert_eq!(read_mark(&half), Some(MadeFor::NoUpdates));
-        for channel in ["Beta", "a/b", "admin", "new mixer", "\u{e9}"] {
-            assert_eq!(read_mark(&mark(FEED, key, Some(channel))), None);
+    }
+
+    /// Such a client would have no updater, and say that it has one.
+    #[test]
+    fn wrong_settings_make_no_client() {
+        let key = ReleaseSecret::generate()
+            .expect("a key")
+            .public()
+            .to_string();
+        let key = Some(key.as_str());
+        let too_long = "a".repeat(MAX_FEATURE_NAME_LEN + 1);
+        let refused = |feed, key, channel, publisher| {
+            MadeFor::of_build(feed, key, channel, publisher).expect_err("refused")
+        };
+        for feed in [
+            "http://u.example.org/p",
+            "https://u.example.org/p?channel=beta",
+            "u.example.org/p",
+            "https://",
+        ] {
+            assert_eq!(refused(Some(feed), key, None, None), ConfigError::Feed);
         }
+        // The last one is a point any signature can be made up for.
+        let (short, no_digits, weak) = ("0".repeat(63), "g".repeat(64), "0".repeat(64));
+        for key in ["abc", &short, &no_digits, &weak] {
+            assert_eq!(refused(FEED, Some(key), None, None), ConfigError::Key);
+        }
+        for channel in [
+            "Beta",
+            "a/b",
+            "admin",
+            "new mixer",
+            "\u{e9}",
+            "-",
+            &too_long,
+        ] {
+            let error = refused(FEED, key, Some(channel), None);
+            assert_eq!(error, ConfigError::Channel, "{channel}");
+        }
+        assert_eq!(refused(FEED, None, None, None), ConfigError::Half);
+        assert_eq!(refused(None, key, None, None), ConfigError::Half);
+        let alone = refused(None, None, Some("beta"), None);
+        assert_eq!(alone, ConfigError::ChannelAlone);
+        let alone = refused(None, None, None, Some("Parties"));
+        assert_eq!(alone, ConfigError::PublisherAlone);
     }
 
     #[test]

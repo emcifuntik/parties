@@ -62,7 +62,9 @@ Makes a release of the Parties client.
                                [--notarise-with <PROFILE>
                                 [--keychain <FILE>]]]
                               [--do-not-start]
-      The same, and the disk image people download beside it.
+      The same, and the disk image people download beside it. Both say first
+      which channel the client was made for: that is decided when it is built,
+      by PARTIES_UPDATE_FEED, _KEY and _CHANNEL.
         --notarise-with  Have Apple look at the image, with the credentials
                          that `xcrun notarytool store-credentials <PROFILE>`
                          put into the keychain
@@ -83,7 +85,8 @@ Makes a release of the Parties client.
       `stable` and `beta`; any other name is a feature, whose client is made
       for it (`windows --channel`) and goes there alone. A package says what
       its client was made for, and one that was made for another channel is
-      refused. Run it again with another percentage to offer it to more users; 0 stops it. The manifest
+      refused. Run it again with another percentage to offer it to more
+      users. 0 stops it, whatever its packages were made for. The manifest
       carries the time of this machine's clock, and clients refuse one that
       is older than another they saw: the clock must be right.
         --data  The version of the data the client opens, as
@@ -489,9 +492,15 @@ pub fn run(command: &Command) -> Result<String, ReleaseError> {
                 ReleaseError::refused("the clock of this machine is wrong: a manifest is dated")
             })?;
             feed::sign(&key::read(secret)?, terms, signed, packages, out)?;
+            let not_checked = if terms.offers_nothing() {
+                "\nThe release is offered to nobody. Whether its packages were made for these \
+                 channels was not checked: `verify` does."
+            } else {
+                ""
+            };
             format!(
                 "The feed is in {}. Put the packages on the server first, and the \
-                 manifests last.",
+                 manifests last.{not_checked}",
                 out.display()
             )
         }

@@ -38,6 +38,13 @@ pub struct Terms {
 }
 
 impl Terms {
+    /// Whether the release is offered to nobody. That is how a release that
+    /// is out is taken back.
+    #[must_use]
+    pub const fn offers_nothing(&self) -> bool {
+        self.rollout == 0
+    }
+
     /// Whether `version` may go where it is to go.
     fn check(&self, version: &Version) -> Result<(), ReleaseError> {
         if self.channels.is_empty() {
@@ -157,8 +164,12 @@ pub fn sign(
 ) -> Result<Vec<PathBuf>, ReleaseError> {
     let (version, listed) = list(packages)?;
     terms.check(&version)?;
-    for package in packages {
-        made_for::check_package(package, &terms.channels)?;
+    // Whatever got out can be taken back, a package that should never have
+    // been signed above all.
+    if !terms.offers_nothing() {
+        for package in packages {
+            made_for::check_package(package, &terms.channels)?;
+        }
     }
     // Everything is made before anything is written.
     let mut sealed = Vec::new();
@@ -195,7 +206,7 @@ pub fn sign(
         written.push(path);
     }
     // What a client will be told, read the way a client reads it.
-    verify(&secret.public(), out)?;
+    signed_packages(&secret.public(), out)?;
     Ok(written)
 }
 
@@ -271,16 +282,34 @@ fn channels_in(folder: &Path) -> Result<Vec<Channel>, ReleaseError> {
     Ok(channels)
 }
 
-/// Checks a feed on the disk as clients will: the manifest of every
-/// channel there is signed by `key` and for that channel, and every package
-/// it names is beside it with its size and its digest. And what no client can
-/// know: that each was made for the channel it is on. Returns what it found,
-/// in lines.
+/// Checks a feed on the disk as clients will: the manifests, and the packages
+/// they name. And what no client can know: that each package was made for the
+/// channel it is on. Returns what it found, in lines.
 ///
 /// # Errors
 ///
 /// A [`ReleaseError`] with the first thing that is wrong.
 pub fn verify(key: &ReleaseKey, folder: &Path) -> Result<Vec<String>, ReleaseError> {
+    let mut lines = Vec::new();
+    for found in signed_packages(key, folder)? {
+        made_for::check_package(&found.path, &[found.channel])?;
+        lines.push(found.line);
+    }
+    Ok(lines)
+}
+
+/// A package of a feed on the disk.
+struct SignedPackage {
+    channel: Channel,
+    path: PathBuf,
+    /// What there is to say about it.
+    line: String,
+}
+
+/// The packages of a feed on the disk, as clients find them: the manifest of
+/// every channel there is signed by `key` and for that channel, and every
+/// package it names is beside it with its size and its digest.
+fn signed_packages(key: &ReleaseKey, folder: &Path) -> Result<Vec<SignedPackage>, ReleaseError> {
     let mut found = Vec::new();
     for channel in channels_in(folder)? {
         let path = manifest_path(folder, &channel)?;
@@ -309,8 +338,7 @@ pub fn verify(key: &ReleaseKey, folder: &Path) -> Result<Vec<String>, ReleaseErr
                     path.display()
                 )));
             }
-            made_for::check_package(&path, std::slice::from_ref(&channel))?;
-            found.push(format!(
+            let line = format!(
                 "{}: {} for {} to {} % ({}, {size} bytes), opens data {}, signed {}",
                 channel,
                 manifest.version,
@@ -319,7 +347,12 @@ pub fn verify(key: &ReleaseKey, folder: &Path) -> Result<Vec<String>, ReleaseErr
                 package.name,
                 manifest.data,
                 manifest.signed
-            ));
+            );
+            found.push(SignedPackage {
+                channel: channel.clone(),
+                path,
+                line,
+            });
         }
     }
     if found.is_empty() {

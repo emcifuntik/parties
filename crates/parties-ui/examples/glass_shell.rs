@@ -22,20 +22,24 @@
 //! - `--page <name>`: the page Settings is on: profile, keys,
 //!   voice-and-audio, video-and-sharing, hotkeys, app-and-notifications,
 //!   appearance or storage. It implies `--view settings`.
-//! - `--parties <n>`: Home with that many saved parties (the four of the design, then made-up ones),
-//!   to see the list with many: 7, 12, 40. It implies `--view home`.
+//! - `--parties <n>`: Home with that many saved parties (the four of the
+//!   design, then made-up ones), to see the list with many: 7, 12, 40. It
+//!   implies `--view home`.
 //! - `--party-page <name>`: open the settings of the party on a page:
 //!   overview, channels, roles, members, join-codes, bans or audit-log, each
 //!   as its frame of the design draws it.
 //! - `--menu stream|presence`: start with that menu open above the voice block.
 //! - `--open party-menu|channel-menu|profile|create-room|create-channel|rename|join-code-ask|join-code|kick`:
-//!   start with the menu of the party or of a channel open, with the card of a member, or with one of the small
-//!   dialogs: a new voice room, a new text channel, a new name for a room, the join code, the question before a kick.
+//!   start with the menu of the party or of a channel open, with the card
+//!   of a member, or with one of the small dialogs: a new voice room, a new text channel, a new name for a room,
+//!   the join code the menu creates, the question before a kick.
 //! - `--open join`: start with the join dialog open and its field empty,
 //!   as the button of Home's "Add a party" opens it (with `--view home`).
-//! - `--open diagnostics|share-diagnostics|overlay`: start with the diagnostics on show, on made-up numbers:
-//!   the card of the stream the user watches (ivan's screen), the card of the user's own screen share over
-//!   the tiles of the room, or the overlay that shows the session as a whole. The overlay goes with any view.
+//! - `--open diagnostics|share-diagnostics|overlay`: start with the
+//!   diagnostics on show, on the numbers of a made-up evening: the card
+//!   of the stream the user watches (ivan's screen), the card of the
+//!   user's own screen share over the tiles of the room, or the overlay
+//!   that shows the session as a whole. The overlay goes with any view.
 //! - `--open updates-<state>`: a client with an updater, in a state of `fixtures::app::show_updates`.
 //! - `--record <dir>`: record frames of the window into `<dir>` and
 //!   exit: `frame-00.png` and so on, and `sheet.png`, all of them side by
@@ -107,16 +111,17 @@ use lurq::{
 };
 use parties_ui::{
     Command, PopOut, Shell, ShellModel,
-    commands::AdminCommand,
     components::pop_out::PopOutProps,
-    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
-    model::{
-        AdminChannel, AppSwitch, ListField, PartySettingsPage, SettingsPage, StreamSource, UserId,
-        VoiceBlockMenu,
-    },
+    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, Pictures},
+    model::{PartySettingsPage, SettingsPage, VoiceBlockMenu},
     theme::LightId,
     window,
 };
+
+/// Beside this file and not in the folder of the examples, where cargo would
+/// take it for another one.
+#[path = "glass_shell/open.rs"]
+mod open;
 
 /// The earliest moment of a capture: the window has been shown and laid out.
 const CAPTURE_AFTER: Duration = Duration::from_millis(700);
@@ -608,7 +613,7 @@ impl Recorder {
                 tree.key_down(name.clone(), name.clone(), false, false, false);
                 tree.key_up(name.clone(), name.clone(), false, false, false);
             }
-            Act::Open(what) => open_at_start(&self.model, what),
+            Act::Open(what) => open::open_at_start(&self.model, what),
             Act::Toast => self.model.dispatch(Command::CopyFingerprint),
             Act::Wait(_) | Act::Freeze => {}
         }
@@ -1107,97 +1112,6 @@ fn spread(times: &mut [Duration]) -> (f64, f64, f64) {
     )
 }
 
-/// Opens what `--open` names, the way a person would: with commands.
-fn open_at_start(model: &ShellModel, what: &str) {
-    let typed = |name: &str| model.prompt_name_signal().set(name.to_owned());
-    match what {
-        "party-menu" => model.dispatch(Command::TogglePartyMenu),
-        "create-room" => {
-            model.dispatch(Command::AskCreateChannel { voice: true });
-            typed("Strategy");
-        }
-        "create-channel" => {
-            model.dispatch(Command::AskCreateChannel { voice: false });
-            typed("strategy-notes");
-        }
-        "rename" => model.dispatch(Command::AskRenameChannel(AdminChannel::Voice(
-            ROOM_LATE_NIGHT,
-        ))),
-        // The dialog that asks about a new code, and the code it made.
-        "join-code-ask" => model.dispatch(Command::CreatePartyJoinCode),
-        "join-code" => {
-            model.dispatch(Command::CreatePartyJoinCode);
-            model.dispatch(Command::AcceptPrompt);
-        }
-        "profile" => model.dispatch(Command::ToggleProfileCard(UserId(2))),
-        "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(
-            ROOM_LATE_NIGHT,
-        ))),
-        "kick" => model.dispatch(Command::Admin(AdminCommand::KickMember(UserId(5)))),
-        // The join dialog as Home's button opens it: its field empty.
-        "join" => model.dispatch(Command::JoinWithCode),
-        "crop" => {
-            model.dispatch(Command::ChangePicture);
-            model.crop_zoom_signal().set(160);
-            model.crop_center_signal().set((0.5, 0.45));
-        }
-        "phrase" => model.dispatch(Command::ShowRecoveryPhrase),
-        // The link of the code the Join codes page just created.
-        "qr" => model.dispatch(Command::Admin(AdminCommand::ShowJoinQr)),
-        "list" => model.dispatch(Command::OpenList(ListField::InputDevice)),
-        "pick-holder" => model.dispatch(Command::Admin(AdminCommand::AddRoleHolder)),
-        "pick-roles" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberRoles(UserId(4)))),
-        "nickname" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberNickname(UserId(
-            4,
-        )))),
-        "message-menu" => model.dispatch(Command::OpenMessageMenu(MESSAGE_SARA)),
-        "pinned" => model.dispatch(Command::TogglePinned),
-        "search" => {
-            model.dispatch(Command::ToggleSearch);
-            model.chat_search_signal().set("the".to_owned());
-            model.dispatch(Command::RunSearch);
-        }
-        // The composer answering a message, with two files attached.
-        "reply" => {
-            model.dispatch(Command::ReplyTo(MESSAGE_SARA));
-            model.dispatch(Command::AttachFile);
-            model.dispatch(Command::AttachFile);
-            model
-                .draft_signal()
-                .set("Both are in the pins now".to_owned());
-        }
-        // The card of the stream the user watches: ivan's screen.
-        "diagnostics" => {
-            model.dispatch(Command::WatchStream(UserId(4), StreamSource::Screen));
-            model.dispatch(Command::SetStreamDiagnostics(true));
-        }
-        // The card of the user's own screen share, over the tiles.
-        "share-diagnostics" => {
-            let mut now = model.snapshot();
-            fixtures::diagnostics::open_share(&mut now);
-            model.apply(now);
-        }
-        // The overlay, as the switch of the App page and the hotkey show it.
-        "overlay" => model.dispatch(Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, true)),
-        // "key-unlock", "key-pin" and the others: a dialog about a key.
-        key if key.starts_with("key-") => {
-            let name = &key["key-".len()..];
-            match fixtures::glass_key_dialog(&Pictures::none(), name) {
-                Some(state) => {
-                    let mut now = model.snapshot();
-                    now.key_dialog = state.key_dialog;
-                    model.apply(now);
-                }
-                None => usage(&format!("unknown dialog about a key: {name}")),
-            }
-        }
-        other if fixtures::app::show_updates(model, other) => {}
-        other => usage(&format!(
-            "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
-        )),
-    }
-}
-
 fn main() {
     let options = parse_options();
 
@@ -1246,7 +1160,7 @@ fn main() {
     }
     let model = ShellModel::new(state);
     if let Some(open) = &options.open {
-        open_at_start(&model, open);
+        open::open_at_start(&model, open);
     }
 
     if let Some(path) = &options.capture {

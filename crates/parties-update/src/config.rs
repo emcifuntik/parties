@@ -12,8 +12,9 @@
 //!
 //! A build that is given none of them has no updater, and its interface
 //! says nothing about updates. A build that is given a part of them or
-//! something that is not one is a mistake: the release command refuses to
-//! make it, and such a client logs it and has no updater.
+//! something that is not one is a mistake, and fails: the build script of the
+//! client reads them ([`crate::made_for::MadeFor::of_build`]), and the
+//! release command does before it starts a build.
 
 use crate::channel::Channel;
 use crate::feed::FeedFile;

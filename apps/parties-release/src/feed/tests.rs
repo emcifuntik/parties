@@ -333,26 +333,32 @@ fn a_package_goes_only_where_its_client_was_made_for() {
     assert!(!world.out().exists());
 }
 
-/// The manifests are whole and signed by the right key: of another release
-/// command, or by hand.
+/// Puts a package whose client was made for `made_for` on `channel`, for
+/// everybody: the manifest is whole and signed by the right key, by another
+/// release command or by hand.
+fn slip_in(world: &World, made_for: &str, channel: &str) -> PathBuf {
+    let package = world.package_for(made_for, SETUP);
+    let (version, packages) = list(std::slice::from_ref(&package)).expect("named right");
+    let folder = world.out().join(channel);
+    put_beside(std::slice::from_ref(&package), &folder).expect("copied");
+    let manifest = Manifest {
+        channel: Channel::parse(channel).expect("a channel"),
+        signed: SignedAt::parse("2026-12-22T10:20:30Z").expect("a moment"),
+        version,
+        data: 1,
+        rollout: 100,
+        packages,
+    };
+    let sealed = manifest.seal(&world.secret).expect("sealed");
+    fs::write(folder.join("manifest"), sealed).expect("written");
+    package
+}
+
 #[test]
 fn a_package_on_a_channel_it_was_not_made_for_is_found_out() {
     for (made_for, channel) in [("stable", "video"), ("video", "beta"), ("-", "beta")] {
         let world = World::new();
-        let package = world.package_for(made_for, SETUP);
-        let (version, packages) = list(std::slice::from_ref(&package)).expect("named right");
-        let folder = world.out().join(channel);
-        put_beside(&[package], &folder).expect("copied");
-        let manifest = Manifest {
-            channel: Channel::parse(channel).expect("a channel"),
-            signed: SignedAt::parse("2026-12-22T10:20:30Z").expect("a moment"),
-            version,
-            data: 1,
-            rollout: 100,
-            packages,
-        };
-        let sealed = manifest.seal(&world.secret).expect("sealed");
-        fs::write(folder.join("manifest"), sealed).expect("written");
+        slip_in(&world, made_for, channel);
         let error = verify(&world.secret.public(), &world.out()).expect_err("found out");
         let said = if made_for == "-" {
             "without an updater"
@@ -360,5 +366,30 @@ fn a_package_on_a_channel_it_was_not_made_for_is_found_out() {
             "was made for"
         };
         assert!(error.to_string().contains(said), "{error}");
+    }
+}
+
+#[test]
+fn whatever_got_out_can_be_taken_back() {
+    for (made_for, channel) in [("stable", "video"), ("video", "beta"), ("-", "beta")] {
+        let world = World::new();
+        let package = slip_in(&world, made_for, channel);
+        let packages = std::slice::from_ref(&package);
+        let offered = || {
+            let manifest = fs::read(world.out().join(channel).join("manifest")).expect("there");
+            Manifest::open(&manifest, &world.secret.public())
+                .expect("signed")
+                .rollout
+        };
+        // One percent of the users is as wrong as all of them.
+        world.sign(&[channel], 1, packages).expect_err("refused");
+        assert_eq!(offered(), 100);
+        world.sign(&[channel], 0, packages).expect("taken back");
+        assert_eq!(offered(), 0);
+        // It is still there, and still wrong.
+        verify(&world.secret.public(), &world.out()).expect_err("found out");
+        // And it keeps no other channel from its release.
+        let right = world.package_for("mixer", SETUP);
+        world.sign(&["mixer"], 100, &[right]).expect("signed");
     }
 }

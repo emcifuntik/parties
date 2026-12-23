@@ -180,6 +180,9 @@ rustix = { version = "1.1", default-features = false, features = ["fs", "process
 parties-l10n-build = { path = "../../crates/parties-l10n-build" }
 # The version resource and the icon of the executable on Windows.
 parties-resources-build = { path = "../../crates/parties-resources-build" }
+# Reads the settings of the updater as the client does. Without `https`: no
+# connection is made here.
+parties-update = { path = "../../crates/parties-update" }
 
 [dev-dependencies]
 # Reads those resources back from the executable.

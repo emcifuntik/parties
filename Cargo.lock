@@ -3721,6 +3721,7 @@ dependencies = [
  "parties-encdec",
  "parties-identity",
  "parties-proto",
+ "parties-release",
  "parties-server",
  "parties-serverd",
  "parties-store",

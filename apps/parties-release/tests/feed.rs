@@ -104,3 +104,24 @@ fn a_client_takes_what_the_release_command_wrote() {
         }
     }
 }
+
+#[test]
+fn it_says_what_it_did_not_check() {
+    let temp = tempfile::tempdir().expect("a directory");
+    let secret = temp.path().join("release.key");
+    run(&["keygen".into(), secret.clone().into()]);
+    let name = "Parties-2.1.0-video.3-windows-x86_64-setup.exe";
+    let package = temp.path().join(name);
+    fs::write(&package, testing::package(name, "MZ", "video")).expect("written");
+    let sign = |channel: &str, rollout: &str| {
+        let words = ["--channel", channel, "--data", "1", "--rollout", rollout];
+        let mut args: Vec<OsString> = vec!["manifest".into(), "--secret".into()];
+        args.push(secret.clone().into());
+        args.extend(words.map(OsString::from));
+        args.extend(["--out".into(), temp.path().join("feed").into()]);
+        args.push(package.clone().into());
+        run(&args)
+    };
+    assert!(sign("beta", "0").contains("was not checked"));
+    assert!(!sign("video", "10").contains("not checked"));
+}

@@ -2,6 +2,10 @@
 
 use super::{Seeds, text};
 
+/// Packages as the tests of the release command make them.
+#[path = "../../../../apps/parties-release/src/testing.rs"]
+mod testing;
+
 pub fn manifests() -> Seeds {
     let package = |platform: &str| {
         format!(
@@ -47,5 +51,10 @@ pub fn packages() -> Seeds {
     vec![
         pack(&[("LICENSE.txt", b"MIT")]),
         pack(&[("parties.exe", &[9; 5000]), ("empty", b""), ("a", b"abc")]),
+        [b"MZ", &parties_update::made_for::mark("video")[..], b"code"].concat(),
+        b"MZ PARTIES-MADE-FOR nothing that is one".to_vec(),
+        testing::package("setup.exe", "MZ", "beta"),
+        testing::package("client.dmg", "compressed", "video"),
+        testing::disk_image(b"compressed", None),
     ]
 }

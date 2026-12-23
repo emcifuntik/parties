@@ -243,6 +243,8 @@ fn make(order: &Order) -> Result<Made, ReleaseError> {
         ))
     })?;
     let made_for = made_for::of_client(&order.binary, &binary)?;
+    // Now, and not with the result: Apple takes minutes to look at an image.
+    eprintln!("{}", made_for::announcement(&order.binary, &made_for));
     let version = if order.do_not_start {
         VersionCheck::NotStarted
     } else {

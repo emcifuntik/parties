@@ -72,13 +72,9 @@ const OLD_MANIFEST: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// What this client was made for, in its executable for whoever packs it
 /// ([`parties_update::made_for`]). Nothing here reads it: `used` and the
 /// reference in [`UpdateSetup::of_this_build`] keep the compiler and the
-/// linker from leaving it out.
+/// linker from leaving it out. The build script says it.
 #[used]
-static MADE_FOR: [u8; MARK_LEN] = mark(
-    option_env!("PARTIES_UPDATE_FEED"),
-    option_env!("PARTIES_UPDATE_KEY"),
-    option_env!("PARTIES_UPDATE_CHANNEL"),
-);
+static MADE_FOR: [u8; MARK_LEN] = mark(env!("PARTIES_MADE_FOR"));
 
 /// When checks run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,13 +148,8 @@ impl UpdateSetup {
             option_env!("PARTIES_UPDATE_CHANNEL"),
             option_env!("PARTIES_UPDATE_PUBLISHER"),
         );
-        let config = match config {
-            Ok(config) => config?,
-            Err(error) => {
-                tracing::error!(%error, "this build cannot update itself");
-                return None;
-            }
-        };
+        // The build script read the same values, and lets no wrong ones pass.
+        let config = config.ok().flatten()?;
         if !may_register || !executable.is_some_and(is_installed) {
             return None;
         }

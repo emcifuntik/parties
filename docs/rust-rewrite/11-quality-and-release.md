@@ -116,7 +116,7 @@ encoding gives its input back; memory is bounded by the length of the input
 | Sealed picture cache, keystore entries | File | `client_files` |
 | What a second start hands to the first, command lines from links | Local program | `handover` |
 | Words of a search: every text a member can send is one, and none takes seconds in a small database | Peer | `chat_search` |
-| The manifest of an update, unsigned and behind a good signature; the list of features; the package an installer carries | Download | `update_manifest`, `update_features`, `update_package` |
+| The manifest of an update, unsigned and behind a good signature; the list of features; the package an installer carries, and the channel that a client, an installer and a disk image say they were made for | Download, and what the release command signs | `update_manifest`, `update_features`, `update_package` |
 | `server.toml` with the environment, files and values of `partiesctl`, metrics requests | Operator | `server_config`, `operator_files`, `operator_values`, `metrics_request` |
 
 Not covered, and why:
@@ -275,10 +275,15 @@ an updater is refused everywhere (`crates/parties-update/src/made_for.rs`).
    which is `PARTIES_UPDATE_CHANNEL` here. `PARTIES_UPDATE_PUBLISHER`,
    the identifier of the developer team (`AB12CD34EF`), goes with them once
    the image is signed with `--sign-with`: a client built with it takes no
-   update without that signature, on the image and on the bundle in it. The
-   four are read when the client is **built**; `macos-image` cannot add them,
-   and a client built without them has no updater and says nothing about it.
-   What it can check it does: it asks the client for its version
+   update without that signature, on the image and on the bundle in it.
+
+   The four are read when the client is **built**, and `macos-image` cannot add
+   them. The build fails when one of them is wrong, or when the feed or the key
+   is missing (`apps/parties-desktop/build.rs`). Without any of them it makes a client
+   without an updater, whose interface does not say so. Before it signs
+   anything, `macos-image` prints which channel the client was made for, or a
+   warning that it has no updater: it makes that image too, and `manifest`
+   refuses it. It also asks the client for its version
    (`--version`) and refuses one of another version than the workspace, which
    users would be offered again and again. A client for the other kind of Mac
    may not run there; the command then says that it did not check.
@@ -307,7 +312,9 @@ an updater is refused everywhere (`crates/parties-update/src/made_for.rs`).
 
 6. Offer it to more users by signing again with a larger `--rollout`.
    `--rollout 0` stops offering it. Clients that have it already keep it: a
-   mistake is corrected with a higher version.
+   mistake is corrected with a higher version. Whatever got out can be stopped,
+   also a package that was not made for the channel it is on: with 0 the command
+   does not look at that, and says so. `verify` still refuses such a feed.
 
 A manifest carries the time it was signed, from the clock of the machine
 that signs, and a client refuses one that is older than another it has seen.
@@ -668,7 +675,8 @@ way, with one feed and one key:
   optionally, `PARTIES_UPDATE_CHANNEL` (`stable` without it) and
   `PARTIES_UPDATE_PUBLISHER`: the release command sets them for
   Windows, and whoever builds for a Mac gives them to `cargo build` (section
-  5.2). A build without them has no updater, and neither has a client that
+  5.2). Wrong or incomplete ones end the build. A build without them has no
+  updater, and neither has a client that
   runs on a data directory of its own, or that is not where an update can
   replace it: on Windows one that no installer put in its place, on a Mac
   one outside of a bundle, on the disk image it came in or another volume

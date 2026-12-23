@@ -30,7 +30,7 @@
 739 0 apps/parties-serverd/src/service/mod.rs
 746 1 apps/parties-serverd/tests/local_process.rs
 714 1 apps/parties-serverd/tests/process.rs
-650 0 apps/parties-setup/src/install.rs
+649 0 apps/parties-setup/src/install.rs
 1688 7 apps/partiesctl/src/cli.rs
 641 0 apps/partiesctl/src/command.rs
 0 2 apps/partiesctl/src/connect.rs
@@ -199,7 +199,7 @@
 651 0 crates/parties-transport/src/query.rs
 878 0 crates/parties-transport/tests/handshake.rs
 641 0 crates/parties-transport/tests/trust.rs
-1426 6 crates/parties-ui/examples/glass_shell.rs
+1340 5 crates/parties-ui/examples/glass_shell.rs
 0 1 crates/parties-ui/examples/memory_baseline.rs
 886 0 crates/parties-ui/src/components/channel_list.rs
 624 0 crates/parties-ui/src/components/composer.rs

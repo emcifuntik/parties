@@ -11,13 +11,15 @@ use std::time::{Duration, Instant};
 use parties_proto::limits::PICTURE_SIDE_PIXELS;
 use parties_proto::v2::PictureFormat;
 use parties_proto::{picture, preview, text as rules};
+use parties_release::made_for;
 use parties_server::fuzzing::Searched;
 use parties_server::net::files::{SNIFF_LEN, check_picture, sniff_media_type};
 use parties_serverd::{config, http};
 use parties_update::bundle::Bundle;
 use parties_update::features::{self, MAX_FEATURES};
+use parties_update::made_for::{mark, read_mark};
 use parties_update::manifest::{MAX_MANIFEST_LEN, MAX_PACKAGES, SIGNING_CONTEXT};
-use parties_update::{FeatureName, Manifest, ReleaseKey, names};
+use parties_update::{FeatureName, MadeFor, Manifest, ReleaseKey, names};
 use partiesctl::{identity, known, local, settings, text, values};
 
 use crate::alloc::bounded;
@@ -159,10 +161,16 @@ pub const TARGETS: &[Target] = &[
             b"PARTIES-PACKAGE 1\n",
             b"version 2.0.1\n",
             b"platform p\n",
+            b"channel video\n",
             b"file 0 0 ",
             b"\n\n",
             b"18446744073709551615",
             b"1073741824",
+            b"PARTIES-MADE-FOR ",
+            b"org.parties.client.image.video\0",
+            b"\xfa\xde\x0c\xc0",
+            b"\xfa\xde\x0c\x02",
+            b"\0\0\0\x18",
         ],
     },
 ];
@@ -272,14 +280,41 @@ fn plain_file_name(name: &str) {
     assert!(!name.contains(['/', '\\', ':', '\0']), "{name:?}");
 }
 
-/// The package an installer carries.
+/// The package an installer carries, and what the release command reads of a
+/// client, an installer and a disk image: which channel they were made for.
 fn update_package(data: &[u8]) -> Reached {
+    Reached::at((carried_package(data).0, made_for_channel(data)))
+}
+
+/// The kind of channel in the bytes of a client and of a package.
+fn made_for_channel(data: &[u8]) -> [u8; 2] {
+    let said = [
+        bounded(1024, || read_mark(data)),
+        bounded(data.len() * 8 + 1024, || made_for::said_by(data)),
+    ];
+    for made_for in said.iter().flatten() {
+        let text = made_for.to_string();
+        assert_eq!(MadeFor::parse(&text).as_ref(), Some(made_for));
+        assert_eq!(read_mark(&mark(&text)).as_ref(), Some(made_for));
+    }
+    said.map(|made_for| match made_for {
+        None => 0,
+        Some(MadeFor::NoUpdates) => 1,
+        Some(MadeFor::Channel(channel)) if channel.is_feature() => 2,
+        Some(MadeFor::Channel(_)) => 3,
+    })
+}
+
+fn carried_package(data: &[u8]) -> Reached {
     /// The largest file unpacked here: a list may honestly say 1 GiB.
     const UNPACKED: u64 = 1024 * 1024;
     let bundle = match bounded(data.len() * 8 + 1024, || Bundle::read(data)) {
         Ok(bundle) => bundle,
         Err(error) => return Reached::at(error.to_string()),
     };
+    // An installer has it between other bytes.
+    let installer = [b"MZ", data, b"PARTIES-PACKAGE 1\n"].concat();
+    assert_eq!(Bundle::inside(&installer).as_ref(), Some(&bundle));
     let names: Vec<String> = bundle.names().map(str::to_owned).collect();
     assert!((1..=parties_update::bundle::MAX_FILES).contains(&names.len()));
     let size = bundle.unpacked_len();
