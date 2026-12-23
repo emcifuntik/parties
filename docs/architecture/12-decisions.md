@@ -1005,7 +1005,8 @@ the non-goals of [02](02-target-architecture.md) section 1.
 shortcuts, x86-64 only, and an AppImage with updates from Depot beside a `.deb` and an `.rpm`. Reasons and questions are in
 [19](19-linux-client.md).
 
-**State:** surveyed by reading the code and the sources of lurq and winit. Nothing has run on Linux.
+**State:** surveyed. The window was tried on virtual displays ([spike 004](../spikes/004-lurq-on-linux.md)): it works under X11
+and XWayland apart from copying text, and has gaps under Wayland. No client has run on Linux.
 **Costs:** lurq does not support Linux, so faults of its window there are ours to find and to mend.
 
 ## 2. Questions for the project owner

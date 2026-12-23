@@ -1,17 +1,17 @@
 # 19 — The Linux desktop client
 
 > Status: plan, 2026-12-23. The owner asked for the client (D-44); everything else here is proposed.
-> **Nothing in this document was run on Linux for it.** "Read" is from sources on disk, "run" says what ran, "reported" is
-> from the web, "assumed" is neither.
+> The window was tried on virtual displays in Linux ([spike 004](../spikes/004-lurq-on-linux.md)); nothing else here was run
+> there. "Read" is from sources on disk, "run" says what ran, "reported" is from the web, "assumed" is neither.
 
 ## 1. In short
 
 - The engine and everything below it already build for Linux, because `partiesctl` stands on them: the packages of the
   server were built and tried on x86-64 and arm64 ([11](11-quality-and-release.md) section 5.3).
 - `parties-desktop` cannot compile for Linux today (section 3). What stands in the way is small.
-- lurq says "Linux is not supported". By its sources it can open a window and draw there. On Wayland its window lacks things
-  this client uses: it cannot be hidden, placed or kept above others. Under X11, XWayland included, it has them.
-- So the first step is a trial of both, and nothing is built before it (section 4).
+- lurq says "Linux is not supported", and yet our window opens, draws and takes input there (run). On Wayland it cannot be
+  hidden or placed, and freezes while nobody sees it. Under X11, XWayland included, it works, apart from copying text.
+- So the window runs under X11 first, with two small mends of our own and no patch of lurq (section 4).
 - The long part is video: capture, hardware encoders and decoders have no Linux code at all.
 
 ## 2. What each crate lacks
@@ -50,19 +50,23 @@ The services of `parties-desktop` (`src/os/mod.rs`) have a branch for other syst
 
 ## 3. Why the client does not compile yet
 
+- `ab_glyph` 0.2.32 in our lock file does not compile beside `owned_ttf_parser` 0.25.3 (run). `ab_glyph` 0.2.33 does. Only
+  Linux builds them. With it `parties-ui` compiles unchanged.
 - `rfd` (file dialogs) is taken without its default features. On Linux it then compiles its portal code without the crate
   that code needs. It wants the feature `xdg-portal`, for Linux alone.
 - `tray-icon` brings GTK 3 and `libappindicator` (run: `cargo tree --target x86_64-unknown-linux-gnu -p parties-desktop`).
   It needs a GTK event loop on the thread of the window, where winit runs its own. It should not be built on Linux, which
   also ends a licence exception of D-18 (`option-ext`).
-- What else the compiler finds is not known. No Linux target is installed on the development machine.
+- What else the compiler finds in `parties-desktop` is not known: the trial built `parties-ui` only.
 
 ## 4. lurq on Linux
 
 lurq 0.85.0 with winit 0.30.13 and wgpu 31.0.1. winit has X11 and Wayland compiled in and takes Wayland where
 `WAYLAND_DISPLAY` is set. lurq offers no switch.
 
-### 4.1 What the sources say
+### 4.1 X11 and Wayland
+
+Hiding, the place of the window, staying above others under X11, and the last row were run; the rest is read.
 
 | What the client needs | X11 | Wayland |
 |---|---|---|
@@ -74,37 +78,35 @@ lurq 0.85.0 with winit 0.30.13 and wgpu 31.0.1. winit has X11 and Wayland compil
 | Files dropped into the window | Yes | **No**: winit sends no such event |
 | Moving and resizing a window without a frame | Yes | Yes |
 | Knowing that nobody can see the window | Yes, when fully covered | Never told |
+| Copy and paste | Pastes; **copied text is lost at once** | Only through XWayland |
+| Sharp at 125% | Yes in an X11 session, blurred under XWayland | Yes |
+| Going on while nobody sees the window | Yes | **No**: the interface freezes, see below |
 
 On both: lurq draws on the thread of the interface, not on one of its own as on Windows. Pictures of a stream go through
 memory: lurq shares textures by handle on Windows and macOS only. It also takes a texture of wgpu in RGBA, which may serve
 later (L7). Rounded corners are not made by the system.
 
-**A risk to look at first:** on Wayland a compositor may stop taking frames of a window that is covered or minimised. A
-renderer that waits for the display then waits too, and here that is the thread of the interface. lurq names a limit of one
-second for that wait. Whether the window freezes that way is assumed; the trial answers it.
+**The freeze (run):** on Wayland a compositor takes no frames of a window that is minimised or on another workspace. The driver
+then waits inside `present`, on the thread of the interface, for as long as that lasts. The present mode `Mailbox`, which lurq
+lets us choose, ended that with Mesa's software driver. Real drivers were not tried.
+
+**The clipboard (run):** lurq opens a clipboard for each copy and closes it, and under X11 the text goes with it. The client
+keeps one open of its own on Linux.
 
 ### 4.2 What this suggests
 
-**Proposed, if the trial agrees: the window runs under X11, which is XWayland in a Wayland session.** Desktops that dropped
-their X11 session keep XWayland (reported for GNOME 50). Capture, shortcuts and notifications go over D-Bus and do not care.
-The price is a window that may be blurred at scales such as 125%, which has to be seen. A native Wayland window comes when
-lurq or winit can hide one.
+**Proposed: the window runs under X11, which is XWayland in a Wayland session**, by leaving `WAYLAND_DISPLAY` out of what winit
+sees. Desktops that dropped their X11 session keep XWayland (reported for GNOME 50). Capture, shortcuts and notifications go
+over D-Bus and do not care. The price is a slightly blurred window at scales such as 125%
+([picture](../spikes/assets/004/scale-125.png)). `Mailbox` is set on Linux all the same, so that a Wayland window can be offered
+as an experiment. It becomes the default when lurq or winit can hide one.
 
-### 4.3 The trial
+### 4.3 What the trial could not answer
 
-It opens nothing on the owner's screen: both displays are virtual, inside Linux.
+It ran on virtual displays with a software driver. A real graphics card, GNOME, KDE, sound, the tray, files dropped into the
+window and a game in front need a real desktop (L3).
 
-1. A Linux of its own for this work, so that nobody's installation changes, with `cmake`, `clang`, `pkg-config`,
-   `libasound2-dev`, `mesa-vulkan-drivers`, `weston`, `xvfb`, `xdotool`, a window manager and fonts.
-2. An example of lurq and `parties-ui`'s `glass_shell` under `Xvfb`, then under `weston --backend=headless`. Mesa's software
-   Vulkan draws.
-3. The checks: does it open; are glass, blur, text and icons right in a picture; typing, Cyrillic too, clipboard, resizing;
-   hide and show; a second window; a covered window; processor use at rest.
-4. A report `docs/spikes/NNN-lurq-on-linux.md`.
-
-It cannot answer what a real graphics card, GNOME, KDE, scaling, sound or a game in front do. That needs a real desktop (L3).
-
-### 4.4 If it does not work
+### 4.4 If a later lurq stops working on Linux
 
 | Choice | Cost |
 |---|---|
@@ -162,7 +164,7 @@ Each ends with something to show, and each piece goes through `/dev-loop`.
 
 | # | Step | What is shown |
 |---|---|---|
-| L1 | Trial of lurq (section 4.3) | Pictures of the window on X11 and Wayland, and a verdict |
+| L1 | Trial of lurq: **done** | [Spike 004](../spikes/004-lurq-on-linux.md) |
 | L2 | The client compiles; `rust.yml` compiles `parties-ui` and `parties-desktop` on Ubuntu | A green job, and the client against test patterns and silent devices in a virtual display |
 | L3 | Shell and voice: tray, keystore, notifications, links, start at sign-in, one client, shortcuts, sound | Two clients talk, one of them on a real Linux desktop |
 | L4 | AppImage, `.deb` and `.rpm`, not published | Installed and removed on clean systems of each family |
@@ -186,9 +188,9 @@ L4 comes before video on purpose: people can try voice and chat early. Global sh
 
 | # | Question | Proposed |
 |---|---|---|
-| 1 | Where may the trial run? | WSL 2 on the development machine, stopped now: a new Ubuntu beside those there, removed afterwards. No window, no sound. It downloads a system image and packages |
+| 1 | Where may the trial run? | **Answered:** in a separate Ubuntu in WSL 2, removed afterwards. Done |
 | 2 | Is there a real Linux desktop for L3 and later, and with which graphics card? | Without one, voice, scaling, the portals and hardware video stay untried. A live system on a USB stick would do |
 | 3 | Which distributions have to work? | Ubuntu 24.04 and newer, Debian 12 and newer, current Fedora. Others are welcome and not promised |
-| 4 | Is a window under XWayland good enough for the first version? | Yes, if the trial agrees (section 4.2) |
+| 4 | Is a window under XWayland good enough for the first version? | Yes; the trial agrees (section 4.2) |
 | 5 | Which packages? | AppImage with updates from Depot, `.deb` and `.rpm` beside it, Flatpak later |
 | 6 | May a first version go out with voice, chat and watching, before sharing with hardware encoders? | Yes, as a beta |
