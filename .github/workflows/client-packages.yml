@@ -635,6 +635,7 @@ jobs:
         run: python3 .github/scripts/depot.py upload "$RUNNER_TEMP/packages"
       # Somebody may have published or taken back since this run began.
       - name: What is out now
+        id: now
         env:
           CHANNEL: ${{ inputs.channel }}
           SEEN: ${{ needs.version.outputs.seen }}
@@ -645,6 +646,8 @@ jobs:
           PARTIES_RELEASE_KEY: ${{ secrets.PARTIES_RELEASE_KEY }}
         run: bash .github/scripts/sign-release.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/plan/feed"
       - name: Publish
+        env:
+          SEEN: ${{ steps.now.outputs.seen }}
         run: python3 .github/scripts/depot.py publish "$RUNNER_TEMP/plan/feed"
       - name: What clients get
         run: python3 .github/scripts/depot.py read-back "$RUNNER_TEMP/plan/feed"
@@ -691,13 +694,22 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # This job may be tried again when the version was taken back long ago.
+      - id: depot
+        env:
+          PARTIES_UPDATE_FEED: ${{ vars.PARTIES_UPDATE_FEED }}
+        run: python3 .github/scripts/depot.py offered
       - uses: actions/download-artifact@v7
+        if: steps.depot.outputs.offered == 'true'
         with:
           name: handover-packages
           path: ${{ runner.temp }}/packages
-      - env:
+      - if: steps.depot.outputs.offered == 'true'
+        env:
           DIGEST: ${{ needs.packages.outputs.digest }}
         run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/packages"
-      - env:
+      - if: steps.depot.outputs.offered == 'true'
+        env:
           GITHUB_TOKEN: ${{ github.token }}
+          NEWEST: ${{ steps.depot.outputs.newest }}
         run: python3 .github/scripts/github_release.py publish "$RUNNER_TEMP/packages"

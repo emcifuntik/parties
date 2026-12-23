@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import time
 import urllib.error
 import urllib.request
@@ -87,6 +88,12 @@ def _once(method, address, headers, body, into):
     finally:
         if source is not body:
             source.close()
+
+
+def numbers(version):
+    """The three numbers of a version, to compare what is on `stable`. Whether
+    it is a test version does not count."""
+    return tuple(map(int, re.match(r"(\d+)\.(\d+)\.(\d+)", version).groups()))
 
 
 def setting(name):

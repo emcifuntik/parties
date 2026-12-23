@@ -124,6 +124,7 @@ class There:
                 self.tags[value["tag_name"]] = "commit", value["target_commitish"]
         if value["prerelease"] or value["draft"]:
             assert value["draft"] or value["make_latest"] == "false", "refused by GitHub"
+            assert not value["draft"] or value["make_latest"] == "false", "a draft is never the latest"
         elif value["make_latest"] == "true":
             self.latest = value["tag_name"]
         release.update({name: value[name] for name in ("tag_name", "name", "body", "draft", "prerelease")})
@@ -159,6 +160,7 @@ class Page(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.here = pathlib.Path(folder.name)
+        self.newest = "true"
 
     def files(self, version, mark=""):
         folder = self.here / f"files-{version}{mark}"
@@ -172,6 +174,7 @@ class Page(unittest.TestCase):
         environment = {
             **os.environ, "GITHUB_API_URL": self.address, "GITHUB_REPOSITORY": "octo/parties",
             "GITHUB_TOKEN": "of the job", "VERSION": version, "CHANNEL": channel, "COMMIT": commit, "PAUSE": "0.01",
+            "NEWEST": self.newest,
         }
         done = subprocess.run(
             [sys.executable, HERE / "github_release.py", *arguments],
@@ -228,6 +231,30 @@ class Page(unittest.TestCase):
         self.assertEqual(len(re.findall(rb"(?m)^[0-9a-f]{64}  \S+$", sums)), len(NAMES))
         for one in release["assets"]:
             self.assertNotRegex(one["name"], "manifest|appcast|parties-client-windows")
+
+    def test_an_older_release_never_becomes_the_latest(self):
+        # Its first try fails, a higher one comes out, and it is tried again.
+        # What is no release of a client, or no whole one, is not in its way.
+        for name, is_draft, is_beta in (("v9.0.0", 0, 0), ("client-v9.0.0", 1, 0), ("client-v9.0.0-beta.1", 0, 1)):
+            number = self.there.number()
+            self.there.releases[number] = {
+                "id": number, "tag_name": name, "assets": [], "draft": bool(is_draft), "prerelease": bool(is_beta),
+            }
+        first = self.files("2.1.9")
+        self.there.failures = [("PATCH .*", 422)]
+        self.refused(self.publish("2.1.9", "stable", first), "answered 422")
+        self.works(self.publish("2.1.10", "stable", self.files("2.1.10")))
+        self.assertEqual(self.there.latest, "client-v2.1.10")
+        self.works(self.publish("2.1.9", "stable", first))
+        self.assertIn("client-v2.1.9", self.there.tags)
+        self.assertEqual(self.there.latest, "client-v2.1.10")
+        # Depot has a higher one, whose page is not there yet.
+        self.newest = "false"
+        self.works(self.publish("2.1.11", "stable", self.files("2.1.11")))
+        self.assertEqual(self.there.latest, "client-v2.1.10")
+        self.newest = "true"
+        self.works(self.publish("2.1.12", "stable", self.files("2.1.12")))
+        self.assertEqual(self.there.latest, "client-v2.1.12")
 
     def test_a_feature_has_none(self):
         self.refused(self.publish("2.1.0", "video", self.files("2.1.0")), "in Depot alone")
@@ -288,6 +315,7 @@ class Page(unittest.TestCase):
         for _ in range(150):
             number = self.there.number()
             self.there.releases[number] = {"id": number, "tag_name": f"v{number}", "assets": [], "draft": False}
+            self.there.releases[number]["prerelease"] = False
         self.works(self.publish("2.1.0", "stable", folder))
         self.assertEqual(len(self.there.releases), 151)
 

@@ -224,7 +224,8 @@ what it does, and what has to be set up once.
 2. After a while the run asks for approval (`publish`), and its page shows what it will do, with the
    digests. The packages are its artifact `handover-packages`: try them, and approve.
 3. The packages and the manifests go into Depot. A version for `stable` or `beta` then comes onto
-   the page "Releases" too.
+   the page "Releases" too. Until the cutover that last job, `github`, probably ends red: the
+   updates are out before it, and its message says what to do (section 5.7).
 
 | To | Do |
 |---|---|
@@ -538,19 +539,25 @@ its time. What can write into the repository is in a job of its own, which has n
 the command through a pipe: it is on no command line and in no file.
 
 **Between the first look and the publication** days may pass, and other runs. So `version` hands
-over the digest of the manifest that is out on each channel, or that there is none, and `publish`
-looks again right before it signs. A channel has to be as it was, or to offer exactly what this run
-was to publish: this version, this share, these packages. That is what a try leaves that ended
-between two channels, and it is finished. Anything else ends the run, which says what is out now. So
-a red run that is tried again does not bring back what was taken back since. A taking back does not
-wait for a run of the same version that nobody has agreed to: it has a concurrency group of its own.
+over the digest of the manifest that is out on each channel, or that there is none, or that the
+feature was deleted, and `publish` looks again right before it signs. A channel has to be as it was,
+or to offer exactly what this run was to publish: this version, this share, these packages. That is
+what a try leaves that ended between two channels, and it is finished. The channels have to be the
+same as well: a taking back that was planned for `stable` alone ends when the version has reached
+`beta` since. Anything else ends the run, which says what is out now. So a red run that is tried
+again does not bring back what was taken back since, nor a feature that was deleted: Depot answers
+410 for that one and 404 for one that never was, and the run keeps the two apart. A taking back does
+not wait for a run of the same version that nobody has agreed to: it has a concurrency group of its
+own.
 
 **What is left of that.** Right before each manifest is brought, the job looks once more. Between
 that look and the arrival of the manifest lies about a second (estimated, not measured). What
 another run publishes in it is lost only if that one signed before this one did: Depot refuses a
 manifest that is older than the one it has. Looking goes through the cache like everything else. If
 Depot could not empty it after a publication, which it says, the look may show the state before for
-up to 15 minutes, and a run that is tried again just then could undo a taking back.
+up to 15 minutes, and a run that is tried again just then could undo a taking back or a deletion.
+And a run that began when the name of its feature was a deleted one already cannot tell a second
+deletion from the first: when it is tried again after that, the feature comes back.
 
 **Reading back.** Depot empties its cache after a publication, and says so when it could not; then
 an old manifest may stay for 15 minutes. So the step asks until the manifest that is served is the
@@ -565,12 +572,15 @@ way, Depot names the later commit for `beta`, on `/admin` and in `releases.json`
 `stable` is right, because a version goes there first, and it is the one that is taken.
 
 **The release on GitHub.** `stable` makes a release that becomes the latest one, `beta` a
-pre-release, which never does. The tag is `client-v<version>` on the commit that was built. It has
-the three packages, the bills of materials, one `SHA256SUMS`, and a text that says which file is for
-which computer, and that version 1 does not update to version 2 by itself. It is a draft until every
-file is there, and what is published is never changed. **The first `stable` release ends the updates
-of 1.x**, because these clients ask GitHub for the latest release and find nothing for them in it.
-That is the cutover (decision D-37).
+pre-release, which never does. The job may be tried again long after its version went out, so it
+asks Depot first (`depot.py offered`). A version that was taken back gets no page, and the run says
+so. One that is not the highest any more, in Depot or on the page, gets its page and does not become
+the latest. The tag is `client-v<version>` on the commit that was built. It has the three packages,
+the bills of materials, one `SHA256SUMS`, and a text that says which file is for which computer, and
+that version 1 does not update to version 2 by itself. It is a draft until every file is there, and
+what is published is never changed. **The first `stable` release ends the updates of 1.x**, because
+these clients ask GitHub for the latest release and find nothing for them in it. That is the cutover
+(decision D-37).
 
 **Until the cutover GitHub refuses to make the tag.** By its documentation the token of a run may
 not make a tag or a release on a commit whose files under `.github/workflows` are not the ones of
@@ -580,8 +590,8 @@ the version out in Depot, and its message has the two commands that make the tag
 
 #### Setting it up
 
-Once, by hand, by the owner of the repository, in this order. What is done at Cloudflare is written out in
-[17](17-depot.md) section 7.
+Once, by hand, by the owner of the repository, in this order. What is done at Cloudflare is written
+out in [17](17-depot.md) section 7.
 
 1. **The release key.** On your own computer, onto a medium that is kept offline:
 
@@ -609,7 +619,9 @@ Once, by hand, by the owner of the repository, in this order. What is done at Cl
    | Deployment branches and tags | "Selected branches and tags": `main` and `feature/rust-rewrite` |
    | Environment secrets | `PARTIES_RELEASE_KEY`: the whole text of the file of step 1, both lines |
 
-   The secret belongs to the environment and not to the repository: only there it waits for the approval.
+   The secret belongs to the environment and not to the repository: only there it waits for the
+   approval. The repository has to stay public for that: on every plan below GitHub Enterprise,
+   required reviewers are only there for public repositories.
 
 5. **The variables.** Settings → Secrets and variables → Actions → Variables → New repository variable:
 
@@ -666,12 +678,25 @@ Once, by hand, by the owner of the repository, in this order. What is done at Cl
              exit 1
    ```
 
-   The documentation also says "Once a workflow has run at least once, you can dispatch it against
-   any branch". So if the branch cannot be chosen, run the small file on `main` once, with any
-   version. It fails with the sentence that sends you to the branch, and that is all right.
+   The documentation also says: "Once a workflow has run at least once, you can dispatch it against
+   any branch or tag via the GitHub API or GitHub CLI." So if the page does not let you choose the
+   branch, run the small file on `main` once, with any version. It fails with the sentence that
+   sends you to the branch, and that is all right. Then start the real one with GitHub's command:
+
+   ```powershell
+   gh workflow run client-packages.yml --ref feature/rust-rewrite -f version=2.0.0-beta.1 -f channel=beta
+   ```
 
 8. **The first beta:** section 5.2, with the branch `feature/rust-rewrite`, a version such as
-   `2.0.0-beta.1` and the channel `beta`. Then look at `https://depot.parties.app/admin`: it shows the release.
+   `2.0.0-beta.1` and the channel `beta`. What you see:
+
+   - The run stops at the job `publish` and waits for you: press "Review deployments", choose
+     `release`, and approve. What you agree to is on the page of the run.
+   - When `publish` is green, the updates are out, and `https://depot.parties.app/admin` shows the
+     release.
+   - The last job, `github`, probably ends red until the cutover, because GitHub does not let it make
+     the tag. Its message has two commands: run them in a clone of the repository, and press "Re-run
+     failed jobs". Then the version is on the page "Releases" too.
 
 **At the cutover** the real file comes to `main` with everything else. Then `feature/rust-rewrite`
 goes from `GITHUB_BRANCHES` in `apps/parties-depot/wrangler.toml` (and `wrangler deploy`), and from
@@ -726,6 +751,9 @@ package there replaces them with it.
   written.
 - That another job can replace an artifact and cannot write an output is taken from
   the documentation of GitHub. Neither was tried.
+- Whether GitHub keeps the outputs of one leg of a matrix, a kind of Mac, when "Re-run failed jobs"
+  runs only the other one again is not known. If it does not, a digest is missing, the comparison
+  ends the run, and a new run is needed.
 - The actions are named by their version and not by their commit, as in the other
   workflows.
 
@@ -746,8 +774,8 @@ them alone.
 | `client-release.sh` | Variables that are missing or are not what they should be, and branches Depot does not take (`test-client-release.sh`, which the workflow runs too) |
 | What is typed: wrong versions and channels, with markup and the characters of a shell, numbers Windows does not take, a lower version, one that is out elsewhere, 0 for one that is not out | The release command and `depot.py` (`apps/parties-release/src/plan/tests.rs`, `test_depot.py`) |
 | `set_version.py`: only the versions of our own crates change, with either end of lines; `cargo --locked` takes the result, and refuses it without the change of the lock file | On Windows, with the files of the repository and with a small workspace (`test_set_version.py`, which the workflow runs too) |
-| `depot.py`, `sign-release.sh`: a release from its plan to the look back; more users, taking back, fetching; a job that ends half way, a server that fails now and then, a second try; one that ended between two channels; a red run that is tried again after the release was taken back, and a run for `stable` that waits while `beta` is taken back; another run that was quicker, by days or by seconds; a wrong key; a cache with the old manifest, also for ever; other bytes behind the manifest | On Windows, with Depot itself in the local runtime of Cloudflare, tokens that were made for the test and stand-ins for the packages (`test_depot.py`, which the job `depot` of `rust.yml` runs too) |
-| `github_release.py`: each kind of release, uploads that fail, a second and a third try, files of another build, a tag by hand, a refused tag | On Windows, with a stand-in for the API made after its documentation (`test_github_release.py`, which the workflow runs too) |
+| `depot.py`, `sign-release.sh`: a release from its plan to the look back; more users, taking back, fetching; a job that ends half way, a server that fails now and then, a second try; one that ended between two channels; a red run that is tried again after the release was taken back, and a run for `stable` that waits while `beta` is taken back; a feature that was deleted since, and its name used again; a taking back that was planned between the two channels of another run; whether a version is still offered; another run that was quicker, by days or by seconds; a wrong key; a cache with the old manifest, also for ever; other bytes behind the manifest | On Windows, with Depot itself in the local runtime of Cloudflare, tokens that were made for the test and stand-ins for the packages (`test_depot.py`, which the job `depot` of `rust.yml` runs too) |
+| `github_release.py`: each kind of release, uploads that fail, a second and a third try, files of another build, a tag by hand, a refused tag, an older release after a higher one | On Windows, with a stand-in for the API made after its documentation (`test_github_release.py`, which the workflow runs too) |
 | `gather-packages.sh`, `client-says.sh`: the right packages, a changed one, one more, one less, clients that differ in their data | On Windows, with made-up files (`test-gather-packages.sh`, which the workflow runs too) |
 | `handover.sh`: the right files, a changed one, one more, one less, another name, an empty folder, nothing there, no digest, a part of one | On Windows and on the MacBook (`.github/scripts/test-handover.sh`, which the workflow runs too, on Linux) |
 | The two stages of the installer | On a Windows PC, once, with a made-up version, feed and publisher and without a signature: the second refuses the programs while a publisher is named, packs them without one, and `parties-release manifest` and `verify` take the result. The installer was not started |

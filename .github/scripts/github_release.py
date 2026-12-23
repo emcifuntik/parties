@@ -9,22 +9,23 @@ from Depot (docs/rust-rewrite/11-quality-and-release.md, section 5.7).
                                          first one began, and what is published
                                          is never changed.
 
-`stable` is a release and becomes the latest one; `beta` is a pre-release, which
-never does. A feature has none. Both commands need VERSION, CHANNEL and COMMIT;
-`publish` needs GITHUB_REPOSITORY, GITHUB_API_URL and GITHUB_TOKEN as well.
+`stable` is a release and becomes the latest one, unless a higher one is there;
+`beta` is a pre-release, which never does. A feature has none. Both commands
+need VERSION, CHANNEL and COMMIT; `publish` needs GITHUB_REPOSITORY,
+GITHUB_API_URL, GITHUB_TOKEN and what `depot.py offered` said, NEWEST, as well.
 """
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import urllib.parse
 
-from services import TRIES, Refused, ask, pause, run, setting
+from services import TRIES, Refused, ask, numbers, pause, run, setting
 
 KINDS = ("stable", "beta")
-# As many releases as are looked through for a draft of an earlier try: a
-# hundred for each page.
+# As many releases as are looked through: a hundred for each page.
 MAX_PAGES = 10
 SUMS = "SHA256SUMS"
 FOR_WHOM = {
@@ -110,17 +111,32 @@ def commit_of_tag():
     return target["sha"]
 
 
-def find():
-    """The release of this version, a draft too. `None` when there is none."""
+def releases():
+    """The releases of the repository, the newest first, drafts too."""
     for page in range(1, MAX_PAGES + 1):
         answer = expect("the releases", github("GET", f"releases?per_page=100&page={page}"), 200)
-        releases = answer.json()
-        for release in releases:
-            if release["tag_name"] == tag():
-                return release
-        if len(releases) < 100:
+        some = answer.json()
+        yield from some
+        if len(some) < 100:
             break
-    return None
+
+
+def find():
+    """The release of this version, a draft too. `None` when there is none."""
+    return next((release for release in releases() if release["tag_name"] == tag()), None)
+
+
+def is_latest():
+    """Whether this one is what the page "Releases" shows first. The run that
+    makes it may be tried again when a higher version is out."""
+    if setting("CHANNEL") != "stable" or setting("NEWEST") != "true":
+        return False
+    return not any(
+        re.fullmatch(r"client-v\d+\.\d+\.\d+", release["tag_name"])
+        and not (release["draft"] or release["prerelease"])
+        and numbers(release["tag_name"].removeprefix("client-v")) > numbers(setting("VERSION"))
+        for release in releases()
+    )
 
 
 def expect_allowed(what, answer, *good):
@@ -179,14 +195,13 @@ def notes():
 
 
 def value_of(is_draft, is_tagged):
-    is_stable = setting("CHANNEL") == "stable"
     value = {
         "tag_name": tag(),
         "name": f"Parties {setting('VERSION')}",
         "body": notes(),
         "draft": is_draft,
-        "prerelease": not is_stable,
-        "make_latest": "true" if is_stable else "false",
+        "prerelease": setting("CHANNEL") != "stable",
+        "make_latest": "true" if not is_draft and is_latest() else "false",
     }
     # Where the tag is made when the release is published.
     return value if is_tagged else {**value, "target_commitish": setting("COMMIT")}

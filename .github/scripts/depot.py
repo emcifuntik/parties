@@ -10,14 +10,20 @@
                                  back comes to, from the folder of `plan`.
     depot.py look-again <folder> <packages>
                                  Plans once more, right before the key is used.
-                                 It ends the run when another one published in
-                                 between.
+                                 It ends the run when somebody published, took
+                                 back or deleted something in between. It has
+                                 the outputs of `plan` too, SEEN for `publish`
+                                 among them.
     depot.py fetch <folder>      Fetches the files of a version that is out, and
                                  checks them by its manifest.
     depot.py upload <folder>     Brings the packages and bills of materials.
     depot.py publish <feed>      Brings the signed manifests.
     depot.py read-back <feed>    Waits until clients get what was published, and
                                  checks it the way a client does.
+    depot.py offered             For the page "Releases": the outputs `offered`,
+                                 `false` when the version was taken back, and
+                                 `newest`, `false` when a higher one is offered.
+                                 It needs VERSION and CHANNEL alone.
 
 It needs PARTIES_UPDATE_FEED, PARTIES_UPDATE_KEY and RELEASE_COMMAND, the
 program `parties-release`. `plan` takes what was typed: VERSION, CHANNEL and
@@ -35,13 +41,16 @@ import sys
 import time
 import urllib.parse
 
-from services import TRIES, Refused, ask, output, page, pause, run, setting
+from services import TRIES, Refused, ask, numbers, output, page, pause, run, setting
 
 # As long as Depot lets the cache in front of it keep a manifest, and a little
 # more: then nobody gets the old one any more.
 LONGEST_WAIT = 17 * 60
 MANIFEST = "manifest"
-NOTHING = "none"
+# What Depot answers when there is no manifest, and the word for it in SEEN: a
+# feature that was deleted is not one that never was, or a run that is tried
+# again would bring it back.
+NO_MANIFEST = {404: "none", 410: "deleted"}
 PACKAGES = (".exe", ".dmg")
 
 
@@ -111,10 +120,6 @@ def bytes_in(folder, channel):
     return path.read_bytes() if path.exists() else b""
 
 
-def digest_of(sealed):
-    return hashlib.sha256(sealed).hexdigest() if sealed else NOTHING
-
-
 def file_digest(path):
     with path.open("rb") as opened:
         return hashlib.file_digest(opened, "sha256").hexdigest()
@@ -125,10 +130,11 @@ def plan(folder):
     now, replaced = folder / "now", folder / "feed"
     now.mkdir(parents=True)
     replaced.mkdir()
+    seen = {}
     for name in sorted({"stable", "beta", channel}):
         # What is not a name is for the release command to refuse.
         if re.fullmatch(r"[a-z0-9-]{1,32}", name):
-            fetch_manifest(name, now)
+            seen[name] = fetch_manifest(name, now)
     arguments = ["plan", "--key", setting("PARTIES_UPDATE_KEY")]
     arguments += ["--version", os.environ.get("VERSION", ""), "--channel", channel]
     if rollout := os.environ.get("ROLLOUT", ""):
@@ -136,46 +142,61 @@ def plan(folder):
     said = release_command(*arguments, now)
     answer = dict(line.split("=", 1) for line in said.splitlines())
     channels = answer["channels"].split()
-    answer["seen"] = " ".join(f"{name}:{digest_of(bytes_in(now, name))}" for name in channels)
+    answer["seen"] = " ".join(f"{name}:{seen[name]}" for name in channels)
     for name in channels:
         if (now / name).exists():
             shutil.copytree(now / name, replaced / name)
     for name, value in answer.items():
         print(f"{name}: {value}")
         output(name, value)
+    return channels, seen
 
 
 def fetch_manifest(channel, folder):
-    """Puts the manifest of a channel into its folder, if there is one."""
-    if sealed := served(channel):
+    """Puts the manifest of a channel into its folder, if there is one. Returns
+    what SEEN has for it."""
+    seen, sealed = served(channel)
+    if sealed:
         (folder / channel).mkdir(parents=True, exist_ok=True)
         (folder / channel / MANIFEST).write_bytes(sealed)
+    return seen
 
 
 def served(channel):
-    """The manifest of a channel as clients get it. Empty when there is none."""
+    """The manifest of a channel as clients get it: what SEEN has for it, and
+    its bytes, which are empty when there is none."""
     address = f"{feed()}/{channel}/{MANIFEST}"
     answer = ask("GET", address)
-    # 410: a feature that was deleted. Its name may be used again.
-    if answer.status in (404, 410):
-        return b""
+    if answer.status in NO_MANIFEST:
+        return NO_MANIFEST[answer.status], b""
     expect_ok(address, answer)
-    return answer.body
+    return hashlib.sha256(answer.body).hexdigest(), answer.body
+
+
+def seen_before():
+    """What the look before this one found on each channel."""
+    return dict(one.split(":") for one in setting("SEEN").split())
 
 
 def look_again(folder, packages):
     """Somebody read what the first plan said and agreed to that, perhaps days
     ago. So each channel has to be as it was then, or as this very run left it
     in a try that ended half way. Anything else was done by another run, a
-    taking back above all, and is not undone by this one."""
-    plan(folder)
+    taking back or a deletion above all, and is not undone by this one."""
+    channels, now = plan(folder)
+    first = seen_before()
     files = packages.iterdir() if packages.exists() else ()
     brought = {file.name: file_digest(file) for file in files if file.name.endswith(PACKAGES)}
-    first = dict(one.split(":") for one in setting("SEEN").split())
     for channel in setting("CHANNELS").split():
         sealed = bytes_in(folder / "now", channel)
-        if digest_of(sealed) != first[channel] and not is_of_this_run(read(sealed), brought):
-            raise changed(channel, sealed)
+        if now[channel] != first[channel] and not is_of_this_run(read(sealed), brought):
+            raise changed(channel, now[channel], sealed)
+    # A channel this run was to leave alone may have changed as well.
+    if channels != setting("CHANNELS").split():
+        raise Refused(
+            f"this run was to change {setting('CHANNELS')}, and by what is out now it would be "
+            f"{' '.join(channels)}: start a new one"
+        )
 
 
 def is_of_this_run(out, brought):
@@ -185,8 +206,8 @@ def is_of_this_run(out, brought):
     return out.rollout == 0 or out.packages == brought
 
 
-def changed(channel, sealed):
-    now = read(sealed) or "nothing is out there"
+def changed(channel, seen, sealed):
+    now = read(sealed) or ("it was deleted" if seen == NO_MANIFEST[410] else "nothing is out there")
     return Refused(
         f"{channel} was changed since this run began: {now}. This run does not undo that. "
         "If you want something else, start a new one"
@@ -236,15 +257,36 @@ def commit_of(channel, version):
     that is on `stable` went there first, so that channel has the right one.
     """
     for name in ("stable", channel) if channel == "beta" else (channel,):
-        address = f"{feed()}/{name}/releases.json"
-        answer = ask("GET", address)
-        if name != channel and answer.status == 404:
-            continue
-        expect_ok(address, answer)
-        for release in answer.json()["releases"]:
+        for release in releases_of(name):
             if release["version"] == version and re.fullmatch(r"[0-9a-f]{40}", release["commit"]):
                 return release["commit"]
     raise Refused(f"Depot does not say which commit {version} was built from")
+
+
+def releases_of(channel):
+    """The last releases of a channel, as Depot lists them."""
+    address = f"{feed()}/{channel}/releases.json"
+    answer = ask("GET", address)
+    if answer.status == 404:
+        return []
+    expect_ok(address, answer)
+    return answer.json()["releases"]
+
+
+def offered():
+    """The job that makes the page "Releases" may be tried again long after the
+    version went out. One that is not in the list any more is an old one, and
+    was not taken back as far as anybody knows."""
+    version, channel = setting("VERSION"), setting("CHANNEL")
+    rollouts = {release["version"]: release["rollout"] for release in releases_of(channel)}
+    is_offered = rollouts.get(version) != 0
+    higher = [one for one, rollout in rollouts.items() if rollout and numbers(one) > numbers(version)]
+    output("offered", "true" if is_offered else "false")
+    output("newest", "false" if higher else "true")
+    if not is_offered:
+        said = f"Parties {version} was taken back from {channel}, so it gets no page under Releases"
+        print(f"::notice::{said}")
+        page(f"{said}.\n")
 
 
 # ---------------------------------------------------------------------------
@@ -298,14 +340,14 @@ def upload(folder):
 def publish(signed):
     """The signature is what publishes. The token beside it lets Depot do what
     was left of an earlier try: the copies and the cache."""
+    before = seen_before()
     for channel in setting("CHANNELS").split():
         sealed = bytes_in(signed, channel)
-        before = bytes_in(signed.with_name("now"), channel)
 
         def look():
-            out = served(channel)
-            if out not in (before, sealed):
-                raise changed(channel, out)
+            seen, out = served(channel)
+            if seen != before[channel] and out != sealed:
+                raise changed(channel, seen, out)
 
         bring(f"{channel}/{MANIFEST}", sealed, look)
         # When nothing was left, Depot only looks.
@@ -333,7 +375,7 @@ def read_back(signed):
 def wait_for(channel, sealed, until):
     ours = read(sealed)
     while True:
-        out = served(channel)
+        _, out = served(channel)
         if out == sealed:
             print(f"{channel}: clients get the new manifest")
             return
@@ -357,6 +399,7 @@ COMMANDS = {
     "upload": upload,
     "publish": publish,
     "read-back": read_back,
+    "offered": offered,
 }
 
 if __name__ == "__main__":

@@ -1,10 +1,9 @@
 """Tries depot.py and sign-release.sh against Depot itself, in the local
 runtime of Cloudflare: `python3 test_depot.py`.
 
-It needs what the local tests of apps/parties-depot need. The stand-in for the
-run of the workflow gives tokens that this Depot believes; the one for the cache
-in front of Depot keeps old answers, and lets requests fail. Everything listens
-on this machine alone.
+The stand-in for the run of the workflow gives tokens that this Depot believes;
+the one for the cache in front of Depot keeps old answers, and lets requests
+fail (local_depot.py).
 """
 
 import http.client
@@ -21,9 +20,9 @@ import time
 import unittest
 import urllib.parse
 
+from local_depot import COMMIT, ROOT, Depot, Front
+
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-COMMIT = "0123456789abcdef0123456789abcdef01234567"
 TYPED = ("VERSION", "CHANNEL", "CHANNELS", "ROLLOUT", "SEEN")
 ENDS = {
     "windows-x86_64-setup.exe": "x86_64-pc-windows-msvc",
@@ -40,87 +39,6 @@ def build():
     messages = [json.loads(line) for line in done.stdout.splitlines()]
     programs = {one["target"]["name"]: one["executable"] for one in messages if one.get("executable")}
     return programs["parties-release"], programs["stand_in_package"]
-
-
-class Depot:
-    """Depot, and the issuer of tokens it believes."""
-
-    def __init__(self, storage, release_key):
-        self.lock, self.commit = threading.Lock(), COMMIT
-        self.program = subprocess.Popen(
-            ["node", "tests/local/service.mjs", storage],
-            cwd=ROOT / "apps/parties-depot",
-            env={**os.environ, "RELEASE_KEY": release_key},
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            encoding="utf-8",
-        )
-        ready = json.loads(self.program.stdout.readline())
-        if "missing" in ready:
-            raise SystemExit("these tests need more tools:\n  " + "\n  ".join(ready["missing"]))
-        self.address, self.issuers = ready["address"], ready["issuers"]
-
-    def token(self):
-        now = int(time.time())
-        claims = {
-            "iss": self.issuers, "aud": self.address, "exp": now + 300, "nbf": now - 10,
-            "repository": "octo/parties", "repository_id": "74", "event_name": "workflow_dispatch",
-            "environment": "release", "ref": "refs/heads/main", "sha": self.commit, "run_number": "12",
-            "workflow_ref": "octo/parties/.github/workflows/release.yml@refs/heads/main",
-        }
-        line = {"key": "github", "header": {"alg": "RS256", "kid": "github"}, "claims": claims}
-        with self.lock:
-            self.program.stdin.write(json.dumps(line) + "\n")
-            self.program.stdin.flush()
-            return json.loads(self.program.stdout.readline())["token"]
-
-    def stop(self):
-        self.program.stdin.close()
-        self.program.wait(30)
-        self.program.stdout.close()
-
-
-class Front(http.server.BaseHTTPRequestHandler):
-    """The cache in front of Depot, and `/token` of the run of the workflow."""
-
-    protocol_version = "HTTP/1.1"
-
-    def do_GET(self):
-        where = urllib.parse.urlsplit(self.path)
-        if where.path == "/token":
-            self.server.audiences.append(urllib.parse.parse_qs(where.query)["audience"])
-            assert self.headers["Authorization"] == "Bearer of the run"
-            self.reply(200, json.dumps({"value": self.server.depot.token()}).encode())
-            return
-        old = self.server.kept.get(self.path, [])
-        self.reply(*(old.pop(0) if old else self.pass_on(None)))
-
-    def do_PUT(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        self.server.brought.append((self.path, self.headers["Authorization"] is not None))
-        if self.server.failures:
-            self.reply(self.server.failures.pop(0), b"")
-            return
-        self.reply(*self.pass_on(body))
-
-    def pass_on(self, body):
-        there = http.client.HTTPConnection(urllib.parse.urlsplit(self.server.depot.address).netloc, timeout=60)
-        names = ("Authorization", "Parties-Sha256", "Content-Length")
-        headers = {name: self.headers[name] for name in names if self.headers[name]}
-        there.request(self.command, self.path, body, headers)
-        answer = there.getresponse()
-        said = answer.status, answer.read()
-        there.close()
-        return said
-
-    def reply(self, status, body):
-        self.send_response(status)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *_):
-        pass
 
 
 class Release(unittest.TestCase):
@@ -150,6 +68,7 @@ class Release(unittest.TestCase):
         self.front.audiences, self.front.brought = [], []
         self.front.kept, self.front.failures = {}, []
         self.front.depot = self.depot
+        self.seen = ""
 
     def new_depot(self):
         """A Depot with nothing in it, for a test that uses `stable` and `beta`."""
@@ -174,10 +93,14 @@ class Release(unittest.TestCase):
             "PAUSE": "0.05",
             **more,
         }
+        if command[1].endswith("depot.py") and command[2] == "publish":
+            # What the step before it said.
+            environment["SEEN"] = self.seen
         done = subprocess.run(
             command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", check=False
         )
         said = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+        self.seen = said.get("seen", self.seen)
         return done.returncode == 0, said, done.stdout
 
     def script(self, command, folder, **more):
@@ -377,11 +300,87 @@ class Release(unittest.TestCase):
         # A new run, which has seen it, may go on.
         self.works(self.look_again(self.works(self.plan("2.0.3", "stable")), "stable", packages))
 
+    def test_a_feature_that_was_deleted_does_not_come_back(self):
+        # The run that published it ends badly after that, somebody deletes the
+        # feature, and the run is tried again.
+        first = self.works(self.plan("2.0.1", "mixer"))
+        self.assertEqual(first["seen"], "mixer:none")
+        packages = self.packages("2.0.1", "mixer")
+        self.works(self.look_again(first, "mixer", packages))
+        self.works(self.sign(packages, first))
+        self.works(self.script("upload", packages, CHANNELS="mixer"))
+        self.publish(first)
+        self.front.depot.delete("mixer")
+        self.refused(self.look_again(first, "mixer", packages), "mixer was changed", "it was deleted")
+        self.assertEqual(self.served("mixer/manifest")[0], 410)
+
+        # The name can be used again, by a run that has seen that.
+        second = self.works(self.plan("2.0.1", "mixer"))
+        self.assertEqual(second["seen"], "mixer:deleted")
+        time.sleep(1.1)
+        self.works(self.look_again(second, "mixer", packages))
+        self.works(self.sign(packages, second))
+        self.works(self.script("upload", packages, CHANNELS="mixer"))
+        self.publish(second)
+        self.assertEqual(self.served("mixer/manifest")[0], 200)
+
+        # The same between the second look and the manifest.
+        time.sleep(1.1)
+        third = self.works(self.plan("2.0.1", "mixer", "50"))
+        self.works(self.look_again(third, "mixer", packages))
+        self.works(self.sign(packages, third))
+        self.front.depot.delete("mixer")
+        self.refused(self.script("publish", self.here / "plan/feed", CHANNELS="mixer"), "it was deleted")
+        self.assertEqual(self.served("mixer/manifest")[0], 410)
+
+    def test_a_channel_that_was_to_be_left_alone_may_change_too(self):
+        self.new_depot()
+        # Somebody looks between the two channels of another run.
+        release = self.works(self.plan("2.0.1", "stable"))
+        packages = self.packages("2.0.1", "stable")
+        self.works(self.sign(packages, release))
+        self.works(self.script("upload", packages, CHANNELS="stable beta"))
+        self.works(self.script("publish", self.here / "plan/feed", CHANNELS="stable"))
+        shutil.move(self.here / "plan", self.here / "kept")
+        back = self.works(self.plan("2.0.1", "stable", "0"))
+        self.assertEqual(back["channels"], "stable")
+        self.seen = "beta:none"
+        self.works(self.script("publish", self.here / "kept/feed", CHANNELS="beta"))
+        result = self.look_again(back, "stable", self.here / "nothing")
+        self.refused(result, "this run was to change stable,", "it would be stable beta: start a new one")
+        self.assertEqual(self.shares(), {"stable": ("2.0.1", "100"), "beta": ("2.0.1", "100")})
+        self.take_back("2.0.1", "stable")
+        self.assertEqual({share for _, share in self.shares().values()}, {"0"})
+
+    def test_what_was_taken_back_gets_no_page(self):
+        self.new_depot()
+        page = self.here / "page"
+
+        def offered(version, channel):
+            said = self.works(self.step(sys.executable, str(HERE / "depot.py"), "offered", VERSION=version, CHANNEL=channel))
+            return said["offered"], said["newest"]
+
+        self.release("2.0.9", "stable", "10")
+        self.assertEqual(offered("2.0.9", "stable"), ("true", "true"))
+        self.release("2.0.10", "stable")
+        self.assertEqual(offered("2.0.9", "stable"), ("true", "false"))
+        self.assertEqual(offered("2.0.10", "beta"), ("true", "true"))
+        self.assertFalse(page.exists())
+        self.take_back("2.0.10", "stable")
+        self.assertEqual(offered("2.0.10", "stable"), ("false", "true"))
+        self.assertIn("Parties 2.0.10 was taken back from stable", page.read_text(encoding="utf-8"))
+        # What is taken back is in nobody's way.
+        self.assertEqual(offered("2.0.9", "stable"), ("true", "true"))
+        # It stays taken back when a higher one is out.
+        self.release("2.0.11", "stable")
+        self.assertEqual(offered("2.0.10", "stable"), ("false", "false"))
+
     def test_another_run_that_is_quicker_by_seconds_is_not_replaced(self):
         first = self.works(self.plan("2.0.1", "quicker"))
         packages = self.packages("2.0.1", "quicker")
         self.works(self.look_again(first, "quicker", packages))
         self.works(self.script("upload", packages, CHANNELS="quicker"))
+        seen = self.seen
         shutil.move(self.here / "plan", self.here / "kept")
         # It has signed nothing yet when the other one publishes.
         self.release("2.0.2", "quicker")
@@ -392,6 +391,7 @@ class Release(unittest.TestCase):
         self.works(self.sign(packages, first))
         feed = self.here / "plan/feed"
         self.front.brought.clear()
+        self.seen = seen
         self.refused(self.script("publish", feed, CHANNELS="quicker"), "2.0.2 is out there, offered to 100 %")
         self.assertEqual(self.front.brought, [])
         self.assertEqual(self.served("quicker/manifest"), higher)
