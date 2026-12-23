@@ -26,6 +26,7 @@ use super::{
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
+    message_facts::{SENDING, Saving, file_icon, is_worded, not_sent},
     picture::picture as pictured,
     picture_caption::{PictureCaption, picture_caption},
     surface::{FILL, glass, scrollbar, surfaced},
@@ -58,8 +59,6 @@ const FILE_CARD: f32 = 340.0;
 const FILE_GAP: f32 = 5.0;
 /// Width of the menu of a message.
 const MENU_WIDTH: f32 = 224.0;
-/// How much of a message shows while it is being sent.
-const SENDING: f32 = 0.6;
 /// The line that says who is typing.
 pub(crate) const TYPING_LINE: f32 = 20.0;
 
@@ -180,7 +179,7 @@ fn new_messages(tokens: &Tokens) -> Row {
 }
 
 fn system_line(tokens: &Tokens, line: &SystemLine) -> Row {
-    let mut words = Row::new().spacing(4.0).align_items(Alignment::Center);
+    let mut words = Row::new().align_items(Alignment::Center);
     for part in &line.parts {
         words = words.child(match part {
             SystemPart::Name(name) => text(TextRole::LabelStrong, tokens.text_secondary, name),
@@ -262,9 +261,7 @@ fn message(
         );
     }
     let mut body = Column::new().flex(1.0).spacing(3.0).child(heading);
-    // A message that is only its files has no row for a text, and no gap
-    // for one: its first file stands where the text would.
-    let worded = !entry.text.trim().is_empty() || entry.attachments.is_empty();
+    let worded = is_worded(entry);
     if worded {
         body = body.child(
             paragraph(TextRole::Body, tokens.text_body, &entry.text)
@@ -327,42 +324,31 @@ fn message(
         body = body.child(reactions);
     }
 
-    match entry.delivery {
-        Delivery::Sent => {}
-        // On its way: nothing to say, the message is only fainter.
-        Delivery::Sending => {}
-        Delivery::Failed => {
-            // Why, where the party said so: "Not sent. This channel is
-            // in slow mode. You can write again in 4 seconds."
-            let said = if entry.failure.is_empty() {
-                msg::chat_not_sent().to_owned()
-            } else {
-                msg::chat_not_sent_why(&entry.failure)
-            };
-            let (row, column) = next();
-            body = body.child(
-                Row::new()
-                    .padding_top(2.0)
-                    .spacing(8.0)
-                    .align_items(Alignment::Center)
-                    .child(icon(Icon::Warning, 13.0, tokens.danger_icon))
-                    .child(
-                        text(TextRole::Caption, tokens.danger_label, &said)
-                            .id(format!("message-{}-failure", entry.id.0)),
-                    )
-                    .child(
-                        control(tokens)
-                            .id(format!("message-{}-retry", entry.id.0))
-                            .on_click(model.command(Command::RetryMessage(entry.id)))
-                            .cell(row, column)
-                            .child(text(
-                                TextRole::CaptionStrong,
-                                tokens.accent_text,
-                                msg::common_try_again(),
-                            )),
-                    ),
-            );
-        }
+    // One on its way says nothing: the message is only fainter.
+    if let Some(said) = not_sent(entry) {
+        let (row, column) = next();
+        body = body.child(
+            Row::new()
+                .padding_top(2.0)
+                .spacing(8.0)
+                .align_items(Alignment::Center)
+                .child(icon(Icon::Warning, 13.0, tokens.danger_icon))
+                .child(
+                    text(TextRole::Caption, tokens.danger_label, &said)
+                        .id(format!("message-{}-failure", entry.id.0)),
+                )
+                .child(
+                    control(tokens)
+                        .id(format!("message-{}-retry", entry.id.0))
+                        .on_click(model.command(Command::RetryMessage(entry.id)))
+                        .cell(row, column)
+                        .child(text(
+                            TextRole::CaptionStrong,
+                            tokens.accent_text,
+                            msg::common_try_again(),
+                        )),
+                ),
+        );
     }
 
     let row = Row::new()
@@ -451,18 +437,11 @@ fn image_attachment(
     (row, column): (usize, usize),
 ) -> Column {
     let (width, height) = IMAGE_PREVIEW;
-    let (detail, press) = match download {
-        Transfer::Idle => (size.to_owned(), Some(Command::DownloadAttachment(id))),
-        Transfer::Running(percent) => (
-            format!("{size} \u{b7} {}", msg::common_percent(percent)),
-            Some(Command::CancelDownload(id)),
-        ),
-        Transfer::Done => (format!("{size} \u{b7} {}", msg::chat_file_here()), None),
-        Transfer::Failed => (
-            format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
-            Some(Command::DownloadAttachment(id)),
-        ),
-    };
+    let Saving {
+        detail,
+        press,
+        called,
+    } = Saving::of(id, (name, size), download);
     let frame = control(tokens)
         .id(format!("attachment-{id}"))
         .class("image-attachment")
@@ -478,11 +457,6 @@ fn image_attachment(
         // The file is here: nothing is left to press. The menu of the
         // message still opens over it.
         None => frame.focusable(false).cursor(CursorIcon::Default),
-    };
-    let called = if matches!(download, Transfer::Running(_)) {
-        msg::control_stop_download(name)
-    } else {
-        msg::control_download(name)
     };
     let frame = match download {
         Transfer::Running(_) => frame.class("running"),
@@ -511,21 +485,6 @@ fn image_attachment(
         }))
 }
 
-/// The sign of a file, by what the file is. The message list and the
-/// composer draw the same sign for the same file: what a file is, is said
-/// in one place ([`FileKind::of`]), and which sign that gets, here.
-pub(crate) const fn file_icon(kind: FileKind) -> Icon {
-    match kind {
-        FileKind::Image => Icon::Image,
-        FileKind::Audio => Icon::FileAudio,
-        FileKind::Video => Icon::FileVideo,
-        FileKind::Code => Icon::FileCode,
-        FileKind::Archive => Icon::FileArchive,
-        FileKind::Text => Icon::FileText,
-        FileKind::Other => Icon::File,
-    }
-}
-
 /// A file of a message: what it is, and the button that saves it to this
 /// device, which shows how far that got. An image that is not shown by
 /// itself (`can_show`) has "Show image" beside its size: a press fetches
@@ -552,43 +511,25 @@ fn file_card(
         .id(format!("attachment-{id}-download"))
         .cell(save.0, save.1)
     };
-    let (detail, action): (String, Element) = match download {
-        Transfer::Idle => (
-            size.to_owned(),
-            button(Icon::Download, tokens.text_secondary)
-                .on_click(model.command(Command::DownloadAttachment(id)))
-                .named(&msg::control_download(name)),
-        ),
-        // A press stops it.
-        Transfer::Running(percent) => (
-            format!("{size} \u{b7} {}", msg::common_percent(percent)),
-            button(Icon::Close, tokens.text_secondary)
-                .class("running")
-                .on_click(model.command(Command::CancelDownload(id)))
-                .named(&msg::control_stop_download(name)),
-        ),
+    let saving = Saving::of(id, (name, size), download);
+    let button = match download {
+        Transfer::Idle => button(Icon::Download, tokens.text_secondary),
+        Transfer::Running(_) => button(Icon::Close, tokens.text_secondary).class("running"),
         // Only a sign that it is here; the line says so too.
-        Transfer::Done => (
-            format!("{size} \u{b7} {}", msg::chat_file_here()),
-            button(Icon::Check, tokens.accent)
-                .class("done")
-                .focusable(false)
-                .cursor(CursorIcon::Default)
-                .into(),
-        ),
-        Transfer::Failed => (
-            format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
-            button(Icon::Retry, tokens.danger_icon)
-                .class("failed")
-                .on_click(model.command(Command::DownloadAttachment(id)))
-                .named(&msg::control_download(name)),
-        ),
+        Transfer::Done => button(Icon::Check, tokens.accent).class("done"),
+        Transfer::Failed => button(Icon::Retry, tokens.danger_icon).class("failed"),
+    };
+    let action: Element = match saving.press {
+        Some(command) => button
+            .on_click(model.command(command))
+            .named(&saving.called),
+        None => button.focusable(false).cursor(CursorIcon::Default).into(),
     };
     let mut about = Row::new()
         .spacing(8.0)
         .align_items(Alignment::Center)
         .child(
-            text(TextRole::Caption, tokens.text_muted, &detail)
+            text(TextRole::Caption, tokens.text_muted, &saving.detail)
                 .id(format!("attachment-{id}-detail")),
         );
     if let Some((row, column)) = show.filter(|_| can_show) {
@@ -804,24 +745,4 @@ pub(crate) fn typing_line(tokens: &Tokens, line: &str) -> Row {
         .padding_horizontal(22.0)
         .align_items(Alignment::Center)
         .child(text(TextRole::Caption, tokens.text_muted, line).id("chat-typing"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_gets_the_sign_of_what_it_is() {
-        // The chip of the composer and the card of a message both ask
-        // here: an image has the picture sign, never the one of code.
-        for name in ["shot.png", "photo.jpg", "dance.gif", "sticker.webp"] {
-            assert_eq!(file_icon(FileKind::of(name, "")), Icon::Image, "{name}");
-        }
-        assert_eq!(file_icon(FileKind::of("main.rs", "")), Icon::FileCode);
-        assert_eq!(file_icon(FileKind::of("pack.zip", "")), Icon::FileArchive);
-        assert_eq!(file_icon(FileKind::of("notes.txt", "")), Icon::FileText);
-        assert_eq!(file_icon(FileKind::of("voice.opus", "")), Icon::FileAudio);
-        assert_eq!(file_icon(FileKind::of("clip.mp4", "")), Icon::FileVideo);
-        assert_eq!(file_icon(FileKind::of("notes.bin", "")), Icon::File);
-    }
 }

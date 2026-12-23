@@ -101,6 +101,9 @@ pub enum Command {
     ShowRoom,
     /// Show the chat of the selected text channel there.
     ShowChat,
+    /// Show neither: a phone has only lists of the party in front. The chat
+    /// is not looked at from then on, and does not come back by itself.
+    ShowLists,
     /// Watch a stream of the user's room: the screen or the camera of the
     /// member who shares it. A member may share both.
     WatchStream(UserId, StreamSource),

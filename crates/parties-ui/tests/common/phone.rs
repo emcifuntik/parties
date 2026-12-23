@@ -10,7 +10,7 @@ use std::{
 
 use lurq::app::{
     App,
-    events::{NavigationCommand, TouchPhase},
+    events::{NavigationCommand, ScrollPhase, TouchPhase},
     theme::TypographyStyle,
     window::{SafeAreaInsets, SystemSettings},
 };
@@ -234,6 +234,13 @@ impl Phone {
             finger(self.clock, TouchPhase::Move, at);
         }
         finger(self.clock, TouchPhase::End, to);
+        self.settle();
+    }
+
+    /// Scrolls what is at `at` down by `by`, and waits.
+    pub fn scroll(&mut self, at: (f32, f32), by: f32) {
+        let tree = &mut self.window.tree;
+        tree.scroll(at.0, at.1, 0.0, -by, ScrollPhase::Scroll);
         self.settle();
     }
 

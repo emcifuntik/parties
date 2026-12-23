@@ -16,16 +16,16 @@ use lurq::{
         component::Component,
         ctx::{Ctx, Timeout},
     },
-    components::{Column, Sheet, SheetDetent, SheetNode, SheetProps, SheetStyle},
+    components::{ScrollVertical, Sheet, SheetDetent, SheetNode, SheetProps, SheetStyle},
     core::Signal,
-    layout::scrollbar::{ScrollBarStyle, ScrollBarVisibility},
     node::Element,
 };
 
 use super::{
+    chat::{emoji_sheet, message_sheet},
     frame::Frame,
     join_code::{self, Targets},
-    long_list::LongList,
+    long_list::{LongList, no_bar},
     navigation::Navigation,
     party_menu::{listed_party, party_menu},
     question::asks,
@@ -33,7 +33,7 @@ use super::{
 };
 use crate::{
     components::tokens,
-    model::{Layer, ListField, Popup},
+    model::ListField,
     theme::{Animated, Enter, Exit, Motion, Tokens, tokens::RADIUS_SHEET},
 };
 
@@ -112,18 +112,8 @@ impl Component for Sheets {
             ctx.scroll_into_view(&self.targets.note);
         }
         let content = self.content(&tokens, &frame, &navigation, &shows);
-        let content = self
-            .list
-            .scrolls(&tokens, content)
-            // The toolkit paints the bar where the sheet was laid out, at
-            // the top of the window, and not where it was moved to.
-            .scrollbar(ScrollBarStyle {
-                visible: ScrollBarVisibility::Never,
-                ..ScrollBarStyle::indicator()
-            })
-            .max_height(frame.sheet());
         let motion = tokens.motion;
-        let (key, layer, may_go) = (shows.key(), shows.layer(), shows.may_go());
+        let (key, may_go) = (shows.key(), shows.may_go());
         let props = SheetProps::new(self.open.clone())
             .detents([SheetDetent::Content])
             .style(SheetStyle {
@@ -143,14 +133,7 @@ impl Component for Sheets {
             .dismiss_on_escape(false)
             .dismissable(may_go)
             .scroll(self.list.scroll().clone())
-            .on_dismiss(move || {
-                let state = model.snapshot();
-                // The list of a choice stands in the sheet and goes with it.
-                if state.open_list.is_some() {
-                    model.leave(&state, Layer::Popup(Popup::List));
-                }
-                model.leave(&state, layer);
-            });
+            .on_dismiss(move || shows.leave(&model));
         Sheet::mount_keyed(ctx, key, props, content)
     }
 
@@ -215,15 +198,23 @@ impl Sheets {
         stage.clone()
     }
 
+    /// What the sheet holds, which scrolls where it is higher than its place.
     fn content(
         &self,
         tokens: &Tokens,
         frame: &Frame,
         navigation: &Navigation,
         shows: &Shows,
-    ) -> Column {
+    ) -> Element {
         let model = navigation.model();
-        match shows {
+        let content = match shows {
+            // Its search stays where it is, and the emoji under it scroll.
+            Shows::Emoji(_) => {
+                return emoji_sheet(tokens, frame, model, &self.list, MAX_WIDTH);
+            }
+            Shows::Message(entry, moderates) => {
+                message_sheet(tokens, frame, model, entry, *moderates)
+            }
             Shows::Question(confirm) => asks(tokens, frame, model, confirm),
             Shows::NewCode(_, Some(list)) => {
                 let chosen = &self.targets.chosen;
@@ -235,8 +226,16 @@ impl Sheets {
             Shows::Code(code) => join_code::made(tokens, frame, model, code),
             Shows::PartyMenu(party) => party_menu(tokens, frame, model, party),
             Shows::ListedParty(party) => listed_party(tokens, frame, model, party),
-        }
+        };
+        let content = hides_bar(self.list.scrolls(tokens, content));
+        content.max_height(frame.sheet()).into()
     }
+}
+
+/// `scrolls` without its bar: the toolkit paints it where the sheet was laid
+/// out, at the top of the window, and not where it was moved to.
+pub(super) fn hides_bar(scrolls: ScrollVertical) -> ScrollVertical {
+    scrolls.scrollbar(no_bar())
 }
 
 fn style(tokens: &Tokens) -> SheetStyle {

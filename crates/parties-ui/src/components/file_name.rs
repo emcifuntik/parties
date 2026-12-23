@@ -15,7 +15,7 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::TextOverflow,
+    components::{Text, TextOverflow},
     core::ElementRef,
     node::{Element, color::Color},
 };
@@ -33,6 +33,13 @@ pub(crate) fn file_name(role: TextRole, color: Color, name: &str, id: String) ->
         name: name.to_owned(),
         id,
     })
+}
+
+/// [`file_name`] without what a pointer is told: for a finger, which rests on
+/// nothing.
+pub(crate) fn cut_name(role: TextRole, color: Color, name: &str) -> Text {
+    // Cut by design, as an excerpt is.
+    excerpt(role, color, name).text_overflow(TextOverflow::ElipsisMiddle)
 }
 
 #[derive(Clone, PartialEq)]
@@ -61,9 +68,8 @@ impl Component for FileName {
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let props = ctx.props::<FileNameProps>().clone();
-        // Cut by design, as an excerpt is: the tooltip has the rest.
-        let shown = excerpt(props.role, props.color, &props.name)
-            .text_overflow(TextOverflow::ElipsisMiddle)
+        // The tooltip has the rest.
+        let shown = cut_name(props.role, props.color, &props.name)
             .id(props.id.clone())
             .ref_element(self.shown.clone());
         tooltip(&tokens, &props.name)

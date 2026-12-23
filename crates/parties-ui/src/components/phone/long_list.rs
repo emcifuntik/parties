@@ -17,7 +17,10 @@ use lurq::{
     app::{ctx::Ctx, events::ScrollEvent},
     components::{Column, ScrollVertical, Stack},
     core::Signal,
-    layout::{layout_kind::ScrollState, scrollbar::ScrollBarStyle},
+    layout::{
+        layout_kind::ScrollState,
+        scrollbar::{ScrollBarStyle, ScrollBarVisibility},
+    },
     node::{Element, FocusRows},
 };
 
@@ -274,12 +277,20 @@ impl LongList {
 
 /// The bar of what scrolls: seen while it does and a little after, inside the
 /// edge of its panel and clear of the corners.
-fn indicator(tokens: &Tokens) -> ScrollBarStyle {
+pub(super) fn indicator(tokens: &Tokens) -> ScrollBarStyle {
     ScrollBarStyle {
         thumb_color: tokens.text_faint,
         ..ScrollBarStyle::indicator()
     }
     .insets(BAR_IN, RADIUS_PANEL)
+}
+
+/// The bar of what a finger moves without being told that it can.
+pub(super) fn no_bar() -> ScrollBarStyle {
+    ScrollBarStyle {
+        visible: ScrollBarVisibility::Never,
+        ..ScrollBarStyle::indicator()
+    }
 }
 
 /// Where the view was when rows of a list too long to be built whole were

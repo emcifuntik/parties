@@ -178,7 +178,7 @@ fn a_window_rests_once_a_long_list_was_left() {
     for (roles, by_back) in [(40, false), (60, false), (60, true)] {
         let mut phone = draft_with_roles(roles, SIZE);
         phone.tap_in_sheet("phone-code-role");
-        scroll(&mut phone, middle, 1500.0);
+        phone.scroll(middle, 1500.0);
         assert_eq!(restless(&mut phone), 0, "{roles} roles are open");
         if roles > 50 {
             assert!(!phone.exists("phone-option-3"), "the list did not scroll");
@@ -197,7 +197,7 @@ fn a_window_rests_once_a_long_list_was_left() {
 
     // The same of a page whose list has nothing left.
     let mut phone = Phone::new(many_rooms(200, 0));
-    scroll(&mut phone, (195.0, 400.0), 6000.0);
+    phone.scroll((195.0, 400.0), 6000.0);
     phone.change(|state| {
         state.voice_rooms.clear();
         state.text_channels.clear();
@@ -219,7 +219,7 @@ fn a_list_opened_from_a_scrolled_draft_starts_at_its_top() {
     phone.tap_in_sheet("phone-code-role");
     let unscrolled = head(&mut phone);
     phone.tap_in_sheet("phone-choice-back");
-    scroll(&mut phone, middle, 1000.0);
+    phone.scroll(middle, 1000.0);
     let (_, y, ..) = phone.in_sheet("phone-code-draft");
     assert!(y < 0.0, "the draft did not scroll");
     phone.tap_in_sheet("phone-code-role");
@@ -266,7 +266,7 @@ fn a_sheet_too_high_for_its_window_scrolls() {
     assert!(end(&mut phone) > edge, "all of it fits");
     let (x, y, width, _) = phone.in_sheet("sheet");
     assert!(y >= 8.0, "the sheet reaches {y}");
-    scroll(&mut phone, (x + width / 2.0, 250.0), 1000.0);
+    phone.scroll((x + width / 2.0, 250.0), 1000.0);
     assert!(end(&mut phone) <= edge + 0.01, "the last button is hidden");
 }
 
@@ -319,12 +319,6 @@ fn the_bar_of_a_page_is_seen_while_it_scrolls_and_a_sheet_has_none() {
 
 // --- Long lists ---
 
-fn scroll(phone: &mut Phone, at: (f32, f32), by: f32) {
-    let tree = &mut phone.window.tree;
-    tree.scroll(at.0, at.1, 0.0, -by, ScrollPhase::Scroll);
-    phone.settle();
-}
-
 /// The number at the end of an id.
 fn number(id: &str) -> u64 {
     let number = id.rsplit('-').next().unwrap_or_default();
@@ -354,7 +348,7 @@ fn goes_through(phone: &mut Phone, start: &str, count: u64, at_most: usize) {
         if next > count {
             return;
         }
-        scroll(phone, (195.0, 400.0), 300.0);
+        phone.scroll((195.0, 400.0), 300.0);
     }
     panic!("the list ended at {next} of {count}");
 }
@@ -443,7 +437,7 @@ fn the_tab_in_front_scrolls_its_page_to_the_top() {
     state.me.room = None;
     let mut phone = Phone::new(state);
     phone.press("phone-tab-room");
-    scroll(&mut phone, (195.0, 500.0), 5000.0);
+    phone.scroll((195.0, 500.0), 5000.0);
     assert!(!phone.exists("phone-room-1"));
     phone.press("phone-tab-room");
     // The way up is the toolkit's and goes by the clock on the wall.
@@ -457,7 +451,7 @@ fn the_tab_in_front_scrolls_its_page_to_the_top() {
 fn a_list_that_becomes_short_is_drawn_at_once() {
     for left in [120, 55, 51] {
         let mut phone = Phone::new(many_rooms(200, 0));
-        scroll(&mut phone, (195.0, 400.0), 8000.0);
+        phone.scroll((195.0, 400.0), 8000.0);
         phone.begin(|state| state.voice_rooms.truncate(left));
         let (_, top, _, height) = phone.bounds("phone-content");
         let in_view = |phone: &mut Phone, id: &str| {
@@ -478,7 +472,7 @@ fn a_list_that_becomes_short_is_drawn_at_once() {
 #[test]
 fn a_list_that_becomes_short_stays_in_view() {
     let mut phone = Phone::new(many_rooms(200, 0));
-    scroll(&mut phone, (195.0, 400.0), 6000.0);
+    phone.scroll((195.0, 400.0), 6000.0);
     phone.change(|state| state.voice_rooms.truncate(60));
     let (_, y, _, height) = phone.bounds("phone-channel-3");
     let end = phone.bounds("phone-rooms");

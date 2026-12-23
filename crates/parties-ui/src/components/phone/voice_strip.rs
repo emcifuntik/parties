@@ -53,7 +53,7 @@ impl Component for VoiceStrip {
         let me = model.me();
         let lost = is_lost(&model, &me);
 
-        let mut mic = mic_button(&tokens, &me);
+        let mut mic = mic_button(&tokens, &me).id("phone-strip-mic");
         mic = if lost || me.server_muted {
             mic.opacity(INERT).off()
         } else {
@@ -147,7 +147,8 @@ fn room_button(tokens: &Tokens, navigation: &Navigation, me: &SelfState, lost: b
         )
 }
 
-fn mic_button(tokens: &Tokens, me: &SelfState) -> Button {
+/// The microphone as it is: the caller says what a press does.
+pub(super) fn mic_button(tokens: &Tokens, me: &SelfState) -> Button {
     let off = me.muted || me.server_muted;
     let button = if off {
         let danger = (tokens.control_danger, tokens.danger_icon);
@@ -155,5 +156,5 @@ fn mic_button(tokens: &Tokens, me: &SelfState) -> Button {
     } else {
         icon_target(tokens, (tokens.control, tokens.text), Icon::Mic)
     };
-    button.id("phone-strip-mic").switched(!off)
+    button.switched(!off)
 }

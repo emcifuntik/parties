@@ -2067,8 +2067,8 @@ chosen by the shell that opens the window, with the sizes of its texts
 (`theme::install` or `theme::install_for_phone`). What only a phone has, the
 chosen tab and the pages of each, is view state of its root. One module,
 `phone/places.rs`, says which view of the state every page is, in both
-directions; no page sends `ShowView`, `ShowRoom` or `ShowChat` on its own.
-What a phone draws is in `docs/design/specs/phone-frame.md`. The example
+directions; no page sends `ShowView`, `ShowRoom`, `ShowChat` or `ShowLists`
+on its own. What a phone draws is in `docs/design/specs/phone-frame.md`. The example
 `phone_shell` opens it on fixture data and takes its pictures.
 
 The voice room of a phone, with its streams and a stream that fills the
@@ -2078,6 +2078,29 @@ the room of the desktop: the picture of a stream has one home,
 `StreamView::fullscreen` on both. That a phone was turned is read off the
 size of its window (`phone/turning.rs`), and changes that state by the
 command the button sends.
+
+The chat of a phone, `phone/chat/`, is in `docs/design/specs/phone-chat.md`.
+What a message says of itself and how a mention is followed have one home
+for both roots, `components/message_facts.rs` and `components/mentions.rs`.
+Two fields of `Chat` tell what an empty list of messages cannot: `loading`,
+that the first page is not there, and `may_write`, that the user has the
+right to send in the channel as far as the mirrored roles say. The party
+decides when the message arrives. A third, `has_newer`, says that the
+messages are an older part of the chat, which gets nothing that comes: the
+phone offers the way to the newest while it is set.
+
+A chat is read by being on show, so the state has to know when it is. On
+the desktop the chat is beside the lists whenever the middle of the party
+is not a room. A phone shows one page: `CenterView::Lists` (`ShowLists`)
+says that no channel is in front, and then nothing that arrives is marked
+read and no picture of the chat is fetched. Once a window said so, `Lists`
+is also what takes the place of a room that was left and what another party
+comes to the front with, so that no chat is on show before the phone could
+say otherwise. The desktop never sends it.
+
+A text field takes its style from the theme of the application it is drawn
+in (`typography::text_input` and `text_area`), like every other text, so
+that a phone writes at the sizes of a phone.
 
 What the platform under the window can do is no part of the state. Whether a
 copied text reaches a clipboard is `ShellModel::copies_texts`: the live core

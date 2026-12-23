@@ -13,6 +13,8 @@
 //! [`CameraPick::targets`]): the engine lists what can be shared when it is
 //! asked, and keeps no list.
 
+mod middle;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use parties_core::{
@@ -334,6 +336,9 @@ pub struct ViewState {
     pub settings_page: SettingsPage,
     pub party_settings: Option<PartySettingsPage>,
     pub center: CenterView,
+    /// What takes the place of a room, and of what a party showed, when it
+    /// goes: the chat, or the lists of a window that has no chat beside them.
+    pub fallback_center: CenterView,
     pub members_panel_open: bool,
     /// The text channel open in each party.
     pub selected_channel: BTreeMap<u64, u64>,
@@ -668,6 +673,7 @@ impl ViewState {
             settings_page: SettingsPage::default(),
             party_settings: None,
             center: CenterView::Chat,
+            fallback_center: CenterView::Chat,
             members_panel_open: true,
             selected_channel: BTreeMap::new(),
             open_menu: None,
@@ -828,32 +834,6 @@ impl ViewState {
     /// The pages of the party in front.
     pub fn pages(&self) -> Option<&PartyPages> {
         self.admin.pages.get(&self.front?)
-    }
-
-    /// What is about one party is put away: the window turns to another
-    /// party, or to none.
-    pub fn leave_party_view(&mut self) {
-        self.close_menus();
-        self.party_settings = None;
-        self.center = CenterView::Chat;
-        self.renaming = None;
-        self.prompt = None;
-        // A stream in the main window belongs to the room of the party it
-        // was watched in, and goes with it. One in a window of its own
-        // stays: it follows the room the user is in, whichever party is in
-        // front.
-        if self.stream.is_some_and(|shown| !shown.popped_out) {
-            self.stream = None;
-        }
-        self.share = None;
-        self.camera = None;
-        self.leave_chat();
-        self.member_search.clear();
-        let pages = core::mem::take(&mut self.admin.pages);
-        self.admin = AdminView {
-            pages,
-            ..AdminView::default()
-        };
     }
 
     /// The texts are in another language from now on. A dialog that asks for
