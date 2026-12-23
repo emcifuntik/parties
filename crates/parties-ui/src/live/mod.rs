@@ -386,9 +386,9 @@
 //!   changes its size ([`ShellModel::set_stream_surfaces`]), and of a frame
 //!   only that there is one ([`ShellModel::announce_pictures`]): no turn
 //!   runs, nothing is projected. Nothing is copied while the room is not in view
-//!   ([`route::shown_streams`]). The slots say nothing when a picture
-//!   arrives, so the task looks at them every [`limits::PICTURE_POLL`]
-//!   while a stream is on show, and not at all otherwise. With
+//!   ([`route::shown_streams`]). A picture that comes into the slot of a
+//!   stream on show wakes the task; what wakes nobody it looks for every
+//!   [`limits::SURFACE_CHECK`], and while none is on show it rests. With
 //!   [`ApplyOn::Pump`] the view model hears of both in
 //!   [`LiveCore::pump`]; the pixels of a surface the window has are still
 //!   replaced from the driver's thread, which writes no signal.

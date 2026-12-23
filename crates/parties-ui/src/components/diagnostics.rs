@@ -60,8 +60,10 @@ use crate::{
 /// Width of a bar of a graph and the gap to the next one.
 const BAR: f32 = 3.0;
 const BAR_GAP: f32 = 1.0;
-/// Width of a column of readings: a graph of [`GRAPH_SAMPLES`] bars.
-pub(crate) const COLUMN: f32 = GRAPH_SAMPLES as f32 * (BAR + BAR_GAP) - BAR_GAP;
+/// Width of a graph of [`GRAPH_SAMPLES`] bars and of the column they are in.
+const COLUMN: f32 = GRAPH_SAMPLES as f32 * (BAR + BAR_GAP) - BAR_GAP;
+/// Width of the column beside it, whose readings are the longest.
+const READINGS: f32 = 257.0;
 /// Height of the bars of a graph, of the line above them, and of a graph
 /// with the room under it.
 const GRAPH_BARS: f32 = 28.0;
@@ -78,7 +80,7 @@ const PADDING: f32 = 12.0;
 /// Height of the header of a card.
 const HEADER: f32 = 20.0;
 /// Width of a card.
-pub(crate) const CARD_WIDTH: f32 = COLUMN * 2.0 + COLUMN_GAP + PADDING * 2.0;
+pub(crate) const CARD_WIDTH: f32 = COLUMN + COLUMN_GAP + READINGS + PADDING * 2.0;
 /// Distance of the card of a share from the edge of the stage.
 const INSET: f32 = 12.0;
 /// Distance of the overlay from the edge of the window.
@@ -277,8 +279,9 @@ fn columns(tokens: &Tokens, id: &str, card: &StreamCard, one: bool) -> Element {
             .iter()
             .map(|group| group_height(group) + GROUP_GAP)
             .sum::<f32>();
-    let mut left = Column::new().width(COLUMN).spacing(GROUP_GAP);
-    let mut right = Column::new().width(COLUMN).spacing(GROUP_GAP);
+    let mut left = Column::new().spacing(GROUP_GAP);
+    left = left.width(if one { READINGS } else { COLUMN });
+    let mut right = Column::new().width(READINGS).spacing(GROUP_GAP);
     let mut graph_column = Column::new().width(COLUMN);
     for shown in &card.graphs {
         graph_column = graph_column.child(graph(tokens, id, shown));
@@ -334,11 +337,7 @@ fn card(
     (close, pointer, room): (Command, CursorIcon, (f32, f32)),
 ) -> Column {
     let one = room.0 < CARD_WIDTH;
-    let width = if one {
-        COLUMN + PADDING * 2.0
-    } else {
-        CARD_WIDTH
-    };
+    let width = CARD_WIDTH - if one { COLUMN + COLUMN_GAP } else { 0.0 };
     let mut column = Column::new()
         .width(FILL)
         .child(columns(tokens, id, shown, one))
@@ -888,6 +887,6 @@ mod tests {
     #[test]
     fn a_column_is_as_wide_as_a_minute_of_bars() {
         assert!((COLUMN - 239.0).abs() < f32::EPSILON);
-        assert!((CARD_WIDTH - 514.0).abs() < f32::EPSILON);
+        assert!((CARD_WIDTH - 532.0).abs() < f32::EPSILON);
     }
 }

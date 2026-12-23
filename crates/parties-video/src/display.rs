@@ -17,6 +17,8 @@
 //!   pipeline holds for a pointer swap. Once the slot has a reader, a
 //!   picture replaced before it was read is counted
 //!   ([`ReceiveDrop::PictureSuperseded`]); before that, nothing watches it.
+//!   A reader that has seen the newest picture waits for the next one
+//!   ([`LatestFrame::poll_newer`]) instead of looking again and again.
 //!   A reader that cannot draw the pictures where they are says so there
 //!   ([`LatestFrame::ask_anew`]).
 //! - [`PictureQueue`]: every picture, in order, for a consumer that wants
@@ -28,6 +30,7 @@
 //! Parties produce (NVENC converts with BT.709: `08-client-design.md`
 //! section 5.4); whatever turns a picture into RGB uses that matrix.
 
+use core::task::{Context, Poll};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,6 +41,7 @@ use parties_proto::ids::TrackId;
 use crate::limits::MAX_PICTURE_QUEUE;
 use crate::stats::ReceiveDrop;
 use crate::sync::lock;
+use crate::waiting_reader::WaitingReader;
 
 /// One decoded picture, ready to be shown.
 #[derive(Debug)]
@@ -111,6 +115,8 @@ pub struct LatestFrame {
     slot: Mutex<Latest>,
     /// Pictures published, the first included.
     generation: AtomicU64,
+    /// The reader that waits for the next picture.
+    waiting: WaitingReader,
     /// The [`Anew`] that was asked for and not seen yet; 0 for none.
     anew: AtomicU8,
 }
@@ -156,6 +162,19 @@ impl LatestFrame {
         slot.frame.clone().map(|frame| (generation, frame))
     }
 
+    /// Waits for a picture that is newer than generation `seen`: ready when
+    /// [`newer_than`](Self::newer_than) would return one, and otherwise the
+    /// reader of `context` is woken by the next picture. One reader waits
+    /// on a slot: the last one that asked.
+    pub fn poll_newer(&self, seen: u64, context: &Context<'_>) -> Poll<()> {
+        self.waiting.poll(context, || {
+            // An empty slot is waited on whatever its generation: its
+            // stream stopped after the last picture.
+            let slot = lock(&self.slot);
+            slot.frame.is_some() && self.generation.load(Ordering::Acquire) > seen
+        })
+    }
+
     /// How many pictures were published.
     #[must_use]
     pub fn generation(&self) -> u64 {
@@ -181,11 +200,15 @@ impl LatestFrame {
     /// Publishes a picture. Returns whether the one it replaced was never
     /// read by the slot's reader.
     pub(crate) fn publish(&self, frame: Arc<DisplayFrame>) -> bool {
-        let mut slot = lock(&self.slot);
-        let unread = slot.has_reader && slot.frame.is_some() && !slot.read;
-        slot.frame = Some(frame);
-        slot.read = false;
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        let unread = {
+            let mut slot = lock(&self.slot);
+            let unread = slot.has_reader && slot.frame.is_some() && !slot.read;
+            slot.frame = Some(frame);
+            slot.read = false;
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            unread
+        };
+        self.waiting.wake();
         unread
     }
 
@@ -256,6 +279,7 @@ impl PictureQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::waiting_slot::{WaitedSlot, check_waiting};
     use parties_proto::ids::TrackId;
 
     fn frame(seq: u32) -> Arc<DisplayFrame> {
@@ -298,6 +322,29 @@ mod tests {
         latest.clear();
         assert!(latest.latest().is_none());
         assert_eq!(shown.frame_seq, 2, "a reader's picture outlives the slot");
+    }
+
+    impl WaitedSlot for LatestFrame {
+        fn publish(&self) {
+            Self::publish(self, frame(0));
+        }
+
+        fn clear(&self) {
+            Self::clear(self);
+        }
+
+        fn read(&self, seen: u64) -> Option<u64> {
+            self.newer_than(seen).map(|(generation, _)| generation)
+        }
+
+        fn wait(&self, seen: u64, context: &Context<'_>) -> Poll<()> {
+            self.poll_newer(seen, context)
+        }
+    }
+
+    #[test]
+    fn a_reader_waits_on_the_latest_slot_for_the_next_picture() {
+        check_waiting(LatestFrame::new);
     }
 
     #[test]

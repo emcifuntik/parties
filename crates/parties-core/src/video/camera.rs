@@ -35,7 +35,8 @@ use parties_video::source::camera_format::{CameraMode, CameraPixelFormat, camera
 use parties_video::source::targets::MAX_SHARE_TARGETS;
 use parties_video::{SourceError, SourceRequest, VideoSource};
 
-use super::preview::{PreviewSlot, PreviewTee};
+use super::preview::PreviewTee;
+use super::preview_slot::PreviewSlot;
 use super::share::MAX_ANNOUNCED_SIDE;
 use super::{ShareKind, ShareSource, ShareTargets, VideoFrames, VideoHost};
 

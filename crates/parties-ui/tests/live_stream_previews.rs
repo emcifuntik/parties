@@ -258,7 +258,9 @@ async fn a_stream_nobody_opened_shows_its_preview_and_each_new_one() {
         .await;
     let (now, earlier) = before(&state).expect("a still");
     assert_ne!(Some(&now), earlier.as_ref());
-    if now == second {
+    // On a slow machine more than one still can come between two looks at
+    // the state; the one before the second is then none the test has seen.
+    if now == second && counters(jonas).previews_fetched == 2 {
         assert_eq!(earlier, Some(first.clone()));
     }
     window.settle();

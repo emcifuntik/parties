@@ -50,14 +50,13 @@ const ALLOWED: &[&str] = &[
     "PageUp",
     "Super",
     "Tab",
-    // Names: of the program, of formats, of the parts of a system.
+    // Names: of the program, of its fonts, of formats, of the parts of a
+    // system.
     "Parties",
     "Parties {version}",
+    "Parties Inter",
+    "Parties Geist Mono",
     "Media Foundation",
-    "SegUIVar.ttf",
-    "Segoe UI",
-    "Segoe UI Variable",
-    "Fonts",
     "F{number}",
     // The lights by the names in their ids. What the window calls them are
     // messages.
@@ -69,8 +68,6 @@ const ALLOWED: &[&str] = &[
     "Rose",
     "Honey",
     "Moss",
-    // Where Windows keeps its fonts.
-    "SystemRoot",
     // What only the log and the debugger show.
     "CardOpener(..)",
     "Picture",

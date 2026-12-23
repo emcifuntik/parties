@@ -444,8 +444,10 @@ that work found on 2026-12-22, **for the owner to confirm**:
   names the source package at Debian; whether that is enough, or the project
   must offer the source itself, is open. It goes away when `partiesctl` is
   built without the audio devices, which it does not use.
-- **Fonts.** None is built into the client but the icon font of lurq, which
-  its author draws and gives under the MIT licence with the toolkit.
+- **Fonts.** Three are built into the client: Inter and Geist Mono, both
+  under the SIL Open Font License 1.1 (D-46), whose texts are in the notices,
+  and the icon font of lurq, which its author draws and gives under the MIT
+  licence with the toolkit.
 
 ### D-19 — Codec negotiation
 **Proposed:** participants advertise what they can decode; the publisher
@@ -1014,6 +1016,27 @@ Google Play. Steps, reasons and questions are in [20](20-android-client.md).
 `apps/parties-android` puts the engine, the keystore and the window together: in the emulator it joins a party and chats
 ([spike 007](../spikes/007-android-connection.md)). It has the layout of the desktop and no sound yet.
 **Costs:** lurq does not support Android, so its shell there is ours to write, and to keep until lurq has taken it.
+
+### D-46 — One font in every client, built in
+**Decided by the owner (2026-12-23):** Inter for titles and text in all clients, built into the program. Asked about
+the codes, the owner decided the same day that Geist Mono stays for codes and fingerprints and is built in too.
+
+- **Why built in.** Each client was drawn in the font of its system: Segoe UI on Windows, and what the system calls
+  its sans-serif elsewhere. The same text had another width on each, so what fits on one may not fit on
+  another. With one font a layout holds everywhere, and a test of a layout says the same on every machine.
+- **Why a second one for codes.** A join code holds both `I` and `l`, and fingerprints are compared by eye: every sign
+  has one width and a shape of its own.
+- **What was looked at.** Inter, Geist and Onest. Of the fonts the first design named, Bricolage Grotesque has no
+  Cyrillic, and Hanken Grotesk has only the extended block of it, not the letters of Russian.
+- The files are whole variable fonts, not cut down to some letters: Inter 877 KB, Geist Mono 172 KB. Both are under the
+  SIL Open Font License 1.1 (D-18).
+- The families in the files are renamed to "Parties Inter" and "Parties Geist Mono", because a computer with a font of
+  the original name installed would draw the interface in that one. The licence allows it: neither font reserves its
+  name, and the changed files stay under it. `fonts/rename.py` changes the names and nothing else.
+- Chinese, Japanese, Korean and emoji are drawn in the fonts of the system, as before.
+
+**Where:** `crates/parties-ui/fonts/`, `theme::typography`, [08](08-client-design.md) section 6.2.
+**Costs:** 1.05 MB in every client.
 
 ## 2. Questions for the project owner
 

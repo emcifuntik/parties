@@ -64,7 +64,7 @@ fn a_right_press_opens_the_menu_of_a_message() {
     // Someone else's message, in a party the user moderates: no "Edit",
     // but it can be pinned and deleted.
     let menu = shell.bounds("message-menu");
-    assert_eq!(menu.2, 208.0);
+    assert_eq!(menu.2, 224.0);
     // Six rows, a rule and "Delete": "Add reaction" is one of them.
     assert!(close(menu.3, 12.0 + 6.0 * 34.0 + 9.0 + 34.0));
     assert!(shell.exists("message-menu-react"));

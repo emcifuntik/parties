@@ -97,7 +97,7 @@ pub(crate) fn size(prompt: &Prompt) -> (f32, f32) {
                 + VALIDITY_LINE
         }
         Prompt::Confirm(_) => frame + 10.0 + QUESTION + 20.0 + BUTTON,
-        Prompt::JoinQr(_) => frame + 6.0 + EXPLANATION + 16.0 + QR + 12.0 + 18.0 + 20.0 + BUTTON,
+        Prompt::JoinQr(_) => frame + 6.0 + EXPLANATION + 16.0 + QR + 12.0 + 32.0 + 20.0 + BUTTON,
         Prompt::Pick(picker) => {
             let search = if picker.searchable() {
                 FIELD + 10.0
@@ -476,14 +476,10 @@ fn join_code(
                 ),
         )
         .child(Spacer::new().height(5.0))
-        .child(
-            Row::new()
-                .height(17.0)
-                .align_items(Alignment::Center)
-                .child(
-                    text(TextRole::Detail, tokens.text_muted, shown_once()).id("prompt-code-hint"),
-                ),
-        )
+        .child(sentence(
+            17.0,
+            paragraph(TextRole::Detail, tokens.text_muted, shown_once()).id("prompt-code-hint"),
+        ))
         .child(Spacer::new().height(13.0))
         .child(
             surfaced!(
@@ -713,14 +709,10 @@ fn name_in_party(
             ),
         ))
         .child(Spacer::new().height(6.0))
-        .child(
-            Row::new()
-                .height(16.0)
-                .align_items(Alignment::Center)
-                .child(
-                    text(TextRole::Caption, tokens.text_muted, nickname.hint()).id("prompt-hint"),
-                ),
-        )
+        .child(sentence(
+            16.0,
+            paragraph(TextRole::Caption, tokens.text_muted, nickname.hint()).id("prompt-hint"),
+        ))
         .child(Spacer::new().height(20.0))
         .child(buttons(
             tokens,
@@ -756,7 +748,7 @@ fn join_qr(tokens: &Tokens, model: &ShellModel, column: Column, qr: &JoinQr) -> 
         .child(Spacer::new().height(12.0))
         .child(
             sentence(
-                18.0,
+                32.0,
                 paragraph(
                     TextRole::Caption,
                     tokens.text_muted,
