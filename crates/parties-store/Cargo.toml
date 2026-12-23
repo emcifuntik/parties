@@ -47,6 +47,14 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 keyring-core = "1"
 apple-native-keyring-store = { version = "1", default-features = false, features = ["keychain"] }
 
+# The same for Android, where the secrets are sealed in a file of the
+# application with a key of the system's Keystore. It reaches both through
+# Java, with the context of the application, which `android-activity` gives
+# to `ndk-context`.
+[target.'cfg(target_os = "android")'.dependencies]
+keyring-core = "1"
+android-native-keyring-store = "2"
+
 [dev-dependencies]
 # A directory per test for database files.
 tempfile = "3"

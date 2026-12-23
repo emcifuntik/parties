@@ -1,15 +1,16 @@
 # 20 — The Android client
 
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
-> **Steps 1 and 2 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md)). No phone was tried and nothing of it is in the
-> repository yet but this plan. "Run" is what was seen in the emulator of Android 16, "checked" is the type checker alone, "seen" is from
-> our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
+> **Steps 1 to 3 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md),
+> [spike 007](../spikes/007-android-connection.md)). No phone was tried. The client is `apps/parties-android`; it joins a party and chats, in
+> the layout of the desktop, and has no sound. "Run" is what was seen in the emulator of Android 16, "checked" is the type checker alone,
+> "seen" is from our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
 
 ## 1. In short
 
 - The engine builds for Android with its C code and without a change; 183 of its tests pass in the emulator, a real server among them.
-- lurq does not support Android, and nothing upstream speaks of it. What it lacks is a shell for the system, not a renderer or a
-  layout. That is work of ours, of the kind its iOS shell is, and the largest part of it is text input.
+- lurq as published does not support Android. What it lacked is a shell for the system, not a renderer or a layout. We wrote it, and
+  lurq's author takes it as experimental (section 3); until it is merged we build on a fork.
 - Our window opens, draws, turns, comes back from the background and takes text and emoji from a software keyboard in the emulator, on a
   patched lurq and winit.
 - The phone layout is one for both phones and belongs to the iOS work ([18](18-ios-client.md)).
@@ -21,12 +22,12 @@
 |---|---|---|
 | `parties-proto`, `-perm`, `-identity`, `-media`, `-l10n` | Checked | Nothing |
 | `parties-transport` | Checked. `ring` has assembly for this target (builds with the NDK); connections, media and trust run | A change of network, Wi-Fi to mobile data, is not tried on any system |
-| `parties-store` | Checked; SQLite is bundled | `OsKeystore` answers `Unsupported` (seen). The key goes into a file sealed with a key of Android's Keystore, which is reached through Java |
+| `parties-store` | Checked; SQLite is bundled. `OsKeystore` puts the identity key into a file sealed with a key of Android's Keystore, through `android-native-keyring-store`, a crate of the project we use on Windows and macOS; it reaches Java by itself. Run: a second start signs in with the identity of the first | The crate does not say when the system could not write the file (seen), so a full disk may lose a new identity key without a word. If its very first write fails, the next run finds a key without the file's configuration, and the keystore does not open until the application's data is cleared (read in its source) |
 | `parties-audio` | Checked. `cpal` has a backend for AAudio, from Android 8 | It asks for neither the voice preset nor the voice usage (seen), so the system's echo cancellation stays off, and without its feature `realtime` it does not ask for low latency. So a backend of our own on AAudio, through the crate `ndk`, which `cpal` brings and which has both. The permission for the microphone, the choice of loudspeaker, earpiece or headset, and interruptions by a phone call go through Java |
 | `parties-encdec` | Checked. AV1 and H.264 decode on the processor. The platform counts as `Other` (seen) | MediaCodec, decoding first. Without it a phone cannot show H.265, and AV1 on the processor costs battery |
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
-| `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | An implementation of it for Android |
-| `parties-ui` | Checked with its window, on the patched lurq | The phone layout; a font family of its own, instead of the generic one |
+| `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore is connected; the sound is silent and the video is what the engine brings itself |
+| `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity | The phone layout; a font family of its own, instead of the generic one |
 | `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need, in a crate of its own: [18](18-ios-client.md) section 2 |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
@@ -43,7 +44,7 @@ What lurq needs, from the trial and from its source:
 | Text input | Written in the trial in 214 lines; run. `GameActivity` keeps the text of the input and hands it over whole; the shell compares and applies it. On iOS the same task took 1816 lines. Not there: the underline of a word being composed, and the bar with "copy" and "paste" |
 | Emoji | Written in the trial in 350 lines; run. The system's font keeps them in a format lurq does not draw |
 | Clipboard, links, haptics, the settings of the system, files and photos | Not written; each is a call into Java |
-| The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. So winit is carried as a patch too, or the three lines are offered to its authors |
+| The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. The patch is not carried: the Back key goes to the application, and the rest is for step 5 |
 | Pictures of a hardware decoder without a copy | lurq shares textures by handle on Windows and Apple only (seen). Through memory it works on every system; an `AHardwareBuffer` in Vulkan comes after it |
 | Screen readers | Nothing in lurq for Android, as on iOS |
 
@@ -57,8 +58,8 @@ The choices:
 
 The decision was to fall after step 2: a window that opens, comes back from the background and takes Cyrillic from a software keyboard.
 The emulator shows all three. **Decided by the owner (2026-12-23): the support goes to lurq as pull requests**, so the first choice it
-is. What lurq's repository says about it (read the same day): Android is outside its plan for now, by its author's decision, so the
-pull requests are an offer and he may refuse them.
+is. lurq's author reviewed them the same day and takes Android, as experimental ([his
+answer](https://github.com/ivanzaida/lurq/pull/429)).
 
 | Pull request to lurq, open since 2026-12-23 | What it has |
 |---|---|
@@ -76,10 +77,44 @@ winit.
 ```text
 apps/parties-android/
   src/        the library: `android_main`, PlatformServices of Android
-  host/       the Gradle project: manifest, activity, the service for voice, small bridges in Kotlin
-crates/parties-audio/src/device/          a backend on AAudio
-crates/parties-encdec/src/backends/       MediaCodec
+  host/       the Gradle project: manifest and activity; later the service for voice and small bridges in Java
+  build.ps1   builds the library and puts it where Gradle packs it; with `-Lint` it lints it
+crates/parties-audio/src/device/          a backend on AAudio (not written)
+crates/parties-encdec/src/backends/       MediaCodec (not written)
 ```
+
+To build it, with `ANDROID_NDK_HOME` naming NDK r30, and Java and the SDK of section 7 for Gradle 8.13:
+
+```powershell
+pwsh apps/parties-android/build.ps1 -Target x86_64-linux-android   # the emulator; without -Target an arm64 phone
+cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/outputs/apk/debug/app-debug.apk
+```
+
+- **It is a workspace of its own, on our fork of lurq.** Its `Cargo.toml` replaces lurq with one commit of
+  `emcifuntik/lurq`, which holds the three pull requests of section 3, until lurq has them (the owner, 2026-12-23). A patch counts for a
+  whole workspace, so inside the main one Windows and macOS would be built on the fork too. The price is a second `Cargo.lock`, which has
+  to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
+  Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-store` or `parties-ui`, whose code for Android is compiled
+  nowhere else (of those two it finds what does not compile, and no lint); GitHub's workflows do not know it yet.
+- **The start and the end.** `android_main` opens the keystore, makes `client.sqlite` in the application's own directory
+  (`internal_data_path`), starts the engine and opens the window; when the window's loop returns, it stops the engine. A start that fails
+  is a line in `logcat` (tag `RustStdoutStderr`) and ends the activity.
+- **The engine belongs to the run of the activity so far**, not to the process as the next point wants it: that comes with step 5.
+  Until then two faults of winit 0.30 stay, both from spike 003. The application hangs when the system ends its activity. And a process
+  gives one window: after the window was closed with its own button, the next start in the same process ends at once, with a line in
+  `logcat`, until the system has ended the process.
+- **Nothing is backed up.** The key that seals the identity stays on the phone, so a copy of the data could not be opened on another one:
+  `allowBackup="false"`, and rules that exclude everything for the move to a new phone, which that attribute does not stop on
+  the phones of some makers from Android 12 on (read in Android's documentation, not tried).
+- **The manifest asks for `INTERNET` alone.** AndroidX adds one more to the package, `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which the
+  application declares for itself and which gives it nothing of the system's.
+- **Not connected yet:** the time zone and the language of the phone. The window is in English until the user chooses another language,
+  and shows times in UTC. The picture cache on disk is off: pictures are fetched again after each start.
+- **The window lies under the bars of the system on every version.** From Android 15 on the system wants that; for the earlier ones the
+  activity asks for it and the bars are transparent, or the safe area of lurq would count them a second time (run on Android 16
+  only).
+
+What it is to become:
 
 - **The process owns the engine, not the activity.** Android ends an activity when it likes. The engine is made once in a process; a
   window attaches to it and leaves it.
@@ -87,7 +122,7 @@ crates/parties-encdec/src/backends/       MediaCodec
   "leave". It starts when the user joins, while the window is in front, which Android demands, and stops when they leave.
 - **Outside a voice room the system stops the application** some time after it left the screen, as on an iPhone. Messages then wait
   until it is opened. Push notifications take a relay run by the project (question Q4) and are not in version one.
-- **The host stays thin**: Kotlin only where the system wants Java. The rules are in Rust.
+- **The host stays thin**: Java only where the system wants Java. The rules are in Rust.
 - **`parties://`** is an intent filter. Sound over Bluetooth, the camera and notifications each ask for a permission when first used,
   not at the start.
 
@@ -99,7 +134,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 |---|---|---|---|
 | 1 | **Done 2026-12-23. First window.** NDK, Gradle project, library; the window with our theme and fixtures, away and back, turned | Pictures from an emulator that runs without a window and without sound; spike 003 goes on | The tools of section 7 |
 | 2 | **Done 2026-12-23 in the emulator, not on a phone. Typing.** The software keyboard: Latin, Cyrillic, emoji, corrections, the input above the keyboard | A recording from the emulator, then a phone. **Here the choice of section 3 is made** | A phone, or word that the emulator will do |
-| 3 | **A connection.** Keystore, data directory, engine; joins a party on a test server | A picture and the server's log | — |
+| 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 007](../spikes/007-android-connection.md) | — |
 | 4 | **Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | Leave for the microphone, a phone |
 | 5 | **Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
 | 6 | **The phone layout** of the iOS work on Android: back, insets, sizes | Pictures at three sizes | — |
@@ -107,8 +142,6 @@ Each ends in something to look at, and a step starts when the one before was sho
 | 8 | **Being a good application**: files and photos, clipboard, links, notifications in a call | A checklist gone through on the phone | — |
 | 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |
 | 10 | After version one: the camera, then the screen with MediaProjection | A picture on another client | Leave for camera and screen |
-
-Step 3 needs no window: the engine can go ahead as a program started through `adb` if step 1 or 2 takes long.
 
 ## 6. How it reaches people
 
@@ -151,7 +184,7 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 | 4 | The way to people | An APK in the release first, Google Play after it |
 | 5 | What version one can do with pictures | Watch only, as on the iPhone |
 | 6 | May lurq's author be asked about Android, and may our shell be offered to him? | **Answered 2026-12-23: yes, as pull requests** |
-| 7 | What do we build on until lurq and winit have released it? | Our fork of lurq by commit in `Cargo.toml`, and the patch of winit beside it. Step 3 needs an answer |
+| 7 | What do we build on until lurq and winit have released it? | **Answered 2026-12-23: our fork of lurq, by commit, until lurq has the support itself.** The patch of winit is not taken: with the Back key given to the application the activity does not end that way, and the rest is step 5's |
 
 ## 9. Risks
 
@@ -161,4 +194,5 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 | We alone keep Android alive in lurq | Offered upstream early; until then each new lurq is tried on the emulator before we take it |
 | Makers of phones end applications in the background, a service or not | Step 5 on a real phone; more than one maker before a release |
 | The system's echo cancellation differs from phone to phone | Our own canceller is there and can be turned on; judged by ear in step 4 |
+| `GameActivity` writes the text of every input to the log of the system (run: a join code stood there), so recovery phrases too. Only the application itself and a computer on the USB cable can read it there | Before step 9: the shrinker of the Android build takes those calls out, and a trial shows that the log is clean |
 | `unsafe` and Java bridges spread through the client | They live in `apps/parties-android` and the platform crates, behind safe interfaces |

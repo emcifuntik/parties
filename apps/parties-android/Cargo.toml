@@ -1,0 +1,62 @@
+[package]
+name = "parties-android"
+description = "The Parties 2.0 client for Android: the library its activity loads, which puts the engine, the client database, the keystore and the window together."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+# A workspace of its own, with its own lock file: the window needs a lurq that
+# runs on Android, which is a fork until lurq has the support itself, and no
+# other client is built on that fork
+# (docs/architecture/20-android-client.md, section 4).
+[workspace]
+
+# The rules of the workspace, but for `unsafe_code`: the system finds
+# `android_main` by its name, and naming a function for it counts as unsafe.
+# `src/activity.rs` allows it there and nowhere else.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[lib]
+# What the activity loads, and what the tests link.
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+# The engine: sessions, the mirror of each server's state, voice.
+parties-core = { path = "../../crates/parties-core" }
+# The client database and the keystore of the system.
+parties-store = { path = "../../crates/parties-store" }
+# What the client says about itself in the handshake.
+parties-transport = { path = "../../crates/parties-transport" }
+# The window, and `live`, which feeds it from the engine.
+parties-ui = { path = "../../crates/parties-ui" }
+# The runtime the engine and the driver run on (MIT).
+tokio = { version = "1.44", default-features = false, features = ["rt-multi-thread"] }
+# Logs, which end in the log of the system (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# The recovery phrase of an identity made for a test.
+parties-identity = { path = "../../crates/parties-identity", default-features = false }
+# A directory per test for the data of the client.
+tempfile = "3"
+
+[patch.crates-io]
+# lurq with a window in an activity of Android, its software keyboard and its
+# emoji: our pull requests ivanzaida/lurq#428, #429 and #430 in one branch.
+# Goes when lurq has them.
+lurq = { git = "https://github.com/emcifuntik/lurq", rev = "6041ef602df458952bb7da54264b954bf95296b6" }
+# As in the workspace.
+rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }

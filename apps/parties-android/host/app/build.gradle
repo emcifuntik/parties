@@ -1,0 +1,24 @@
+plugins { id 'com.android.application' }
+
+android {
+  namespace 'app.parties.client'
+  compileSdk 36
+  defaultConfig {
+    applicationId 'app.parties.client'
+    // The API level ../../build.ps1 builds the library for.
+    minSdk 29
+    targetSdk 36
+    versionCode 1
+    versionName '0.0.0'
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+dependencies {
+  // The version whose C++ `android-activity` builds.
+  implementation 'androidx.games:games-activity:4.4.0'
+  implementation 'androidx.appcompat:appcompat:1.6.1'
+}

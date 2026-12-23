@@ -76,6 +76,7 @@ apps/
   parties-setup/           Windows installer and uninstaller of the client
   parties-release/         release command: installer build, release key, update manifests, licence notices
   parties-ios/             static library plus the Xcode host project
+  parties-android/         library for Android plus the Gradle host project; a workspace of its own (document 20, section 4)
   parties-serverd/         server executable (`parties-server`)
   partiesctl/              admin command-line client
   parties-load/            load test of the server; not shipped
@@ -105,6 +106,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer, the release command and Depot, the service the updates come from, which has a repository of its own ([17](17-depot.md)). Depends on no workspace crate. Decision D-17 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
+| `parties-android` | core, store, transport, ui; lurq from our fork | Denied; allowed for the name `android_main`, by which the activity finds the library | Outside the workspace, with a lock file of its own: [20](20-android-client.md) section 4 |
 | `parties-fuzz`, `parties-load` | what they test | Allowed, used in one module each (an allocator that counts; processor time and memory of a process) | Not shipped. [11](11-quality-and-release.md) sections 2.1 and 9.1 |
 
 ```mermaid
@@ -128,6 +130,7 @@ graph TD
     core --> ui[parties-ui]
     ui --> desktop[parties-desktop]
     ui --> ios[parties-ios]
+    ui --> android[parties-android]
     server --> serverd[parties-serverd]
     core --> ctl[partiesctl]
     core --> testkit[parties-testkit]

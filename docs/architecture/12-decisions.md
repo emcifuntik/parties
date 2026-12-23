@@ -1003,12 +1003,17 @@ non-goals of [02](02-target-architecture.md) section 1.
 
 **Decided by the owner (2026-12-23):** the window stays lurq's, and the support of Android that it lacks goes to lurq as pull requests.
 
+**Decided by the owner (2026-12-23):** until lurq has that support, the Android client is built on our fork of lurq, pinned to a
+commit. The other clients stay on the lurq of crates.io, so `apps/parties-android` is a workspace of its own.
+
 **Proposed, and not agreed yet:** voice, chat and watching streams in version one; Android 10 and later; an APK in the release before
 Google Play. Steps, reasons and questions are in [20](20-android-client.md).
 
 **State:** the engine builds for Android, and the window runs in an emulator on a patched lurq and winit
 ([spike 003](../spikes/003-lurq-on-android.md)). It takes text from a software keyboard there; no phone was tried.
-**Costs:** lurq does not support Android, so its shell there is ours to write and to keep.
+`apps/parties-android` puts the engine, the keystore and the window together: in the emulator it joins a party and chats
+([spike 007](../spikes/007-android-connection.md)). It has the layout of the desktop and no sound yet.
+**Costs:** lurq does not support Android, so its shell there is ours to write, and to keep until lurq has taken it.
 
 ## 2. Questions for the project owner
 

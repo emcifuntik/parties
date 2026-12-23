@@ -5,6 +5,7 @@
 //! [`run_with`] is for the platform shell, which also decides where the
 //! window opens, whether it takes the focus, what a close does, and has
 //! work of its own for the window's thread ([`StartOptions`], [`Host`]).
+//! On Android the window is that of an activity, and `run_in` opens it.
 //!
 //! # The window of a popped-out stream
 //!
@@ -46,6 +47,9 @@ use lurq::{
 };
 
 pub use crate::components::pop_out::{HoldShape, NativeWindow};
+#[cfg(target_os = "android")]
+pub use lurq::app::winit_shell::AndroidApp;
+
 use crate::{
     PopOut, Shell, ShellModel,
     components::pop_out::{self, PopOutProps, native},
@@ -643,6 +647,19 @@ fn name_the_menu(app: &App, host: Host) {
 /// the screen, a start that leaves the focus where it is, a say in whether
 /// a close closes, and a way to run its own work on the window's thread.
 pub fn run_with(model: ShellModel, options: StartOptions) {
+    main_window(model, options).run();
+}
+
+/// [`run_with`] in an activity of Android, the one `android_main` is given:
+/// the system makes the window there and says how large it is, so the place
+/// and the size of the options count for nothing.
+#[cfg(target_os = "android")]
+pub fn run_in(activity: AndroidApp, model: ShellModel, options: StartOptions) {
+    main_window(model, options).run_in(activity);
+}
+
+/// The main window on `model` as a host wants it, complete and not open yet.
+fn main_window(model: ShellModel, options: StartOptions) -> WinitWindow {
     let mut app = app();
     let mut tree = tree_with(options.on_gpu_memory);
     let slot = HostSlot::default();
@@ -696,5 +713,5 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     if let Some(on_resized) = options.on_resized {
         window = window.on_size_changed(on_resized);
     }
-    window.run();
+    window
 }
