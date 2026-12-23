@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="packaging/icons/mark.svg" width="72" alt="">
+<img src="docs/images/icon.png" width="96" alt="">
 
 # Parties
 
