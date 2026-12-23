@@ -968,7 +968,7 @@ a mostly still screen), the server and the viewer's picture all worked.
 Three things did not, and they decide what comes next for video:
 
 - **A screen larger than the role limit could not be shared.** The
-  default role allowed 1080 lines then (1440 since D-39). Captured frames stay on the graphics
+  default role allowed 1080 lines then (2160 today, D-39). Captured frames stay on the graphics
   card, the send pipeline did not scale such frames, and the share ended
   at once (`ShareEnd::Limit(MaxVideoHeight)`). Since then the screen
   source gives the pipeline a scaler of its device
