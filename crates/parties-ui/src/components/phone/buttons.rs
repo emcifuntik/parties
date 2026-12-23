@@ -2,20 +2,21 @@
 //! wide as what it stands in.
 
 use lurq::{
+    app::events::MouseEvent,
     components::Button,
     layout::{Alignment, layout_kind::Justify},
     node::color::Color,
 };
 
-use super::frame::{ICON, TARGET};
+use super::frame::{GAP, ICON, MARGIN, TARGET};
 use crate::{
     components::{
-        control::control,
-        icon::Icon,
+        control::{INERT, Off, control},
+        icon::{Icon, icon},
         icon_button,
         surface::{FILL, surfaced},
     },
-    theme::{Surface, TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
+    theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
 };
 
 /// Height of a wide button.
@@ -42,19 +43,47 @@ pub(super) fn icon_target(
     )
 }
 
-/// A button over the whole width, with `label` in the middle of it.
+/// A button over the whole width, with `label` in the middle of it, after
+/// `glyph` if it has one.
 pub(super) fn wide_button(
     tokens: &Tokens,
     (surface, color): (Surface, Color),
+    glyph: Option<Icon>,
     label: &str,
 ) -> Button {
-    surfaced!(
+    let mut button = surfaced!(
         control(tokens)
             .width(FILL)
             .height(WIDE)
+            .padding_horizontal(MARGIN)
+            .spacing(GAP)
             .align_items(Alignment::Center)
             .justify(Justify::Center),
-        surface
-    )
-    .child(text(TextRole::LabelStrong, color, label))
+        // The corners are of the shape, whatever the surface has elsewhere.
+        Surface {
+            radius: RADIUS_CONTROL,
+            ..surface
+        }
+    );
+    if surface == tokens.send {
+        // The ring is of the accent and would not show on it.
+        button = button.ringed(tokens.on_accent);
+    }
+    if let Some(glyph) = glyph {
+        button = button.child(icon(glyph, ICON, color));
+    }
+    button.child(text(TextRole::LabelStrong, color, label))
+}
+
+/// `button` as it is while it can do nothing, or with what a press does.
+pub(super) fn able(
+    button: Button,
+    is_able: bool,
+    act: impl Fn(MouseEvent) + Send + Sync + 'static,
+) -> Button {
+    if is_able {
+        button.on_click(act)
+    } else {
+        button.opacity(INERT).off()
+    }
 }

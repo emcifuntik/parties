@@ -403,7 +403,7 @@ fn the_banner_is_about_the_party_in_front_when_two_are_lost() {
     view.front = Some(2);
 
     let banner = project(&sources, &view, NOW).reconnecting.unwrap();
-    assert_eq!(banner.party, "Cinema Sunday");
+    assert_eq!(banner.party_id, Some(PartyId(2)));
     assert_eq!(banner.rejoin, None);
 
     // With no party in front it is the first that is trying.

@@ -1,12 +1,13 @@
-//! The short notices, over the page at the upper edge.
+//! The short notices at the upper edge, over the page and over a sheet.
 
 use lurq::{
     app::{
         component::Component,
-        ctx::Ctx,
+        ctx::{CollisionStrategy, Ctx, Overlay},
         events::{SwipeDirection, SwipeEvent},
     },
-    components::{Button, Column},
+    components::{Button, Column, Stack},
+    core::ElementRef,
     layout::Alignment,
     node::{Element, HitTestBehavior},
 };
@@ -36,13 +37,18 @@ const PADDING: (f32, f32) = (14.0, 12.0);
 const PICTURE: f32 = 24.0;
 const MAX_LINES: u32 = 4;
 
-pub(super) struct Notices;
+pub(super) struct Notices {
+    /// What the layer of the notices hangs from.
+    place: ElementRef,
+}
 
 impl Component for Notices {
     type Props = ShellModel;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            place: ElementRef::new(),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -55,7 +61,6 @@ impl Component for Notices {
         // the presses meant for the page.
         let mut column = Column::new()
             .id("phone-notices")
-            .absolute_position(frame.left + MARGIN, ctx.window().safe_area.top + TOP)
             .width(width.max(0.0))
             .spacing(GAP)
             .overflow_visible()
@@ -65,7 +70,19 @@ impl Component for Notices {
         for toast in toasts.iter().rev().take(frame.notices()) {
             column = column.child(notice(&tokens, &model, toast));
         }
-        column
+        // A sheet is a layer over the whole window, and over everything in it.
+        // The notices are one too, which comes after it (see the shell).
+        let at = (frame.left + MARGIN, frame.covered_top + TOP);
+        let layer = Overlay::new(column)
+            .anchor(self.place.clone())
+            .at(Some(at))
+            .collision(CollisionStrategy::None)
+            .hit_test(HitTestBehavior::ContentOnly);
+        Stack::new()
+            .absolute(0.0, 0.0, 1.0, 1.0)
+            .pointer_events_none()
+            .ref_element(self.place.clone())
+            .child(layer)
     }
 }
 

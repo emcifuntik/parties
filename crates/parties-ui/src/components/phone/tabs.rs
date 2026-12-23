@@ -11,6 +11,7 @@ use super::{
     frame::{BAR_HEIGHT, ICON},
     navigation::Navigation,
     places::Tab,
+    rows::{DOT, badge, dot},
 };
 use crate::{
     components::{
@@ -22,19 +23,15 @@ use crate::{
     model::TextChannel,
     msg,
     theme::{
-        Animated, Surface, TextRole, Tokens,
-        motion::clear,
-        tokens::RADIUS_MENU,
-        typography::{fixed, text},
+        Animated, Surface, TextRole, Tokens, motion::clear, tokens::RADIUS_MENU, typography::text,
     },
 };
 
 /// Space between the edge of the bar and a tab.
 const PADDING: f32 = 4.0;
-/// Height of a badge, and the least of its width.
+/// Height of a badge, and the room for the widest: "99+".
 const BADGE: f32 = 16.0;
-/// Side of the dot of what is unread and mentions nobody.
-const DOT: f32 = 8.0;
+const BADGE_ROOM: f32 = 40.0;
 /// How far a mark reaches past the upper right corner of the icon.
 const MARK_OUT: (f32, f32) = (8.0, 4.0);
 
@@ -148,26 +145,16 @@ fn mark(tokens: &Tokens, channels: &[TextChannel]) -> Option<Element> {
     if let Some(count) = TextChannel::badge_of(mentions) {
         // It grows away from the icon, not over it.
         let (x, y) = (ICON + MARK_OUT.0 - BADGE, -MARK_OUT.1);
-        let badge = Row::new()
-            .id("phone-tab-chat-badge")
-            .absolute_position(x, y)
-            .height(BADGE)
-            .min_width(BADGE)
-            .padding_horizontal(PADDING)
-            .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .rounded(BADGE / 2.0)
-            .background(tokens.accent)
-            .child(fixed(TextRole::MicroStrong, tokens.on_accent, &count));
-        return Some(badge.into());
+        let badge = badge(tokens, BADGE, &count).id("phone-tab-chat-badge");
+        // Its place is wider than the icon, which would hold it in.
+        let place = Row::new().absolute(x, y, BADGE_ROOM, BADGE).child(badge);
+        return Some(place.into());
     }
     channels.iter().any(|channel| channel.unread).then(|| {
         let (x, y) = (ICON + MARK_OUT.0 - DOT, -MARK_OUT.1);
-        Row::new()
+        dot(tokens.accent)
             .id("phone-tab-chat-dot")
             .absolute(x, y, DOT, DOT)
-            .rounded(DOT / 2.0)
-            .background(tokens.accent)
             .into()
     })
 }

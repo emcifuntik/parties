@@ -147,6 +147,12 @@ impl Place {
         }
     }
 
+    /// Whether the page is of a party and is there without one: it says that
+    /// none is open, and shows the first that is.
+    pub(super) const fn waits_for_a_party(self) -> bool {
+        matches!(self, Self::Room | Self::Channels)
+    }
+
     /// The table: the view of the place while `party` is in front.
     fn view(self, party: Option<PartyId>) -> View {
         match self.tab() {
@@ -232,8 +238,14 @@ pub(super) fn commands(place: Place, party: Option<PartyId>, shown: &Shown) -> V
 /// would silently become the same page of another party. The one time the
 /// phone asks for it itself is to open the voice room the user is in, and
 /// there it stays.
+///
+/// A page that waited for a party stays too: the first one fills it.
 pub(super) fn follow(place: Place, before: Option<PartyId>, shown: &Shown) -> Option<Place> {
     let another = before.is_some() && before != shown.party && matches!(shown.view, View::Party(_));
+    let filled = before.is_none() && shown.party.is_some() && place.waits_for_a_party();
+    if filled && shown.view != View::Settings {
+        return None;
+    }
     let own_room = place.tab() == Tab::Room && shown.room_of == shown.party;
     if place.view(shown.party) == shown.view && (!another || own_room) {
         return None;

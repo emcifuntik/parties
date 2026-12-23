@@ -16,11 +16,17 @@ use lurq::{
 
 use super::{
     buttons::icon_target,
+    connection_lost::{self, lost_at, lost_in_front},
     frame::{Frame, MARGIN},
     navigation::Navigation,
+    no_room::{NoRoom, no_party},
+    parties::Parties,
+    party::Party,
+    party_menu,
     places::{Place, Tab},
 };
 use crate::{
+    commands::Command,
     components::{control::Named, icon::Icon, surface::FILL, tokens, window_root::backdrop},
     model::PartyHeader,
     msg,
@@ -112,6 +118,8 @@ struct Head {
     line: Option<String>,
     /// The members of the party, opened from here.
     members: Option<Place>,
+    /// The menu of the party is opened from here.
+    has_menu: bool,
 }
 
 impl Head {
@@ -122,6 +130,7 @@ impl Head {
             role: TextRole::Display,
             line: None,
             members: None,
+            has_menu: false,
         }
     }
 
@@ -146,6 +155,7 @@ impl Head {
                 let party = model.party();
                 Self {
                     members: Some(Place::PartyMembers),
+                    has_menu: party_menu::has_rows(model),
                     ..Self::page(&party.name).line(online(&party))
                 }
             }
@@ -193,6 +203,8 @@ impl Component for Page {
             return Element::new();
         };
         let head = Head::of(place, navigation.model());
+        let lost = lost_at(place, &navigation);
+        let content = content(ctx, &tokens, &frame, &navigation, place);
         // The toolkit takes a finger from the edge only on a page that said
         // what it is.
         ctx.navigation_item(NavigationItem::new(head.title.clone()));
@@ -204,7 +216,9 @@ impl Component for Page {
             .padding_right(frame.right)
             .padding_bottom(frame.under_page())
             .child(head_row(&tokens, &frame, &navigation, place, head))
-            .child(Column::new().id("phone-content").width(FILL).flex(1.0));
+            .child(
+                connection_lost::under(&tokens, &frame, lost.as_ref(), content).id("phone-content"),
+            );
         let page = Stack::new()
             .size(FILL, FILL)
             // A page that was left is opened anew, not found again: the
@@ -233,6 +247,35 @@ impl Component for Page {
         }
         page.entering(tokens.motion, Enter::StackedPage).into()
     }
+}
+
+/// What `place` shows under its head.
+fn content(
+    ctx: &mut Ctx,
+    tokens: &Tokens,
+    frame: &Frame,
+    navigation: &Navigation,
+    place: Place,
+) -> Element {
+    let model = navigation.model();
+    match place {
+        Place::YourParties => ctx.mount::<Parties>(navigation.clone()),
+        Place::Party => ctx.mount::<Party>(navigation.clone()),
+        Place::Room | Place::Channels if model.switcher().connected.is_none() => {
+            no_party(tokens, frame, navigation).into()
+        }
+        // Who comes back to a room by themselves need not look for one.
+        Place::Room if model.me().room_here().is_none() && !comes_back(model) => {
+            ctx.mount::<NoRoom>(navigation.clone())
+        }
+        _ => Element::new(),
+    }
+}
+
+/// Whether the user is put back into a voice room of the party in front once
+/// it is there again.
+fn comes_back(model: &ShellModel) -> bool {
+    lost_in_front(model).is_some_and(|lost| lost.rejoin.is_some())
 }
 
 const fn page_id(place: Place) -> &'static str {
@@ -294,6 +337,12 @@ fn head_row(
                 navigation.open(members);
             }));
         row = row.child(button.named(msg::control_members()));
+    }
+    if head.has_menu {
+        let button = icon_target(tokens, plain, Icon::More)
+            .id("phone-party-more")
+            .on_click(navigation.model().command(Command::TogglePartyMenu));
+        row = row.child(button.named(msg::control_party_menu()));
     }
     row
 }

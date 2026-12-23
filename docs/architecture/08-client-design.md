@@ -1739,7 +1739,7 @@ What it provides, according to its guide:
 | Rendering | A `wgpu` renderer (Direct3D 12 on Windows, Metal on macOS); one renderer state per window |
 | State binding | Signals, stores, memos and effects; view models map onto them directly |
 | Windows | Several windows per app; frameless windows with custom chrome, drag and resize zones; close interception; native menu bar on macOS |
-| Long lists | `VirtualizedList` with keyed rows and height estimates |
+| Long lists | `VirtualizedList` with keyed rows and height estimates; on the pages of the phone `phone/long_list.rs`, whose rows have known heights and share one scroll with other panels |
 | Chat text | Selectable `Text` and `Markdown` with selection across elements; text inputs with clipboard and IME composition |
 | App plumbing | Router, forms, modals, internationalisation, persistent storage, async queries |
 | Theme | Palette, typography, radius, spacing and shadow roles, each extensible with application-defined entries |
@@ -2068,6 +2068,12 @@ chosen tab and the pages of each, is view state of its root. One module,
 directions; no page sends `ShowView`, `ShowRoom` or `ShowChat` on its own.
 What a phone draws is in `docs/design/specs/phone-frame.md`. The example
 `phone_shell` opens it on fixture data and takes its pictures.
+
+What the platform under the window can do is no part of the state. Whether a
+copied text reaches a clipboard is `ShellModel::copies_texts`: the live core
+sets it once, from whether the shell gave it one (`LiveOptions::clipboard`),
+and a view asks nothing else before it offers what is of use only once
+copied.
 
 The typography contract in `AGENTS.md` (semantic roles, two font families,
 Inter as primary) carries over unchanged in intent; the file is updated at

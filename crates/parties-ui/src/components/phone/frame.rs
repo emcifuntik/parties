@@ -33,6 +33,8 @@ const NOTICES_LOW: usize = 1;
 pub(super) struct Frame {
     pub(super) width: f32,
     pub(super) height: f32,
+    /// What the device takes at the top.
+    pub(super) covered_top: f32,
     /// Where a page starts.
     pub(super) top: f32,
     /// What the device takes at the sides.
@@ -55,6 +57,7 @@ impl Frame {
         Self {
             width,
             height,
+            covered_top: safe.top,
             top: if safe.top > 0.0 { safe.top } else { TOP },
             left: safe.left,
             right: safe.right,
@@ -77,6 +80,15 @@ impl Frame {
         } else {
             0.0
         }
+    }
+
+    /// Space left over the highest sheet.
+    pub(super) const OVER_SHEET: f32 = 8.0;
+
+    /// The room the content of a sheet has at most, clear of what the system
+    /// covers at both ends.
+    pub(super) fn sheet(&self) -> f32 {
+        (self.height - self.covered_top - Self::OVER_SHEET - self.bottom).max(0.0)
     }
 
     /// Height of the head of a page.

@@ -9,20 +9,39 @@
 //!   state in step.
 //! - [`navigation`]: where the phone is, and the one "back".
 //! - [`pages`]: the heads of the pages and the stacks they lie in.
+//! - [`parties`], [`party`], [`no_room`]: what the pages show, and
+//!   [`connection_lost`], which stands over those of a lost party.
+//! - [`panel`], [`rows`], [`long_list`]: what that is made from.
 //! - [`tabs`], [`voice_strip`]: the two bars at the lower edge.
-//! - [`sheets`], [`notices`]: what lies over the pages.
-//! - [`buttons`]: the shapes of button they are made from.
+//! - [`sheets`], [`notices`]: what lies over the pages. [`shows`] says what
+//!   a sheet shows.
+//! - [`question`], [`party_menu`], [`join_code`]: what the sheets show, made
+//!   from [`sheet_parts`] and [`field`].
+//! - [`buttons`]: the shapes of button they all have.
 //!
 //! Nothing here knows an operating system. It reads how much of the window
 //! is covered and hears an event "back"; both are the toolkit's.
 
 mod buttons;
+mod connection_lost;
+mod field;
 mod frame;
+mod join_code;
+mod long_list;
 mod navigation;
+mod no_room;
 mod notices;
 mod pages;
+mod panel;
+mod parties;
+mod party;
+mod party_menu;
 mod places;
+mod question;
+mod rows;
+mod sheet_parts;
 mod sheets;
+mod shows;
 mod tabs;
 mod voice_strip;
 
@@ -95,6 +114,9 @@ impl Component for PhoneShell {
         let view = swapped_as(tokens.motion, (key, id), Enter::View, view);
 
         let (keys, back, press) = (navigation.clone(), navigation.clone(), model.clone());
+        // What lies over the view has keys: the view mounts more or fewer
+        // parts, without the bars while the keyboard is up, and a part
+        // without one is told from another by their number.
         Stack::new()
             .id("phone-shell")
             .size(FILL, FILL)
@@ -112,10 +134,12 @@ impl Component for PhoneShell {
                 Stack::new()
                     .id("phone-sheets")
                     .absolute(0.0, 0.0, 0.0, 0.0)
-                    .child(ctx.mount::<Sheets>(model.clone())),
+                    .child(ctx.mount_keyed::<Sheets>("sheets", navigation.clone())),
             )
-            .child(ctx.mount::<Notices>(model.clone()))
-            .child(ctx.mount::<LetGo>(model))
+            // After the sheets: of two layers over the window, the one that
+            // comes later is over the other.
+            .child(ctx.mount_keyed::<Notices>("notices", model.clone()))
+            .child(ctx.mount_keyed::<LetGo>("let-go", model))
     }
 }
 

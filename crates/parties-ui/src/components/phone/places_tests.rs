@@ -193,6 +193,18 @@ fn a_party_that_comes_to_the_front_with_the_room_of_the_user_shows_the_room() {
 }
 
 #[test]
+fn a_page_that_waited_for_a_party_stays_when_the_first_comes() {
+    for shown in [CHAT, HOME] {
+        assert!(shown.party.is_some());
+        for place in [Place::Room, Place::Channels] {
+            assert_eq!(follow(place, None, &shown), None, "{place:?}");
+        }
+    }
+    // From a page that is of no party there is nothing to fill.
+    assert_eq!(follow(Place::You, None, &CHAT), Some(Place::Party));
+}
+
+#[test]
 fn the_phone_follows_the_view_to_home_and_to_the_settings() {
     assert_eq!(
         follow(Place::Party, HOME.party, &HOME),

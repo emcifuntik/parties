@@ -69,6 +69,7 @@ impl Phone {
                 model.apply(state);
             }),
         );
+        model.set_copies_texts(true);
         let mut app = App::new();
         theme::install_for_phone(&mut app);
         let mut tree = tree_for(&app, false);
@@ -256,6 +257,29 @@ impl Phone {
         let tree = &mut self.window.tree;
         tree.finger(1, TouchPhase::Start, at.0, at.1, None);
         tree.finger(1, TouchPhase::End, at.0, at.1, None);
+    }
+
+    /// A finger that rests on the middle of `id` and lifts.
+    pub fn long_press(&mut self, id: &str) {
+        let (x, y, width, height) = self.bounds(id);
+        let at = (x + width / 2.0, y + height / 2.0);
+        self.window
+            .tree
+            .finger(1, TouchPhase::Start, at.0, at.1, None);
+        for _ in 0..4 {
+            self.advance(200);
+            self.window.tree.finger_tick(self.clock);
+        }
+        self.window
+            .tree
+            .finger(1, TouchPhase::End, at.0, at.1, None);
+        self.settle();
+    }
+
+    /// Lets everything move all its way: tests see it with less motion.
+    pub fn with_motion(&mut self) {
+        self.window.app.theme().set_reduced_motion(Some(false));
+        self.settle();
     }
 
     /// The title of the page in front.

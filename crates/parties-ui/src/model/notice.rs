@@ -1,12 +1,15 @@
 //! What the window says without being asked: that it is reconnecting, and
 //! short notices of things that just happened.
 
-use super::Avatar;
+use super::{Avatar, PartyId};
 use crate::msg;
 
 /// The client lost a party and is trying to get back to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reconnecting {
+    /// The party: its name says nothing about which one it is, another may
+    /// have the same. `None` for one that is not among the user's parties.
+    pub party_id: Option<PartyId>,
     /// The name of the party.
     pub party: String,
     /// Which attempt comes next, counted from 1.
@@ -21,6 +24,11 @@ impl Reconnecting {
     /// "Reconnecting to Night Shift, attempt 2".
     pub fn title(&self) -> String {
         msg::reconnect_title(&self.party, self.attempt)
+    }
+
+    /// Whether it is `party` that was lost.
+    pub fn is_of(&self, party: PartyId) -> bool {
+        self.party_id == Some(party)
     }
 
     /// "Next try in 4 s. You will rejoin General."
@@ -60,6 +68,7 @@ mod tests {
     #[test]
     fn the_banner_says_what_happens_next() {
         let mut banner = Reconnecting {
+            party_id: Some(PartyId(1)),
             party: "Night Shift".to_owned(),
             attempt: 2,
             next_try: "in 4 s".to_owned(),

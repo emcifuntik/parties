@@ -8,6 +8,8 @@
 use lurq::{components::Svg, node::color::Color, svg::SvgData};
 use phosphor_svgs::style::{fill, regular};
 
+use crate::model::{PartyIcon, RoomActivity};
+
 /// Every icon the shell draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -131,6 +133,8 @@ pub enum Icon {
     Parties,
     /// The way back to the page under this one.
     Previous,
+    /// The end of a row that opens a page.
+    Next,
 }
 
 impl Icon {
@@ -244,6 +248,28 @@ impl Icon {
             Self::Plug => regular::PLUGS,
             Self::Parties => regular::SQUARES_FOUR,
             Self::Previous => regular::CARET_LEFT,
+            Self::Next => regular::CARET_RIGHT,
+        }
+    }
+
+    /// The sign of a party that chose no picture.
+    pub(crate) const fn of_party(sign: PartyIcon) -> Self {
+        match sign {
+            PartyIcon::Moon => Self::PartyMoon,
+            PartyIcon::Film => Self::PartyFilm,
+            PartyIcon::Shield => Self::PartyShield,
+            PartyIcon::Server => Self::PartyServer,
+        }
+    }
+
+    /// What somebody in a voice room does; nothing for who only listens.
+    pub(crate) const fn of_activity(activity: RoomActivity) -> Option<Self> {
+        match activity {
+            RoomActivity::Listening => None,
+            RoomActivity::Speaking => Some(Self::Speaking),
+            RoomActivity::SharingScreen => Some(Self::Sharing),
+            RoomActivity::Muted => Some(Self::MicOff),
+            RoomActivity::Deafened => Some(Self::SpeakerOff),
         }
     }
 }

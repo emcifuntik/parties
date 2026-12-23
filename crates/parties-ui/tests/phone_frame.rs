@@ -5,17 +5,15 @@ mod common;
 
 use common::{
     all_close, audit, close,
-    phone::{KEYBOARD, Phone, SAFE, SIZE},
+    looks::{self, SIZES, safe_area},
+    phone::{KEYBOARD, Phone, SAFE},
 };
 use lurq::app::window::SafeAreaInsets;
 use parties_ui::{
     Command,
     fixtures::{self, NIGHT_SHIFT, PARTY_OLD_GUILD, Pictures, ROOM_GENERAL},
-    model::{CenterView, Confirm, Prompt, Reconnecting, RoomRef, ShellState, View},
+    model::{CenterView, Confirm, PartyId, Prompt, Reconnecting, RoomRef, ShellState, View},
 };
-
-/// The sizes a phone is looked at in, the last one turned sideways.
-const SIZES: [(u32, u32); 4] = [(360, 640), SIZE, (430, 932), (844, 390)];
 
 fn party() -> ShellState {
     fixtures::glass_shell(&Pictures::none())
@@ -29,21 +27,6 @@ fn no_room() -> ShellState {
 
 fn no_safe_area() -> SafeAreaInsets {
     SafeAreaInsets::default()
-}
-
-/// The safe area of a window of `size`: turned sideways, the device covers
-/// a side and not the top.
-fn safe_area(size: (u32, u32)) -> SafeAreaInsets {
-    if size.0 < size.1 {
-        return SAFE;
-    }
-    SafeAreaInsets {
-        top: 0.0,
-        left: 47.0,
-        right: 47.0,
-        bottom: 21.0,
-        keyboard: 0.0,
-    }
 }
 
 // --- The frame ---
@@ -141,32 +124,11 @@ const TARGETS: [&str; 11] = [
     "phone-question-cancel",
 ];
 
-/// Looks at the window as it is: every target is large enough, and nothing
-/// is cut or out of the window. The targets that were there.
+/// [`looks::look`], and which of the targets were there.
 fn look(phone: &mut Phone, size: (u32, u32), what: &str) -> Vec<&'static str> {
+    looks::look(phone, &format!("{what} at {size:?}"), false);
     let window = &mut phone.window;
-    let there: Vec<&str> = TARGETS.into_iter().filter(|id| window.exists(id)).collect();
-    let nodes = audit::nodes(&window.tree);
-    for node in &nodes {
-        let Some(id) = node.id.as_deref() else {
-            continue;
-        };
-        if TARGETS.contains(&id) || id.starts_with("phone-notice-") && !id.ends_with("-text") {
-            assert!(
-                node.width() >= 44.0 && node.height() >= 44.0,
-                "{what} at {size:?}: {id} is {}x{}",
-                node.width(),
-                node.height()
-            );
-        }
-    }
-    let findings = audit::audit(&window.tree, false);
-    assert!(
-        findings.is_empty(),
-        "{what} at {size:?}:\n{}",
-        findings.join("\n")
-    );
-    there
+    TARGETS.into_iter().filter(|id| window.exists(id)).collect()
 }
 
 #[test]
@@ -228,9 +190,7 @@ fn a_wider_typeface_has_room() {
     phone.wider_texts();
     let whole = |phone: &mut Phone, what: &str| {
         look(phone, size, what);
-        let nodes = audit::nodes(&phone.window.tree);
-        let cut = audit::cut_short(&phone.window.tree, &nodes);
-        let cut: Vec<_> = cut.iter().map(|index| &nodes[*index].text).collect();
+        let cut = looks::cut(phone);
         assert!(cut.is_empty(), "{what}: {cut:?} is cut");
     };
     for tab in ["parties", "room", "chat", "you"] {
@@ -320,16 +280,18 @@ fn the_strip_says_that_the_connection_is_lost_and_does_nothing_meanwhile() {
     let mut phone = Phone::new(party());
     assert_eq!(phone.window.text("phone-strip-name"), "tuxick");
     let place = phone.window.text("phone-strip-place");
-    let lost = |party: &str| Reconnecting {
-        party: party.to_owned(),
+    // Two parties of the same name are two parties.
+    let lost = |party: PartyId| Reconnecting {
+        party_id: Some(party),
+        party: "Night Shift".to_owned(),
         attempt: 1,
         next_try: String::new(),
         rejoin: None,
     };
-    phone.change(|state| state.reconnecting = Some(lost("Old Guild")));
+    phone.change(|state| state.reconnecting = Some(lost(PARTY_OLD_GUILD)));
     assert_eq!(phone.window.text("phone-strip-place"), place, "of another");
 
-    phone.change(|state| state.reconnecting = Some(lost("Night Shift")));
+    phone.change(|state| state.reconnecting = Some(lost(NIGHT_SHIFT)));
     assert_eq!(
         phone.window.text("phone-strip-place"),
         "Connection lost, trying again"

@@ -277,9 +277,10 @@ fn home(sources: &Sources, view: &ViewState, now_ms: i64) -> Home {
         .iter()
         .map(|record| {
             let session = sources.session_of(record.id);
-            let last = record
-                .last_connected_ms
-                .map_or_else(|| "never".to_owned(), |then| text::ago(now_ms, then));
+            let last = record.last_connected_ms.map_or_else(
+                || PartyLink::NEVER_SEEN.to_owned(),
+                |then| text::ago(now_ms, then),
+            );
             let connected = session.filter(|session| session.data.connection.is_connected());
             let reach = sources.reach.get(&record.id);
             PartyCard {
@@ -390,25 +391,15 @@ fn profile(sources: &Sources, view: &ViewState) -> Profile {
     }
 }
 
-/// The banner of a lost party: the party in front when it is the one, else
-/// the first session that is trying to get back.
+/// The banner of a lost party.
 fn reconnecting(sources: &Sources, view: &ViewState) -> Option<Reconnecting> {
-    let trying = |session: &&SessionSource| {
-        matches!(
-            session.data.connection,
-            ConnectionState::Reconnecting { .. }
-        )
-    };
-    let session = view
-        .front
-        .and_then(|party| sources.session_of(party))
-        .filter(trying)
-        .or_else(|| sources.sessions.iter().find(trying))?;
+    let session = trying_again(sources, view)?;
     let ConnectionState::Reconnecting { attempt, retry_in } = &session.data.connection else {
         return None;
     };
     let data = &session.data;
     Some(Reconnecting {
+        party_id: session.party.map(PartyId),
         party: session
             .party
             .map(|party| sources.party_name(party))
@@ -425,6 +416,12 @@ fn reconnecting(sources: &Sources, view: &ViewState) -> Option<Reconnecting> {
 
 /// The session whose reconnect the banner announces.
 pub fn reconnecting_session(sources: &Sources, view: &ViewState) -> Option<super::SessionKey> {
+    trying_again(sources, view).map(|session| session.key)
+}
+
+/// The session that is trying to get back: of the party in front when it is
+/// the one, else the first.
+fn trying_again<'a>(sources: &'a Sources, view: &ViewState) -> Option<&'a SessionSource> {
     let trying = |session: &&SessionSource| {
         matches!(
             session.data.connection,
@@ -435,7 +432,6 @@ pub fn reconnecting_session(sources: &Sources, view: &ViewState) -> Option<super
         .and_then(|party| sources.session_of(party))
         .filter(trying)
         .or_else(|| sources.sessions.iter().find(trying))
-        .map(|session| session.key)
 }
 
 /// The header of a window that is on no party.

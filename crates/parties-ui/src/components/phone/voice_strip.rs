@@ -27,7 +27,7 @@ use crate::{
         surface::{FILL, glass},
         tokens,
     },
-    model::{RoomActivity, RoomRef, SelfState},
+    model::{RoomActivity, SelfState},
     msg,
     theme::{TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
     view_model::ShellModel,
@@ -51,7 +51,11 @@ impl Component for VoiceStrip {
         let model = navigation.model().clone();
         let window = ctx.window();
         let me = model.me();
-        let lost = me.room.as_ref().is_some_and(|room| is_lost(&model, room));
+        let lost = me.room.as_ref().is_some_and(|room| {
+            model
+                .reconnecting()
+                .is_some_and(|lost| lost.is_of(room.party_id))
+        });
 
         let mut mic = mic_button(&tokens, &me);
         mic = if lost || me.server_muted {
@@ -102,14 +106,6 @@ fn felt(
         window.haptic(haptic);
         send(event);
     }
-}
-
-/// Whether the connection to the party of `room` is lost, and tried again.
-fn is_lost(model: &ShellModel, room: &RoomRef) -> bool {
-    model.reconnecting().is_some_and(|lost| match &room.party {
-        Some(party) => lost.party == *party,
-        None => lost.party == model.party().name,
-    })
 }
 
 /// Whether the user is heard in a room of the party in front.

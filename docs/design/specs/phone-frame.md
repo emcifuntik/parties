@@ -60,7 +60,8 @@ A page without `back` that has a line under its title (Room) has padding 0 12 0 
 
 A **panel** is a Column with the reading glass, radius `RADIUS_PANEL`, in `content` with the margin 4 12 8 12.
 Whatever may grow scrolls: one `ScrollVertical` a page, inside its panel when the page has a single one, else around all
-of them. There is never a list that scrolls inside a page that scrolls.
+of them. There is never a list that scrolls inside a page that scrolls. The bar of a page is seen only while it scrolls
+and for a moment after: 3 wide, `text_faint`, 3 inside the edge and 20 clear of the ends; a sheet has none.
 
 ### Tabs
 
@@ -109,11 +110,15 @@ beside it:
 | A message | `chat.menu` is some | Content |
 | Emoji for a message | `emoji_target()` is `Reaction` | Large |
 | A party of the list | `home_menu` is some | Content |
+| The menu of the party in front (`phone-party-menu.md`) | `party_menu_open` | Content |
+| A new join code, and the list of a choice for it | `prompt` is `JoinCode` that is not made yet; its `open_list` is some | Content, scrolls when higher |
+| A join code that was made | `prompt` is `JoinCode` with its code | Content, scrolls when higher; only its button closes it |
 | The recovery phrase | `key_dialog` is some | Content, at most Large |
 | A question (`Prompt::Confirm`) | `prompt` is some | Content, over any other sheet |
 
 The question replaces the sheet it came from: one sheet stands at a time, and the state of the first is kept until the
-question is answered.
+question is answered. Any sheet that takes the place of another comes up when that one is down; with less motion the two
+fade through each other. The list of a choice is no sheet of its own: it is shown in the one it was opened from.
 
 Look: `SheetStyle` with background `menu.opaque()`, `glass: None`, `corner_radius` 28 (`RADIUS_SHEET`, new), backdrop
 `scrim` (its alpha is in the token: `dim` 1), grabber 40 x 4 in `text_muted`, 8 under the top edge. Content:
@@ -147,12 +152,13 @@ people: Row 32, padding 0 12, spacing 8, `Speaker` 16 `text_muted`, room name `C
 | Reachable | `online` | `home-online-count`, or `home-party-online` without a number |
 | Offline | `text_faint` | `phone-party-last-seen`; `home-party-offline` when it was never seen |
 | OtherServer | `do_not_disturb` | `home-another-key` |
-| Reconnecting | `idle` | `home-reconnecting` |
+| Reconnecting | `idle` | `home-reconnecting`; `phone-connecting` for a party that was not lost: the state gives both the same link, and they differ by `reconnecting.party_id`, `switcher.connected` and the number of the attempt |
 
 ### Party (A1)
 
-Head: back, party name, "12 of 64 online" (`channels-online`), action `Members` (opens Members). One panel, padding 8,
-that scrolls:
+Head: back, party name, "12 of 64 online" (`channels-online`), then `Members` (opens Members) and `More` (the menu,
+`phone-party-menu.md`; not there when the menu would have no row). One panel, padding 8, that scrolls and is as high as
+the page:
 
 - "Voice rooms": group title `Control` `text_muted`, padding 6 10.
 - Each room: a **room row**, fill x 48, padding 0 12, spacing 12: `Speaker` 20 `text_secondary`, name `Label`, number of
@@ -170,7 +176,8 @@ that scrolls:
 Root page of Room while `me.room` is none and nothing is being rejoined. Head: "Room", under it the party's name. Then
 "You are in no voice room" `HeadingLarge`, padding 28 20 0, "Tap a room to go in." `Body` `text_secondary`, padding 0 20
 20. A panel, padding 4: a room row for each `voice_rooms`, its number written out ("4 people", "Nobody yet"), hairline
-between rows. It scrolls.
+between rows. The panel is as high as its rows; when the page has less room, it scrolls. Who talks in a room of another
+party is not told that they are in none: the two lines are left out.
 
 ### Connection lost (A12)
 
@@ -178,8 +185,9 @@ A panel at the top of the content, border `idle_line` in place of the panel's ow
 `Warning` 24 `idle`; a Column flex 1, spacing 2: "Connection lost" `Title`, sentence `Detail` `text_secondary`, wraps.
 Under it the page as it was at 0.5 opacity and deaf to presses.
 
-It shows on the pages of the party whose name is `reconnecting.party`: Party, Room and the channel. On the other pages
-the strip says it (below).
+It shows on the pages of the party `reconnecting.party_id` names: Party, Room and the channel. Two parties may have the
+same name. On the other pages the strip says it (below). The head of a page stays as it is: it leads on. On Room there is
+nothing under the panel while the user is brought back to a room.
 
 ## Tokens
 
@@ -239,7 +247,8 @@ Touch has no hover. Every press target is at least 44 x 44; where the drawn part
 | Row (party, room, person, channel) | no fill | `row_hover` fill behind the whole row | `focus_ring` | — |
 | Strip mic, on | `control`, `Mic` `text` | 72 % | ring | while the connection is lost: 0.4 |
 | Strip mic, muted | `control_danger`, `MicOff` `danger_icon` | 72 % | ring | muted by a moderator: 0.4, deaf |
-| Party row while it connects | the line says `phone-connecting`, dot `idle` | — | ring | deaf until it answers |
+| Party row while it connects for the first time | the line says `phone-connecting`, dot `idle` | — | ring | deaf until it answers |
+| Party row while it is reached again | the line says `home-reconnecting`, dot `idle` | `row_hover` | ring | — |
 
 | Panel | Empty | Loading | Failed |
 |---|---|---|---|
@@ -248,13 +257,16 @@ Touch has no hover. Every press target is at least 44 x 44; where the drawn part
 | No room yet | party without voice rooms: `phone-no-rooms` in place of the panel | — | Connection lost |
 | Room or Chat with no party in front | `phone-no-party`, hint, plain wide button "Your parties" | — | — |
 
-- **One and many**: one party gives a panel of one row. 40 parties, 200 rooms or 500 people in a room scroll; lists over
-  50 rows are built with lurq's virtualized list. Names never wrap.
+- **One and many**: one party gives a panel of one row. 40 parties, 200 rooms or 500 people in a room scroll; of a list
+  over 50 rows only those in view and 256 above and below it are built (`phone/long_list.rs`). It is not lurq's
+  virtualized list: that one scrolls by itself, while here one scroll goes around two panels, and it draws each row
+  alone, while the lit block lies whole under its rows. The heights of all rows are known. Names never wrap.
 - **Strip during a lost connection**: the second line is `phone-trying-again` in `idle`; the microphone is off (0.4),
   Leave is as Open question 3 decides.
 - **Notices** (`toasts`): `overlay_panel` with `RADIUS_BLOCK`, fill, padding 12 14, spacing 12, icon 20 (`Check` in
   `online`, a picture of 24, `Warning` in `danger_label`), text `Detail` in `text`, wraps to 4 lines. At most one is
-  drawn below 480 high, three otherwise; the newest on top.
+  drawn below 480 high, three otherwise; the newest on top. They stand over an open sheet and its scrim, too, and are
+  pressed there.
 
 ## Behaviour
 
@@ -279,6 +291,8 @@ So one module (`phone/places.rs`) owns the table below, and no page sends these 
   has connected, or a join went through), Parties shows that party's page. So it does when the party takes the front from
   another one while a page of that one is shown, of whichever tab, and the pages of the other party are gone from every
   tab. Only when the phone asked for it, to open the voice room the user is in, it stays on Room.
+- With no party in front, Room and Chat say that none is open. The first party that connects while one of them is shown
+  fills that page: the tab stays, and Parties then has the page of that party over its root.
 - Every tap on a tab says the table again: the state may have moved by itself (who leaves a room gets the chat in the
   middle at once), and in step nothing is sent.
 
@@ -305,9 +319,11 @@ window before an exit of its own could play. That is why there is no `Exit::Stac
 **Back** is one event of the shell (the system's own way back, Escape, or a finger from the edge). In this order:
 
 1. keyboard up: it goes away;
-2. `ShellState::layers()` has a layer that can be left: `model.escape()`, one layer for one press; a layer that `Stays`
-   takes the event and stays. Layers of a page that is not in front are skipped, or back would do something nobody sees:
-   `Mentions`, `ChatDrawer`, `Editing`, `Replying` count only on the channel's page, `Stream` only on the root page of Room;
+2. a sheet is up: what it shows is left, the open list of a choice before the sheet it is in. Under a question an open
+   menu waits. Without a sheet: `ShellState::layers()` has a layer that can be left. One layer for one press; a layer that
+   `Stays` takes the event and stays. Layers of a page that is not in front are skipped, or back would do something
+   nobody sees: `Mentions`, `ChatDrawer`, `Editing`, `Replying` count only on the channel's page, `Stream` only on the
+   root page of Room;
 3. the tab has a page over its root: the top page goes;
 4. another tab than Parties: Parties;
 5. nothing left: the event is not taken, and the system does what it does.
@@ -343,6 +359,7 @@ desktop; Join opens on Parties.
 | What the user does | Sent |
 |---|---|
 | Tap a party that is connected or reachable | `ShowView(View::Party(id))`; it connects first when it has to |
+| Tap a party that was lost and is reached again (`reconnecting.party_id` or `switcher.connected` names it) | `ShowView(View::Party(id))`: its page says that the connection is lost |
 | Tap a party that is offline or answers with another key | `RetryParty(id)` |
 | Long press on a party | `ToggleHomeMenu(id)`; in the sheet `RetryParty`, `AskForgetParty` |
 | "Join with a code" | `JoinWithCode` |
@@ -351,6 +368,7 @@ desktop; Join opens on Parties.
 | Tap a person in a room | `ToggleProfileCard(user)` |
 | Tap a text channel (A1) | `SelectChannel(id)`, then the tab Chat with that channel; back leads to the list |
 | Members | view only: the page opens |
+| More | `TogglePartyMenu`; its rows are in `phone-party-menu.md` |
 | Strip: microphone, leave | `ToggleMute`, `LeaveRoom` (while the connection is lost: Open question 3) |
 | A question: accept, cancel | `AcceptPrompt`, `CancelPrompt` |
 | A notice | `DismissToast(id)` |
@@ -410,14 +428,10 @@ What building it showed (lurq 0.85.0; read in the source, and seen in headless t
 
 ## Open questions
 
-1. **The room of another party.** The strip's tap needs the party of the room. `RoomRef` holds only its name. Proposed: it
-   carries the `PartyId` too. Until then the strip of such a room opens Your parties.
-2. **The menu of a party** (create a join code, copy the address, leave the party, party settings) has no place in A1.
-   Proposed: a long press on the name in the head, and a button "More" there, once drawn. Until then the phone cannot
-   make a join code or leave a party.
-3. **Leave while the connection is lost**: `LeaveRoom` acts only when the engine still counts the user in the room;
-   `CancelReconnect` gives up the whole party. To check: whether `LeaveRoom` also ends the wish to come back. If it does
-   not, Leave is off (0.4) while the connection is lost.
+1. **The room of another party**: answered. `RoomRef` and `Reconnecting` carry the `PartyId`, and the strip opens the room
+   in its party.
+2. **The menu of a party**: answered by the button "More" in the head of A1 and `phone-party-menu.md`.
+3. **Leave while the connection is lost**: Leave is off (0.4) while the connection is lost, as the microphone is.
 4. **Text size of the system**: should the sizes follow it in version one? lurq has `set_text_scale`; the drawings were
    made at 1.0 only.
 5. **Sideways, apart from a stream**, was not drawn. The rule above is the smallest that works; a drawing may follow.

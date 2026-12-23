@@ -11,12 +11,14 @@
 //!   It has to be said, so that no window lands on the monitor somebody
 //!   works at because it was forgotten.
 //! - `--capture <folder>`: go through the views one after another in the one
-//!   window, save each as `<folder>/<view>.png` and exit. After 30 seconds
+//!   window, save each as `<folder>/<view>.png` and exit. After 45 seconds
 //!   the run ends whatever it has; it prints which pictures it wrote.
-//! - `--view parties|room|chat|you|strip|muted|no-room|question|notice`: only
-//!   this view: the four tabs, the page of a party with the voice strip
-//!   under it, the same with the microphone off and without a voice room, a
-//!   question in its sheet, a short notice.
+//! - `--view <name>`: only this view. `parties`, `no-parties`, `room`, `chat`
+//!   and `you` are the tabs, `party` the page of a party with the voice strip
+//!   under it, `muted` the same with the microphone off, `no-room` the rooms
+//!   to go into, `connection-lost` a party that was lost, `party-menu`,
+//!   `join-code`, `join-code-made` and `question` the sheets, `notice` a
+//!   short notice.
 //! - `--size <width>x<height>`: the window in logical pixels (390x844 when
 //!   omitted).
 //! - `--safe-area <top>x<bottom>`: what the system covers at the upper and
@@ -39,9 +41,9 @@ use lurq::{
     node::Element,
 };
 use parties_ui::{
-    PhoneShell, ShellModel,
+    Command, PhoneShell, ShellModel,
     fixtures::{self, Pictures},
-    model::{Confirm, Prompt, ShellState},
+    model::{Confirm, Prompt, Reconnecting, ShellState},
     theme, window,
 };
 
@@ -51,16 +53,24 @@ mod capture;
 
 use capture::{CAPTURE_POLL, Capture, WindowSlot, center};
 
-/// A run that takes pictures ends after this, whatever it has.
-const LIMIT: Duration = Duration::from_secs(30);
+/// A run that takes pictures ends after this, whatever it has. A picture
+/// takes about 2 seconds: 1.2 of them are waits ([`CAPTURE_POLL`] before the
+/// press of its tab, then `CAPTURE_AFTER` and `CAPTURE_SETTLE`), the rest is
+/// the drawing and the file. The fourteen views take 28 seconds that way.
+const LIMIT: Duration = Duration::from_secs(45);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
     Parties,
+    NoParties,
+    Party,
+    PartyMenu,
+    JoinCode,
+    JoinCodeMade,
+    ConnectionLost,
     Room,
     Chat,
     You,
-    Strip,
     Muted,
     NoRoom,
     Question,
@@ -68,12 +78,17 @@ enum View {
 }
 
 impl View {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 14] = [
         Self::Parties,
+        Self::NoParties,
+        Self::Party,
+        Self::PartyMenu,
+        Self::JoinCode,
+        Self::JoinCodeMade,
+        Self::ConnectionLost,
         Self::Room,
         Self::Chat,
         Self::You,
-        Self::Strip,
         Self::Muted,
         Self::NoRoom,
         Self::Question,
@@ -83,10 +98,15 @@ impl View {
     const fn name(self) -> &'static str {
         match self {
             Self::Parties => "parties",
+            Self::NoParties => "no-parties",
+            Self::Party => "party",
+            Self::PartyMenu => "party-menu",
+            Self::JoinCode => "join-code",
+            Self::JoinCodeMade => "join-code-made",
+            Self::ConnectionLost => "connection-lost",
             Self::Room => "room",
             Self::Chat => "chat",
             Self::You => "you",
-            Self::Strip => "strip",
             Self::Muted => "muted",
             Self::NoRoom => "no-room",
             Self::Question => "question",
@@ -95,11 +115,34 @@ impl View {
     }
 
     fn state(self, pictures: &Pictures) -> ShellState {
-        if self == Self::Parties {
-            return fixtures::glass_home(pictures);
+        if matches!(self, Self::Parties | Self::NoParties) {
+            let mut state = fixtures::glass_home(pictures);
+            if self == Self::NoParties {
+                state.home.parties.clear();
+            }
+            return state;
         }
         let mut state = fixtures::glass_shell(pictures);
+        // With every row the menu can have: an owner cannot leave.
+        state.party.owned = false;
         match self {
+            Self::PartyMenu => return after(state, &[Command::TogglePartyMenu]),
+            Self::JoinCode => return after(state, &[Command::CreatePartyJoinCode]),
+            Self::JoinCodeMade => {
+                return after(
+                    state,
+                    &[Command::CreatePartyJoinCode, Command::AcceptPrompt],
+                );
+            }
+            Self::ConnectionLost => {
+                state.reconnecting = Some(Reconnecting {
+                    party_id: state.switcher.connected,
+                    party: state.party.name.clone(),
+                    attempt: 1,
+                    next_try: String::new(),
+                    rejoin: state.me.room.as_ref().map(|room| room.name.clone()),
+                });
+            }
             Self::Muted => state.me.muted = true,
             Self::NoRoom => state.me.room = None,
             Self::Question => {
@@ -109,7 +152,8 @@ impl View {
                 state.toasts = fixtures::glass_notices(pictures).toasts;
                 state.toasts.truncate(1);
             }
-            Self::Parties | Self::Room | Self::Chat | Self::You | Self::Strip => {}
+            Self::Parties | Self::NoParties | Self::Party | Self::Room | Self::Chat | Self::You => {
+            }
         }
         state
     }
@@ -117,12 +161,21 @@ impl View {
     /// The tab that is pressed to get there from the page the state opens.
     const fn tab(self) -> Option<&'static str> {
         match self {
-            Self::Room => Some("phone-tab-room"),
+            Self::Room | Self::NoRoom => Some("phone-tab-room"),
             Self::Chat => Some("phone-tab-chat"),
             Self::You => Some("phone-tab-you"),
             _ => None,
         }
     }
+}
+
+/// `state` after `commands`, as the core of the fixtures answers them.
+fn after(state: ShellState, commands: &[Command]) -> ShellState {
+    let model = ShellModel::new(state);
+    for command in commands {
+        model.dispatch(command.clone());
+    }
+    model.snapshot()
 }
 
 /// The phone, and its window for the tick of the loop.

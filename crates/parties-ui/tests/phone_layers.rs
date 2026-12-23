@@ -23,6 +23,20 @@ fn ask(phone: &mut Phone, party: &'static str) {
     phone.change(|state| state.prompt = Some(Prompt::Confirm(Confirm::leave(party))));
 }
 
+/// The phone as the tests have it, with less motion, and one where
+/// everything moves: the two close a sheet in different ways. The second is
+/// made when the first is done with: the timers of all windows of a thread
+/// go by one clock.
+fn still_and_moving() -> impl Iterator<Item = Phone> {
+    [false, true].into_iter().map(|moves| {
+        let mut phone = Phone::new(party());
+        if moves {
+            phone.with_motion();
+        }
+        phone
+    })
+}
+
 /// Whether the sheet is up: on its way out the toolkit still has it.
 fn asks(phone: &mut Phone) -> bool {
     phone.exists("phone-question")
@@ -32,61 +46,64 @@ fn asks(phone: &mut Phone) -> bool {
 
 #[test]
 fn a_question_comes_in_a_sheet_and_goes_with_its_state() {
-    let mut phone = Phone::new(party());
-    assert!(!asks(&mut phone));
-    ask(&mut phone, "Night Shift");
-    assert!(asks(&mut phone));
-    let title = phone.window.text("phone-question-title");
-    assert!(title.contains("Night Shift"), "{title}");
-    assert!(!phone.window.text("phone-question-body").is_empty());
+    for mut phone in still_and_moving() {
+        assert!(!asks(&mut phone));
+        ask(&mut phone, "Night Shift");
+        assert!(asks(&mut phone));
+        let title = phone.window.text("phone-question-title");
+        assert!(title.contains("Night Shift"), "{title}");
+        assert!(!phone.window.text("phone-question-body").is_empty());
 
-    // Another question takes the place of the first: there is one sheet.
-    ask(&mut phone, "Old Guild");
-    let title = phone.window.text("phone-question-title");
-    assert!(title.contains("Old Guild"), "{title}");
+        // Another question takes the place of the first: there is one sheet.
+        ask(&mut phone, "Old Guild");
+        let title = phone.window.text("phone-question-title");
+        assert!(title.contains("Old Guild"), "{title}");
 
-    phone.change(|state| state.prompt = None);
-    assert!(!asks(&mut phone));
-    assert_eq!(phone.sent(), []);
+        phone.change(|state| state.prompt = None);
+        assert!(!asks(&mut phone));
+        assert_eq!(phone.sent(), []);
+    }
 }
 
 #[test]
 fn the_buttons_of_a_question_answer_it() {
-    let mut phone = Phone::new(party());
-    ask(&mut phone, "Night Shift");
-    phone.tap_in_sheet("phone-question-cancel");
-    assert_eq!(phone.sent(), [Command::CancelPrompt]);
-    assert!(!asks(&mut phone));
+    for mut phone in still_and_moving() {
+        ask(&mut phone, "Night Shift");
+        phone.tap_in_sheet("phone-question-cancel");
+        assert_eq!(phone.sent(), [Command::CancelPrompt]);
+        assert!(!asks(&mut phone));
 
-    ask(&mut phone, "Night Shift");
-    phone.tap_in_sheet("phone-question-accept");
-    assert_eq!(phone.sent(), [Command::AcceptPrompt]);
+        ask(&mut phone, "Night Shift");
+        phone.tap_in_sheet("phone-question-accept");
+        assert_eq!(phone.sent(), [Command::AcceptPrompt]);
+    }
 }
 
 #[test]
 fn a_question_that_is_put_away_is_answered_with_no() {
-    let mut phone = Phone::new(party());
-    // A tap beside the sheet.
-    ask(&mut phone, "Night Shift");
-    let x = SIZE.0 as f32 / 2.0;
-    phone.tap((x, 100.0));
-    assert_eq!(phone.sent(), [Command::CancelPrompt]);
-    assert!(!asks(&mut phone));
+    for mut phone in still_and_moving() {
+        // A tap beside the sheet.
+        ask(&mut phone, "Night Shift");
+        let x = SIZE.0 as f32 / 2.0;
+        phone.tap((x, 100.0));
+        assert_eq!(phone.sent(), [Command::CancelPrompt]);
+        assert!(!asks(&mut phone));
 
-    // A finger that drags it down, by a part that is no button.
-    ask(&mut phone, "Night Shift");
-    let (_, top, _, height) = phone.in_sheet("phone-question-title");
-    let from = (x, top + height / 2.0);
-    phone.swipe(from, (x, SIZE.1 as f32 - 10.0));
-    assert_eq!(phone.sent(), [Command::CancelPrompt]);
-    assert!(!asks(&mut phone));
+        // A finger that drags it down, by a part that is no button.
+        ask(&mut phone, "Night Shift");
+        let (_, top, _, height) = phone.in_sheet("phone-question-title");
+        let from = (x, top + height / 2.0);
+        phone.swipe(from, (x, SIZE.1 as f32 - 10.0));
+        assert_eq!(phone.sent(), [Command::CancelPrompt]);
+        assert!(!asks(&mut phone));
 
-    // "Back".
-    ask(&mut phone, "Night Shift");
-    assert!(phone.back());
-    assert_eq!(phone.sent(), [Command::CancelPrompt]);
-    assert!(!asks(&mut phone));
-    assert!(phone.exists("phone-party"), "only the question went");
+        // "Back".
+        ask(&mut phone, "Night Shift");
+        assert!(phone.back());
+        assert_eq!(phone.sent(), [Command::CancelPrompt]);
+        assert!(!asks(&mut phone));
+        assert!(phone.exists("phone-party"), "only the question went");
+    }
 }
 
 #[test]
@@ -112,38 +129,40 @@ fn a_question_ends_at_the_lower_edge_with_room_under_it() {
 
 #[test]
 fn a_question_after_a_press_shows_no_ring_until_a_key_is_pressed() {
-    let mut phone = Phone::new(party());
-    // By the mouse, for which the toolkit would show one.
-    phone.press("phone-tab-parties");
-    ask(&mut phone, "Night Shift");
-    assert!(!phone.window.ringed());
-    phone.window.key("Tab");
-    assert!(phone.window.ringed());
-    let first = phone.window.focused();
-    assert_eq!(first.as_deref(), Some("phone-question-cancel"));
+    for mut phone in still_and_moving() {
+        // By the mouse, for which the toolkit would show one.
+        phone.press("phone-tab-parties");
+        ask(&mut phone, "Night Shift");
+        assert!(!phone.window.ringed());
+        phone.window.key("Tab");
+        assert!(phone.window.ringed());
+        let first = phone.window.focused();
+        assert_eq!(first.as_deref(), Some("phone-question-cancel"));
+    }
 }
 
 #[test]
 fn a_question_after_a_key_keeps_the_focus_and_gives_it_back() {
-    let mut phone = Phone::new(party());
-    let button = "phone-open-members";
-    while phone.window.focused().as_deref() != Some(button) {
-        phone.window.key("Tab");
+    for mut phone in still_and_moving() {
+        let button = "phone-open-members";
+        while phone.window.focused().as_deref() != Some(button) {
+            phone.window.key("Tab");
+        }
+        ask(&mut phone, "Night Shift");
+        let first = phone.window.focused();
+        assert_eq!(first.as_deref(), Some("phone-question-cancel"));
+        assert!(phone.window.ringed());
+        for _ in 0..4 {
+            phone.window.key("Tab");
+            let held = phone.window.focused().unwrap_or_default();
+            assert!(held.starts_with("phone-question"), "the focus is at {held}");
+        }
+        phone.window.key("Escape");
+        phone.settle();
+        assert_eq!(phone.sent(), [Command::CancelPrompt]);
+        assert!(!asks(&mut phone));
+        assert_eq!(phone.window.focused().as_deref(), Some(button));
     }
-    ask(&mut phone, "Night Shift");
-    let first = phone.window.focused();
-    assert_eq!(first.as_deref(), Some("phone-question-cancel"));
-    assert!(phone.window.ringed());
-    for _ in 0..4 {
-        phone.window.key("Tab");
-        let held = phone.window.focused().unwrap_or_default();
-        assert!(held.starts_with("phone-question"), "the focus is at {held}");
-    }
-    phone.window.key("Escape");
-    phone.settle();
-    assert_eq!(phone.sent(), [Command::CancelPrompt]);
-    assert!(!asks(&mut phone));
-    assert_eq!(phone.window.focused().as_deref(), Some(button));
 }
 
 // --- Less motion ---
@@ -221,7 +240,7 @@ fn with_less_motion_a_tap_beside_a_question_lets_it_fade_too() {
 #[test]
 fn with_motion_a_question_goes_down() {
     let mut phone = Phone::new(party());
-    phone.window.app.theme().set_reduced_motion(Some(false));
+    phone.with_motion();
     let question = Confirm::leave("Night Shift");
     let title = question.title.clone();
     phone.change(|state| state.prompt = Some(Prompt::Confirm(question)));
@@ -264,8 +283,7 @@ fn a_page_fades_in_its_place_both_ways_when_the_system_asks_for_less_motion() {
 #[test]
 fn a_page_moves_all_its_way_once_the_user_wants_motion_again() {
     let mut phone = Phone::new(party());
-    phone.window.app.theme().set_reduced_motion(Some(false));
-    phone.settle();
+    phone.with_motion();
     phone.press("phone-open-members");
     let (x, _) = painted_at(&phone, "Members").expect("the page is painted");
     phone.window.click("phone-back");

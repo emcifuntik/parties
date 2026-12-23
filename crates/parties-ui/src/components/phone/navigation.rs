@@ -17,9 +17,13 @@ use lurq::{
     router::{RouterHandle, Routes},
 };
 
-use super::places::{self, Place, Shown, Tab};
+use super::{
+    places::{self, Place, Shown, Tab},
+    shows::Shows,
+};
 use crate::{
-    model::PartyId,
+    commands::Command,
+    model::{ChannelId, PartyId},
     view_model::{KeyOutcome, ShellModel},
 };
 
@@ -128,6 +132,14 @@ impl Navigation {
         self.tell(shown.room_of.or(shown.party));
     }
 
+    /// Selects `channel` and shows it over the list of the channels, which
+    /// "back" leads to.
+    pub(super) fn open_channel(&self, channel: ChannelId) {
+        self.model.dispatch(Command::SelectChannel(channel));
+        self.to_root(Tab::Chat);
+        self.open(Place::Channel);
+    }
+
     /// A tap on a tab: another one comes to the front with its pages as
     /// they were, the chosen one goes to its root, and there to its top.
     /// Whether another tab came to the front.
@@ -166,7 +178,8 @@ impl Navigation {
         self.put_keyboard_away() || self.leave_layer() || self.leave_page()
     }
 
-    fn put_keyboard_away(&self) -> bool {
+    /// Sends the keyboard of the device away. Whether it was up.
+    pub(super) fn put_keyboard_away(&self) -> bool {
         let up = self.keyboard.load(Ordering::Relaxed);
         if up {
             self.keyboard_away.update(|times| *times += 1);
@@ -174,14 +187,19 @@ impl Navigation {
         up
     }
 
-    /// Leaves the topmost layer that is seen from the page in front. One
-    /// that must not be lost stays, and nothing under it is left either.
+    /// Leaves what the sheet shows, or else the topmost layer that is seen
+    /// from the page in front. One that must not be lost stays, and nothing
+    /// under it is left either.
     fn leave_layer(&self) -> bool {
         if self.model.close_emoji_picker() {
             return true;
         }
         let (state, place) = (self.model.snapshot(), self.place());
-        let seen = state.layers().into_iter().find(|layer| place.shows(*layer));
+        // A question comes over an open menu, which the state has as the
+        // higher of the two.
+        let seen = Shows::of(&self.model)
+            .map(|shows| shows.top_layer())
+            .or_else(|| state.layers().into_iter().find(|layer| place.shows(*layer)));
         seen.is_some_and(|layer| self.model.leave(&state, layer) != KeyOutcome::Nothing)
     }
 
@@ -243,9 +261,15 @@ impl Navigation {
         if party != shown.party {
             self.leave_pages_of_a_party(shown.party.is_none());
         }
-        if let Some(place) = places::follow(self.place(), party, &shown) {
+        let place = self.place();
+        if let Some(place) = places::follow(place, party, &shown) {
             self.to_root(place.tab());
             self.show(place);
+        } else if before.is_some() && party.is_none() && place.waits_for_a_party() {
+            // The page in front was filled where it is; the party has its own
+            // page all the same.
+            self.to_root(Tab::Parties);
+            self.router(Tab::Parties).push(Place::Party.path());
         }
         self.tell(shown.party);
     }

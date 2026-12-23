@@ -211,6 +211,8 @@ pub struct Tokens {
     // State.
     pub online: Color,
     pub idle: Color,
+    /// The border of what says that the connection is lost.
+    pub idle_line: Color,
     pub do_not_disturb: Color,
     pub danger_label: Color,
     pub danger_icon: Color,
@@ -363,6 +365,7 @@ impl Tokens {
 
             online: rgba(0x59D4_99FF),
             idle: rgba(0xFFC5_33FF),
+            idle_line: rgba(0xFFC5_3366),
             do_not_disturb: DANGER.opaque(),
             danger_label: rgba(0xFF93_8DFF),
             danger_icon: rgba(0xFF7A_73FF),
