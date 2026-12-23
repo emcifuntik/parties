@@ -1,9 +1,10 @@
 # 18 — The iOS client
 
 The plan for Phase 6 of [10](10-migration-plan.md): what is there, what is missing, and steps that can each be shown.
-Written on 2026-12-23 from the code and from documentation. **Nothing here was built or run for iOS yet.** "Seen" is
-from our code or from the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed"
-is neither.
+Written on 2026-12-23 from the code and from documentation. Later that day the engine was built for iOS and a first
+window ran in the simulator ([spike 003](../spikes/003-ios-first-window.md)); nothing ran on an iPhone yet. "Seen" is
+from our code or from the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "tried" is
+from the spike, "assumed" is none of them.
 
 The rules of the client stay: lurq draws every screen, the engine knows nothing of the window, and everything the user
 does is a `Command`.
@@ -14,34 +15,34 @@ does is a `Command`.
 
 | Part | State |
 |---|---|
-| `parties-proto`, `-perm`, `-identity`, `-media`, `-transport`, `-l10n` | No code for one system that matters here (seen). `ring` names iOS in its build (seen). Assumed to build as they are |
-| `parties-encdec` | The VideoToolbox backend is under `target_vendor = "apple"`, and the choice of backends knows iOS (seen). OpenH264's build names iOS (seen). `rav1d` builds without its assembly. Assumed to build |
-| `parties-core` | Builds the system's video for Windows and macOS only; elsewhere a host with test patterns and the machine's codecs remains, which is enough to watch (seen) |
+| `parties-proto`, `-perm`, `-identity`, `-media`, `-transport`, `-l10n` | No code for one system that matters here (seen). They build as they are (tried) |
+| `parties-encdec` | The VideoToolbox backend is under `target_vendor = "apple"`, and the choice of backends knows iOS (seen). OpenH264's build names iOS (seen). `rav1d` builds without its assembly. It builds (tried), and has not decoded or encoded anything on iOS |
+| `parties-core` | Builds the system's video for Windows and macOS only; elsewhere a host with test patterns and the machine's codecs remains, which is enough to watch (seen). Builds for the simulator and for the device (tried) |
 | `parties-video` | No camera on iOS. The one of macOS is AVFoundation too, but its module sits beside ScreenCaptureKit and AppKit (seen) |
 | `parties-audio` | `cpal` has an iOS host, but on the RemoteIO unit, without echo cancellation, and it leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are written for macOS only (seen) |
 | `parties-store` | SQLite is bundled. The keystore answers "unsupported" on iOS (seen). The crate we use on macOS has a second store, `protected`, which is the only one for iOS and needs a signed application (read, its README) |
-| `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen) |
+| `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen). Builds for the simulator, and its text is drawn (tried) |
 | `parties-desktop` | The composition (engine, database, feed of the window, cues, notifications) is in the desktop application and cannot be used by a phone (seen) |
-| C code | libopus through CMake, SQLite, OpenH264, `ring`. The `cmake` crate names iOS (seen). Assumed to build with Xcode's SDK |
+| C code | libopus through CMake, SQLite, OpenH264, `ring`. All of it builds with Xcode's SDK (tried) |
 
 ### lurq 0.85.0
 
-| Need | State (all seen in its source, none tried) |
+| Need | State (seen in its source; what was tried says so) |
 |---|---|
-| Start | winit calls `UIApplicationMain` itself, with no delegate. A scene delegate of lurq's (`LurqSceneDelegate`) must be named in `Info.plist`; an application linked against the iOS 27 SDK without scenes ends at launch |
-| Touch, safe area, keyboard, turning, haptics, frames above 60 Hz | There. The keyboard counts as part of the safe area |
-| Front and background, links, shortcuts | There, as `AppEvent` |
+| Start | winit calls `UIApplicationMain` itself, with no delegate. A scene delegate of lurq's (`LurqSceneDelegate`) must be named in `Info.plist`; an application linked against the iOS 27 SDK without scenes ends at launch. A Rust program with a plain `main` starts this way, without Swift (tried) |
+| Touch, safe area, keyboard, turning, haptics, frames above 60 Hz | There. The keyboard counts as part of the safe area. Size, safe area, taps and the height of the keyboard are right in the simulator (tried, with lurq's own tools instead of a finger) |
+| Front and background, links, shortcuts | There, as `AppEvent`. Front and background arrive (tried) |
 | Sheets, tabs, stacked pages, swiped rows, pull to refresh | Components of lurq |
 | Files and photos | The system's document picker and photo picker |
 | A phone on a desktop | `App::emulate` gives a window the size and safe area of a phone, and the mouse as fingers: the phone layout can be built and tested on Windows |
 | Copying a text | `copy_to_clipboard` goes through `arboard`, which has no iOS and takes it for a Linux with X11. It is expected to compile and to fail when used. Copy and paste inside text inputs use the system's own pasteboard |
 | Screen readers | Nothing for VoiceOver was found. The macOS part names `NSAccessibility`, the iOS part does not |
-| Building | The renderer's texture is not `Send`, which stopped the build on macOS; the same line is under `target_os = "ios"`. `packaging/macos/patch-lurq.sh` mends both |
+| Building | The renderer's texture is not `Send`, which stopped the build on macOS; the same line is under `target_os = "ios"`. `packaging/macos/patch-lurq.sh` mends both. `wgpu-hal` 31.0.1 ends the program in the simulator unless one line of it is changed (tried) |
 | Systems | Its README supports "the latest release" of iOS only |
 
 ### The Mac
 
-Xcode 27.2, the iOS 27.2 SDK and a simulator with iOS 27.0 are installed (seen). Missing: Rust's two iOS targets.
+Xcode 27.2, the iOS 27.2 SDK, a simulator with iOS 27.0 and, since 2026-12-23, Rust's two iOS targets are installed.
 
 ### Version 1.x
 
@@ -61,8 +62,7 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
 
 - **The host is thin, and it does not own the application's life cycle.** lurq starts UIKit itself, so `main.swift`
   hands the library its callbacks and calls one function that does not return. [02](02-target-architecture.md)
-  section 8 gives the life cycle to the Swift host; that sentence is to be corrected once the first trial has shown
-  this to work.
+  section 8 says so too, since the first trial showed that this works.
 - **The audio session belongs to the host**: category, mode, routes, interruptions, and later CallKit, which activates
   the session itself. The library is told "the session is active", "interrupted", "the route changed".
 - **One unit for both directions.** The seam `AudioBackend` opens capture and playback apart; the voice-processing unit
@@ -89,11 +89,11 @@ Each ends in something to look at. A step starts when the one before was shown.
 
 | # | Step | Shown by | Needs from the owner |
 |---|---|---|---|
-| 1 | **First window.** The library, the Xcode project, a lurq window with our theme and fixtures | A picture from the simulator, taken without its window; a report in `docs/spikes/` | Rust's iOS targets on the Mac, and leave to start a simulator |
+| 1 | **First window.** The library, the Xcode project, a lurq window with our theme and fixtures | A picture from the simulator, taken without its window; a report in `docs/spikes/` | Rust's iOS targets on the Mac, and leave to start a simulator. **Shown on 2026-12-23 with a probe; the library and the Xcode project are still to come** |
 | 2 | **A connection.** Keychain, data directory, engine; joins a party on a test server and lists its rooms | A picture, and the log of the server | Nothing new |
 | 3 | **Voice.** The voice-processing unit; first in the simulator with silent devices, then on an iPhone | Two people hear each other; echo over the loudspeaker is judged by ear | An iPhone, the identifier and the profile; leave for the microphone |
 | 4 | **Voice in the background.** Locked screen, a phone call in between, headphones in and out, Wi-Fi to mobile data | An hour without a drop, from the log | Time with the phone |
-| 5 | **The phone layout**, drawn in Mazok in `design/parties-phone.mazok`: three directions for the main screens (tabs as in November; one party with voice as a sheet; room and chat together), then every screen of the chosen one | The drawings | The choice |
+| 5 | **The phone layout**, drawn in Mazok in `design/parties-phone.mazok`: three directions for the main screens (tabs as in November; one party with voice as a sheet; room and chat together), then every screen of the chosen one. **The owner chose the tabs; their screens are drawn** | The drawings | A look at the screens |
 | 6 | **The layout built**: parties, rooms, chat, voice, settings; built and tested on Windows as an emulated phone first | Pictures at three sizes, then the simulator | — |
 | 7 | **Watching**: decoding with VideoToolbox, one stream filling the screen, turned sideways, several at once | A stream from a computer on the phone, with frame rate and temperature after 30 minutes | — |
 | 8 | **Being a good application**: CallKit, files and photos in the chat, notifications in a voice room, links, copying a text | A checklist gone through on the phone | An answer about CallKit in China |
@@ -126,9 +126,9 @@ From the review guidelines, read on 2026-12-23:
 | 4 | Which iPhone the trials run on | — |
 | 5 | Messages while the application is closed | Not in version one: it takes a relay run by the project, for Android too |
 | 6 | Reporting and blocking | Start early, for all clients at once |
-| 7 | Where the phone screens are drawn | Answered on 2026-12-23: in Mazok, in a file of their own |
+| 7 | Where the phone screens are drawn, and which direction | Answered on 2026-12-23: in Mazok; tabs |
 
-Answers go into [12](12-decisions.md) as D-43.
+Answers are in [12](12-decisions.md) as D-43.
 
 ## 7. Risks
 
