@@ -7,7 +7,7 @@ name: Supply chain
 
 on:
   push:
-    branches: [main, feature/rust-rewrite]
+    branches: [main]
     paths:
       - "**/Cargo.toml"
       - "Cargo.lock"

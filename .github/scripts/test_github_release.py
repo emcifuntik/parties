@@ -187,13 +187,13 @@ class Release(local_github.Page):
             git("tag", *more, f"v{version}", at=origin)
             commits.append(git("rev-parse", "HEAD", at=origin))
         git("clone", "--quiet", "--no-tags", str(origin), str(clone), at=self.here)
-        for branch in ("main", "feature/rust-rewrite"):
+        for branch in ("main", "feature/one"):
             for version, commit in zip(("2.1.0", "2.1.1"), commits):
                 self.works(look(version, commit, branch))
                 self.refused(look(version, OTHER, branch), "on another commit", "a higher version")
         # The run makes one that is not there, where GitHub lets it.
         self.works(look("2.1.2", OTHER))
-        for branch in ("feature/rust-rewrite", "feature/main"):
+        for branch in ("feature/one", "feature/main"):
             result = look("2.1.2", OTHER, branch)
             self.refused(result, f"git tag v2.1.2 {OTHER}", "git push origin v2.1.2", "Re-run failed jobs")
             self.assertEqual(len(result[1].strip().splitlines()), 1, "one annotation")

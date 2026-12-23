@@ -294,7 +294,7 @@ phase instead of being deferred. Structure and order are in
 ### D-13 — Repository layout
 **Decided by the owner (2026-11-12):** the Cargo workspace lives at the root
 of this repository, until 2026-12-23 next to the C++ version, which then left
-the branch. It was created that day (`Cargo.toml`, `crates/`, `rust-toolchain.toml`, `.github/workflows/rust.yml`).
+the branch and is kept in the branch `legacy`. It was created that day (`Cargo.toml`, `crates/`, `rust-toolchain.toml`, `.github/workflows/rust.yml`).
 **Alternative:** a new repository (clean history, but the port loses direct
 access to the code, tests and documents it is porting).
 
@@ -968,8 +968,8 @@ version. ([11](11-quality-and-release.md) sections 5.2, 5.3 and 5.7.)
   cannot be built stops the release of the client.
 - After the approval the client goes into Depot, and right after that, beside each other, the page on GitHub and the
   image.
-- The tag is looked at before anything is built. Until the cutover it has to be pushed by hand first, because GitHub
-  does not let the run make it.
+- The run makes the tag itself, as the owner asked on 2026-12-23. GitHub allows that on `main` alone, so nothing is
+  released from another branch.
 - A feature has no server and no page. Offering a version to more users or taking it back builds nothing and leaves the
   server alone.
 

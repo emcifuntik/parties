@@ -28,8 +28,8 @@ Two things soften the "big bang":
 
 ## 2. Rules while both code bases exist
 
-Since 2026-12-23 the C++ version is on `main` alone, until the cutover; it left
-the branch of the rewrite that day.
+Since 2026-12-23 the C++ version is in the branch `legacy`, and version 2 takes
+its place on `main`. These were the rules until then.
 
 1. The C++ tree gets security fixes and critical bug fixes only. The interim
    hardening list is in [04](04-connection-security.md) section 13.
@@ -229,8 +229,8 @@ the join code its operator gives them.
    ALPN token), and the reverse; neither side carries code for the other.
 2. **Operators** start new 2.0 servers (section 5); no first join code is
    needed where `[owner] key` names the owner.
-3. **1.x end of life** is announced with the 2.0 release; the C++ tree is
-   removed from the main branch after it, and stays reachable by tag.
+3. **1.x end of life** is announced with the 2.0 release; the C++ tree
+   stays reachable in the branch `legacy` and by its tags.
 
 ## 7. Risks
 

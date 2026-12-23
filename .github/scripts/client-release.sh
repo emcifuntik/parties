@@ -41,7 +41,7 @@ fi
 
 # GITHUB_BRANCHES in the wrangler.toml of Depot, which lives in another
 # repository. test_depot.py compares the two.
-branches="main,feature/rust-rewrite"
+branches="main"
 branch=${GITHUB_REF:-}
 if [[ $branch != refs/heads/* || $branch == *,* || ,$branches, != *",${branch#refs/heads/},"* ]]; then
     refuse "Depot takes releases from the branches $branches alone: choose one of them where the run is started"

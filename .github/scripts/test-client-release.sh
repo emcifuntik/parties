@@ -45,9 +45,9 @@ for bad in AB12CD34E AB12CD34EFG ab12cd34ef "AB12CD34E\"" "AB12CD34EF "; do
     try refused $feed $key Parties "$bad"
 done
 # Where Depot takes a release from, and nowhere else.
-try good $feed $key Parties AB12CD34EF refs/heads/feature/rust-rewrite
-for ref in "" main refs/tags/main refs/heads/ refs/heads/mai refs/heads/other "refs/heads/main,feature/rust-rewrite" \
-    refs/heads/rust-rewrite 'refs/heads/*'; do
+try good $feed $key Parties AB12CD34EF refs/heads/main
+for ref in "" main refs/tags/main refs/heads/ refs/heads/mai refs/heads/other "refs/heads/main,other" \
+    refs/heads/feature/main 'refs/heads/*'; do
     try refused $feed $key Parties AB12CD34EF "$ref"
 done
 exit $failed

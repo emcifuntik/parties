@@ -209,21 +209,8 @@ One file, `Parties-<version>-windows-x86_64-setup.exe`
 what it does, and what has to be set up once. It is **one release for the client and the server**: one version, one
 tag `v<version>`, one page, one approval.
 
-1. **Until the cutover: push the tag.** GitHub does not let a run on another branch than `main` make it. Tag the
-   commit that is to be released, the newest one of the branch:
-
-   ```sh
-   git fetch origin
-   git tag v2.1.0-beta.1 origin/feature/rust-rewrite
-   git push origin v2.1.0-beta.1
-   ```
-
-   The tag starts nothing. A feature needs none, and neither does offering a version to more users or taking one
-   back. If it was forgotten, the run ends in its first job, before anything is built, with these commands for its
-   commit: after them press "Re-run failed jobs". On `main` the run makes the tag itself.
-2. **Press the button.** On the page of the repository: Actions → "Release" (until the cutover it is listed as
-   "Client packages", the name in the small file on `main`) → "Run workflow". Choose the branch
-   (`feature/rust-rewrite` until version 2 is on `main`), and type:
+1. **Press the button.** On the page of the repository: Actions → "Release" → "Run workflow". Leave the branch at `main`
+   and type:
 
    | Field | What to type |
    |---|---|
@@ -231,15 +218,15 @@ tag `v<version>`, one page, one approval.
    | Channel | `beta` is filled in. `stable` has to be typed. Any other name is a feature |
    | Percent | Empty for everybody, or a number such as `10` |
 
-3. **Approve.** When everything is built, the client for each system, the packages of the server and both of its
+2. **Approve.** When everything is built, the client for each system, the packages of the server and both of its
    images, the run asks for approval (`publish`), and its page shows what it will do, with the digests. The packages
    are its artifacts `handover-packages` and `handover-server-packages`: try them, and approve. If anything could
    not be built, the server included, it does not ask, and nothing goes out.
 
    Then all of it goes out: the packages of the client and the manifests into Depot, and right after that, beside each
    other, the page "Releases" with every file, and the image into the registry. A feature goes into Depot alone: it has
-   no server and no page.
-4. **Once, the first time: make the image public.** GitHub keeps a new image private, and the job `server-image` ends
+   no server and no page. The run makes the tag `v<version>` itself, with the page, on the commit it was started on.
+3. **Once, the first time: make the image public.** GitHub keeps a new image private, and the job `server-image` ends
    red with what to do. Section 5.3 has the clicks. Everything else is out by then.
 
 | To | Do |
@@ -247,7 +234,7 @@ tag `v<version>`, one page, one approval.
 | Offer it to more users | The same again, with the same version and channel and a larger percentage. Nothing is built |
 | Take it back | The same with `0`. Clients that have it already keep it: a mistake is corrected with a higher version. The page "Releases" and the image are not touched: delete them by hand if nobody is to find them |
 | Go on after a failure | "Re-run failed jobs" on the page of the run. A new run with the same version and channel does as well as long as nothing is out. When the client is in Depot already, only "Re-run failed jobs" still brings the page and the image: a new run and "Re-run all jobs" do not. That works too when the percentage was changed by a new run meanwhile, and the new percentage stays. It does not once the version was taken back, or a higher one is out on one of its channels: finish the red run before you release the next version. What is out is never replaced, and what another run published or took back meanwhile is not undone: the run ends and says what is out now |
-| Correct what could not be built | The correction is a later commit, and the tag is on the one before: type the next number. As long as nothing of the version is out the tag may be moved instead: `git tag -f`, and `git push -f origin v<version>` |
+| Correct what could not be built | As long as nothing of the version is out: a new run on the corrected `main`, with the same version. Otherwise the next number |
 
 A version goes to one place first. What is out on `beta` cannot be typed for `stable` later: that is another
 build, with a number of its own.
@@ -410,7 +397,7 @@ publishes nothing. The release waits for all of it: a server that cannot be buil
 anybody is asked to approve. A feature has no server. Offering a version to more users and taking one back do not
 touch the server: one that is bad is followed by a higher version, or deleted by hand.
 
-A push to `main` or `feature/rust-rewrite` that changes how the packages are made runs the same file
+A push to `main` that changes how the packages are made runs the same file
 as a trial: with the made-up version 0.0.0-beta.1, without a secret, without a signature. A tag starts
 nothing.
 
@@ -696,11 +683,12 @@ computer, how the image is fetched, and that version 1 does not update to versio
 is missing, nothing is written. It is a draft until every file is there, and
 what is published is never changed. **The first `stable` release ends the updates of 1.x**, because
 these clients ask GitHub for the latest release and find nothing for them in it: they look for a file whose name
-begins with `parties-client-windows`. That is the cutover (decision D-37).
+begins with `parties-client-windows`. (Decision D-37.)
 
-**Until the cutover GitHub refuses to make the tag.** By its documentation the token of a run may
+**The run makes the tag, and GitHub lets it do so on `main` alone.** By its documentation the token of a run may
 not make a tag or a release on a commit whose files under `.github/workflows` are not the ones of
-the default branch, and it answers 403 or 404 without a reason; the first release got 403. So the first job looks:
+the default branch, and it answers 403 or 404 without a reason; the first release, from another branch, got 403. Depot
+takes releases from `main` only. The first job looks at the tag:
 
 | The tag `v<version>` | The run is on `main` | On another branch |
 |---|---|---|
@@ -745,7 +733,7 @@ out in the [document of Depot][depot] section 7, in the repository of Depot.
    |---|---|
    | Required reviewers | You. Leave "Prevent self-review" off: you approve what you started yourself |
    | Allow administrators to bypass configured protection rules | Off |
-   | Deployment branches and tags | "Selected branches and tags": `main` and `feature/rust-rewrite` |
+   | Deployment branches and tags | "Selected branches and tags": `main` |
    | Environment secrets | `PARTIES_RELEASE_KEY`: the whole text of the file of step 1, both lines |
 
    The secret belongs to the environment and not to the repository: only there it waits for the
@@ -768,55 +756,10 @@ out in the [document of Depot][depot] section 7, in the repository of Depot.
    `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_APPLE_ID`, `MACOS_APP_PASSWORD`,
    `MACOS_TEAM_ID`.
 
-7. **The button.** GitHub shows "Run workflow" only for a workflow whose file is on the default
-   branch; a run can then be started for any branch that has the file too. Its documentation does
-   not say whose fields are shown, so both files have the same. Until version 2 is there, `main`
-   has this small file as `.github/workflows/client-packages.yml`. It does nothing but send people
-   to the right branch, and until then GitHub lists the workflow under the name in it:
+7. **The button.** GitHub shows "Run workflow" only for a workflow whose file is on the default branch. It is there
+   with version 2, and there is nothing to do.
 
-   ```yaml
-   name: Client packages
-
-   # Version 2 is on the branch feature/rust-rewrite, with the real file. GitHub
-   # shows the button "Run workflow" only for a file on the default branch.
-   on:
-     workflow_dispatch:
-       inputs:
-         version:
-           description: "Version, such as 2.1.0 or 2.1.0-beta.1. One that is out is not built again"
-           type: string
-           required: true
-         channel:
-           description: "Channel: beta, stable, or the name of a feature"
-           type: string
-           required: true
-           default: beta
-         rollout:
-           description: "Percent of the users it is offered to. Empty: everybody, or as it is out. 0 takes it back"
-           type: string
-           required: false
-
-   permissions: {}
-
-   jobs:
-     another-branch:
-       runs-on: ubuntu-latest
-       steps:
-         - run: |
-             echo "::error::Version 2 is not on this branch: choose feature/rust-rewrite at 'Use workflow from'"
-             exit 1
-   ```
-
-   The documentation also says: "Once a workflow has run at least once, you can dispatch it against
-   any branch or tag via the GitHub API or GitHub CLI." So if the page does not let you choose the
-   branch, run the small file on `main` once, with any version. It fails with the sentence that
-   sends you to the branch, and that is all right. Then start the real one with GitHub's command:
-
-   ```powershell
-   gh workflow run client-packages.yml --ref feature/rust-rewrite -f version=2.0.0-beta.2 -f channel=beta
-   ```
-
-8. **The first release:** section 5.2, with the branch `feature/rust-rewrite`, a version such as
+8. **The first release:** section 5.2, with a version such as
    `2.0.0-beta.2` and the channel `beta`. What you see:
 
    - The run stops at the job `publish` and waits for you: press "Review deployments", choose
@@ -827,15 +770,9 @@ out in the [document of Depot][depot] section 7, in the repository of Depot.
    - `server-image` probably ends red the first time, because GitHub keeps a new image
      private. Section 5.3 says what to click.
 
-**At the cutover:**
-
-1. The real file comes to `main` with everything else, in the place of the small one and **under the same name**,
-   `client-packages.yml`. To give it another one, `GITHUB_WORKFLOW` in the `wrangler.toml` of Depot has to be changed
-   and deployed in the same moment: until both are done Depot refuses every release.
-2. The button is listed as "Release" from then on, and a run on `main` makes its tag itself.
-3. `feature/rust-rewrite` goes from the branches of the environment, from `branches` in
-   `.github/scripts/client-release.sh` and from step 1 of section 5.2; and in the repository of Depot from
-   `GITHUB_BRANCHES` in `wrangler.toml`, which has to be deployed, and from the links at the end of `docs/depot.md`.
+**The file of the workflow keeps its name**, `client-packages.yml`. To give it another one, `GITHUB_WORKFLOW` in the
+`wrangler.toml` of Depot has to be changed and deployed in the same moment: until both are done Depot refuses every
+release. The same goes for the branch: `GITHUB_BRANCHES` there and `branches` in `.github/scripts/client-release.sh`.
 
 [depot]: https://github.com/Parties-App/depot/blob/main/docs/depot.md
 

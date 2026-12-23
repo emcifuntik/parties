@@ -41,7 +41,7 @@ on:
         description: "The digest of the file in handover-server-image-arm64"
         value: ${{ jobs.container.outputs.arm64 }}
   push:
-    branches: [main, feature/rust-rewrite]
+    branches: [main]
     paths:
       - ".github/workflows/server-packages.yml"
       - ".github/scripts/github_release.py"

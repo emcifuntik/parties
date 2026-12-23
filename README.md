@@ -87,4 +87,5 @@ The window is drawn with [lurq](https://github.com/ivanzaida/lurq). Before you c
 ## Licence
 
 [MIT](LICENSE). What others made and Parties uses is in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and in the notices
-that come with every package. The people and the game in the pictures are made up.
+that come with every package. Version 0.1, written in C++, is in the branch
+[`legacy`](https://github.com/Parties-App/parties/tree/legacy). The people and the game in the pictures are made up.

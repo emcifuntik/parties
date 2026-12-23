@@ -5,7 +5,7 @@
 | Version | |
 |---|---|
 | 2.x | The latest release gets security fixes. So far there are only test versions (`-beta`): the newest of them gets the fixes |
-| 0.1.x | Replaced by 2.0 |
+| 0.1.x, in the branch `legacy` | Replaced by 2.0 |
 
 > **For the owner to fill in before the first release:** whether 0.1.x still
 > gets security fixes, and until when.
