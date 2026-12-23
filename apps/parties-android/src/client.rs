@@ -13,9 +13,20 @@ use parties_transport::handshake::client::ClientInfo;
 use parties_ui::ShellModel;
 use parties_ui::live::{LiveCore, LiveError, LiveOptions};
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
-/// How long the runtime gets to end its tasks after the client stopped.
-const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(5);
+use crate::call_watch::{self, CallDisplay, LanguageWatch};
+use crate::orders::{MAX_WAITING_ORDERS, Order};
+
+/// How long the client gets to leave the room and its sessions and to close
+/// the database. The thread of the activity waits for the stop, and Android
+/// ends an application whose thread answers nothing for 5 s. A session takes
+/// a second to leave a server that does not answer, all of them at once.
+const STOP: Duration = Duration::from_millis(2_500);
+
+/// How long the runtime gets to end its tasks after that.
+const RUNTIME_SHUTDOWN: Duration = Duration::from_millis(500);
 
 /// Why the client could not start.
 #[derive(Debug, thiserror::Error)]
@@ -69,12 +80,15 @@ impl PlatformServices for AndroidPlatform {
 pub struct Client {
     runtime: Runtime,
     core: LiveCore,
+    call: JoinHandle<()>,
+    orders: mpsc::Sender<Order>,
 }
 
 impl Client {
     /// Opens the client database in the directory `data`, a new one the
     /// first time, and starts the engine and the window's feed on it. No
-    /// device of `sound` is opened before something needs it.
+    /// device of `sound` is opened before something needs it. The voice room
+    /// the user is in is shown on `display`.
     ///
     /// # Errors
     ///
@@ -83,6 +97,7 @@ impl Client {
         data: &Path,
         keystore: Arc<dyn Keystore>,
         sound: SoundOfPhone,
+        display: Arc<dyn CallDisplay>,
     ) -> Result<Self, StartError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -91,14 +106,43 @@ impl Client {
             .map_err(StartError::Runtime)?;
         let store = Store::open(data.join(DATABASE_FILE_NAME))?;
         let platform: Arc<dyn PlatformServices> = Arc::new(AndroidPlatform { keystore, sound });
-        let core = runtime.block_on(async {
+        let language = LanguageWatch::new();
+        let options = LiveOptions {
+            wake: Some(Arc::new({
+                let language = Arc::clone(&language);
+                move || language.look()
+            })),
+            ..LiveOptions::default()
+        };
+        let (state, core) = runtime.block_on(async {
             let engine = Engine::new(Arc::clone(&platform), store)?;
-            LiveCore::start(engine, platform, LiveOptions::default())
+            let state = engine.state();
+            let core = LiveCore::start(engine, platform, options)
                 .await
-                .map_err(StartError::Live)
+                .map_err(StartError::Live)?;
+            Ok::<_, StartError>((state, core))
         })?;
+        let (orders, pressed) = mpsc::channel(MAX_WAITING_ORDERS);
+        let call = runtime.spawn(call_watch::follow(
+            state,
+            core.model(),
+            pressed,
+            language,
+            display,
+        ));
         tracing::info!("the client started");
-        Ok(Self { runtime, core })
+        Ok(Self {
+            runtime,
+            core,
+            call,
+            orders,
+        })
+    }
+
+    /// Where the buttons of the call's notification go.
+    #[must_use]
+    pub fn orders(&self) -> mpsc::Sender<Order> {
+        self.orders.clone()
     }
 
     /// The view model the window is opened on.
@@ -107,12 +151,26 @@ impl Client {
         self.core.model()
     }
 
-    /// Stops the window's feed and the engine, which closes the sessions and
-    /// the database.
+    /// Stops the window's feed and the engine, which leaves the voice room
+    /// and closes the sessions and the database. What has not ended in time
+    /// is given up: the next start finds the database whole all the same.
     pub fn stop(self) {
-        self.runtime.block_on(self.core.stop());
-        self.runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
-        tracing::info!("the client stopped");
+        let Self {
+            runtime,
+            core,
+            call,
+            ..
+        } = self;
+        call.abort();
+        runtime.block_on(async {
+            // It reads the engine, and the database stays open that long.
+            let _ = call.await;
+            match tokio::time::timeout(STOP, core.stop()).await {
+                Ok(()) => tracing::info!("the client stopped"),
+                Err(_) => tracing::warn!("the client did not stop in time and was given up"),
+            }
+        });
+        runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
     }
 }
 

@@ -6,6 +6,14 @@
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+  <!-- A voice room that goes on in the background: a service in the foreground, with a type for the microphone and, for
+       who only listens, one for what is played; the processor that stays awake for it while the screen is off; and its
+       notification, which is asked for with the first room and is all that is missing when the user says no. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <!-- No backup and no copy to another phone: the identity key is sealed with a key that stays on this one, so a copy
        could not be opened there.
        Without `enableOnBackInvokedCallback="false"` Android 16 ends the activity on Back and gives the window no key. -->
@@ -30,5 +38,9 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <service
+      android:name=".CallService"
+      android:exported="false"
+      android:foregroundServiceType="microphone|mediaPlayback"/>
   </application>
 </manifest>

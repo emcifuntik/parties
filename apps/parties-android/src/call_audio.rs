@@ -1,22 +1,19 @@
 //! The bridge to `CallAudio.java`, which has Android's `AudioManager` and
 //! the permission for the microphone.
-//!
-//! `FindClass` on a thread that Java did not start knows the classes of the
-//! system and none of the application's. So no class is looked up here: the
-//! activity gives the object, and its methods are found through it. An
-//! exception in Java is cleared by `jni` and comes back as an error.
 
 use std::sync::Arc;
 
 use jni::errors::Error as JniError;
 use jni::objects::{JObject, JObjectArray, JString};
 use jni::refs::Global;
-use jni::{Env, JValue, JavaVM, jni_sig, jni_str};
+use jni::{JValue, jni_sig, jni_str};
 use parties_audio::device::DeviceError;
-use parties_audio::device::call::{CallAudio, CallDevice, CallDevices, MicrophoneAccess};
-use parties_ui::window::AndroidApp;
+use parties_audio::device::call::{
+    CallAudio, CallDevice, CallDevices, CallState, MicrophoneAccess,
+};
 
-use crate::call_devices;
+use crate::java::{Activity, JavaError, with_java};
+use crate::{call_devices, call_state};
 
 /// What `CallAudio.microphone` answers when it is allowed, and when the
 /// question is on its way. Anything else is a refusal.
@@ -33,17 +30,11 @@ impl PhoneCallAudio {
     /// # Errors
     ///
     /// Java is not there or refused.
-    #[expect(unsafe_code, reason = "the activity comes as a pointer")]
-    pub fn of(activity: &AndroidApp) -> Result<Self, DeviceError> {
-        let raw = activity.activity_as_ptr().cast();
+    pub fn of(activity: &Activity) -> Result<Self, JavaError> {
         with_java(|env| {
-            // SAFETY: a global reference to the activity, which belongs to
-            // `activity` and is valid while that is borrowed here. The cast
-            // borrows it and does not delete it.
-            let activity = unsafe { env.as_cast_raw::<JObject>(&raw)? };
             let object = env
                 .call_method(
-                    &*activity,
+                    activity.object(),
                     jni_str!("callAudio"),
                     jni_sig!("()Lapp/parties/client/CallAudio;"),
                     &[],
@@ -55,19 +46,10 @@ impl PhoneCallAudio {
     }
 }
 
-/// Runs `run` on this thread, attached to Java. The references it makes are
-/// freed when it returns.
-fn with_java<T>(run: impl FnOnce(&mut Env<'_>) -> Result<T, JniError>) -> Result<T, DeviceError> {
-    JavaVM::singleton()
-        .and_then(|java| java.attach_current_thread(run))
-        .map_err(|error| {
-            DeviceError::Backend(match error {
-                // Its message and its stack are many lines, with whatever
-                // the system put there.
-                JniError::CaughtJavaException { name, .. } => format!("{name} in Java"),
-                other => other.to_string(),
-            })
-        })
+impl From<JavaError> for DeviceError {
+    fn from(error: JavaError) -> Self {
+        Self::Backend(error.to_string())
+    }
 }
 
 impl CallAudio for PhoneCallAudio {
@@ -101,11 +83,25 @@ impl CallAudio for PhoneCallAudio {
         Ok(call_devices::read(&lines))
     }
 
+    fn state(&self) -> Result<CallState, DeviceError> {
+        let (focus, mode) = with_java(|env| {
+            let focus = env
+                .call_method(&*self.0, jni_str!("focus"), jni_sig!("()I"), &[])?
+                .i()?;
+            let mode = env
+                .call_method(&*self.0, jni_str!("mode"), jni_sig!("()I"), &[])?
+                .i()?;
+            Ok((focus, mode))
+        })?;
+        Ok(call_state::read(focus, mode))
+    }
+
     fn begin(&self) -> Result<(), DeviceError> {
         with_java(|env| {
             env.call_method(&*self.0, jni_str!("begin"), jni_sig!("()V"), &[])?
                 .v()
-        })
+        })?;
+        Ok(())
     }
 
     fn choose(&self, device: &CallDevice) -> Result<(), DeviceError> {

@@ -1,5 +1,6 @@
 //! The devices outside a room: the two tests of the Voice and audio page,
-//! and the camera of the Video and sharing page.
+//! and the camera of the Video and sharing page. And what the window says
+//! of a sound device that is not as the user chose ([`audio_changed`]).
 //!
 //! - **The microphone test** is the engine's: the user hears their own
 //!   microphone on the output device, through the chain a room hears.
@@ -20,14 +21,16 @@
 //!   the truth ([`camera_preview_changed`]): the page shows the preview
 //!   as on at once, and takes the engine's word when it comes.
 
-use parties_core::{Camera, CameraPreviewState, ShareKind as VideoKind};
+use parties_core::{
+    Camera, CameraPreviewState, DeviceError, DeviceProblem, ShareKind as VideoKind,
+};
 use parties_store::Settings;
 
 use super::video::shown;
 use crate::live::cameras;
 use crate::live::effect::Effect;
 use crate::live::project::meter_in_view;
-use crate::live::source::Sources;
+use crate::live::source::{AudioData, Sources};
 use crate::live::text;
 use crate::live::view::{CameraList, ViewState};
 use crate::model::{ListField, SettingsPage, View};
@@ -233,4 +236,66 @@ pub fn camera_preview_changed(
         view.failed(text::camera_preview_failed(error), now_ms);
     }
     Vec::new()
+}
+
+/// What a change of the engine's audio makes the window say: a device the
+/// user chose that is not there any more, a direction that does not open.
+pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData, now_ms: i64) {
+    for (microphone, before, after) in [
+        (true, &before.input, &after.input),
+        (false, &before.output, &after.output),
+    ] {
+        if after.problem == before.problem {
+            continue;
+        }
+        match &after.problem {
+            Some(DeviceProblem::FellBack { wanted, .. }) => view.failed(
+                if microphone {
+                    msg::microphone_fell_back(wanted)
+                } else {
+                    msg::speakers_fell_back(wanted)
+                },
+                now_ms,
+            ),
+            // The system asks by itself, in a window of its own.
+            Some(DeviceProblem::Unavailable(DeviceError::NotAnswered)) => {}
+            Some(DeviceProblem::Unavailable(DeviceError::NotAllowed)) if microphone => {
+                view.failed(
+                    if crate::ON_A_MAC {
+                        msg::microphone_not_allowed_mac()
+                    } else {
+                        msg::microphone_not_allowed()
+                    },
+                    now_ms,
+                );
+            }
+            // Both directions stop at once, and one word is enough.
+            Some(DeviceProblem::Unavailable(DeviceError::Interrupted)) => {
+                if !microphone {
+                    view.failed(msg::sound_interrupted(), now_ms);
+                }
+            }
+            Some(DeviceProblem::Unavailable(_) | DeviceProblem::UnsupportedRate(_)) => {
+                view.failed(
+                    if microphone {
+                        msg::microphone_unusable()
+                    } else {
+                        msg::speakers_unusable()
+                    },
+                    now_ms,
+                );
+            }
+            Some(DeviceProblem::ListFailed(_)) => {
+                view.failed(
+                    if microphone {
+                        msg::microphone_not_listed()
+                    } else {
+                        msg::speakers_not_listed()
+                    },
+                    now_ms,
+                );
+            }
+            None => {}
+        }
+    }
 }

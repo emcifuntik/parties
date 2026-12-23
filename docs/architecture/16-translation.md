@@ -13,6 +13,7 @@ file:
 |---|---|
 | `l10n/en/ui/*.ftl` | The window, a file per area: `chat.ftl`, `settings.ftl`, `errors.ftl` |
 | `l10n/en/desktop.ftl` | What is outside of the window: the tray, the notifications of the system |
+| `l10n/en/android.ftl` | The same on Android: the notification of a call |
 | `l10n/en/setup.ftl` | The dialogs of the Windows installer |
 
 A message is a name, which is never translated, and a text, which is:
@@ -78,6 +79,7 @@ a new role or of a key, stays in the language of that moment.
 | The same | Every build, as a warning | The messages the language lacks |
 | The Rust compiler | Every build | A message the program shows and nobody wrote, an argument too few or of the wrong kind; as a warning, a message nobody shows |
 | `cargo test -p parties-desktop` | Tests | A language the window has and the tray has not |
+| `cargo test --manifest-path apps/parties-android/Cargo.toml l10n` | Tests, by hand: GitHub does not run this workspace yet | A language the window has and the notification of a call has not |
 
 No check reads what a translation says. Somebody who speaks the language
 has to look at the running client.
@@ -115,7 +117,7 @@ source and refuses a sentence written into it.
 
 - A text is a call: `msg::failed_kick(name)` for the message `failed-kick`.
   The functions are made by the build script, in the module `l10n::msg` of
-  `parties-ui` and of `parties-desktop`, and `texts::msg` of
+  `parties-ui`, `parties-desktop` and `parties-android`, and `texts::msg` of
   `parties-setup`. A message without arguments is a `&'static str` and
   costs an index; one with arguments is a `String`, formatted when it is
   asked for, about a microsecond.

@@ -27,7 +27,9 @@
 //! its device. That is [`StreamStatus::Invalidated`]: the owner opens the
 //! stream again ([`super::manager`]), and it opens where the call is now.
 //! The route moves some time after it was asked for, so this happens to a
-//! stream that was opened and not started yet as well.
+//! stream that was opened and not started yet as well. An interruption of
+//! the call ([`super::call`]) takes the same way: the stream is told broken,
+//! and opens again when the interruption has passed.
 
 #![allow(unsafe_code)]
 
@@ -90,8 +92,8 @@ fn samples_of(stream: &NdkStream, frames: i32) -> (usize, usize) {
 }
 
 /// What both directions ask for.
-fn builder(health: &Arc<StreamHealth>) -> Result<AudioStreamBuilder, DeviceError> {
-    let health = Arc::clone(health);
+fn builder(call: &CallHold) -> Result<AudioStreamBuilder, DeviceError> {
+    let health = Arc::clone(call.health());
     Ok(AudioStreamBuilder::new()
         .map_err(device_error)?
         .sample_rate(SAMPLE_RATE as i32)
@@ -159,8 +161,7 @@ struct CallStream {
     /// Taken out once, when this is dropped.
     stream: ManuallyDrop<NdkStream>,
     device: DeviceInfo,
-    health: Arc<StreamHealth>,
-    _call: CallHold,
+    call: CallHold,
 }
 
 impl Drop for CallStream {
@@ -182,7 +183,7 @@ impl AudioStream for CallStream {
     fn start(&mut self) -> Result<(), DeviceError> {
         let result = self.stream.request_start().map_err(device_error);
         let disconnected = result.is_err() && is_disconnected(&self.stream);
-        self.health.started(result, disconnected)
+        self.health().started(result, disconnected)
     }
 
     fn stop(&mut self) -> Result<(), DeviceError> {
@@ -190,7 +191,7 @@ impl AudioStream for CallStream {
     }
 
     fn health(&self) -> &Arc<StreamHealth> {
-        &self.health
+        self.call.health()
     }
 }
 
@@ -217,10 +218,9 @@ impl AudioBackend for AaudioBackend {
 
     fn open_capture(&mut self, choice: &DeviceChoice) -> Result<CaptureStream, DeviceError> {
         let (device, call) = self.router.enter_capture(choice)?;
-        let health = Arc::new(StreamHealth::default());
         let (mut sink, samples) = sample_ring(ring_capacity(SAMPLE_RATE, 1));
-        let callback_health = Arc::clone(&health);
-        let builder = builder(&health)?
+        let callback_health = Arc::clone(call.health());
+        let builder = builder(&call)?
             .direction(AudioDirection::Input)
             .input_preset(AudioInputPreset::VoiceCommunication)
             .channel_count(1)
@@ -245,8 +245,7 @@ impl AudioBackend for AaudioBackend {
             stream: Box::new(CallStream {
                 stream: ManuallyDrop::new(stream),
                 device,
-                health,
-                _call: call,
+                call,
             }),
             samples,
             sample_rate,
@@ -255,10 +254,9 @@ impl AudioBackend for AaudioBackend {
 
     fn open_playback(&mut self, choice: &DeviceChoice) -> Result<PlaybackStream, DeviceError> {
         let (device, call) = self.router.enter_playback(choice)?;
-        let health = Arc::new(StreamHealth::default());
         let (samples, mut source) = sample_ring(ring_capacity(SAMPLE_RATE, 2));
-        let callback_health = Arc::clone(&health);
-        let builder = builder(&health)?
+        let callback_health = Arc::clone(call.health());
+        let builder = builder(&call)?
             .direction(AudioDirection::Output)
             .usage(AudioUsage::VoiceCommunication)
             .content_type(AudioContentType::Speech)
@@ -288,8 +286,7 @@ impl AudioBackend for AaudioBackend {
             stream: Box::new(CallStream {
                 stream: ManuallyDrop::new(stream),
                 device,
-                health,
-                _call: call,
+                call,
             }),
             samples,
             sample_rate,

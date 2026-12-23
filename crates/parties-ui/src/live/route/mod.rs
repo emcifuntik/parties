@@ -12,15 +12,17 @@
 //! succeeds) is the engine's here.
 
 mod admin;
+mod away;
 mod chat;
 mod devices;
 mod lookup;
+mod mute;
 mod picks;
 mod settle;
 mod updates;
 mod video;
 
-use parties_core::{AudioSettings, DeviceChoice, DeviceError, DeviceId, DeviceProblem};
+use parties_core::{AudioSettings, DeviceChoice, DeviceId};
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
@@ -29,7 +31,8 @@ pub use self::chat::{
     chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, wanted_previews, written,
 };
 pub use self::devices::{
-    camera_preview_changed, chosen_camera, devices_upkeep, follow_preview, video_page_in_view,
+    audio_changed, camera_preview_changed, chosen_camera, devices_upkeep, follow_preview,
+    video_page_in_view,
 };
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
@@ -44,10 +47,9 @@ pub use self::video::{
 use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
-    channel_row, mbps, meter_in_view, reconnecting_session, sensitivity_db, stored_light,
-    volume_percent,
+    channel_row, mbps, meter_in_view, sensitivity_db, stored_light, volume_percent,
 };
-use super::source::{AudioData, PartyData, SessionSource, Sources};
+use super::source::{PartyData, SessionSource, Sources};
 use super::target;
 use super::view::{Owned, ViewState};
 use crate::commands::Command;
@@ -352,62 +354,6 @@ pub fn kept_in_view(view: &ViewState) -> bool {
 pub fn meter_effect(was: bool, view: &ViewState) -> Option<Effect> {
     let now = meter_in_view(view);
     (now != was).then_some(Effect::SetMonitoring(now))
-}
-
-/// What a change of the engine's audio makes the window say: a device the
-/// user chose that is not there any more, a direction that does not open.
-pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData, now_ms: i64) {
-    for (microphone, before, after) in [
-        (true, &before.input, &after.input),
-        (false, &before.output, &after.output),
-    ] {
-        if after.problem == before.problem {
-            continue;
-        }
-        match &after.problem {
-            Some(DeviceProblem::FellBack { wanted, .. }) => view.failed(
-                if microphone {
-                    msg::microphone_fell_back(wanted)
-                } else {
-                    msg::speakers_fell_back(wanted)
-                },
-                now_ms,
-            ),
-            // The system asks by itself, in a window of its own.
-            Some(DeviceProblem::Unavailable(DeviceError::NotAnswered)) => {}
-            Some(DeviceProblem::Unavailable(DeviceError::NotAllowed)) if microphone => {
-                view.failed(
-                    if crate::ON_A_MAC {
-                        msg::microphone_not_allowed_mac()
-                    } else {
-                        msg::microphone_not_allowed()
-                    },
-                    now_ms,
-                );
-            }
-            Some(DeviceProblem::Unavailable(_) | DeviceProblem::UnsupportedRate(_)) => {
-                view.failed(
-                    if microphone {
-                        msg::microphone_unusable()
-                    } else {
-                        msg::speakers_unusable()
-                    },
-                    now_ms,
-                );
-            }
-            Some(DeviceProblem::ListFailed(_)) => {
-                view.failed(
-                    if microphone {
-                        msg::microphone_not_listed()
-                    } else {
-                        msg::speakers_not_listed()
-                    },
-                    now_ms,
-                );
-            }
-            None => {}
-        }
-    }
 }
 
 fn toggle_menu(view: &mut ViewState, menu: VoiceBlockMenu) {
@@ -1313,15 +1259,7 @@ pub fn route(
             view.view = other;
             Vec::new()
         }
-        Command::RetryParty(PartyId(party)) => match sources.session_of(party) {
-            Some(session) if !session.data.connection.is_connected() => {
-                vec![Effect::Reconnect {
-                    session: session.key,
-                }]
-            }
-            Some(_) => Vec::new(),
-            None => connect(view, sources, party),
-        },
+        Command::RetryParty(PartyId(party)) => away::retry(view, sources, party),
         Command::SelectChannel(ChannelId(channel)) => {
             let Some((party, session)) = front(view, sources) else {
                 return Vec::new();
@@ -1403,32 +1341,8 @@ pub fn route(
             view.center = CenterView::Chat;
             Vec::new()
         }
-        Command::ToggleMute => {
-            let Some((party, session)) = voice(view, sources) else {
-                return Vec::new();
-            };
-            // A moderator muted the user: the button is off, and so is the
-            // hotkey, until they take it back.
-            if session.data.own().server_muted {
-                return Vec::new();
-            }
-            let voice = &session.data.voice;
-            let mut effects = vec![Effect::SetMuted {
-                session: session.key,
-                party,
-                muted: !voice.muted,
-            }];
-            // Speaking while deafened makes no sense: unmuting turns the
-            // sound back on.
-            if voice.muted && voice.deafened {
-                effects.push(Effect::SetDeafened {
-                    session: session.key,
-                    party,
-                    deafened: false,
-                });
-            }
-            effects
-        }
+        Command::ToggleMute => mute::toggle(view, sources),
+        Command::SetMuted(muted) => mute::set(view, sources, muted),
         Command::ToggleDeafen => match voice(view, sources) {
             Some((party, session)) if !session.data.own().server_deafened => vec![Effect::SetDeafened {
                 session: session.key,
@@ -1601,9 +1515,11 @@ pub fn route(
             view.renaming = None;
             Vec::new()
         }
-        Command::CancelReconnect => reconnecting_session(sources, view)
-            .map(|session| vec![Effect::Disconnect { session }])
-            .unwrap_or_default(),
+        Command::CancelReconnect => away::cancel(view, sources),
+        Command::GiveUpRoom => {
+            let left = route(view, sources, Command::LeaveRoom, now_ms);
+            away::room_given_up(sources).map_or(left, |effect| vec![effect])
+        }
         Command::DismissToast(id) => {
             view.toasts.retain(|entry| entry.toast.id != id);
             Vec::new()
@@ -2066,6 +1982,8 @@ pub fn route(
 mod chat_tests;
 #[cfg(test)]
 mod devices_tests;
+#[cfg(test)]
+mod interruption_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

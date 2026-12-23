@@ -1,19 +1,23 @@
 package app.parties.client;
 
 import android.Manifest;
-import android.content.pm.PackageManager;
+import android.content.Context;
+import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.lifecycle.Lifecycle;
+import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * What a call needs of the phone beside its streams: the mode, the device, the permission for the microphone.
+ * What a call needs of the phone beside its streams: the mode, the audio focus, the device, the permission for the
+ * microphone.
  *
  * <p>The library calls the methods by their names, from {@code src/call_audio.rs}, on the one thread that has the audio
  * devices; only {@link #end} may come from another, and never while {@link #begin} or {@link #choose} runs. The rules are
@@ -25,8 +29,6 @@ final class CallAudio {
   private static final int BEING_ASKED = 1;
   private static final int REFUSED = 2;
 
-  private static final int PERMISSION_REQUEST = 1;
-
   /** Where a call goes on Android 10 and 11 when the speakerphone is off: the first of these the phone has. */
   private static final int[] WITHOUT_SPEAKERPHONE = {
     AudioDeviceInfo.TYPE_WIRED_HEADSET,
@@ -36,52 +38,60 @@ final class CallAudio {
     AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
   };
 
-  private enum Question { NOT_ASKED, ON_THE_SCREEN, ANSWERED }
+  /** The audio focus of one call. */
+  private static final class Focus implements AudioManager.OnAudioFocusChangeListener {
+    final AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build())
+        .setOnAudioFocusChangeListener(this, new Handler(Looper.getMainLooper()))
+        .build();
 
-  private final AppCompatActivity activity;
+    /** What the system last said of it. Written on the main thread. */
+    volatile int state = AudioManager.AUDIOFOCUS_GAIN;
+
+    @Override
+    public void onAudioFocusChange(int change) {
+      state = change;
+    }
+  }
+
   private final AudioManager manager;
+  private final Permissions permissions;
 
-  /** Only the main thread writes it. */
-  private volatile Question question = Question.NOT_ASKED;
+  /** The one of the running call. A change that comes late, of a call that has ended, goes to an object nobody asks. */
+  private volatile @Nullable Focus focus;
 
   private volatile boolean speakerphoneBefore;
 
-  CallAudio(AppCompatActivity activity) {
-    this.activity = activity;
-    manager = activity.getSystemService(AudioManager.class);
+  CallAudio(Context context, Permissions permissions) {
+    manager = context.getSystemService(AudioManager.class);
+    this.permissions = permissions;
   }
 
   /** Whether the microphone may be used. Puts the question on the screen if this run of the program has not. */
   int microphone() {
     // First, because the user can change their mind in the settings of the system at any time.
-    if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+    if (permissions.isGranted(Manifest.permission.RECORD_AUDIO)) {
       return GRANTED;
     }
-    switch (question) {
-      case ANSWERED:
-        return REFUSED;
-      case NOT_ASKED:
-        activity.runOnUiThread(this::ask);
-        return BEING_ASKED;
-      default:
-        return BEING_ASKED;
+    if (permissions.isAnswered(Manifest.permission.RECORD_AUDIO)) {
+      return REFUSED;
     }
+    permissions.want(Manifest.permission.RECORD_AUDIO);
+    return BEING_ASKED;
   }
 
-  /** On the main thread. A window that is not in front asks later: {@link #microphone} is called every second. */
-  private void ask() {
-    boolean inFront = activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
-    if (question == Question.NOT_ASKED && inFront) {
-      question = Question.ON_THE_SCREEN;
-      activity.requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, PERMISSION_REQUEST);
-    }
+  /** The last change of the audio focus the running call was told, one of {@code AudioManager.AUDIOFOCUS_*}. */
+  int focus() {
+    Focus current = focus;
+    return current == null ? AudioManager.AUDIOFOCUS_GAIN : current.state;
   }
 
-  /** On the main thread, from the activity. No result at all means that the question was taken away unanswered. */
-  void onAnswer(int request, int[] results) {
-    if (request == PERMISSION_REQUEST) {
-      question = results.length == 0 ? Question.NOT_ASKED : Question.ANSWERED;
-    }
+  /** The mode of the phone, one of {@code AudioManager.MODE_*}, whoever asked for it. */
+  int mode() {
+    return manager.getMode();
   }
 
   /** The id of the current device, or an empty string, and then the id, the type and the name of each device. */
@@ -104,6 +114,10 @@ final class CallAudio {
       speakerphoneBefore = manager.isSpeakerphoneOn();
     }
     manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+    Focus asked = new Focus();
+    focus = asked;
+    // Refused it changes nothing: the user entered the room, and hears it beside whatever plays.
+    manager.requestAudioFocus(asked.request);
   }
 
   /** Whether the device is there and was taken. */
@@ -123,6 +137,11 @@ final class CallAudio {
 
   @SuppressWarnings("deprecation") // What Android 10 and 11 have.
   void end() {
+    Focus held = focus;
+    focus = null;
+    if (held != null) {
+      manager.abandonAudioFocusRequest(held.request);
+    }
     try {
       if (choosesDevices()) {
         manager.clearCommunicationDevice();

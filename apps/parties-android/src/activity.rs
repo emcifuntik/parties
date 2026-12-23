@@ -1,22 +1,37 @@
-//! The part that only Android runs: from the activity to the window.
+//! The part that only Android runs: from the activity to the window and
+//! back, and what Java tells meanwhile.
+//!
+//! The engine belongs to one run of the activity. When the system ends the
+//! activity, `MainActivity.onDestroy` first calls `activityEnds`, which
+//! closes the window; the loop of the window ends, [`run`] stops the client,
+//! and `android_main` returns, which the main thread of Java waits for. Java
+//! ends the process then.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use parties_audio::device::DeviceError;
+use jni::EnvUnowned;
+use jni::objects::JClass;
 use parties_audio::device::aaudio_backend::AaudioBackend;
 use parties_core::audio::AudioHost;
 use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
 use parties_ui::window::{self, AndroidApp, StartOptions};
 
 use crate::call_audio::PhoneCallAudio;
+use crate::call_notification::CallNotification;
 use crate::client::{Client, StartError};
+use crate::java::{Activity, JavaError};
 use crate::logging;
+use crate::orders::{Line, Order};
 
 /// Whether this process had its window. winit makes one event loop in a
-/// process, and lurq panics on its refusal of a second; Android keeps the
-/// process after the activity is finished and may start another in it.
+/// process, and lurq panics on its refusal of a second. The process ends
+/// with its activity, but the system may put a new one into it before it
+/// destroys one that finished by itself.
 static WINDOW_OPENED: AtomicBool = AtomicBool::new(false);
+
+/// What Java tells the client of this process.
+static LINE: Line = Line::new();
 
 /// Why there is no window.
 #[derive(Debug, thiserror::Error)]
@@ -30,9 +45,9 @@ enum ActivityError {
     /// The keystore of the system could not be opened.
     #[error("the keystore could not be opened: {0}")]
     Keystore(#[from] KeystoreError),
-    /// Java did not hand over the sound of the phone.
-    #[error("the sound of the phone could not be reached: {0}")]
-    Sound(#[from] DeviceError),
+    /// Java did not hand over the activity or the sound of the phone.
+    #[error("the phone could not be reached: {0}")]
+    Java(#[from] JavaError),
     /// The client did not start.
     #[error(transparent)]
     Start(#[from] StartError),
@@ -52,21 +67,61 @@ fn android_main(activity: AndroidApp) {
     }
 }
 
+/// `MainActivity.press`: a button of the notification. On the main thread of
+/// Java, which does not wait for what comes of it.
+#[expect(
+    unsafe_code,
+    reason = "Java finds it by this name, which no other library of the package exports"
+)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_parties_client_MainActivity_press(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    button: i32,
+) {
+    if let Some(order) = Order::of_java(button) {
+        LINE.press(order);
+    }
+}
+
+/// `MainActivity.activityEnds`: the system destroys the activity, and waits
+/// for `android_main` next. On the main thread of Java.
+#[expect(
+    unsafe_code,
+    reason = "Java finds it by this name, which no other library of the package exports"
+)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_parties_client_MainActivity_activityEnds(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) {
+    LINE.end();
+}
+
 /// Starts the client, shows its window until the loop of it ends, and stops
 /// the client.
-fn run(activity: AndroidApp) -> Result<(), ActivityError> {
+fn run(app: AndroidApp) -> Result<(), ActivityError> {
     if WINDOW_OPENED.load(Ordering::Acquire) {
         return Err(ActivityError::SecondWindow);
     }
-    let data = activity
+    let data = app
         .internal_data_path()
         .ok_or(ActivityError::NoDataDirectory)?;
     let keystore = Arc::new(OsKeystore::open(KEYSTORE_SERVICE)?);
+    let activity = Activity::of(&app)?;
     let call = PhoneCallAudio::of(&activity)?;
     let sound = Arc::new(move || AudioHost::devices(AaudioBackend::new(call.clone())));
-    let client = Client::start(&data, keystore, sound)?;
-    WINDOW_OPENED.store(true, Ordering::Release);
-    window::run_in(activity, client.model(), StartOptions::default());
+    let notification = Arc::new(CallNotification(activity));
+    let client = Client::start(&data, keystore, sound, notification)?;
+    LINE.answer(client.orders());
+    if !LINE.has_ended() {
+        WINDOW_OPENED.store(true, Ordering::Release);
+        let options = StartOptions {
+            on_start: Some(Box::new(|host| LINE.window_opens(move || host.close()))),
+            ..StartOptions::default()
+        };
+        window::run_in(app, client.model(), options);
+    }
     client.stop();
     Ok(())
 }

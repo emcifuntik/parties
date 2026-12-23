@@ -7,17 +7,23 @@
 //! call runs the whole phone is in another mode, which has to end with the
 //! call.
 //!
+//! The phone has something more important to do at times: a telephone call,
+//! or a sound that must be heard alone for a moment ([`CallState`]). Then
+//! the streams of the room close, and none opens until that has passed.
+//!
 //! [`CallAudio`] is what the system does, implemented by the application.
 //! [`CallRouter`] is what a backend does with it: it begins the call with
-//! the first stream, ends it soon after the last (`live`), and lists the
-//! devices.
+//! the first stream, ends it soon after the last (`live`), lists the
+//! devices, and closes what an interruption closes.
 //! Nothing here opens a stream or knows a system, so it is tested without
 //! a phone.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{DeviceChoice, DeviceError, DeviceInfo, DeviceList, Direction};
+use super::{
+    DeviceChoice, DeviceError, DeviceInfo, DeviceList, Direction, StreamHealth, StreamStatus,
+};
 
 mod live;
 
@@ -36,6 +42,42 @@ pub enum MicrophoneAccess {
     BeingAsked,
     /// The user said no.
     Refused,
+}
+
+/// Whose the sound of the phone is, as the system tells the programs that
+/// share it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SoundFocus {
+    /// Nobody took it from the call.
+    #[default]
+    Kept,
+    /// Something short is heard over the call, which may go on meanwhile.
+    Shared,
+    /// Something else is to be heard alone for a while, and the system says
+    /// when that is over: a phone that rings, an assistant that listens.
+    LostForATime,
+    /// Another program has it for good, and nobody says when it ends. The
+    /// room goes on: the user chose to hear both.
+    LostForGood,
+}
+
+/// What the system says of a call beside its devices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallState {
+    /// Whose the sound is.
+    pub focus: SoundFocus,
+    /// Whether the user is in a telephone call.
+    pub telephone_call: bool,
+}
+
+impl CallState {
+    /// Whether the streams of the call have to be closed meanwhile. Only
+    /// what ends by itself counts: the streams open again when it is over,
+    /// and nobody would do that for the user after anything else.
+    #[must_use]
+    pub const fn interrupts(self) -> bool {
+        self.telephone_call || matches!(self.focus, SoundFocus::LostForATime)
+    }
 }
 
 /// What a device of a call is.
@@ -193,7 +235,11 @@ pub trait CallAudio: Send + Sync {
     /// The devices a call can use now.
     fn devices(&self) -> Result<CallDevices, DeviceError>;
 
-    /// Puts the phone into the mode of a call.
+    /// What the system says of the call now. What it says of the sound is
+    /// about the call that runs; without one the sound was not asked for.
+    fn state(&self) -> Result<CallState, DeviceError>;
+
+    /// Puts the phone into the mode of a call and asks for its sound.
     fn begin(&self) -> Result<(), DeviceError>;
 
     /// Sends the running call to a device of [`CallAudio::devices`].
@@ -240,9 +286,19 @@ impl CallRouter {
 
     /// The devices of a direction: for playback those the call can use, for
     /// capture the microphone that goes with them.
+    ///
+    /// The owner of the devices asks for this every
+    /// [`DEVICE_POLL_INTERVAL_MS`](super::DEVICE_POLL_INTERVAL_MS) and looks
+    /// at its streams next, so an interruption is found here: it breaks the
+    /// streams that are open, and the owner closes them.
     pub fn devices(&self, direction: Direction) -> Result<DeviceList, DeviceError> {
         match direction {
-            Direction::Playback => Ok(self.audio.devices()?.list()),
+            Direction::Playback => {
+                if self.call.is_held() && self.interrupted() {
+                    self.call.break_streams();
+                }
+                Ok(self.audio.devices()?.list())
+            }
             Direction::Capture => {
                 let microphone = microphone();
                 Ok(DeviceList {
@@ -253,8 +309,26 @@ impl CallRouter {
         }
     }
 
+    /// Whether something more important has the phone. A phone that does
+    /// not say so does not stop the call.
+    fn interrupted(&self) -> bool {
+        self.audio.state().is_ok_and(CallState::interrupts)
+    }
+
+    /// Fails while something more important has the phone. The call that ran
+    /// before goes on without a stream as long as somebody asks: the system
+    /// tells the end of the interruption only to the call it interrupted.
+    fn check_for_an_interruption(&self) -> Result<(), DeviceError> {
+        if self.interrupted() {
+            self.call.outlast_an_interruption();
+            return Err(DeviceError::Interrupted);
+        }
+        Ok(())
+    }
+
     /// Prepares the opening of a capture stream: fails while the user has
-    /// not allowed it, and begins the call if none runs.
+    /// not allowed it or the call is interrupted, and begins the call if
+    /// none runs.
     pub fn enter_capture(
         &mut self,
         choice: &DeviceChoice,
@@ -270,6 +344,7 @@ impl CallRouter {
             MicrophoneAccess::BeingAsked => return Err(DeviceError::NotAnswered),
             MicrophoneAccess::Refused => return Err(DeviceError::NotAllowed),
         }
+        self.check_for_an_interruption()?;
         let (hold, begins) = self.call.hold()?;
         if begins && let Ok(device) = self.find(&self.chosen) {
             // A route that is refused is told when playback opens. The
@@ -279,12 +354,13 @@ impl CallRouter {
         Ok((microphone, hold))
     }
 
-    /// Prepares the opening of a playback stream: begins the call if none
-    /// runs and sends it to the device.
+    /// Prepares the opening of a playback stream: fails while the call is
+    /// interrupted, begins it if none runs, and sends it to the device.
     pub fn enter_playback(
         &mut self,
         choice: &DeviceChoice,
     ) -> Result<(DeviceInfo, CallHold), DeviceError> {
+        self.check_for_an_interruption()?;
         let device = self.find(choice)?;
         let (hold, _) = self.call.hold()?;
         self.audio.choose(&device)?;
@@ -308,5 +384,7 @@ fn microphone() -> DeviceInfo {
     DeviceInfo::new(MICROPHONE, "Microphone")
 }
 
+#[cfg(test)]
+mod interruption_tests;
 #[cfg(test)]
 mod tests;

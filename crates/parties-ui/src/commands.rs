@@ -129,6 +129,9 @@ pub enum Command {
     /// Show the watched stream on the whole screen, or back in the window.
     SetStreamFullscreen(bool),
     ToggleMute,
+    /// Mute the user, or lift their mute. For who decided by a state that may
+    /// be of a moment ago: said twice it is the same, and a toggle is not.
+    SetMuted(bool),
     ToggleDeafen,
     /// Open the Stream menu, or close it when it is open.
     ToggleStreamMenu,
@@ -312,6 +315,10 @@ pub enum Command {
     CopyMemberFingerprint,
     /// Stop trying to get back to the party that was lost.
     CancelReconnect,
+    /// Leave the voice room for sure: as [`Command::LeaveRoom`], and when
+    /// the party of the room is lost, stop trying to get back to it, or the
+    /// user would be in the room again.
+    GiveUpRoom,
     /// Send a short notice away, by its id.
     DismissToast(u32),
     /// Start sharing a source after asking what exactly, or stop sharing

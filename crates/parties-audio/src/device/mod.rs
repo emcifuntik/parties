@@ -8,7 +8,7 @@
 //! | [`virtual_device`] | The null device and the loopback device, for tests and for running without hardware |
 //! | [`cpal_backend`] | The real devices of a computer, through `cpal` |
 //! | `aaudio_backend` | The real devices of an Android phone, through AAudio |
-//! | [`call`] | The call of a phone: its devices, its mode, when it begins and ends |
+//! | [`call`] | The call of a phone: its devices, its mode, when it begins, ends and is interrupted |
 //! | `callback` | What the callback of a device does with its samples |
 //! | `permission` | Whether the system lets the program hear the microphone |
 //!
@@ -162,17 +162,23 @@ pub enum DeviceError {
     /// microphone.
     #[error("the user was not yet asked for the microphone, or has not answered")]
     NotAnswered,
+    /// Something more important has the sound of the phone for a while.
+    #[error("the sound is interrupted by something more important")]
+    Interrupted,
     /// The device or the system refused.
     #[error("the audio system refused: {0}")]
     Backend(String),
 }
 
 impl DeviceError {
-    /// The device is there, and what is missing is the word of the user:
-    /// it can come at any moment, so the device is worth trying again.
+    /// The device is there, and what is in the way can go at any moment:
+    /// the user allows it, an interruption ends. It is worth trying again.
     #[must_use]
-    pub const fn is_permission(&self) -> bool {
-        matches!(self, Self::NotAllowed | Self::NotAnswered)
+    pub const fn may_pass(&self) -> bool {
+        matches!(
+            self,
+            Self::NotAllowed | Self::NotAnswered | Self::Interrupted
+        )
     }
 }
 

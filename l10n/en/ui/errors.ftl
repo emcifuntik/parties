@@ -304,6 +304,10 @@ speakers-unusable = The speakers cannot be used.
 microphone-not-listed = The microphone could not be listed.
 speakers-not-listed = The speakers could not be listed.
 
+# On a phone: a telephone call, or another app that is to be heard alone for a while, has the sound. The voice room comes
+# back by itself.
+sound-interrupted = Paused during a phone call.
+
 # A sentence with the reason follows.
 # $party (String) - the name of the party
 connect-failed = Could not connect to { $party }.

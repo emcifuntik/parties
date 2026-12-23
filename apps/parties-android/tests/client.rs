@@ -1,8 +1,11 @@
 //! The client without its window: where it keeps its data, that a second
 //! start finds it again, and that a start that fails is an answer.
 
+use std::path::Path;
 use std::sync::Arc;
 
+use parties_android::call::CallNotice;
+use parties_android::call_watch::CallDisplay;
 use parties_android::client::{Client, SoundOfPhone, StartError};
 use parties_core::audio::AudioHost;
 use parties_identity::PhraseV2;
@@ -14,11 +17,23 @@ fn silent() -> SoundOfPhone {
     Arc::new(AudioHost::silent)
 }
 
+/// A phone that is never told of a call: nobody enters a room here.
+struct NoCall;
+
+impl CallDisplay for NoCall {
+    fn show(&self, notice: Option<&CallNotice>) {
+        panic!("nobody is in a room: {notice:?}");
+    }
+}
+
+fn start(data: &Path, keystore: Arc<dyn Keystore>) -> Result<Client, StartError> {
+    Client::start(data, keystore, silent(), Arc::new(NoCall))
+}
+
 #[test]
 fn a_start_makes_the_database_in_the_directory_it_is_given() {
     let data = tempfile::tempdir().expect("a directory");
-    let client = Client::start(data.path(), Arc::new(MemoryKeystore::new()), silent())
-        .expect("a first start");
+    let client = start(data.path(), Arc::new(MemoryKeystore::new())).expect("a first start");
     assert!(data.path().join(DATABASE_FILE_NAME).is_file());
     // Nobody has an identity here yet: the window asks for one.
     assert!(client.model().snapshot().onboarding.is_some());
@@ -30,7 +45,7 @@ fn a_stopped_client_leaves_an_identity_the_next_one_starts_with() {
     let data = tempfile::tempdir().expect("a directory");
     let keystore: Arc<dyn Keystore> = Arc::new(MemoryKeystore::new());
     let path = data.path().join(DATABASE_FILE_NAME);
-    Client::start(data.path(), Arc::clone(&keystore), silent())
+    start(data.path(), Arc::clone(&keystore))
         .expect("a first start")
         .stop();
 
@@ -49,7 +64,7 @@ fn a_stopped_client_leaves_an_identity_the_next_one_starts_with() {
         .expect("an identity");
     drop(store);
 
-    let client = Client::start(data.path(), keystore, silent()).expect("a second start");
+    let client = start(data.path(), keystore).expect("a second start");
     assert!(client.model().snapshot().onboarding.is_none());
     client.stop();
 }
@@ -58,7 +73,7 @@ fn a_stopped_client_leaves_an_identity_the_next_one_starts_with() {
 fn a_directory_that_is_none_is_an_error_and_no_panic() {
     let data = tempfile::tempdir().expect("a directory");
     let missing = data.path().join("missing");
-    let refused = Client::start(&missing, Arc::new(MemoryKeystore::new()), silent());
+    let refused = start(&missing, Arc::new(MemoryKeystore::new()));
     assert!(matches!(refused, Err(StartError::Store(_))), "{refused:?}");
     assert!(!missing.exists());
 }

@@ -7,21 +7,23 @@ use super::*;
 
 /// Longer than any test runs: a call nobody holds ends only when the router
 /// goes.
-const NEVER: Duration = Duration::from_secs(3_600);
+pub(super) const NEVER: Duration = Duration::from_secs(3_600);
 /// So short that a test can wait for it.
-const SOON: Duration = Duration::from_millis(20);
+pub(super) const SOON: Duration = Duration::from_millis(20);
 
 /// A phone: its devices, its answers, and what was done to it.
-struct Phone {
-    access: MicrophoneAccess,
+pub(super) struct Phone {
+    pub(super) access: MicrophoneAccess,
     devices: CallDevices,
+    state: CallState,
+    pub(super) says_no_state: bool,
     refuses_the_call: bool,
     refuses_the_route: bool,
     done: Vec<String>,
 }
 
 #[derive(Clone)]
-struct Handle(Arc<Mutex<Phone>>);
+pub(super) struct Handle(Arc<Mutex<Phone>>);
 
 impl CallAudio for Handle {
     fn microphone(&self) -> Result<MicrophoneAccess, DeviceError> {
@@ -30,6 +32,14 @@ impl CallAudio for Handle {
 
     fn devices(&self) -> Result<CallDevices, DeviceError> {
         Ok(self.phone().devices.clone())
+    }
+
+    fn state(&self) -> Result<CallState, DeviceError> {
+        let phone = self.phone();
+        if phone.says_no_state {
+            return Err(refused());
+        }
+        Ok(phone.state)
     }
 
     fn begin(&self) -> Result<(), DeviceError> {
@@ -68,7 +78,7 @@ fn device(handle: i32, kind: CallDeviceKind, name: &str) -> CallDevice {
 }
 
 /// The speaker (1) and the earpiece (2) of a phone, and `more`.
-fn phone_with(more: &[CallDevice], current: Option<i32>) -> CallDevices {
+pub(super) fn phone_with(more: &[CallDevice], current: Option<i32>) -> CallDevices {
     let mut devices = vec![
         device(2, CallDeviceKind::Earpiece, "Phone 9"),
         device(1, CallDeviceKind::Speaker, "Phone 9"),
@@ -77,14 +87,16 @@ fn phone_with(more: &[CallDevice], current: Option<i32>) -> CallDevices {
     CallDevices { devices, current }
 }
 
-fn router(devices: CallDevices) -> (CallRouter, Handle) {
+pub(super) fn router(devices: CallDevices) -> (CallRouter, Handle) {
     lingering(devices, NEVER)
 }
 
-fn lingering(devices: CallDevices, linger: Duration) -> (CallRouter, Handle) {
+pub(super) fn lingering(devices: CallDevices, linger: Duration) -> (CallRouter, Handle) {
     let phone = Handle(Arc::new(Mutex::new(Phone {
         access: MicrophoneAccess::Granted,
         devices,
+        state: CallState::default(),
+        says_no_state: false,
         refuses_the_call: false,
         refuses_the_route: false,
         done: Vec::new(),
@@ -94,16 +106,21 @@ fn lingering(devices: CallDevices, linger: Duration) -> (CallRouter, Handle) {
 
 impl Handle {
     /// What was done since this was last asked.
-    fn done(&self) -> Vec<String> {
+    pub(super) fn done(&self) -> Vec<String> {
         core::mem::take(&mut self.phone().done)
     }
 
-    fn phone(&self) -> MutexGuard<'_, Phone> {
+    pub(super) fn phone(&self) -> MutexGuard<'_, Phone> {
         self.0.lock().expect("no test panics with the lock")
     }
 
+    /// The system says something else of the call from now on.
+    pub(super) fn interrupt(&self, state: CallState) {
+        self.phone().state = state;
+    }
+
     /// What was done up to and with the end of the call.
-    fn done_with_the_end(&self) -> Vec<String> {
+    pub(super) fn done_with_the_end(&self) -> Vec<String> {
         let started = Instant::now();
         while self.phone().done.last().is_none_or(|last| last != "end") {
             assert!(started.elapsed().as_secs() < 30, "the call did not end");

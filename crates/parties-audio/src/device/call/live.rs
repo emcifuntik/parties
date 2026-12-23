@@ -13,16 +13,23 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{CallAudio, DeviceError};
+use super::{CallAudio, DeviceError, StreamHealth, StreamStatus};
 
 /// How long a call nobody holds runs on: longer than it takes to open a
 /// stream again, short enough that music another application plays sounds
 /// right again soon after the user has left.
 pub(super) const CALL_LINGER: Duration = Duration::from_secs(1);
 
+/// How many times longer an interrupted call runs on after each try to open
+/// a stream. The owner of the devices tries once in
+/// [`DEVICE_POLL_INTERVAL_MS`](crate::device::DEVICE_POLL_INTERVAL_MS), which
+/// is as long as one [`CALL_LINGER`], and may be late.
+const INTERRUPTED_LINGERS: u32 = 3;
+
 #[derive(Default)]
 struct State {
-    holds: usize,
+    /// What the streams that hold the call report through.
+    holds: Vec<Arc<StreamHealth>>,
     /// When the call that nobody holds ends.
     ends_at: Option<Instant>,
     /// Whether a thread waits for that.
@@ -33,7 +40,7 @@ struct State {
 
 impl State {
     const fn runs(&self) -> bool {
-        self.holds > 0 || self.ends_at.is_some()
+        !self.holds.is_empty() || self.ends_at.is_some()
     }
 }
 
@@ -48,11 +55,23 @@ pub(super) struct Call {
 
 /// A stream's part in the call: the call runs while there is one. The
 /// stream closes before it lets go of this.
-pub struct CallHold(Arc<Call>);
+pub struct CallHold {
+    call: Arc<Call>,
+    health: Arc<StreamHealth>,
+}
+
+impl CallHold {
+    /// What the stream has to report through: an interruption of the call
+    /// breaks it there.
+    #[must_use]
+    pub const fn health(&self) -> &Arc<StreamHealth> {
+        &self.health
+    }
+}
 
 impl Drop for CallHold {
     fn drop(&mut self) {
-        self.0.release();
+        self.call.release(&self.health);
     }
 }
 
@@ -75,6 +94,28 @@ impl Call {
         self.state().runs()
     }
 
+    /// Whether a stream of the call is open, or opens.
+    pub(super) fn is_held(&self) -> bool {
+        !self.state().holds.is_empty()
+    }
+
+    /// Makes every stream of the call one that has to be opened again.
+    pub(super) fn break_streams(&self) {
+        for health in &self.state().holds {
+            health.set_status(StreamStatus::Invalidated);
+        }
+    }
+
+    /// Lets a call that nobody holds run on for longer. One that does not
+    /// run stays that way.
+    pub(super) fn outlast_an_interruption(&self) {
+        let mut state = self.state();
+        if state.ends_at.is_some() {
+            // Whoever waits for the earlier end finds this one then.
+            state.ends_at = Some(Instant::now() + self.linger * INTERRUPTED_LINGERS);
+        }
+    }
+
     /// Keeps the call running, and begins it when it does not run: `true`
     /// then.
     pub(super) fn hold(self: &Arc<Self>) -> Result<(CallHold, bool), DeviceError> {
@@ -83,16 +124,18 @@ impl Call {
         if begins {
             self.audio.begin()?;
         }
-        state.holds += 1;
+        let health = Arc::new(StreamHealth::default());
+        state.holds.push(Arc::clone(&health));
         state.ends_at = None;
         self.changed.notify_one();
-        Ok((CallHold(Arc::clone(self)), begins))
+        let call = Arc::clone(self);
+        Ok((CallHold { call, health }, begins))
     }
 
-    fn release(self: &Arc<Self>) {
+    fn release(self: &Arc<Self>, health: &Arc<StreamHealth>) {
         let mut state = self.state();
-        state.holds -= 1;
-        if state.holds > 0 {
+        state.holds.retain(|held| !Arc::ptr_eq(held, health));
+        if !state.holds.is_empty() {
             return;
         }
         if state.abandoned {
