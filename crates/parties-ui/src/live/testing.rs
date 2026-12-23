@@ -115,6 +115,20 @@ pub fn message(id: u64, author: u64, text: &str) -> ChatMessage {
     }
 }
 
+/// The record of a file that says it is a picture of `kind`, `size` bytes
+/// long, with a hash of its own.
+pub fn image(id: u64, kind: &str, size: u64) -> v2::Attachment {
+    v2::Attachment {
+        id,
+        name: format!("picture-{id}"),
+        size,
+        media_type: kind.to_owned(),
+        sha512: vec![u8::try_from(id % 251).unwrap(); 64].into(),
+        width: 0,
+        height: 0,
+    }
+}
+
 /// The window of a chat that holds `rows` and reaches the newest message.
 pub fn chat(channel: u64, rows: Vec<ChatMessage>) -> ChatData {
     ChatData {

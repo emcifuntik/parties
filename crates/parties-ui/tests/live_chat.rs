@@ -148,11 +148,15 @@ async fn text_channel(owner: &Live, name: &'static str) -> ChannelId {
         .expect("the channel is listed")
 }
 
-/// Opens a channel and waits until the window is on it.
+/// Opens a channel and waits until the window is on it. The engine opens
+/// the chat a moment later, and a file attached before that is not taken:
+/// the owner, whose window says so by what they may do there, waits for it.
 async fn open(live: &Live, channel: ChannelId) {
     live.dispatch(Command::SelectChannel(channel));
-    live.until("the channel", |state| state.chat.channel == channel)
-        .await;
+    live.until("the channel", |state| {
+        state.chat.channel == channel && (state.chat.can_moderate || !state.party.owned)
+    })
+    .await;
 }
 
 /// A server with an owner and a second member, both on the text channel
@@ -1167,12 +1171,8 @@ async fn attach(live: &Live, chosen: &Arc<Mutex<Chosen>>, paths: Vec<PathBuf>) {
     chosen.lock().unwrap().attach = paths;
     live.dispatch(Command::AttachFile);
     live.until("the uploads", |state| {
-        state.chat.uploads.len() == count
-            && state
-                .chat
-                .uploads
-                .iter()
-                .all(|upload| upload.state == Transfer::Done)
+        let uploads = &state.chat.uploads;
+        uploads.len() == count && uploads.iter().all(|upload| upload.state == Transfer::Done)
     })
     .await;
 }
