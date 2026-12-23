@@ -514,7 +514,7 @@ fn codes(shell: &Harness) -> parties_ui::model::JoinCodes {
 /// Where the panel of a new join code stands (from its top: y, width,
 /// height) when its code takes two lines, and how much taller a line
 /// makes it.
-const PANEL_OF_TWO_LINES: (f32, f32, f32) = (160.0, 340.0, 562.0);
+const PANEL_OF_TWO_LINES: (f32, f32, f32) = (160.0, 340.0, 578.0);
 const CODE_LINE: f32 = 18.0;
 
 /// A code has no groups: the panel lays it out in the code face on as many

@@ -45,7 +45,7 @@ const ROW: f32 = 48.0;
 const CODE_WIDTH: f32 = 162.0;
 const CREATOR_WIDTH: f32 = 120.0;
 const ROLE_WIDTH: f32 = 128.0;
-const EXPIRES_WIDTH: f32 = 98.0;
+const EXPIRES_WIDTH: f32 = 108.0;
 /// Width of the panel of a new code.
 const PANEL_WIDTH: f32 = 340.0;
 const FIELD: f32 = 44.0;
@@ -576,8 +576,8 @@ fn new_code_panel(
             )
             .id("new-code-hint")
             .width(FILL)
-            .min_height(32.0),
-            32.0,
+            .min_height(48.0),
+            48.0,
         )
         .gap(21.0)
         .push(

@@ -24,7 +24,7 @@ use crate::{
         metrics::PANEL_PADDING,
         motion::ListRow,
         tokens::RADIUS_CONTROL,
-        typography::{text, text_input},
+        typography::{paragraph, text, text_input},
     },
     view_model::ShellModel,
 };
@@ -70,7 +70,7 @@ impl Component for MemberList {
                     Column::new()
                         .key(format!("member-place-{}", member.user.0))
                         .width(FILL)
-                        .height(ListRow::Member.slot_height())
+                        .padding_bottom(ListRow::Member.slot_height() - ROW)
                         .clip()
                         .leaving(tokens.motion, Exit::Row(ListRow::Member))
                         .child(member_row(
@@ -173,7 +173,7 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         .id(format!("member-{}", member.user.0))
         .class("member")
         .width(FILL)
-        .height(ROW)
+        .min_height(ROW)
         .padding_horizontal(8.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
@@ -185,7 +185,9 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
             Column::new()
                 .flex(1.0)
                 .child(text(TextRole::Label, name_color, &member.name))
-                .child(text(TextRole::Caption, status_color, &member.status)),
+                // "Last seen" takes a second line in a language that says
+                // it with more letters.
+                .child(paragraph(TextRole::Caption, status_color, &member.status).max_lines(2)),
         );
     if member.speaking {
         row = row.class("speaking");

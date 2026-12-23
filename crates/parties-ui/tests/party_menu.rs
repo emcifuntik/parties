@@ -477,7 +477,7 @@ fn a_right_press_opens_the_menu_of_a_channel_under_its_row() {
     let menu = shell.bounds("channel-menu");
     assert!(close(menu.0, row.0));
     assert!(close(menu.1, row.1 + row.3 + 4.0));
-    assert_eq!((menu.2, menu.3), (200.0, 12.0 + 6.0 * 34.0 + 9.0));
+    assert_eq!((menu.2, menu.3), (212.0, 12.0 + 6.0 * 34.0 + 9.0));
     // A right press is not a click: the room was not joined.
     assert_eq!(
         shell.model.snapshot().me.room.map(|room| room.id),

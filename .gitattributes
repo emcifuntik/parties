@@ -9,3 +9,6 @@ apps/parties-release/licences/*.txt text eol=lf
 packaging/macos/** text eol=lf
 # Plain pixels, for the tray
 *.rgba binary
+# The fonts of the client, and their licence texts, which are read into the notices
+crates/parties-ui/fonts/*.ttf binary
+crates/parties-ui/fonts/*.txt text eol=lf

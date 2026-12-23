@@ -487,7 +487,7 @@ fn a_party_at_whose_address_another_server_answers_has_its_own_row() {
     // column, which ends 12 px before the button.
     assert_eq!(shell.bounds("party-2"), before);
     let (button_x, _, button_width, _) = shell.bounds("party-check-2");
-    assert_eq!(button_width, 70.0);
+    assert_eq!(button_width, 76.0);
     for line in ["party-state-2", "party-detail-2"] {
         let (x, _, width, _) = shell.bounds(line);
         assert!(
@@ -1215,12 +1215,12 @@ fn the_video_page_sits_where_the_design_draws_it() {
     // The preview is as tall as the three lists and the line next to it.
     assert_eq!(
         shell.bounds("settings-camera"),
-        (288.0, 160.0, 1140.0, 378.0)
+        (288.0, 160.0, 1140.0, 394.0)
     );
-    assert_eq!(shell.bounds("video-preview"), (316.0, 227.0, 518.0, 283.0));
+    assert_eq!(shell.bounds("video-preview"), (316.0, 227.0, 518.0, 299.0));
     assert_eq!(shell.bounds("video-camera"), (882.0, 252.0, 518.0, 44.0));
     let (x, y, width, _) = shell.bounds("settings-sharing");
-    assert_eq!((x, y, width), (288.0, 550.0, 1140.0));
+    assert_eq!((x, y, width), (288.0, 566.0, 1140.0));
     // The four codecs share the left column; the frame rate list is 160 px.
     let (x, _, _, height) = shell.bounds("video-codec-automatic");
     assert_eq!((x, height), (316.0, 44.0));

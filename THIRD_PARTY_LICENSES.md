@@ -26,5 +26,12 @@ a dependency may have is in [deny.toml](deny.toml).
 | The word list of the recovery phrase | `crates/parties-identity/src/wordlist.rs` | [BIP-39](https://github.com/bitcoin/bips/tree/master/bip-0039), the English list | MIT, Copyright (c) 2013 Marek Palatinus, Pavol Rusnak, Aaron Voisine, Sean Bowe |
 | Declarations of the NVIDIA Video Codec SDK | `crates/parties-nvcodec/bindgen/nvidia/`, `crates/parties-nvcodec/src/sys/` | NVIDIA | MIT, in `crates/parties-nvcodec/LICENSE-NVIDIA` |
 | Declarations of the AMD Advanced Media Framework | `crates/parties-amf/src/` | AMD | MIT, in `crates/parties-amf/LICENSE-AMD` |
+| The font of the interface, Inter | `crates/parties-ui/fonts/Inter.ttf` | [Inter](https://github.com/rsms/inter) | OFL-1.1, Copyright 2020 The Inter Project Authors, in `crates/parties-ui/fonts/Inter-OFL.txt` |
+| The font of codes and fingerprints, Geist Mono | `crates/parties-ui/fonts/GeistMono.ttf` | [Geist](https://github.com/vercel/geist-font) | OFL-1.1, Copyright 2024 The Geist Project Authors, in `crates/parties-ui/fonts/GeistMono-OFL.txt` |
 
-No font is in the repository or in the programs: the client draws with the fonts of the system.
+Both fonts are built into the client. Their names in the files were changed to "Parties Inter" and "Parties Geist
+Mono", by `crates/parties-ui/fonts/rename.py`, so that a font of the original name on somebody's computer is not taken
+for them. Nothing else in them was changed, and they stay under the SIL Open Font License 1.1.
+
+For the scripts they lack (Chinese, Japanese, Korean) and for emoji the client draws with the fonts of the system, which
+it does not bring.

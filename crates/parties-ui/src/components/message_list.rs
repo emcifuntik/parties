@@ -27,6 +27,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     picture::picture as pictured,
+    picture_caption::{PictureCaption, picture_caption},
     surface::{FILL, glass, scrollbar, surfaced},
 };
 use crate::{
@@ -56,7 +57,7 @@ const FILE_CARD: f32 = 340.0;
 /// before it.
 const FILE_GAP: f32 = 5.0;
 /// Width of the menu of a message.
-const MENU_WIDTH: f32 = 208.0;
+const MENU_WIDTH: f32 = 224.0;
 /// How much of a message shows while it is being sent.
 const SENDING: f32 = 0.6;
 /// The line that says who is typing.
@@ -499,26 +500,15 @@ fn image_attachment(
     }
     // Its name stands under it; what a press does is not said anywhere.
     .named_if(&called, press.is_some());
-    // The line is as wide as the picture: a long name is cut to what the
-    // size beside it leaves.
-    Column::new().spacing(6.0).child(frame).child(
-        Row::new()
-            .id(format!("attachment-{id}-caption"))
-            .width(width)
-            .spacing(6.0)
-            .align_items(Alignment::Center)
-            .child(icon(file_icon(FileKind::Image), 14.0, tokens.text_muted))
-            .child(file_name(
-                TextRole::Control,
-                tokens.text_secondary,
-                name,
-                format!("attachment-{id}-name"),
-            ))
-            .child(
-                fixed(TextRole::Caption, tokens.text_muted, &detail)
-                    .id(format!("attachment-{id}-detail")),
-            ),
-    )
+    Column::new()
+        .spacing(6.0)
+        .child(frame)
+        .child(picture_caption(PictureCaption {
+            id,
+            name: name.to_owned(),
+            detail,
+            width,
+        }))
 }
 
 /// The sign of a file, by what the file is. The message list and the

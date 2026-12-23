@@ -48,9 +48,9 @@ const FIELD: f32 = 44.0;
 /// From a field to the next label, and from a field to the line about it.
 const FIELD_GAP: f32 = 20.0;
 const HINT_GAP: f32 = 8.0;
-/// Height of the camera preview: three labelled lists and the line under
-/// them are as tall.
-const PREVIEW_HEIGHT: f32 = 3.0 * (LABEL + LABEL_GAP + FIELD) + 3.0 * FIELD_GAP + LABEL;
+/// Height of the camera preview: three labelled lists and the two lines
+/// under them are as tall.
+const PREVIEW_HEIGHT: f32 = 3.0 * (LABEL + LABEL_GAP + FIELD) + 3.0 * FIELD_GAP + 2.0 * LABEL;
 /// Width of the frame rate list next to the resolution list.
 const FRAME_RATE_WIDTH: f32 = 160.0;
 /// Height of the body of "Screen sharing defaults": its right column.
