@@ -1,0 +1,52 @@
+//! How far the files of the chat are that are being sent or saved.
+
+use parties_core::{TransferKind, TransferStatus};
+
+use super::super::super::source::{ChatData, PartyData, TransferData};
+use super::super::super::text;
+use crate::model::{FileKind, Transfer, Upload};
+
+/// How far a file is, as the window says it.
+pub(super) fn transfer_state(transfer: &TransferData) -> Transfer {
+    match &transfer.status {
+        TransferStatus::Queued
+        | TransferStatus::Preparing
+        | TransferStatus::Waiting
+        | TransferStatus::Active => Transfer::Running(transfer.percent()),
+        TransferStatus::Done => Transfer::Done,
+        TransferStatus::Failed(_) => Transfer::Failed,
+    }
+}
+
+/// The download of an attachment, when one was asked for: the last one.
+pub(in crate::live) fn download_of(data: &PartyData, attachment: u64) -> Option<&TransferData> {
+    data.transfers.values().rev().find(|transfer| {
+        transfer.kind
+            == TransferKind::Download {
+                attachment_id: attachment,
+            }
+    })
+}
+
+/// The files of the message being written.
+pub(in crate::live) fn uploads(data: &PartyData, chat: &ChatData) -> Vec<Upload> {
+    chat.uploads
+        .iter()
+        .filter_map(|id| data.transfers.get(id))
+        .map(|transfer| Upload {
+            id: transfer.id,
+            name: transfer.name.clone(),
+            // An upload has no size until its file was read.
+            size: if transfer.size == 0 {
+                String::new()
+            } else {
+                text::size(transfer.size)
+            },
+            state: transfer_state(transfer),
+            // By its name, and by what the party found in it once it has
+            // the file.
+            kind: FileKind::of(&transfer.name, &transfer.media_type),
+            picture: data.upload_pictures.get(&transfer.id).cloned(),
+        })
+        .collect()
+}

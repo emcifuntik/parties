@@ -41,7 +41,7 @@
 //! # The pictures of images
 //!
 //! Which images the window wants pictures of is a wish the driver follows
-//! ([`wanted_previews`]): the newest images of the chat on show that the
+//! ([`super::pictures::wanted_previews`]): the newest images of the chat on show that the
 //! party has a message for, and none while the window does not draw the
 //! chat or is not on the screen. Asking for a picture makes the engine
 //! fetch the file: nothing is fetched for a channel nobody looks at.
@@ -56,17 +56,16 @@ use parties_core::{ChatError, ChatMessage, Delivery, RequestError, TransferKind,
 use parties_perm::Permissions;
 use parties_proto::v2;
 
-use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Draft, Effect, WantedPreview};
-use super::super::limits::{MAX_PICKED_MENTIONS, MAX_REVEALED_IMAGES};
+use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Draft, Effect};
+use super::super::limits::MAX_PICKED_MENTIONS;
 use super::super::project::{
-    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, mention_rows,
-    preview_candidate, preview_files, reply_draft, selected_channel, shown_reactions, shown_text,
-    why_not_sent,
+    EVERYONE_TEXT, chat_permissions, composed, mention_rows, reply_draft, selected_channel,
+    shown_reactions, shown_text, why_not_sent,
 };
 use super::super::source::{ChatData, PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{ChatSeen, Drawer, MentionAsk, Picked, ViewState};
-use super::{confirm, copy, front};
+use super::{confirm, copy, front, pictures};
 use crate::commands::Command;
 use crate::l10n::sentences;
 use crate::model::{
@@ -89,7 +88,7 @@ pub fn wanted_chat(view: &ViewState, sources: &Sources) -> Option<ChatKey> {
 
 /// The chat on show with its session, and its window once the engine has
 /// opened it.
-fn shown<'a>(
+pub(super) fn shown<'a>(
     view: &ViewState,
     sources: &'a Sources,
 ) -> Option<(ChatKey, &'a SessionSource, Option<&'a ChatData>)> {
@@ -98,7 +97,7 @@ fn shown<'a>(
     Some((chat, session, session.data.chats.get(&chat.channel)))
 }
 
-fn call(chat: ChatKey, call: ChatCall) -> Effect {
+pub(super) fn call(chat: ChatKey, call: ChatCall) -> Effect {
     Effect::Chat(Box::new(ChatAsk { chat, call }))
 }
 
@@ -113,7 +112,7 @@ pub fn in_view(view: &ViewState, data: &PartyData) -> bool {
 /// Whether the chat of the party in front is what the middle of the
 /// window draws: the window is on the party, on its chat and not on its
 /// settings or a room. Whether anybody looks is another question.
-fn drawn(view: &ViewState, data: &PartyData) -> bool {
+pub(super) fn drawn(view: &ViewState, data: &PartyData) -> bool {
     view.onboarding.is_none()
         && view.party_settings.is_none()
         // A room is in the middle only while the user is in one.
@@ -121,29 +120,6 @@ fn drawn(view: &ViewState, data: &PartyData) -> bool {
         && view
             .front
             .is_some_and(|party| view.view == View::Party(PartyId(party)))
-}
-
-/// The images whose pictures the window wants: the newest images of the
-/// chat on show that a delivered message names, newest first, each file
-/// once; with "Show images in chat" off, only those the user asked to see.
-/// None while the chat is not what the window draws, or the window is not
-/// on the screen (behind another one it is): nothing is fetched for what
-/// nobody can see.
-pub fn wanted_previews(view: &ViewState, sources: &Sources) -> Vec<WantedPreview> {
-    let Some((chat, session, Some(window))) = shown(view, sources) else {
-        return Vec::new();
-    };
-    if !view.shown || !drawn(view, &session.data) {
-        return Vec::new();
-    }
-    preview_files(window, &ImagePolicy::of(sources, view, chat.party))
-        .into_iter()
-        .map(|(hash, file)| WantedPreview {
-            session: session.key,
-            hash,
-            attachment: file.clone(),
-        })
-        .collect()
 }
 
 /// Follows the chat on show after every turn: forgets what belonged to the
@@ -165,6 +141,7 @@ pub fn chat_upkeep(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
             view.enter_chat(chat);
         }
     }
+    pictures::upkeep(view, sources);
     let Some((chat, session, window)) = shown(view, sources) else {
         return Vec::new();
     };
@@ -637,6 +614,19 @@ pub(super) fn route(
     let Some(window) = window else {
         return Vec::new();
     };
+    if matches!(
+        command,
+        Command::DownloadAttachment(_)
+            | Command::CancelDownload(_)
+            | Command::ShowImage(_)
+            | Command::OpenPictureMenu(_)
+            | Command::OpenPicture(_)
+            | Command::ClosePicture
+            | Command::StepPicture(_)
+            | Command::RetryPicture
+    ) {
+        return pictures::route(view, sources, (chat, data, window), &command);
+    }
     let may = |permission| chat_permissions(data, chat.channel, now_ms).contains(permission);
     match command {
         Command::OpenMessageMenu(MessageId(message)) => {
@@ -788,60 +778,6 @@ pub(super) fn route(
             } else {
                 Vec::new()
             }
-        }
-        Command::DownloadAttachment(attachment) => {
-            let Some(file) = window
-                .messages
-                .values()
-                .flat_map(|row| &row.attachments)
-                .find(|file| file.id == attachment)
-            else {
-                return Vec::new();
-            };
-            let earlier = download_of(data, attachment);
-            // One that is under way is not asked for twice.
-            if earlier.is_some_and(|transfer| {
-                !matches!(
-                    transfer.status,
-                    TransferStatus::Done | TransferStatus::Failed(_)
-                )
-            }) {
-                return Vec::new();
-            }
-            vec![call(
-                chat,
-                ChatCall::Download {
-                    attachment: Box::new(file.clone()),
-                    again: earlier.map(|transfer| transfer.id),
-                },
-            )]
-        }
-        Command::CancelDownload(attachment) => download_of(data, attachment)
-            .filter(|transfer| transfer.status != TransferStatus::Done)
-            .map(|transfer| vec![call(chat, ChatCall::CancelTransfer(transfer.id))])
-            .unwrap_or_default(),
-        Command::ShowImage(attachment) => {
-            // An image of the chat on show that the window could show:
-            // from now on it is one of the pictures the window wants, and
-            // the driver has it fetched. Nothing is asked of the engine
-            // here.
-            let hash = window
-                .messages
-                .values()
-                .flat_map(|row| &row.attachments)
-                .find(|file| file.id == attachment)
-                .and_then(preview_candidate);
-            if let Some(hash) = hash {
-                let asked = (chat.party, hash);
-                if !view.revealed.contains(&asked) {
-                    // The one asked for longest ago gives way.
-                    if view.revealed.len() >= MAX_REVEALED_IMAGES {
-                        view.revealed.remove(0);
-                    }
-                    view.revealed.push(asked);
-                }
-            }
-            Vec::new()
         }
         _ => Vec::new(),
     }

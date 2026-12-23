@@ -12,10 +12,12 @@
 //! succeeds) is the engine's here.
 
 mod admin;
+mod appearance;
 mod chat;
 mod devices;
 mod lookup;
 mod picks;
+mod pictures;
 mod settle;
 mod updates;
 mod video;
@@ -25,13 +27,12 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
-pub use self::chat::{
-    chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, wanted_previews, written,
-};
+pub use self::chat::{chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, written};
 pub use self::devices::{
     camera_preview_changed, chosen_camera, devices_upkeep, follow_preview, video_page_in_view,
 };
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
+pub use self::pictures::{full_news, wanted_full, wanted_previews};
 pub use self::settle::{sessions_changed, settle};
 pub use self::updates::{updates_told, updates_upkeep};
 pub(super) use self::video::camera_on_show;
@@ -1752,28 +1753,20 @@ pub fn route(
         | Command::DownloadAttachment(_)
         | Command::CancelDownload(_)
         | Command::ShowImage(_)
+        | Command::OpenPictureMenu(_)
+        | Command::OpenPicture(_)
+        | Command::ClosePicture
+        | Command::StepPicture(_)
+        | Command::RetryPicture
         | Command::SetMentionQuery(_)
         | Command::MoveMention(_)
         | Command::PickMention(_)
         | Command::CloseMentions => chat::route(view, sources, command, now_ms),
-        Command::SetLight(light) => save(sources, |settings| {
-            settings.appearance.light = stored_light(light);
-        }),
-        Command::CycleLight => save(sources, |settings| {
-            let next = super::project::light_id(settings.appearance.light).next();
-            settings.appearance.light = stored_light(next);
-        }),
-        Command::SetBackdropBlur(blur) => save(sources, |settings| {
-            settings.appearance.backdrop_blur = blur;
-        }),
-        Command::SetReduceMotion(on) => save(sources, |settings| {
-            settings.appearance.reduce_motion = on;
-        }),
-        // The chat on show follows in the same turn: the projection and
-        // the wish for pictures both read the row.
-        Command::SetShowChatImages(on) => save(sources, |settings| {
-            settings.appearance.show_chat_images = on;
-        }),
+        Command::SetLight(_)
+        | Command::CycleLight
+        | Command::SetBackdropBlur(_)
+        | Command::SetReduceMotion(_)
+        | Command::SetShowChatImages(_) => appearance::route(sources, &command),
         Command::ShowSettingsPage(page) => {
             view.settings_page = page;
             Vec::new()
@@ -2072,6 +2065,8 @@ mod kept_tests;
 mod key_tests;
 #[cfg(test)]
 mod lookup_tests;
+#[cfg(test)]
+mod pictures_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
