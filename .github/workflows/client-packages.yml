@@ -1,0 +1,30 @@
+name: Client packages
+
+# Version 2 is on the branch feature/rust-rewrite, with the real file. GitHub
+# shows the button "Run workflow" only for a file on the default branch.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, such as 2.1.0 or 2.1.0-beta.1. One that is out is not built again"
+        type: string
+        required: true
+      channel:
+        description: "Channel: beta, stable, or the name of a feature"
+        type: string
+        required: true
+        default: beta
+      rollout:
+        description: "Percent of the users it is offered to. Empty: everybody, or as it is out. 0 takes it back"
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  another-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Version 2 is not on this branch: choose feature/rust-rewrite at 'Use workflow from'"
+          exit 1
