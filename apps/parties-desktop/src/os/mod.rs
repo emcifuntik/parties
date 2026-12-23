@@ -395,7 +395,7 @@ pub struct SystemOptions {
 /// The languages the user set in the system, as tags, best first.
 fn languages() -> Vec<String> {
     #[cfg(windows)]
-    return windows::win32::preferred_languages();
+    return windows::win32::languages::preferred_languages();
     #[cfg(target_os = "macos")]
     return macos::app::preferred_languages();
     #[cfg(not(any(windows, target_os = "macos")))]

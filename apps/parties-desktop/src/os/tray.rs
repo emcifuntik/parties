@@ -15,8 +15,9 @@
 //! | "Quit" | [`TrayEvent::Quit`] |
 //!
 //! The entries say what they do, not what state the user is in, so the
-//! menu never has to be told about the engine. The icon is drawn here, a
-//! plain violet disc; the icon of the executable (`build.rs`) is another.
+//! menu never has to be told about the engine. Nor does the icon: it is the
+//! mark of the title bar, as in the icon of the executable (`build.rs`).
+//! `packaging/icons/make.py` makes its pictures, as plain pixels.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -29,8 +30,28 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 use crate::l10n::msg;
 use crate::services::{ServiceError, TrayEvent};
 
-/// The side of the icon, in pixels.
-const ICON_SIDE: u32 = 32;
+/// The side of a picture in pixels, and its RGBA rows from the top.
+pub type Picture = (u32, &'static [u8]);
+
+/// The icon at every size the tray of Windows has from 100 to 300 %, the
+/// smallest first.
+const PICTURES: [Picture; 8] = [
+    (16, include_bytes!("../../res/tray/16.rgba")),
+    (20, include_bytes!("../../res/tray/20.rgba")),
+    (24, include_bytes!("../../res/tray/24.rgba")),
+    (28, include_bytes!("../../res/tray/28.rgba")),
+    (32, include_bytes!("../../res/tray/32.rgba")),
+    (36, include_bytes!("../../res/tray/36.rgba")),
+    (40, include_bytes!("../../res/tray/40.rgba")),
+    (48, include_bytes!("../../res/tray/48.rgba")),
+];
+
+/// The mark alone, for the menu bar of macOS: 18 points at two pixels to
+/// the point. The system takes the shape and gives it the colour of the bar.
+const MENU_BAR: Picture = (36, include_bytes!("../../res/tray/menu-bar.rgba"));
+
+/// The side of the icon where the system does not say which it wants.
+const USUAL_SIDE: u32 = 32;
 
 /// The ids of the entries of the menu.
 const OPEN: &str = "parties-open";
@@ -78,24 +99,28 @@ pub fn event_of(id: &str) -> Option<TrayEvent> {
     }
 }
 
-/// The picture of the icon: a disc, as RGBA rows from the top.
+/// The picture for an icon of `side` pixels, with its own side: the one of
+/// that size, or the next larger one, which the system then makes smaller.
+/// Above the largest it is the largest, which the system stretches.
 #[must_use]
-pub fn icon_pixels(side: u32) -> Vec<u8> {
-    // A violet, opaque inside the disc.
-    const COLOUR: [u8; 3] = [0x7C, 0x6C, 0xF0];
-    let centre = (side as f32 - 1.0) / 2.0;
-    let radius = side as f32 / 2.0 - 1.0;
-    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
-    for y in 0..side {
-        for x in 0..side {
-            let distance = ((x as f32 - centre).powi(2) + (y as f32 - centre).powi(2)).sqrt();
-            // One pixel of soft edge.
-            let cover = (radius + 0.5 - distance).clamp(0.0, 1.0);
-            pixels.extend_from_slice(&COLOUR);
-            pixels.push((cover * 255.0).round() as u8);
-        }
-    }
-    pixels
+pub fn picture(side: u32) -> Picture {
+    let [.., largest] = PICTURES;
+    PICTURES
+        .into_iter()
+        .find(|(own, _)| *own >= side)
+        .unwrap_or(largest)
+}
+
+/// The side the system draws the icon with, in pixels.
+#[cfg(windows)]
+fn side_in_use() -> u32 {
+    super::windows::win32::taskbar::icon_side().unwrap_or(USUAL_SIDE)
+}
+
+/// The side the system draws the icon with, in pixels.
+#[cfg(not(windows))]
+const fn side_in_use() -> u32 {
+    USUAL_SIDE
 }
 
 /// Puts the icon into the tray. Must be called on the thread that will
@@ -139,11 +164,17 @@ pub fn create(on: OnTray) -> Result<(), ServiceError> {
         }
     }));
 
-    let icon = Icon::from_rgba(icon_pixels(ICON_SIDE), ICON_SIDE, ICON_SIDE)
-        .map_err(ServiceError::failed)?;
+    let in_menu_bar = cfg!(target_os = "macos");
+    let (side, pixels) = if in_menu_bar {
+        MENU_BAR
+    } else {
+        picture(side_in_use())
+    };
+    let icon = Icon::from_rgba(pixels.to_vec(), side, side).map_err(ServiceError::failed)?;
     let tray = TrayIconBuilder::new()
         .with_tooltip(parties_ui::l10n::APP)
         .with_icon(icon)
+        .with_icon_as_template(in_menu_bar)
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()
@@ -192,19 +223,39 @@ mod tests {
         assert_eq!(event_of(""), None);
     }
 
+    /// A picture is one the tray takes, with corners that are clear.
+    fn check((side, pixels): Picture) {
+        assert_eq!(pixels.len(), (side * side * 4) as usize, "{side}");
+        let last = pixels.len() - 1;
+        for corner in [3, side as usize * 4 - 1, last - side as usize * 4 + 4, last] {
+            assert_eq!(pixels[corner], 0, "{side}: the corners are clear");
+        }
+        assert!(Icon::from_rgba(pixels.to_vec(), side, side).is_ok());
+    }
+
     #[test]
-    fn the_icon_is_a_disc_on_nothing() {
-        let pixels = icon_pixels(ICON_SIDE);
-        assert_eq!(pixels.len(), (ICON_SIDE * ICON_SIDE * 4) as usize);
-        let alpha = |x: u32, y: u32| pixels[((y * ICON_SIDE + x) * 4 + 3) as usize];
-        assert_eq!(alpha(0, 0), 0, "the corner is clear");
-        assert_eq!(alpha(ICON_SIDE - 1, ICON_SIDE - 1), 0);
-        assert_eq!(
-            alpha(ICON_SIDE / 2, ICON_SIDE / 2),
-            255,
-            "the middle is solid"
-        );
-        // The picture is one the tray takes.
-        assert!(Icon::from_rgba(pixels, ICON_SIDE, ICON_SIDE).is_ok());
+    fn the_icon_is_the_mark_on_its_square() {
+        for (side, pixels) in PICTURES {
+            check((side, pixels));
+            let has = |colour: [u8; 4]| pixels.chunks_exact(4).any(|pixel| pixel == colour);
+            assert!(has([0x8F, 0xDC, 0xFF, 0xFF]), "{side}: the square");
+            assert!(has([0x0A, 0x0A, 0x0C, 0xFF]), "{side}: the mark");
+        }
+    }
+
+    #[test]
+    fn the_menu_bar_gets_the_mark_in_one_colour() {
+        check(MENU_BAR);
+        let (_, pixels) = MENU_BAR;
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0; 3]));
+        assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] == 0xFF));
+    }
+
+    #[test]
+    fn every_scaling_gets_a_picture_that_is_large_enough() {
+        for (wanted, given) in [(0, 16), (16, 16), (20, 20), (24, 24), (32, 32), (33, 36)] {
+            assert_eq!(picture(wanted).0, given, "{wanted}");
+        }
+        assert_eq!(picture(64).0, 48, "the largest there is");
     }
 }

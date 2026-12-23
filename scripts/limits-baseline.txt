@@ -4,7 +4,7 @@
 875 0 apps/parties-desktop/src/facts.rs
 1319 0 apps/parties-desktop/src/hotkeys.rs
 855 0 apps/parties-desktop/src/instance.rs
-1397 0 apps/parties-desktop/src/os/windows/win32.rs
+1365 0 apps/parties-desktop/src/os/windows/win32.rs
 755 0 apps/parties-desktop/src/os/windows/win32/webauthn.rs
 884 0 apps/parties-desktop/src/services.rs
 1531 0 apps/parties-desktop/src/shell.rs

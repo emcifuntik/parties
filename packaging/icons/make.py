@@ -4,6 +4,7 @@ Make the icons of the client from the mark of the title bar:
 
     apps/parties-setup/res/parties.ico       Windows, 16 to 256 pixels
     apps/parties-release/res/AppIcon.icns    macOS, 16 to 1024 pixels
+    apps/parties-desktop/res/tray/*.rgba     the tray of Windows and the menu bar of macOS
 
 Requirements:
     pip install pillow
@@ -25,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 ICO = ROOT / "apps/parties-setup/res/parties.ico"
 ICNS = ROOT / "apps/parties-release/res/AppIcon.icns"
+TRAY = ROOT / "apps/parties-desktop/res/tray"
 
 # `Tokens::accent` and `Tokens::on_accent` of the light Night.
 ACCENT = "#8FDCFF"
@@ -63,28 +65,41 @@ ICNS_ARGB = ((b"ic04", 16), (b"ic05", 32))
 MAC_MARGIN = 100 / 1024
 
 
+# An icon in the tray of Windows at 100, 125, 150, 175, 200, 225, 250 and 300 %.
+TRAY_SIDES = (16, 20, 24, 28, 32, 36, 40, 48)
+
+# Two of them have a drawing on their own pixels: a picture in the tray is
+# seen all day, and the small bits of the other drawings are soft there.
+TRAY_DRAWINGS = {20: "mark-20.svg", 24: "mark-24.svg"}
+
+# The menu bar of macOS: 18 points, two pixels to the point. The mark takes
+# 16 points of them.
+MENU_BAR_SIDE = 36
+MENU_BAR_MARK = 32 / 36
+
+# The mark in its drawing: the longer side, and the middle.
+MARK_SIDE = 218
+MARK_MIDDLE = (141, 116)
+
+
 def drawing(name):
     """The paths of a drawing."""
     text = (HERE / name).read_text(encoding="utf-8")
     return "".join(re.findall(r"<path[^>]*/>", text))
 
 
-def picture(side, margin=0):
-    """The icon as a picture of `side` pixels, `margin` of them free all around."""
-    square = side - 2 * margin
-    if square <= SMALL_UP_TO:
-        place, paths = f"scale({square / 16})", drawing("mark-small.svg")
-    else:
-        # The mark takes 0.66 of the square. Its middle is at 141, 116.
-        scale = 0.66 * square / 218
-        place = f"translate({square / 2} {square / 2}) scale({scale}) translate(-141 -116)"
-        paths = drawing("mark.svg")
+def whole_mark(square, part):
+    """The mark in the middle of a square, as large as this part of it."""
+    scale = part * square / MARK_SIDE
+    x, y = (square / 2 - scale * middle for middle in MARK_MIDDLE)
+    return f'<g transform="translate({x} {y}) scale({scale})">{drawing("mark.svg")}</g>'
+
+
+def rendered(side, shapes):
+    """The shapes, given in pixels, as a picture of `side` pixels."""
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}"'
-        f' width="{side * OVERSAMPLING}" height="{side * OVERSAMPLING}">'
-        f'<g transform="translate({margin} {margin})">'
-        f'<rect width="{square}" height="{square}" rx="{square * CORNER}" fill="{ACCENT}"/>'
-        f'<g fill="{ON_ACCENT}" transform="{place}">{paths}</g></g></svg>'
+        f' width="{side * OVERSAMPLING}" height="{side * OVERSAMPLING}">{shapes}</svg>'
     )
     drawn = subprocess.run(
         ["magick", "-background", "none", "svg:-", "-depth", "8", "png32:-"],
@@ -94,6 +109,26 @@ def picture(side, margin=0):
     )
     large = Image.open(io.BytesIO(drawn.stdout)).convert("RGBA")
     return large.reduce(OVERSAMPLING)
+
+
+def picture(side, margin=0, own=None):
+    """The icon as a picture of `side` pixels, `margin` of them free all around.
+
+    `own` names a drawing made for the pixels of exactly this picture.
+    """
+    square = side - 2 * margin
+    if own:
+        mark = drawing(own)
+    elif square <= SMALL_UP_TO:
+        mark = f'<g transform="scale({square / 16})">{drawing("mark-small.svg")}</g>'
+    else:
+        mark = whole_mark(square, 0.66)
+    return rendered(
+        side,
+        f'<g transform="translate({margin} {margin})">'
+        f'<rect width="{square}" height="{square}" rx="{square * CORNER}" fill="{ACCENT}"/>'
+        f'<g fill="{ON_ACCENT}">{mark}</g></g>',
+    )
 
 
 def png(image):
@@ -168,6 +203,19 @@ def icns():
     return entry(b"icns", body)
 
 
+def tray():
+    """The pictures of the tray as rows of RGBA, which need no decoder."""
+    pictures = {str(side): picture(side, own=TRAY_DRAWINGS.get(side)) for side in TRAY_SIDES}
+    # The system reads nothing but the opacity, so all of it is black.
+    alpha = rendered(MENU_BAR_SIDE, whole_mark(MENU_BAR_SIDE, MENU_BAR_MARK)).getchannel("A")
+    black = Image.new("L", alpha.size)
+    pictures["menu-bar"] = Image.merge("RGBA", (black, black, black, alpha))
+    return pictures
+
+
 if __name__ == "__main__":
     ICO.write_bytes(ico())
     ICNS.write_bytes(icns())
+    TRAY.mkdir(parents=True, exist_ok=True)
+    for name, image in tray().items():
+        (TRAY / f"{name}.rgba").write_bytes(image.tobytes())

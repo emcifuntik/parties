@@ -3292,7 +3292,7 @@ at 200%.
 | Concern | Windows | macOS | iOS |
 |---|---|---|---|
 | Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Xcode project with a small Swift host linking the Rust static library, on the custom lurq shell |
-| Tray / status item, menus | Yes | Yes | — |
+| Tray / status item, menus | Yes. The icon is the mark on its square, in the size the taskbar draws at its scaling when the client starts | Yes. The icon is the mark alone, as a template picture: the system gives it the colour of the menu bar | — |
 | Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | The state of the keys, polled in the same way (`CGEventSource`); while another application is in front it needs the Input Monitoring permission, asked for when the user chooses push to talk or a shortcut of their own | — |
 | Deep links (`parties://`) | Registry registration | Bundle URL scheme | URL scheme and universal links |
 | Single instance | Yes; second launch forwards its link | Yes: a socket and the lock of a file | — |

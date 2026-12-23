@@ -393,8 +393,9 @@ program reads the built executable back.
 This icon and `apps/parties-release/res/AppIcon.icns` of macOS are the mark
 of the title bar: `confetti` of Phosphor Icons (MIT, named in the notices of
 section 5.4) on the accent of the light Night. `packaging/icons/make.py`
-makes both files from the drawings next to it; up to 20 pixels it takes the
-simplified one.
+makes both files from the drawings next to it, and the pictures of the tray
+(`apps/parties-desktop/res/tray`). Up to 20 pixels it takes the simplified
+one; the tray has drawings of its own for 20 and 24 pixels.
 
 ### 5.6 The macOS client
 
