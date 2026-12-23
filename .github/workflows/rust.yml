@@ -173,8 +173,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Which Depot. To raise it: the commit on the branch `main` of
-      # https://github.com/Parties-App/depot that is deployed, all 40 digits.
+      # Which Depot: the one that is deployed, or this job proves nothing about
+      # it. After every deployment put its commit here, all 40 digits. The page
+      # of the run in https://github.com/Parties-App/depot has it.
       DEPOT_COMMIT: "f0302848b1d53a142e954f7e1f07b97a96ff3c86"
       # Where the scripts look for it.
       PARTIES_DEPOT: ${{ github.workspace }}/depot
@@ -196,6 +197,13 @@ jobs:
       # With the toolchain that Depot names, which may be another one.
       - run: rustup show && rustup target add wasm32-unknown-unknown
         working-directory: depot
+      # Depot below brings the `parties-update` of its own submodule. This is the
+      # one of this commit, which it gets the next time that one is raised.
+      - name: The rules of the feed for WebAssembly
+        id: rules
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check -p parties-update --target wasm32-unknown-unknown --locked 2>&1 | tee "$RUNNER_TEMP/depot.log"
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -209,7 +217,7 @@ jobs:
         id: scripts
         run: python3 .github/scripts/test_depot.py 2>&1 | tee "$RUNNER_TEMP/depot.log"
       - name: What the tests found
-        if: ${{ failure() && steps.scripts.outcome == 'failure' }}
+        if: ${{ failure() && (steps.rules.outcome == 'failure' || steps.scripts.outcome == 'failure') }}
         run: python3 .github/scripts/annotate.py Depot "$RUNNER_TEMP/depot.log"
 
   # Three states of the dependencies for each of the four systems.

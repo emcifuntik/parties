@@ -935,7 +935,7 @@ workflow that is started by hand. `parties-update`, the rules that Depot shares 
 here and has no copy there: Depot has this repository as a submodule. The scripts of the release stay
 here too, and are tried against one commit of Depot.
 
-**Proposed and built; not deployed:**
+**Proposed, built and deployed (2026-12-23), with nothing published yet:**
 
 - A run shows who it is with the token GitHub signs for it (OIDC), so there is
   no password for uploading that could leak or has to be changed.

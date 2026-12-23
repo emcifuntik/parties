@@ -9,8 +9,8 @@ manifests, one folder for each channel. Every client looks there for updates and
 trusts, how it is set up and deployed, what it costs, how a release is taken back, and what was never tried. This
 page has only what this repository relies on.
 
-> **State 2026-12-23:** not deployed yet. The scripts of the release were tried against it in the local runtime of
-> Cloudflare.
+> **State 2026-12-23:** deployed, with nothing in it yet. The scripts of the release were tried against it in the
+> local runtime of Cloudflare only.
 
 ## 1. What the client relies on
 
@@ -44,7 +44,7 @@ What is published or deleted is seen after 15 minutes at the latest.
 |---|---|
 | The rules for names, channels and manifests (`parties-update`) | Depot is built with the same crate, out of this repository at one commit: a submodule. Raise it and deploy, before the first release that needs the new rules |
 | The file of the workflow, the environment `release`, the name of the repository | Depot believes the token of exactly that run: `GITHUB_*` in its `wrangler.toml`, and `src/rules.rs` |
-| The branches a release may be made from, `branches` in `.github/scripts/client-release.sh` | `GITHUB_BRANCHES` in its `wrangler.toml`. `test_depot.py` fails while the two differ |
+| The branches a release may be made from, `branches` in `.github/scripts/client-release.sh` | `GITHUB_BRANCHES` in its `wrangler.toml`. `test_depot.py` compares the two (section 4 says with which Depot) |
 | The release key | `RELEASE_KEY` in its `wrangler.toml` |
 
 ## 4. Trying the scripts against it
@@ -56,5 +56,7 @@ Cloudflare. It takes Depot from a checkout with its submodule, with the tools it
 PARTIES_DEPOT=<folder of the checkout> python3 .github/scripts/test_depot.py
 ```
 
-The job `depot` of `.github/workflows/rust.yml` does the same with one commit of Depot. To raise it, change
-`DEPOT_COMMIT` there.
+The job `depot` of `.github/workflows/rust.yml` does the same with one commit of Depot, `DEPOT_COMMIT` there. **Raise it
+with every deployment of Depot:** the job knows that commit alone. With an old one it stays green while the branches,
+or anything else, differ from what is deployed. The job also compiles today's `parties-update` for WebAssembly, because
+Depot brings the one of its own submodule.

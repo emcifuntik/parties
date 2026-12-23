@@ -337,7 +337,7 @@ release (`--out`): the command then refuses to go back in time. `verify`
 prints the dates.
 
 **Where the feed is.** `https://depot.parties.app/client`, served by Depot
-([17](17-depot.md), decision D-41); not deployed yet. That is the value of
+([17](17-depot.md), decision D-41); deployed on 2026-12-23, with nothing in it yet. That is the value of
 `PARTIES_UPDATE_FEED` and `--feed`. For a client it is a folder of plain files on an HTTPS server
 that answers without redirects, so any such server can hold one. A channel is a folder in it, with its manifest and its packages:
 
