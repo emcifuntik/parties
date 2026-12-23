@@ -164,10 +164,10 @@ pub(crate) struct Parking {
 /// one is decoded: a tile does not go empty whenever its still changes
 /// ([`Still`]).
 ///
-/// The live picture is lurq's `Video` node: the toolkit draws the window
-/// again when the picture has a frame it has not drawn, and takes the
-/// pixels the surface holds then. Nothing of the component is built again
-/// for a frame.
+/// The live picture is lurq's `Video` node: the toolkit draws the main
+/// window again when the picture has a frame it has not drawn, and takes the
+/// pixels the surface holds then. Nothing is built again for a frame there;
+/// the window of a popped-out stream has to ask (`pop_out::PopOutPicture`).
 pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<Element> {
     let slug = stream.source.slug();
     if let Some(live) = model.stream_surface(stream.owner, stream.source) {
