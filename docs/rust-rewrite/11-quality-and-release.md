@@ -223,7 +223,7 @@ what it does, and what has to be set up once.
 2. After a while the run asks for approval (`publish`), and its page shows what it will do, with the
    digests. The packages are its artifact `handover-packages`: try them, and approve.
 3. The packages and the manifests go into Depot. A version for `stable` or `beta` then comes onto
-   the page "Releases" too. Until the cutover that last job, `github`, probably ends red: the
+   the page "Releases" too. Until the cutover that last job, `github`, ends red: the
    updates are out before it, and its message says what to do (section 5.7).
 4. **The server comes out with it.** While the client is built, so are the packages and the image of
    the server of the same version, and after `publish` they go onto the page "Releases", under a tag
@@ -342,7 +342,7 @@ release (`--out`): the command then refuses to go back in time. `verify`
 prints the dates.
 
 **Where the feed is.** `https://depot.parties.app/client`, served by Depot
-([17](17-depot.md), decision D-41); deployed on 2026-12-23, with nothing in it yet. That is the value of
+([17](17-depot.md), decision D-41); deployed on 2026-12-23, with `2.0.0-beta.1` in it since that day. That is the value of
 `PARTIES_UPDATE_FEED` and `--feed`. For a client it is a folder of plain files on an HTTPS server
 that answers without redirects, so any such server can hold one. A channel is a folder in it, with its manifest and its packages:
 
@@ -567,7 +567,7 @@ question for the version, for a machine where the client must not run beside the
 key (section 5.7). The certificate, a Developer ID, and the
 credentials for the notarisation exist as secrets of the repository: the
 releases of 1.x are signed and notarised with them, and the workflow of section
-5.7 uses the same ones. Signing and notarising a client of 2.0 was not tried. Without
+5.7 uses the same ones. `2.0.0-beta.1` was signed and notarised with them on 2026-12-23. Without
 an identity the image has an ad hoc signature, for the sake of the channel in it. How
 such a client updates itself is in section 6.1.
 
@@ -578,8 +578,18 @@ such a client updates itself is in section 6.1.
 updates itself, and onto the page "Releases" of the repository, for people who find the project
 there. No client looks there, and nothing an updater reads is there: decision D-41.
 
-**State 2026-12-23: written, never run on GitHub, and never tried with the real certificates, the
-signing service, Apple, Depot on Cloudflare or the API of GitHub.** What was tried is below.
+**State 2026-12-23: run once, and `2.0.0-beta.1` came out of it on `beta`:** with the real certificates, the
+signing service, Apple, Depot and the page "Releases". What was fetched from Depot afterwards was good for
+`parties-release verify`, and Windows took the signature of the installer. It needed four tries:
+
+1. GitHub found no Mac with Apple silicon for one job in 15 minutes and cancelled it.
+2. The secret `PARTIES_RELEASE_KEY` did not have the whole file of the key. The packages were in Depot by then, and
+   no manifest offered them. The log said so and the page of the run did not; since then `sign-release.sh` says it there.
+3. GitHub refused the tag, as expected (below). It was pushed by hand.
+4. The page "Releases" was made.
+
+Not seen yet: a release on `stable` or for a feature, another share of the users, a taking back, a client that updates
+itself from Depot, and the server beside the client, which is newer than that run. What was tried before is below.
 
 | Job | What it does | Compiles | Secrets and permissions |
 |---|---|---|---|
@@ -775,7 +785,7 @@ out in the [document of Depot][depot] section 7, in the repository of Depot.
      `release`, and approve. What you agree to is on the page of the run.
    - When `publish` is green, the updates are out, and `https://depot.parties.app/admin` shows the
      release.
-   - The last job, `github`, probably ends red until the cutover, because GitHub does not let it make
+   - The last job, `github`, ends red until the cutover, because GitHub does not let it make
      the tag. Its message has two commands: run them in a clone of the repository, and press "Re-run
      failed jobs". Then the version is on the page "Releases" too.
    - The jobs of the server, `server-github` and `server-image`, probably end red the first time too: the
@@ -839,9 +849,9 @@ package there replaces them with it.
   written.
 - That another job can replace an artifact and cannot write an output is taken from
   the documentation of GitHub. Neither was tried.
-- Whether GitHub keeps the outputs of one leg of a matrix, a kind of Mac, when "Re-run failed jobs"
-  runs only the other one again is not known. If it does not, a digest is missing, the comparison
-  ends the run, and a new run is needed.
+- GitHub keeps the outputs of one leg of a matrix, a kind of Mac, when "Re-run failed jobs" runs only the
+  other one again. That is not in its documentation; it was so in the first release. If it changes, a digest is missing,
+  the comparison ends the run, and a new run is needed.
 - The actions are named by their version and not by their commit, as in the other
   workflows.
 

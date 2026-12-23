@@ -357,8 +357,8 @@ on 2026-12-22 and has not decided. The proposal before it was Sparkle.
 - **Authenticode and the Developer ID are those of 1.x.** The workflow
   `client-packages.yml` signs with the same certificates and secrets on both
   systems, and never in a job that compiles
-  ([11](11-quality-and-release.md) section 5.7). The workflow is written and was never
-  run: signing and notarising a 2.0 client was not tried. A client checks
+  ([11](11-quality-and-release.md) section 5.7). It did so for the first
+  time on 2026-12-23, for `2.0.0-beta.1`. A client checks
   the publisher only when its build names the one it expects: the name in the
   certificate, or on a Mac the developer team.
 - **Settings of a build.** The address of the feed and the public release
@@ -935,7 +935,7 @@ workflow that is started by hand. `parties-update`, the rules that Depot shares 
 here and has no copy there: Depot has this repository as a submodule. The scripts of the release stay
 here too, and are tried against one commit of Depot.
 
-**Proposed, built and deployed (2026-12-23), with nothing published yet:**
+**Proposed, built and deployed (2026-12-23); `2.0.0-beta.1` was the first release in it:**
 
 - A run shows who it is with the token GitHub signs for it (OIDC), so there is
   no password for uploading that could leak or has to be changed.

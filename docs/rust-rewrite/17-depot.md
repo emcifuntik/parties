@@ -9,8 +9,8 @@ manifests, one folder for each channel. Every client looks there for updates and
 trusts, how it is set up and deployed, what it costs, how a release is taken back, and what was never tried. This
 page has only what this repository relies on.
 
-> **State 2026-12-23:** deployed, with nothing in it yet. The scripts of the release were tried against it in the
-> local runtime of Cloudflare only.
+> **State 2026-12-23:** deployed, and `2.0.0-beta.1` is in it on `beta`: uploaded, published and read back by
+> the scripts of the release. Taking back, a changed share and deleting were tried in the local runtime of Cloudflare only.
 
 ## 1. What the client relies on
 
