@@ -123,7 +123,7 @@ pub(super) fn person_row(tokens: &Tokens, person: &RoomMember, is_self: bool) ->
     }
 }
 
-fn activity_color(tokens: &Tokens, activity: RoomActivity) -> Color {
+pub(super) fn activity_color(tokens: &Tokens, activity: RoomActivity) -> Color {
     match activity {
         RoomActivity::Speaking | RoomActivity::SharingScreen => tokens.accent,
         RoomActivity::Listening | RoomActivity::Muted | RoomActivity::Deafened => tokens.text_muted,

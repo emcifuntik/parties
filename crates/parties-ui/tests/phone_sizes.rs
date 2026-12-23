@@ -6,8 +6,9 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    looks::{self, SIZES, ids, safe_area},
+    looks::{self, SIZES, ids, restless, safe_area},
     phone::{Phone, SIZE},
+    room::lose,
 };
 use lurq::{
     app::{events::ScrollPhase, window::SafeAreaInsets},
@@ -15,10 +16,10 @@ use lurq::{
 };
 use parties_ui::{
     Command,
-    fixtures::{self, NIGHT_SHIFT, Pictures},
+    fixtures::{self, Pictures},
     model::{
-        Avatar, PartyId, Reconnecting, Role, RoleId, RoleKind, RoomActivity, RoomId, RoomMember,
-        ShellState, UserId,
+        Avatar, PartyId, Role, RoleId, RoleKind, RoomActivity, RoomId, RoomMember, ShellState,
+        UserId,
     },
     theme::{Tokens, tokens::RADIUS_PANEL},
 };
@@ -46,18 +47,6 @@ fn long(mut state: ShellState) -> ShellState {
         role.name = "Rechtsschutzversicherungs\u{e4}ltester".to_owned();
     }
     fixtures::with_long_names(state)
-}
-
-fn lose(phone: &mut Phone) {
-    phone.change(|state| {
-        state.reconnecting = Some(Reconnecting {
-            party_id: Some(NIGHT_SHIFT),
-            party: state.party.name.clone(),
-            attempt: 1,
-            next_try: String::new(),
-            rejoin: Some(state.voice_rooms[0].name.clone()),
-        });
-    });
 }
 
 /// Goes through every page and sheet, and hands each to `look`.
@@ -115,15 +104,6 @@ fn walk(
     look(&mut phone, "no party in front");
 }
 
-/// The texts that are cut, but for the one of the voice strip about the lost
-/// connection: the frame lets it end in an ellipsis, and the panel over the
-/// page says the same whole.
-fn cut(phone: &Phone) -> Vec<String> {
-    let mut cut = looks::cut(phone);
-    cut.retain(|text| text != "Connection lost, trying again");
-    cut
-}
-
 #[test]
 fn every_page_and_sheet_fits_its_window() {
     for size in SIZES {
@@ -149,7 +129,7 @@ fn long_names_end_in_an_ellipsis_and_nothing_else_does() {
             |phone, what| {
                 let what = format!("{what} at {size:?}");
                 looks::look(phone, &what, true);
-                for text in cut(phone) {
+                for text in looks::cut(phone) {
                     // What is not a name is shorter than any of them.
                     assert!(text.chars().count() > 30, "{what}: {text:?} is cut");
                 }
@@ -163,8 +143,6 @@ fn a_wider_typeface_has_room_on_every_page_and_sheet() {
     let size = (360, 640);
     walk(party, size, Phone::wider_texts, |phone, what| {
         looks::look(phone, what, false);
-        let cut = cut(phone);
-        assert!(cut.is_empty(), "{what}: {cut:?} is cut");
     });
 }
 
@@ -192,16 +170,6 @@ fn draft_with_roles(count: u64, size: (u32, u32)) -> Phone {
     phone.press("phone-party-more");
     phone.tap_in_sheet("phone-party-menu-code");
     phone
-}
-
-/// How many of twenty passes of a window nobody touches ask for another.
-fn restless(phone: &mut Phone) -> usize {
-    (0..20)
-        .filter(|_| {
-            phone.window.pass();
-            phone.window.tree.needs_redraw()
-        })
-        .count()
 }
 
 #[test]

@@ -23,11 +23,12 @@ use lurq::{
 
 use crate::{
     components::{control::Grouped, surface::FILL},
-    theme::{Tokens, tokens::RADIUS_PANEL},
+    theme::{Animated, Tokens, tokens::RADIUS_PANEL},
 };
 
-/// The longest list that is built whole.
+/// The longest list that is built whole, and the most tiles.
 const WHOLE: usize = 50;
+const WHOLE_TILES: usize = 60;
 /// How far above and below the view of a longer one rows are built.
 const AROUND: f32 = 256.0;
 /// How far the view goes before the rows around it are built anew: they
@@ -43,6 +44,9 @@ pub(super) struct Placed<T> {
     pub(super) item: T,
     pub(super) top: f32,
     pub(super) height: f32,
+    /// Where it begins across the list and how wide it is, if not as wide as
+    /// the list.
+    across: Option<(f32, f32)>,
 }
 
 impl<T> Placed<T> {
@@ -58,9 +62,34 @@ pub(super) fn placed<T>(items: impl IntoIterator<Item = (T, f32)>, gap: f32) -> 
     items
         .into_iter()
         .map(|(item, height)| {
-            let here = Placed { item, top, height };
+            let here = Placed {
+                item,
+                top,
+                height,
+                across: None,
+            };
             top += height + gap;
             here
+        })
+        .collect()
+}
+
+/// Puts `items`, all of one `size`, beside each other in `columns` and in rows
+/// under each other, with `gap` between them both ways.
+pub(super) fn in_columns<T>(
+    items: impl IntoIterator<Item = T>,
+    columns: usize,
+    size: (f32, f32),
+    gap: f32,
+) -> Vec<Placed<T>> {
+    let columns = columns.max(1);
+    (0..)
+        .zip(items)
+        .map(|(number, item): (usize, T)| Placed {
+            item,
+            top: (number / columns) as f32 * (size.1 + gap),
+            height: size.1,
+            across: Some(((number % columns) as f32 * (size.0 + gap), size.0)),
         })
         .collect()
 }
@@ -98,9 +127,15 @@ impl LongList {
     }
 
     /// The rows to build of `rows`, whose list begins `above` under the
-    /// start of what scrolls, in a window `window` high.
-    fn near<T>(&self, rows: &[Placed<T>], above: f32, window: f32) -> Range<usize> {
-        if rows.len() <= WHOLE {
+    /// start of what scrolls, in a window `window` high. Up to `whole` are
+    /// all built.
+    fn near<T>(
+        &self,
+        rows: &[Placed<T>],
+        whole: usize,
+        (above, window): (f32, f32),
+    ) -> Range<usize> {
+        if rows.len() <= whole {
             return 0..rows.len();
         }
         self.moved.get();
@@ -155,21 +190,66 @@ impl LongList {
         &self,
         kept: Option<usize>,
         rows: &[Placed<T>],
-        (above, window): (f32, f32),
+        around: (f32, f32),
         is_stop: impl Fn(&T) -> bool,
         draw: impl Fn(&T, usize) -> (String, Element),
     ) -> Column {
-        let near = self.near(rows, above, window);
-        let mut stack = Stack::new().width(FILL).height(height(rows));
+        let near = self.near(rows, WHOLE, around);
+        let is_built = |index| near.contains(&index) || kept == Some(index);
+        let stack = Stack::new();
+        self.build(stack, rows, around.0, is_built, is_stop, |row, stop| {
+            let (key, element) = draw(&row.item, stop);
+            Column::new()
+                .key(key)
+                .absolute(0.0, row.top, FILL, row.height)
+                .child(element)
+                .into()
+        })
+    }
+
+    /// [`Self::list`] of tiles from [`in_columns`]. While all of them are
+    /// built ([`Self::all_tiles`]) one that is taken away leaves in its own
+    /// way: `draw` gives it one.
+    pub(super) fn tiles<T>(
+        &self,
+        tiles: &[Placed<T>],
+        around: (f32, f32),
+        is_stop: impl Fn(&T) -> bool,
+        draw: impl Fn(&T, usize) -> (String, Stack),
+    ) -> Column {
+        let near = self.near(tiles, WHOLE_TILES, around);
+        let is_built = |index| near.contains(&index);
+        let stack = Stack::new().keeps_leaving();
+        self.build(stack, tiles, around.0, is_built, is_stop, |place, stop| {
+            let (key, tile) = draw(&place.item, stop);
+            let (left, width) = place.across.unwrap_or_default();
+            tile.key(key)
+                .absolute(left, place.top, width, place.height)
+                .into()
+        })
+    }
+
+    /// Whether `count` tiles are all built, wherever the view is.
+    pub(super) const fn all_tiles(count: usize) -> bool {
+        count <= WHOLE_TILES
+    }
+
+    /// Fills `stack` with those of `rows` that are built, as `draw` makes them
+    /// from the row and the number of the stop it is.
+    fn build<T>(
+        &self,
+        stack: Stack,
+        rows: &[Placed<T>],
+        above: f32,
+        is_built: impl Fn(usize) -> bool,
+        is_stop: impl Fn(&T) -> bool,
+        draw: impl Fn(&Placed<T>, usize) -> Element,
+    ) -> Column {
+        let mut stack = stack.width(FILL).height(height(rows));
         let mut tops = Vec::new();
         for (index, row) in rows.iter().enumerate() {
-            if near.contains(&index) || kept == Some(index) {
-                let (key, element) = draw(&row.item, tops.len());
-                let place = Column::new()
-                    .key(key)
-                    .absolute(0.0, row.top, FILL, row.height)
-                    .child(element);
-                stack = stack.child(place);
+            if is_built(index) {
+                stack = stack.child(draw(row, tops.len()));
             }
             if is_stop(&row.item) {
                 tops.push(above + row.top);
@@ -261,5 +341,22 @@ mod tests {
         assert_eq!(tops, [0.0, 50.0, 96.0]);
         assert_eq!(height(&rows), 128.0);
         assert_eq!(height::<()>(&[]), 0.0);
+    }
+
+    #[test]
+    fn tiles_stand_beside_each_other_and_the_last_row_is_not_stretched() {
+        let tiles = in_columns(1..=5, 3, (100.0, 112.0), 12.0);
+        let places: Vec<_> = tiles.iter().map(|tile| (tile.across, tile.top)).collect();
+        assert_eq!(
+            places,
+            [
+                (Some((0.0, 100.0)), 0.0),
+                (Some((112.0, 100.0)), 0.0),
+                (Some((224.0, 100.0)), 0.0),
+                (Some((0.0, 100.0)), 124.0),
+                (Some((112.0, 100.0)), 124.0),
+            ]
+        );
+        assert_eq!(height(&tiles), 236.0);
     }
 }

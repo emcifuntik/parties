@@ -84,6 +84,11 @@ pub(super) fn able(
     if is_able {
         button.on_click(act)
     } else {
-        button.opacity(INERT).off()
+        deaf(button)
     }
+}
+
+/// `button` as it is while it can do nothing.
+pub(super) fn deaf(button: Button) -> Button {
+    button.class("dim").opacity(INERT).off()
 }

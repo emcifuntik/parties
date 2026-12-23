@@ -320,33 +320,58 @@ pub fn nodes(tree: &Tree) -> Vec<Node> {
 /// The texts of `tree` that lost their end to an ellipsis, by their places
 /// in `nodes`: what is painted says so, whichever way a view cuts.
 pub fn cut_short(tree: &Tree, nodes: &[Node]) -> Vec<usize> {
+    let is_cut = |whole: &str, text: &str| {
+        let start = text.strip_suffix('\u{2026}');
+        // A text that ends in an ellipsis by itself is whole.
+        whole != text && start.is_some_and(|start| whole.starts_with(start.trim_end()))
+    };
+    painted_as(tree, nodes, is_cut)
+}
+
+/// The texts of `tree` that are painted, whole or cut short, by their places
+/// in `nodes`.
+fn painted(tree: &Tree, nodes: &[Node]) -> Vec<usize> {
+    painted_as(tree, nodes, |_, _| true)
+}
+
+/// The texts of which `is_meant` says so of the whole and of what is painted
+/// of it.
+fn painted_as(tree: &Tree, nodes: &[Node], is_meant: impl Fn(&str, &str) -> bool) -> Vec<usize> {
     let Some(layout) = tree.last_layout() else {
         return Vec::new();
     };
-    let mut cut = Vec::new();
+    let mut found = Vec::new();
     for quad in tree.resolve_quads(layout) {
         let QuadContent::Text { text, .. } = &quad.content else {
             continue;
         };
-        let Some(start) = text.strip_suffix('\u{2026}') else {
-            continue;
-        };
-        cut.extend(nodes.iter().position(|node| {
+        found.extend(nodes.iter().position(|node| {
             node.is_text()
                 && !node.excerpt
                 && (node.rect.x - quad.x).abs() < 1.0
                 && (node.rect.y - quad.y).abs() < 1.0
-                && node.text.as_deref().is_some_and(|whole| {
-                    // A text that ends in an ellipsis by itself is whole.
-                    whole != text && whole.starts_with(start.trim_end())
-                })
+                && node
+                    .text
+                    .as_deref()
+                    .is_some_and(|whole| is_meant(whole, text))
         }));
     }
-    cut
+    found
 }
 
 /// What is wrong with the layout of `tree`, one line each.
 pub fn audit(tree: &Tree, long: bool) -> Vec<String> {
+    audit_but(tree, long, &[])
+}
+
+/// [`audit`] for who asks [`cut_short`] as well: whether a text is cut is
+/// guessed only of those that are not painted, as those a page has to be
+/// scrolled for.
+pub fn audit_unseen(tree: &Tree, long: bool) -> Vec<String> {
+    audit_but(tree, long, &painted(tree, &nodes(tree)))
+}
+
+fn audit_but(tree: &Tree, long: bool, seen: &[usize]) -> Vec<String> {
     let nodes = nodes(tree);
     let Some(layout) = tree.last_layout() else {
         return vec!["the window is not laid out".to_owned()];
@@ -422,6 +447,7 @@ pub fn audit(tree: &Tree, long: bool) -> Vec<String> {
             // Names of 64 characters end in an ellipsis wherever they
             // stand: with them the other rules are what is asked.
             if !long
+                && !seen.contains(&index)
                 && count >= MIN_JUDGED_CHARACTERS
                 && judgeable(text)
                 && !node.excerpt

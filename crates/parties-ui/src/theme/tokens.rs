@@ -227,6 +227,8 @@ pub struct Tokens {
     pub crop_backdrop: Color,
     pub crop_dim: Color,
     pub crop_ring: Color,
+    /// Around a stream that fills a phone.
+    pub behind_video: Color,
 
     // Lines.
     pub hairline: Color,
@@ -375,6 +377,7 @@ impl Tokens {
             crop_backdrop: rgba(0x080B_0FFF),
             crop_dim: rgba(0x0507_0A8C),
             crop_ring: rgba(0xFFFF_FFF2),
+            behind_video: rgba(0x0000_00FF),
 
             hairline: rgba(0xFFFF_FF14),
             divider: rgba(0xFFFF_FF24),

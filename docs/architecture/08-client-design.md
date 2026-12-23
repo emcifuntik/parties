@@ -1136,7 +1136,7 @@ viewer's. It also showed:
   cropped it to the tile; the viewer's view showed it whole. Fixed: a
   tile draws the whole picture, as large as fits, with the fill of the
   tile around it, by the one rule the stream view has too
-  (`stream_view::stream_picture`); a picture in the proportions of its
+  (`stream_picture::stream_picture`); a picture in the proportions of its
   tile fills it as before. Not seen in a window since.
 - The line beside "Share audio" in the share dialog, which says whose
   sound goes out and offers no choice (section 6.4), was drawn as the
@@ -2068,6 +2068,14 @@ chosen tab and the pages of each, is view state of its root. One module,
 directions; no page sends `ShowView`, `ShowRoom` or `ShowChat` on its own.
 What a phone draws is in `docs/design/specs/phone-frame.md`. The example
 `phone_shell` opens it on fixture data and takes its pictures.
+
+The voice room of a phone, with its streams and a stream that fills the
+phone, is in `docs/design/specs/phone-room.md`. It draws the same state as
+the room of the desktop: the picture of a stream has one home,
+`components/stream_picture.rs`, and whether it fills the window is
+`StreamView::fullscreen` on both. That a phone was turned is read off the
+size of its window (`phone/turning.rs`), and changes that state by the
+command the button sends.
 
 What the platform under the window can do is no part of the state. Whether a
 copied text reaches a clipboard is `ShellModel::copies_texts`: the live core

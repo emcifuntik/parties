@@ -25,7 +25,8 @@
 //!   [`file_name`]: the name of a file where it is too long for its place.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`stream_view`]: the same panel while a
-//!   stream is watched. [`pop_out`]: what the window of a stream that was
+//!   stream is watched. [`stream_picture`]: the picture of a stream, live
+//!   or a still. [`pop_out`]: what the window of a stream that was
 //!   popped out draws.
 //! - [`diagnostics`]: the diagnostics card of a stream and of a share of
 //!   the user, and the overlay that shows the session as a whole.
@@ -100,6 +101,7 @@ pub mod settings_video;
 pub mod settings_voice;
 pub mod share_picker;
 pub mod shell;
+pub(crate) mod stream_picture;
 pub mod stream_view;
 pub mod surface;
 pub mod title_bar;
@@ -328,6 +330,12 @@ impl<L: PartialEq, K: Eq + Hash> Arrivals<L, K> {
                 first
             }
         }
+    }
+
+    /// The next list is drawn for the first time, whichever it is: this one
+    /// goes out of sight, and stands still when it is seen again.
+    pub(crate) fn forget(&self) {
+        *self.opened.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 

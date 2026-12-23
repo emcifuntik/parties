@@ -18,12 +18,13 @@ use lurq::{
 };
 
 use super::{
+    own_room::{can_fill, is_filled},
     places::{self, Place, Shown, Tab},
     shows::Shows,
 };
 use crate::{
     commands::Command,
-    model::{ChannelId, PartyId},
+    model::{ChannelId, Layer, PartyId},
     view_model::{KeyOutcome, ShellModel},
 };
 
@@ -199,14 +200,23 @@ impl Navigation {
         // higher of the two.
         let seen = Shows::of(&self.model)
             .map(|shows| shows.top_layer())
-            .or_else(|| state.layers().into_iter().find(|layer| place.shows(*layer)));
+            .or_else(|| {
+                let mut layers = state.layers().into_iter();
+                layers.find(|layer| place.shows(*layer) && self.is_seen(*layer))
+            });
         seen.is_some_and(|layer| self.model.leave(&state, layer) != KeyOutcome::Nothing)
+    }
+
+    /// Whether `layer` is drawn on a page that shows it: a watched stream is
+    /// not once its party is lost, or who shared it has left.
+    fn is_seen(&self, layer: Layer) -> bool {
+        !matches!(layer, Layer::Stream | Layer::Fullscreen) || can_fill(&self.model)
     }
 
     fn leave_page(&self) -> bool {
         // The first run and a stream on the whole screen are drawn in place
         // of the pages: nobody would see one go.
-        if self.model.onboarding_shown() || self.model.stream_fullscreen() {
+        if self.model.onboarding_shown() || is_filled(&self.model) {
             return false;
         }
         if self.close_page() {

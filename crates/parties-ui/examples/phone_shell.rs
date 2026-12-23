@@ -18,11 +18,15 @@
 //!   under it, `muted` the same with the microphone off, `no-room` the rooms
 //!   to go into, `connection-lost` a party that was lost, `party-menu`,
 //!   `join-code`, `join-code-made` and `question` the sheets, `notice` a
-//!   short notice.
+//!   short notice. `room-stream` is the room with streams nobody watches,
+//!   `room-watching` with one that is watched, `watching-filled` that one
+//!   over the whole phone, and `watching-turned` the same after the window
+//!   was turned on its side.
 //! - `--size <width>x<height>`: the window in logical pixels (390x844 when
 //!   omitted).
 //! - `--safe-area <top>x<bottom>`: what the system covers at the upper and
-//!   the lower edge (47x34 when omitted).
+//!   the lower edge (47x34 when omitted). On its side the phone keeps the
+//!   upper one at both sides.
 //!
 //! The mouse is a finger ([`App::emulate`]). A picture is in physical
 //! pixels, and its corners are square.
@@ -35,16 +39,23 @@ use std::{
 
 use lurq::{
     app::{
-        App, Device, Tree, component::Component, ctx::Ctx, events::MouseButton,
-        window::SafeAreaInsets, winit_shell::WinitWindow,
+        App, Device, Tree,
+        component::Component,
+        ctx::Ctx,
+        events::MouseButton,
+        window::{SafeAreaInsets, WindowHandle},
+        winit_shell::WinitWindow,
     },
+    images::StreamingImage,
     node::Element,
 };
 use parties_ui::{
     Command, PhoneShell, ShellModel,
     fixtures::{self, Pictures},
-    model::{Confirm, Prompt, Reconnecting, ShellState},
-    theme, window,
+    model::{Confirm, Prompt, Reconnecting, ShellState, StreamSource, UserId},
+    theme,
+    view_model::StreamSurface,
+    window,
 };
 
 /// Shared with the example of the desktop.
@@ -56,7 +67,8 @@ use capture::{CAPTURE_POLL, Capture, WindowSlot, center};
 /// A run that takes pictures ends after this, whatever it has. A picture
 /// takes about 2 seconds: 1.2 of them are waits ([`CAPTURE_POLL`] before the
 /// press of its tab, then `CAPTURE_AFTER` and `CAPTURE_SETTLE`), the rest is
-/// the drawing and the file. The fourteen views take 28 seconds that way.
+/// the drawing and the file. The eighteen views take 36 seconds that way, and
+/// one more press in one of them a tenth of a second.
 const LIMIT: Duration = Duration::from_secs(45);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,10 +87,14 @@ enum View {
     NoRoom,
     Question,
     Notice,
+    RoomStream,
+    RoomWatching,
+    WatchingFilled,
+    WatchingTurned,
 }
 
 impl View {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 18] = [
         Self::Parties,
         Self::NoParties,
         Self::Party,
@@ -93,6 +109,10 @@ impl View {
         Self::NoRoom,
         Self::Question,
         Self::Notice,
+        Self::RoomStream,
+        Self::RoomWatching,
+        Self::WatchingFilled,
+        Self::WatchingTurned,
     ];
 
     const fn name(self) -> &'static str {
@@ -111,6 +131,10 @@ impl View {
             Self::NoRoom => "no-room",
             Self::Question => "question",
             Self::Notice => "notice",
+            Self::RoomStream => "room-stream",
+            Self::RoomWatching => "room-watching",
+            Self::WatchingFilled => "watching-filled",
+            Self::WatchingTurned => "watching-turned",
         }
     }
 
@@ -126,6 +150,16 @@ impl View {
         // With every row the menu can have: an owner cannot leave.
         state.party.owned = false;
         match self {
+            Self::Room => state
+                .voice_rooms
+                .iter_mut()
+                .for_each(|room| room.streams.clear()),
+            Self::RoomStream => return fixtures::glass_stream_previews(pictures),
+            Self::RoomWatching | Self::WatchingFilled | Self::WatchingTurned => {
+                let mut state = fixtures::glass_stream_previews(pictures);
+                state.stream_view = fixtures::glass_stream_camera(pictures).stream_view;
+                return state;
+            }
             Self::PartyMenu => return after(state, &[Command::TogglePartyMenu]),
             Self::JoinCode => return after(state, &[Command::CreatePartyJoinCode]),
             Self::JoinCodeMade => {
@@ -152,19 +186,80 @@ impl View {
                 state.toasts = fixtures::glass_notices(pictures).toasts;
                 state.toasts.truncate(1);
             }
-            Self::Parties | Self::NoParties | Self::Party | Self::Room | Self::Chat | Self::You => {
-            }
+            Self::Parties | Self::NoParties | Self::Party | Self::Chat | Self::You => {}
         }
         state
     }
 
-    /// The tab that is pressed to get there from the page the state opens.
-    const fn tab(self) -> Option<&'static str> {
+    /// What is pressed, one after another, to get there from the page the
+    /// state opens.
+    const fn presses(self) -> &'static [&'static str] {
         match self {
-            Self::Room | Self::NoRoom => Some("phone-tab-room"),
-            Self::Chat => Some("phone-tab-chat"),
-            Self::You => Some("phone-tab-you"),
-            _ => None,
+            Self::Room
+            | Self::NoRoom
+            | Self::RoomStream
+            | Self::RoomWatching
+            | Self::WatchingTurned => &["phone-tab-room"],
+            Self::WatchingFilled => &["phone-tab-room", "phone-stream-fill"],
+            Self::Chat => &["phone-tab-chat"],
+            Self::You => &["phone-tab-you"],
+            _ => &[],
+        }
+    }
+
+    /// Whether the phone is turned on its side once it is there.
+    const fn is_turned(self) -> bool {
+        matches!(self, Self::WatchingTurned)
+    }
+}
+
+/// What the watched screen shows: a picture as a decoder gives the window
+/// one, lighter from the left to the right.
+fn live_picture() -> StreamSurface {
+    let (width, height) = (320_u32, 180_u32);
+    let line = (0..width).map(|x| (40 + x / 2) as u8).collect::<Vec<_>>();
+    let mut picture = line.repeat(height as usize);
+    // Its colours, which are none.
+    picture.resize(picture.len() * 3 / 2, 128);
+    StreamSurface {
+        owner: UserId(4),
+        source: StreamSource::Screen,
+        image: StreamingImage::new_nv12(picture, width, height).image_data(),
+    }
+}
+
+/// The phone in the hand: its size and what the system covers, upright.
+#[derive(Clone, Copy)]
+struct Held {
+    size: (f32, f32),
+    safe_area: (f32, f32),
+}
+
+impl Held {
+    fn safe_area(self) -> SafeAreaInsets {
+        SafeAreaInsets {
+            top: self.safe_area.0,
+            bottom: self.safe_area.1,
+            ..SafeAreaInsets::default()
+        }
+    }
+
+    /// Turns the window upright or on its side.
+    fn turn(self, tree: &Tree, window: &WindowHandle, is_turned: bool) {
+        let scale = tree.scale_factor();
+        let (width, height) = (self.size.0 * scale, self.size.1 * scale);
+        let upright = self.safe_area();
+        if is_turned {
+            window.resize(height as u32, width as u32);
+            tree.window().set_safe_area(SafeAreaInsets {
+                left: upright.top,
+                right: upright.top,
+                top: 0.0,
+                ..upright
+            });
+        } else {
+            window.resize(width as u32, height as u32);
+            tree.window().set_safe_area(upright);
         }
     }
 }
@@ -218,21 +313,23 @@ fn press(tree: &mut Tree, id: &str) -> bool {
 enum Step {
     /// The view of this number is to be opened.
     Open(usize),
-    /// Its state is in the window; its tab is to be pressed.
-    Press(usize, Instant),
+    /// Its state is in the window, and so many of its presses were made, the
+    /// last at this time.
+    Press(usize, usize, Instant),
     /// Its picture is being taken.
     Take(usize, Capture),
     Done,
 }
 
 /// Goes through the views and takes a picture of each, from the loop's
-/// tick.
+/// tick. Without a folder it opens the first and stays there.
 struct Walk {
     views: Vec<View>,
     pictures: Pictures,
     model: ShellModel,
     window: WindowSlot,
-    folder: PathBuf,
+    held: Held,
+    folder: Option<PathBuf>,
     written: Arc<Mutex<Vec<&'static str>>>,
     step: Step,
 }
@@ -251,23 +348,36 @@ impl Walk {
                     window.close();
                     return;
                 };
+                // The view before may have turned it.
+                if number > 0 && self.views[number - 1].is_turned() {
+                    self.held.turn(tree, &window, false);
+                }
                 self.model.apply(view.state(&self.pictures));
                 tree.request_redraw();
-                self.step = Step::Press(number, Instant::now());
+                self.step = Step::Press(number, 0, Instant::now());
             }
-            Step::Press(number, since) => {
+            Step::Press(number, pressed, since) => {
                 // The state is drawn before anything of it is pressed.
                 if since.elapsed() < CAPTURE_POLL {
                     return;
                 }
-                let (number, view) = (*number, self.views[*number]);
-                if view.tab().is_some_and(|tab| !press(tree, tab)) {
-                    eprintln!("{}: its tab is not in the window", view.name());
-                    self.step = Step::Open(number + 1);
+                let (number, pressed, view) = (*number, *pressed, self.views[*number]);
+                if let Some(id) = view.presses().get(pressed) {
+                    self.step = if press(tree, id) {
+                        Step::Press(number, pressed + 1, Instant::now())
+                    } else {
+                        eprintln!("{}: {id} is not in the window", view.name());
+                        Step::Open(number + 1)
+                    };
                     return;
                 }
-                let path = self.folder.join(format!("{}.png", view.name()));
-                self.step = Step::Take(number, Capture::new(path));
+                if view.is_turned() {
+                    self.held.turn(tree, &window, true);
+                }
+                self.step = self.folder.as_ref().map_or(Step::Done, |folder| {
+                    let path = folder.join(format!("{}.png", view.name()));
+                    Step::Take(number, Capture::new(path))
+                });
             }
             Step::Take(number, capture) => {
                 if capture.poll(&window, || {}) {
@@ -305,8 +415,7 @@ fn end_in_time(written: Arc<Mutex<Vec<&'static str>>>) {
 struct Options {
     capture: Option<PathBuf>,
     view: Option<View>,
-    size: (f32, f32),
-    safe_area: (f32, f32),
+    held: Held,
     position: (i32, i32),
 }
 
@@ -326,8 +435,10 @@ fn parse_options() -> Options {
     let mut options = Options {
         capture: None,
         view: None,
-        size: phone.size,
-        safe_area: (phone.safe_area.top, phone.safe_area.bottom),
+        held: Held {
+            size: phone.size,
+            safe_area: (phone.safe_area.top, phone.safe_area.bottom),
+        },
         position: (0, 0),
     };
     let mut args = std::env::args().skip(1);
@@ -342,11 +453,11 @@ fn parse_options() -> Options {
                 options.view = view.or_else(|| usage(&format!("unknown view {value}")));
             }
             "--size" => {
-                options.size = capture::pair(&value, 'x')
+                options.held.size = capture::pair(&value, 'x')
                     .unwrap_or_else(|| usage("--size takes <width>x<height>"));
             }
             "--safe-area" => {
-                options.safe_area = capture::pair(&value, 'x')
+                options.held.safe_area = capture::pair(&value, 'x')
                     .unwrap_or_else(|| usage("--safe-area takes <top>x<bottom>"));
             }
             "--position" => {
@@ -373,18 +484,15 @@ fn main() {
 
     let mut app = App::new();
     theme::install_for_phone(&mut app);
-    let safe_area = SafeAreaInsets {
-        top: options.safe_area.0,
-        bottom: options.safe_area.1,
-        ..SafeAreaInsets::default()
-    };
+    let safe_area = options.held.safe_area();
     app.emulate(Device {
-        size: options.size,
+        size: options.held.size,
         ..Device::phone().with_safe_area(safe_area)
     });
     let mut tree = window::tree();
     tree.window().set_safe_area(safe_area);
     let model = ShellModel::new(views[0].state(&pictures));
+    model.set_stream_surfaces(vec![live_picture()]);
     let slot = WindowSlot::default();
     tree.mount_root::<Harness>(
         &mut app,
@@ -393,33 +501,30 @@ fn main() {
             window: slot.clone(),
         },
     );
-    let size = (options.size.0 as u32, options.size.1 as u32);
+    let size = (options.held.size.0 as u32, options.held.size.1 as u32);
     window::open_complete(&mut tree, &mut app, Some(size));
-    if options.capture.is_none()
-        && let Some(tab) = views[0].tab()
-    {
-        press(&mut tree, tab);
-    }
 
-    let mut shell = WinitWindow::new(app, tree)
+    let shell = WinitWindow::new(app, tree)
         .with_title("Parties")
         .with_size(size.0, size.1)
         .with_decorations(false)
         .with_position(options.position.0, options.position.1)
         .with_start_without_focus(true);
-    if let Some(folder) = options.capture {
-        let written = Arc::default();
+    let written = Arc::default();
+    if options.capture.is_some() {
         end_in_time(Arc::clone(&written));
-        let mut walk = Walk {
-            views,
-            pictures,
-            model,
-            window: slot,
-            folder,
-            written,
-            step: Step::Open(0),
-        };
-        shell = shell.on_tick(move |tree, _since_last| walk.tick(tree));
     }
-    shell.run();
+    let mut walk = Walk {
+        views,
+        pictures,
+        model,
+        window: slot,
+        held: options.held,
+        folder: options.capture,
+        written,
+        step: Step::Open(0),
+    };
+    shell
+        .on_tick(move |tree, _since_last| walk.tick(tree))
+        .run();
 }

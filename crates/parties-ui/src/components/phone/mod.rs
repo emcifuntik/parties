@@ -9,8 +9,15 @@
 //!   state in step.
 //! - [`navigation`]: where the phone is, and the one "back".
 //! - [`pages`]: the heads of the pages and the stacks they lie in.
-//! - [`parties`], [`party`], [`no_room`]: what the pages show, and
+//! - [`parties`], [`party`], [`room`], [`no_room`]: what the pages show, and
 //!   [`connection_lost`], which stands over those of a lost party.
+//! - [`stage`], [`tiles`]: the streams and the people of the room, which
+//!   [`own_room`] finds in the state, and [`controls`], which stand under
+//!   them in the place of the strip.
+//! - [`filled`], [`speaker`]: a stream that has the phone for itself.
+//!   [`turning`] says when a phone that is turned gives it that.
+//!   [`over_picture`], [`camera_inset`]: what lies on a picture, there and on
+//!   the stage.
 //! - [`panel`], [`rows`], [`long_list`]: what that is made from.
 //! - [`tabs`], [`voice_strip`]: the two bars at the lower edge.
 //! - [`sheets`], [`notices`]: what lies over the pages. [`shows`] says what
@@ -23,14 +30,19 @@
 //! is covered and hears an event "back"; both are the toolkit's.
 
 mod buttons;
+mod camera_inset;
 mod connection_lost;
+mod controls;
 mod field;
+mod filled;
 mod frame;
 mod join_code;
 mod long_list;
 mod navigation;
 mod no_room;
 mod notices;
+mod over_picture;
+mod own_room;
 mod pages;
 mod panel;
 mod parties;
@@ -38,14 +50,22 @@ mod party;
 mod party_menu;
 mod places;
 mod question;
+mod room;
 mod rows;
 mod sheet_parts;
 mod sheets;
 mod shows;
+mod speaker;
+mod stage;
 mod tabs;
+mod tiles;
+mod turning;
 mod voice_strip;
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    Mutex, PoisonError,
+    atomic::{AtomicU32, Ordering},
+};
 
 use lurq::{
     app::{
@@ -58,17 +78,21 @@ use lurq::{
 };
 
 use self::{
+    controls::{Controls, held_line},
+    filled::PhoneStream,
     frame::{BAR_HEIGHT, Frame, GAP, MARGIN},
     navigation::Navigation,
     notices::Notices,
+    own_room::is_filled,
     places::Place,
     sheets::Sheets,
     tabs::TabBar,
+    turning::Turning,
     voice_strip::VoiceStrip,
 };
 use super::{
     surface::FILL,
-    swapped_as,
+    swapped_as, tokens,
     window_root::{LetGo, WindowLook, backdrop},
 };
 use crate::{theme::Enter, view_model::ShellModel};
@@ -79,7 +103,32 @@ use crate::{theme::Enter, view_model::ShellModel};
 pub struct PhoneShell {
     look: WindowLook,
     navigation: Navigation,
+    ways: Ways,
 }
+
+/// How what has the window came to it.
+#[derive(Default)]
+struct Ways(Mutex<Option<(&'static str, Enter)>>);
+
+impl Ways {
+    /// How `view` comes in over what was there before it: a stream that fills
+    /// the phone, or goes back to its room, fades where it is. The answer is
+    /// the same until another view is there.
+    fn enter(&self, view: &'static str) -> Enter {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let enter = match *last {
+            Some((before, enter)) if before == view => enter,
+            Some((STREAM, _)) => Enter::Fade,
+            _ if view == STREAM => Enter::Fade,
+            _ => Enter::View,
+        };
+        *last = Some((view, enter));
+        enter
+    }
+}
+
+/// The key of the view that is a stream alone.
+const STREAM: &str = "stream";
 
 impl Component for PhoneShell {
     type Props = ShellModel;
@@ -90,6 +139,7 @@ impl Component for PhoneShell {
         Self {
             look: WindowLook::new(),
             navigation,
+            ways: Ways::default(),
         }
     }
 
@@ -103,15 +153,23 @@ impl Component for PhoneShell {
         let steps = ctx.mount::<InStep>(navigation.clone());
 
         // The first run and a stream on the whole screen have no tabs and no
-        // strip: they take the place of all of it.
-        let (key, id, view): (&str, &str, Element) = if model.onboarding_shown() {
-            ("first-run", "phone-onboarding", whole_window())
-        } else if model.stream_fullscreen() {
-            ("stream", "phone-stream", whole_window())
+        // strip: they take the place of all of it. Behind a stream the pages
+        // are kept as they are, each with its scroll, and are not drawn.
+        let (first_run, fills) = (model.onboarding_shown(), is_filled(&model));
+        let pages = if first_run {
+            Element::new()
         } else {
-            ("frame", "phone-frame", self.pages(ctx, &frame))
+            ctx.mount_keyed_offstage::<Pages>("pages", navigation.clone(), !fills)
         };
-        let view = swapped_as(tokens.motion, (key, id), Enter::View, view);
+        let (key, id, view): (&'static str, &str, Element) = if first_run {
+            ("first-run", "phone-onboarding", whole_window())
+        } else if fills {
+            let stream = ctx.mount::<PhoneStream>(model.clone());
+            (STREAM, "phone-stream", stream)
+        } else {
+            ("frame", "phone-frame", pages)
+        };
+        let view = swapped_as(tokens.motion, (key, id), self.ways.enter(key), view);
 
         let (keys, back, press) = (navigation.clone(), navigation.clone(), model.clone());
         // What lies over the view has keys: the view mounts more or fewer
@@ -143,10 +201,20 @@ impl Component for PhoneShell {
     }
 }
 
-impl PhoneShell {
-    /// The pages, and under them the bars.
-    fn pages(&self, ctx: &mut Ctx, frame: &Frame) -> Element {
-        let tabs = TabOutletProps::new(self.navigation.tabs().clone());
+/// The pages, and under them the bars.
+struct Pages;
+
+impl Component for Pages {
+    type Props = Navigation;
+
+    fn create(_ctx: &mut Ctx) -> Self {
+        Self
+    }
+
+    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
+        let navigation = ctx.props::<Navigation>().clone();
+        let frame = Frame::of(ctx);
+        let tabs = TabOutletProps::new(navigation.tabs().clone());
         let pages = Stack::new()
             .id("phone-pages")
             .width(FILL)
@@ -155,52 +223,68 @@ impl PhoneShell {
         let column = Column::new().size(FILL, FILL).child(pages);
         // The keyboard stands where the bars were.
         if frame.keyboard_up {
-            return column.into();
+            return column;
         }
-        column.child(self.bars(ctx, frame)).into()
+        column.child(bars(ctx, &navigation, &frame))
     }
+}
 
-    /// The voice strip and the tabs: under each other, and beside each other
-    /// in a window that is low.
-    fn bars(&self, ctx: &mut Ctx, frame: &Frame) -> Element {
-        // In the room itself its controls stand here. The page of the room may
-        // also show no room, or not the one the user talks in, which is then
-        // a room of another party.
-        let me = self.navigation.model().me();
-        let has_controls = self.navigation.place() == Place::Room && me.room_here().is_some();
-        let strip = (me.room.is_some() && !has_controls)
-            .then(|| ctx.mount::<VoiceStrip>(self.navigation.clone()));
-        let tabs = ctx.mount::<TabBar>(self.navigation.clone());
-        if frame.low {
-            let half = |bar: Element| Stack::new().flex(1.0).height(FILL).child(bar);
-            let mut row = Row::new()
-                .height(BAR_HEIGHT + frame.under_bars())
-                .spacing(GAP);
-            if let Some(strip) = strip {
-                row = row.child(half(strip));
-            }
-            return row
-                .id("phone-bottom")
-                .width(FILL)
-                .padding_left(frame.left + MARGIN)
-                .padding_right(frame.right + MARGIN)
-                .padding_bottom(frame.under_bars())
-                .child(half(tabs))
-                .into();
+/// The voice strip and the tabs: under each other, and beside each other
+/// in a window that is low.
+fn bars(ctx: &mut Ctx, navigation: &Navigation, frame: &Frame) -> Element {
+    let tokens = tokens(ctx);
+    // In the room itself its controls stand here. The page of the room may
+    // also show no room, or not the one the user talks in, which is then
+    // a room of another party.
+    let me = navigation.model().me();
+    let has_controls = navigation.place() == Place::Room && me.room_here().is_some();
+    let strip = if has_controls {
+        Some(ctx.mount_keyed::<Controls>("controls", navigation.clone()))
+    } else {
+        let in_room = me.room.is_some();
+        in_room.then(|| ctx.mount_keyed::<VoiceStrip>("strip", navigation.clone()))
+    };
+    let held = has_controls.then(|| held_line(&tokens, &me)).flatten();
+    let tabs = ctx.mount_keyed::<TabBar>("tabs", navigation.clone());
+    if frame.low {
+        let half =
+            |key: &str, bar: Element| Stack::new().key(key).flex(1.0).height(FILL).child(bar);
+        let mut row = Row::new()
+            .key("bars")
+            .width(FILL)
+            .height(BAR_HEIGHT)
+            .spacing(GAP);
+        if let Some(strip) = strip {
+            row = row.child(half("strip", strip));
         }
         let mut column = Column::new().spacing(GAP);
-        if let Some(strip) = strip {
-            column = column.child(strip);
+        if let Some(held) = held {
+            column = column.child(held);
         }
-        column
+        return column
             .id("phone-bottom")
             .width(FILL)
             .padding_left(frame.left + MARGIN)
             .padding_right(frame.right + MARGIN)
             .padding_bottom(frame.under_bars())
-            .child(tabs)
-            .into()
+            .child(row.child(half("tabs", tabs)))
+            .into();
     }
+    let mut column = Column::new().spacing(GAP);
+    if let Some(held) = held {
+        column = column.child(held);
+    }
+    if let Some(strip) = strip {
+        column = column.child(strip);
+    }
+    column
+        .id("phone-bottom")
+        .width(FILL)
+        .padding_left(frame.left + MARGIN)
+        .padding_right(frame.right + MARGIN)
+        .padding_bottom(frame.under_bars())
+        .child(tabs)
+        .into()
 }
 
 /// What has the window for itself.
@@ -226,6 +310,7 @@ fn escape(navigation: &Navigation, event: &KeyboardEvent) {
 /// lets the keyboard go when "back" sent it away.
 struct InStep {
     keyboard_away: AtomicU32,
+    turning: Turning,
 }
 
 impl Component for InStep {
@@ -234,6 +319,7 @@ impl Component for InStep {
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
             keyboard_away: AtomicU32::new(0),
+            turning: Turning::default(),
         }
     }
 
@@ -244,6 +330,9 @@ impl Component for InStep {
             ctx.blur();
         }
         navigation.follow();
+        let window = ctx.window();
+        let size = (window.logical_width(), window.logical_height());
+        self.turning.follow(&navigation, size);
         Spacer::new()
     }
 }

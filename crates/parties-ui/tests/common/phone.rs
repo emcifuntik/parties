@@ -3,6 +3,7 @@
 //! it sent.
 
 use std::{
+    collections::VecDeque,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -41,7 +42,24 @@ pub const KEYBOARD: SafeAreaInsets = SafeAreaInsets {
 pub struct Phone {
     pub window: Harness,
     sent: Arc<Mutex<Vec<Command>>>,
+    /// The core of the fixtures, which answers.
+    core: ShellModel,
+    /// What it did not answer yet, while it is slow.
+    waiting: Arc<Mutex<Option<VecDeque<Command>>>>,
     clock: Instant,
+}
+
+/// Has `core` do `command` to the state of `model`.
+fn answer(core: &ShellModel, model: &ShellModel, command: Command) {
+    core.apply(model.snapshot());
+    core.dispatch(command.clone());
+    let mut state = core.snapshot();
+    // The real core brings a connected party to the front with its view; the
+    // one of the fixtures only shows the view.
+    if let Command::ShowView(View::Party(id)) = command {
+        state.switcher.connected = Some(id);
+    }
+    model.apply(state);
 }
 
 impl Phone {
@@ -53,20 +71,18 @@ impl Phone {
         let sent = Arc::new(Mutex::new(Vec::new()));
         // The core of the fixtures answers, behind a list of what it was
         // asked.
-        let (core, asked) = (ShellModel::new(state.clone()), Arc::clone(&sent));
+        let core = ShellModel::new(state.clone());
+        let waiting: Arc<Mutex<Option<VecDeque<Command>>>> = Arc::default();
+        let (answers, asked, later) = (core.clone(), Arc::clone(&sent), Arc::clone(&waiting));
         let model = ShellModel::with_handler(
             state,
             Arc::new(move |model: &ShellModel, command: Command| {
                 asked.lock().unwrap().push(command.clone());
-                core.apply(model.snapshot());
-                core.dispatch(command.clone());
-                let mut state = core.snapshot();
-                // The real core brings a connected party to the front with
-                // its view; the one of the fixtures only shows the view.
-                if let Command::ShowView(View::Party(id)) = command {
-                    state.switcher.connected = Some(id);
+                if let Some(waiting) = later.lock().unwrap().as_mut() {
+                    waiting.push_back(command);
+                    return;
                 }
-                model.apply(state);
+                answer(&answers, model, command);
             }),
         );
         model.set_copies_texts(true);
@@ -88,11 +104,28 @@ impl Phone {
                 clock: None,
             },
             sent,
+            core,
+            waiting,
             clock,
         };
         phone.settle();
         phone.sent();
         phone
+    }
+
+    /// From now on the core answers only when it is told to ([`Self::answer`]).
+    pub fn slow_core(&mut self) {
+        *self.waiting.lock().unwrap() = Some(VecDeque::new());
+    }
+
+    /// The slow core answers the first command that waits, and the window is
+    /// drawn.
+    pub fn answer(&mut self) {
+        let mut waiting = self.waiting.lock().unwrap();
+        let first = waiting.as_mut().and_then(VecDeque::pop_front);
+        drop(waiting);
+        answer(&self.core, &self.window.model, first.expect("one waits"));
+        self.window.pass();
     }
 
     /// Lets what was started come to its end: the timers of the toolkit
@@ -102,6 +135,11 @@ impl Phone {
         for _ in 0..3 {
             self.advance(2000);
         }
+    }
+
+    /// The time the window is drawn at.
+    pub fn now(&self) -> Instant {
+        self.clock
     }
 
     /// Draws the window as it is `millis` later.
@@ -233,11 +271,10 @@ impl Phone {
             .unwrap_or_else(|| panic!("{id} is not painted"));
         let (x, y, width, height) = bounds;
         let clip = quad.clip;
+        // A row shared by three has no whole pixels.
+        let end = (clip.x + clip.width + 0.01, clip.y + clip.height + 0.01);
         !clip.active
-            || clip.x <= x
-                && clip.y <= y
-                && clip.x + clip.width >= x + width
-                && clip.y + clip.height >= y + height
+            || clip.x <= x + 0.01 && clip.y <= y + 0.01 && end.0 >= x + width && end.1 >= y + height
     }
 
     /// Taps the middle of an element of the open sheet and waits.

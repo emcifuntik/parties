@@ -51,11 +51,7 @@ impl Component for VoiceStrip {
         let model = navigation.model().clone();
         let window = ctx.window();
         let me = model.me();
-        let lost = me.room.as_ref().is_some_and(|room| {
-            model
-                .reconnecting()
-                .is_some_and(|lost| lost.is_of(room.party_id))
-        });
+        let lost = is_lost(&model, &me);
 
         let mut mic = mic_button(&tokens, &me);
         mic = if lost || me.server_muted {
@@ -94,8 +90,17 @@ impl Component for VoiceStrip {
     }
 }
 
+/// Whether the party the user talks in is lost.
+pub(super) fn is_lost(model: &ShellModel, me: &SelfState) -> bool {
+    me.room.as_ref().is_some_and(|room| {
+        model
+            .reconnecting()
+            .is_some_and(|lost| lost.is_of(room.party_id))
+    })
+}
+
 /// [`ShellModel::command`] with a tap of the device that the finger feels.
-fn felt(
+pub(super) fn felt(
     model: &ShellModel,
     window: &WindowHandle,
     command: Command,

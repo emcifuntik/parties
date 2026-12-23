@@ -24,7 +24,8 @@ The people are laid out in the drawing under the stream, on the backdrop: there 
 
 ### 1. Streams
 
-Shown is `voice_rooms[own].streams` of the sources Screen and Camera; Music has a tile of its own (section 2).
+Shown is `voice_rooms[own].streams` of the sources Screen and Camera; Music has a tile of its own (section 2). Streams of the user
+themselves, which another device of theirs may send, are neither on the stage nor among the stills: nobody watches their own.
 
 **The stage** is one box, fill x (width x 9 / 16) (366 x 206 at 390), `RADIUS_BLOCK`, clipped, on `well`. In it:
 
@@ -44,14 +45,16 @@ the one who shares and to nobody else, so on the phone the chip has the name alo
 
 **Which stream is on the stage**: the watched one (`stream_view`); else the first screen, else the first camera, in the
 order of `streams`. **Several streams** (**not drawn**): under the stage a row that scrolls sideways, height 76, spacing 8,
-one still for each other stream, 120 x 68, `RADIUS_CONTROL`, with the chip of its owner (name `Micro`, height 20, 4 from
-the corner). A tap watches that one, which takes the stage. One picture is live at a time: `ShellState` has one
+one still for each other screen, 120 x 68, `RADIUS_CONTROL`, with the chip of its owner (name `Micro`, height 20, 4 from
+the corner). A tap watches that one, which takes the stage. Cameras are not in the row: each is on the tile of its person (section 2), so
+that nothing is seen twice. One picture is live at a time: `ShellState` has one
 `stream_view`, and stills of the others are not renewed while one is watched.
 
 **The camera of the one who shares**: when `stream_view.camera` is some, it is an inset of 27 % of the width, 16 : 9,
-`RADIUS_CONTROL`, in the corner the inset names, 8 from the edges. Upright it is only on the stage. It can be
-dragged to another corner by a finger, as on the desktop. A long press on it hides it; the chip then has a button
-`Camera` 44 x 44 beside it that brings it back.
+`RADIUS_CONTROL`, in the corner the inset names. It is never lower than 44, so that a finger gets hold of it. It keeps 8 to the left and
+the upper edge, 60 to the right and 44 to the lower one: `Close`, `Fullscreen` and the chip stay free in every corner. Upright it is only on
+the stage. It can be dragged to another corner by a finger, as on the desktop. A long press on it hides it; the chip then has a button
+`Camera` 44 x 44 beside it that brings it back. The same button stands beside the chip of a filled picture.
 
 ### 2. People
 
@@ -74,14 +77,15 @@ as many as fit at 112 or more.
 The user's own tile comes first and says "You". The others keep the order of `members`: nobody's place changes because
 they speak.
 
-**Camera pictures.** A person whose camera is on and is not on the stage has its still as the tile: it fills the tile and
+**Camera pictures.** A person whose camera is on has its still as the tile, unless the stage shows it, as its picture or as the inset on
+the screen they share; then the tile has the round picture. The still fills the tile and
 is cut, name and sign lie on it in a chip `overlay_chip`, height 24, 6 from the bottom left (**not drawn**). It is a
 still, not a live picture (see "Several streams"). A tap watches the camera. A person without a still yet keeps the
 round picture with `Camera` as the sign.
 
 **Music** (**not drawn**): a Row over the people, fill x 56, `control`, `RADIUS_BLOCK`, padding 0 4 0 12, spacing 12: `Music`
 20 `accent`, "{name}" `Label` with "Sharing music" `Caption` under it, and an icon button `Speaker` or `SpeakerOff` that mutes
-it for the user.
+it for the user. Music of the user themselves has no button: they do not hear it.
 
 ### 3. The controls
 
@@ -125,7 +129,8 @@ sides that is the drawn 84, 16 and 24.
 The speaker shown is the last one in `members` with `Speaking` other than the user; the name stays for 1 s after they
 stop, so that it does not flicker.
 
-The camera inset lies over the picture as on the stage, 22 % of the width, and keeps clear of the four parts.
+The camera inset lies over the picture as on the stage, 22 % of the width and no lower than 44, and keeps clear of the parts: E to the
+sides, T and B with the 44 of a part and 8 more to the upper and the lower edge. It stays there when the parts have gone.
 
 ## Tokens
 
@@ -176,6 +181,10 @@ where the stream takes their place: the state is the same, only the drawing diff
 existing rule of `wanted_stream` and follows from the table of places. It ends with `CloseStream`, with the stream, or with
 the room.
 
+**A party that is lost** has nothing to watch: the stage is not drawn, "back" does not close it, and a stream that filled the phone goes
+back to the room (`SetStreamFullscreen(false)`). It does not fill the phone again by itself when the party is back. Nor does "back" close a
+stream whose owner has left the room, in the moment before the state lets go of it.
+
 **Turning.** The window is told of it (`AppEvent::Rotated`, and its size). One rule: *when the window becomes wider than high
 while the tab Room is shown and a stream is watched, the stream fills the phone; when it becomes higher than wide, it goes
 back.* It is sent once on the change, never held:
@@ -191,13 +200,22 @@ back.* It is sent once on the change, never held:
 The change of size is the system's animation. The parts over the picture fade in (`Enter::Fade`) when it is over; nothing
 else moves.
 
+The state answers a little later than it is asked. A phone that is turned again before that goes by what was asked for last, so that it
+ends as it is held.
+
+**The page behind it** is kept while a stream fills the phone, not drawn: the room is where it was scrolled to when it is seen again. The
+upright and the low page have a scroll of their own each.
+
 **The parts over a filled picture** stand for 3 s (`FULLSCREEN_BAR_LINGER`), then leave by `Exit::Linger`. A tap on the picture
 brings them, or sends them away. While a microphone is off, `phone-stream-mic` stays: nobody should talk to a room that does
-not hear them. A press on a part starts the 3 s anew.
+not hear them. A press on a part starts the 3 s anew. They stay while the keyboard is in one of them, and the 3 s begin when it leaves; Tab
+brings them where they are gone, and goes to the first.
 
 **Two fingers** on a filled picture make it larger, 1 to 4 times, and move it; a double tap goes to 2 at that point and back
 (lurq `ZoomScroll`). One finger moves a larger picture. A new stream or shrinking sets it to 1. (**Not drawn**: text on a
-computer's screen cannot be read at this size otherwise.)
+computer's screen cannot be read at this size otherwise.) Nothing is copied for it: `ZoomScroll` lays the picture out once and draws it
+with a transform (lurq `components/zoom.rs`), and the picture on the graphics card is handed on as it is (`QuadContent::Video` in
+`layout/layout_engine.rs`).
 
 **A swipe down** on a filled picture at size 1 shrinks it. Back does the same.
 
@@ -214,8 +232,10 @@ shrinking by the button is a fade of `duration::BASE`.
 **Focus order**: Members, stage with its buttons, stills, tiles, controls, tabs. In a filled stream: shrink, mic, sound.
 
 **Sizes**: 360 x 640: stage 336 x 189, tiles 104 wide, one row of people is seen without scrolling. 390 x 844: as drawn.
-430 x 932: stage 406 x 228. In a low window of 844 x 390 with 59 at the sides the controls are 114 wide each and the tabs
-88; at 640 x 360 they are 96 and 75. The people give way first, then the stage; the controls never.
+430 x 932: stage 406 x 228. In a low window of 844 x 390 with 47 at the sides the controls are 114 wide each and the tabs
+88, with 59 they are 110 and 85; at 640 x 360 with 47 they are 80 and 62, with nothing at the sides 96 and 75. The people give way first,
+then the stage: in a low window it is as high as the page leaves it with the stills under it, and never lower than 112, which its two
+buttons need over each other. The controls never.
 
 ## Commands
 
@@ -260,9 +280,9 @@ Icons that exist: `Sharing`, `Camera`, `Music`, `Fullscreen`, `FullscreenExit`, 
 
 ## Needs new lurq component
 
-None. `ZoomScroll`, `on_swipe`, `on_long_press`, `AppEvent::Rotated` are in lurq 0.85.0 (read, not tried). `ZoomScroll` is made for
-content of a known size in a list: that it carries a live picture from the graphics card without copying has to be tried
-first. If it does not, the zoom is left out of version one and reported.
+None. `ZoomScroll`, `on_swipe` and `on_long_press` of lurq 0.85.0 are used and tried in headless tests: the picture that is drawn larger
+is the one the window was given, with a transform. Not tried: the same with a picture of a real decoder on a phone. A turned phone is
+noticed by the size of the window, so `AppEvent::Rotated` is not needed.
 
 lurq has no call that turns the window by itself (`with_orientations` is set before it runs), so the button upright gives an
 upright filled picture, as described.

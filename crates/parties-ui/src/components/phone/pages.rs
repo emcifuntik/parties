@@ -20,10 +20,12 @@ use super::{
     frame::{Frame, MARGIN},
     navigation::Navigation,
     no_room::{NoRoom, no_party},
+    own_room::OwnRoom,
     parties::Parties,
     party::Party,
     party_menu,
     places::{Place, Tab},
+    room::Room,
 };
 use crate::{
     commands::Command,
@@ -166,7 +168,7 @@ impl Head {
                 let title = room.map_or(msg::phone_tab_room(), |room| &room.name);
                 Self {
                     members: room.map(|_| Place::RoomMembers),
-                    ..Self::page(title).line(model.party().name)
+                    ..Self::page(title).line(room_line(model))
                 }
             }
             Place::Channels => Self::page(msg::control_chat()).line(model.party().name),
@@ -182,6 +184,15 @@ fn online(party: &PartyHeader) -> String {
         return String::new();
     }
     msg::channels_online(party.online, party.capacity)
+}
+
+/// The party, and how many are in the user's own room if they are in one.
+fn room_line(model: &ShellModel) -> String {
+    let party = model.party().name;
+    match OwnRoom::of(model) {
+        Some(own) => msg::phone_room_line(&party, &msg::home_people(own.room.members.len())),
+        None => party,
+    }
 }
 
 /// One page: its head, and under it the room for its content.
@@ -264,10 +275,9 @@ fn content(
         Place::Room | Place::Channels if model.switcher().connected.is_none() => {
             no_party(tokens, frame, navigation).into()
         }
+        Place::Room if model.me().room_here().is_some() => ctx.mount::<Room>(navigation.clone()),
         // Who comes back to a room by themselves need not look for one.
-        Place::Room if model.me().room_here().is_none() && !comes_back(model) => {
-            ctx.mount::<NoRoom>(navigation.clone())
-        }
+        Place::Room if !comes_back(model) => ctx.mount::<NoRoom>(navigation.clone()),
         _ => Element::new(),
     }
 }

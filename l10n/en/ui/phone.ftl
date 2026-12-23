@@ -18,6 +18,17 @@ phone-party-last-seen = Offline, last seen { $when }
 # Under the name of a party, until it answers.
 phone-connecting = Connecting
 
+# The page of the room the user is in: under its name.
+# $party (String) - the name of the party
+# $people (String) - how many are in the room: 5 people
+phone-room-line = { $party }, { $people }
+# In the tile of the user, in place of their name. Tight: about 9 letters.
+phone-you = You
+phone-alone = Nobody else is here yet.
+# Over the last picture of a stream, until the first live one is there. Tight:
+# about 30 letters.
+phone-stream-starting = The picture is on its way.
+
 # The page of the room, while the user is in none.
 phone-no-room = You are in no voice room
 phone-no-room-hint = Tap a room to go in.

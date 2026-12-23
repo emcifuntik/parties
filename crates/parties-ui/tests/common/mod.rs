@@ -12,6 +12,7 @@
 pub mod audit;
 pub mod looks;
 pub mod phone;
+pub mod room;
 pub mod screens;
 
 use std::time::{Duration, Instant};
@@ -209,7 +210,11 @@ impl Harness {
     /// A left click in the middle of the element, through hit testing.
     pub fn click(&mut self, id: &str) {
         let (x, y, width, height) = self.bounds(id);
-        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        self.click_at((x + width / 2.0, y + height / 2.0));
+    }
+
+    /// A left click at a point.
+    pub fn click_at(&mut self, (x, y): (f32, f32)) {
         self.tree.mouse_move(x, y);
         self.tree.mouse_down(x, y, MouseButton::Left);
         self.tree.mouse_up(x, y, MouseButton::Left);
