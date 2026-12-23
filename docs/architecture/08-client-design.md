@@ -3612,6 +3612,20 @@ The private working set (what the task manager calls memory) of the
 client in a voice room on that renderer is 60 MB. Its captures of the room,
 the share, the watched stream and the menus looked the same as on wgpu;
 it went when its author gave it up (decision D-33).
+
+Measured again on 2026-12-23 with lurq 0.85, which asks wgpu for memory
+sparingly: the first screen of a new client, without the debug checks of the
+libraries, 20 seconds after the start, in a window off the screen, both
+clients at once, the last two of three runs alike:
+
+| Renderer | Working set | Private | GPU |
+|---|---|---|---|
+| wgpu | 145 MB | 181 MB | 93 MB |
+| lurq's DX12 | 112 MB | 188 MB | 111 MB |
+
+So going to wgpu costs about 33 MB of working set and gives back 18 MB on the
+graphics card. A share and a watched stream were not measured again.
+
 Two buffers in place of three in the capture's frame pool changed nothing
 (the system's buffers are not charged to the process), so it stays at
 three.
