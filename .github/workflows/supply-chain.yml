@@ -50,6 +50,14 @@ jobs:
       - name: Check
         shell: bash
         run: cargo deny --locked check 2>&1 | tee "$RUNNER_TEMP/deny.log"
+      # The update service is the one thing that is built for WebAssembly: only
+      # it, and only what is deployed. Its tests bring crates of the client.
+      - name: Check the update service
+        if: always() && steps.tool.outcome == 'success'
+        shell: bash
+        run: |
+          cargo deny --locked --manifest-path apps/parties-depot/Cargo.toml \
+            --target wasm32-unknown-unknown --exclude-dev check 2>&1 | tee -a "$RUNNER_TEMP/deny.log"
       - name: What it found
         if: failure()
         run: python3 .github/scripts/annotate.py cargo-deny "$RUNNER_TEMP/deny.log"
