@@ -16,6 +16,7 @@ mod inset;
 mod key_dialog;
 mod layer;
 mod list;
+mod me;
 mod music;
 mod notice;
 mod onboarding;
@@ -58,6 +59,7 @@ pub use self::{
     },
     layer::{Dialog, Layer, Popup, WayOut, shown_once},
     list::{ListField, ListOption, OpenList},
+    me::{RoomRef, SelfState, VoiceBlockMenu},
     music::{MusicChoice, MusicHeard, MusicMenu},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
@@ -456,7 +458,12 @@ impl TextChannel {
     /// What the row says about its unread mentions: "3", "99+"; `None`
     /// when there are none.
     pub fn mention_badge(&self) -> Option<String> {
-        match self.mentions {
+        Self::badge_of(self.mentions)
+    }
+
+    /// The same for the mentions of several channels, counted together.
+    pub fn badge_of(mentions: u32) -> Option<String> {
+        match mentions {
             0 => None,
             count if count > Self::MAX_COUNTED_MENTIONS => {
                 Some(format!("{}+", Self::MAX_COUNTED_MENTIONS))
@@ -522,78 +529,4 @@ impl Presence {
             Self::Offline => msg::presence_offline(),
         }
     }
-}
-
-// --- The user ---
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct SelfState {
-    pub user: UserId,
-    pub name: String,
-    pub avatar: Avatar,
-    pub presence: Presence,
-    /// The voice room the user is in: in the party in front, or in
-    /// another one ([`RoomRef::party`]). The voice block, mute, deafen,
-    /// "Leave" and the Stream menu act on it.
-    pub room: Option<RoomRef>,
-    /// The latency, the flags and the streams of the user's voice: of the
-    /// party of [`Self::room`], or of the party in front outside a room.
-    pub latency_ms: Option<u32>,
-    pub muted: bool,
-    pub deafened: bool,
-    /// A moderator muted the user: they cannot unmute themselves.
-    pub server_muted: bool,
-    /// A moderator deafened the user: they cannot undeafen themselves.
-    pub server_deafened: bool,
-    pub streams: Streams,
-}
-
-impl SelfState {
-    /// The voice room the user is in, when it is a room of the party in
-    /// front: the one its room list marks and its middle shows.
-    pub fn room_here(&self) -> Option<&RoomRef> {
-        self.room.as_ref().filter(|room| room.party.is_none())
-    }
-
-    /// What the voice block says under the user's name: the room they
-    /// are in, with its party when that is not the party in front, or
-    /// their presence.
-    pub fn place(&self) -> String {
-        match &self.room {
-            Some(RoomRef {
-                name,
-                party: Some(party),
-                ..
-            }) => msg::voice_in_room_of_party(name, party),
-            Some(room) => msg::voice_in_room(&room.name),
-            None => self.presence.label().to_owned(),
-        }
-    }
-
-    /// The line under the call controls while a moderator holds the
-    /// microphone or the sound off.
-    pub fn held_by_moderator(&self) -> Option<&'static str> {
-        match (self.server_muted, self.server_deafened) {
-            (true, true) => Some(msg::voice_held_both()),
-            (true, false) => Some(msg::voice_held_mute()),
-            (false, true) => Some(msg::voice_held_deafen()),
-            (false, false) => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RoomRef {
-    pub id: RoomId,
-    pub name: String,
-    /// The name of the party the room is in, when that is not the party in
-    /// front.
-    pub party: Option<String>,
-}
-
-/// The menus that open upwards from the voice block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VoiceBlockMenu {
-    Stream,
-    Presence,
 }

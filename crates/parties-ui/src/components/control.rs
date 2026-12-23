@@ -420,6 +420,9 @@ macro_rules! has_menu {
 
 has_menu!(Button, Column);
 
+/// Opacity of a control that has nothing to act on (no room joined).
+pub(crate) const INERT: f32 = 0.4;
+
 /// A control that can do nothing now.
 pub(crate) trait Off {
     /// Takes no focus; the caller gives it no `on_click` and draws it dim.

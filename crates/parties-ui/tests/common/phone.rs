@@ -1,0 +1,265 @@
+//! The harness of the phone: [`PhoneShell`] on the state of the fixtures,
+//! in a window of any size with any safe area, and a list of the commands
+//! it sent.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use lurq::app::{
+    App,
+    events::{NavigationCommand, TouchPhase},
+    theme::TypographyStyle,
+    window::{SafeAreaInsets, SystemSettings},
+};
+use parties_ui::{
+    Command, PhoneShell, ShellModel,
+    model::{ShellState, View},
+    theme::{self, TextRole},
+};
+
+use super::{Harness, tree_for};
+
+/// The window most of the tests look at.
+pub const SIZE: (u32, u32) = (390, 844);
+/// What the device covers of it.
+pub const SAFE: SafeAreaInsets = SafeAreaInsets {
+    top: 47.0,
+    right: 0.0,
+    bottom: 34.0,
+    left: 0.0,
+    keyboard: 0.0,
+};
+/// The same with the keyboard up.
+pub const KEYBOARD: SafeAreaInsets = SafeAreaInsets {
+    bottom: 336.0,
+    keyboard: 302.0,
+    ..SAFE
+};
+
+pub struct Phone {
+    pub window: Harness,
+    sent: Arc<Mutex<Vec<Command>>>,
+    clock: Instant,
+}
+
+impl Phone {
+    pub fn new(state: ShellState) -> Self {
+        Self::sized(state, SIZE, SAFE)
+    }
+
+    pub fn sized(state: ShellState, size: (u32, u32), safe: SafeAreaInsets) -> Self {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        // The core of the fixtures answers, behind a list of what it was
+        // asked.
+        let (core, asked) = (ShellModel::new(state.clone()), Arc::clone(&sent));
+        let model = ShellModel::with_handler(
+            state,
+            Arc::new(move |model: &ShellModel, command: Command| {
+                asked.lock().unwrap().push(command.clone());
+                core.apply(model.snapshot());
+                core.dispatch(command.clone());
+                let mut state = core.snapshot();
+                // The real core brings a connected party to the front with
+                // its view; the one of the fixtures only shows the view.
+                if let Command::ShowView(View::Party(id)) = command {
+                    state.switcher.connected = Some(id);
+                }
+                model.apply(state);
+            }),
+        );
+        let mut app = App::new();
+        theme::install_for_phone(&mut app);
+        let mut tree = tree_for(&app, false);
+        let clock = Instant::now();
+        tree.set_animation_clock(Some(clock));
+        tree.set_timer_clock(Some(clock));
+        tree.set_press_clock(Some(clock));
+        tree.resize(size.0, size.1);
+        tree.window().set_safe_area(safe);
+        tree.mount_root::<PhoneShell>(&mut app, model.clone());
+        let mut phone = Self {
+            window: Harness {
+                app,
+                tree,
+                model,
+                clock: None,
+            },
+            sent,
+            clock,
+        };
+        phone.settle();
+        phone.sent();
+        phone
+    }
+
+    /// Lets what was started come to its end: the timers of the toolkit
+    /// fire, and what they change is drawn.
+    pub fn settle(&mut self) {
+        self.window.pass();
+        for _ in 0..3 {
+            self.advance(2000);
+        }
+    }
+
+    /// Draws the window as it is `millis` later.
+    pub fn advance(&mut self, millis: u64) {
+        self.clock += Duration::from_millis(millis);
+        let tree = &mut self.window.tree;
+        tree.set_animation_clock(Some(self.clock));
+        tree.set_timer_clock(Some(self.clock));
+        tree.set_press_clock(Some(self.clock));
+        tree.tick_timers_at(self.clock);
+        self.window.pass();
+    }
+
+    /// Every text a tenth wider, as another typeface would make it.
+    pub fn wider_texts(&mut self) {
+        let theme = self.window.app.theme().clone();
+        for role in TextRole::ALL {
+            let name = TypographyStyle::extra(role.name());
+            let mut style = theme.typography_style(name);
+            // A letter is about half as wide as the text is high.
+            style.letter_spacing += style.font_size * 0.05;
+            theme.set_typography_style(name, style);
+        }
+        self.settle();
+    }
+
+    /// The person asks the whole system for less motion, and not only this
+    /// application.
+    pub fn still_system(&mut self) {
+        self.window.app.theme().set_reduced_motion(None);
+        let window = self.window.tree.window();
+        window.set_system_settings(SystemSettings {
+            reduce_motion: true,
+            ..SystemSettings::default()
+        });
+        self.settle();
+    }
+
+    /// The commands since the last call.
+    pub fn sent(&mut self) -> Vec<Command> {
+        std::mem::take(&mut *self.sent.lock().unwrap())
+    }
+
+    /// Presses the middle of `id` and waits for what follows.
+    pub fn press(&mut self, id: &str) {
+        self.window.click(id);
+        self.settle();
+    }
+
+    /// The core changes the state on its own.
+    pub fn change(&mut self, change: impl FnOnce(&mut ShellState)) {
+        self.begin(change);
+        self.settle();
+    }
+
+    /// [`Self::change`], drawn up to its first frame.
+    pub fn begin(&mut self, change: impl FnOnce(&mut ShellState)) {
+        let mut state = self.window.model.snapshot();
+        change(&mut state);
+        self.window.model.apply(state);
+        self.window.pass();
+    }
+
+    pub fn safe_area(&mut self, safe: SafeAreaInsets) {
+        self.window.tree.window().set_safe_area(safe);
+        self.settle();
+    }
+
+    /// The "back" of the system. Whether the application took it.
+    pub fn back(&mut self) -> bool {
+        let taken = self.window.tree.run_navigation(NavigationCommand::Back);
+        self.settle();
+        taken
+    }
+
+    /// A finger that lands at `from` and goes to `to` in 200 ms.
+    pub fn swipe(&mut self, from: (f32, f32), to: (f32, f32)) {
+        const STEPS: u32 = 10;
+        let mut finger = |clock: Instant, phase, (x, y): (f32, f32)| {
+            self.window.tree.set_press_clock(Some(clock));
+            self.window.tree.finger(1, phase, x, y, None);
+        };
+        finger(self.clock, TouchPhase::Start, from);
+        for step in 1..=STEPS {
+            self.clock += Duration::from_millis(20);
+            let part = step as f32 / STEPS as f32;
+            let at = (
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+            finger(self.clock, TouchPhase::Move, at);
+        }
+        finger(self.clock, TouchPhase::End, to);
+        self.settle();
+    }
+
+    pub fn exists(&mut self, id: &str) -> bool {
+        self.window.exists(id)
+    }
+
+    pub fn bounds(&mut self, id: &str) -> (f32, f32, f32, f32) {
+        self.window.bounds(id)
+    }
+
+    /// Where an element of the open sheet is painted: the toolkit lays a
+    /// sheet out at the upper edge and moves it down to its place.
+    pub fn in_sheet(&mut self, id: &str) -> (f32, f32, f32, f32) {
+        let sheet = self.bounds("sheet");
+        let ground = self
+            .window
+            .tree
+            .painted_quads()
+            .into_iter()
+            .find(|quad| (quad.x, quad.width, quad.height) == (sheet.0, sheet.2, sheet.3))
+            .expect("the sheet is painted");
+        let (x, y, width, height) = self.bounds(id);
+        (x, y + ground.y - sheet.1, width, height)
+    }
+
+    /// Whether all of the element is drawn: nothing it is in cuts it off.
+    pub fn is_whole(&mut self, id: &str) -> bool {
+        let bounds = self.bounds(id);
+        let quad = self
+            .window
+            .tree
+            .painted_quads()
+            .into_iter()
+            .find(|quad| (quad.x, quad.y, quad.width, quad.height) == bounds)
+            .unwrap_or_else(|| panic!("{id} is not painted"));
+        let (x, y, width, height) = bounds;
+        let clip = quad.clip;
+        !clip.active
+            || clip.x <= x
+                && clip.y <= y
+                && clip.x + clip.width >= x + width
+                && clip.y + clip.height >= y + height
+    }
+
+    /// Taps the middle of an element of the open sheet and waits.
+    pub fn tap_in_sheet(&mut self, id: &str) {
+        let (x, y, width, height) = self.in_sheet(id);
+        self.tap((x + width / 2.0, y + height / 2.0));
+    }
+
+    /// A finger that lands and lifts, and what follows.
+    pub fn tap(&mut self, at: (f32, f32)) {
+        self.touch(at);
+        self.settle();
+    }
+
+    /// The finger of [`Self::tap`] alone.
+    pub fn touch(&mut self, at: (f32, f32)) {
+        let tree = &mut self.window.tree;
+        tree.finger(1, TouchPhase::Start, at.0, at.1, None);
+        tree.finger(1, TouchPhase::End, at.0, at.1, None);
+    }
+
+    /// The title of the page in front.
+    pub fn title(&mut self) -> String {
+        self.window.text("phone-title")
+    }
+}

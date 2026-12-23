@@ -1,0 +1,91 @@
+//! The room the window of a phone has: what its edges take, and how the
+//! parts share the rest.
+
+use lurq::app::ctx::Ctx;
+
+use crate::model::MAX_TOASTS;
+
+/// Space between a part and the edge of the window.
+pub(super) const MARGIN: f32 = 12.0;
+/// Space between two parts under or beside each other.
+pub(super) const GAP: f32 = 8.0;
+/// Height of the voice strip and of the tabs.
+pub(super) const BAR_HEIGHT: f32 = 60.0;
+/// Side of a button that shows an icon, and the least of every target.
+pub(super) const TARGET: f32 = 44.0;
+/// The icon in it.
+pub(super) const ICON: f32 = 20.0;
+
+/// A page starts this far down where the system draws nothing at the top.
+const TOP: f32 = 8.0;
+/// Space between the end of the page and the keyboard under it.
+const OVER_KEYBOARD: f32 = 8.0;
+/// How far the bars may reach into the room the system asks for at the
+/// lower edge.
+const INTO_BOTTOM: f32 = 4.0;
+/// A window lower than this is one turned sideways.
+const LOW: f32 = 480.0;
+/// The most notices a low window draws at once.
+const NOTICES_LOW: usize = 1;
+
+/// The window, less what the device and the system cover of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Frame {
+    pub(super) width: f32,
+    pub(super) height: f32,
+    /// Where a page starts.
+    pub(super) top: f32,
+    /// What the device takes at the sides.
+    pub(super) left: f32,
+    pub(super) right: f32,
+    /// What the system asks for at the lower edge, the keyboard included.
+    pub(super) bottom: f32,
+    pub(super) keyboard_up: bool,
+    /// Turned sideways: what stood under each other stands side by side.
+    pub(super) low: bool,
+}
+
+impl Frame {
+    /// The frame of the window of `ctx`, which renders again when it
+    /// changes.
+    pub(super) fn of(ctx: &mut Ctx) -> Self {
+        let window = ctx.window();
+        let (width, height) = (window.logical_width(), window.logical_height());
+        let safe = window.info().safe_area;
+        Self {
+            width,
+            height,
+            top: if safe.top > 0.0 { safe.top } else { TOP },
+            left: safe.left,
+            right: safe.right,
+            bottom: safe.bottom,
+            keyboard_up: safe.keyboard > 0.0,
+            low: height < LOW,
+        }
+    }
+
+    /// The space under the tabs.
+    pub(super) fn under_bars(&self) -> f32 {
+        (self.bottom - INTO_BOTTOM).max(MARGIN)
+    }
+
+    /// The space the page leaves at the lower edge of what it is given:
+    /// with the keyboard up nothing but it is under the page.
+    pub(super) fn under_page(&self) -> f32 {
+        if self.keyboard_up {
+            self.bottom + OVER_KEYBOARD
+        } else {
+            0.0
+        }
+    }
+
+    /// Height of the head of a page.
+    pub(super) const fn head(&self) -> f32 {
+        if self.low { 48.0 } else { 60.0 }
+    }
+
+    /// The most notices drawn at once.
+    pub(super) const fn notices(&self) -> usize {
+        if self.low { NOTICES_LOW } else { MAX_TOASTS }
+    }
+}

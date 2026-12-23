@@ -2057,6 +2057,18 @@ visible only to `parties-ui` and the shells.
 | Custom elements: video frame, level meter, diagnostics graph, gradient circle, selectable text | Custom components; video and graphs render through `wgpu` |
 | Designer with fixtures and screenshots | Fixtures built from recorded core state, lurq's screenshot capture for regression images in CI, and its DevTools and MCP server for inspection |
 
+**Two roots, one model.** `parties-ui` has two root components: `Shell`, the
+three panels of the desktop, and `PhoneShell` (`components/phone/`), one page
+at a time over four tabs. Both take the same `ShellModel`, so a phone has the
+state, the commands and the rules of the layers of the desktop; the root is
+chosen by the shell that opens the window, with the sizes of its texts
+(`theme::install` or `theme::install_for_phone`). What only a phone has, the
+chosen tab and the pages of each, is view state of its root. One module,
+`phone/places.rs`, says which view of the state every page is, in both
+directions; no page sends `ShowView`, `ShowRoom` or `ShowChat` on its own.
+What a phone draws is in `docs/design/specs/phone-frame.md`. The example
+`phone_shell` opens it on fixture data and takes its pictures.
+
 The typography contract in `AGENTS.md` (semantic roles, two font families,
 Inter as primary) carries over unchanged in intent; the file is updated at
 cutover to name the new modules.

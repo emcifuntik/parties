@@ -169,6 +169,16 @@ const fn spec(
     }
 }
 
+/// The tables of sizes. A window has one of them for its whole life:
+/// which one is said at the start ([`install`]), and no component asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeScale {
+    /// For a window looked at from an arm's length and used with a mouse.
+    Desktop,
+    /// For a screen held in the hand and used with a finger.
+    Phone,
+}
+
 impl TextRole {
     pub const ALL: [TextRole; 21] = [
         TextRole::Hero,
@@ -225,6 +235,32 @@ impl TextRole {
         }
     }
 
+    /// The role on a phone: size, weight and height of a line. The family
+    /// and the letter spacing are those of [`Self::spec`].
+    const fn on_phone(self) -> (f32, u16, f32) {
+        match self {
+            Self::Hero => (30.0, 700, 36.0),
+            Self::Display => (26.0, 600, 32.0),
+            Self::HeadingLarge => (22.0, 600, 28.0),
+            Self::HeadingPage => (20.0, 600, 24.0),
+            Self::Heading | Self::HeadingSmall => (17.0, 600, 22.0),
+            Self::Title => (16.0, 600, 22.0),
+            Self::Lead | Self::Body => (16.0, 400, 22.0),
+            Self::BodyStrong => (15.0, 600, 20.0),
+            Self::Label => (16.0, 500, 22.0),
+            Self::LabelStrong => (16.0, 600, 22.0),
+            Self::Detail => (14.0, 400, 20.0),
+            Self::Control => (14.0, 500, 20.0),
+            Self::Caption => (13.0, 500, 16.0),
+            Self::CaptionStrong => (13.0, 600, 16.0),
+            Self::Micro => (12.0, 500, 16.0),
+            Self::MicroStrong => (12.0, 600, 16.0),
+            Self::Code => (14.0, 400, 20.0),
+            Self::CodeBody => (15.0, 400, 20.0),
+            Self::CodeLarge => (18.0, 600, 24.0),
+        }
+    }
+
     /// The name of the role in lurq's theme.
     pub const fn name(self) -> &'static str {
         self.spec().name
@@ -237,7 +273,15 @@ impl TextRole {
 
     /// The text style of the role. Text inputs take a style, not a role name.
     pub fn style(self) -> TextStyle {
-        let spec = self.spec();
+        self.style_in(TypeScale::Desktop)
+    }
+
+    /// The text style of the role in the table `scale`.
+    pub fn style_in(self, scale: TypeScale) -> TextStyle {
+        let mut spec = self.spec();
+        if scale == TypeScale::Phone {
+            (spec.size, spec.weight, spec.line) = self.on_phone();
+        }
         TextStyle {
             font_family: match spec.family {
                 Family::Title => FAMILY_TITLE.into(),
@@ -257,18 +301,18 @@ impl TextRole {
     }
 }
 
-/// Registers the family aliases and every role in `app`'s theme. Call once
-/// before the first tree is built.
-pub fn install(app: &mut App) {
+/// Registers the family aliases and every role in `app`'s theme, at the
+/// sizes of `scale`. Call once before the first tree is built.
+pub fn install(app: &mut App, scale: TypeScale) {
     let interface = interface_family();
     app.register_font(FAMILY_TITLE, interface);
     app.register_font(FAMILY_TEXT, interface);
     app.register_font(FAMILY_CODE, FALLBACK_MONO);
     let theme = app.theme();
     for role in TextRole::ALL {
-        theme.set_typography_style(role.typography_style(), role.style());
+        theme.set_typography_style(role.typography_style(), role.style_in(scale));
     }
-    theme.set_default_text_style(TextRole::Body.style());
+    theme.set_default_text_style(TextRole::Body.style_in(scale));
 }
 
 /// A single line of text in `role`.
@@ -373,11 +417,39 @@ mod tests {
     #[test]
     fn install_registers_every_role() {
         let mut app = App::new();
-        install(&mut app);
+        install(&mut app, TypeScale::Desktop);
         for role in TextRole::ALL {
             let style = app.theme().typography_style(role.typography_style());
             assert_eq!(style.font_size, role.size());
         }
+    }
+
+    #[test]
+    fn a_phone_gets_its_own_sizes_under_the_same_names() {
+        let mut app = App::new();
+        install(&mut app, TypeScale::Phone);
+        let drawn = |role: TextRole| {
+            let style = app.theme().typography_style(role.typography_style());
+            let line = (style.font_size * style.line_height).round();
+            (style.font_size, style.weight, line, style.letter_spacing)
+        };
+        let weight = FontWeight::Numeric;
+        assert_eq!(drawn(TextRole::Display), (26.0, weight(600), 32.0, 0.0));
+        assert_eq!(drawn(TextRole::HeadingPage), (20.0, weight(600), 24.0, 0.0));
+        assert_eq!(drawn(TextRole::Body), (16.0, weight(400), 22.0, 0.0));
+        assert_eq!(drawn(TextRole::Micro), (12.0, weight(500), 16.0, 0.2));
+        assert_eq!(drawn(TextRole::CodeLarge), (18.0, weight(600), 24.0, 1.0));
+        // Nothing on a phone is smaller than its smallest role.
+        for role in TextRole::ALL {
+            assert!(drawn(role).0 >= 12.0, "{role:?}");
+            assert_eq!(
+                role.style_in(TypeScale::Phone).font_family,
+                role.style().font_family
+            );
+        }
+        // And the desktop keeps its own.
+        assert_eq!(TextRole::Body.style().font_size, 14.0);
+        assert_eq!(TextRole::Micro.style().font_size, 11.0);
     }
 
     #[test]

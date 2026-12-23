@@ -37,6 +37,8 @@
 //!   channels and chat; its navigation and the Overview page. The other
 //!   pages: [`party_channels`], [`party_roles`], [`party_members`],
 //!   [`party_codes`], [`party_audit`].
+//! - [`phone`]: the other root, for a screen held in the hand; tabs with
+//!   stacked pages in place of panels side by side.
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
 //!   [`control`]: what every button, row and card that can be pressed is
 //!   made from, for the mouse and the keyboard alike.
@@ -81,6 +83,7 @@ pub mod party_codes;
 pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
+pub mod phone;
 pub(crate) mod picture;
 pub mod picture_crop;
 pub mod pop_out;
@@ -104,6 +107,7 @@ pub mod trust_dialog;
 pub mod updates_card;
 pub mod voice_block;
 pub mod voice_menus;
+pub(crate) mod window_root;
 
 use std::{
     collections::HashSet,

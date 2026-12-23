@@ -1,0 +1,275 @@
+//! Where the phone is: the chosen tab, the pages of each tab, and the one
+//! "back".
+//!
+//! This is view state. It is kept here and nowhere in the state of the
+//! window; what the state has to know of it is said through
+//! [`places`](super::places) after every step.
+
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
+
+use lurq::{
+    app::events::MouseEvent,
+    components::{TabItem, Tabs},
+    core::Signal,
+    router::{RouterHandle, Routes},
+};
+
+use super::places::{self, Place, Shown, Tab};
+use crate::{
+    model::PartyId,
+    view_model::{KeyOutcome, ShellModel},
+};
+
+/// The tabs with their pages. Clones are the same phone.
+#[derive(Clone)]
+pub(super) struct Navigation {
+    model: ShellModel,
+    tabs: Tabs,
+    /// The pages of each tab, in the order of [`Tab::ALL`].
+    routers: [RouterHandle; 4],
+    /// Whether the keyboard of the device is up.
+    keyboard: Arc<AtomicBool>,
+    /// Counts the times the keyboard was sent away.
+    keyboard_away: Signal<u32>,
+    /// What the state showed when it was looked at last.
+    seen: Arc<Mutex<Option<Shown>>>,
+}
+
+impl Navigation {
+    /// A phone that starts where the state of `model` is. `routes` are the
+    /// pages of a tab.
+    pub(super) fn new(model: ShellModel, routes: impl Fn(Tab) -> Routes) -> Self {
+        let tabs = Tabs::new();
+        let routers = Tab::ALL.map(|tab| {
+            let router = RouterHandle::new(routes(tab));
+            router.replace(tab.root().path());
+            // The bar is the phone's own, so the tab has no title here.
+            tabs.add(tab.key(), TabItem::default(), router.clone());
+            router
+        });
+        let navigation = Self {
+            model,
+            tabs,
+            routers,
+            keyboard: Arc::default(),
+            keyboard_away: Signal::new(0),
+            seen: Arc::default(),
+        };
+        navigation.show(places::start(&navigation.shown()));
+        navigation
+    }
+
+    pub(super) const fn model(&self) -> &ShellModel {
+        &self.model
+    }
+
+    pub(super) const fn tabs(&self) -> &Tabs {
+        &self.tabs
+    }
+
+    const fn router(&self, tab: Tab) -> &RouterHandle {
+        &self.routers[tab as usize]
+    }
+
+    /// The page in front. A render that asks follows it.
+    pub(super) fn place(&self) -> Place {
+        let active = self.tabs.active();
+        let tab = Tab::ALL
+            .into_iter()
+            .find(|tab| tab.key() == active)
+            .unwrap_or(Tab::Parties);
+        Place::at(tab, &self.router(tab).path().get())
+    }
+
+    /// The handler of a control that moves the phone and changes nothing
+    /// else: `act` is done as [`ShellModel::command`] sends a command.
+    pub(super) fn on_press(
+        &self,
+        act: impl Fn(&Self) + Send + Sync + 'static,
+    ) -> impl Fn(MouseEvent) + Send + Sync + 'static {
+        let navigation = self.clone();
+        move |event: MouseEvent| {
+            event.stop_propagation();
+            navigation.model.pressed(&event);
+            navigation.model.let_go(&event);
+            act(&navigation);
+        }
+    }
+
+    /// Opens `place`: over the page of its tab that is in front, or with
+    /// only that one if it is the root.
+    pub(super) fn open(&self, place: Place) {
+        self.show(place);
+        self.tell(self.shown().party);
+    }
+
+    fn show(&self, place: Place) {
+        if place.is_root() {
+            self.to_root(place.tab());
+        } else {
+            self.router(place.tab()).push(place.path());
+        }
+        self.tabs.select(place.tab().key());
+    }
+
+    /// Takes the pages over the root of `tab` away.
+    fn to_root(&self, tab: Tab) {
+        self.router(tab).back_by(usize::MAX);
+    }
+
+    /// Opens the voice room the user is in, which may be in another party
+    /// than the one in front.
+    pub(super) fn open_own_room(&self) {
+        let shown = self.shown();
+        self.show(Place::Room);
+        self.tell(shown.room_of.or(shown.party));
+    }
+
+    /// A tap on a tab: another one comes to the front with its pages as
+    /// they were, the chosen one goes to its root, and there to its top.
+    /// Whether another tab came to the front.
+    pub(super) fn press(&self, tab: Tab) -> bool {
+        let before = self.place();
+        self.tabs.press(tab.key());
+        // Also where nothing moved: the state may have left the page without
+        // the phone (see [`Self::follow`]), and in step it sends nothing.
+        self.tell(self.shown().party);
+        before.tab() != tab
+    }
+
+    /// Goes to the page under the one in front. Whether there was one.
+    pub(super) fn close_page(&self) -> bool {
+        let closed = self.router(self.place().tab()).back();
+        if closed {
+            self.tell(self.shown().party);
+        }
+        closed
+    }
+
+    /// Remembers whether the keyboard of the device is up.
+    pub(super) fn keyboard_is(&self, up: bool) {
+        self.keyboard.store(up, Ordering::Relaxed);
+    }
+
+    /// Goes up by one each time the keyboard is to go away.
+    pub(super) fn keyboard_away(&self) -> Signal<u32> {
+        self.keyboard_away.clone()
+    }
+
+    /// The one "back": of the system, of Escape, of a finger from the edge.
+    /// It does the first of these that there is to do, and answers whether
+    /// there was one.
+    pub(super) fn back(&self) -> bool {
+        self.put_keyboard_away() || self.leave_layer() || self.leave_page()
+    }
+
+    fn put_keyboard_away(&self) -> bool {
+        let up = self.keyboard.load(Ordering::Relaxed);
+        if up {
+            self.keyboard_away.update(|times| *times += 1);
+        }
+        up
+    }
+
+    /// Leaves the topmost layer that is seen from the page in front. One
+    /// that must not be lost stays, and nothing under it is left either.
+    fn leave_layer(&self) -> bool {
+        if self.model.close_emoji_picker() {
+            return true;
+        }
+        let (state, place) = (self.model.snapshot(), self.place());
+        let seen = state.layers().into_iter().find(|layer| place.shows(*layer));
+        seen.is_some_and(|layer| self.model.leave(&state, layer) != KeyOutcome::Nothing)
+    }
+
+    fn leave_page(&self) -> bool {
+        // The first run and a stream on the whole screen are drawn in place
+        // of the pages: nobody would see one go.
+        if self.model.onboarding_shown() || self.model.stream_fullscreen() {
+            return false;
+        }
+        if self.close_page() {
+            return true;
+        }
+        let elsewhere = self.place().tab() != Tab::Parties;
+        if elsewhere {
+            self.press(Tab::Parties);
+        }
+        elsewhere
+    }
+
+    /// What the state shows now.
+    fn shown(&self) -> Shown {
+        let switcher = self.model.switcher();
+        Shown {
+            view: switcher.view,
+            party: switcher.connected,
+            center: self.model.center(),
+            settings_page: self.model.settings_page(),
+            room_of: self.model.me().room.map(|room| room.party_id),
+        }
+    }
+
+    /// Brings the state in step with the page in front, with `party` in
+    /// front of the others.
+    fn tell(&self, party: Option<PartyId>) {
+        for command in places::commands(self.place(), party, &self.shown()) {
+            self.model.dispatch(command);
+        }
+    }
+
+    /// Follows the state where it moved without the phone. Called by every
+    /// render that hears of a change of [`Self::shown`].
+    pub(super) fn follow(&self) {
+        let shown = self.shown();
+        let before = {
+            let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+            seen.replace(shown)
+        };
+        // A change of the middle or of the page of the settings alone is not
+        // followed. It is what the phone asked for, or the state's own: who
+        // leaves a room gets the chat in the middle at once. The page in
+        // front says it again with the next step ([`Self::press`]).
+        let same = before.is_some_and(|before| {
+            (before.view, before.party, before.room_of) == (shown.view, shown.party, shown.room_of)
+        });
+        if same {
+            return;
+        }
+        let party = before.and_then(|before| before.party);
+        if party != shown.party {
+            self.leave_pages_of_a_party(shown.party.is_none());
+        }
+        if let Some(place) = places::follow(self.place(), party, &shown) {
+            self.to_root(place.tab());
+            self.show(place);
+        }
+        self.tell(shown.party);
+    }
+
+    /// The pages over the roots were of the party that was in front.
+    fn leave_pages_of_a_party(&self, none_left: bool) {
+        self.to_root(Tab::Room);
+        self.to_root(Tab::Chat);
+        let parties = self.router(Tab::Parties);
+        if none_left {
+            self.to_root(Tab::Parties);
+        } else if parties.path().get_untracked() == Place::PartyMembers.path() {
+            parties.back();
+        }
+    }
+}
+
+/// Clones are the same phone, and there is one in a window.
+impl PartialEq for Navigation {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.seen, &other.seen)
+    }
+}
+
+#[cfg(test)]
+#[path = "navigation_tests.rs"]
+mod tests;

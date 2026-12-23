@@ -39,8 +39,10 @@ phone-shell                 Stack, fill x fill; what shell.rs does first is done
 - **Top**: a page starts at the safe area's top; where that is 0, at 8. Nothing is drawn in the drawing's "Status".
 - **B**, the space under the tabs: the larger of 12 and the safe area's bottom less 4 (34 gives the drawn 30).
 - **Keyboard up** (`safe_area.keyboard > 0`): `phone-bottom` is not laid out; the page ends 8 above the keyboard.
-- `phone-bottom` holds the strip in a voice room on every page except the root page of Room, which has the controls in
-  the same place (`phone-room.md`). Outside a room it holds the tabs alone.
+- `phone-bottom` holds the strip in a voice room on every page except the root page of Room while that shows the user's
+  own room: it has the controls in the same place (`phone-room.md`). When the user talks in a room of another party, or
+  the page shows no room, the strip stays: muting and leaving are always one tap away. Outside a room it holds the tabs
+  alone.
 
 ### A page
 
@@ -82,7 +84,7 @@ and its scroll. Chat shows a badge over its icon when a channel of the party in 
 | `phone-strip-mic` | 44 x 44 | icon button, `Mic` or `MicOff` |
 | `phone-strip-leave` | 44 x 44 | icon button danger, `Leave` |
 
-Drawn when `me.room` is some. Picture and words together are one press target (fill x 60): it opens Room.
+Drawn when `me.room` is some, except over its controls (above). Picture and words together are one press target (fill x 60): it opens Room.
 
 ### Stacked pages
 
@@ -115,7 +117,8 @@ question is answered.
 
 Look: `SheetStyle` with background `menu.opaque()`, `glass: None`, `corner_radius` 28 (`RADIUS_SHEET`, new), backdrop
 `scrim` (its alpha is in the token: `dim` 1), grabber 40 x 4 in `text_muted`, 8 under the top edge. Content:
-padding 24 16 S 16, spacing 16; S is the larger of 16 and the safe area's bottom less 4. `max_width` 560.
+padding 24 16 S 16, spacing 16; S is the larger of 16 and the safe area's bottom (34, where 30 is drawn: lurq keeps every
+sheet clear of the whole of it, `sheet.rs` l. 714). `max_width` 560.
 
 A question: title `HeadingLarge` (wraps), body `Body` `text_secondary` (wraps), then wide buttons under each other,
 spacing 8: first `accept` in danger where it takes something away, then "Cancel" plain.
@@ -273,22 +276,31 @@ So one module (`phone/places.rs`) owns the table below, and no page sends these 
 - `id` is `switcher.connected`, the party in front. `ShowRoom` is sent only when `center` is not `Room` yet: sent twice it
   closes the watched stream.
 - It works the other way too: when `switcher.view` becomes `Party(id)` without a change of tab (a party that was tapped
-  has connected, or a join went through), Parties shows that party's page.
+  has connected, or a join went through), Parties shows that party's page. So it does when the party takes the front from
+  another one while a page of that one is shown, of whichever tab, and the pages of the other party are gone from every
+  tab. Only when the phone asked for it, to open the voice room the user is in, it stays on Room.
+- Every tap on a tab says the table again: the state may have moved by itself (who leaves a room gets the chat in the
+  middle at once), and in step nothing is sent.
 
 **A tap on a tab**: another tab is shown with its pages as they were. The chosen tab again: back to its root page; on its
 root page: scroll to the top.
 
 **Pages** use lurq's `StackOutlet`: a page comes in from the right over `duration::SLOW` (320) with `easing::SPRING`, the
 page under it gives way by 0.3 of the width and dims by 0.1. Back is the reverse. A finger from the left edge drags the
-page; let go past half of the width or faster than 500 a second it goes back. Tabs change by `Enter::Fade` (140).
+page; let go past half of the width or faster than 500 a second it goes back. Tabs change by `Enter::Fade` (220): lurq puts
+the other tab there at once, and what comes fades in.
 
 **Sheets** use lurq's `Sheet`: up in `SLOW` with its spring; a finger drags it by any part that does not scroll, or by the
 list in it once that is at its top. It goes down when dragged past half of its height or thrown, by a tap beside it, or by
 back. Putting it away sends the way out of the layer (`way_out`), so state and sheet never differ. A question
 (`Prompt::Confirm`) can be put away the same way: it means "Cancel".
 
-New names in `theme::motion`: `Enter::Sheet`, `Exit::Sheet`, `Enter::StackedPage`, `Exit::StackedPage` with the values
-above, given to `SheetStyle.duration` and `StackMotion`. With `Motion::Reduced` all of them are a fade of 140 in place.
+New names in `theme::motion`: `Enter::Sheet`, `Exit::Sheet`, `Enter::StackedPage`, and `Motion::carried` and
+`Motion::stacked`, the times given to `SheetStyle.duration` and `StackMotion`. With `Motion::Reduced` a sheet and a page
+are a fade of 140 in place, in and out, with one exception. A page that goes back **is gone at once when only the user's
+switch in this application asks for less motion**: lurq fades a page out only when the system asks
+(`window.system.reduce_motion`, `stack_outlet.rs` l. 1022), a component cannot set that, and the page is moved out of the
+window before an exit of its own could play. That is why there is no `Exit::StackedPage`.
 
 **Back** is one event of the shell (the system's own way back, Escape, or a finger from the edge). In this order:
 
@@ -303,7 +315,8 @@ above, given to `SheetStyle.duration` and `StackMotion`. With `Motion::Reduced` 
 **Swipes and long presses.** Long press (half a second, `Haptic::Medium`) on a party row opens its sheet: "Try again" when
 not connected, "Remove from this device". On a person row it does what a tap does. No row is swiped sideways, so that the
 way back from the edge stays certain. Pull to refresh is not used: state comes by itself. A press on a notice or a swipe
-up sends it away; notices come by `Enter::Notice`.
+up sends it away; notices come by `Enter::MenuBelow` and go by `Exit::MenuBelow`: the keyframes of `Enter::Notice` have the
+fixed heights of the desktop's notices, and here a notice is as high as its text.
 
 **Haptics**: `Selection` on a change of tab, on microphone and sound; `Light` on joining and leaving a room.
 
@@ -382,6 +395,18 @@ None. Used from lurq 0.85.0: `Tabs`, `TabOutlet`, `StackOutlet` with `StackMotio
 They were read in the source, not tried. To check early, and to report to lurq if it is so: lurq 0.85.0 has no `AppEvent`
 for a system's own "back". It has the command `on_history_back` (a key, a swipe from the edge); the shell may have to
 turn the system's event into it.
+
+What building it showed (lurq 0.85.0; read in the source, and seen in headless tests, not on a device):
+
+- A finger from the edge works only on a page that calls `ctx.navigation_item` (`stack_outlet.rs` l. 1250), so every page
+  does, also without a bar of lurq's.
+- The curve of a sheet and of a page is lurq's own spring; only its time can be set (`sheet.rs` l. 657, `stack_outlet.rs`
+  l. 1112). It stands for `easing::SPRING` above.
+- The dimming by 0.1 is multiplied with the opacity lurq's theme gives the shade (`stack_outlet.rs` l. 138).
+- A stacked page has no ground of its own: each brings a copy of the backdrop, or the page under it would show through.
+- A stack drops a page that left after the time the stack was made with (`stack_outlet.rs` l. 954): `phone/pages.rs` makes
+  it anew when that time gets longer, as when the user wants motion again.
+- "Back" is `on_history_back`, innermost first: each page has the handler and so has the root. "Forward" is swallowed.
 
 ## Open questions
 

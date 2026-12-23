@@ -127,6 +127,10 @@ pub enum Icon {
     Hidden,
     Photo,
     Plug,
+    // The phone.
+    Parties,
+    /// The way back to the page under this one.
+    Previous,
 }
 
 impl Icon {
@@ -238,6 +242,8 @@ impl Icon {
             Self::Hidden => regular::EYE_SLASH,
             Self::Photo => regular::CAMERA,
             Self::Plug => regular::PLUGS,
+            Self::Parties => regular::SQUARES_FOUR,
+            Self::Previous => regular::CARET_LEFT,
         }
     }
 }

@@ -460,11 +460,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
             name: "tuxick".to_owned(),
             avatar: tuxick,
             presence: Presence::Online,
-            room: Some(RoomRef {
-                id: ROOM_GENERAL,
-                name: "General".to_owned(),
-                party: None,
-            }),
+            room: Some(RoomRef::here(ROOM_GENERAL, "General", NIGHT_SHIFT)),
             latency_ms: Some(24),
             muted: false,
             deafened: false,

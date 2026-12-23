@@ -25,6 +25,8 @@ pub const RADIUS_CONTROL: f32 = 12.0;
 pub const RADIUS_CHIP: f32 = 8.0;
 /// Corner radius of a floating menu.
 pub const RADIUS_MENU: f32 = 16.0;
+/// Corner radius of a sheet that comes up from the lower edge of a phone.
+pub const RADIUS_SHEET: f32 = 28.0;
 
 /// Backdrop blur of a glass panel and of a floating menu.
 ///
@@ -69,6 +71,12 @@ impl Surface {
             border: tint.alpha(border),
             radius,
         }
+    }
+
+    /// This surface with nothing showing through it.
+    pub fn opaque(mut self) -> Self {
+        self.fill = opaque(self.fill);
+        self
     }
 }
 

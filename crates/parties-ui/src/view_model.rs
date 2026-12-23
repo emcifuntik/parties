@@ -1564,7 +1564,7 @@ impl ShellModel {
     }
 
     /// Leaves `layer` the way the rule says.
-    fn leave(&self, state: &ShellState, layer: Layer) -> KeyOutcome {
+    pub(crate) fn leave(&self, state: &ShellState, layer: Layer) -> KeyOutcome {
         match state.way_out(layer) {
             WayOut::Command(command) => {
                 self.dispatch(command);
