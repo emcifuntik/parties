@@ -1,16 +1,17 @@
 # 20 — The Android client
 
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
-> **Nothing was run on Android yet.** "Checked" is the type checker for `aarch64-linux-android`
-> ([spike 003](../spikes/003-lurq-on-android.md)), "seen" is from our code or the source of a dependency at the version in
-> `Cargo.lock`, "read" is from a document, "assumed" is neither.
+> **Step 1 is done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md)). No phone was tried and nothing of it is in the
+> repository yet but this plan. "Run" is what was seen in the emulator of Android 16, "checked" is the type checker alone, "seen" is from
+> our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
 
 ## 1. In short
 
-- The engine and everything below it passes the type checker for Android without a change, and so does our window on a patched lurq.
+- The engine builds for Android with its C code and without a change; 183 of its tests pass in the emulator, a real server among them.
 - lurq does not support Android, and nothing upstream speaks of it. What it lacks is a shell for the system, not a renderer or a
   layout. That is work of ours, of the kind its iOS shell is, and the largest part of it is text input.
-- Whether a window opens and draws is not known until the NDK is installed. That trial is step 1.
+- Our window opens, draws, turns and comes back from the background in the emulator, on a patched lurq and winit. The keyboard rises, and
+  its text does not arrive yet. That is step 2.
 - The phone layout is one for both phones and belongs to the iOS work ([18](18-ios-client.md)).
 - Version one: voice, chat and watching streams. The camera comes after it, one's own screen after that.
 
@@ -19,7 +20,7 @@
 | Part | Today | Missing |
 |---|---|---|
 | `parties-proto`, `-perm`, `-identity`, `-media`, `-l10n` | Checked | Nothing |
-| `parties-transport` | Checked. `ring` has assembly for this target (assumed to build with the NDK) | A change of network, Wi-Fi to mobile data, is not tried on any system |
+| `parties-transport` | Checked. `ring` has assembly for this target (builds with the NDK); connections, media and trust run | A change of network, Wi-Fi to mobile data, is not tried on any system |
 | `parties-store` | Checked; SQLite is bundled | `OsKeystore` answers `Unsupported` (seen). The key goes into a file sealed with a key of Android's Keystore, which is reached through Java |
 | `parties-audio` | Checked. `cpal` has a backend for AAudio, from Android 8 | It asks for neither the voice preset nor the voice usage (seen), so the system's echo cancellation stays off, and without its feature `realtime` it does not ask for low latency. So a backend of our own on AAudio, through the crate `ndk`, which `cpal` brings and which has both. The permission for the microphone, the choice of loudspeaker, earpiece or headset, and interruptions by a phone call go through Java |
 | `parties-encdec` | Checked. AV1 and H.264 decode on the processor. The platform counts as `Other` (seen) | MediaCodec, decoding first. Without it a phone cannot show H.265, and AV1 on the processor costs battery |
@@ -29,7 +30,7 @@
 | `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need, in a crate of its own: [18](18-ios-client.md) section 2 |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
-C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. None was compiled for Android yet.
+C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. All of it builds with NDK r30, for x86-64 and arm64.
 
 ## 3. The window
 
@@ -37,11 +38,11 @@ What lurq needs, from the trial and from its source:
 
 | Need | State |
 |---|---|
-| Start, surface taken and given back, safe area with the keyboard, fonts | Written in the trial in about 120 lines, checked, never run |
+| Start, surface taken and given back, safe area with the keyboard, fonts | Written in the trial in about 120 lines; run |
 | Fallback fonts for each script and for emoji | A list as `ios_fallback.rs` is one |
 | Text input | Not written. `GameActivity` keeps the text of the input and hands it over whole; the shell compares and applies it. On iOS the same task took 1816 lines, much of it for an interface Android does not have. Assumed to be smaller here |
 | Clipboard, links, haptics, the settings of the system, files and photos | Not written; each is a call into Java |
-| The window opened again while the process lives | Fails today: winit makes one event loop in a process. Has to be mended before voice in the background is worth anything |
+| The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. So winit is carried as a patch too, or the three lines are offered to its authors |
 | Pictures of a hardware decoder without a copy | lurq shares textures by handle on Windows and Apple only (seen). Through memory it works on every system; an `AHardwareBuffer` in Vulkan comes after it |
 | Screen readers | Nothing in lurq for Android, as on iOS |
 
@@ -81,7 +82,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 
 | # | Step | Shown by | Needs from the owner |
 |---|---|---|---|
-| 1 | **First window.** NDK, Gradle project, library; the window with our theme and fixtures, away and back, turned | Pictures from an emulator that runs without a window and without sound; spike 003 goes on | The tools of section 7 |
+| 1 | **Done 2026-12-23. First window.** NDK, Gradle project, library; the window with our theme and fixtures, away and back, turned | Pictures from an emulator that runs without a window and without sound; spike 003 goes on | The tools of section 7 |
 | 2 | **Typing.** The software keyboard: Latin, Cyrillic, emoji, corrections, the input above the keyboard | A recording from the emulator, then a phone. **Here the choice of section 3 is made** | A phone, or word that the emulator will do |
 | 3 | **A connection.** Keystore, data directory, engine; joins a party on a test server | A picture and the server's log | — |
 | 4 | **Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | Leave for the microphone, a phone |
@@ -113,12 +114,12 @@ changed.**
 
 ## 7. Tools
 
-Here already: Android Studio with Java 21, the SDK with platform 36 and build tools, `adb`, the emulator with hardware acceleration,
-images of Android 16. To be installed, for steps 1 and 2:
+Here before: Android Studio with Java 21, the SDK with platform 36 and build tools, `adb`, the emulator with hardware acceleration,
+images of Android 16. Installed on 2026-12-23, for steps 1 and 2:
 
 | Tool | Size | From |
 |---|---|---|
-| NDK r30, the long-term version | 728 MB to download (read); unpacked not known, some GB assumed | Google |
+| NDK r30, the long-term version | 728 MB to download (read), 2.1 GB on the disk (measured) | Google |
 | Rust's targets `aarch64-linux-android` and `x86_64-linux-android` for 1.97.1 | 140 MB each on disk (measured on another toolchain) | rustup |
 | `GameActivity` and the plugin of Gradle, with what they need | Not known, assumed under 300 MB | Google's Maven repository |
 | A virtual device from the Android 16 image that is here | No download; some GB on the disk while it exists (assumed) | — |
@@ -129,7 +130,7 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 
 | # | Question | Proposed |
 |---|---|---|
-| 1 | May the tools of section 7 be installed, and the emulator started without a window and without sound? | Yes; without them nothing goes further |
+| 1 | May the tools of section 7 be installed, and the emulator started without a window and without sound? | **Answered 2026-12-23: yes.** Installed the same day |
 | 2 | Is there an Android phone for trials, and which? | Needed at step 2, at the latest at step 4: an emulator says nothing about echo, touch or battery |
 | 3 | The oldest Android | Android 10 (API 29): 96.6 % of the devices (read, October 2026). Android 8 would add 2.6 % |
 | 4 | The way to people | An APK in the release first, Google Play after it |

@@ -2,8 +2,9 @@
 
 **Date:** 2026-12-23  
 **Question:** can lurq 0.85.0, which does not name Android among its systems, be made to run there, and what would that take?  
-**Verdict:** inconclusive — all of its Rust passes the type checker for Android, and so does our window on top of it, with a patch of
-about 170 lines. Nothing was linked, installed or started: that takes the NDK, which is not on the machine.
+**Verdict:** feasible, with patches — in an emulator of Android 16 our window opens, draws, turns, and comes back from the background and
+from the Back button, on lurq with about 170 lines added and winit with three. Text of the software keyboard does not arrive yet, and
+no phone was tried. The first part of this report is the type check, the second ("The trial in the emulator") what was run.
 
 ## Setup
 
@@ -18,7 +19,7 @@ about 170 lines. Nothing was linked, installed or started: that takes the NDK, w
 
 Found beside it: Android Studio with its Java 21, an SDK with platform 36, build tools 36.1.0, `adb`, emulator 36.3.10 and images of
 Android 16 for x86-64 and arm64. The emulator says that hardware acceleration is usable (`emulator -accel-check`). No NDK, no virtual
-device.
+device; both were added for the second part.
 
 ## What was done
 
@@ -83,29 +84,74 @@ The patch, in lines added:
 9. **Assumed:** that a window opens, that Vulkan or OpenGL ES draws it as on other systems, that the patch does at run time what it
    says, and that touch feels right. A start in the emulator confirms the first three, a phone the last.
 
+## The trial in the emulator
+
+Setup: NDK r30 (30.0.16248370), Rust 1.97.1 with `x86_64-linux-android` and `aarch64-linux-android`, API level 29 for the compiler,
+`GameActivity` 4.4.0, Gradle 8.13 with the Android plugin 8.13.2, emulator 36.3.10 with Android 16 for x86-64, started with `-no-window
+-no-audio`. Debug builds. The trial's package lies outside the repository: an activity of a few lines in Java, and a library that mounts
+our `Shell` on the fixtures, or a page with two inputs.
+
+| What | Result |
+|---|---|
+| The engine's crates with all their C and C++, for x86-64 and arm64 | Build. No change to our code |
+| The library with the window, for x86-64 and arm64 | Links. The segments of the arm64 one are aligned to 16 KB |
+| Our window on Vulkan and on OpenGL ES, with the emulator drawing on the computer's card (`-gpu host`) | Drawn whole: theme, icons, text, blur |
+| Home and back; turned and turned back | The same picture as before, compared point by point below the status bar; the process lives |
+| Back button, then opened again | With winit as published the application hangs. With the patch it opens in the same process with the same picture |
+| Bars of the system and the height of the keyboard | Arrive in `ctx.safe_area()`. Our desktop layout does not heed them: its title bar lies under the status bar |
+| A touch on an input | Focuses it, shows the caret and raises the keyboard |
+| Text from the keyboard | **Does not arrive.** The keyboard keeps it (it suggests words from it), the input stays empty. The same with `adb shell input text` |
+| Latin, Cyrillic, Chinese | Drawn. The emoji is not |
+
+Tests of the engine, built for x86-64 and run in the emulator through `adb`; 16 test programs were chosen, not the whole suite:
+
+| Package | Programs | Result |
+|---|---|---|
+| `parties-transport` | `handshake`, `media`, `streams`, `trust` | 66 passed |
+| `parties-testkit` (a real server and clients over QUIC) | `relay`, `smoke` | 14 passed |
+| `parties-store` | `settings`, `identity`, `open`, `secrets` | 36 passed, 1 failed: `open` reads a seed file by its path in the source tree, which is not in the emulator |
+| `parties-audio` | `worker`, `end_to_end`, `no_alloc`, `echo` | 34 passed, 1 failed: see finding 13 |
+| `parties-encdec` | `software_av1`, `software_h264` | 33 passed, 1 ignored |
+
+Findings, numbered on:
+
+10. **Observed:** Android ends the activity on Back, winit only writes the event `Destroy` to the log, and the activity's `onDestroy` waits
+    for the native thread for ever. So finding 8 is worse than it was read: the application hangs before a second loop is asked for. Three
+    lines in winit mend both: leave the loop at `Destroy`, and allow another one after it. A window swiped away from the list of
+    applications was not tried.
+11. **Observed:** in a debug build wgpu names its objects, and the emulator's Vulkan driver ends the process on such a name.
+    `WGPU_DEBUG=0` avoids it.
+12. **Observed:** with the emulator's software renderer (`-gpu swiftshader_indirect`) the first frame is shown and every later one waits a
+    second for a picture of the surface and is dropped. With `-gpu host` this does not happen, on Vulkan or OpenGL ES, at a frame latency
+    of 1 or 2. That it is the emulator's fault is assumed. A computer without a card, such as a runner of GitHub, may therefore not be able
+    to show the window.
+13. **Observed:** `a_talker_in_the_room_survives_double_talk` measures 29.0 dB before the double talk, as it does on Linux. The test allows
+    25 dB on Linux and asks for 35 dB elsewhere, Android included. Why the systems differ is not known; it matters where the system's own echo
+    cancellation is not used.
+14. **Observed in the source:** winit hands over touches and keys of `GameActivity` and drops its text events.
+
 ## Measurements
 
 | What | Value | How often measured, how to repeat |
 |---|---|---|
 | Type check of lurq alone | 60 s | Once, not a claim about lurq |
+| Engine for Android from nothing, debug | 40 s for x86-64, 46 s for arm64 | Once each |
+| The trial's package, debug, x86-64 | 72 MB | Once; says little of a release build |
 
 ## Trial on a real machine
 
 | Check | Result | Notes |
 |---|---|---|
-| The library links | not checked | Needs the NDK |
-| A window opens in the emulator | not checked | Needs the NDK, a virtual device and `GameActivity` |
-| Back from the background | not checked | |
-| Typing with the software keyboard, Cyrillic included | not checked | Not written either |
+| Typing with the software keyboard, Cyrillic included | not checked | Not written: step 2 of the plan |
+| Frame rate, touch, battery, sound | not checked | The emulator says nothing about them |
 | Any phone | not checked | |
 
 ## Issues observed
 
-None beside the stub's.
+Findings 10 to 14.
 
 ## What this settles
 
 - Section of the documents or open decision affected: [20](../architecture/20-android-client.md) section 3.
 - Does the result contradict a document? No. Section 6.1 of [08](../architecture/08-client-design.md) says nothing of Android.
-- Next step: step 1 of [20](../architecture/20-android-client.md): the NDK, and the first window in an emulator without a window of its
-  own.
+- Next step: step 2 of [20](../architecture/20-android-client.md): the text of the software keyboard.
