@@ -3,7 +3,9 @@
 //! Only two shapes are used (`02-target-architecture.md` section 6): a
 //! "latest wins" slot of one value, and bounded queues. Both are a mutex
 //! held for a pointer move and a condition variable; no thread ever waits
-//! for another's work while holding one.
+//! for another's work while holding one. The reader outside the pipelines,
+//! which is no thread of theirs, is woken by
+//! [`WaitingReader`](crate::WaitingReader).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};

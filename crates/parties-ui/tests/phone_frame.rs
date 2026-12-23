@@ -183,7 +183,7 @@ fn a_low_window_has_the_strip_and_the_tabs_side_by_side() {
 }
 
 #[test]
-fn a_wider_typeface_has_room() {
+fn wider_texts_have_room() {
     // The narrowest window, with every text a tenth wider.
     let size = (360, 640);
     let mut phone = Phone::sized(party(), size, safe_area(size));

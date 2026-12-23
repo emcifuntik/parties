@@ -52,7 +52,7 @@ const PICTURE_CARD: f32 = PICTURE + 2.0 * CARD_PADDING;
 /// Height of a row of "Names in your parties" and of "Your keys".
 const NAME_ROW: f32 = 48.0;
 /// The least a name of that row keeps when the other one is long.
-const NAME_LEAST: f32 = 72.0;
+const NAME_LEAST: f32 = 100.0;
 const KEY_ROW: f32 = 60.0;
 /// Height of the notice beside the keys.
 const NOTICE: f32 = 38.0;

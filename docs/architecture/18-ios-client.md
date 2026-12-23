@@ -2,8 +2,8 @@
 
 The plan for Phase 6 of [10](10-migration-plan.md): what is there, what is missing, and steps that can each be shown.
 Written on 2026-12-23 from the code and from documentation. Later that day the engine was built for iOS and a first
-window ran in the simulator ([spike 005](../spikes/005-ios-first-window.md)), and then the engine with a connection to
-a server ([spike 006](../spikes/006-ios-connection.md)); nothing ran on an iPhone yet. "Seen" is
+window ran in the simulator ([spike 007](../spikes/007-ios-first-window.md)), and then the engine with a connection to
+a server ([spike 008](../spikes/008-ios-connection.md)); nothing ran on an iPhone yet. "Seen" is
 from our code or from the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "tried" is
 from the spikes, "assumed" is none of them.
 

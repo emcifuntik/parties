@@ -150,7 +150,7 @@ people: Row 32, padding 0 12, spacing 8, `Speaker` 16 `text_muted`, room name `C
 |---|---|---|
 | Connected | `online` | `home-members-online` |
 | Reachable | `online` | `home-online-count`, or `home-party-online` without a number |
-| Offline | `text_faint` | `phone-party-last-seen`; `home-party-offline` when it was never seen |
+| Offline | `text_faint` | `home-last-seen`; `home-party-offline` when it was never seen |
 | OtherServer | `do_not_disturb` | `home-another-key` |
 | Reconnecting | `idle` | `home-reconnecting`; `phone-connecting` for a party that was not lost: the state gives both the same link, and they differ by `reconnecting.party_id`, `switcher.connected` and the number of the attempt |
 
@@ -386,7 +386,6 @@ desktop; Join opens on Parties.
 |---|---|
 | `phone-tab-parties`, `phone-tab-room` | Parties; Room (also the head of A9) |
 | `phone-add-party-hint` | Ask somebody in the party for a join code. Each code works once. |
-| `phone-party-last-seen` | Offline, last seen { $when } |
 | `phone-connecting` | Connecting |
 | `phone-no-room`, `phone-no-room-hint` | You are in no voice room; Tap a room to go in. |
 | `phone-room-empty` | Nobody yet |

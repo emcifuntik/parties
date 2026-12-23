@@ -11,8 +11,8 @@ use core::time::Duration;
 
 use parties_core::video::{OpenedSource, SourceError, SyntheticSources, VideoSources};
 use parties_core::{
-    ShareKind as VideoKind, ShareSource as EngineSource, ShareTargets, SyntheticPattern,
-    SyntheticTarget, VideoHost,
+    SessionId, ShareKind as VideoKind, ShareSource as EngineSource, ShareTargets, SyntheticPattern,
+    SyntheticTarget, VideoFrames, VideoHost,
 };
 use parties_encdec::convert::nv12_to_i420;
 use parties_encdec::{Codec, CodecSet};
@@ -398,4 +398,33 @@ pub fn decoded(live: &Live) -> Vec<u64> {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// The session and the track of the stream of `kind` that `live` watches.
+pub fn watched_track(live: &Live, kind: VideoKind) -> Option<(SessionId, u32)> {
+    let session = live.reader.engine().sessions.first()?.id;
+    let diagnostics = live.reader.session(session)?.video_diagnostics();
+    let stream = diagnostics
+        .watched
+        .iter()
+        .find(|stream| stream.kind == kind)?;
+    Some((session, stream.track_id))
+}
+
+/// The picture slot of the stream of `kind` that `live` watches, once it
+/// has one: what a test reads past the window.
+pub async fn watched_frames(live: &Live, kind: VideoKind) -> VideoFrames {
+    let slot = || {
+        let (session, track) = watched_track(live, kind)?;
+        live.video.frames(session, track)
+    };
+    soon(async {
+        loop {
+            if let Some(frames) = slot() {
+                return frames;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
 }

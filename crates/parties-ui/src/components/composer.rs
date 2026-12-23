@@ -71,7 +71,7 @@ use crate::{
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
-        typography::{fixed, text, text_area},
+        typography::{excerpt, fixed, text, text_area},
     },
     view_model::{ComposerMode, ShellModel},
 };
@@ -434,9 +434,8 @@ fn mode_bar(
             text(TextRole::CaptionStrong, tokens.text_secondary, label).id("composer-mode-label"),
         )
         .child(
-            text(TextRole::Caption, tokens.text_muted, quote)
-                .text_overflow(TextOverflow::Elipsis)
-                .flex(1.0),
+            // The start of the message above, which has all of it.
+            excerpt(TextRole::Caption, tokens.text_muted, quote).flex(1.0),
         )
         .child(Spacer::new().width(4.0))
         .child(

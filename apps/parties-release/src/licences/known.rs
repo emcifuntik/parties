@@ -179,7 +179,7 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
 pub const NOT_IN_A_PROGRAM: &[(&str, &str, &str)] = &[(
     "cosmic-text",
     "fonts/",
-    "the fonts of its tests: no font is built into the client",
+    "the fonts of its tests: none of them is built into the client",
 )];
 
 /// Something inside of a crate that is not the crate's own.
@@ -226,6 +226,34 @@ pub enum WorkText {
 
 /// The works inside of crates.
 pub const WORKS: &[Work] = &[
+    // The two fonts the client draws with (decision D-46). Only their names
+    // were changed; `fonts/rename.py` does that and writes the versions.
+    Work {
+        inside: "parties-ui",
+        name: "Inter",
+        version: Some(VersionLine {
+            file: "fonts/versions.txt",
+            before: "Inter ",
+            after: "\n",
+        }),
+        licence: "OFL-1.1",
+        text: WorkText::Files(&["fonts/Inter-OFL.txt"]),
+        url: "https://github.com/rsms/inter",
+        purl: Some("pkg:github/rsms/inter"),
+    },
+    Work {
+        inside: "parties-ui",
+        name: "Geist Mono",
+        version: Some(VersionLine {
+            file: "fonts/versions.txt",
+            before: "Geist Mono ",
+            after: "\n",
+        }),
+        licence: "OFL-1.1",
+        text: WorkText::Files(&["fonts/GeistMono-OFL.txt"]),
+        url: "https://github.com/vercel/geist-font",
+        purl: Some("pkg:github/vercel/geist-font"),
+    },
     Work {
         inside: "libsqlite3-sys",
         name: "SQLite",

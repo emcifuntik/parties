@@ -255,7 +255,7 @@ fn says_link(model: &ShellModel, party: &PartyCard) -> String {
         PartyLink::Offline { last_seen } if last_seen == PartyLink::NEVER_SEEN => {
             msg::home_party_offline().to_owned()
         }
-        PartyLink::Offline { last_seen } => msg::phone_party_last_seen(last_seen),
+        PartyLink::Offline { last_seen } => msg::home_last_seen(last_seen),
         PartyLink::OtherServer => msg::home_another_key().to_owned(),
         PartyLink::Reconnecting { attempt } => {
             if *attempt > 1 || was_open(model, party) {

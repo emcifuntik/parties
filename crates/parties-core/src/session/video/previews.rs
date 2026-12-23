@@ -63,7 +63,7 @@ use crate::session::task::{BulkAnswer, BulkJob, Live, SessionTask};
 use crate::transfer::TransferError;
 use crate::transfer::worker::{self, StreamFailure};
 use crate::video::StreamPreview;
-use crate::video::preview::StillTaken;
+use crate::video::preview_slot::StillTaken;
 use crate::video::still::StillSent;
 
 /// What a session holds of the preview pictures of the streams of others.

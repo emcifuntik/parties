@@ -67,7 +67,7 @@ fn every_party_has_a_row_with_how_the_client_stands_with_it() {
     }
     assert_eq!(state_of(&mut phone, NIGHT_SHIFT), "12 of 64 online");
     assert_eq!(state_of(&mut phone, CINEMA), "7 of 32 online");
-    let seen = "Offline, last seen 3 days ago";
+    let seen = "Last seen 3 days ago";
     assert_eq!(state_of(&mut phone, PARTY_OLD_GUILD), seen);
     let never = PartyLink::Offline {
         last_seen: PartyLink::NEVER_SEEN.to_owned(),

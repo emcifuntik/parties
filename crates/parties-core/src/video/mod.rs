@@ -8,14 +8,15 @@
 //!
 //! | Module | What it holds |
 //! |---|---|
-//! | this one | [`VideoControl`]: what a caller asks for. The rows of the mirror ([`VideoStream`], [`Share`]), the settings of a share, [`VideoFrames`], [`VideoDiagnostics`] |
+//! | this one | [`VideoControl`]: what a caller asks for. The rows of the mirror ([`VideoStream`], [`Share`]), the settings of a share, [`VideoDiagnostics`] |
+//! | `frames` | [`VideoFrames`]: where the pictures of a stream are read and waited for |
 //! | [`host`] | [`VideoHost`]: where sources and codecs come from. The seam to the platform; the default offers test patterns and software codecs only |
 //! | `capability` | Pure: when a codec only hardware decodes (H.265) is told to rooms: probed, withdrawn when a stream of it cannot be decoded, probed again after a growing wait, retired after [`MAX_HARDWARE_CODEC_WITHDRAWALS`] |
 //! | `share` | Pure: the state machine of a share with its generations, what the role limits leave of the settings, the codecs of a room |
 //! | `backoff` | Pure: what a share does when the server refuses its frames for a role limit: what the refusal was for, how far the ceiling comes down, when it rises again, and when the share ends |
 //! | `watch` | Pure: the subscriptions with their bound, what each carries, and where an incoming frame goes |
 //! | `sound` | The sound of a share on its way out: the thread that encodes what the capture hands over |
-//! | `preview` | The user's own stream, as captured, and the one picture of it a preview for the others is made of |
+//! | `preview`, `preview_slot` | The user's own stream, as captured, and the one picture of it a preview for the others is made of: the tee on the capture, and the slot it fills |
 //! | `still` | Pure: when a share sends a preview picture of itself |
 //! | [`thumbnail`] | [`Thumbnails`]: the small pictures of what can be shared, for a share picker: one at a time, on the blocking pool, logged once per target |
 //! | [`camera`] | The cameras outside a room: the list with the modes of each, and the preview of a settings page |
@@ -103,9 +104,11 @@
 pub(crate) mod backoff;
 pub mod camera;
 pub(crate) mod capability;
+mod frames;
 pub mod host;
 pub mod music;
 pub(crate) mod preview;
+pub(crate) mod preview_slot;
 pub(crate) mod service;
 pub(crate) mod share;
 pub(crate) mod sound;
@@ -138,6 +141,7 @@ pub use parties_video::{
 
 pub use self::camera::{CAMERA_PREVIEW_POLL, Camera, CameraFormat, CameraPreviewState};
 pub use self::capability::{HARDWARE_CODEC_RETRY, MAX_HARDWARE_CODEC_WITHDRAWALS};
+pub use self::frames::{FramePicture, VideoFrames};
 pub use self::host::{
     EncoderProbe, EncoderSurvey, HardwareDecodeProbe, OpenedSource, SyntheticSources, VideoHost,
     VideoSources,
@@ -145,7 +149,7 @@ pub use self::host::{
 pub use self::music::{
     Music, MusicEnd, MusicPhase, MusicSource, MusicTarget, music_bitrate, music_targets,
 };
-pub use self::preview::PreviewSlot;
+pub use self::preview_slot::PreviewSlot;
 pub use self::sound::{STREAM_BITRATE_BPS, STREAM_FRAME_MS};
 pub use self::thumbnail::{Thumbnail, ThumbnailError, Thumbnails};
 use crate::engine::{SessionId, Shared};
@@ -621,108 +625,6 @@ pub enum VideoError {
     /// client cannot capture it, the capture failed, or its encoder did.
     #[error("the sound cannot be captured or sent")]
     Sound(SoundProblem),
-}
-
-/// A picture of a stream.
-#[derive(Clone, Debug)]
-pub enum FramePicture {
-    /// Decoded from a stream the user watches.
-    Received(Arc<DisplayFrame>),
-    /// Captured for a share of the user.
-    Captured(Arc<CapturedFrame>),
-}
-
-impl FramePicture {
-    /// The picture.
-    #[must_use]
-    pub fn picture(&self) -> &GpuFrame {
-        match self {
-            Self::Received(frame) => &frame.picture,
-            Self::Captured(frame) => &frame.frame,
-        }
-    }
-}
-
-/// Where the pictures of one stream are read: the latest picture of a
-/// stream the user watches, or of the user's own share. A renderer reads
-/// it on each draw and never waits for a pipeline: reading clones a
-/// pointer under a lock that is held for a pointer swap.
-#[derive(Clone, Debug)]
-pub struct VideoFrames {
-    slot: Slot,
-}
-
-#[derive(Clone, Debug)]
-enum Slot {
-    Received(Arc<LatestFrame>),
-    Preview(Arc<PreviewSlot>),
-}
-
-impl VideoFrames {
-    pub(crate) const fn received_from(slot: Arc<LatestFrame>) -> Self {
-        Self {
-            slot: Slot::Received(slot),
-        }
-    }
-
-    pub(crate) const fn preview_of(slot: Arc<PreviewSlot>) -> Self {
-        Self {
-            slot: Slot::Preview(slot),
-        }
-    }
-
-    /// The slot of a watched stream, as `parties-video` hands it out:
-    /// decoded pictures, in the order they are to be shown.
-    #[must_use]
-    pub const fn received(&self) -> Option<&Arc<LatestFrame>> {
-        match &self.slot {
-            Slot::Received(slot) => Some(slot),
-            Slot::Preview(_) => None,
-        }
-    }
-
-    /// The slot of the user's own share: pictures as they were captured,
-    /// before the encoder and without the network.
-    #[must_use]
-    pub const fn preview(&self) -> Option<&Arc<PreviewSlot>> {
-        match &self.slot {
-            Slot::Preview(slot) => Some(slot),
-            Slot::Received(_) => None,
-        }
-    }
-
-    /// The newest picture, if there is one.
-    #[must_use]
-    pub fn latest(&self) -> Option<FramePicture> {
-        match &self.slot {
-            Slot::Received(slot) => slot.latest().map(FramePicture::Received),
-            Slot::Preview(slot) => slot.latest().map(FramePicture::Captured),
-        }
-    }
-
-    /// The newest picture if it is newer than generation `seen`, with its
-    /// generation: a renderer that keeps the generation it drew uploads
-    /// each picture once.
-    #[must_use]
-    pub fn newer_than(&self, seen: u64) -> Option<(u64, FramePicture)> {
-        match &self.slot {
-            Slot::Received(slot) => slot
-                .newer_than(seen)
-                .map(|(generation, frame)| (generation, FramePicture::Received(frame))),
-            Slot::Preview(slot) => slot
-                .newer_than(seen)
-                .map(|(generation, frame)| (generation, FramePicture::Captured(frame))),
-        }
-    }
-
-    /// How many pictures the slot was given.
-    #[must_use]
-    pub fn generation(&self) -> u64 {
-        match &self.slot {
-            Slot::Received(slot) => slot.generation(),
-            Slot::Preview(slot) => slot.generation(),
-        }
-    }
 }
 
 /// The statistics of a share of the user: what the diagnostics card of

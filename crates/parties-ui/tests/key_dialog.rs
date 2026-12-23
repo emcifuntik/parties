@@ -23,14 +23,15 @@ fn open(shell: &Harness) -> Option<KeyDialog> {
 fn assert_placed(shell: &mut Harness, height: f32) {
     let bounds = shell.bounds("key-dialog");
     assert_eq!((bounds.0, bounds.2, bounds.3), (500.0, 440.0, height));
-    assert!(close(bounds.1, (900.0 - height) / 2.0 - 20.0));
+    // On whole pixels, also where the height is odd.
+    assert!(close(bounds.1, ((900.0 - height) / 2.0 - 20.0).round()));
 }
 
 #[test]
 fn every_dialog_has_the_size_of_its_frame() {
     for (name, height, title) in [
         ("unlock", 294.0, "Unlock with your passkey"),
-        ("intro", 342.0, "Keep your key in a passkey"),
+        ("intro", 353.0, "Keep your key in a passkey"),
         ("linked", 320.0, "Passkey added"),
         ("problem", 332.0, "This passkey cannot hold your key"),
         ("touch", 294.0, "Touch your security key"),

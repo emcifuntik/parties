@@ -40,8 +40,9 @@ with the frame of the same subject in `glass-2026-11/`.
 
 ## Where the window departs from the frames on purpose
 
-- A settings card is as tall as its content, and the fonts are the system's
-  until the three typefaces are bundled.
+- A settings card is as tall as its content.
+- The frames are drawn in other typefaces: the window has Inter for titles and
+  text (decision D-46).
 - The dialog of a changed key has no "Trust the new key": the security design
   forbids it on the connect path (question Q17 in
   [../architecture/12-decisions.md](../architecture/12-decisions.md)).
@@ -117,8 +118,8 @@ The values in code are in `crates/parties-ui/src/theme/lights.rs`.
 
 Labels on the accent are near-black (`#0A0A0C`). Leaving a call and errors stay
 red (`#FF5A52` family) in every light; presence stays green and amber.
-Typefaces: Bricolage Grotesque for titles, Hanken Grotesk for text, Geist Mono
-for codes and fingerprints. Radii: 20 panels, 14 blocks inside a panel, 12
+Typefaces: Inter for titles and text, Geist Mono for codes and fingerprints;
+both are built into the client. Radii: 20 panels, 14 blocks inside a panel, 12
 controls, 8 chips.
 
 There is no floating bar at the bottom of the window. The voice state is a

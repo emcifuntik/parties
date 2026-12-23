@@ -536,7 +536,7 @@ fn stat_tile(
         Column::new()
             .width(FILL)
             .height(FILL)
-            .padding_custom(Padding::new().top(14.0).right(18.0).bottom(12.0).left(18.0))
+            .padding_custom(Padding::new().top(14.0).right(18.0).bottom(10.0).left(18.0))
             .spacing(6.0)
             .child(
                 Row::new()
@@ -549,7 +549,7 @@ fn stat_tile(
             .child(
                 Row::new()
                     .width(FILL)
-                    .height(28.0)
+                    .min_height(30.0)
                     .spacing(10.0)
                     .align_items(Alignment::Center)
                     .child(text(TextRole::HeadingLarge, tokens.text, value))
@@ -558,15 +558,14 @@ fn stat_tile(
     )
     .id(id)
     .flex(1.0)
-    .height(STAT_TILE)
+    .min_height(STAT_TILE)
 }
 
 /// The four tiles at the top of Overview: in one row, or two to a row
 /// where the window is narrow.
 fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Column {
-    let line = |content: String| -> Element {
-        text(TextRole::Caption, tokens.text_muted, &content).into()
-    };
+    let line =
+        |content: String| paragraph(TextRole::Caption, tokens.text_muted, &content).flex(1.0);
     let glyph = |glyph: Icon| -> Element { icon(glyph, 14.0, tokens.text_secondary).into() };
     let storage: Element = Row::new()
         .flex(1.0)
@@ -640,7 +639,8 @@ fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Column {
         .overflow_visible();
     let mut tiles = tiles.into_iter().peekable();
     while tiles.peek().is_some() {
-        let mut row = Row::new().width(FILL).spacing(PANEL_GAP).overflow_visible();
+        let row = Row::new().width(FILL).align_items(Alignment::Stretch);
+        let mut row = row.spacing(PANEL_GAP).overflow_visible();
         for tile in tiles.by_ref().take(per_row) {
             row = row.child(tile);
         }

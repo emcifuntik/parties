@@ -1,4 +1,4 @@
-# Spike 005: a first window of lurq on iOS
+# Spike 007: a first window of lurq on iOS
 
 **Date:** 2026-12-23  
 **Question:** does our code build for iOS, and does lurq draw, hear taps and take text there?  
@@ -87,7 +87,7 @@ wrong place (logical pixels, where the tool takes physical ones) and hit nothing
 | Turning the phone | not checked | |
 | An iPhone | not checked | Needs an identifier and a profile |
 
-![The probe in the simulator, with the keyboard's first greeting](assets/005/first-window.png)
+![The probe in the simulator, with the keyboard's first greeting](assets/007/first-window.png)
 
 ## Issues observed
 

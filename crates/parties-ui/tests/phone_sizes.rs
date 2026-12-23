@@ -139,7 +139,7 @@ fn long_names_end_in_an_ellipsis_and_nothing_else_does() {
 }
 
 #[test]
-fn a_wider_typeface_has_room_on_every_page_and_sheet() {
+fn wider_texts_have_room_on_every_page_and_sheet() {
     let size = (360, 640);
     walk(party, size, Phone::wider_texts, |phone, what| {
         looks::look(phone, what, false);

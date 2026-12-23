@@ -6,86 +6,44 @@
 //! in lurq's theme as a named typography style, so a text node only carries
 //! the role name.
 //!
-//! The design uses three typefaces: Bricolage Grotesque (titles), Hanken
-//! Grotesk (text) and Geist Mono (codes). Their files are not in the
-//! repository yet, so the three family names below are aliases: titles and
-//! text of the platform's own interface family ([`interface_family`]),
-//! codes of the platform's monospaced one. That is two families on screen.
-//! To drop the real fonts in, load the files with `App::load_font` and
-//! point the aliases at them in [`install`].
+//! The fonts are built into the program, so that a text is as wide on one
+//! system as on another: Inter for titles and text, Geist Mono for codes
+//! and fingerprints. Their files are in `fonts/` of this crate, with their
+//! licences, under family names of their own ("Parties Inter"): a system may
+//! have an Inter installed, and by that name the text engine would draw in
+//! it (`fonts/rename.py`). Both are variable fonts whose weight axis has every weight of
+//! the type scale. Inter covers Latin with its accents, Cyrillic and Greek;
+//! Geist Mono has no Greek. [`install_fonts`] loads them and names them,
+//! and is the only place that knows which fonts these are.
 //!
-//! # Why the aliases name a family
-//!
-//! The text engine takes a face only at exactly the weight it is asked for
-//! (or a variable face whose axis covers it). The toolkit first finds the
-//! nearest weight the *named* family has and asks for that; but the generic
-//! `sans-serif` names a family Windows does not ship, so nothing was found,
-//! the weight stayed as asked, and a role of weight 500, which Segoe UI
-//! has no face for, was drawn glyph by glyph in whichever installed face
-//! happens to have that weight: Latin in one, Cyrillic and Greek in an
-//! East Asian face whose letters of those scripts are a full cell wide.
-//! With a family that is installed, every role is drawn in it at the
-//! nearest weight it has, in every script it covers, and a script it does
-//! not cover (Chinese, Japanese, Korean, emoji) falls back to the system's
-//! face for that script at a weight that face has.
+//! What the fonts do not cover (Chinese, Japanese, Korean, emoji) is drawn
+//! in the system's face for that script: the text engine loads the fonts of
+//! the system too, and looks through them for a letter the named family
+//! lacks. Nothing else depends on what the system has.
 
 use super::motion;
 use lurq::{
     app::{App, theme::TypographyStyle},
     components::{Text, TextInput, TextOverflow},
     core::Signal,
-    layout::text_style::{FontWeight, TextStyle},
+    layout::text_style::{FontWeight, GenericFamily, TextStyle},
     node::color::Color,
 };
 
-/// Family alias of titles (Bricolage Grotesque in the design).
+/// Family alias of titles.
 pub const FAMILY_TITLE: &str = "parties-title";
-/// Family alias of running text and controls (Hanken Grotesk in the design).
+/// Family alias of running text and controls.
 pub const FAMILY_TEXT: &str = "parties-text";
-/// Family alias of codes and fingerprints (Geist Mono in the design).
+/// Family alias of codes and fingerprints.
 pub const FAMILY_CODE: &str = "parties-code";
 
-/// The generic family codes are drawn in until the real font is bundled:
-/// the toolkit names the platform's monospaced font for it.
-const FALLBACK_MONO: &str = "monospace";
-
-/// The family titles and text are drawn in until the real fonts are
-/// bundled: the platform's own interface family, by name.
-///
-/// On Windows that is Segoe UI Variable where the system has it (Windows
-/// 11), whose weight axis has every weight of the type scale, and Segoe UI
-/// before it, where a weight of 500 is drawn in the regular face. Both
-/// cover Latin with its accents, Cyrillic and Greek. Elsewhere the generic
-/// `sans-serif` stays: no other platform was looked at yet.
-fn interface_family() -> &'static str {
-    #[cfg(windows)]
-    {
-        if windows_has_font_file("SegUIVar.ttf") {
-            "Segoe UI Variable"
-        } else {
-            "Segoe UI"
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        "sans-serif"
-    }
-}
-
-/// Whether the fonts folder of Windows holds `file`. The toolkit does not
-/// say which families it loaded, and a system font is a file there.
-#[cfg(windows)]
-fn windows_has_font_file(file: &str) -> bool {
-    ["SystemRoot", "WINDIR"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .any(|root| {
-            std::path::Path::new(&root)
-                .join("Fonts")
-                .join(file)
-                .is_file()
-        })
-}
+/// The font of titles and text, and the family its file names, which no
+/// system has.
+const INTERFACE_FONT: &[u8] = include_bytes!("../../fonts/Inter.ttf");
+const INTERFACE_FAMILY: &str = "Parties Inter";
+/// The font of codes, and the family its file names, as unique.
+const CODE_FONT: &[u8] = include_bytes!("../../fonts/GeistMono.ttf");
+const CODE_FAMILY: &str = "Parties Geist Mono";
 
 /// A semantic text role. The names follow the type scale of `design.pen`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -301,18 +259,34 @@ impl TextRole {
     }
 }
 
-/// Registers the family aliases and every role in `app`'s theme, at the
-/// sizes of `scale`. Call once before the first tree is built.
+/// Loads the built-in fonts and registers every role in `app`'s theme, at the
+/// sizes of `scale`. Call once for an application, before the first tree is
+/// built: its windows share the fonts.
 pub fn install(app: &mut App, scale: TypeScale) {
-    let interface = interface_family();
-    app.register_font(FAMILY_TITLE, interface);
-    app.register_font(FAMILY_TEXT, interface);
-    app.register_font(FAMILY_CODE, FALLBACK_MONO);
+    install_fonts(app);
     let theme = app.theme();
     for role in TextRole::ALL {
         theme.set_typography_style(role.typography_style(), role.style_in(scale));
     }
     theme.set_default_text_style(TextRole::Body.style_in(scale));
+}
+
+/// Loads the built-in fonts into `app` and points the family aliases at
+/// them. So are the generic families, and the one of a style that names
+/// none: what the toolkit draws of its own is in the same fonts.
+fn install_fonts(app: &mut App) {
+    let unnamed = TextStyle::default().font_family;
+    app.install_fonts(
+        [INTERFACE_FONT.to_vec(), CODE_FONT.to_vec()],
+        [
+            (FAMILY_TITLE, INTERFACE_FAMILY),
+            (FAMILY_TEXT, INTERFACE_FAMILY),
+            (FAMILY_CODE, CODE_FAMILY),
+            (&*unnamed, INTERFACE_FAMILY),
+            (GenericFamily::SansSerif.keyword(), INTERFACE_FAMILY),
+            (GenericFamily::Monospace.keyword(), CODE_FAMILY),
+        ],
+    );
 }
 
 /// A single line of text in `role`.

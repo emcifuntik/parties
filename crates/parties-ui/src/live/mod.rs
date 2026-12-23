@@ -238,19 +238,18 @@
 //!   that the party says is a PNG, a JPEG, a GIF or a WebP, of at most
 //!   [`limits::MAX_PREVIEW_FILE_BYTES`], among the newest
 //!   [`limits::MAX_SHOWN_PREVIEWS`] images of the chat on show, is fetched
-//!   without being asked for ([`route::wanted_previews`]). The engine
-//!   fetches the file into memory, once, and checks it against its hash;
-//!   the driver then reads from its bytes what it is (never from its name
-//!   or from what the party called it), decodes it within bounds on the
-//!   blocking pool, one file at a time, and keeps a small copy
-//!   ([`preview`]), which is what the window is given
-//!   ([`source::Previews`]). Until the copy is there the frame of the
-//!   picture is empty; a file that is no picture after all, one beyond the
-//!   bounds, one that is too long and an image that is not among the
-//!   newest is a file card, as every file was. A press on the picture
-//!   saves the file, like the button of a file card. An animation is its
-//!   first picture, and a photograph that says how it is to be turned is
-//!   turned.
+//!   without being asked for once the party has a message that names it
+//!   ([`route::wanted_previews`]). The engine fetches the file into
+//!   memory, once, and checks it against its hash; the driver then reads
+//!   from its bytes what it is (never from its name or what the party
+//!   called it), decodes it within bounds on the blocking pool, one file
+//!   at a time, and keeps a small copy ([`preview`]), which is what the
+//!   window is given ([`source::Previews`]). Until the copy is there the
+//!   frame is empty; a file that is no picture after all, one beyond the
+//!   bounds, one that is too long, one of a message that was not sent and
+//!   an image that is not among the newest is a file card. A press on the
+//!   picture saves the file, like the button of a file card. An animation
+//!   is its first picture, and a photograph is turned as it says.
 //! - **Fetching by itself tells the party something, and costs
 //!   something.** The party sees a download of each image a member's
 //!   window showed. It knows already that the member receives the
@@ -386,9 +385,9 @@
 //!   changes its size ([`ShellModel::set_stream_surfaces`]), and of a frame
 //!   only that there is one ([`ShellModel::announce_pictures`]): no turn
 //!   runs, nothing is projected. Nothing is copied while the room is not in view
-//!   ([`route::shown_streams`]). The slots say nothing when a picture
-//!   arrives, so the task looks at them every [`limits::PICTURE_POLL`]
-//!   while a stream is on show, and not at all otherwise. With
+//!   ([`route::shown_streams`]). A picture that comes into the slot of a
+//!   stream on show wakes the task; what wakes nobody it looks for every
+//!   [`limits::SURFACE_CHECK`], and while none is on show it rests. With
 //!   [`ApplyOn::Pump`] the view model hears of both in
 //!   [`LiveCore::pump`]; the pixels of a surface the window has are still
 //!   replaced from the driver's thread, which writes no signal.

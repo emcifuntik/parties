@@ -23,6 +23,7 @@
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
 //!   [`file_name`]: the name of a file where it is too long for its place.
+//!   [`picture_caption`]: the line under a picture.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`stream_view`]: the same panel while a
 //!   stream is watched. [`stream_picture`]: the picture of a stream, live
@@ -86,6 +87,7 @@ pub mod party_roles;
 pub mod party_settings;
 pub mod phone;
 pub(crate) mod picture;
+mod picture_caption;
 pub mod picture_crop;
 pub mod pop_out;
 pub mod profile_card;

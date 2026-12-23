@@ -12,9 +12,6 @@ phone-trying-again = Connection lost, trying again
 
 # In "Add a party", over the button "Join with a code".
 phone-add-party-hint = Ask somebody in the party for a join code. Each code works once.
-# Under the name of a party that does not answer.
-# $when (String) - how long ago or when: 3 hours ago, 14 Mar 2026
-phone-party-last-seen = Offline, last seen { $when }
 # Under the name of a party, until it answers.
 phone-connecting = Connecting
 

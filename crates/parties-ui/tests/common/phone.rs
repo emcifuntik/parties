@@ -153,7 +153,8 @@ impl Phone {
         self.window.pass();
     }
 
-    /// Every text a tenth wider, as another typeface would make it.
+    /// Every text a tenth wider, as another language or a longer value
+    /// would make it.
     pub fn wider_texts(&mut self) {
         let theme = self.window.app.theme().clone();
         for role in TextRole::ALL {

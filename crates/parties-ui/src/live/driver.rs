@@ -80,9 +80,10 @@
 //! ([`keep_pictures`]): it copies each new picture of the engine's slots
 //! into the picture the window draws, and says so (the window of a stream
 //! that is popped out draws for that), and no turn runs for a frame.
-//! The slots do not say when a picture arrives, so while a stream
-//! is on show the task looks at them every [`PICTURE_POLL`]; while none
-//! is, it sleeps until one comes. A copy runs on the thread of the runtime
+//! While a stream is on show each picture that comes into its slot wakes
+//! the task, and a slow timer looks for what wakes nobody
+//! ([`SURFACE_CHECK`](super::limits::SURFACE_CHECK)); while none is, it
+//! sleeps until one comes. A copy runs on the thread of the runtime
 //! the task is on, never on the window's, and holds no lock of the core.
 //!
 //! The camera preview of the Video and sharing page is not a stream of a
@@ -156,13 +157,12 @@ use super::effect::{
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
     LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_HELD_PREVIEWS, MAX_LINK_LINES,
-    MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PICTURES, MAX_UNDRAWN_REMEMBERED, MAX_UPLOAD_PICTURES,
-    MEMBER_PAGE, PICTURE_ASK_INTERVAL, PICTURE_POLL, PREVIEW_ASK_INTERVAL, PREVIEW_PICTURES_BYTES,
-    QUIET_LOOKS, SLOT_POLL, TYPING_NOTICE_INTERVAL,
+    MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PICTURES, MAX_UPLOAD_PICTURES, MEMBER_PAGE,
+    PICTURE_ASK_INTERVAL, PREVIEW_ASK_INTERVAL, PREVIEW_PICTURES_BYTES, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::preview;
-use super::project::{NoteBasis, note_basis, project, stream_source};
+use super::project::{NoteBasis, note_basis, project};
 use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
     capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_screen,
@@ -178,21 +178,21 @@ use super::source::{
 use super::target::server_ref;
 use super::text;
 use super::updates::Told;
-use super::video::{FreezeBook, Look, PictureSource, Surface, UndecodableBook};
+use super::video::{FreezeBook, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
-use crate::model::{
-    FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture, UserId,
-};
+use crate::model::{FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
 use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
 
+mod pictures;
 mod surfaces;
 mod thumbnails;
 mod updates;
 
+pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
 pub use self::thumbnails::ThumbnailCounters;
 use self::thumbnails::WantedThumbnail;
 pub(super) use self::thumbnails::keep_thumbnails;
@@ -4115,286 +4115,6 @@ pub(super) async fn keep_stills(shared: Arc<Shared>) {
             }
         }
     }
-}
-
-/// One stream on show: where its pictures are drawn, and how long it has
-/// had none.
-struct Drawn {
-    stream: ShownStream,
-    /// Which time of asking for the stream its pictures are of; 0 for a
-    /// share of the user, which is not asked for.
-    round: u64,
-    surface: Surface,
-    /// Where its pictures come from, as the diagnostics were told last.
-    from: Option<PictureSource>,
-    /// Looks in a row that found no new picture.
-    quiet: u32,
-}
-
-/// Takes the pictures of the streams on show from the picture slots of the
-/// engine to the pictures the window draws. No turn, no projection: a frame
-/// is not state.
-///
-/// While a stream is on show its slot is looked at every [`PICTURE_POLL`];
-/// while none is, nothing runs. A slot says nothing when it gets a picture,
-/// so it is looked at; a look that finds nothing costs one comparison.
-pub(super) async fn keep_pictures(shared: Arc<Shared>, model: ShellModel) {
-    let mut shown = shared.streams_shown.subscribe();
-    let mut asked = shared.stream_asked.subscribe();
-    let mut camera = shared.camera_asked.subscribe();
-    let mut stopped = shared.stopped();
-    // At most `MAX_SHOWN_STREAMS`: the list of the streams on show is.
-    let mut drawn: Vec<Drawn> = Vec::new();
-    // The streams it was said of that their pictures cannot be drawn.
-    let mut undrawn: VecDeque<StreamKey> = VecDeque::new();
-    loop {
-        if *stopped.borrow() {
-            break;
-        }
-        // The user's own shares, and of the streams of others the ones
-        // the engine is asked for right now (the stream on show, and the
-        // camera in its corner): a stream that was given back and is not
-        // asked for again yet has only its last picture to show.
-        let watched = [*asked.borrow_and_update(), *camera.borrow_and_update()];
-        // Which time of asking for a stream its pictures are of; `None`
-        // for one that is not asked for.
-        let round = |stream: &ShownStream| {
-            if stream.own {
-                return Some(0);
-            }
-            watched
-                .iter()
-                .find(|asked| asked.stream == Some(stream.stream))
-                .map(|asked| asked.round)
-        };
-        let wanted: Vec<ShownStream> = shown
-            .borrow_and_update()
-            .iter()
-            .filter(|stream| round(stream).is_some())
-            .copied()
-            .collect();
-        // A stream that left the show gives its surface up: the last
-        // picture of a stream does not outlive its place in the window.
-        // So does a stream that was given back and asked for again,
-        // however quickly: its surface held the pictures of the
-        // subscription before.
-        let before = drawn.len();
-        drawn.retain(|entry| {
-            wanted.contains(&entry.stream) && Some(entry.round) == round(&entry.stream)
-        });
-        let mut changed = drawn.len() != before;
-        if changed {
-            // The count of a stream leaves with its surface.
-            lock(&shared.shown_counts)
-                .retain(|stream, _| drawn.iter().any(|entry| entry.stream.stream == *stream));
-        }
-        // A stream that came gets one once the engine has its pictures.
-        for stream in &wanted {
-            if drawn.iter().any(|entry| entry.stream == *stream) {
-                continue;
-            }
-            if let (Some(round), Some(frames)) = (round(stream), shared.frames_of(stream.stream)) {
-                drawn.push(Drawn {
-                    stream: *stream,
-                    round,
-                    surface: Surface::new(frames, &shared.options.card),
-                    from: None,
-                    quiet: 0,
-                });
-            }
-        }
-        let mut gone = Vec::new();
-        let mut new_pictures = 0;
-        for (index, entry) in drawn.iter_mut().enumerate() {
-            match entry.surface.look() {
-                Look::Nothing => entry.quiet += 1,
-                look @ (Look::Drawn | Look::Remade) => {
-                    entry.quiet = 0;
-                    changed |= look == Look::Remade;
-                    new_pictures += 1;
-                    shared.count_picture(&entry.surface);
-                    lock(&shared.shown_counts)
-                        .entry(entry.stream.stream)
-                        .or_default()
-                        .drawn += 1;
-                }
-                Look::Left => {
-                    entry.quiet = 0;
-                    changed = true;
-                }
-                Look::Undrawable { news } => {
-                    entry.quiet = 0;
-                    shared.pictures_undrawable.fetch_add(1, Ordering::Relaxed);
-                    // Said once for a stream, however often it comes on
-                    // show.
-                    if news && !undrawn.contains(&entry.stream.stream) {
-                        undrawn.push_back(entry.stream.stream);
-                        if undrawn.len() > MAX_UNDRAWN_REMEMBERED {
-                            undrawn.pop_front();
-                        }
-                        shared.background(
-                            &model,
-                            Input::Outcome(Outcome::Undrawable {
-                                own: entry.stream.own,
-                            }),
-                        );
-                    }
-                }
-            }
-            // The toolkit says how it draws a picture after it was given
-            // one: with the last picture of a stream that stands still too.
-            let from = entry.surface.source();
-            if from != entry.from {
-                entry.from = from;
-                if let Some(shown) = lock(&shared.shown_counts).get_mut(&entry.stream.stream) {
-                    shown.from = from;
-                }
-            }
-            // A stream that has been quiet for a while may have another
-            // slot by now (it was given back and asked for again), or
-            // none: the engine is asked.
-            if entry.quiet >= QUIET_LOOKS {
-                entry.quiet = 0;
-                match shared.frames_of(entry.stream.stream) {
-                    Some(frames) if entry.surface.reads(&frames) => {}
-                    Some(frames) => {
-                        entry.surface = Surface::new(frames, &shared.options.card);
-                        changed = true;
-                    }
-                    None => gone.push(index),
-                }
-            }
-        }
-        for index in gone.into_iter().rev() {
-            drawn.remove(index);
-            changed = true;
-        }
-        if changed {
-            shared.show_surfaces(
-                &model,
-                drawn
-                    .iter()
-                    .filter_map(|entry| {
-                        Some(StreamSurface {
-                            owner: UserId(entry.stream.owner),
-                            source: stream_source(entry.stream.kind),
-                            image: entry.surface.image()?,
-                        })
-                    })
-                    .collect(),
-            );
-        }
-        // After the surfaces: a picture that made a new one is in it.
-        if new_pictures > 0 {
-            shared.announce_pictures(&model, new_pictures);
-        }
-        // Nothing on show: nothing looks until something comes on show.
-        // Something on show whose pictures the engine does not have yet:
-        // it is asked again, less often.
-        let wait = match (wanted.is_empty(), drawn.is_empty()) {
-            (true, _) => None,
-            (false, true) => Some(SLOT_POLL),
-            (false, false) => Some(PICTURE_POLL),
-        };
-        tokio::select! {
-            _ = stopped.changed() => break,
-            changed = shown.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-            }
-            changed = asked.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-            }
-            changed = camera.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-            }
-            () = tokio::time::sleep(wait.unwrap_or(Duration::MAX)), if wait.is_some() => {}
-        }
-    }
-    // The pictures leave the window with the core.
-    shared.show_surfaces(&model, Vec::new());
-}
-
-/// Follows the camera preview of the engine: where it stands is a turn,
-/// and its pictures are copied into the picture the Video and sharing
-/// page draws, as the pictures of a stream are ([`keep_pictures`]).
-///
-/// While a preview runs its slot is looked at every [`PICTURE_POLL`];
-/// while none does, the task waits for the engine to say that one was
-/// started. The picture leaves the window when the preview ends, and when
-/// another one takes its place: the last picture of a camera is never
-/// shown as the first of the next.
-pub(super) async fn keep_camera_preview(shared: Arc<Shared>, model: ShellModel) {
-    let Some(engine) = shared.engine() else {
-        return;
-    };
-    let mut state = engine.video().camera_preview();
-    drop(engine);
-    let mut stopped = shared.stopped();
-    let mut surface: Option<Surface> = None;
-    // Whether the window has a picture of the preview.
-    let mut shown = false;
-    // Whether the engine said something since its word was last read:
-    // what it says before anything changed is read too.
-    let mut told = true;
-    loop {
-        if *stopped.borrow() {
-            break;
-        }
-        // Looked at when the engine said something, and never for a
-        // frame: every start says so, a start in place of another too.
-        if told {
-            told = false;
-            let now = state.borrow_and_update().clone();
-            let frames = now
-                .active()
-                .then(|| shared.engine()?.video().camera_preview_frames())
-                .flatten();
-            let same = match (&surface, &frames) {
-                (Some(surface), Some(frames)) => surface.reads(frames),
-                (None, None) => true,
-                _ => false,
-            };
-            if !same {
-                surface = frames.map(|frames| Surface::new(frames, &shared.options.card));
-                if shown {
-                    shown = false;
-                    shared.show_preview(&model, None);
-                }
-            }
-            shared.background(&model, Input::CameraPreview(now));
-        }
-        if let Some(surface) = &mut surface {
-            match surface.look() {
-                Look::Remade => {
-                    shown = true;
-                    shared.count_picture(surface);
-                    shared.show_preview(&model, surface.image());
-                }
-                Look::Drawn => shared.count_picture(surface),
-                // A camera's pictures are in memory; one that cannot be
-                // drawn is skipped, and the next one is looked at.
-                Look::Nothing | Look::Undrawable { .. } | Look::Left => {}
-            }
-        }
-        tokio::select! {
-            _ = stopped.changed() => break,
-            changed = state.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-                told = true;
-            }
-            () = tokio::time::sleep(PICTURE_POLL), if surface.is_some() => {}
-        }
-    }
-    // The picture leaves the window with the core.
-    shared.show_preview(&model, None);
 }
 
 /// Asks the engine once which encoders this machine has, and gives the

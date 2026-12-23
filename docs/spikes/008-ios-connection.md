@@ -1,4 +1,4 @@
-# Spike 006: the engine on iOS, connected to a server
+# Spike 008: the engine on iOS, connected to a server
 
 **Date:** 2026-12-23  
 **Question:** do the engine, the client database and the Keychain work on iOS, and does the client come back after the
@@ -11,7 +11,7 @@ application was away?
 |---|---|
 | Commit of Parties | `7ac5f54`, whose code is that of `b7a85fe` on `main` |
 | Rust toolchain | 1.97.1 |
-| Key crates | lurq 0.85.0 and wgpu-hal 31.0.1 as in [spike 005](005-ios-first-window.md), apple-native-keyring-store 1.0.2 (`protected`), quinn as in `Cargo.lock` |
+| Key crates | lurq 0.85.0 and wgpu-hal 31.0.1 as in [spike 007](007-ios-first-window.md), apple-native-keyring-store 1.0.2 (`protected`), quinn as in `Cargo.lock` |
 | Operating system | macOS 26.7.3, arm64; Xcode 27.2; simulator with iOS 27.0 (24A434) |
 | GPU, driver | The simulator's Metal device |
 | Devices (kind, not name) | A simulated iPhone 17, made for this and deleted after it |
@@ -84,7 +84,7 @@ seconds and came back.
 | The question for the local network, IPv6, mobile data, a change of network | not checked | Loopback asks for nothing |
 | Voice | not checked | Synthetic devices, no room was entered |
 
-![The rooms of the test server](assets/006/rooms.png)
+![The rooms of the test server](assets/008/rooms.png)
 
 ## Issues observed
 

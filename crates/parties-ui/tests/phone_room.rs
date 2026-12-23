@@ -509,7 +509,7 @@ fn fits(is_meant: impl Fn(&(u32, u32)) -> bool) {
 }
 
 #[test]
-fn a_wider_typeface_has_room_on_the_page() {
+fn wider_texts_have_room_on_the_page() {
     for size in [(360, 640), (640, 360)] {
         for (name, state) in states() {
             let mut phone = at_size(state, size);

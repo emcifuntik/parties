@@ -49,7 +49,7 @@ pub(crate) const MENU_PADDING: f32 = 6.0;
 pub(crate) const MENU_RULE: f32 = 9.0;
 const MENU_OFFSET: (f32, f32) = (26.0, 16.0);
 /// Width of the menu of a channel.
-const CHANNEL_MENU_WIDTH: f32 = 200.0;
+const CHANNEL_MENU_WIDTH: f32 = 212.0;
 /// Height of the count of unread mentions on a channel row, which is as
 /// wide when the count has one digit.
 const MENTION_BADGE: f32 = 18.0;

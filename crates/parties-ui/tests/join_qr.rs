@@ -46,7 +46,7 @@ fn the_link_of_a_new_code_is_shown_as_a_qr_code() {
     // The code is a square in the middle of the dialog.
     let dialog = shell.bounds("prompt");
     assert_eq!(dialog.2, 440.0);
-    let height = 48.0 + 24.0 + 6.0 + 20.0 + 16.0 + 232.0 + 12.0 + 18.0 + 20.0 + 36.0;
+    let height = 48.0 + 24.0 + 6.0 + 20.0 + 16.0 + 232.0 + 12.0 + 32.0 + 20.0 + 36.0;
     assert!(close(dialog.3, height));
     let code = shell.bounds("qr-code");
     assert_eq!((code.2, code.3), (232.0, 232.0));

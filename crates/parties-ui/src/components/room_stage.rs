@@ -433,7 +433,7 @@ fn person_tile(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self
     let tile = surfaced!(
         Column::new()
             .id(person_id(member))
-            .padding_horizontal(12.0)
+            .padding_horizontal(8.0)
             .align_items(Alignment::Center)
             .justify(Justify::Center),
         surface
@@ -853,7 +853,7 @@ fn grid_tile(
     let footer = Row::new()
         .width(FILL)
         .height(GRID_FOOTER)
-        .padding_custom(Padding::new().right(14.0).left(12.0))
+        .padding_horizontal(12.0)
         .spacing(10.0)
         .align_items(Alignment::Center)
         .child(avatar(
