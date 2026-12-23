@@ -97,9 +97,9 @@ const HEADING_GAP: f32 = 28.0;
 /// Side of a party's tile.
 const TILE: f32 = 44.0;
 /// Width of the state column of a row (dot, state, detail).
-const STATE_WIDTH: f32 = 182.0;
+const STATE_WIDTH: f32 = 176.0;
 /// Size of the button at the end of a row; rows without one keep the room.
-const ROW_BUTTON: (f32, f32) = (70.0, 28.0);
+const ROW_BUTTON: (f32, f32) = (76.0, 28.0);
 /// Height of a room line in the row of the connected party.
 const ROOM_LINE: f32 = 28.0;
 /// Side of a picture in a room line, and how far the next one is shifted.

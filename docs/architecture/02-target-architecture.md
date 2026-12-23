@@ -226,9 +226,11 @@ Details: [06-server-design.md](06-server-design.md).
 | Decoder thread per subscribed track | Decoder session | Fed by the receive router; outputs GPU textures |
 | Server browser task | Query socket | Tokio task, replaces `query_thread_` |
 
-Cross-thread hand-off uses three mechanisms only: bounded async channels for
-commands and events, `watch`-style snapshots for state, and lock-free ring
-buffers on the audio path. Details: [08-client-design.md](08-client-design.md).
+Cross-thread hand-off uses four mechanisms only: bounded async channels for
+commands and events, `watch`-style snapshots for state, lock-free ring
+buffers on the audio path, and "latest frame wins" slots of one picture on
+the video path. The slot the window's driver reads wakes it when a picture
+comes. Details: [08-client-design.md](08-client-design.md).
 
 ## 7. Conventions
 

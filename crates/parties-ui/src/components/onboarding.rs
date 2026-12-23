@@ -17,7 +17,7 @@ use super::{
     party_settings::{BUTTON, Tall, plain_button, primary_button},
     settings::check_mark,
     settings_voice::{field_label, radio_mark},
-    surface::{FILL, glass, scrollbar, surfaced},
+    surface::{FILL, glass, scrollbar, sentence, surfaced},
     swapped, tokens,
 };
 use crate::{
@@ -182,7 +182,8 @@ fn step_card(
     let (foot, foot_height) = foot.finish();
     let fixed = padding.0 + padding.2 + head_height + foot_height;
     let limit = room - 2.0 * SCROLL_MARGIN;
-    let (body, height): (Element, f32) = if fixed + body_height <= limit {
+    let scrolls = fixed + body_height > limit;
+    let (body, height): (Element, f32) = if !scrolls {
         (body.into(), fixed + body_height)
     } else {
         // A window that has no room for the least of the body either
@@ -193,29 +194,27 @@ fn step_card(
                 .id(format!("{id}-scroll"))
                 .scrollbar(scrollbar(tokens))
                 .width(FILL)
-                .height(shown)
+                .flex(1.0)
                 .into(),
             fixed + shown,
         )
     };
-    glass(
-        &tokens.panel_reading,
-        Column::new()
-            .width(FILL)
-            .padding_custom(
-                Padding::new()
-                    .top(padding.0)
-                    .right(padding.1)
-                    .bottom(padding.2)
-                    .left(padding.1),
-            )
-            .child(head)
-            .child(body)
-            .child(foot),
-    )
-    .id(id)
-    .width(width)
-    .height(height)
+    let around = Padding::horizontal(padding.1);
+    let content = Column::new()
+        .width(FILL)
+        .height(FILL)
+        .padding_custom(around.top(padding.0).bottom(padding.2))
+        .child(head)
+        .child(body)
+        .child(foot);
+    let card = glass(&tokens.panel_reading, content).id(id).width(width);
+    // A sentence of the head may take one line more than in English: the
+    // card grows by it, or the body that scrolls gives it the room.
+    if scrolls {
+        card.height(height)
+    } else {
+        card.min_height(height)
+    }
 }
 
 // --- What an identity is ---
@@ -551,14 +550,14 @@ fn create_card(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity, roo
         )
         .gap(6.0)
         .push(
-            Row::new()
-                .height(16.0)
-                .align_items(Alignment::Center)
-                .child(text(
+            sentence(
+                16.0,
+                paragraph(
                     TextRole::Caption,
                     tokens.text_secondary,
                     msg::onboarding_create_hint(),
-                )),
+                ),
+            ),
             16.0,
         )
         .gap(21.0);
@@ -821,10 +820,10 @@ fn restore_card(
         )
         .gap(2.0)
         .push(
-            Row::new()
-                .height(20.0)
-                .align_items(Alignment::Center)
-                .child(text(TextRole::Detail, tokens.text_secondary, line).id("restore-line")),
+            sentence(
+                20.0,
+                paragraph(TextRole::Detail, tokens.text_secondary, line).id("restore-line"),
+            ),
             20.0,
         )
         .gap(15.0);

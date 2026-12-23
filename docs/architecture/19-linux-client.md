@@ -30,7 +30,7 @@ Read, unless it says otherwise.
 | `parties-encdec` | OpenH264 both ways, `rav1d` for AV1. No H.265 at all, no AV1 encoder | A hardware backend; an own entry in `Platform` instead of `Other` |
 | `parties-nvcodec` | Compiles; `Library::open` answers `UnsupportedPlatform`, and frames come in as Direct3D 11 textures only | The names of the Linux libraries, `dlopen`, frames through CUDA |
 | `parties-amf` | Compiles as a stub | Nothing planned: section 5.4 |
-| `parties-ui` | Compiles; in the Ubuntu job of `rust.yml` | A font family of its own, a card for decoded pictures, texts that name things of Windows |
+| `parties-ui` | Compiles; in the Ubuntu job of `rust.yml` | A card for decoded pictures, texts that name things of Windows |
 | `parties-desktop` | Compiles; in that job too. The clipboard and the file dialogs are there | The services below |
 | `parties-update` | `PLATFORM` is "other", so no update is ever offered | A platform name and an installer: section 6 |
 | `parties-setup` | Windows only, stays so | — |
@@ -50,7 +50,7 @@ platform" (run). Until step L3 brings one it starts only for a trial, with `--ke
 | Start at sign-in | A file in `~/.config/autostart` |
 | `parties://` | `x-scheme-handler/parties` in the `.desktop` file |
 | Staying awake | The portal `Inhibit`, else `logind` |
-| Memory, languages, fonts | `/proc/self/smaps_rollup`; `LANGUAGE`, `LC_MESSAGES`, `LANG`; the family fontconfig names |
+| Memory, languages, fonts | `/proc/self/smaps_rollup`; `LANGUAGE`, `LC_MESSAGES`, `LANG`; the font is built in (D-46) |
 | One client per data directory | Works as on macOS, but the socket lies in the temporary directory, which on Linux all users share. It moves to `$XDG_RUNTIME_DIR` |
 | Passkeys, hardware keys | None at first; the window says so already |
 | Light and dark | lurq cannot tell on Linux. The portal `Settings` can |
@@ -74,10 +74,9 @@ virtual displays joined a server, wrote, entered a voice room and watched a test
 ([spike 004](../spikes/004-lurq-on-linux.md)).
 
 **Run on GitHub (2026-12-23, Ubuntu):** the whole suite. What failed: nine test files of `parties-ui`, and one test of the server
-that lost the first bytes of a download, a fault of that test. The window names no font on Linux, so text is drawn in whatever is
-found, on GitHub in DejaVu Sans, which is wider than Segoe UI: sizes are off, and one English line is cut in the smallest window.
-Naming an installed font would not end that, since every distribution has another. It ends with the font that is to be built into
-every client, Inter. One more test counted on the window being at rest and met its fade-in. Both faults of tests are mended.
+that lost the first bytes of a download, a fault of that test. The window named no font on Linux, so text was drawn in whatever was
+found, there in DejaVu Sans, which is wider than Segoe UI: sizes were off, and one English line was cut in the smallest window. The
+font that is built into every client since (D-46) ended that: with it all window tests about sizes passed on Ubuntu in WSL.
 
 ## 4. lurq on Linux
 
@@ -186,7 +185,7 @@ Each ends with something to show, and each piece goes through `/dev-loop`.
 | # | Step | What is shown |
 |---|---|---|
 | L1 | Trial of lurq: **done** | [Spike 004](../spikes/004-lurq-on-linux.md) |
-| L2 | The client compiles: **done** and tried in a virtual display. On GitHub its tests wait for the built-in font (section 3); `rust.yml` compiles `parties-ui` and `parties-desktop` on Ubuntu | A green job, and the client against test patterns and silent devices in a virtual display |
+| L2 | The client compiles: **done** and tried in a virtual display. The run on GitHub with the built-in font is still to be read; `rust.yml` compiles `parties-ui` and `parties-desktop` on Ubuntu | A green job, and the client against test patterns and silent devices in a virtual display |
 | L3 | Shell and voice: tray, keystore, notifications, links, start at sign-in, one client, shortcuts, sound | Two clients talk, one of them on a real Linux desktop |
 | L4 | AppImage, `.deb` and `.rpm`, not published | Installed and removed on clean systems of each family |
 | L5 | Watching streams, from memory | A stream of Windows seen on Linux, with processor use measured |

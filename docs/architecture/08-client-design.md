@@ -936,10 +936,10 @@ capture with the sound at 137 and 156). Not in it: what a platform's capture sta
 an output device does with a sample after it took it (a shared-mode
 device of Windows plays it about one period, 10 ms, later: the pictures
 lead the room by that), and the window's own way from the slot to the
-screen (it looks at the slot every 4 ms and draws at the display's
-rate). Nothing delays the sound for pictures that come after it: on a
-path where frames take longer than the sound's buffer is deep, they are
-late and counted.
+screen (a picture in the slot wakes the task that takes it, and the
+window draws at the display's rate). Nothing delays the sound for
+pictures that come after it: on a path where frames take longer than the
+sound's buffer is deep, they are late and counted.
 
 **Watching and seeing are two things.** Watching a stream is the user's
 choice and lasts until they end it, leave the room, or the stream ends.
@@ -2058,22 +2058,34 @@ visible only to `parties-ui` and the shells.
 | Designer with fixtures and screenshots | Fixtures built from recorded core state, lurq's screenshot capture for regression images in CI, and its DevTools and MCP server for inspection |
 
 The typography contract in `AGENTS.md` (semantic roles, two font families,
-Inter as primary) carries over unchanged in intent; the file is updated at
-cutover to name the new modules.
+Inter as primary) carries over unchanged in intent.
 
-The interface family is named, not asked for by kind. On Windows it is
-Segoe UI Variable where the system has it and Segoe UI elsewhere. Asking
-lurq for the generic "sans-serif" made cosmic-text look for a face it
-could not find at the weight of the label and control roles (500), and it
-took the letters of Cyrillic and Greek from the first face that had them
-at exactly that weight, an East Asian one with full-width letters: a
-channel named in Cyrillic was drawn with a gap after every letter. A
-named family that is installed has every script of its own at every
-weight, and a script it lacks (Chinese, Japanese, Korean, emoji) still
-falls back to the system's face for it. `tests/typography.rs` measures
-every role in Cyrillic, Greek and accented Latin against Latin, and checks
-that a script the family lacks is still drawn. The other systems keep the
-generic family until their shells are built.
+The fonts are built into the client (D-46): Inter for titles and text,
+Geist Mono for codes and fingerprints. Their files are in
+`crates/parties-ui/fonts/`, each with its licence, and
+`theme::typography` is the only module that knows them: it gives them to
+lurq once per application and points the family aliases of the roles, the
+generic families and the family of a text without a role at them. A text
+is as wide on Windows as on macOS and Linux, so a layout that is measured
+on one of them holds on the others.
+
+The families in the two files are renamed to "Parties Inter" and "Parties
+Geist Mono". The text engine finds a font by its family among those of the
+system too, which are loaded first, so on a computer with an Inter of its
+own the interface would be drawn in that one. `fonts/rename.py` changes the
+names and nothing else, and is how a newer release of a font is taken.
+
+Both are variable fonts: one file has every weight of the type scale.
+Inter covers Latin with its accents, Cyrillic and Greek. Geist Mono has no
+Greek, and nothing that is drawn in it is written in Greek. A script the
+family lacks (Chinese, Japanese, Korean) and emoji fall back to the
+system's face for it.
+
+`tests/typography.rs` measures every role in Latin and in Cyrillic
+against the widths of the letters in the two files, at each of the four
+weights, and does so again with other fonts loaded first under the names
+"Inter" and "Geist Mono". It measures Greek and accented Latin against
+Latin, and checks that a script the family lacks is still drawn.
 
 ### 6.3 New for a public product
 
@@ -2263,10 +2275,11 @@ has four parts, three of them pure:
   place has left (`TextOverflow::ElipsisMiddle`), so that its ending
   stays (`a-very-long-nam…ture.png`). The size of the file and what
   became of it stand beside the name and do not give way to it. The
-  toolkit cuts by halves and knows nothing of an extension: the
-  narrowest place, under a picture beside a long detail, shows an
-  extension of four letters whole for ordinary names, and loses its dot
-  or first letter when the name is all wide capitals or emoji. A pointer that rests on
+  toolkit cuts by halves and knows nothing of an extension. So the line
+  under a picture, the narrowest place, is measured
+  (`components/picture_caption.rs`): where the detail leaves a name too
+  little to keep its extension, the detail goes on a line of its own
+  under the name. A pointer that rests on
   a name that was cut for half a second is told all of it in a tooltip
   (`components/file_name.rs`).
   Open, read in the same components and not put right: the row of
@@ -2528,15 +2541,32 @@ has four parts, three of them pure:
   to 59 frames a second of a stream of 60 in 15 runs of 16, 52 in one
   with pauses nobody explained, and the thread of the windows at 1 to 3 %
   of a core ([spike 005](../spikes/005-pop-out-frames.md)).
-  Nothing is copied while the room is not in view. The slots of the
-  engine do not say when a picture arrives, so the task looks at them
-  every 4 ms while a stream is on show and not at all otherwise.
+  Nothing is copied while the room is not in view.
+  **A picture wakes the task that takes it.** A slot of the engine keeps
+  the waker of the one reader that waits on it
+  (`parties_video::WaitingReader`, `VideoFrames::poll_newer`) and wakes it
+  after a picture was put in and the slot's lock released: the thread of
+  the decoder or the capture waits for nobody. The reader registers before
+  it looks at the slot, so a picture that comes between the two is not
+  missed. The task waits on the slots of every stream on show, and on that
+  of the camera preview, in the same way. Next to that it looks at them
+  every 250 ms (`SURFACE_CHECK`), for what wakes nobody: the engine keeps
+  pictures of the user's own share and of the camera preview only for a
+  second after the last read, so a source that paused for longer would
+  never be shown again; the toolkit says how it draws a picture after it
+  was given one; and a stream that has been quiet that long may have
+  another slot by now. A stream on show that has no slot yet is asked for
+  every 50 ms (`SLOT_POLL`). While nothing is on show, nothing runs.
+  Until 2026-12-23 the task looked at the slots every 4 ms, which on
+  Windows was every 10 to 15: a picture was some 11 ms old (median) when
+  it was in the surface. Since then it is less than 0.1 ms old (median);
+  on a busy machine 95 % were there within 9 ms, and single ones took up
+  to 43 ([spike 006](../spikes/006-picture-wait.md)).
   The user's own preview of a captured screen or window is a small copy
   the engine reads back, as NV12 in memory, at most 1280 x 720, at the
   frame rate of the share (section 5.2.1); only a preview whose reader
   failed reaches the window as the capture's texture, which is not drawn,
-  and the window says so once. A picture slot that could be waited on
-  would remove the looking.
+  and the window says so once.
 - **Pictures on the graphics card** (Windows, since 2026-12-22). The way of
   a picture, with everything that is copied:
 

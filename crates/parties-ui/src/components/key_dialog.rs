@@ -68,7 +68,7 @@ pub(crate) fn size(dialog: &KeyDialog) -> (f32, f32) {
             frame + EMBLEM + 20.0 + TITLE + 6.0 + 20.0 + 6.0 + 16.0 + 14.0 + BUTTON
         }
         KeyDialog::PasskeyIntro => {
-            frame + TITLE + 6.0 + 40.0 + 14.0 + boxed(3, POINT_TALL, 8.0) + 20.0 + BUTTON
+            frame + TITLE + 6.0 + 51.0 + 14.0 + boxed(3, POINT_TALL, 8.0) + 20.0 + BUTTON
         }
         KeyDialog::PasskeyLinked(lines) => {
             frame
@@ -317,7 +317,7 @@ fn passkey_intro(tokens: &Tokens, model: &ShellModel, column: Column) -> Column 
                 },
             )
             .width(FILL)
-            .min_height(40.0),
+            .min_height(51.0),
         )
         .child(Spacer::new().height(14.0))
         .child(points(

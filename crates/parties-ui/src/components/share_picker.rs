@@ -506,7 +506,7 @@ pub(crate) fn content(
                 .child(labelled(
                     tokens,
                     msg::share_resolution(),
-                    108.0,
+                    112.0,
                     list(
                         "share-resolution",
                         ListField::PickerResolution,

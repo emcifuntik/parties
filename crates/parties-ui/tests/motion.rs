@@ -509,39 +509,39 @@ fn the_overlay_comes_in_and_leaves_with_a_movement() {
 const ROW_CLOSING: u64 = 240;
 
 #[test]
-fn a_member_who_leaves_a_room_gives_the_place_back_in_steps() {
-    // Under the room in the channel list: the rows below move up as the
-    // row fades, and end where a window without motion has them.
-    const ROOM: &str = "room-2";
-    let gone = |mut state: ShellState| {
-        let room = &mut state.voice_rooms[0];
-        room.members.retain(|member| member.user != UserId(2));
-        state
-    };
+fn a_member_who_leaves_a_list_gives_the_place_back_in_steps() {
+    // From the room in the channel list, and from the members panel: the
+    // rows below move up as the row fades, and end where a window without
+    // motion has them.
     let start = fixtures::glass_room(&Pictures::none());
-    let mut still = Harness::with(start.clone());
-    let before = still.bounds(ROOM).1;
-    still.model.apply(gone(start.clone()));
-    still.pass();
-    let after = still.bounds(ROOM).1;
-    assert!(before - after > 20.0, "a row less: {before} to {after}");
+    let (mut room, mut panel) = (start.clone(), start.clone());
+    let gone = UserId(2);
+    room.voice_rooms[0].members.retain(|one| one.user != gone);
+    panel.members.groups[1]
+        .members
+        .retain(|one| one.user != gone);
+    for (below, gone) in [("room-2", room), ("member-3", panel)] {
+        let mut still = Harness::with(start.clone());
+        let before = still.bounds(below).1;
+        still.model.apply(gone.clone());
+        still.pass();
+        let after = still.bounds(below).1;
+        assert!(before - after > 20.0, "{below}: {before} to {after}");
 
-    let mut moving = Harness::moving(start.clone());
-    assert_eq!(moving.bounds(ROOM).1, before);
-    moving.model.apply(gone(start));
-    moving.pass();
-    // The row fades in its place first: nothing under it has moved yet.
-    moving.advance(INSIDE);
-    assert_eq!(moving.bounds(ROOM).1, before);
-    moving.advance(ROW_CLOSING - INSIDE);
-    let inside = moving.bounds(ROOM).1;
-    assert!(
-        between(inside, before, after),
-        "{inside} between {before} and {after}"
-    );
-    moving.settle();
-    assert_eq!(moving.bounds(ROOM).1, after);
-    assert!(!moving.tree.has_active_timeline());
+        let mut moving = Harness::moving(start.clone());
+        assert_eq!(moving.bounds(below).1, before);
+        moving.model.apply(gone);
+        moving.pass();
+        // The row fades in its place first: nothing under it moved yet.
+        moving.advance(INSIDE);
+        assert_eq!(moving.bounds(below).1, before);
+        moving.advance(ROW_CLOSING - INSIDE);
+        let inside = moving.bounds(below).1;
+        assert!(between(inside, before, after), "{below}: {inside}");
+        moving.settle();
+        assert_eq!(moving.bounds(below).1, after);
+        assert!(!moving.tree.has_active_timeline());
+    }
 }
 
 #[test]
