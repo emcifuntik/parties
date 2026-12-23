@@ -1,7 +1,6 @@
 name: Rust
 
-# The Cargo workspace of the rewrite (docs/rust-rewrite). It is separate from
-# the C++ CI so that a change on one side does not rebuild the other.
+# The Cargo workspace (docs/rust-rewrite).
 
 on:
   push:
@@ -184,13 +183,13 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      # They need no Depot: what stands in for GitHub is on this machine.
-      - name: Scripts for the page "Releases" and the image of the server
+      # What stands in for GitHub and for the feed is on this machine.
+      - name: Scripts that need no Depot
         id: pages
         run: |
           {
             python3 .github/scripts/test_github_release.py
-            python3 .github/scripts/test_server_release.py
+            python3 .github/scripts/test_look_again.py
             python3 .github/scripts/test_server_image.py
           } 2>&1 | tee "$RUNNER_TEMP/depot.log"
       # `submodules` and not `recursive`: it needs a crate of this repository,

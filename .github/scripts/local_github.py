@@ -1,6 +1,5 @@
-"""A stand-in for the API of GitHub, for the tests of github_release.py: the
-ones of the client are in test_github_release.py, the ones of the server in
-test_server_release.py. It listens on this machine alone.
+"""A stand-in for the API of GitHub, for test_github_release.py. It listens on
+this machine alone.
 """
 
 import hashlib
@@ -144,10 +143,23 @@ def asset(number, name, body, state="uploaded"):
 
 
 class Page(unittest.TestCase):
-    """What the tests of one product have in common: PRODUCT, and NAMES, the
-    files of a release with a place for the version."""
+    """What a test of the page "Releases" begins with. CLIENT and SERVER are the
+    files of a release, with a place for the version."""
 
-    PRODUCT, NAMES = "", ()
+    CLIENT = (
+        "Parties-{0}-windows-x86_64-setup.exe",
+        "Parties-{0}-macos-arm64.dmg",
+        "Parties-{0}-macos-x86_64.dmg",
+        "parties-{0}-x86_64-pc-windows-msvc.cdx.json",
+    )
+    SERVER = (
+        "parties-server-{0}-windows-x86_64.zip",
+        "parties-server-{0}-linux-x86_64.deb",
+        "parties-server-{0}-linux-arm64.deb",
+        "parties-server-{0}-linux-x86_64.rpm",
+        "parties-server-{0}-linux-arm64.rpm",
+        "parties-server-{0}-x86_64-unknown-linux-gnu.cdx.json",
+    )
 
     def setUp(self):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHub)
@@ -162,18 +174,22 @@ class Page(unittest.TestCase):
         self.newest = "true"
 
     def files(self, version, mark=""):
-        folder = self.here / f"files-{version}{mark}"
-        folder.mkdir()
-        for name in self.NAMES:
-            name = name.format(version)
-            (folder / name).write_text(f"{name}{mark}", encoding="ascii", newline="\n")
-        return folder
+        """The folder of the client and the one of the server."""
+        folders = []
+        for product, names in (("client", self.CLIENT), ("server", self.SERVER)):
+            folder = self.here / f"{product}-{version}{mark}"
+            folder.mkdir()
+            for name in names:
+                name = name.format(version)
+                (folder / name).write_text(f"{name}{mark}", encoding="ascii", newline="\n")
+            folders.append(folder)
+        return folders
 
-    def run_script(self, *arguments, version, channel, folder=None, commit=COMMIT):
+    def run_script(self, *arguments, version, channel, folder=None, commit=COMMIT, branch="main"):
         environment = {
             **os.environ, "GITHUB_API_URL": self.address, "GITHUB_REPOSITORY": "Octo/parties",
             "GITHUB_TOKEN": "of the job", "VERSION": version, "CHANNEL": channel, "COMMIT": commit, "PAUSE": "0.01",
-            "NEWEST": self.newest, "PRODUCT": self.PRODUCT,
+            "NEWEST": self.newest, "GITHUB_REF": f"refs/heads/{branch}", "DEFAULT_BRANCH": "main",
         }
         done = subprocess.run(
             [sys.executable, HERE / "github_release.py", *arguments],
@@ -181,8 +197,8 @@ class Page(unittest.TestCase):
         )
         return done.returncode == 0, done.stdout + done.stderr
 
-    def publish(self, version, channel, folder, commit=COMMIT):
-        return self.run_script("publish", str(folder), version=version, channel=channel, commit=commit)
+    def publish(self, version, channel, folders, commit=COMMIT):
+        return self.run_script("publish", *map(str, folders), version=version, channel=channel, commit=commit)
 
     def works(self, result):
         self.assertTrue(result[0], result[1])
@@ -197,12 +213,17 @@ class Page(unittest.TestCase):
         self.assertEqual(len(self.there.releases), 1)
         return next(iter(self.there.releases.values()))
 
-    def is_whole(self, release, folder):
+    def is_whole(self, release, folders):
+        """It has every file of both, and one with the checksums of them all."""
         self.assertFalse(release["draft"])
         assets = {one["name"]: one["digest"] for one in release["assets"]}
-        expected = {
-            path.name: f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}" for path in folder.iterdir()
+        digests = {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest() for folder in folders for path in folder.iterdir()
         }
-        self.assertEqual(assets, expected)
-        self.assertEqual(len(release["assets"]), len(self.NAMES) + 1)
+        self.assertEqual(len(digests), len(self.CLIENT) + len(self.SERVER))
+        # What `sha256sum -c` reads.
+        sums = "".join(f"{digest}  {name}\n" for name, digest in sorted(digests.items()))
+        digests["SHA256SUMS"] = hashlib.sha256(sums.encode()).hexdigest()
+        self.assertEqual(assets, {name: f"sha256:{digest}" for name, digest in digests.items()})
+        self.assertEqual(len(release["assets"]), len(digests))
         self.assertEqual({one["state"] for one in release["assets"]}, {"uploaded"})

@@ -2,15 +2,12 @@ name: Server packages
 
 # The server of 2.0 (docs/rust-rewrite) as something to install: .deb and .rpm,
 # a container image, a zip for Windows. It builds and tries them, and publishes
-# nothing (docs/rust-rewrite/11-quality-and-release.md, section 5.3). The server
-# of 1.x is released by release.yml, on tags of the form v*.
+# nothing (docs/rust-rewrite/11-quality-and-release.md, section 5.3).
 #
 # | Who starts it | What it does |
 # |---|---|
-# | client-packages.yml, with a version for `stable` or `beta` | All of it, and has the programs for Windows signed. That workflow publishes the results after the client |
+# | client-packages.yml, with a version for `stable` or `beta` | All of it, and has the programs for Windows signed. That workflow publishes the results with the client, and nothing at all when a job here fails |
 # | A push that changes how the packages are made | The same with a made-up version, without a secret and without a signature |
-#
-# Nothing starts on a tag: server-v<version> is what a release leaves behind.
 #
 # As in client-packages.yml no job that compiles has a secret, the one that has
 # them compiles nothing and starts nothing that was built, and whoever takes
@@ -22,10 +19,6 @@ on:
     inputs:
       version:
         description: "The version, as the release command read it"
-        type: string
-        required: true
-      channel:
-        description: "stable or beta"
         type: string
         required: true
     secrets:
@@ -59,7 +52,8 @@ on:
       - ".github/scripts/set_version.py"
       - ".github/scripts/sign-windows.ps1"
       - ".github/scripts/test-handover.sh"
-      - ".github/scripts/test_server_*.py"
+      - ".github/scripts/test_github_release.py"
+      - ".github/scripts/test_server_image.py"
       - "apps/parties-serverd/Cargo.toml"
       - "packaging/server/**"
 
@@ -92,17 +86,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - if: inputs.version != ''
-        env:
-          PRODUCT: server
-          VERSION: ${{ inputs.version }}
-          CHANNEL: ${{ inputs.channel }}
-          COMMIT: ${{ github.sha }}
-        run: python3 .github/scripts/github_release.py look
       # What publishes the results.
       - run: |
           bash .github/scripts/test-handover.sh
-          python3 .github/scripts/test_server_release.py
+          python3 .github/scripts/test_github_release.py
           python3 .github/scripts/test_server_image.py
 
   # -------------------------------------------------------------------------
@@ -606,8 +593,8 @@ jobs:
             echo "## The packages of the Parties server $VERSION are built and tried"
             echo
             if [ "$IS_RELEASE" = true ]; then
-              echo "They are in the artifact \`handover-server-packages\`. They and the image are published after the client,"
-              echo "with the same approval."
+              echo "They are in the artifact \`handover-server-packages\`. They and the image are published with the client,"
+              echo "after one approval for both."
             else
               echo "This was a trial: nothing is signed, and nothing will be published."
             fi

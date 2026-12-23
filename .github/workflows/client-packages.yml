@@ -1,25 +1,33 @@
-name: Client packages
+name: Release
 
-# A release of the client of 2.0 (docs/rust-rewrite), started by hand: a signed
-# installer for Windows and a signed and notarised disk image for each kind of
-# Mac, brought into Depot, where the clients update themselves from, and onto
-# the page "Releases", for whoever finds the project there
-# (docs/rust-rewrite/11-quality-and-release.md, sections 5.2 and 5.7). The
-# client of 1.x is released by release.yml, on tags of the form v*.
+# The file keeps its name, client-packages.yml, whatever it releases: Depot takes
+# a release from the workflow in this file alone (GITHUB_WORKFLOW in its
+# wrangler.toml), and the button for it hangs on the file of the same name on the
+# default branch.
 #
-# A version that is built for `stable` or `beta` has its server too: the job
-# `server` makes the packages and the image (server-packages.yml), and the jobs
-# behind `publish` bring them out (section 5.3). No job of the client needs one
-# of the server, so whatever goes wrong there changes nothing here.
+# A release of Parties 2 (docs/rust-rewrite), started by hand: the client and the
+# server, of one version, with one approval and at the same time
+# (docs/rust-rewrite/11-quality-and-release.md, sections 5.2, 5.3 and 5.7).
+#
+# | What | Where it goes |
+# |---|---|
+# | The client: a signed installer for Windows, a signed and notarised disk image for each kind of Mac | Into Depot, where the clients update themselves from |
+# | The client and the server, under one tag, v<version> | Onto the page "Releases" |
+# | The image of the server | Into the registry of images |
+#
+# Nothing goes out before all of it is built: the packages of the server and its
+# image too, which the job `server` makes (server-packages.yml). The exception is
+# a feature, a client for whoever wants to try something: it goes into Depot
+# alone, and has no server.
 #
 # | What was typed | What happens |
 # |---|---|
 # | A version that is not out | It is built, signed, published |
-# | One that is out | It is not built: it is offered to another share of the users, and what an earlier run left undone is finished |
+# | One that is out | It is not built: it is offered to another share of the users, and what an earlier run left undone in Depot is finished |
 # | One that is out, and the rollout 0 | It is taken back |
 #
-# A server that an earlier run left undone comes only by "Re-run failed jobs"
-# of that run.
+# The page "Releases" and the image that an earlier run left undone come only by
+# "Re-run failed jobs" of that run: it has the files.
 #
 # Whatever compiles runs the code of hundreds of dependencies, and whatever
 # signs has the certificates. So no job does both: the ones that build have
@@ -114,10 +122,11 @@ jobs:
       - run: cargo build --release --locked -p parties-release
       - id: plan
         run: python3 .github/scripts/depot.py plan "$RUNNER_TEMP/plan"
-      - if: steps.plan.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
+      - name: The tag
+        if: steps.plan.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
         env:
-          PRODUCT: client
           COMMIT: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: python3 .github/scripts/github_release.py look
       # Everything else has its page written by the job `packages`.
       - name: What there is to agree to
@@ -125,7 +134,7 @@ jobs:
         env:
           CHANNELS: ${{ steps.plan.outputs.channels }}
         run: python3 .github/scripts/depot.py say-taken-back "$RUNNER_TEMP/plan"
-      # The scripts of the later jobs. The ones that need Depot are tried in
+      # The scripts of the later jobs. What needs Depot itself is tried in
       # rust.yml, and the one for Windows below.
       - run: |
           bash .github/scripts/test-client-release.sh
@@ -133,6 +142,7 @@ jobs:
           bash .github/scripts/test-gather-packages.sh
           python3 .github/scripts/test_set_version.py
           python3 .github/scripts/test_github_release.py
+          python3 .github/scripts/test_look_again.py
       - id: digest
         run: bash .github/scripts/handover.sh digest command "$RELEASE_COMMAND"
       # As long as a run may wait for whoever agrees.
@@ -502,7 +512,7 @@ jobs:
 
   # -------------------------------------------------------------------------
   # The server of the same version, beside the client. A feature has none, and
-  # one that is out was built with its client.
+  # the one of a version that is out was built with its client.
   # -------------------------------------------------------------------------
 
   server:
@@ -511,7 +521,6 @@ jobs:
     uses: ./.github/workflows/server-packages.yml
     with:
       version: ${{ needs.version.outputs.version }}
-      channel: ${{ inputs.channel }}
     secrets:
       HOME_CODE_SIGN_URL: ${{ secrets.HOME_CODE_SIGN_URL }}
       HOME_CODE_SIGN_TOKEN: ${{ secrets.HOME_CODE_SIGN_TOKEN }}
@@ -519,24 +528,28 @@ jobs:
       HOME_CF_ACCESS_CLIENT_SECRET: ${{ secrets.HOME_CF_ACCESS_CLIENT_SECRET }}
 
   # -------------------------------------------------------------------------
-  # The packages of the release, built above or fetched from Depot.
+  # The release, whole: what was built above, or the client fetched from Depot.
+  # Without this job there is nothing to agree to, so all that has to be built
+  # before anything goes out is in its `if`.
   # -------------------------------------------------------------------------
 
   packages:
-    needs: [version, windows-programs, windows, macos-client, macos]
-    # What builds is left out for a version that is out, and nothing at all is
-    # needed to take one back.
+    needs: [version, windows-programs, windows, macos-client, macos, server]
+    # What builds is left out for a version that is out, the server for a
+    # feature, and nothing at all is needed to take one back. `server` is a
+    # success when all of its packages and both images are.
     if: >-
       !cancelled() && needs.version.result == 'success' && needs.version.outputs.rollout != '0' &&
-      (needs.version.outputs.build == 'false' || (needs.windows.result == 'success' && needs.macos.result == 'success'))
+      (needs.version.outputs.build == 'false' || (needs.windows.result == 'success' && needs.macos.result == 'success' &&
+      (needs.server.result == 'success' || !(inputs.channel == 'stable' || inputs.channel == 'beta'))))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
       data: ${{ steps.gather.outputs.data || needs.version.outputs.data }}
-      commit: ${{ steps.fetch.outputs.commit || github.sha }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ inputs.channel }}
       CHANNELS: ${{ needs.version.outputs.channels }}
     steps:
       - uses: actions/checkout@v6
@@ -559,6 +572,31 @@ jobs:
             ${{ needs.macos-client.outputs.data-arm64 }}
             ${{ needs.macos-client.outputs.data-x86_64 }}
         run: bash .github/scripts/gather-packages.sh "$RUNNER_TEMP/packages"
+      # In a folder of their own: the other one goes into Depot.
+      - uses: actions/download-artifact@v7
+        if: needs.server.result == 'success'
+        with:
+          name: handover-server-packages
+          path: ${{ runner.temp }}/server-packages
+      - uses: actions/download-artifact@v7
+        if: needs.server.result == 'success'
+        with:
+          pattern: handover-server-image-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      # The images too, though `server-image` compares them again: a digest that
+      # is missing there would be found when the client is out.
+      - name: Whether client and server are whole
+        if: needs.server.result == 'success'
+        env:
+          DIGEST: ${{ needs.server.outputs.packages }}
+          X86_64: ${{ needs.server.outputs.image-x86_64 }}
+          ARM64: ${{ needs.server.outputs.image-arm64 }}
+        run: |
+          bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/server-packages"
+          bash .github/scripts/handover.sh check "$X86_64" "$RUNNER_TEMP/images/parties-server-image-x86_64.tar"
+          bash .github/scripts/handover.sh check "$ARM64" "$RUNNER_TEMP/images/parties-server-image-arm64.tar"
+          python3 .github/scripts/github_release.py check "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-packages"
       - uses: actions/download-artifact@v7
         if: needs.version.outputs.build == 'false'
         with:
@@ -591,7 +629,12 @@ jobs:
           BUILD: ${{ needs.version.outputs.build }}
           ROLLOUT: ${{ needs.version.outputs.rollout }}
           COMMIT: ${{ steps.fetch.outputs.commit || github.sha }}
+          HAS_SERVER: ${{ needs.server.result == 'success' }}
         run: |
+          folders=("$RUNNER_TEMP/packages") artifacts="\`handover-packages\`"
+          if [ "$HAS_SERVER" = true ]; then
+            folders+=("$RUNNER_TEMP/server-packages") artifacts+=" and \`handover-server-packages\`"
+          fi
           {
             if [ "$BUILD" = true ]; then
               echo "## Parties $VERSION is built and signed, and not published yet"
@@ -602,17 +645,23 @@ jobs:
             echo "- Channels: $CHANNELS"
             echo "- Offered to $ROLLOUT % of the users"
             echo "- Built from $COMMIT"
+            if [ "$HAS_SERVER" = true ]; then
+              echo "- The server goes out with it, as packages and as an image. Both images are built and tried"
+            else
+              echo "- The client alone, in Depot: this run changes no server and no page \"Releases\""
+            fi
             echo
-            echo "Try the packages from the artifact \`handover-packages\` below, and then agree to the job \`publish\`."
+            echo "Try the packages from $artifacts below, and then agree to the job \`publish\`."
             echo
             echo "\`\`\`text"
-            (cd "$RUNNER_TEMP/packages" && sha256sum -- *)
+            for folder in "${folders[@]}"; do (cd "$folder" && sha256sum -- *); done
             echo "\`\`\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # -------------------------------------------------------------------------
   # Out. This job waits for a person, compiles nothing, and is the only one
-  # with the release key and with tokens for Depot.
+  # with the release key and with tokens for Depot. The jobs behind it bring out
+  # the rest with the same approval, beside each other.
   # -------------------------------------------------------------------------
 
   publish:
@@ -657,28 +706,45 @@ jobs:
           if [ "$ROLLOUT" != 0 ]; then
             bash .github/scripts/handover.sh check "$PACKAGES" "$RUNNER_TEMP/packages"
           fi
+      # The first job looked at it, days ago perhaps. Were it on another commit
+      # now, the client and the image would go out and the page would be refused.
+      # It reads the tags as anybody may, so it needs nothing this job has.
+      - name: The tag, once more
+        if: needs.version.outputs.build == 'true' && (inputs.channel == 'stable' || inputs.channel == 'beta')
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          COMMIT: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 .github/scripts/github_release.py look
       - name: Packages to Depot
         if: needs.version.outputs.rollout != '0'
         run: python3 .github/scripts/depot.py upload "$RUNNER_TEMP/packages"
-      # Somebody may have published or taken back since this run began.
+      # Somebody may have published or taken back since this run began. When what
+      # this run built is out with another share, that stays, and the steps that
+      # sign and publish are left out.
       - name: What is out now
         id: now
         env:
+          BUILD: ${{ needs.version.outputs.build }}
           CHANNEL: ${{ inputs.channel }}
           SEEN: ${{ needs.version.outputs.seen }}
         run: python3 .github/scripts/depot.py look-again "$RUNNER_TEMP/plan" "$RUNNER_TEMP/packages"
       - name: Sign the manifests
+        if: steps.now.outputs.left != 'true'
         env:
           DATA: ${{ needs.packages.outputs.data }}
           PARTIES_RELEASE_KEY: ${{ secrets.PARTIES_RELEASE_KEY }}
         run: bash .github/scripts/sign-release.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/plan/feed"
       - name: Publish
+        if: steps.now.outputs.left != 'true'
         env:
           SEEN: ${{ steps.now.outputs.seen }}
         run: python3 .github/scripts/depot.py publish "$RUNNER_TEMP/plan/feed"
       - name: What clients get
+        if: steps.now.outputs.left != 'true'
         run: python3 .github/scripts/depot.py read-back "$RUNNER_TEMP/plan/feed"
       - name: What was done
+        if: steps.now.outputs.left != 'true'
         env:
           CHANNEL: ${{ inputs.channel }}
         run: |
@@ -689,7 +755,7 @@ jobs:
               echo "Nobody is offered it on: $CHANNELS. Whoever has it keeps it, and gets the next higher version."
               case $CHANNEL in
               stable | beta)
-                echo "The page \"Releases\" still has it: delete it there by hand if nobody is to find it."
+                echo "The page \"Releases\" and the image of the server are as they were: delete them by hand if nobody is to find them."
                 ;;
               esac
             else
@@ -701,23 +767,24 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # -------------------------------------------------------------------------
-  # The page "Releases", for people. A feature is not there.
+  # The page "Releases", for people, and the image: only after a run that built
+  # the server, so neither for a feature nor for a version that was out. The two
+  # jobs are not in the environment, and have nothing of it. They are here and
+  # not in server-packages.yml, because a workflow that is called may ask for no
+  # permission its caller does not give to all of it.
   # -------------------------------------------------------------------------
 
   github:
-    needs: [version, packages, publish]
-    if: >-
-      !cancelled() && needs.packages.result == 'success' && needs.publish.result == 'success' &&
-      (inputs.channel == 'stable' || inputs.channel == 'beta')
+    needs: [version, packages, server, publish]
+    if: "!cancelled() && needs.server.result == 'success' && needs.publish.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
     env:
-      PRODUCT: client
       VERSION: ${{ needs.version.outputs.version }}
       CHANNEL: ${{ inputs.channel }}
-      COMMIT: ${{ needs.packages.outputs.commit }}
+      COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -732,49 +799,23 @@ jobs:
         with:
           name: handover-packages
           path: ${{ runner.temp }}/packages
+      - uses: actions/download-artifact@v7
+        if: steps.depot.outputs.offered == 'true'
+        with:
+          name: handover-server-packages
+          path: ${{ runner.temp }}/server-packages
       - if: steps.depot.outputs.offered == 'true'
         env:
-          DIGEST: ${{ needs.packages.outputs.digest }}
-        run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/packages"
+          CLIENT: ${{ needs.packages.outputs.digest }}
+          SERVER: ${{ needs.server.outputs.packages }}
+        run: |
+          bash .github/scripts/handover.sh check "$CLIENT" "$RUNNER_TEMP/packages"
+          bash .github/scripts/handover.sh check "$SERVER" "$RUNNER_TEMP/server-packages"
       - if: steps.depot.outputs.offered == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NEWEST: ${{ steps.depot.outputs.newest }}
-        run: python3 .github/scripts/github_release.py publish "$RUNNER_TEMP/packages"
-
-  # -------------------------------------------------------------------------
-  # The server, once the client of its version is out. One approval is for
-  # both: these jobs are not in the environment, and have nothing of it. They
-  # are here and not in server-packages.yml, because a workflow that is called
-  # may ask for no permission its caller does not give to all of it.
-  # -------------------------------------------------------------------------
-
-  server-github:
-    needs: [version, server, publish]
-    if: "!cancelled() && needs.server.result == 'success' && needs.publish.result == 'success'"
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    env:
-      PRODUCT: server
-      VERSION: ${{ needs.version.outputs.version }}
-      CHANNEL: ${{ inputs.channel }}
-      COMMIT: ${{ github.sha }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: handover-server-packages
-          path: ${{ runner.temp }}/packages
-      - env:
-          DIGEST: ${{ needs.server.outputs.packages }}
-        run: bash .github/scripts/handover.sh check "$DIGEST" "$RUNNER_TEMP/packages"
-      - env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/github_release.py publish "$RUNNER_TEMP/packages"
+        run: python3 .github/scripts/github_release.py publish "$RUNNER_TEMP/packages" "$RUNNER_TEMP/server-packages"
 
   server-image:
     needs: [version, server, publish]

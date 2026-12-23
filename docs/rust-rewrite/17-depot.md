@@ -43,7 +43,7 @@ What is published or deleted is seen after 15 minutes at the latest.
 | When this changes here | Then in Depot |
 |---|---|
 | The rules for names, channels and manifests (`parties-update`) | Depot is built with the same crate, out of this repository at one commit: a submodule. Raise it and deploy, before the first release that needs the new rules |
-| The file of the workflow, the environment `release`, the name of the repository | Depot believes the token of exactly that run: `GITHUB_*` in its `wrangler.toml`, and `src/rules.rs` |
+| The file of the workflow, the environment `release`, the name of the repository | Depot believes the token of exactly that run: `GITHUB_*` in its `wrangler.toml`, and `src/rules.rs`. So the file stays `client-packages.yml`, though it releases the server as well. The `name:` in it, "Release", does not matter to Depot |
 | The branches a release may be made from, `branches` in `.github/scripts/client-release.sh` | `GITHUB_BRANCHES` in its `wrangler.toml`. `test_depot.py` compares the two (section 4 says with which Depot) |
 | The release key | `RELEASE_KEY` in its `wrangler.toml` |
 

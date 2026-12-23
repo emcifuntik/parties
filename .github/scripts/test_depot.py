@@ -26,7 +26,7 @@ import urllib.parse
 from local_depot import COMMIT, ROOT, Depot, Front, checkout
 
 HERE = pathlib.Path(__file__).resolve().parent
-TYPED = ("VERSION", "CHANNEL", "CHANNELS", "ROLLOUT", "SEEN")
+TYPED = ("VERSION", "CHANNEL", "CHANNELS", "ROLLOUT", "BUILD", "SEEN")
 ENDS = {
     "windows-x86_64-setup.exe": "x86_64-pc-windows-msvc",
     "macos-arm64.dmg": "aarch64-apple-darwin",
@@ -140,7 +140,7 @@ class Release(unittest.TestCase):
     def look_again(self, first, channel, packages):
         """The second look of the run whose first one said `first`."""
         shutil.rmtree(self.here / "plan", ignore_errors=True)
-        names = ("version", "channels", "rollout", "seen")
+        names = ("version", "channels", "rollout", "build", "seen")
         more = {name.upper(): first[name] for name in names}
         return self.step(
             sys.executable, str(HERE / "depot.py"), "look-again", str(self.here / "plan"), str(packages),
@@ -312,6 +312,36 @@ class Release(unittest.TestCase):
         self.assertEqual(self.shares(), {"stable": ("2.0.1", "0"), "beta": ("2.0.2", "0")})
         # A new run, which has seen it, may go on.
         self.works(self.look_again(self.works(self.plan("2.0.3", "stable")), "stable", packages))
+
+    def test_a_share_that_was_changed_since_stays_and_the_run_goes_on(self):
+        self.new_depot()
+        first = self.works(self.plan("2.0.1", "stable", "10"))
+        packages = self.packages("2.0.1", "stable")
+        self.works(self.look_again(first, "stable", packages))
+        self.works(self.sign(packages, first))
+        self.works(self.script("upload", packages, CHANNELS="stable beta"))
+        self.publish(first)
+        # Its look back failed, and a new run offers it to everybody. That one
+        # ends between the two channels.
+        more = self.works(self.plan("2.0.1", "stable", "100"))
+        self.works(self.look_again(more, "stable", packages))
+        self.works(self.sign(packages, more, data=more["data"]))
+        self.works(self.script("publish", self.here / "plan/feed", CHANNELS="stable"))
+        self.assertEqual(self.shares(), {"stable": ("2.0.1", "100"), "beta": ("2.0.1", "10")})
+        self.assertEqual(self.works(self.look_again(more, "stable", packages))["left"], "false")
+        self.works(self.sign(packages, more, data=more["data"]))
+        self.publish(more)
+        # The first one is tried again, for its page and its image. It brings
+        # its packages once more, and Depot has them.
+        before = {name: self.served(f"{name}/manifest") for name in ("stable", "beta")}
+        self.works(self.script("upload", packages, CHANNELS="stable beta"))
+        self.assertEqual(self.works(self.look_again(first, "stable", packages))["left"], "true")
+        self.assertEqual({name: self.served(f"{name}/manifest") for name in before}, before)
+        # The one that was started for its share says that it is another now.
+        less = {**more, "rollout": "50"}
+        self.refused(self.look_again(less, "stable", packages), "offered to 100 %")
+        self.take_back("2.0.1", "stable")
+        self.refused(self.look_again(first, "stable", packages), "and was taken back")
 
     def test_a_feature_that_was_deleted_does_not_come_back(self):
         # The run that published it ends badly after that, somebody deletes the

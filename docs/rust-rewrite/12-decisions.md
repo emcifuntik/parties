@@ -925,7 +925,7 @@ about 0.3 MB ([08](08-client-design.md) section 6.3).
 from `depot.parties.app`, built on Workers, KV and R2 alone, with manifests kept in the cache for 15
 minutes and never longer. A run on GitHub uploads into it, started by hand with a version and a
 channel: `beta` is filled in, `stable` has to be typed. Releases go to the releases page of GitHub
-as well, for whoever finds the repository, but no client looks there. Channels are managed on a page
+as well, for whoever finds the repository, the server with them (D-42), but no client looks there. Channels are managed on a page
 behind Zero Trust, where a feature is deleted with all its files. Nothing brings a client of 1.x
 over.
 
@@ -958,26 +958,38 @@ What this repository relies on, and where the rest is written: [17](17-depot.md)
 **Costs:** we depend on one provider. The feed is a folder of plain files, so another server can
 take its place, but clients that are out keep the address they were built with.
 
-### D-42 — The server is released with the client, by the same button
-**Asked for by the owner (2026-12-23):** the server is released too, for Windows and for Linux, and as a
-Docker image.
+### D-42 — Client and server are one release
+**Decided by the owner (2026-12-23):** the server is released too, for Windows and for Linux, and as a Docker image.
+Later that day: the releases of the server and the client are in one workflow and happen at the same time, with one
+version. ([11](11-quality-and-release.md) sections 5.2, 5.3 and 5.7.)
 
-**Proposed, written and never run (2026-12-23)** ([11](11-quality-and-release.md) section 5.3):
+- One tag `v<version>`, one release "Parties <version>" on GitHub with every file of both, one approval.
+- Nothing goes out before everything is built, the packages and both images of the server included. A server that
+  cannot be built stops the release of the client.
+- After the approval the client goes into Depot, and right after that, beside each other, the page on GitHub and the
+  image.
+- The tag is looked at before anything is built. Until the cutover it has to be pushed by hand first, because GitHub
+  does not let the run make it.
+- A feature has no server and no page. Offering a version to more users or taking it back builds nothing and leaves the
+  server alone.
 
-- One button and one version for both. A version that is built for `stable` or `beta` has its server;
-  a feature has none, and offering a version to more users or taking it back leaves the server alone.
-- One approval for both. The server goes out after the client. When it fails, the client is out all
-  the same; when the client is not published, neither is the server.
-- It goes onto the page "Releases" of GitHub, under `server-v<version>`, and never as the latest
-  release. It is not in Depot, because the server does not update itself.
+**What was before, for some hours:** the server went out after the client, under a tag and on a page of its own, and
+could fail alone. The first release, `2.0.0-beta.1`, is from before: the client alone, with the tag
+`client-v2.0.0-beta.1`. Its page stays as it is.
+
+**Proposed with it, and not put to the owner one by one:**
+
+- The server is not in Depot, because it does not update itself.
 - The image is `ghcr.io/parties-app/parties-server`, for x86-64 and arm64: a tag for each version, which
   never changes, `beta` for the highest version, and `latest` for the highest that was released as `stable`.
   It is in the registry of GitHub alone and not on Docker Hub.
 - The programs for Windows are signed with the certificate of the client. The packages for Linux and
   the image are not signed yet.
 
-**Costs:** a release takes the machines of the server too, and a mistake in the server is corrected with a
-new version of both.
+**State:** the packages and the image of the server were built and tried on GitHub on 2026-12-23. A release of both
+together has not run yet.
+**Costs:** a release takes the machines of the server too, and waits for the slowest of all. A mistake in either is
+corrected with a new version of both.
 
 ## 2. Questions for the project owner
 

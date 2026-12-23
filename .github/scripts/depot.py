@@ -13,7 +13,9 @@
                                  It ends the run when somebody published, took
                                  back or deleted something in between. It has
                                  the outputs of `plan` too, SEEN for `publish`
-                                 among them.
+                                 among them, and `left`: `true` when what this
+                                 run built is out with another share, and there
+                                 is nothing to sign.
     depot.py fetch <folder>      Fetches the files of a version that is out, and
                                  checks them by its manifest.
     depot.py upload <folder>     Brings the packages and bills of materials.
@@ -27,8 +29,8 @@
 
 It needs PARTIES_UPDATE_FEED, PARTIES_UPDATE_KEY and RELEASE_COMMAND, the
 program `parties-release`. `plan` takes what was typed: VERSION, CHANNEL and
-ROLLOUT. The others take what `plan` said: VERSION, CHANNELS, ROLLOUT, FILES
-and, as SEEN, what was out then.
+ROLLOUT. The others take what `plan` said: VERSION, CHANNELS, ROLLOUT, FILES,
+BUILD and, as SEEN, what was out then.
 """
 
 import dataclasses
@@ -182,21 +184,47 @@ def look_again(folder, packages):
     """Somebody read what the first plan said and agreed to that, perhaps days
     ago. So each channel has to be as it was then, or as this very run left it
     in a try that ended half way. Anything else was done by another run, a
-    taking back or a deletion above all, and is not undone by this one."""
+    taking back or a deletion above all, and is not undone by this one.
+
+    Another share of the very release this run built is left as it is, and is no
+    reason to end: the page "Releases" and the image come from this run alone."""
     channels, now = plan(folder)
     first = seen_before()
     files = packages.iterdir() if packages.exists() else ()
     brought = {file.name: file_digest(file) for file in files if file.name.endswith(PACKAGES)}
-    for channel in setting("CHANNELS").split():
-        sealed = bytes_in(folder / "now", channel)
-        if now[channel] != first[channel] and not is_of_this_run(read(sealed), brought):
-            raise changed(channel, now[channel], sealed)
+    sealed = {channel: bytes_in(folder / "now", channel) for channel in setting("CHANNELS").split()}
+    outs = {channel: read(manifest) for channel, manifest in sealed.items()}
+    left = has_another_share(outs.values(), brought)
+    for channel, out in outs.items():
+        if now[channel] != first[channel] and not left and not is_of_this_run(out, brought):
+            raise changed(channel, now[channel], sealed[channel])
     # A channel this run was to leave alone may have changed as well.
     if channels != setting("CHANNELS").split():
         raise Refused(
             f"this run was to change {setting('CHANNELS')}, and by what is out now it would be "
             f"{' '.join(channels)}: start a new one"
         )
+    output("left", "true" if left else "false")
+    if left:
+        say_left(outs)
+
+
+def has_another_share(outs, brought):
+    """Whether every channel offers what this run built, and one of them to
+    another share of the users than this run was to. A run that built nothing was
+    started for its share, so for that one it is a change like any other."""
+    if setting("BUILD") != "true":
+        return False
+    is_there = all(out and out.version == setting("VERSION") and out.rollout and out.packages == brought for out in outs)
+    return is_there and any(str(out.rollout) != setting("ROLLOUT") for out in outs)
+
+
+def say_left(outs):
+    print("::notice::Another run changed the share of this release since. That stays, and nothing is changed in Depot")
+    lines = [f"## Parties {setting('VERSION')} is out already", ""]
+    lines += [f"- {channel}: {out}" for channel, out in outs.items()]
+    lines += ["", "Another run changed the share since this one began. That stays: this run changed nothing in Depot.", ""]
+    page("\n".join(lines))
 
 
 def is_of_this_run(out, brought):

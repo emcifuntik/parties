@@ -5,12 +5,11 @@ which manages it from a terminal. The 1.x server is a different program
 (see [README.dockerhub.md](../README.dockerhub.md)); nothing of it is taken
 over.
 
-**Where to get it.** The packages are on
-[the page "Releases"](https://github.com/Parties-App/parties/releases), under
-the tags that begin with `server-v`; the newest one on that page may be a
-client, which has a release of its own. The container image is
-`ghcr.io/parties-app/parties-server`. Client and server of one version come
-out together.
+**Where to get it.** Client and server come out together, with one version.
+The packages of the server are on
+[the page "Releases"](https://github.com/Parties-App/parties/releases), among
+the files of that version; `2.0.0-beta.1` alone came out without a server. The
+container image is `ghcr.io/parties-app/parties-server`.
 
 | Your computer | File, or image |
 |---|---|
