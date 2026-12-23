@@ -250,14 +250,63 @@ fn a_long_name_is_cut_in_the_line_under_a_picture() {
                 "attachment-602-detail",
                 "attachment-602-caption",
             );
-            // The size stands behind the name, not under it or over it.
+            // The size stands behind the name. What became of the file may
+            // leave a name of wide letters no room there: it stands under it.
             let (text, size) = (
                 shell.bounds("attachment-602-name"),
                 shell.bounds("attachment-602-detail"),
             );
-            assert!(text.0 + text.2 <= size.0, "{shown} and its size");
+            let behind = text.0 + text.2 <= size.0;
+            let under = text.0 == size.0 && text.1 + text.3 <= size.1;
+            assert!(
+                behind || (under && download != Transfer::Idle),
+                "{shown} {text:?} and its size {size:?}"
+            );
         }
     }
+}
+
+#[test]
+fn a_detail_that_leaves_the_name_no_room_goes_under_it() {
+    let mut shell = Harness::new();
+    let long = named(60, "Screenshot 2026-11-16 at 14.23.55 ", ".jpeg");
+    let mut caption = |name: &str, size: &str| {
+        let mut picture = image(602, name, Transfer::Done);
+        if let Attachment::Image { size: shown, .. } = &mut picture {
+            *shown = size.to_owned();
+        }
+        let state = with_files(&shell, vec![picture], Vec::new());
+        shell.model.apply(state);
+        shell.pass();
+        assert_cut(
+            &drawn(&mut shell, "attachment-602-name"),
+            name,
+            "the caption",
+        );
+        for part in ["attachment-602-name", "attachment-602-detail"] {
+            assert_inside(&mut shell, part, "attachment-602-caption");
+        }
+        let line = shell.bounds("attachment-602-caption");
+        assert_eq!(line.2, shell.bounds("attachment-602").2);
+        (
+            shell.bounds("attachment-602-name"),
+            shell.bounds("attachment-602-detail"),
+        )
+    };
+    // With room for both they stand on one line, a long name cut.
+    let (text, detail) = caption(&long, "1 KB");
+    assert!(text.0 + text.2 <= detail.0);
+    assert!(detail.1 < text.1 + text.3 && text.1 < detail.1 + detail.3);
+    // Beside the most that is said of a file the extension has no room: the
+    // detail starts under the start of the name, which has the line alone.
+    let beside = text.2;
+    let (text, detail) = caption(&long, "1000.4 MB");
+    assert_eq!(text.0, detail.0);
+    assert!(text.1 + text.3 <= detail.1, "{text:?} above {detail:?}");
+    assert!(text.2 > beside, "{} px, not {beside}", text.2);
+    // A name that is short enough stays beside the same detail.
+    let (text, detail) = caption("a.png", "1000.4 MB");
+    assert!(text.0 + text.2 <= detail.0);
 }
 
 #[test]

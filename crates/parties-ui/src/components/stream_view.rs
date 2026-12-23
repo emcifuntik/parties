@@ -105,7 +105,7 @@ const VOLUME_LEAST: f32 = 56.0;
 const BAR_BUTTON: f32 = 34.0;
 /// The widest the line gets that says why a stream has no picture, and
 /// the room it keeps to the edges of the picture.
-const PROBLEM_WIDTH: f32 = 420.0;
+const PROBLEM_WIDTH: f32 = 440.0;
 const PROBLEM_INSET: f32 = 24.0;
 /// The room the small picture of a camera keeps to what lies along the top
 /// and the bottom of the stream while it rests in a corner.

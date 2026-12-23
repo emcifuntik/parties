@@ -14,9 +14,9 @@ use parties_ui::{
     },
 };
 
-/// The width of a card: two columns of a minute of bars, the room between
-/// them and the padding.
-const CARD_WIDTH: f32 = 514.0;
+/// The width of a card: the column of the graphs, a minute of bars wide,
+/// the wider one of the readings, the room between them and the padding.
+const CARD_WIDTH: f32 = 532.0;
 /// The height of the bars of a graph.
 const GRAPH_BARS: f32 = 28.0;
 
@@ -89,7 +89,7 @@ fn the_card_of_a_watched_stream_lies_on_its_picture_with_every_group() {
     // picture on the right.
     let (graph_x, graph_y, graph_width, _) = shell.bounds("stream-diagnostics-graph-fps");
     let (group_x, group_y, group_width, _) = shell.bounds("stream-diagnostics-picture");
-    assert!(close(graph_width, 239.0) && close(group_width, 239.0));
+    assert!(close(graph_width, 239.0) && close(group_width, 257.0));
     assert!(close(group_x, graph_x + 239.0 + 12.0));
     assert!(close(graph_y, group_y));
     // A value stands at the right edge of its column, its digits under
