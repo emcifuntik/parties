@@ -115,7 +115,7 @@ fn invitation(owner: &Client) -> String {
     let state = shows(owner, "the new join code", asks(true));
     owner.model().dispatch(Command::CancelPrompt);
     match state.prompt {
-        Some(Prompt::JoinCode(code)) => code.link,
+        Some(Prompt::JoinCode(code)) => code.link.into_inner(),
         other => panic!("the dialog shows no code: {other:?}"),
     }
 }
