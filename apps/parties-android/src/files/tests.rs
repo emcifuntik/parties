@@ -2,7 +2,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 
+use parties_phone::files::Word;
 use parties_ui::model::Chat;
+use tokio::sync::mpsc;
 
 use super::*;
 use crate::copies::RESERVE;
@@ -56,6 +58,7 @@ impl FilesOfPhone for Phone {
 struct Bench {
     phone: Arc<Phone>,
     files: Files,
+    says: Words,
     words: mpsc::Receiver<Word>,
     place: tempfile::TempDir,
 }
@@ -71,7 +74,7 @@ impl Bench {
             asked: Mutex::default(),
             folder: Mutex::new(None),
         });
-        let (says, words) = mpsc::channel(MAX_WORDS);
+        let (says, words) = Words::channel();
         let access = Access {
             phone: Arc::clone(&phone) as Arc<dyn FilesOfPhone>,
             choices,
@@ -79,10 +82,15 @@ impl Bench {
         };
         Self {
             phone,
-            files: Files::new(access, says),
+            files: Files::new(access),
+            says,
             words,
             place,
         }
+    }
+
+    fn paths(&self, request: &FileRequest) -> Vec<PathBuf> {
+        self.files.paths(request, &self.says)
     }
 
     fn said(&mut self) -> Vec<Word> {
@@ -108,7 +116,7 @@ fn names(paths: &[PathBuf]) -> Vec<&str> {
 #[test]
 fn what_is_chosen_arrives_as_copies_in_the_order_it_was_chosen() {
     let mut bench = Bench::new(&["content://media/b.jpg", "content://documents/a.pdf"]);
-    let paths = bench.files.paths(&ATTACH);
+    let paths = bench.paths(&ATTACH);
     assert_eq!(names(&paths), ["b.jpg", "a.pdf"]);
     assert_eq!(
         fs::read(&paths[0]).expect("a copy"),
@@ -119,7 +127,7 @@ fn what_is_chosen_arrives_as_copies_in_the_order_it_was_chosen() {
     assert_eq!(asked(&bench), [Wanted::Files { most }]);
 
     // One picture, whatever the system answers.
-    let paths = bench.files.paths(&FileRequest::Picture);
+    let paths = bench.paths(&FileRequest::Picture);
     assert_eq!(names(&paths), ["b.jpg"]);
     assert_eq!(asked(&bench), [Wanted::Picture]);
     assert_eq!(bench.said(), []);
@@ -129,10 +137,10 @@ fn what_is_chosen_arrives_as_copies_in_the_order_it_was_chosen() {
 fn no_more_is_copied_than_the_message_takes_and_the_user_is_told_once() {
     let mut bench = Bench::new(&["content://media/a", "content://gone/b", "content://media/c"]);
     let attach = |room| FileRequest::Attach { room };
-    assert_eq!(bench.files.paths(&attach(3)).len(), 2);
+    assert_eq!(bench.paths(&attach(3)).len(), 2);
     assert_eq!(bench.said(), [failure(msg::files_unread(1))]);
 
-    assert_eq!(names(&bench.files.paths(&attach(1))), ["a"]);
+    assert_eq!(names(&bench.paths(&attach(1))), ["a"]);
     let asked = bench.phone.asked.lock().expect("done").pop();
     assert_eq!(asked, Some(Wanted::Files { most: 1 }));
     assert_eq!(bench.said(), [failure(files_left_out(1))]);
@@ -144,14 +152,14 @@ fn no_more_is_copied_than_the_message_takes_and_the_user_is_told_once() {
 fn an_address_that_is_no_file_of_another_is_not_read() {
     let own = "file:///data/data/app.parties.client/files/parties.db";
     let mut bench = Bench::new(&[own, "/etc/hosts", "content://media/a"]);
-    assert_eq!(names(&bench.files.paths(&ATTACH)), ["a"]);
+    assert_eq!(names(&bench.paths(&ATTACH)), ["a"]);
     assert_eq!(bench.said(), [failure(msg::files_unread(2))]);
 }
 
 #[test]
 fn the_user_is_told_once_of_the_files_that_could_not_be_read() {
     let mut bench = Bench::new(&["content://gone/1", "content://media/a", "content://huge/2"]);
-    assert_eq!(names(&bench.files.paths(&ATTACH)), ["a"]);
+    assert_eq!(names(&bench.paths(&ATTACH)), ["a"]);
     assert_eq!(
         bench.said(),
         [failure(msg::files_unread(1)), failure(msg::files_no_room())]
@@ -161,18 +169,18 @@ fn the_user_is_told_once_of_the_files_that_could_not_be_read() {
 #[test]
 fn a_phone_with_nothing_to_choose_with_says_so_and_no_choice_says_nothing() {
     let mut bench = Bench::new(&[]);
-    assert!(bench.files.paths(&ATTACH).is_empty());
+    assert!(bench.paths(&ATTACH).is_empty());
     assert_eq!(bench.said(), []);
     *bench.phone.chooses.lock().expect("one thread") = None;
-    assert!(bench.files.paths(&ATTACH).is_empty());
+    assert!(bench.paths(&ATTACH).is_empty());
     assert_eq!(bench.said(), [failure(msg::files_no_choice())]);
 }
 
 #[test]
 fn after_the_end_nothing_is_asked_and_nothing_is_said() {
     let mut bench = Bench::new(&["content://media/a"]);
-    bench.phone.choices.end();
-    assert!(bench.files.paths(&FileRequest::Picture).is_empty());
+    bench.files.end();
+    assert!(bench.paths(&FileRequest::Picture).is_empty());
     assert!(bench.phone.asked.lock().expect("one thread").is_empty());
     assert_eq!(bench.said(), []);
 }
@@ -185,7 +193,7 @@ fn a_download_goes_to_the_folder_and_the_user_is_told_where_once() {
         earlier: None,
     };
     // The storage is away.
-    assert!(bench.files.paths(&save("a.pdf")).is_empty());
+    assert!(bench.paths(&save("a.pdf")).is_empty());
     assert_eq!(bench.said(), [failure(msg::files_not_saved())]);
 
     let path = bench.place.path().join("Download");
@@ -198,9 +206,9 @@ fn a_download_goes_to_the_folder_and_the_user_is_told_where_once() {
             shared,
         });
         bench.files.said_where.store(false, Ordering::Relaxed);
-        let paths = bench.files.paths(&save("../a.pdf"));
+        let paths = bench.paths(&save("../a.pdf"));
         assert_eq!(paths[0].parent(), Some(path.as_path()));
-        assert_eq!(bench.files.paths(&save(second)), [path.join(second)]);
+        assert_eq!(bench.paths(&save(second)), [path.join(second)]);
         assert_eq!(
             bench.said(),
             [Word {
@@ -222,7 +230,7 @@ fn a_second_try_goes_where_the_first_one_went_and_another_file_does_not() {
             name: "a.pdf".to_owned(),
             earlier: earlier.cloned(),
         };
-        bench.files.paths(&request).remove(0)
+        bench.paths(&request).remove(0)
     };
     let first = save(None);
     fs::write(first.with_extension("pdf.part"), "half").expect("a file");

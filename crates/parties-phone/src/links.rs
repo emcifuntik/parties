@@ -4,9 +4,9 @@
 //!
 //! What such a link does is the same on every system and is in
 //! [`parties_shell::links`]: it opens "Join a party" and asks nobody
-//! anything. Here is how it gets there. Java tells a link when it comes,
-//! which may be before there is a client or a window, and the dialog opens on
-//! the window's thread.
+//! anything. Here is how it gets there. The application tells a link when it
+//! comes, which may be before there is a client or a window, and the dialog
+//! opens on the window's thread.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -15,7 +15,7 @@ use parties_ui::live::LiveCore;
 
 type WakeWindow = Box<dyn Fn() + Send>;
 
-/// The way of a link from Java into the window. No link is ever logged: one
+/// The way of a link from the system into the window. No link is ever logged: one
 /// with a join code lets whoever reads it into a party.
 #[derive(Default)]
 pub struct Links {
@@ -34,8 +34,8 @@ impl Links {
         }
     }
 
-    /// The system opened the application with `text`. On the main thread of
-    /// Java, which does not wait for what comes of it.
+    /// The system opened the application with `text`. Never waits: the thread
+    /// may be one the system needs.
     pub fn arrived(&self, text: &str) {
         match check(text) {
             Ok(link) => {

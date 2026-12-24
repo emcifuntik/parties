@@ -9,6 +9,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::Duration;
 
 use jni::errors::Error as JniError;
 use jni::objects::{JClass, JObjectArray, JString};
@@ -17,26 +18,25 @@ use jni::{EnvUnowned, Outcome, jni_sig, jni_str};
 use parties_audio::device::aaudio_backend::AaudioBackend;
 use parties_core::audio::AudioHost;
 use parties_encdec::{Registry, RegistryError};
+use parties_phone::client::{Application, Client, Displays, Services, StartError};
+use parties_phone::links::Links;
+use parties_phone::orders::{Attention, Line};
+use parties_phone::zone::Zone;
 use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
-use parties_ui::window::{self, AndroidApp, Clipboard, Form, StartOptions};
+use parties_ui::window::{self, AndroidApp, Form, StartOptions};
 
 use crate::call_audio::PhoneCallAudio;
 use crate::call_notification::CallNotification;
 use crate::choices::{Answer, Choices};
-use crate::client::{Client, Displays, Services, StartError};
-use crate::clipboard::Texts;
-use crate::files::Access;
+use crate::files::{Access, Files};
 use crate::java::{Activity, JavaError, with_java};
 use crate::keys::Keys;
-use crate::links::Links;
-use crate::orders::{Attention, Line, Order};
 use crate::phone_clipboard::PhoneClipboard;
 use crate::phone_files::PhoneFiles;
 use crate::phone_notices::PhoneNotices;
 use crate::phone_screen::PhoneScreen;
 use crate::phone_zone::PhoneZone;
-use crate::zone::Zone;
-use crate::{logging, phone_video, video_codecs};
+use crate::{java_numbers, logging, phone_video, video_codecs};
 
 /// Whether this process had its window. winit makes one event loop in a
 /// process, and lurq panics on its refusal of a second. The process ends
@@ -62,6 +62,15 @@ static ZONE: OnceLock<Arc<Zone>> = OnceLock::new();
 
 /// The directory of the copies of chosen files, in the cache.
 const COPIES: &str = "chosen";
+
+/// This application. The thread of the activity waits for the stop of the
+/// client, and Android ends an application whose thread answers nothing for
+/// 5 s.
+const APPLICATION: Application = Application {
+    version: env!("CARGO_PKG_VERSION"),
+    stop: Duration::from_millis(2_500),
+    runtime_shutdown: Duration::from_millis(500),
+};
 
 /// Why there is no window.
 #[derive(Debug, thiserror::Error)]
@@ -112,7 +121,7 @@ extern "system" fn Java_app_parties_client_MainActivity_press(
     _class: JClass<'_>,
     button: i32,
 ) {
-    if let Some(order) = Order::of_java(button) {
+    if let Some(order) = java_numbers::order(button) {
         LINE.press(order);
     }
 }
@@ -260,20 +269,20 @@ fn run(app: AndroidApp) -> Result<(), ActivityError> {
     let screen = Arc::new(PhoneScreen(activity.clone()));
     let displays = Displays {
         call: Arc::new(CallNotification(activity.clone())),
-        screen: screen.clone(),
-        notices: Arc::new(PhoneNotices(activity.clone())),
-        secrets: screen,
+        screen: Some(screen.clone()),
+        notices: Some(Arc::new(PhoneNotices(activity.clone()))),
+        secrets: Some(screen),
     };
-    let clipboard: Arc<dyn Clipboard> = Arc::new(Texts(PhoneClipboard::of(&activity)?));
+    let clipboard = Arc::new(PhoneClipboard::of(&activity)?);
     let files = PhoneFiles::of(&activity)?;
     let zone = Arc::new(Zone::new(Arc::new(PhoneZone::of(&activity)?)));
     let services = Services {
-        clipboard: Some(Arc::clone(&clipboard)),
-        files: Some(Access {
+        clipboard: Some(clipboard.clone()),
+        files: Some(Arc::new(Files::new(Access {
             copies: files.cache()?.join(COPIES),
             phone: Arc::new(files),
             choices: Arc::clone(&CHOICES),
-        }),
+        }))),
         links: Arc::clone(&LINKS),
         zone: Some(Arc::clone(ZONE.get_or_init(|| zone))),
     };
@@ -281,7 +290,15 @@ fn run(app: AndroidApp) -> Result<(), ActivityError> {
         let activity = activity.clone();
         move || video_codecs::of_phone(&activity)
     })?;
-    let client = Client::start(&data, keystore, sound, video, displays, services)?;
+    let client = Client::start(
+        APPLICATION,
+        &data,
+        keystore,
+        sound,
+        video,
+        displays,
+        services,
+    )?;
     LINE.answer(client.orders(), client.attention());
     if !LINE.has_ended() {
         WINDOW_OPENED.store(true, Ordering::Release);

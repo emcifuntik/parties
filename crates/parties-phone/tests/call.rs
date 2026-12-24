@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{STEP, join, server, shows, signed_in, started, tempdir};
-use parties_android::call::CallNotice;
-use parties_android::call_watch::CallDisplay;
-use parties_android::client::Services;
-use parties_android::orders::Order;
+use parties_phone::call::CallNotice;
+use parties_phone::call_watch::CallDisplay;
+use parties_phone::client::Services;
+use parties_phone::orders::Order;
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
 use parties_ui::model::{PartySettingsPage, ShellState};

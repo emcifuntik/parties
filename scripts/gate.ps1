@@ -7,9 +7,9 @@
   changes are run, and only when they are named with -Test.
 
   parties-android is a workspace of its own and is linted for Android, which needs ANDROID_NDK_HOME. Without it
-  that step is skipped, and the summary says so. The step also runs for parties-audio, parties-encdec, parties-store
-  and parties-ui: what they have for Android alone is compiled nowhere else. parties-encdec is linted for Android too,
-  with its tests. Of the other three it finds what does not compile and no lint, for they are dependencies there.
+  that step is skipped, and the summary says so. The step also runs for parties-audio, parties-encdec, parties-phone,
+  parties-store and parties-ui: what they have for Android alone is compiled nowhere else. parties-encdec is linted for
+  Android too, with its tests. Of the other four it finds what does not compile and no lint, for they are dependencies there.
 .PARAMETER Package
   The packages to check. Without it: those with changes since -Since.
 .PARAMETER Since
@@ -30,7 +30,7 @@ if (-not $Package) {
 }
 $summary = @()
 $android = 'parties-android'
-$withAndroidCode = $android, 'parties-audio', 'parties-encdec', 'parties-store', 'parties-ui'
+$withAndroidCode = $android, 'parties-audio', 'parties-encdec', 'parties-phone', 'parties-store', 'parties-ui'
 
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
   Write-Host "== $Name"

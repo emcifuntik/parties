@@ -23,7 +23,7 @@ does is a `Command`.
 | `parties-audio` | A backend of our own on the voice-processing unit, with the audio session (`device::ios`, since 2026-12-24; section 2). `cpal` is not used: its iOS host is on the RemoteIO unit, without echo cancellation, and leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are those of macOS. Builds for the simulator and for the device; its rules are tested on computers with a unit and a session that are not real. **Nothing of it has run on iOS** |
 | `parties-store` | SQLite is bundled. The keystore is the Keychain, through the store `protected` of the crate we use on macOS: the only one for iOS, and it needs a signed application (read, its documentation). An entry is written with the access "after first unlock, this device only" (seen), because with the default a reconnect behind a locked screen may not sign in (assumed). A probe kept the identity this way in the simulator (tried); the keystore of `parties-store` itself has not run on iOS yet |
 | `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen). Builds for the simulator, and its text is drawn (tried) |
-| `parties-desktop` | The composition (engine, database, feed of the window) is in the desktop application and cannot be used by a phone (seen). The rules for cues, notifications and links from outside are in `parties-shell` since 2026-12-24, for every client; nothing of it ran on iOS yet |
+| `parties-desktop` | The composition (engine, database, feed of the window) is in the desktop application and cannot be used by a phone (seen). The rules for cues, notifications and links from outside are in `parties-shell` since 2026-12-24, for every client, and the composition of a phone is in `parties-phone` (section 2); nothing of either ran on iOS yet |
 | C code | libopus through CMake, SQLite, OpenH264, `ring`. All of it builds with Xcode's SDK (tried) |
 
 ### lurq 0.85.0
@@ -90,9 +90,20 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   that yet: the settings are those of a computer, so the suppressor (RNNoise) runs beside the unit unless the user
   turns it off; the canceller and the gain are off unless the user turns them on.
 - **What the phones share.** The layout knows neither iOS nor Android: it asks for the safe area, for "back", and for
-  what the platform can do. What a phone needs of the desktop's composition is moved into a crate that both use, when
-  the first phone needs it and not before. The crate is `parties-shell`; so far it has when a change in a party is a
-  notification, links from outside, and names of files ([02](02-target-architecture.md) section 3).
+  what the platform can do. What every client needs, a desktop too, is in `parties-shell`: when a change in a party is a
+  notification, links from outside, and names of files. What only a phone needs is in `parties-phone`
+  ([02](02-target-architecture.md) section 3), which `parties-android` uses and `parties-ios` is to use. **Nothing of it
+  has run on iOS.** It has:
+  - `client`: the engine, the client database and the window's feed put together, started and stopped. The application
+    hands in its version, how long the client may take to stop, the keystore, the sound and the video;
+  - `call`, `call_watch`, `orders`: which voice room the user is in, what a notification says of it, and what its buttons
+    do. The display for the call is the only one that has to be there, because the same task carries out the buttons;
+  - `notices`, `screen`, `secrets`: the other notifications, the screen while a stream is watched, and who may take a
+    picture of the window. Each display may be absent; without the one for notices the window offers no settings for them;
+  - `files`: a trait that answers what the window asks of files, puts a word into the window, and is told that the client
+    ends. How a file is chosen is each application's own: Android's rules for it are in `parties-android`;
+  - `clipboard`, `links`, `zone`: texts, `parties://` links on their way into the window, the time zone;
+  - the texts of the notifications, `l10n/en/phone.ftl` ([16](16-translation.md)).
 
 ## 3. What a phone cannot do as a computer does
 

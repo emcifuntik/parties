@@ -2,8 +2,9 @@
 
 use jni::objects::JString;
 use jni::{JValue, jni_sig, jni_str};
+use parties_phone::clipboard::{self, ClipboardOfPhone};
+use parties_ui::window::Clipboard;
 
-use crate::clipboard::ClipboardOfPhone;
 use crate::java::{Activity, JavaError, Object, with_java};
 
 /// The object of `Clipboard.java` that belongs to the activity.
@@ -65,5 +66,16 @@ impl ClipboardOfPhone for PhoneClipboard {
             tracing::warn!(%error, "the clipboard could not be read");
             None
         })
+    }
+}
+
+/// For the text fields of the window.
+impl Clipboard for PhoneClipboard {
+    fn write(&self, text: &str) -> bool {
+        self.put(text)
+    }
+
+    fn read(&self) -> Option<String> {
+        clipboard::read(self)
     }
 }

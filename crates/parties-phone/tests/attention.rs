@@ -1,5 +1,5 @@
 //! What the client does while nobody sees its window: against a real server
-//! in this process, told the way the activity tells it.
+//! in this process, told the way an application tells it.
 #![cfg(not(target_os = "android"))]
 
 mod common;
@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 use common::{
     STEP, create_identity, heedless, join, new_client, server, shows, signed_in, tempdir,
 };
-use parties_android::call::CallNotice;
-use parties_android::call_watch::CallDisplay;
-use parties_android::client::{Client, Displays, Services};
-use parties_android::notices::{Kind, Notice, NoticeDisplay};
-use parties_android::orders::{Attention, Line};
+use parties_phone::call::CallNotice;
+use parties_phone::call_watch::CallDisplay;
+use parties_phone::client::{Client, Displays, Services};
+use parties_phone::notices::{Kind, Notice, NoticeDisplay};
+use parties_phone::orders::{Attention, Line};
 use parties_ui::Command;
 use parties_ui::model::{AppSwitch, ChannelId, Prompt, ShellState};
 use tokio::runtime::Runtime;
@@ -142,7 +142,7 @@ fn somebody_who_joins_the_room_is_told_while_the_user_is_away() {
     let (server, link) = server(&runtime, server_data.path(), 200);
     let shade = Arc::new(Shade::default());
     let displays_here = Displays {
-        notices: shade.clone(),
+        notices: Some(shade.clone()),
         ..heedless(Arc::new(AnyCall))
     };
     let client = new_client(data.path(), displays_here, Services::default());

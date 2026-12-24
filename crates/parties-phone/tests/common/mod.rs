@@ -5,14 +5,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use parties_android::call_watch::CallDisplay;
-use parties_android::client::{Client, Displays, Services};
-use parties_android::notices::{Notice, NoticeDisplay};
-use parties_android::screen::{Screen, ScreenDisplay};
-use parties_android::secrets::{Secrecy, SecretDisplay};
 use parties_core::audio::AudioHost;
 use parties_core::video::VideoHost;
 use parties_identity::{Host, JoinCode, JoinLink, SigningKey};
+use parties_phone::call_watch::CallDisplay;
+use parties_phone::client::{Application, Client, Displays, Services};
+use parties_phone::notices::{Notice, NoticeDisplay};
+use parties_phone::screen::{Screen, ScreenDisplay};
+use parties_phone::secrets::{Secrecy, SecretDisplay};
 use parties_server::net::limits::NetLimits;
 use parties_server::net::{NetConfig, Server, server_transport, wall_clock};
 use parties_server::settings::{PublicAddress, WorldConfig};
@@ -25,6 +25,13 @@ use tokio::runtime::Runtime;
 
 /// The longest a step may take: far above what loopback needs.
 pub const STEP: Duration = Duration::from_secs(20);
+
+/// An application whose system waits for its end as long as Android does.
+const APPLICATION: Application = Application {
+    version: "0.0.0",
+    stop: Duration::from_millis(2_500),
+    runtime_shutdown: Duration::from_millis(500),
+};
 
 /// A phone whose screen is never told anything: nobody shares here.
 struct NoStream;
@@ -123,9 +130,9 @@ pub fn signed_in(
 pub fn heedless(call: Arc<dyn CallDisplay>) -> Displays {
     Displays {
         call,
-        screen: Arc::new(NoStream),
-        notices: Arc::new(Heedless),
-        secrets: Arc::new(Heedless),
+        screen: Some(Arc::new(NoStream)),
+        notices: Some(Arc::new(Heedless)),
+        secrets: Some(Arc::new(Heedless)),
     }
 }
 
@@ -133,7 +140,16 @@ pub fn heedless(call: Arc<dyn CallDisplay>) -> Displays {
 pub fn new_client(data: &Path, displays: Displays, services: Services) -> Client {
     let keystore = Arc::new(MemoryKeystore::new());
     let (sound, video) = (Arc::new(AudioHost::silent), VideoHost::synthetic());
-    Client::start(data, keystore, sound, video, displays, services).expect("the client starts")
+    Client::start(
+        APPLICATION,
+        data,
+        keystore,
+        sound,
+        video,
+        displays,
+        services,
+    )
+    .expect("the client starts")
 }
 
 /// Goes through the first start.

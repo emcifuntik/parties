@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use parties_phone::files::{FileService, Words};
 use parties_ui::live::{FileRequest, files_left_out};
-use tokio::sync::mpsc;
 
 use crate::choices::Choices;
 use crate::copies::{Copies, NotCopied, Provider};
@@ -22,9 +22,6 @@ use crate::l10n::msg;
 /// The one kind of address that is read. The answer of a choice comes from
 /// another application, and `file:` could name what is only ours to read.
 const ADDRESS: &str = "content://";
-
-/// How many words wait to be shown.
-pub const MAX_WORDS: usize = 8;
 
 /// What the user is asked to choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,14 +42,6 @@ pub trait FilesOfPhone: Provider {
     fn downloads(&self) -> Option<Folder>;
 }
 
-/// A short notice in the window.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Word {
-    /// It says what could not be done.
-    pub failed: bool,
-    pub text: String,
-}
-
 /// What the client needs for the files of a phone.
 #[derive(Clone)]
 pub struct Access {
@@ -69,16 +58,14 @@ pub struct Files {
     choices: Arc<Choices>,
     copies: Copies,
     downloads: Downloads,
-    words: mpsc::Sender<Word>,
     /// The user was told where the files go.
     said_where: AtomicBool,
 }
 
 impl Files {
-    /// Deletes the copies an earlier run left. What there is to say goes to
-    /// `words`.
+    /// Deletes the copies an earlier run left.
     #[must_use]
-    pub fn new(access: Access, words: mpsc::Sender<Word>) -> Self {
+    pub fn new(access: Access) -> Self {
         let Access {
             phone,
             choices,
@@ -89,32 +76,14 @@ impl Files {
             choices,
             copies: Copies::empty(copies),
             downloads: Downloads::default(),
-            words,
             said_where: AtomicBool::new(false),
         }
     }
 
-    /// The paths for `request`; none when there is nothing to do. Blocks until
-    /// the user has chosen and the files are copied, or the client ends.
-    pub fn paths(&self, request: &FileRequest) -> Vec<PathBuf> {
-        match request {
-            FileRequest::Attach { room } => self.chosen(Wanted::Files { most: *room }),
-            FileRequest::Picture => self.chosen(Wanted::Picture),
-            FileRequest::Save { name, earlier } => {
-                Vec::from_iter(self.saved_as(name, earlier.as_deref()))
-            }
-        }
-    }
-
-    fn say(&self, failed: bool, text: String) {
-        // Full, the user has more to read already than anybody does.
-        let _ = self.words.try_send(Word { failed, text });
-    }
-
-    fn chosen(&self, wanted: Wanted) -> Vec<PathBuf> {
+    fn chosen(&self, wanted: Wanted, words: &Words) -> Vec<PathBuf> {
         let answer = self.choices.ask(|number| self.phone.choose(number, wanted));
         let Some(addresses) = answer else {
-            self.say(true, msg::files_no_choice().to_owned());
+            words.say(true, msg::files_no_choice().to_owned());
             return Vec::new();
         };
         let most = match wanted {
@@ -143,19 +112,19 @@ impl Files {
         }
         // The core sees only those that were copied, and has nothing to say.
         if matches!(wanted, Wanted::Files { .. }) && addresses.len() > most {
-            self.say(true, files_left_out(most));
+            words.say(true, files_left_out(most));
         }
         if unread > 0 {
-            self.say(true, msg::files_unread(unread));
+            words.say(true, msg::files_unread(unread));
         }
         if no_room {
-            self.say(true, msg::files_no_room().to_owned());
+            words.say(true, msg::files_no_room().to_owned());
         }
         paths
     }
 
     /// `earlier` is where a try went that failed.
-    fn saved_as(&self, name: &str, earlier: Option<&Path>) -> Option<PathBuf> {
+    fn saved_as(&self, name: &str, earlier: Option<&Path>, words: &Words) -> Option<PathBuf> {
         let folder = self.phone.downloads();
         let place = folder.as_ref().and_then(|folder| {
             let path = earlier
@@ -164,12 +133,12 @@ impl Files {
             Some((folder, path))
         });
         let Some((folder, path)) = place else {
-            self.say(true, msg::files_not_saved().to_owned());
+            words.say(true, msg::files_not_saved().to_owned());
             return None;
         };
         // Once in a run: the files are where the last ones went.
         if !self.said_where.swap(true, Ordering::Relaxed) {
-            self.say(
+            words.say(
                 false,
                 if folder.shared {
                     msg::files_go_to_downloads().to_owned()
@@ -179,6 +148,24 @@ impl Files {
             );
         }
         Some(path)
+    }
+}
+
+impl FileService for Files {
+    /// Blocks until the user has chosen and the files are copied, or the client
+    /// ends.
+    fn paths(&self, request: &FileRequest, words: &Words) -> Vec<PathBuf> {
+        match request {
+            FileRequest::Attach { room } => self.chosen(Wanted::Files { most: *room }, words),
+            FileRequest::Picture => self.chosen(Wanted::Picture, words),
+            FileRequest::Save { name, earlier } => {
+                Vec::from_iter(self.saved_as(name, earlier.as_deref(), words))
+            }
+        }
+    }
+
+    fn end(&self) {
+        self.choices.end();
     }
 }
 

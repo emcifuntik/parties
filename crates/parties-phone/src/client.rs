@@ -1,6 +1,6 @@
 //! The composition: the engine, the client database and the window's feed,
-//! on the services of the phone. No window and no activity is needed for it,
-//! which is how the tests run it.
+//! on the services of the phone. No window is needed for it, which is how the
+//! tests run it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,14 +13,13 @@ use parties_store::{DATABASE_FILE_NAME, Keystore, Store, StoreError};
 use parties_transport::handshake::client::ClientInfo;
 use parties_ui::ShellModel;
 use parties_ui::live::{ChooseFiles, FileRequest, LiveCore, LiveError, LiveOptions};
-use parties_ui::window::Clipboard;
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::call_watch::{self, CallDisplay, LanguageWatch};
-use crate::choices::Choices;
-use crate::files::{Access, Files, MAX_WORDS, Word};
+use crate::clipboard::ClipboardOfPhone;
+use crate::files::{FileService, Word, Words};
 use crate::links::Links;
 use crate::notices::{self, NoticeDisplay};
 use crate::orders::{Attention, MAX_WAITING_ORDERS, Order};
@@ -28,14 +27,18 @@ use crate::screen::{self, ScreenDisplay, ScreenWatch};
 use crate::secrets::{self, SecretDisplay};
 use crate::zone::{self, Zone};
 
-/// How long the client gets to leave the room and its sessions and to close
-/// the database. The thread of the activity waits for the stop, and Android
-/// ends an application whose thread answers nothing for 5 s. A session takes
-/// a second to leave a server that does not answer, all of them at once.
-const STOP: Duration = Duration::from_millis(2_500);
-
-/// How long the runtime gets to end its tasks after that.
-const RUNTIME_SHUTDOWN: Duration = Duration::from_millis(500);
+/// What the client has to know of the application it runs in.
+#[derive(Clone, Copy, Debug)]
+pub struct Application {
+    /// Its version, which a server is told.
+    pub version: &'static str,
+    /// How long the client gets to leave the room and its sessions and to
+    /// close the database. A session takes a second to leave a server that
+    /// does not answer, all of them at once.
+    pub stop: Duration,
+    /// How long the runtime gets to end its tasks after that.
+    pub runtime_shutdown: Duration,
+}
 
 /// Why the client could not start.
 #[derive(Debug, thiserror::Error)]
@@ -58,13 +61,15 @@ pub enum StartError {
 pub type SoundOfPhone = Arc<dyn Fn() -> AudioHost + Send + Sync>;
 
 /// What the engine has of the phone.
-struct AndroidPlatform {
+struct PhonePlatform {
+    /// The version of the application.
+    version: &'static str,
     keystore: Arc<dyn Keystore>,
     sound: SoundOfPhone,
     video: VideoHost,
 }
 
-impl PlatformServices for AndroidPlatform {
+impl PlatformServices for PhonePlatform {
     fn keystore(&self) -> &dyn Keystore {
         &*self.keystore
     }
@@ -72,7 +77,7 @@ impl PlatformServices for AndroidPlatform {
     fn client_info(&self) -> ClientInfo {
         ClientInfo {
             name: "Parties".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: self.version.to_owned(),
             platform: std::env::consts::OS.to_owned(),
         }
     }
@@ -87,16 +92,19 @@ impl PlatformServices for AndroidPlatform {
     }
 }
 
-/// Where the client shows what is not in its window.
+/// Where the client shows what is not in its window. What a display that is
+/// absent would show is shown nowhere.
 pub struct Displays {
-    /// The voice room the user is in.
+    /// The voice room the user is in. Never absent: the task that tells it
+    /// carries out the [`Order`]s too.
     pub call: Arc<dyn CallDisplay>,
     /// The screen of the phone, while a stream is watched.
-    pub screen: Arc<dyn ScreenDisplay>,
-    /// What happens while the user is not at the window.
-    pub notices: Arc<dyn NoticeDisplay>,
+    pub screen: Option<Arc<dyn ScreenDisplay>>,
+    /// What happens while the user is not at the window. Without it the window
+    /// offers no settings for notifications.
+    pub notices: Option<Arc<dyn NoticeDisplay>>,
     /// Who may take a picture of the window.
-    pub secrets: Arc<dyn SecretDisplay>,
+    pub secrets: Option<Arc<dyn SecretDisplay>>,
 }
 
 /// What the window takes from the phone and gives to it. Without one of them
@@ -104,9 +112,9 @@ pub struct Displays {
 #[derive(Clone, Default)]
 pub struct Services {
     /// The clipboard for texts.
-    pub clipboard: Option<Arc<dyn Clipboard>>,
+    pub clipboard: Option<Arc<dyn ClipboardOfPhone>>,
     /// The files of the phone.
-    pub files: Option<Access>,
+    pub files: Option<Arc<dyn FileService>>,
     /// The links the system opens the application with.
     pub links: Arc<Links>,
     /// The time zone of the phone; the times are UTC without it.
@@ -149,7 +157,8 @@ pub struct Client {
     attention: watch::Sender<Attention>,
     links: Arc<Links>,
     /// Where a thread may wait for the user.
-    choices: Option<Arc<Choices>>,
+    files: Option<Arc<dyn FileService>>,
+    application: Application,
 }
 
 impl core::fmt::Debug for Client {
@@ -162,12 +171,13 @@ impl Client {
     /// Opens the client database in the directory `data`, a new one the
     /// first time, and starts the engine and the window's feed on it. No
     /// device of `sound` is opened before something needs it. Watched streams
-    /// are decoded with `video` ([`phone_video`](crate::phone_video)).
+    /// are decoded with `video`.
     ///
     /// # Errors
     ///
     /// A [`StartError`]; nothing is left running then.
     pub fn start(
+        application: Application,
         data: &Path,
         keystore: Arc<dyn Keystore>,
         sound: SoundOfPhone,
@@ -181,7 +191,8 @@ impl Client {
             .build()
             .map_err(StartError::Runtime)?;
         let store = Store::open(data.join(DATABASE_FILE_NAME))?;
-        let platform: Arc<dyn PlatformServices> = Arc::new(AndroidPlatform {
+        let platform: Arc<dyn PlatformServices> = Arc::new(PhonePlatform {
+            version: application.version,
             keystore,
             sound,
             video,
@@ -198,8 +209,7 @@ impl Client {
         if let Some(zone) = &zone {
             zone.install();
         }
-        let choices = files.as_ref().map(|files| Arc::clone(&files.choices));
-        let (says, words) = mpsc::channel(MAX_WORDS);
+        let (says, words) = Words::channel();
         let options = LiveOptions {
             wake: Some(Arc::new({
                 let (language, screen) = (Arc::clone(&language), Arc::clone(&screen));
@@ -213,18 +223,17 @@ impl Client {
             })),
             clipboard: clipboard.map(|clipboard| {
                 Arc::new(move |text: &str| {
-                    clipboard.write(text);
+                    clipboard.put(text);
                 }) as parties_ui::live::Clipboard
             }),
-            files: files.map(|access| {
-                let files = Files::new(access, says);
-                Arc::new(move |request: &FileRequest| files.paths(request)) as ChooseFiles
+            files: files.clone().map(|files| {
+                Arc::new(move |request: &FileRequest| files.paths(request, &says)) as ChooseFiles
             }),
             full_screen: Some(Arc::new({
                 let screen = Arc::clone(&screen);
                 move |fills| screen.fill(fills)
             })),
-            notifies: true,
+            notifies: displays.notices.is_some(),
             ..LiveOptions::default()
         };
         let (state, core) = runtime.block_on(async {
@@ -239,24 +248,26 @@ impl Client {
         let core = Arc::new(core);
         let (attention, said) = watch::channel(Attention::default());
         let mut tasks = vec![
-            runtime.spawn(notices::follow(
-                state.clone(),
-                core.model(),
-                attention.subscribe(),
-                displays.notices,
-            )),
             runtime.spawn(call_watch::follow(
-                state,
+                state.clone(),
                 core.model(),
                 pressed,
                 language,
                 displays.call,
             )),
-            runtime.spawn(screen::follow(screen, core.model(), displays.screen)),
-            runtime.spawn(secrets::follow(turned, core.model(), displays.secrets)),
             runtime.spawn(attend(said, Arc::clone(&core))),
             runtime.spawn(say(words, Arc::clone(&core))),
         ];
+        if let Some(display) = displays.notices {
+            let said = attention.subscribe();
+            tasks.push(runtime.spawn(notices::follow(state, core.model(), said, display)));
+        }
+        if let Some(display) = displays.screen {
+            tasks.push(runtime.spawn(screen::follow(screen, core.model(), display)));
+        }
+        if let Some(display) = displays.secrets {
+            tasks.push(runtime.spawn(secrets::follow(turned, core.model(), display)));
+        }
         if let Some(zone) = zone {
             tasks.push(runtime.spawn(zone::follow(zone, Arc::clone(&core))));
         }
@@ -268,7 +279,8 @@ impl Client {
             orders,
             attention,
             links,
-            choices,
+            files,
+            application,
         })
     }
 
@@ -311,12 +323,13 @@ impl Client {
             runtime,
             core,
             tasks,
-            choices,
+            files,
+            application,
             ..
         } = self;
         // The engine's feed waits for the threads it asked.
-        if let Some(choices) = choices {
-            choices.end();
+        if let Some(files) = files {
+            files.end();
         }
         for task in &tasks {
             task.abort();
@@ -331,12 +344,12 @@ impl Client {
                 tracing::warn!("the client is still in use and was given up");
                 return;
             };
-            match tokio::time::timeout(STOP, core.stop()).await {
+            match tokio::time::timeout(application.stop, core.stop()).await {
                 Ok(()) => tracing::info!("the client stopped"),
                 Err(_) => tracing::warn!("the client did not stop in time and was given up"),
             }
         });
-        runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
+        runtime.shutdown_timeout(application.runtime_shutdown);
     }
 }
 
@@ -348,20 +361,33 @@ mod tests {
 
     use super::*;
 
+    fn platform(version: &'static str, sound: SoundOfPhone) -> PhonePlatform {
+        PhonePlatform {
+            version,
+            keystore: Arc::new(MemoryKeystore::new()),
+            sound,
+            video: VideoHost::synthetic(),
+        }
+    }
+
+    #[test]
+    fn a_server_is_told_the_version_of_the_application() {
+        let said = platform("7.8.9", Arc::new(AudioHost::silent)).client_info();
+        assert_eq!(said.version, "7.8.9");
+        assert_eq!(said.platform, std::env::consts::OS);
+    }
+
     #[test]
     fn the_sound_of_the_phone_is_made_when_the_engine_asks_for_it() {
         let made = Arc::new(AtomicBool::new(false));
-        let platform = AndroidPlatform {
-            keystore: Arc::new(MemoryKeystore::new()),
-            sound: Arc::new({
-                let made = Arc::clone(&made);
-                move || {
-                    made.store(true, Ordering::Relaxed);
-                    AudioHost::silent()
-                }
-            }),
-            video: VideoHost::synthetic(),
-        };
+        let sound = Arc::new({
+            let made = Arc::clone(&made);
+            move || {
+                made.store(true, Ordering::Relaxed);
+                AudioHost::silent()
+            }
+        });
+        let platform = platform("", sound);
         let factory = platform.audio_host();
         assert!(!made.load(Ordering::Relaxed), "only on its own thread");
         factory();

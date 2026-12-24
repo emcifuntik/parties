@@ -1,6 +1,6 @@
-//! What Java tells the client at a time of its own: the buttons of the
-//! notification, whether somebody sees the window, and that the activity
-//! ends.
+//! What the application tells the client when the system says so: the buttons
+//! of the notification, whether somebody sees the window, and that the window
+//! has to go.
 //!
 //! A button becomes a [`Command`], like everything else the user does. It is
 //! dispatched by the task that follows the engine ([`crate::call_watch`])
@@ -10,7 +10,7 @@
 //! Who looks is a value and not a queue: the client is told the last one, also
 //! when it starts after it was said.
 //!
-//! The end of the activity may come before there is a window, or a client.
+//! The end may come before there is a window, or a client.
 //! It is remembered then, and heeded by the next step of the start.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -24,29 +24,18 @@ use crate::call::Call;
 /// else to do, so more is a finger that hammers.
 pub const MAX_WAITING_ORDERS: usize = 8;
 
-/// A button of the notification. The numbers are those of `CallService.java`.
+/// A button of the notification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     /// Mute the microphone.
-    Mute = 1,
+    Mute,
     /// Lift the user's own mute.
-    Unmute = 2,
+    Unmute,
     /// Leave the voice room.
-    Leave = 3,
+    Leave,
 }
 
 impl Order {
-    /// The order Java names by its number.
-    #[must_use]
-    pub const fn of_java(number: i32) -> Option<Self> {
-        match number {
-            1 => Some(Self::Mute),
-            2 => Some(Self::Unmute),
-            3 => Some(Self::Leave),
-            _ => None,
-        }
-    }
-
     /// The command that carries it out in `call`; nothing when the user left
     /// meanwhile. It names what is to be and not a change of what is: a
     /// button pressed twice at once, or shown a moment too long, does what
@@ -64,7 +53,7 @@ impl Order {
     }
 }
 
-/// Whether somebody sees the window, as the activity says it.
+/// Whether somebody sees the window, as the application says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attention {
     /// The window is on the screen, whole or in part.
@@ -99,14 +88,14 @@ type CloseWindow = Box<dyn FnOnce() + Send>;
 #[derive(Default)]
 struct State {
     orders: Option<mpsc::Sender<Order>>,
-    /// What Java said last, if it said anything yet.
+    /// What the application said last, if it said anything yet.
     attention: Option<Attention>,
     attention_goes_to: Option<watch::Sender<Attention>>,
     close: Option<CloseWindow>,
     ends: bool,
 }
 
-/// The way from Java to the running client.
+/// The way from the application to the running client.
 pub struct Line(Mutex<State>);
 
 impl Default for Line {
@@ -162,8 +151,8 @@ impl Line {
         }
     }
 
-    /// The window is there, and closes with `close`; at once when the
-    /// activity has ended already.
+    /// The window is there, and closes with `close`; at once when the end has
+    /// come already.
     pub fn window_opens(&self, close: impl FnOnce() + Send + 'static) {
         let mut state = self.state();
         if state.ends {
@@ -174,7 +163,7 @@ impl Line {
         }
     }
 
-    /// The activity ends: closes the window, or the one that opens next.
+    /// The end has come: closes the window, or the one that opens next.
     pub fn end(&self) {
         let mut state = self.state();
         state.ends = true;
@@ -185,7 +174,7 @@ impl Line {
         }
     }
 
-    /// Whether the activity has ended.
+    /// Whether the end has come.
     #[must_use]
     pub fn has_ended(&self) -> bool {
         self.state().ends
@@ -214,16 +203,6 @@ mod tests {
                 assert_eq!(order.command(call.as_ref()), Some(command));
                 assert_eq!(order.command(None), None);
             }
-        }
-    }
-
-    #[test]
-    fn the_numbers_of_java_are_the_buttons() {
-        for order in [Order::Mute, Order::Unmute, Order::Leave] {
-            assert_eq!(Order::of_java(order as i32), Some(order));
-        }
-        for number in [-1, 0, 4] {
-            assert_eq!(Order::of_java(number), None);
         }
     }
 
@@ -264,7 +243,7 @@ mod tests {
         assert!(!said.has_changed().expect("the line is there"));
     }
 
-    /// Java has said nothing: what the client assumes stays.
+    /// Nothing was said: what the client assumes stays.
     #[test]
     fn a_line_that_heard_nothing_says_nothing() {
         let (attention, said) = watch::channel(Attention::default());
@@ -298,7 +277,7 @@ mod tests {
         assert!(line.has_ended());
         assert_eq!(closed.load(Ordering::Relaxed), 1);
 
-        // The activity ended while the client was starting.
+        // The end came while the client was starting.
         let line = Line::new();
         line.end();
         assert!(line.has_ended());

@@ -36,7 +36,7 @@
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
 | `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore, the sound and the decoders of the phone are connected; what is shared is the test pattern of the engine, and the layout offers no share. The interface sounds (`cues`) are not played |
 | `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
-| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need moves into `parties-shell` ([18](18-ios-client.md) section 2). The rules for notifications, links and names of files are there, and the Android client uses them |
+| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | Nothing. The part both phones need is in `parties-phone` ([18](18-ios-client.md) section 2), and what every client needs, the rules for notifications, links and names of files, in `parties-shell` |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
 C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. All of it builds with NDK r30, for x86-64 and arm64. So
@@ -88,13 +88,15 @@ winit.
 
 ```text
 apps/parties-android/
-  src/        the library: `android_main`, PlatformServices of Android
+  src/        the library: `android_main`, the bridges to Java, the files of the phone
   host/       the Gradle project: manifest, activity, `CallAudio.java`, `CallService.java`, `Clipboard.java`,
               `Files.java`, `Notices.java`, `Permissions.java`, `VideoDecoders.java`, `Zone.java`
   build.ps1   builds the library and puts it where Gradle packs it; with `-Lint` it lints it
+crates/parties-phone/src/                 the client put together, and what follows it for a phone; no Android in it
 crates/parties-audio/src/device/          `aaudio_backend.rs`, the streams; `call.rs`, the rules of a call
 crates/parties-encdec/src/backends/       `media_codec/`, the decoder; how long it waits and where the samples are
-l10n/en/android.ftl                       the texts of the notifications, and what is said of files
+l10n/en/phone.ftl                         the texts of the notifications
+l10n/en/android.ftl                       what is said of files
 ```
 
 To build it, with `ANDROID_NDK_HOME` naming NDK r30, and Java and the SDK of section 7 for Gradle 8.13. The emulator's library also takes
@@ -109,9 +111,9 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
   `emcifuntik/lurq`, which holds the three pull requests of section 3, until lurq has them (the owner, 2026-12-23). A patch counts for a
   whole workspace, so inside the main one Windows and macOS would be built on the fork too. The price is a second `Cargo.lock`, which has
   to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
-  Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-encdec`, `parties-store` or `parties-ui`, whose code
-  for Android is compiled nowhere else. `parties-encdec` is linted there too, with the test of its decoder; of the other three it finds what does
-  not compile, and no lint. GitHub's workflows do not know it yet.
+  Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-encdec`, `parties-phone`, `parties-store` or
+  `parties-ui`, whose code for Android is compiled nowhere else. `parties-encdec` is linted there too, with the test of its decoder; of the
+  other four it finds what does not compile, and no lint. GitHub's workflows do not know the crate yet.
 - **The start and the end.** `android_main` opens the keystore, makes `client.sqlite` in the application's own directory
   (`internal_data_path`), starts the engine and opens the window; when the window's loop returns, it stops the engine. A start that fails
   is a line in `logcat` (tag `RustStdoutStderr`) and ends the activity.
@@ -120,7 +122,7 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
   1. `MainActivity.onDestroy` tells the library to close its window. That works without a surface, and is remembered when there is no
      window yet.
   2. The window's loop ends, the room is left, the engine stops, and `android_main` returns, for which the main thread waits. Leaving and
-     stopping have three seconds at most (`STOP`, `RUNTIME_SHUTDOWN` in `src/client.rs`); Android calls an application hung after five.
+     stopping have three seconds at most (`APPLICATION` in `src/activity.rs`); Android calls an application hung after five.
   3. The service and its notification go, and the activity ends its own process. The next start is a new one.
 
   **What it costs: closing the application ends the call**, by swiping it away or because the system took the activity; a call goes on
@@ -159,7 +161,7 @@ Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) a
   (assumed). Should one reach the window all the same, the layout sends the keyboard away and moves no page.
 - **The icons in the bars are light for good**, set in the theme of the activity: all eight lights of the window are dark. That theme is a
   dark one too, so the window is not white before it is drawn when the phone itself is in light mode.
-- **A stream that fills the phone has it for itself** (`src/screen.rs`, `MainActivity.setScreen`). `LiveOptions::full_screen` says when; the bars of
+- **A stream that fills the phone has it for itself** (`screen.rs` of `parties-phone`, `MainActivity.setScreen`). `LiveOptions::full_screen` says when; the bars of
   the system go, a finger from the edge brings them for a moment, and they come back with the room. Run: by the button, by Back, by
   turning the phone, and when the one who shares stops. The first time ever, Android lays a word of its own over the picture ("Viewing full
   screen"), and Back does nothing until "Got it" is tapped. The controls over the picture stood where they stood with the bars, because
@@ -169,7 +171,7 @@ Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) a
 - **The screen stays lit while the page of the room has a watched stream**, filled or not (run: the flag of the window; that a screen does not go
   dark was not waited for). There is no signal for it: it is read from what the window shows (`ShellModel::stream_view`, the page and
   the room), after each turn. The computer stays awake for a watched stream behind a chat too; a phone does not, for there is no picture.
-- **The window says whether somebody sees it** (`MainActivity.windowSeen`, `Attention` in `src/orders.rs`), and only the last word counts, also
+- **The window says whether somebody sees it** (`MainActivity.windowSeen`, `Attention` in `orders.rs` of `parties-phone`), and only the last word counts, also
   one from before the client was there. *On the screen* is `onStart` to `onStop`: off it no pictures are decoded and no saved party is asked. *The user is
   at it* is the focus and not `onResume`: beside another application both are resumed, and the window stays so under the
   notifications pulled down over it; a question for a permission takes the focus too. Without the focus no message is marked as read.
@@ -227,8 +229,8 @@ again. **Not tried: a phone, an hour, the battery, another version of Android, a
 
 | Part | Where | What |
 |---|---|---|
-| Which room it is | `src/call.rs`, `src/call_watch.rs` | From the state of the engine: the room of the session that has the microphone, its party, whether the user is muted, whether the server is away. A task waits for changes and tells Java only of a change of what is shown |
-| The buttons | `src/orders.rs` | "Mute" or "Unmute" and "Leave" become `Command`s, carried out by that task, because the thread of the window sleeps in the background. At most `MAX_WAITING_ORDERS` presses wait |
+| Which room it is | `parties-phone`, `call.rs`, `call_watch.rs` | From the state of the engine: the room of the session that has the microphone, its party, whether the user is muted, whether the server is away. A task waits for changes and tells Java only of a change of what is shown |
+| The buttons | `parties-phone`, `orders.rs`; the numbers Java knows them by in `src/java_numbers.rs` | "Mute" or "Unmute" and "Leave" become `Command`s, carried out by that task, because the thread of the window sleeps in the background. At most `MAX_WAITING_ORDERS` presses wait |
 | The service and the notification | `host/`, `CallService.java`, through `src/call_notification.rs` | A foreground service that nobody else can start |
 | The questions for permissions | `host/`, `Permissions.java` | Both in one go, never two dialogs at once |
 | Interruptions | `parties-audio`, `device/call.rs`; what Android says of it in `src/call_state.rs` | Below |
@@ -311,7 +313,8 @@ decoders hardware; they are the computer's. Its AV1 decoder is one on the proces
 
 ### What the client asks of the system
 
-Written on 2026-12-24. The rules are in Rust and have tests that need no phone (`cargo test` in `apps/parties-android`). What is said of
+Written on 2026-12-24. The rules are in Rust and have tests that need no phone (`cargo test` in `apps/parties-android`, and
+`cargo test -p parties-phone` for those both phones share). What is said of
 Android here is read in the sources of platform 36 or in its documentation, unless it says otherwise.
 
 **Seen in the emulator, Android 16, and nowhere else:** the chooser with photos and files, several documents at once, going back without a
@@ -328,14 +331,14 @@ that is not explained and was not seen again.
 
 | Part | Rules | Java |
 |---|---|---|
-| Clipboard | `src/clipboard.rs`; `parties_ui::window::Clipboard` is what lurq is given | `Clipboard.java` |
-| Files that are sent | `src/files.rs`, `src/choices.rs` (the open question), `src/copies.rs`, `src/file_names.rs` | `Files.java` |
+| Clipboard | `clipboard.rs` of `parties-phone`; `parties_ui::window::Clipboard` is what lurq is given | `Clipboard.java` |
+| Files that are sent | `src/files.rs`, on `files.rs` of `parties-phone`; `src/choices.rs` (the open question), `src/copies.rs`, `src/file_names.rs` | `Files.java` |
 | Files that are saved | `src/downloads.rs` | `Files.downloads` |
-| Links | `src/links.rs`, on `parties_shell::links` | `MainActivity.openLink` |
-| Notifications | `src/notices.rs`, on `parties_shell::facts` | `Notices.java` |
-| A secret on the screen | `src/secrets.rs`, on `ShellModel::secret_on_show` | `MainActivity.setSecrecy` |
+| Links | `links.rs` of `parties-phone`, on `parties_shell::links` | `MainActivity.openLink` |
+| Notifications | `notices.rs` of `parties-phone`, on `parties_shell::facts` | `Notices.java` |
+| A secret on the screen | `secrets.rs` of `parties-phone`, on `ShellModel::secret_on_show` | `MainActivity.setSecrecy` |
 | Ctrl and a letter | `src/keys.rs`, on `parties_ui::window::shortcut` | `MainActivity.dispatchKeyEvent` |
-| The time zone | `src/zone.rs` | `Zone.java` |
+| The time zone | `zone.rs` of `parties-phone` | `Zone.java` |
 
 **The clipboard** holds texts only. It is read when the user pastes and at no other time, because Android 12 and later say on the screen that an
 application read it. A pasted text is cut at `MAX_PASTED_CHARS`. What is copied is not logged. lurq has no bar with "copy" and "paste" on
