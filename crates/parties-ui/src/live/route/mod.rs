@@ -20,6 +20,7 @@ mod lookup;
 mod names;
 mod picks;
 mod pictures;
+mod rooms;
 mod settle;
 mod updates;
 mod video;
@@ -1238,52 +1239,8 @@ pub fn route(
             view.leave_chat();
             vec![Effect::SaveLastChannel { party, channel }]
         }
-        Command::JoinRoom(RoomId(room)) => {
-            let Some((party, session)) = front(view, sources) else {
-                return Vec::new();
-            };
-            if session.data.channel(room, ChannelKind::Voice).is_none() {
-                return Vec::new();
-            }
-            // A room that was joined, or clicked again, comes into view.
-            view.center = CenterView::Room;
-            if session.data.own_room() == Some(room) {
-                return Vec::new();
-            }
-            // A stream stays in the room it was shared into.
-            view.stream = None;
-            view.share = None;
-            view.camera = None;
-            vec![Effect::JoinVoice {
-                session: session.key,
-                party,
-                channel: room,
-            }]
-        }
-        Command::LeaveRoom => {
-            // The share dialog and the camera menu are the room's; the
-            // middle of the window and the stream on show are the party in
-            // front's, and go only when that is the room that is left.
-            let voice = voice(view, sources);
-            if voice.map(|(party, _)| party) == view.front {
-                view.center = CenterView::Chat;
-                view.stream = None;
-            }
-            view.share = None;
-            view.camera = None;
-            if view.open_menu == Some(VoiceBlockMenu::Stream) {
-                view.open_menu = None;
-            }
-            match voice {
-                Some((party, session)) if session.data.own_room().is_some() => {
-                    vec![Effect::LeaveVoice {
-                        session: session.key,
-                        party,
-                    }]
-                }
-                _ => Vec::new(),
-            }
-        }
+        Command::JoinRoom(RoomId(room)) => rooms::join(view, sources, room),
+        Command::LeaveRoom => rooms::leave(view, sources),
         Command::ShowRoom => {
             if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
                 if view.center == CenterView::Room {
@@ -1967,6 +1924,8 @@ mod key_tests;
 mod lookup_tests;
 #[cfg(test)]
 mod pictures_tests;
+#[cfg(test)]
+mod rooms_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

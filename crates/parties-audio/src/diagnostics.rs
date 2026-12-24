@@ -2,7 +2,8 @@
 //! view: per source how many frames it played, rebuilt and concealed, which
 //! packets came too late, and how deep its buffer is. And how often the
 //! devices lost sound: the speakers ran dry, or the microphone overran its
-//! ring ([`DeviceDropouts`]).
+//! ring ([`DeviceDropouts`]). And whether noise is being suppressed
+//! ([`AudioDiagnostics::suppression`]).
 //!
 //! The audio worker is the only thread that touches the mixers
 //! ([`crate::worker`]), so nobody else can read their counters. While
@@ -24,13 +25,17 @@
 //! makes odd while it writes; a reader that sees the number odd, or
 //! changed while it read, reads again.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+mod dropouts;
+
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use parties_proto::ids::TrackId;
 
+use crate::denoise::SuppressionState;
 use crate::mixer::SourceStats;
 use crate::playback::MixKind;
+
+pub use self::dropouts::{DeviceDropouts, DropoutLog, Dropouts};
 
 /// How many sources have a row at once: the voices of a full room of 16
 /// and the sound of as many streams. A further source plays all the same;
@@ -225,6 +230,8 @@ pub struct AudioDiagnostics {
     playback_lost_frames: AtomicU64,
     capture_overruns: AtomicU64,
     capture_lost_frames: AtomicU64,
+    /// The [`SuppressionState`] as a number.
+    suppression: AtomicU8,
 }
 
 impl Default for AudioDiagnostics {
@@ -239,6 +246,7 @@ impl Default for AudioDiagnostics {
             playback_lost_frames: AtomicU64::new(0),
             capture_overruns: AtomicU64::new(0),
             capture_lost_frames: AtomicU64::new(0),
+            suppression: AtomicU8::new(SuppressionState::Off as u8),
         }
     }
 }
@@ -342,6 +350,19 @@ impl AudioDiagnostics {
         }
     }
 
+    /// Says what noise suppression does. For the one writer, after every
+    /// block of the microphone.
+    pub fn note_suppression(&self, state: SuppressionState) {
+        self.suppression.store(state as u8, Ordering::Relaxed);
+    }
+
+    /// What noise suppression did with the last block of the microphone,
+    /// whether or not somebody looks.
+    #[must_use]
+    pub fn suppression(&self) -> SuppressionState {
+        SuppressionState::from_code(self.suppression.load(Ordering::Relaxed))
+    }
+
     /// Empties the table: nothing is played. For the one writer.
     pub fn clear(&self) {
         if self.used.load(Ordering::SeqCst) != 0 {
@@ -350,96 +371,6 @@ impl AudioDiagnostics {
                 row.write(&[0; FIELDS]);
             }
         }
-    }
-}
-
-/// Sound a device lost, in gaps.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Dropouts {
-    /// How many gaps: a worker step that found new loss counts one.
-    pub count: u64,
-    /// How much was lost, in frames at 48 kHz.
-    pub frames: u64,
-}
-
-impl Dropouts {
-    /// How much was lost, in whole milliseconds.
-    #[must_use]
-    pub const fn lost_ms(&self) -> u64 {
-        self.frames * 1_000 / crate::constants::SAMPLE_RATE as u64
-    }
-
-    /// What was lost since `earlier`, a reading of the same counters.
-    #[must_use]
-    pub const fn since(&self, earlier: &Self) -> Self {
-        Self {
-            count: self.count.saturating_sub(earlier.count),
-            frames: self.frames.saturating_sub(earlier.frames),
-        }
-    }
-}
-
-/// What the devices of the audio worker lost
-/// ([`AudioDiagnostics::dropouts`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DeviceDropouts {
-    /// The speakers ran dry: they played silence the worker had not
-    /// rendered in time. Heard as clicks and crackle.
-    pub playback: Dropouts,
-    /// The microphone overran its ring: the worker did not read it in
-    /// time, and the newest sound was dropped.
-    pub capture: Dropouts,
-}
-
-/// Gathers the dropouts of a device for a log that says so at most every
-/// `interval`: the first at once, then what came meanwhile.
-#[derive(Debug)]
-pub struct DropoutLog {
-    interval: Duration,
-    pending: Dropouts,
-    reported_at: Option<Instant>,
-}
-
-impl DropoutLog {
-    /// A log that speaks at most every `interval`.
-    #[must_use]
-    pub const fn new(interval: Duration) -> Self {
-        Self {
-            interval,
-            pending: Dropouts {
-                count: 0,
-                frames: 0,
-            },
-            reported_at: None,
-        }
-    }
-
-    /// Adds what was lost.
-    pub const fn add(&mut self, lost: Dropouts) {
-        self.pending.count = self.pending.count.saturating_add(lost.count);
-        self.pending.frames = self.pending.frames.saturating_add(lost.frames);
-    }
-
-    /// What to report now: everything gathered since the last report, when
-    /// there is some and the last report is at least `interval` old.
-    pub fn due(&mut self, now: Instant) -> Option<Dropouts> {
-        if self.pending.count == 0 {
-            return None;
-        }
-        if self
-            .reported_at
-            .is_some_and(|at| now.saturating_duration_since(at) < self.interval)
-        {
-            return None;
-        }
-        self.reported_at = Some(now);
-        Some(core::mem::take(&mut self.pending))
-    }
-
-    /// Everything gathered and not yet reported, whatever the time: for
-    /// the last word before a device closes.
-    pub fn flush(&mut self) -> Option<Dropouts> {
-        (self.pending.count > 0).then(|| core::mem::take(&mut self.pending))
     }
 }
 
@@ -574,6 +505,22 @@ mod tests {
     }
 
     #[test]
+    fn every_state_of_the_suppression_comes_back() {
+        let table = AudioDiagnostics::new();
+        assert_eq!(table.suppression(), SuppressionState::Off);
+        for state in [
+            SuppressionState::Starting,
+            SuppressionState::Working,
+            SuppressionState::TooSlow,
+            SuppressionState::Failed,
+            SuppressionState::Off,
+        ] {
+            table.note_suppression(state);
+            assert_eq!(table.suppression(), state);
+        }
+    }
+
+    #[test]
     fn dropouts_are_counted_whether_or_not_somebody_looks() {
         let table = AudioDiagnostics::new();
         assert_eq!(table.dropouts(), DeviceDropouts::default());
@@ -599,52 +546,5 @@ mod tests {
                 frames: 48
             }
         );
-    }
-
-    #[test]
-    fn the_dropout_log_speaks_at_once_and_then_at_most_every_interval() {
-        let mut log = DropoutLog::new(Duration::from_secs(10));
-        let start = Instant::now();
-        assert_eq!(log.due(start), None, "nothing to say");
-        log.add(Dropouts {
-            count: 1,
-            frames: 48,
-        });
-        assert_eq!(
-            log.due(start),
-            Some(Dropouts {
-                count: 1,
-                frames: 48
-            }),
-            "the first dropout is told at once"
-        );
-        for _ in 0..3 {
-            log.add(Dropouts {
-                count: 1,
-                frames: 96,
-            });
-        }
-        assert_eq!(log.due(start + Duration::from_secs(5)), None, "too soon");
-        assert_eq!(
-            log.due(start + Duration::from_secs(10)),
-            Some(Dropouts {
-                count: 3,
-                frames: 288
-            }),
-            "what came meanwhile, together"
-        );
-        assert_eq!(log.due(start + Duration::from_secs(30)), None);
-        log.add(Dropouts {
-            count: 2,
-            frames: 10,
-        });
-        assert_eq!(
-            log.flush(),
-            Some(Dropouts {
-                count: 2,
-                frames: 10
-            })
-        );
-        assert_eq!(log.flush(), None);
     }
 }

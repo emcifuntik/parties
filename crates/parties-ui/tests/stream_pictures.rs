@@ -7,6 +7,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::Harness;
 use lurq::images::StreamingImage;
 use lurq::layout::quad::QuadContent;
@@ -285,7 +287,17 @@ fn a_picture_that_is_announced_asks_for_no_pass_of_the_main_window() {
         shell.pass();
         shell.pass();
         the_painted(&shell);
-        assert!(!shell.tree.needs_redraw(), "at rest");
+        // The view of a window that has just opened fades in for 140 ms of
+        // the wall clock, which a fast machine is here before: from now on
+        // the time stands still, where the fade is over. Whatever began to
+        // move after this would not come to an end.
+        let later = Instant::now() + Duration::from_secs(1);
+        shell.tree.set_animation_clock(Some(later));
+        shell.pass();
+        assert!(
+            !shell.tree.needs_redraw() && !shell.tree.has_active_timeline(),
+            "at rest"
+        );
         image.set_nv12(vec![16; 320 * 180 * 3 / 2]);
         shell.model.announce_pictures(1);
         assert!(!shell.tree.needs_redraw() && !shell.tree.has_active_timeline());

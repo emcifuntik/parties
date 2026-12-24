@@ -25,7 +25,10 @@ use lurq::{
     },
     node::color::Color,
 };
-use parties_ui::theme::{LightId, Tokens, metrics::TITLE_BAR_HEIGHT};
+use parties_ui::theme::{
+    LightId, Tokens,
+    metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
+};
 
 /// A colour with the light mixed as the renderer mixes it, in the values of
 /// the screen and not of the light.
@@ -224,10 +227,10 @@ fn backdrops(tokens: &Tokens) -> Vec<Rgb> {
     screen.state.light = tokens.light;
     let (_app, tree) = drawn(&screen, (1440, 900));
     let quads = tree.resolve_quads(tree.last_layout().expect("a layout"));
-    // The first panel throws the first shadow.
+    // The first panel is the first thing that is not the backdrop.
     let panels = quads
         .iter()
-        .position(|quad| matches!(quad.content, QuadContent::BoxShadow(_)))
+        .position(|quad| (quad.x, quad.y) == (PANEL_GAP, TITLE_BAR_HEIGHT))
         .expect("a panel");
     let mut found = Vec::new();
     for y in (60..900).step_by(105) {

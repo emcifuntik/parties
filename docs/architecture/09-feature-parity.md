@@ -37,11 +37,11 @@ Each feature gets a tier:
 | Feature | D | TS | Today | Tier | Notes |
 |---|---|---|---|---|---|
 | Opus voice, FEC, concealment | Yes | Yes | Yes | Launch | Keep |
-| Noise suppression | Krisp | Basic | RNNoise | Launch | Keep; a stronger model is Soon |
+| Noise suppression | Krisp | Basic | RNNoise | Launch | DeepFilterNet3 since 2026-12-24 (D-47): typing goes too |
 | Echo cancellation | Yes | Yes | speexdsp | Launch | Upgrade, see D-16 |
 | Automatic gain control | Yes | Yes | Normalisation in mixer | Launch | |
 | Push-to-talk on every desktop | Yes | Yes | Windows only | Launch | macOS needs the event-tap backend |
-| Voice activity detection that works in noise | Yes | Yes | RMS threshold | Launch | Use speech probability |
+| Voice activity detection that works in noise | Yes | Yes | RMS threshold | Launch | Level and speech together (D-47): typing does not open the microphone |
 | Per-user volume and local mute | Yes | Yes | Volume yes | Launch | |
 | Microphone test, input level meter | Yes | Yes | Level meter | Launch | Add loopback test |
 | Server mute, deafen, move, disconnect | Yes | Yes | Kick only | Launch | |

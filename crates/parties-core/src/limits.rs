@@ -4,17 +4,16 @@
 //! |---|---|
 //! | [`MAX_SESSIONS`] | `connect` fails with [`ConnectError::TooManySessions`](crate::ConnectError::TooManySessions) |
 //! | [`COMMAND_QUEUE_CAPACITY`] | The caller's `request` waits for room. The session task never waits on the network while it holds a command, so the wait is short |
-//! | [`MAX_IN_FLIGHT_REQUESTS`] | The request fails at once with [`RequestError::Busy`](crate::RequestError::Busy) |
-//! | [`MAX_REQUEST_OUTBOX_BYTES`] | The same: a server that does not read gets no more requests queued |
-//! | [`MAX_BULK_STREAMS`] | The bulk request waits in a queue of [`MAX_QUEUED_BULK_REQUESTS`]; beyond that it fails with `Busy` |
 //! | [`CHANGE_STREAM_CAPACITY`] | The oldest batches are dropped for the subscriber that fell behind, which is told to read the snapshot again ([`Update::Resync`](crate::Update::Resync)). The session task never waits for a subscriber |
 //! | [`MAX_TABLE_ROWS`] | The server is at fault: the connection is closed with `PROTOCOL_VIOLATION` |
-//! | [`REQUEST_TIMEOUT`], [`BULK_TIMEOUT`] | The request fails with [`RequestError::TimedOut`](crate::RequestError::TimedOut); a late answer is ignored |
 //! | [`CONTROL_END_GRACE`] | A server that ended the control stream and did not close the connection in this time is at fault: the connection is closed with `PROTOCOL_VIOLATION` |
 //! | [`MAX_ADDRESSES_PER_NAME`] | Further addresses of a name are neither connected to nor asked |
 //! | [`ADDRESS_STAGGER`] | The next address of a name is tried as well when the attempt before it has neither failed nor succeeded by then |
 //! | [`CONNECT_RESOLVE_TIMEOUT`] | The connect fails with [`ConnectError::Address`](crate::ConnectError::Address); a reconnect tries again later |
 //! | [`LEAVE_TIMEOUT`] | A session that leaves and has not seen the server end the control stream in this time closes the connection with `NORMAL` without the answer |
+//!
+//! The bounds of the requests of a session are in [`requests`], with what
+//! happens at each.
 //!
 //! # Voice
 //!
@@ -88,7 +87,7 @@
 //! | 128 KiB and 256 by 256 pixels a picture (the protocol) | A picture of a server beyond them is refused and counted ([`ChatDiagnostics::pictures_refused`](crate::ChatDiagnostics::pictures_refused)); one the user sets is refused before it is stored |
 //! | [`MAX_WANTED_PICTURES`] | A hash beyond it is not queued. It is asked for again with the next lookup |
 //! | Sixteen pictures a request (the protocol) | The rest waits for the next request; one runs at a time |
-//! | [`MAX_MISSING_PICTURES`], [`PICTURE_RETRY_AFTER`] | A hash no picture came for is not asked for again for this long. Beyond the bound the entry that runs out first is forgotten |
+//! | [`MAX_MISSING_PICTURES`], [`PICTURE_RETRY_AFTER`], [`PICTURE_RETRY_SOON`] | A hash no picture came for is not asked for again for this long; the last one is for a request that failed. Beyond the bound the entry that runs out first is forgotten |
 //!
 //! # Attachments shown in place
 //!
@@ -134,7 +133,7 @@
 //! | Four keyframe requests a second a session (the protocol) | A request over it is not sent ([`VideoCounters::keyframe_requests_limited`](crate::VideoCounters::keyframe_requests_limited)); the receive pipeline asks again with its backoff |
 //! | [`MAX_COUNTED_VIEWERS`] | Further viewers of a share are not counted |
 //! | [`MAX_QUEUED_VIDEO_REQUESTS`] | A track or a subscription that is given back beyond it is not told to the server, which ends both with the room |
-//! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`], [`GIVE_BACK_RETRY_MAX`] | A track or a subscription the server said to give back later is given back after the time it named, within these bounds, and at most this often. After that the server keeps it until the session leaves its room. The track of a share's sound the server said to ask for later is asked for again within the same bounds; after that the share goes without its sound |
+//! | [`MAX_GIVE_BACK_ATTEMPTS`], [`GIVE_BACK_RETRY_MIN`] | A track or a subscription that could not be given back because the session had too many requests under way is given back after this wait, and at most this often. After that the server keeps it until the session leaves its room. The track of a share's sound is asked for again within the same bounds; after that the share goes without its sound |
 //! | [`CODEC_ANNOUNCE_RETRY`] | A session whose room refused to be told its video codecs again tells it again after this, as long as they still differ (`video::capability`). A codec comes and goes at most [`MAX_HARDWARE_CODEC_WITHDRAWALS`](crate::video::MAX_HARDWARE_CODEC_WITHDRAWALS) times a run |
 //! | [`VIDEO_TICK`], [`VIDEO_DIAGNOSTICS_INTERVAL`] | The pipelines get the connection's statistics this often, and the diagnostics of the video are published at most this often |
 //! | One preview picture of a share under way at a time, [`STREAM_PREVIEW_SEND_TIMEOUT`] | The next preview is due an interval after the one before was (`video::still`); one that is not at the server in time is given up ([`VideoCounters::previews_unsent`](crate::VideoCounters::previews_unsent)), and the next is due at its time |
@@ -171,9 +170,12 @@
 use core::time::Duration;
 
 use parties_proto::limits::{
-    HISTORY_PAGE, MAX_AUDIO_DATAGRAMS_PER_SECOND, MAX_BULK_STREAMS as WIRE_BULK_STREAMS,
-    MAX_CONTROL_FRAME_LEN, MAX_PENDING_UPLOADS, TRANSFER_CHUNK_LEN,
+    HISTORY_PAGE, MAX_AUDIO_DATAGRAMS_PER_SECOND, MAX_PENDING_UPLOADS, TRANSFER_CHUNK_LEN,
 };
+
+pub mod requests;
+
+pub use requests::*;
 
 /// How many sessions an engine holds at once (decision D-14: more than
 /// one).
@@ -182,20 +184,6 @@ pub const MAX_SESSIONS: usize = 8;
 /// How many commands wait between the callers of a session and its task.
 pub const COMMAND_QUEUE_CAPACITY: usize = 64;
 
-/// How many requests of a session may wait for their response at once.
-pub const MAX_IN_FLIGHT_REQUESTS: usize = 64;
-
-/// How many bytes of requests may be encoded and not yet taken by the
-/// transport: four of the longest control frames.
-pub const MAX_REQUEST_OUTBOX_BYTES: usize = 4 * MAX_CONTROL_FRAME_LEN;
-
-/// How many bulk streams a session has open at once: the limit of the
-/// protocol (`docs/architecture/03-protocol-v2.md` section 7).
-pub const MAX_BULK_STREAMS: usize = WIRE_BULK_STREAMS as usize;
-
-/// How many bulk requests wait for a free stream.
-pub const MAX_QUEUED_BULK_REQUESTS: usize = 16;
-
 /// How many batches of changes a subscriber may be behind.
 pub const CHANGE_STREAM_CAPACITY: usize = 256;
 
@@ -203,13 +191,6 @@ pub const CHANGE_STREAM_CAPACITY: usize = 256;
 /// at most 16,384 entries in all; events may add to that, and a server must
 /// not be able to make a client buffer without bound.
 pub const MAX_TABLE_ROWS: usize = 65_536;
-
-/// How long a request waits for its response.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How long a bulk request may take from opening its stream to the end of
-/// the result.
-pub const BULK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many addresses of one name a connect tries and a server query asks:
 /// two of each family when the name has both. The rest of what the system
@@ -428,8 +409,12 @@ pub const MAX_WANTED_PICTURES: usize = 256;
 /// How many hashes an engine remembers no picture came for.
 pub const MAX_MISSING_PICTURES: usize = 256;
 
-/// How long a hash no picture came for is not asked for again.
+/// How long a hash the server has no picture for is not asked for again.
 pub const PICTURE_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// The same after a request that failed: whether there is a picture is not
+/// known.
+pub const PICTURE_RETRY_SOON: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------------
 // Attachments shown in place
@@ -598,22 +583,15 @@ pub const MAX_COUNTED_VIEWERS: usize = 4_096;
 /// task.
 pub const MAX_QUEUED_VIDEO_REQUESTS: usize = 64;
 
-/// How often a track or a subscription is given back again after the
-/// server said to wait (`UnpublishTrack` and `PublishTrack` share one rate
-/// class, so a member who starts and stops shares quickly runs into it).
+/// How often a track or a subscription is given back again after a try
+/// that found the session with too many requests under way.
 pub const MAX_GIVE_BACK_ATTEMPTS: u8 = 5;
 
-/// The shortest wait before a track or a subscription is given back
-/// again.
+/// The wait before a track or a subscription is given back again.
 pub const GIVE_BACK_RETRY_MIN: Duration = Duration::from_millis(200);
 
-/// The longest wait before a track or a subscription is given back again,
-/// whatever the server named.
-pub const GIVE_BACK_RETRY_MAX: Duration = Duration::from_secs(5);
-
 /// How long a session waits before it tells its room its video codecs
-/// again after the server refused to be told (`JoinVoice` shares a rate
-/// class of one a second with `PublishTrack` and others).
+/// again after the server refused to be told.
 pub const CODEC_ANNOUNCE_RETRY: Duration = Duration::from_secs(2);
 
 /// How often the pipelines of a session are given the connection's

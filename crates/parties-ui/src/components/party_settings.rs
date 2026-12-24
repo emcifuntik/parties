@@ -255,8 +255,6 @@ impl Component for PartySettings {
             .max_width(PAGE_MOST)
             .padding_custom(Padding::new().right(PANEL_GAP).bottom(PANEL_GAP))
             .spacing(PANEL_GAP)
-            // The shadow of the last card reaches past the end of the column.
-            .overflow_visible()
             .child(page_header(&tokens, page));
         let admin = model.party_admin();
         let access = model.party().access;
@@ -275,12 +273,8 @@ impl Component for PartySettings {
                         &tokens,
                         PANEL_GAP,
                         [
-                            Column::new()
-                                .overflow_visible()
-                                .child(profile_card(&tokens, &model, &admin)),
-                            Column::new()
-                                .overflow_visible()
-                                .child(access_card(&tokens, &model, &admin)),
+                            Column::new().child(profile_card(&tokens, &model, &admin)),
+                            Column::new().child(access_card(&tokens, &model, &admin)),
                         ],
                     ));
             }
@@ -357,7 +351,6 @@ impl Component for PartySettings {
                             .right(PANEL_GAP)
                             .bottom(PANEL_GAP),
                     )
-                    .overflow_visible()
                     .child(bar),
             );
         }
@@ -645,14 +638,11 @@ fn stat_tiles(tokens: &Tokens, stats: &PartyStats) -> Column {
         ),
     ];
     let per_row = if tokens.fit.narrow { 2 } else { 4 };
-    let mut rows = Column::new()
-        .width(FILL)
-        .spacing(PANEL_GAP)
-        .overflow_visible();
+    let mut rows = Column::new().width(FILL).spacing(PANEL_GAP);
     let mut tiles = tiles.into_iter().peekable();
     while tiles.peek().is_some() {
         let row = Row::new().width(FILL).align_items(Alignment::Stretch);
-        let mut row = row.spacing(PANEL_GAP).overflow_visible();
+        let mut row = row.spacing(PANEL_GAP);
         for tile in tiles.by_ref().take(per_row) {
             row = row.child(tile);
         }

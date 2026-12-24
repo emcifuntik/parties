@@ -10,13 +10,26 @@
 //! such a region and requires a count of zero.
 //!
 //! What this sees: every allocation made through Rust's global allocator,
-//! which is all of this crate, `nnnoiseless`, `rtrb` and the `opus`
+//! which is all of this crate, `tract`, `rtrb` and the `opus`
 //! wrapper. What it does not see: `malloc` calls inside libopus, which is
 //! C. libopus allocates when an encoder or decoder is created and, in the
 //! build described in `parties_audio::codec`, a scratch buffer on first
 //! use. Whether its encode and decode calls allocate was not measured
 //! here: its design keeps their temporaries on the stack or in that
 //! scratch buffer.
+//!
+//! # The exception
+//!
+//! `tract`, which runs the network of the noise suppression, makes the
+//! tensors between the operations of the model anew for every block and frees
+//! them within it: on x86-64 260 allocations and as many releases of a few
+//! hundred bytes to 24 KB, the same every time. Its interface has no way to give
+//! it the memory. It is accepted because the time is part of what was measured
+//! for the network (`docs/spikes/007-deep-filter-net.md`) and because this
+//! runs on the audio worker, not in the callback of a device. The tests of the
+//! other stages switch the suppression off;
+//! [`with_noise_suppression_only_the_network_allocates`] holds the chain to
+//! exactly what the network alone does.
 //!
 //! The echo canceller is Rust (`sonora`), so all of it is seen. It
 //! allocates when it is built, and once more when the two loudspeakers
@@ -35,6 +48,8 @@ use parties_audio::auxiliary::AuxSendChain;
 use parties_audio::capture::CaptureChain;
 use parties_audio::codec::ChannelLayout;
 use parties_audio::constants::{FRAME_SIZE, OPUS_FRAME_SIZE};
+use parties_audio::deep_filter::DeepFilter;
+use parties_audio::denoise::Denoiser;
 use parties_audio::device::manager::{CaptureEnd, PlaybackEnd};
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_audio::device::{AudioBackend, DeviceChoice};
@@ -47,6 +62,12 @@ use parties_audio::sounds::{Cue, SoundBank};
 use parties_audio::worker::{Command, IncomingPacket, WorkerConfig, WorkerCore};
 use parties_proto::ids::TrackId;
 use parties_proto::media::{AudioFlags, AudioHeader};
+
+/// Far more than the network allocates and releases for one block: that was
+/// 520 on one processor with x86-64 and the version of `tract` of 2026-12.
+/// `tract` chooses its kernels by the processor, so another one may count
+/// otherwise; this only finds an operation that allocates in a loop.
+const FAR_TOO_MANY_PER_BLOCK: u32 = 5_000;
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -92,9 +113,10 @@ fn the_capture_chain_does_not_allocate_per_block() {
         })
         .collect();
     let mut chain = CaptureChain::new(TrackId(1)).expect("the capture chain");
+    chain.set_denoise_enabled(false);
     let mut echo = EchoStage::off();
     let mut scratch = blocks.clone();
-    // Warm up: the first blocks of the suppressor and of the encoder.
+    // Warm up: the first blocks of the encoder.
     for (index, block) in scratch.iter_mut().take(20).enumerate() {
         chain.process(block, (index * FRAME_SIZE) as u32, &mut echo);
     }
@@ -109,10 +131,6 @@ fn the_capture_chain_does_not_allocate_per_block() {
             if index == 120 {
                 chain.set_muted(false);
                 chain.gate_mut().set_threshold(0.2);
-                chain.set_denoise_enabled(false);
-            }
-            if index == 160 {
-                chain.set_denoise_enabled(true);
             }
             let outcome = chain.process(block, (index * FRAME_SIZE) as u32, &mut echo);
             packets += usize::from(outcome.packet.is_some());
@@ -120,6 +138,64 @@ fn the_capture_chain_does_not_allocate_per_block() {
     });
     assert!(packets > 80, "{packets} packets");
     assert_eq!(count, 0, "the capture chain allocated");
+}
+
+/// The blocks of [`make_reference`], 10 ms each.
+fn reference_blocks(frames: usize) -> Vec<[f32; FRAME_SIZE]> {
+    let samples = make_reference(frames).concat();
+    samples.as_chunks::<FRAME_SIZE>().0.to_vec()
+}
+
+/// What the network does for one block is always the same, and nothing else
+/// in the chain allocates: not the filter around it, not the gate that
+/// opens a packet back, not a mute or a switch.
+#[test]
+fn with_noise_suppression_only_the_network_allocates() {
+    let blocks = reference_blocks(120);
+    let mut network = DeepFilter::new().expect("the model");
+    let mut of_the_network = |mut block: [f32; FRAME_SIZE]| {
+        allocations_in(|| {
+            network.process(&mut block).expect("a frame");
+        })
+    };
+    // The first blocks make the state of the model.
+    for &block in &blocks[..20] {
+        of_the_network(block);
+    }
+    let per_block = of_the_network(blocks[20]);
+    for &block in &blocks[21..] {
+        assert_eq!(of_the_network(block), per_block);
+    }
+    assert!(
+        per_block < FAR_TOO_MANY_PER_BLOCK,
+        "{per_block} for one block"
+    );
+
+    let denoiser = Denoiser::loaded().expect("the model");
+    let mut chain = CaptureChain::with_denoiser(TrackId(1), denoiser).expect("the chain");
+    chain.set_automatic_gain(true);
+    let mut echo = EchoStage::off();
+    let mut step = |chain: &mut CaptureChain, index: usize| {
+        let mut block = blocks[index];
+        chain.process(&mut block, (index * FRAME_SIZE) as u32, &mut echo);
+    };
+    for index in 0..20 {
+        step(&mut chain, index);
+    }
+    let count = allocations_in(|| {
+        for index in 20..240 {
+            match index {
+                100 => chain.set_muted(true),
+                120 => chain.set_muted(false),
+                140 => chain.set_denoise_enabled(false),
+                160 => chain.set_denoise_enabled(true),
+                _ => {}
+            }
+            step(&mut chain, index);
+        }
+    });
+    // Not while muted and not while switched off.
+    assert_eq!(count, per_block * (220 - 20 - 20));
 }
 
 /// The two stages that are off in a new chain, switched on: automatic
@@ -138,6 +214,7 @@ fn automatic_gain_and_echo_cancellation_do_not_allocate_per_block() {
         })
         .collect();
     let mut chain = CaptureChain::new(TrackId(1)).expect("the capture chain");
+    chain.set_denoise_enabled(false);
     chain.set_automatic_gain(true);
     chain.set_input_gain(0.8);
     // Everything is encoded, whatever the canceller leaves of it.
@@ -332,6 +409,11 @@ fn steady_steps_of_the_worker(every_stage: bool) {
     assert_eq!(backend.feed_capture(&speech), speech.len());
 
     let (mut core, mut handles) = WorkerCore::new(WorkerConfig::new(TrackId(1))).expect("worker");
+    let suppression_off = Command::SetDenoise(false);
+    handles
+        .commands
+        .push(suppression_off)
+        .expect("room for a command");
     if every_stage {
         for command in [
             Command::SetEchoCancellation(true),

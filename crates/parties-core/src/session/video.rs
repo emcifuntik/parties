@@ -119,8 +119,10 @@
 //! What a share sends for the members who do not watch it, and what the
 //! session fetches of the streams of others, is in [`previews`].
 
+mod egress;
 mod music;
 mod previews;
+mod waiting;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -147,18 +149,19 @@ use parties_video::{
     FrameTransport, KeyframeRequestSink, OutgoingFrame, ReceiveConfig, ReceiveInput,
     ReceivePipeline, SendConfig, SendPipeline, SoundClock, StartError,
 };
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::task::{AbortHandle, JoinError, JoinSet};
 use tokio::time::{Instant, timeout};
 
 use self::previews::Previews;
-use super::task::{Answer, Live, SessionTask};
+use super::task::SessionTask;
+use super::wire::{Answer, Live};
 use crate::error::RequestError;
 use crate::limits::{
-    ANNOUNCE_RETRY, GIVE_BACK_RETRY_MAX, GIVE_BACK_RETRY_MIN, LIMIT_EVIDENCE_KEPT,
-    LIMIT_EVIDENCE_WINDOW, LIMIT_REASON_WAIT, MAX_COUNTED_FRAMES, MAX_COUNTED_VIEWERS,
-    MAX_FRAMES_IN_FLIGHT, MAX_GIVE_BACK_ATTEMPTS, MAX_INCOMING_FRAMES, MAX_QUEUED_VIDEO_REQUESTS,
-    MAX_STREAM_ROWS, MAX_WATCHED_STREAMS, STREAM_AUDIO_SEND_BATCH, STREAM_AUDIO_SEND_QUEUE,
+    ANNOUNCE_RETRY, GIVE_BACK_RETRY_MIN, LIMIT_EVIDENCE_KEPT, LIMIT_EVIDENCE_WINDOW,
+    LIMIT_REASON_WAIT, MAX_COUNTED_FRAMES, MAX_COUNTED_VIEWERS, MAX_FRAMES_IN_FLIGHT,
+    MAX_GIVE_BACK_ATTEMPTS, MAX_INCOMING_FRAMES, MAX_QUEUED_VIDEO_REQUESTS, MAX_STREAM_ROWS,
+    MAX_WATCHED_STREAMS, STREAM_AUDIO_SEND_BATCH, STREAM_AUDIO_SEND_QUEUE,
     VIDEO_DIAGNOSTICS_INTERVAL, VIDEO_EGRESS_QUEUE, VIDEO_FRAME_TIMEOUT, VIDEO_HEADER_TIMEOUT,
     VIDEO_INGRESS_BYTES, VIDEO_SEND_TIMEOUT,
 };
@@ -469,86 +472,6 @@ impl Outflow {
     }
 }
 
-/// Sends the frames of one share, each on a stream of its own, until the
-/// pipeline is gone. Frames under way then are abandoned: their streams
-/// are reset, and nobody waits for their fate any more.
-async fn egress(
-    connection: Connection,
-    mut frames: mpsc::Receiver<OutgoingFrame>,
-    counters: Arc<Counters>,
-    outflow: Arc<Outflow>,
-) {
-    let mut flights = JoinSet::new();
-    loop {
-        tokio::select! {
-            frame = frames.recv() => {
-                let Some(frame) = frame else { break };
-                if flights.len() >= MAX_FRAMES_IN_FLIGHT {
-                    bump(&counters.frames_shed);
-                    frame.completion.failed();
-                    continue;
-                }
-                flights.spawn(send_frame(
-                    connection.clone(),
-                    frame,
-                    Arc::clone(&counters),
-                    Arc::clone(&outflow),
-                ));
-            }
-            Some(_) = flights.join_next(), if !flights.is_empty() => {}
-        }
-    }
-}
-
-/// Sends one frame and reports its fate, once.
-async fn send_frame(
-    connection: Connection,
-    frame: OutgoingFrame,
-    counters: Arc<Counters>,
-    outflow: Arc<Outflow>,
-) {
-    let len = frame.len();
-    let OutgoingFrame {
-        header,
-        prefix,
-        payload,
-        completion,
-        ..
-    } = frame;
-    outflow.sent(len, now_us());
-    let sent = timeout(VIDEO_SEND_TIMEOUT, async {
-        let mut writer = connection
-            .forward_video_frame(prefix, header.is_keyframe())
-            .await?;
-        writer.write(payload).await?;
-        writer.finish()?;
-        writer.acknowledged().await
-    })
-    .await;
-    if matches!(sent, Ok(Ok(()))) {
-        bump(&counters.frames_delivered);
-        completion.delivered();
-    } else {
-        // Dropping the writer resets the stream.
-        bump(&counters.frames_failed);
-        if matches!(
-            sent,
-            Ok(Err(StreamError::Stopped(StreamResetCode::LimitExceeded)))
-        ) {
-            // The server holds the share to a limit of the user's roles
-            // and this frame was over it, or the track waits for a
-            // keyframe after such a frame. It is not the network's doing:
-            // counted apart, and the pipeline holds instead of making its
-            // next frame a keyframe.
-            bump(&counters.frames_refused);
-            outflow.stopped(&header, now_us());
-            completion.refused();
-        } else {
-            completion.failed();
-        }
-    }
-}
-
 // ---------------------------------------------------------------------
 // Receiving
 // ---------------------------------------------------------------------
@@ -855,7 +778,7 @@ struct ShareSlot {
     sound: Sound,
     /// Why the share goes without the sound its settings ask for.
     sound_problem: Option<SoundProblem>,
-    /// How often the server said to ask for the track of the sound
+    /// How often the session had no room to ask for the track of the sound
     /// later, in this attempt.
     sound_tries: u8,
     /// When the share sends a preview picture of itself, and how far the
@@ -964,7 +887,7 @@ pub(crate) struct SessionVideo {
     /// end of the round, with the share and the attempt each is of: at
     /// most one per share.
     sound_requests: Vec<(ShareKind, u64, Body)>,
-    /// Those of them the server said to send later, with when: at most
+    /// Those of them that could not be sent, with when to try again: at most
     /// one per share.
     sound_retries: Vec<(Instant, ShareKind, u64, Body)>,
     /// The music the user shares into the room ([`music`]).
@@ -986,7 +909,7 @@ pub(crate) struct SessionVideo {
     /// Requests nobody waits for, sent at the end of the round, with how
     /// often each was sent before: at most [`MAX_QUEUED_VIDEO_REQUESTS`].
     requests: Vec<(Body, u8)>,
-    /// Those of them the server said to send later, with when: at most
+    /// Those of them that could not be sent, with when to try again: at most
     /// [`MAX_QUEUED_VIDEO_REQUESTS`].
     retries: Vec<(Instant, Body, u8)>,
     /// When the log last got its line of what each share and each watched
@@ -999,6 +922,8 @@ pub(crate) struct SessionVideo {
     /// has not answered: a track of a share that ends now ended with its
     /// room.
     pub(super) moving: bool,
+    /// The user is leaving the room ([`SessionVideo::set_leaving`]).
+    leaving: watch::Sender<bool>,
     /// Something the rows depend on changed since they were last built.
     pub(super) stale: bool,
     /// The answers of this round: a caller hears once the state says what
@@ -1037,10 +962,18 @@ impl SessionVideo {
             logged_at: None,
             logged: [None; 2],
             moving: false,
+            leaving: watch::Sender::new(false),
             stale: true,
             answers: Vec::new(),
             sampled_at: Instant::now(),
         }
+    }
+
+    /// Whether the user is leaving the room: what they share is not sent
+    /// there any more, from the press on. It goes on when they stay.
+    pub(super) fn set_leaving(&self, leaving: bool) {
+        self.leaving
+            .send_if_modified(|current| core::mem::replace(current, leaving) != leaving);
     }
 
     /// Whether the session shares or watches anything: its pipelines are
@@ -1126,7 +1059,7 @@ impl SessionVideo {
 
     /// Whether a request about a subscription is no longer what its
     /// stream is to carry: sent again it would undo what was asked since.
-    fn carry_overtaken(&self, body: &Body) -> bool {
+    pub(super) fn carry_overtaken(&self, body: &Body) -> bool {
         match body {
             Body::Subscribe(subscribe) => {
                 let asked = if subscribe.audio_only {
@@ -1752,11 +1685,12 @@ impl SessionTask {
         });
         let (frames, queued) = mpsc::channel(VIDEO_EGRESS_QUEUE);
         let outflow = Arc::new(Outflow::default());
-        self.shared.runtime.spawn(egress(
+        self.shared.runtime.spawn(egress::egress(
             link.connection.clone(),
             queued,
             Arc::clone(&self.video.counters),
             Arc::clone(&outflow),
+            self.video.leaving.subscribe(),
         ));
         let preferred = preferred_codec(settings.codec, allowed);
         // The clamp, with the ceilings of the back-off: a share that
@@ -2025,16 +1959,9 @@ impl SessionTask {
             }
         };
         let Some(track) = track else {
-            // Asked too soon, as when a share is stopped and started
-            // again at once: asked again later, not given up.
-            let wait = match &result {
-                Err(RequestError::RateLimited { retry_after, .. }) => {
-                    Some((*retry_after).clamp(GIVE_BACK_RETRY_MIN, GIVE_BACK_RETRY_MAX))
-                }
-                Err(RequestError::Busy) => Some(GIVE_BACK_RETRY_MIN),
-                Ok(_) | Err(_) => None,
-            };
-            if let (Some(wait), Some(screen)) = (wait, slot.machine.track())
+            // Not sent, for too many requests under way: asked again
+            // later, not given up.
+            if let (Err(RequestError::Busy), Some(screen)) = (&result, slot.machine.track())
                 && slot.sound_tries < MAX_GIVE_BACK_ATTEMPTS
             {
                 slot.sound_tries += 1;
@@ -2044,9 +1971,12 @@ impl SessionTask {
                     linked_track_id: screen,
                     ..v2::PublishTrack::default()
                 });
-                self.video
-                    .sound_retries
-                    .push((Instant::now() + wait, kind, attempt, publish));
+                self.video.sound_retries.push((
+                    Instant::now() + GIVE_BACK_RETRY_MIN,
+                    kind,
+                    attempt,
+                    publish,
+                ));
                 return;
             }
             tracing::warn!(
@@ -2123,8 +2053,10 @@ impl SessionTask {
                 matches!(slot.sound, Sound::Live { track, .. } if track == packet.header.track.0)
             }) || self.video.music.sends(packet.header.track.0);
             // A member the server muted is not forwarded: nothing leaves.
+            // Nor to a room the user is leaving.
             let sent = current
                 && !self.state.me.server_muted
+                && !*self.video.leaving.borrow()
                 && self.media.send_stream_audio(&live.connection, &packet);
             bump(if sent {
                 &self.video.counters.sound_packets_sent
@@ -2204,7 +2136,7 @@ impl SessionTask {
                 self.video_end_share(kind, ShareEnd::Limit(LimitKind::MaxVideoHeight));
             }
             // The announcement did not get through: it is made again.
-            Err(RequestError::RateLimited { .. } | RequestError::TimedOut | RequestError::Busy) => {
+            Err(RequestError::TimedOut | RequestError::Busy) => {
                 slot.retry_at = Some(Instant::now() + ANNOUNCE_RETRY)
             }
             // Refused for good: the frames of this format never leave. The
@@ -2507,7 +2439,8 @@ impl SessionTask {
         }
         // A join or a leave under way says what it says; an announcement
         // under way is waited for; a refused one waits a little.
-        if self.video.moving
+        if self.is_moving(live)
+            || self.video.moving
             || self.codecs_announcing
             || self.codecs_retry_at.is_some_and(|at| Instant::now() < at)
         {
@@ -2902,7 +2835,7 @@ impl SessionTask {
     }
 
     /// The server answered a request that gives a track or a subscription
-    /// back. One it said to send later is sent later: a track the server
+    /// back. One that could not be sent is sent later: a track the server
     /// keeps would stay a row in every mirror, and a subscription would
     /// keep its frames coming.
     pub(super) fn video_gave_back(
@@ -2911,16 +2844,10 @@ impl SessionTask {
         attempt: u8,
         result: &Result<Response, RequestError>,
     ) {
-        let wait = match result {
-            Err(RequestError::RateLimited { retry_after, .. }) => {
-                (*retry_after).clamp(GIVE_BACK_RETRY_MIN, GIVE_BACK_RETRY_MAX)
-            }
-            Err(RequestError::Busy) => GIVE_BACK_RETRY_MIN,
-            // Done, or refused for good: the track or the subscription is
-            // gone at the server either way.
-            Ok(_) | Err(_) => return,
-        };
-        if attempt >= MAX_GIVE_BACK_ATTEMPTS
+        // Otherwise it is done, or refused for good: the track or the
+        // subscription is gone at the server either way.
+        if !matches!(result, Err(RequestError::Busy))
+            || attempt >= MAX_GIVE_BACK_ATTEMPTS
             || self.video.retries.len() >= MAX_QUEUED_VIDEO_REQUESTS
             // What a watched stream is to carry changed since: sent again,
             // this would undo it.
@@ -2930,7 +2857,7 @@ impl SessionTask {
         }
         self.video
             .retries
-            .push((Instant::now() + wait, *again, attempt + 1));
+            .push((Instant::now() + GIVE_BACK_RETRY_MIN, *again, attempt + 1));
     }
 
     /// Every [`VIDEO_TICK`](crate::limits::VIDEO_TICK) while the session
@@ -2948,7 +2875,7 @@ impl SessionTask {
         };
         let now = Instant::now();
         self.music_tick();
-        // What the server said to send later is due.
+        // What could not be sent is due.
         let mut waiting = Vec::new();
         for (due, body, attempt) in core::mem::take(&mut self.video.retries) {
             if due <= now {

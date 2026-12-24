@@ -83,7 +83,9 @@ fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).expect("a folder of the source") {
         let path = entry.expect("an entry of it").path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if SILENT.contains(&&*name) || name.ends_with("tests.rs") {
+        // The parts of a module of tests are in a folder of its name.
+        let has_tests = name.ends_with("tests.rs") || name.ends_with("tests");
+        if SILENT.contains(&&*name) || has_tests {
             continue;
         }
         if path.is_dir() {

@@ -561,14 +561,7 @@ fn start(
     // When the engine is full or already has this server, the session is
     // dropped here, which closes its connection with `NORMAL`.
     let (id, task) = shared.register(&server_key, |id| {
-        let summary = SessionSummary {
-            id,
-            party: state.party,
-            server_key,
-            address: state.address.clone(),
-            name: state.server_name().to_owned(),
-            connection: state.connection.clone(),
-        };
+        let summary = SessionSummary::new(id, &state);
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let (snapshot, snapshots) = watch::channel(Arc::new(state.clone()));
         let (changes, subscription) = broadcast::channel(CHANGE_STREAM_CAPACITY);
@@ -578,7 +571,7 @@ fn start(
         let (session_diagnostics, linked) = watch::channel(Arc::default());
         let reader = SessionReader::new(snapshots, subscription, sampled, counted, watched, linked);
         let binding = ChannelBinding::default();
-        let handle = SessionHandle::new(id, commands, reader, shared.pictures(), binding.clone());
+        let handle = SessionHandle::new(id, commands, reader, shared, binding.clone());
         let outputs = Outputs {
             snapshot,
             changes,

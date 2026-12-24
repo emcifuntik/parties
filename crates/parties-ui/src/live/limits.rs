@@ -4,6 +4,7 @@
 //! |---|---|
 //! | [`EFFECT_QUEUE_CAPACITY`] | The command that would add one more effect shows the notice "Too much is going on" and its effects are dropped |
 //! | [`MAX_EFFECTS_IN_FLIGHT`] | The next effect waits in the queue until one finishes |
+//! | [`MAX_VOICE_EFFECTS_IN_FLIGHT`] | The same for the mute, the deafen and the voice room of the user, which have a queue and places of their own: nothing else keeps them waiting |
 //! | [`MAX_DEFERRED_COMMANDS`] | A command sent from inside another command's turn beyond this is dropped |
 //! | [`TOAST_LIFETIME`] | The notice leaves |
 //! | [`MEMBER_PAGE`], [`CODE_PAGE`], [`BAN_PAGE`], [`AUDIT_PAGE`] | One bulk request asks for no more rows than this |
@@ -60,6 +61,11 @@ pub const EFFECT_QUEUE_CAPACITY: usize = 64;
 /// How many effects run at once: requests that wait for an answer, connects,
 /// writes to the client database.
 pub const MAX_EFFECTS_IN_FLIGHT: usize = 16;
+
+/// How many presses of mute, deafen, "Leave" and a voice room run at once:
+/// each has reached the session when it takes its place, and holds it until
+/// it is answered.
+pub const MAX_VOICE_EFFECTS_IN_FLIGHT: usize = 64;
 
 /// How many commands a turn keeps for after itself when a command arrives
 /// while it is still applying its state.

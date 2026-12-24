@@ -325,7 +325,7 @@ impl SessionState {
 
     /// Sessions left voice: their states go, and the tracks they
     /// published.
-    fn drop_voice_states(&mut self, sessions: &[u64], changes: &mut Vec<Change>) {
+    pub(super) fn drop_voice_states(&mut self, sessions: &[u64], changes: &mut Vec<Change>) {
         for &session_id in sessions {
             if self.voice_states.remove(session_id) {
                 changes.push(Change::VoiceState(Row::Removed(session_id)));

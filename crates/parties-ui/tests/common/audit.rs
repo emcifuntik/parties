@@ -31,6 +31,15 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// Whether nothing of it reaches out of `of`.
+    pub fn is_within(&self, of: &Self) -> bool {
+        self.outside(of).iter().all(|side| *side <= 0.01)
+    }
+
+    fn holds(&self, (x, y): (f32, f32)) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+
     fn outside(&self, of: &Self) -> [f32; 4] {
         [
             (of.x - self.x).max(0.0),
@@ -294,6 +303,18 @@ fn sides(out: [f32; 4]) -> String {
         .map(|(side, name)| format!("{side:.0} px {name}"))
         .collect::<Vec<_>>()
         .join(" and ")
+}
+
+/// Whether a press in the middle of the element at `index` is one on a
+/// field, or on a slider that is the element or lies in it.
+pub fn takes_a_value(nodes: &[Node], index: usize) -> bool {
+    let pressed = &nodes[index];
+    pressed.tag == "TextInput"
+        || (0..nodes.len()).any(|slider| {
+            nodes[slider].tag == "Slider"
+                && nodes[slider].rect.holds(pressed.middle())
+                && around(nodes, slider).any(|node| node.node == pressed.node)
+        })
 }
 
 /// Everything `tree` has laid out, an element before what is in it.

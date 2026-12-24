@@ -47,7 +47,8 @@ fn into_devices(path: &Path) -> bool {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(windows)]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -149,27 +149,33 @@ impl Component for Shell {
         };
         // The diagnostics overlay lies over the view and under everything
         // the window says or asks.
-        let root = root.child(ctx.mount::<DiagnosticsOverlay>(model.clone()));
+        let root =
+            root.child(ctx.mount_keyed::<DiagnosticsOverlay>("diagnostics-overlay", model.clone()));
         // It and the four layers that follow stay mounted, and draw nothing
         // while they have nothing to show: what they showed leaves with its
         // exit, which a layer that is unmounted with its content could not
-        // play ([`super::layer_host`]).
+        // play ([`super::layer_host`]). They, and the title bar, are mounted
+        // by a key: the toolkit tells the others apart by the order they are
+        // mounted in, and the view before them mounts now more and now fewer
+        // (the members panel comes and goes). A component whose turn moved
+        // is made anew, and all that comes in with a motion comes in again.
         //
         // The card of a member lies over the view, like a menu.
-        let root = root.child(ctx.mount::<ProfileCardLayer>(model.clone()));
+        let root =
+            root.child(ctx.mount_keyed::<ProfileCardLayer>("profile-card-host", model.clone()));
         // A picture of a message at its full size covers the view and that
         // card.
-        let root = root.child(ctx.mount::<ViewerLayer>(model.clone()));
+        let root = root.child(ctx.mount_keyed::<ViewerLayer>("viewer-host", model.clone()));
         // What the window says without being asked lies over the view and
         // under a dialog.
-        let root = root.child(ctx.mount::<Notices>(model.clone()));
-        let root = root.child(ctx.mount::<LetGo>(model.clone()));
+        let root = root.child(ctx.mount_keyed::<Notices>("notices-host", model.clone()));
+        let root = root.child(ctx.mount_keyed::<LetGo>("let-go", model.clone()));
         // A dialog lies over everything.
-        let root = root.child(ctx.mount::<DialogLayer>(model.clone()));
+        let root = root.child(ctx.mount_keyed::<DialogLayer>("dialog-host", model.clone()));
         // The list of a field hangs under it; that of a field in a dialog is
         // the dialog's.
         if model.list_shown() && !model.dialog_open() {
-            root.child(ctx.mount::<ListLayer>(model.clone()))
+            root.child(ctx.mount_keyed::<ListLayer>("list-host", model.clone()))
         } else {
             root
         }
@@ -286,7 +292,7 @@ fn chrome(ctx: &mut Ctx, model: &ShellModel, body: Element) -> Element {
                 .height(TITLE_BAR_HEIGHT)
                 .background(TRANSPARENT)
                 .border_bottom(None)
-                .center(ctx.mount::<TitleBar>(model.clone())),
+                .center(ctx.mount_keyed::<TitleBar>("title-bar-host", model.clone())),
         )
         .content(body)
         .mount(ctx)

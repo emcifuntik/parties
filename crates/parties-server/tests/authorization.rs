@@ -1191,14 +1191,14 @@ fn role_limits_bound_video_tracks_and_their_height() {
             ..Default::default()
         })
     };
-    // `@everyone` starts with 1440 pixels and two video tracks.
+    // `@everyone` starts with 2160 pixels and two video tracks.
     let status = f.h.refused(
         f.actor,
-        publish(v2::TrackKind::Screen, 2160),
+        publish(v2::TrackKind::Screen, 2880),
         StatusCode::LimitExceeded,
     );
     assert!(status.message.contains("max_video_height"));
-    f.h.ok(f.actor, publish(v2::TrackKind::Screen, 1440));
+    f.h.ok(f.actor, publish(v2::TrackKind::Screen, 2160));
     let camera = match f.h.ok(f.actor, publish(v2::TrackKind::Camera, 720)) {
         Some(Payload::PublishTrack(result)) => result.track.expect("the track").id,
         other => panic!("not a track: {other:?}"),
@@ -1226,7 +1226,7 @@ fn role_limits_bound_video_tracks_and_their_height() {
             role_id: f.granted.0,
             base_revision,
             limits: Some(v2::RoleLimits {
-                max_video_height: 2160,
+                max_video_height: 2880,
                 max_published_video_tracks: 3,
                 ..Default::default()
             }),
@@ -1237,11 +1237,11 @@ fn role_limits_bound_video_tracks_and_their_height() {
         Body::UpdateTrack(v2::UpdateTrack {
             track_id: camera,
             codec: v2::VideoCodec::Av1 as i32,
-            width: 3840,
+            width: 5120,
             height,
         })
     };
-    f.h.ok(f.actor, update(2160));
+    f.h.ok(f.actor, update(2880));
     let base_revision = f.h.revision(f.voice);
     f.h.ok(
         f.owner,

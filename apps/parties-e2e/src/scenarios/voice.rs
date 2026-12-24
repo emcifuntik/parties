@@ -429,8 +429,8 @@ pub fn voice(world: &mut World) -> Res<()> {
     } else {
         world.report.skip(
             step,
-            "the row of the other member was not found in the list of the room: it has no id, and is \
-             looked for beside #own-room-row",
+            "the row of the other member was not found in the list of the room: it is looked for \
+             beside #own-room-row",
         );
     }
     world.report.check(
@@ -443,10 +443,9 @@ pub fn voice(world: &mut World) -> Res<()> {
 }
 
 /// Where the row of the other member stands in the list of the room at
-/// the left, in a room of two. The rows of the others have no id: the
-/// user's own row has one (`own-room-row`), its place is one of the
-/// places of the block of the room, and the place beside it is the
-/// other's.
+/// the left, in a room of two. The place of the user's own row
+/// (`own-room-row`) is one of the places of the block of the room, and
+/// the place beside it is the other's.
 fn other_row(layout: &Layout) -> Option<Rect> {
     let own = layout.by_id("own-room-row")?;
     let own_place = layout.parent(own)?;

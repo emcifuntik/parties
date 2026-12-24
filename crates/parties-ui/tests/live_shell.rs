@@ -394,3 +394,40 @@ async fn the_live_share_dialog_says_whose_sound_goes_out_as_a_line_of_text() {
 
     live.core.stop().await;
 }
+
+/// "Leave" works before the first room has let the user in: the join waits,
+/// for the server the user is in no room, and there is still one to give up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn leave_gives_up_the_first_join_while_it_waits() {
+    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    let live = Live::start().await;
+    live.join(&server).await;
+    let mut peer = server.peer().await;
+    let mut window = Window::on(&live.model);
+    window.pass();
+    // Nothing to leave yet.
+    window.click("leave-button");
+
+    live.dispatch(Command::JoinRoom(RoomId(LOBBY)));
+    let asked = peer.request().await;
+    assert!(matches!(asked.body, Some(Body::JoinVoice(_))), "{asked:?}");
+    let put_off = v2::Status {
+        code: StatusCode::RateLimited as i32,
+        retry_after_ms: 400,
+        ..v2::Status::default()
+    };
+    peer.status(asked.request_id, put_off).await;
+    let state = live
+        .until("the way into the room", |state| state.me.can_leave())
+        .await;
+    assert_eq!(state.me.room, None);
+    window.pass();
+    window.click("leave-button");
+    let state = live
+        .until("nothing to leave", |state| !state.me.can_leave())
+        .await;
+    assert!(state.toasts.is_empty(), "{:?}", state.toasts);
+    // Neither the join nor a leave comes when the wait is over.
+    let next = tokio::time::timeout(core::time::Duration::from_millis(700), peer.request()).await;
+    assert!(next.is_err(), "{next:?}");
+}

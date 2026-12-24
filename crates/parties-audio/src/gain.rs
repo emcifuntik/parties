@@ -14,9 +14,9 @@
 //! # How it decides
 //!
 //! - **Only speech moves the gain.** A block counts as speech when the
-//!   noise suppressor says so (its probability is at least
-//!   [`AGC_SPEECH_PROBABILITY`]). Without the suppressor the stage has a
-//!   detector of its own, by level: a block is speech when it stands
+//!   noise suppressor says so ([`crate::denoise`]): the gate goes by the
+//!   same verdict, and typing does not move the gain. Without the
+//!   suppressor the stage has a detector of its own, by level: speech stands
 //!   [`AGC_SPEECH_ABOVE_FLOOR_DB`] above the quietest quarter second of the
 //!   last [`AGC_FLOOR_WINDOW_MS`]. That one is cruder: it takes a noise
 //!   that starts suddenly for speech until the noise has lasted that long,
@@ -65,10 +65,6 @@ pub const AGC_RISE_DB_PER_S: f32 = 10.0;
 /// becomes 20 dB louder is back at the target after a third of a second;
 /// until then the limiter holds the peaks.
 pub const AGC_FALL_DB_PER_S: f32 = 60.0;
-
-/// The speech probability of the noise suppressor from which a block
-/// counts as speech.
-pub const AGC_SPEECH_PROBABILITY: f32 = 0.5;
 
 /// Without the noise suppressor: how far above the noise floor a block
 /// must stand to count as speech, in dB.
@@ -218,21 +214,16 @@ impl AutomaticGain {
 
     /// Takes one 10 ms block of the microphone, after echo cancellation
     /// and noise suppression, and brings it to level in place.
-    /// `speech_probability` is what the noise suppressor said of the
-    /// block, or `None` when it is off: the stage then judges by level.
-    /// A probability that is not a number counts as no speech.
-    pub fn process(
-        &mut self,
-        block: &mut [f32; FRAME_SIZE],
-        speech_probability: Option<f32>,
-    ) -> GainOutcome {
+    /// `speech` is what the noise suppressor said of the block, or `None`
+    /// when it said nothing: the stage then judges by level.
+    pub fn process(&mut self, block: &mut [f32; FRAME_SIZE], speech: Option<bool>) -> GainOutcome {
         let mean_square =
             block.iter().map(|&sample| sample * sample).sum::<f32>() / FRAME_SIZE as f32;
         let block_db = mean_square_db(mean_square);
 
         let loud_enough = block_db >= AGC_QUIETEST_SPEECH_DBFS;
-        let speech = match speech_probability {
-            Some(probability) => probability >= AGC_SPEECH_PROBABILITY && loud_enough,
+        let speech = match speech {
+            Some(speech) => speech && loud_enough,
             None => self.speech_by_level(block_db) && loud_enough,
         };
 
@@ -375,7 +366,7 @@ mod tests {
         (0..blocks)
             .map(|_| {
                 let mut block = voice.block();
-                agc.process(&mut block, Some(0.9));
+                agc.process(&mut block, Some(true));
                 assert!(block.iter().all(|sample| sample.abs() <= LIMITER_CEILING));
                 db(rms(&block))
             })
@@ -428,13 +419,13 @@ mod tests {
         for _ in 0..500 {
             let mut block = noise_block(&mut state, 0.003);
             let before = block;
-            let outcome = agc.process(&mut block, Some(0.02));
+            let outcome = agc.process(&mut block, Some(false));
             assert!(!outcome.speech);
             assert_eq!(block, before);
         }
         for _ in 0..100 {
             let mut block = [0.0; FRAME_SIZE];
-            agc.process(&mut block, Some(0.9));
+            agc.process(&mut block, Some(true));
             assert_eq!(block, [0.0; FRAME_SIZE]);
         }
         assert_eq!(agc.gain_db(), 0.0);
@@ -465,7 +456,7 @@ mod tests {
         for _ in 0..200 {
             let mut block = noise_block(&mut state, 0.003);
             input += rms(&block);
-            agc.process(&mut block, Some(0.0));
+            agc.process(&mut block, Some(false));
             out += rms(&block);
         }
         assert_eq!(agc.gain_db(), reached, "the pause moved the gain");
@@ -554,7 +545,7 @@ mod tests {
             };
             // Not speech: the gain stays where it is, and only the limiter
             // stands between it and full scale.
-            let outcome = agc.process(&mut block, Some(0.0));
+            let outcome = agc.process(&mut block, Some(false));
             limited += usize::from(outcome.limited);
             for &sample in &block {
                 assert!(sample.abs() <= LIMITER_CEILING, "{sample} in block {index}");
@@ -573,11 +564,11 @@ mod tests {
         // limiting.
         let mut click = [0.0; FRAME_SIZE];
         click[100] = 1.0;
-        assert!(agc.process(&mut click, Some(0.0)).limited);
+        assert!(agc.process(&mut click, Some(false)).limited);
         let mut last = 0.0;
         for index in 0..40 {
             let mut block = [0.001_f32; FRAME_SIZE];
-            agc.process(&mut block, Some(0.0));
+            agc.process(&mut block, Some(false));
             last = block[FRAME_SIZE - 1];
             // It only ever lets go.
             assert!(block[0] <= block[FRAME_SIZE - 1] + 1e-9, "block {index}");
@@ -617,15 +608,15 @@ mod tests {
     }
 
     #[test]
-    fn a_probability_that_is_not_a_number_is_no_speech() {
+    fn a_loud_block_that_is_not_speech_leaves_the_gain() {
         let mut agc = AutomaticGain::new();
         let mut voice = Voice::new(0.01);
         for _ in 0..100 {
             let mut block = voice.block();
-            assert!(!agc.process(&mut block, Some(f32::NAN)).speech);
+            assert!(!agc.process(&mut block, Some(false)).speech);
         }
         assert_eq!(agc.gain_db(), 0.0);
-        agc.process(&mut voice.block(), Some(0.9));
+        agc.process(&mut voice.block(), Some(true));
         assert!(agc.speech_level_dbfs().is_some());
         agc.reset();
         assert_eq!(agc.speech_level_dbfs(), None);

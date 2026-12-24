@@ -28,7 +28,10 @@ use crate::{
     commands::Command,
     model::{Transfer, Upload},
     msg,
-    theme::{TextRole, Tokens, typography::fixed},
+    theme::{
+        TextRole, Tokens,
+        typography::{figures, fixed},
+    },
     view_model::ShellModel,
 };
 
@@ -147,7 +150,8 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
         format!("upload-{}-name", upload.id),
     ))
     .child(
-        fixed(TextRole::Caption, detail_color, &detail).id(format!("upload-{}-detail", upload.id)),
+        figures(fixed(TextRole::Caption, detail_color, &detail))
+            .id(format!("upload-{}-detail", upload.id)),
     )
     .child(
         icon_button(
