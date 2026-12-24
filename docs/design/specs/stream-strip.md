@@ -218,8 +218,9 @@ ivan", "Camera of ivan"; your own "Your screen", "Your camera". The arrows: "Scr
 every other case the strip stays where the user left it.
 
 **The pictures are stills**, also of the stream on show: a second moving picture of what plays above costs and distracts. They are
-as old as the stills of the room, up to about a minute. Of your own stream there is no still; its tile shows the live
-picture of the capture, and only `well.fill` where that cannot be drawn.
+as old as the stills of the room, up to about a minute. The tile of your own stream shows the still your client makes for
+the others, not the live picture of the capture: you see there what they see. Until the first one is made, and where none
+can be made, it has only `well.fill`.
 
 **A stream starts.** Its tile enters at its place in the order, which may be between two others; the person tile of its owner
 goes. When it is the second one, the tile of the stream on show enters with it.
@@ -281,12 +282,14 @@ when the window is hidden, it asks for none, as today. Its test
 (`stills_are_wanted_for_the_tiles_of_others_and_only_while_they_are_drawn`) and the paragraph on stills in document 08 say the old rule
 and change with it. So does what document 08 says of the strip and of the tiles as stops of the keyboard.
 
-`shown_streams` in the same file asks for the pictures of your own shares only while no stream is on show. With two picture streams
-or more it has to ask for them beside the stream on show, while the strip is drawn. `MAX_SHOWN_STREAMS` is 2 and
-would have to be 4: the stream on show, the camera in its corner, your own screen and your own camera. What that costs was
-not measured. If the bound stays, the stream on show and the camera in its corner go first and your own tile keeps `well.fill`.
+The stills of your own streams are not asked for and not fetched: the engine keeps the last one it made of each share in the row of
+that stream (`VideoStream::preview`), also when it did not reach the server.
 
-`stream_picture` returns the live picture where there is a surface; the strip must not use it for the streams of others.
+`shown_streams` in `live/route/video.rs` does not change for the strip, and `MAX_SHOWN_STREAMS` stays 2: the stream on show and the
+camera in its corner, or your own shares on the tiles of the room while no stream is on show. The strip draws no live picture.
+
+`stream_picture` returns the live picture where there is a surface; the strip must not use it, neither for the streams of others nor
+for your own.
 
 ## Assets
 

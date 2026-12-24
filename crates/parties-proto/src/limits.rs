@@ -388,12 +388,12 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// The longest channel topic, in characters (03 section 9, "Text").
 pub const MAX_TOPIC_CHARS: usize = 1024;
 
-/// The longest server description, in characters (03 section 9,
-/// "Text").
+/// The longest server description, in characters (03 section 9, "Text").
 pub const MAX_DESCRIPTION_CHARS: usize = 1024;
+/// The most lines a server description may have (03 section 9, "Text").
+pub const MAX_DESCRIPTION_LINES: usize = 32;
 
-/// The longest reason of an administrative request, in characters (03
-/// section 9, "Text").
+/// The longest reason of an administrative request, in characters (03 section 9, "Text").
 pub const MAX_REASON_CHARS: usize = 512;
 
 /// The longest label of a join code or of an account key, in characters

@@ -779,7 +779,7 @@ fn access_card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack
         list_field(
             tokens,
             "party-default-channel",
-            Some(Icon::Speaker),
+            Some(Icon::Hash),
             &admin.default_channel,
         ),
     )

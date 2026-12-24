@@ -11,7 +11,8 @@
 //! |---|---|---|---|---|
 //! | Display name, nickname | [`display_name`], [`nickname`] | NFC, trimmed | 1 to 32 | [`FORBIDDEN_IN_NAMES`] |
 //! | Channel, role, server name | [`channel_name`], [`role_name`], [`server_name`] | NFC, trimmed | 1 to 64 | the same |
-//! | Topic, server description | [`topic`], [`description`] | NFC, trimmed | 0 to 1024 | the same |
+//! | Topic | [`topic`] | NFC, trimmed | 0 to 1024 | the same |
+//! | Server description | [`description`] | NFC, trimmed, line breaks as U+000A | 0 to 1024, on 1 to 32 lines | the same but U+000A |
 //! | Reason | [`reason`] | NFC, trimmed | 0 to 512 | the same |
 //! | Label of a join code or key | [`label`] | NFC, trimmed | 0 to 64 | the same |
 //! | Search query | [`search_query`] | NFC, trimmed | 1 to 256 | the same |
@@ -53,10 +54,10 @@ use thiserror::Error;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::limits::{
-    DEFAULT_MAX_MESSAGE_CHARS, MAX_DESCRIPTION_CHARS, MAX_DISPLAY_NAME_CHARS, MAX_FILE_NAME_CHARS,
-    MAX_LABEL_CHARS, MAX_MEDIA_TYPE_LEN, MAX_MESSAGE_CHARS_CEILING, MAX_NAME_CHARS,
-    MAX_REACTION_EMOJI_LEN, MAX_REASON_CHARS, MAX_SEARCH_QUERY_CHARS, MAX_TOPIC_CHARS,
-    MIN_DISPLAY_NAME_CHARS, MIN_NAME_CHARS,
+    DEFAULT_MAX_MESSAGE_CHARS, MAX_DESCRIPTION_CHARS, MAX_DESCRIPTION_LINES,
+    MAX_DISPLAY_NAME_CHARS, MAX_FILE_NAME_CHARS, MAX_LABEL_CHARS, MAX_MEDIA_TYPE_LEN,
+    MAX_MESSAGE_CHARS_CEILING, MAX_NAME_CHARS, MAX_REACTION_EMOJI_LEN, MAX_REASON_CHARS,
+    MAX_SEARCH_QUERY_CHARS, MAX_TOPIC_CHARS, MIN_DISPLAY_NAME_CHARS, MIN_NAME_CHARS,
 };
 
 /// Why a text is refused.
@@ -71,6 +72,14 @@ pub enum TextError {
     TooLong {
         /// How many characters the text has after normalisation.
         chars: usize,
+        /// How many it may have.
+        max: usize,
+    },
+    /// The text has more lines than allowed.
+    #[error("{lines} lines are more than the {max} allowed")]
+    TooManyLines {
+        /// How many lines the text has after normalisation.
+        lines: usize,
         /// How many it may have.
         max: usize,
     },
@@ -90,11 +99,11 @@ pub enum TextError {
     NotAMediaType,
 }
 
-/// The characters that no name, topic, reason or label may hold, as
-/// inclusive ranges in ascending order. They are the characters that draw
-/// nothing or change how the text around them is drawn, so that two names
-/// can look the same and be different, or look different from what they
-/// are:
+/// The characters that no name, topic, reason or label may hold, nor a
+/// description but for the line feed, as inclusive ranges in ascending
+/// order. They are the characters that draw nothing or change how the text
+/// around them is drawn, so that two names can look the same and be
+/// different, or look different from what they are:
 ///
 /// - control characters (the general category Cc), and the line and
 ///   paragraph separators;
@@ -174,12 +183,17 @@ fn normalized(input: &str) -> Cow<'_, str> {
     }
 }
 
-/// Checks a normalised text against the list of forbidden characters and
-/// the bounds on its length.
-fn checked(text: &str, min: usize, max: usize) -> Result<(), TextError> {
+/// Checks a normalised text against the characters that are `forbidden` in
+/// it and the bounds on its length.
+fn checked(
+    text: &str,
+    forbidden: impl Fn(char) -> bool,
+    min: usize,
+    max: usize,
+) -> Result<(), TextError> {
     let mut chars = 0;
     for (index, character) in text.chars().enumerate() {
-        if is_forbidden_in_names(character) {
+        if forbidden(character) {
             return Err(TextError::Forbidden { character, index });
         }
         chars = index + 1;
@@ -198,7 +212,7 @@ fn checked(text: &str, min: usize, max: usize) -> Result<(), TextError> {
 /// characters.
 fn name_like(input: &str, min: usize, max: usize) -> Result<Cow<'_, str>, TextError> {
     let text = normalized(input);
-    checked(&text, min, max)?;
+    checked(&text, is_forbidden_in_names, min, max)?;
     Ok(text)
 }
 
@@ -264,14 +278,32 @@ pub fn topic(input: &str) -> Result<Cow<'_, str>, TextError> {
     name_like(input, 0, MAX_TOPIC_CHARS)
 }
 
-/// The description of a server: at most 1024 characters on one line; it
-/// may be empty.
+/// The description of a server: at most 1024 characters on at most 32
+/// lines; it may be empty. A line ends with U+000A, which counts as a
+/// character. A carriage return with or without a line feed after it
+/// becomes one; every other forbidden character stays forbidden.
 ///
 /// # Errors
 ///
-/// As [`topic`].
+/// A [`TextError`] when the description is too long, has too many lines or
+/// holds a forbidden character.
 pub fn description(input: &str) -> Result<Cow<'_, str>, TextError> {
-    name_like(input, 0, MAX_DESCRIPTION_CHARS)
+    let text = if input.contains('\r') {
+        let broken = input.replace("\r\n", "\n").replace('\r', "\n");
+        Cow::Owned(normalized(&broken).into_owned())
+    } else {
+        normalized(input)
+    };
+    let forbidden = |character: char| character != '\n' && is_forbidden_in_names(character);
+    checked(&text, forbidden, 0, MAX_DESCRIPTION_CHARS)?;
+    let lines = text.split('\n').count();
+    if lines > MAX_DESCRIPTION_LINES {
+        return Err(TextError::TooManyLines {
+            lines,
+            max: MAX_DESCRIPTION_LINES,
+        });
+    }
+    Ok(text)
 }
 
 /// The reason of an administrative request, `ClientFrame.reason`: at most
@@ -334,7 +366,7 @@ pub fn file_name(input: &str) -> Result<Cow<'_, str>, TextError> {
             .collect();
         Cow::Owned(cleaned.trim().to_owned())
     };
-    checked(&text, 1, MAX_FILE_NAME_CHARS)?;
+    checked(&text, is_forbidden_in_names, 1, MAX_FILE_NAME_CHARS)?;
     Ok(text)
 }
 

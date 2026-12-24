@@ -2072,9 +2072,9 @@ and the server name the same bits; the words a person reads for each bit are
 in the model of the crate. The name and the description of a party are saved
 with the button of the bar, with Enter in the name, and with Ctrl + Enter
 (Command + Enter on a Mac) in the description, where Enter is a new line.
-The rules are the server's (`parties_proto::text`): while it would refuse a
-text, one with a line break included, the bar says why and "Save changes" is
-off; nothing is cut and nothing put back. What was typed stays on another
+The rules are the server's (`parties_proto::text`), so a description may
+have up to 32 lines: while it would refuse a text, the bar says why and
+"Save changes" is off; nothing is cut and nothing put back. What was typed stays on another
 page, during a save, after a refusal and when somebody else changes the
 party; a field that was not touched follows the party. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed

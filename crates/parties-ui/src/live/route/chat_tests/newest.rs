@@ -1,6 +1,7 @@
 //! The way down to the newest message: what the user has not seen of the
 //! chat, and how they get there.
 
+use super::reading::read_marker;
 use super::*;
 use crate::model::Unseen;
 

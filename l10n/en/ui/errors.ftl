@@ -190,6 +190,10 @@ text-empty = There is nothing to send.
 # $most (Number) - how many it may have
 text-too-long = That is { $chars } characters; this party takes { $most } at most.
 
+# $lines (Number) - how many lines it has
+# $most (Number) - how many it may have
+text-too-many-lines = That is { $lines } lines; this party takes { $most } at most.
+
 text-forbidden = It has a character that is not allowed.
 text-not-an-emoji = That is not an emoji.
 text-not-a-media-type = The kind of the file is not one a party knows.

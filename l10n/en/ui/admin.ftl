@@ -187,7 +187,9 @@ profile-name-forbidden = The name has a character that is not allowed
 # $most (Number) - how many characters it may have
 profile-description-long = The description is too long: { $most } characters at most
 
-profile-description-lines = The description has to be on one line
+# $most (Number) - how many lines it may have
+profile-description-lines = The description is too long: { $most } lines at most
+
 profile-description-forbidden = The description has a character that is not allowed
 party-settings-back = Back to channels
 party-settings-hidden = You may not see this

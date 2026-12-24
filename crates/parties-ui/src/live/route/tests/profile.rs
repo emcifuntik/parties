@@ -2,7 +2,7 @@
 //! the fields, and what they show when somebody else changes the party.
 
 use super::*;
-use crate::model::{PartyAdmin, ProfileProblem};
+use crate::model::PartyAdmin;
 
 fn typed(view: &mut ViewState, name: &str, description: &str) {
     view.admin.profile.name = Some(name.to_owned());
@@ -57,19 +57,53 @@ fn what_the_party_would_refuse_is_not_sent_and_stays_as_typed() {
     let sources = night_shift();
     let mut view = on_party();
     let long = "x".repeat(PartyAdmin::DESCRIPTION_MAX + 60);
-    for (name, description) in [("  ", "Late hours"), ("Night Shift", &long)] {
+    let lines = vec!["x"; 33].join("\n");
+    for (name, description) in [
+        ("  ", "Late hours"),
+        ("Night Shift", &long),
+        ("Night Shift", &lines),
+    ] {
         typed(&mut view, name, description);
         assert!(save(&mut view, &sources).is_empty());
         let admin = shown(&sources, &view);
         assert_eq!((&*admin.name, &*admin.description), (name, description));
         assert!(matches!(admin.profile_change(), Some(Err(_))));
     }
-    typed(&mut view, "Night Shift", "Late\nhours");
-    assert!(save(&mut view, &sources).is_empty());
-    assert_eq!(
-        shown(&sources, &view).profile_change(),
-        Some(Err(ProfileProblem::DescriptionLines))
+}
+
+/// A party that is older than descriptions with several lines refuses one:
+/// it is told, and what was typed is still there to be changed.
+#[test]
+fn lines_are_sent_and_stay_when_an_older_party_refuses_them() {
+    let sources = night_shift();
+    let mut view = on_party();
+    typed(&mut view, "Night Shift", "Late hours\r\nBring tea\n");
+    let effects = save(&mut view, &sources);
+    match &request(&effects).request {
+        PartyRequest::UpdateServerSettings(update) => {
+            assert_eq!(update.description.as_deref(), Some("Late hours\nBring tea"));
+        }
+        other => panic!("an update of the settings was expected, not {other:?}"),
+    }
+    settle(
+        &mut view,
+        &sources,
+        Outcome::Request {
+            party: 1,
+            failed: msg::failed_save_party_profile().to_owned(),
+            then: Then::Nothing,
+            result: Err(RequestError::Invalid {
+                message: "description: the character U+000A at position 10 is not allowed"
+                    .to_owned(),
+            }),
+        },
+        NOW,
     );
+    pages_upkeep(&mut view, &sources);
+    assert_eq!(view.toasts.len(), 1, "the refusal is told");
+    let admin = shown(&sources, &view);
+    assert_eq!(admin.description, "Late hours\nBring tea");
+    assert!(matches!(admin.profile_change(), Some(Ok(_))));
 }
 
 #[test]

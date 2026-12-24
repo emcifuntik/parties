@@ -120,10 +120,34 @@ fn enter_saves_from_the_name_and_makes_a_line_in_the_description() {
     assert_eq!(admin.saved_profile.description, "Bring tea.");
 }
 
+/// The most lines a description may have, saved and still in its box, which
+/// scrolls.
+#[test]
+fn a_description_of_many_lines_is_saved_and_stays_in_its_box() {
+    let mut shell = overview();
+    let rest = ["party-profile-bar", "party-access"].map(|id| shell.bounds(id));
+    let field = shell.bounds("party-description-input");
+    let lines = vec!["Bring tea."; 32].join("\n");
+    typed(&mut shell, "Night Shift", &lines);
+    assert_eq!(
+        shell.text("party-profile-unsaved-summary"),
+        "A new description"
+    );
+    shell.click("party-profile-save");
+    assert!(at_rest(&mut shell));
+    let admin = admin(&shell);
+    assert_eq!(admin.description, lines);
+    assert_eq!(admin.saved_profile.description, lines);
+    assert_eq!(shell.bounds("party-description-input"), field);
+    let after = ["party-profile-bar", "party-access"].map(|id| shell.bounds(id));
+    assert_eq!(after, rest, "nothing moved");
+}
+
 #[test]
 fn what_the_party_would_refuse_cannot_be_saved_and_is_not_cut() {
     let mut shell = overview();
     let long = "x".repeat(PartyAdmin::DESCRIPTION_MAX + 10);
+    let lines = vec!["x"; 33].join("\n");
     let cases = [
         ("   ", SAVED, "A party needs a name"),
         (
@@ -133,8 +157,8 @@ fn what_the_party_would_refuse_cannot_be_saved_and_is_not_cut() {
         ),
         (
             "Night Shift",
-            "Two\nlines",
-            "The description has to be on one line",
+            &lines,
+            "The description is too long: 32 lines at most",
         ),
     ];
     for (name, description, said) in cases {

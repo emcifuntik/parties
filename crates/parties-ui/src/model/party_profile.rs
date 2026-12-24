@@ -10,7 +10,7 @@ use parties_proto::text::{TextError, description, server_name};
 use super::PartyAdmin;
 use crate::msg;
 
-/// The name of a party, and the line people see before they join.
+/// The name of a party, and what it says about itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PartyProfile {
     pub name: String,
@@ -29,8 +29,6 @@ pub struct ProfileChange {
 pub enum ProfileProblem {
     Name(TextError),
     Description(TextError),
-    /// The description has a line break: a party keeps it on one line.
-    DescriptionLines,
 }
 
 impl PartyProfile {
@@ -45,19 +43,12 @@ impl PartyProfile {
         };
         let text = typed.description.as_str();
         let description = match (text != self.description).then(|| description(text)) {
-            Some(Err(TextError::Forbidden { character, .. })) if is_line_break(character) => {
-                return Some(Err(ProfileProblem::DescriptionLines));
-            }
             Some(Err(error)) => return Some(Err(ProfileProblem::Description(error))),
             Some(Ok(text)) => Some(text.into_owned()).filter(|text| *text != self.description),
             None => None,
         };
         (name.is_some() || description.is_some()).then_some(Ok(ProfileChange { name, description }))
     }
-}
-
-const fn is_line_break(character: char) -> bool {
-    matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
 impl ProfileChange {
@@ -79,8 +70,10 @@ impl ProfileProblem {
             Self::Name(TextError::TooLong { max, .. }) => msg::profile_name_long(max),
             Self::Name(_) => msg::profile_name_forbidden().to_owned(),
             Self::Description(TextError::TooLong { max, .. }) => msg::profile_description_long(max),
+            Self::Description(TextError::TooManyLines { max, .. }) => {
+                msg::profile_description_lines(max)
+            }
             Self::Description(_) => msg::profile_description_forbidden().to_owned(),
-            Self::DescriptionLines => msg::profile_description_lines().to_owned(),
         }
     }
 }
@@ -123,6 +116,17 @@ mod tests {
         assert_eq!(change.name.as_deref(), Some("Day Shift"));
         assert_eq!(change.description, None);
         assert_eq!(change.summary(), "A new name");
+        // The breaks of a pasted text are line feeds there.
+        let change = saved
+            .changed_by(&profile("Night Shift", "Late hours\r\nBring tea\n"))
+            .expect("a change")
+            .expect("one the party takes");
+        assert_eq!(change.description.as_deref(), Some("Late hours\nBring tea"));
+        assert_eq!(
+            profile("Night Shift", "Late\nhours")
+                .changed_by(&profile("Night Shift", "Late\r\nhours")),
+            None
+        );
         // A description may be taken away.
         let change = saved
             .changed_by(&profile("Day Shift", ""))
@@ -156,8 +160,8 @@ mod tests {
             "The description is too long: 1024 characters at most"
         );
         assert_eq!(
-            said(profile("Night Shift", "Late\nhours")),
-            "The description has to be on one line"
+            said(profile("Night Shift", &vec!["x"; 33].join("\n"))),
+            "The description is too long: 32 lines at most"
         );
         assert_eq!(
             said(profile("Night Shift", "Late\u{202E}hours")),
