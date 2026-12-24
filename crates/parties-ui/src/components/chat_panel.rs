@@ -131,13 +131,14 @@ impl Component for ChatPanel {
         // the message being written, under the message for a reaction.
         if let Some(target) = emoji {
             let (width, height) = emoji_picker::SIZE;
-            let picker =
-                Stack::new()
-                    .size(width, height)
-                    .child(ctx.mount_keyed::<EmojiPickerView>(
-                        &format!("emoji-picker-{}", model.emoji_opening()),
-                        model.clone(),
-                    ));
+            let opening = model.emoji_opening();
+            let picker = Stack::new()
+                .id(format!("emoji-popup-{opening}"))
+                .size(width, height)
+                .child(ctx.mount_keyed::<EmojiPickerView>(
+                    &format!("emoji-picker-{opening}"),
+                    model.clone(),
+                ));
             let popup = match target {
                 EmojiTarget::Draft => hangs(
                     ctx,

@@ -6,10 +6,10 @@
 mod common;
 
 use common::Harness;
-use lurq::app::events::MouseButton;
+use lurq::{app::events::MouseButton, layout::quad::QuadContent};
 use parties_ui::{
     components::emoji_picker::cell_id,
-    fixtures::MESSAGE_SARA,
+    fixtures::{self, MESSAGE_SARA, Pictures},
     model::{ChatItem, EmojiPicker, Message, MessageId, ShellState},
 };
 
@@ -287,4 +287,58 @@ fn a_message_takes_any_emoji_as_a_reaction() {
     assert!(shell.exists(&chip));
     shell.click(&chip);
     assert_eq!(message(&shell, MESSAGE_SARA).reactions, before);
+}
+
+/// How large the text `needle`, which is drawn once, is: 1 at rest.
+fn scale(shell: &mut Harness, needle: &str) -> f32 {
+    let found: Vec<f32> = shell
+        .quads()
+        .iter()
+        .filter_map(|quad| match &quad.content {
+            QuadContent::Text { text, .. } if text.contains(needle) => Some(quad.transform.a),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{needle:?} is drawn once: {found:?}");
+    found[0]
+}
+
+/// A message of somebody else comes in.
+fn message_arrives(shell: &mut Harness) {
+    let mut now = state(shell);
+    let mut new = message(shell, MESSAGE_SARA);
+    new.id = MessageId(1_000_000);
+    now.chat.items.push(ChatItem::Message(Box::new(new)));
+    shell.model.apply(now);
+}
+
+#[test]
+fn what_is_open_over_the_chat_does_not_open_again_as_a_message_arrives() {
+    /// A text of what opens, and what a person does to open it.
+    type Opened = (&'static str, fn(&mut Harness));
+    let opened_by: [Opened; 3] = [
+        ("Smileys and emotion", |shell| shell.click("composer-emoji")),
+        ("Smileys and emotion", |shell| {
+            right_press(shell, "message-3");
+            shell.click("message-menu-react");
+        }),
+        ("Copy text", |shell| right_press(shell, "message-3")),
+    ];
+    for (needle, opens) in opened_by {
+        let mut shell = Harness::moving(fixtures::glass_shell(&Pictures::none()));
+        opens(&mut shell);
+        shell.pass();
+        shell.advance(16);
+        assert!(scale(&mut shell, needle) < 1.0, "{needle}: it opens");
+        shell.settle();
+        assert_eq!(scale(&mut shell, needle), 1.0);
+
+        message_arrives(&mut shell);
+        for _ in 0..6 {
+            shell.pass();
+            assert_eq!(scale(&mut shell, needle), 1.0, "{needle}: it stays open");
+            shell.advance(16);
+        }
+        assert!(shell.exists("message-1000000"), "the message is there");
+    }
 }

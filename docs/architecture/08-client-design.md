@@ -2029,6 +2029,49 @@ frame of copying each text into the draw list (a public type owns a `String`);
 shaping of newly visible text on the UI thread; and the native DX12 renderer
 uploading the whole glyph atlas on every change.
 
+lurq keeps every glyph it ever drew in one atlas for the whole application:
+a glyph is there once for each size and each quarter of a pixel it was drawn
+at, and once more, at twice the size or up to four times, for each view it
+moved in as that opened. Nothing leaves the atlas. It is 1024 pixels wide and
+gets twice as high when it is full, and lurq asks the card for textures of
+8192 at most, so the client 2.0.0-beta.2 ended when the atlas got to 16384
+rows. `parties-ui` wraps lurq's renderer (`window/renderer.rs`) for that:
+
+- **What the card holds is bounded.** An atlas of up to 4096 rows is drawn
+  from as it is. From a higher one the glyphs of the frame are copied onto a
+  sheet of ours (`window/glyph_sheet.rs`), 2048 wide and as high as the frame
+  needs, `MAX_SHEET_HEIGHT` = 8192 at most. A sheet that is full begins again
+  with the glyphs of the frame, so what is not drawn any more leaves it. A
+  frame whose glyphs fill the highest sheet goes without the rest of them.
+- **An error of the card ends no window.** lurq answers a validation error of
+  wgpu with a panic, which on its render thread ends the program. The wrapper
+  catches it, puts it into the log, and says that the renderer is lost; lurq
+  then makes another, for every window, as after an update of the driver.
+  After `MAX_FAILED_FRAMES` = 5 failures, each less than
+  `FAILURE_FORGOTTEN` = 30 s after the one before it, the panic goes on. The
+  count is one for the main window and its pop-outs, and a good frame does
+  not begin it anew: a pop-out that never draws would otherwise take the
+  renderer of the main window every second for good. Whoever asked for a
+  picture of a frame that failed is told so.
+- **Less goes into the atlas.** lurq knows the content of a popup again by
+  its id, and the emoji picker had none. So whatever rendered the chat panel,
+  the turn of a page or a message that arrived, played the opening of the
+  picker again, with all the emoji of the page at twice their size. A fresh
+  client got to 16384 rows by turning each page once at a scale of 2; now the
+  same takes 4096 at most, nearly all of it for the one opening.
+
+lurq's own atlas in memory still grows, 4 MiB for each 1024 rows, by what the
+user has seen in every size. To bound it lurq has to let go of glyphs.
+
+An emoji of Windows is a pile of coloured outlines, which `swash` puts
+together. Its picture began a row above the lowest pixels, so nearly every
+emoji lacked its lowest row, and some their right column. The workspace
+builds a copy of swash 0.2.10 with that one place corrected (`vendor/swash`,
+selected in the root `Cargo.toml`). It goes with the first release of swash
+that has the correction
+([pull request 153](https://github.com/dfrg/swash/pull/153), open as of
+2026-12-24).
+
 Pictures on the graphics card are drawn through `CardFrames`, pictures in
 memory through `StreamingImage` (section 6.4).
 
