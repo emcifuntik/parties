@@ -299,3 +299,44 @@ async fn a_client_that_cannot_capture_sound_says_so_and_shares_nothing() {
     assert!(stream_of(&jonas.state(), mila_id, StreamSource::Music).is_none());
     stage.stop().await;
 }
+
+/// The party tells the tracks of every room a member can see, so the note
+/// of who shares music stands under a room the user is not in as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_shares_music_is_told_to_members_outside_the_room() {
+    let _alone = ALONE.lock().await;
+    let (stage, _sound, _speakers) = stage(161).await;
+    let (mila, jonas) = (&stage.mila, &stage.jonas);
+    let mila_id = mila.state().me.user;
+    let shares = |state: &parties_ui::model::ShellState| {
+        let mut rooms = state.voice_rooms.iter();
+        rooms.any(|room| room.shares_music(mila_id))
+    };
+
+    jonas.dispatch(Command::LeaveRoom);
+    jonas
+        .until("Jonas outside the room", |state| state.me.room.is_none())
+        .await;
+    assert!(!shares(&jonas.state()));
+
+    mila.dispatch(Command::ChooseShare(StreamSource::Music));
+    mila.until("what plays sound", |state| {
+        state
+            .music_menu
+            .as_ref()
+            .is_some_and(|menu| menu.chosen().is_some())
+    })
+    .await;
+    mila.dispatch(Command::StartMusic);
+    let told = jonas
+        .until("the music of a room he is not in", shares)
+        .await;
+    // He hears none of it: there is nothing for him to turn down.
+    assert!(told.music_heard.is_empty());
+
+    mila.dispatch(Command::ChooseShare(StreamSource::Music));
+    jonas
+        .until("no music any more", |state| !shares(state))
+        .await;
+    stage.stop().await;
+}

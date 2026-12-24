@@ -13,7 +13,7 @@ use std::{
 
 use common::{
     Harness,
-    audit::{Node, is_in, name, nodes},
+    audit::{Node, is_in, name, nodes, takes_a_value},
     screens::{LAYERS, Screen, screens, state_of},
     tree_for,
 };
@@ -132,7 +132,7 @@ impl<'a> Listener<'a> {
                 // itself, which the test asks of it.
                 (inside
                     && !node.dropped
-                    && !matches!(node.tag.as_str(), "Slider" | "TextInput")
+                    && !takes_a_value(&seen, index)
                     && !clicked.contains(&(x.to_bits(), y.to_bits()))
                     && self.layer.is_none_or(|layer| is_in(&seen, index, layer)))
                 .then(|| ((x, y), name(&seen, index)))

@@ -52,7 +52,7 @@ use crate::{
         Animated, Surface, TextRole, Tokens,
         metrics::{PANEL_GAP, TITLE_BAR_HEIGHT},
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::{paragraph, text},
+        typography::{figures, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -659,7 +659,7 @@ fn link_state(tokens: &Tokens, party: &PartyCard) -> Row {
                         .id(format!("party-state-{}", party.id.0)),
                 )
                 .child(
-                    text(TextRole::Caption, tokens.text_muted, &detail)
+                    figures(text(TextRole::Caption, tokens.text_muted, &detail))
                         .id(format!("party-detail-{}", party.id.0)),
                 ),
         )

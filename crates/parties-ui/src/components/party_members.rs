@@ -7,14 +7,15 @@ use lurq::{
     components::{Button, Column, Placement, Rect, Row, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{Element, color::Color, padding::Padding},
+    node::{Element, padding::Padding},
 };
 
 use super::{
-    avatar::{AvatarLook, avatar},
     control::{Grouped, Named, Role, Said, control, hangs},
     icon::{Icon, icon},
-    icon_button, menu_below,
+    icon_button,
+    member_name::member_name,
+    menu_below,
     party_settings::{Tall, filter_chip, role_badge},
     surface::{FILL, glass, glass_fitted, surfaced},
 };
@@ -336,55 +337,15 @@ fn member_row(
     keys: bool,
 ) -> Column {
     let offline = row.presence == Presence::Offline;
-    let (name_color, text_color): (Color, Color) = if offline {
-        (tokens.text_secondary, tokens.text_muted)
+    let text_color = if offline {
+        tokens.text_muted
     } else {
-        (tokens.text, tokens.text_body)
+        tokens.text_body
     };
     let id = row.user.0;
 
     let narrow = tokens.fit.narrow;
-    // The name gives way to what stands beside it and ends in an
-    // ellipsis; "you" and the mark of a mute keep their width.
-    let mut name = Row::new()
-        .spacing(10.0)
-        .align_items(Alignment::Center)
-        .child(text(TextRole::Label, name_color, &row.name).id(format!("member-row-{id}-name")));
-    if row.is_self {
-        name = name.child(fixed(
-            TextRole::Caption,
-            tokens.text_muted,
-            msg::common_you(),
-        ));
-    }
-    if row.server_muted {
-        name = name.child(Row::new().id(format!("member-row-{id}-muted")).child(icon(
-            Icon::MicOff,
-            14.0,
-            tokens.danger_icon,
-        )));
-    }
-    let who = Row::new()
-        .spacing(10.0)
-        .align_items(Alignment::Center)
-        .child(avatar(
-            tokens,
-            &row.avatar,
-            AvatarLook::plain(28.0)
-                .presence(row.presence)
-                .dimmed(offline),
-        ));
-    let who = if narrow {
-        who.flex(1.0).child(
-            Column::new()
-                .flex(1.0)
-                .spacing(1.0)
-                .child(name.width(FILL))
-                .child(text(TextRole::Caption, tokens.text_muted, &row.joined)),
-        )
-    } else {
-        who.flex(MEMBER_FLEX).child(name.flex(1.0))
-    };
+    let who = member_name(tokens, row, narrow).flex(if narrow { 1.0 } else { MEMBER_FLEX });
 
     let role: Element = match roles.get(row.role) {
         Some(role) => role_badge(tokens, role, offline).into(),

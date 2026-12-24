@@ -1,49 +1,52 @@
 //! The card of a member: who they are in this party, their volume for the
 //! user, and what a moderator can do to them.
 //!
-//! It opens from a row of the members panel and stands next to the panel,
-//! at the top of the stage, in a layer of the shell. A press outside it
-//! closes it and does nothing else, as with a menu. It is not a lurq popup:
-//! a picture inside a popup was not drawn when this was built (lurq 0.61).
+//! It opens from every place a member is drawn and stands beside it, in a
+//! layer of the shell ([`super::card_place`]). A press outside it, of
+//! either button, closes it and does nothing else, as with a menu. It is
+//! not a lurq popup: a picture inside a popup was not drawn when this was
+//! built (lurq 0.61).
 //! A card that a key opened takes the keyboard as a dialog does, and gives
 //! it back to the row it was opened from.
 
 use std::sync::{Mutex, PoisonError};
 
 use lurq::{
-    app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Button, Column, Modal, Rect, Row, Spacer, Stack},
+    app::{
+        component::Component,
+        ctx::Ctx,
+        events::{MouseButton, MouseEvent},
+    },
+    components::{Button, Column, Modal, Rect, Row, Spacer, Stack, Text},
     layout::{Alignment, layout_kind::Justify},
     node::{Element, padding::Padding},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    card_place::place,
     control::{Grouped, Named, Said, control, entered_by_keys},
     icon::{Icon, icon},
     icon_button, layer_host,
+    music_menu::{SOUND_GAP, TILE_BUTTON, mute_button, volume_slider, volume_value},
     party_settings::{Tall, role_color},
-    settings_voice::slider,
+    slider::slider,
     surface::{FILL, glass, surfaced},
     tokens,
 };
 use crate::{
     commands::{AdminCommand, Command},
-    model::{MemberKey, Presence, ProfileCard, Role},
+    model::{MemberKey, Presence, ProfileCard, Role, UserId},
     msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
-        metrics::{PANEL_GAP, SIDE_PANEL_WIDTH, TITLE_BAR_HEIGHT},
-        typography::text,
+        metrics::TITLE_BAR_HEIGHT,
+        typography::{figures, text},
     },
-    view_model::ShellModel,
+    view_model::{CardOrigin, ShellModel},
 };
 
 pub(crate) const WIDTH: f32 = 310.0;
-/// Space between the card and the members panel, and between the title bar
-/// and the card.
-const GAP: f32 = 9.0;
-const TOP: f32 = 69.0;
 const PADDING: f32 = 16.0;
 /// Side of the picture at the top of the card.
 const PICTURE: f32 = 64.0;
@@ -52,6 +55,10 @@ const FACT: f32 = 26.0;
 /// Width of the names of the facts.
 const FACT_NAME: f32 = 101.0;
 const BUTTON: f32 = 36.0;
+/// Between two buttons, one beside the other or one over the other.
+const BUTTON_GAP: f32 = 8.0;
+/// The line over a slider: what it sets, and the value.
+const VOLUME_LINE: f32 = 20.0;
 
 /// A hairline with the space above and below it.
 fn rule(tall: Tall, tokens: &Tokens, above: f32, below: f32) -> Tall {
@@ -100,10 +107,134 @@ fn action(tokens: &Tokens, id: &'static str, glyph: Icon, label: &str, danger: b
     }
 }
 
+/// What a slider of the card sets, and at the right the value it is at.
+fn volume_line(tokens: &Tokens, name: &str, value: Text) -> Row {
+    Row::new()
+        .width(FILL)
+        .height(VOLUME_LINE)
+        .align_items(Alignment::Center)
+        .child(text(TextRole::Label, tokens.text, name))
+        .child(Spacer::new().flex(1.0))
+        .child(value)
+}
+
+/// How the user hears the music of `user`, while they share some: a volume
+/// and a mute of its own, apart from those of the voice.
+fn music(content: Tall, tokens: &Tokens, model: &ShellModel, user: UserId) -> Tall {
+    let heard = model.music_heard(user);
+    content
+        .gap(15.0)
+        .push(
+            volume_line(
+                tokens,
+                msg::member_music_volume(),
+                volume_value(tokens, &heard).id("profile-card-music-value"),
+            ),
+            VOLUME_LINE,
+        )
+        .gap(6.0)
+        .push(
+            Row::new()
+                .width(FILL)
+                .height(TILE_BUTTON)
+                .spacing(SOUND_GAP)
+                .align_items(Alignment::Center)
+                .child(mute_button(
+                    tokens,
+                    model,
+                    "profile-card-music-mute",
+                    &heard,
+                ))
+                .child(Row::new().flex(1.0).child(volume_slider(
+                    tokens,
+                    model,
+                    "profile-card-music",
+                    user,
+                ))),
+            TILE_BUTTON,
+        )
+}
+
+/// What the user may do to `card.user`, and its height: the mute over the
+/// whole width, under it what sends them away, in equal parts. What they
+/// may not do leaves no hole.
+fn moderation(tokens: &Tokens, model: &ShellModel, card: &ProfileCard) -> (Column, f32) {
+    let (user, actions, server_muted) = (card.user, card.actions, card.server_muted);
+    let mut lines: Vec<Element> = Vec::new();
+    if actions.mute {
+        let label = if server_muted {
+            msg::member_unmute()
+        } else {
+            msg::member_server_mute()
+        };
+        let mute = action(
+            tokens,
+            "profile-card-server-mute",
+            Icon::MicOff,
+            label,
+            false,
+        )
+        .width(FILL)
+        .on_click(model.admin(AdminCommand::SetServerMute(user, !server_muted)));
+        lines.push(mute.into());
+    }
+    let removals = [
+        (
+            actions.kick,
+            action(
+                tokens,
+                "profile-card-kick",
+                Icon::Kick,
+                msg::member_kick(),
+                true,
+            )
+            .on_click(model.admin(AdminCommand::KickMember(user))),
+        ),
+        (
+            actions.ban,
+            action(
+                tokens,
+                "profile-card-ban",
+                Icon::Ban,
+                msg::member_ban(),
+                true,
+            )
+            .on_click(model.admin(AdminCommand::BanMember(user))),
+        ),
+    ];
+    if actions.kick || actions.ban {
+        let mut line = Row::new().width(FILL).height(BUTTON).spacing(BUTTON_GAP);
+        for (_, removal) in removals.into_iter().filter(|(may, _)| *may) {
+            line = line.child(removal.flex(1.0));
+        }
+        lines.push(line.into());
+    }
+    let count = lines.len() as f32;
+    let height = count * BUTTON + (count - 1.0).max(0.0) * BUTTON_GAP;
+    let mut buttons = Column::new()
+        .width(FILL)
+        .height(height)
+        .spacing(BUTTON_GAP)
+        .arrows();
+    for line in lines {
+        buttons = buttons.child(line);
+    }
+    (buttons, height)
+}
+
+/// How the card on show was opened.
+#[derive(Clone, Copy)]
+struct Opened {
+    user: UserId,
+    /// By a key: the card takes the keyboard.
+    by_key: bool,
+    origin: Option<CardOrigin>,
+}
+
 /// The layer the card lies in. The shell mounts it while a card is open.
 pub(crate) struct ProfileCardLayer {
-    /// Whether a key opened the card on show; `None` while none is.
-    by_key: Mutex<Option<bool>>,
+    /// `None` while no card is open.
+    opened: Mutex<Option<Opened>>,
 }
 
 impl Component for ProfileCardLayer {
@@ -111,32 +242,39 @@ impl Component for ProfileCardLayer {
 
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
-            by_key: Mutex::new(None),
+            opened: Mutex::new(None),
         }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let model = ctx.props::<ShellModel>().clone();
-        let mut by_key = self.by_key.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(open) = model.profile_card() else {
-            *by_key = None;
+            *opened = None;
             // Closed: the card that was open leaves from the host.
             return layer_host(None);
         };
-        let by_key = *by_key.get_or_insert_with(|| model.pressed_by_key());
+        let Opened { by_key, origin, .. } = match *opened {
+            Some(shown) if shown.user == open.user => shown,
+            _ => *opened.insert(Opened {
+                user: open.user,
+                by_key: model.pressed_by_key(),
+                origin: model.take_card_origin(open.user),
+            }),
+        };
         let motion = tokens.motion;
         let roles = model.party_admin().roles;
         let role = open.role.and_then(|role| roles.get(role));
         let (content, height) = card(&tokens, &model, &open, role);
-        // Next to the members panel, or at the edge when the panel is hidden.
-        let width = ctx.window().logical_width();
-        let panel = if model.members_panel_open() {
-            SIDE_PANEL_WIDTH
-        } else {
-            0.0
-        };
-        let x = (width - PANEL_GAP - panel - GAP - WIDTH).max(0.0);
+        let window = ctx.window();
+        let (x, y) = place(
+            origin,
+            (window.logical_width(), window.logical_height()),
+            model.members_panel_open(),
+            (WIDTH, height),
+        );
+        let outside = model.clone();
         let layer = Stack::new()
             .id("profile-card-layer")
             .absolute(0.0, 0.0, FILL, FILL)
@@ -146,13 +284,19 @@ impl Component for ProfileCardLayer {
                 Rect::new(FILL, FILL)
                     .id("profile-card-outside")
                     .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
-                    .on_click(model.command(Command::CloseMenus)),
+                    .on_click(model.command(Command::CloseMenus))
+                    .on_mouse_down(move |event: MouseEvent| {
+                        if event.button == MouseButton::Right {
+                            outside.pressed(&event);
+                            outside.dispatch(Command::CloseMenus);
+                        }
+                    }),
             )
             .child(
                 content
                     // The card of another member comes in anew.
                     .key(format!("profile-card-{}", open.user.0))
-                    .absolute(x, TITLE_BAR_HEIGHT + TOP, WIDTH, height)
+                    .absolute(x, y, WIDTH, height)
                     .entering(motion, Enter::MenuBelow)
                     .leaving(motion, Exit::Fade)
                     // A press inside the card is not a press outside it.
@@ -327,21 +471,17 @@ fn card(
         ));
         content = rule(content, tokens, 9.0, 14.0)
             .push(
-                Row::new()
-                    .width(FILL)
-                    .height(20.0)
-                    .align_items(Alignment::Center)
-                    .child(text(TextRole::Label, tokens.text, msg::member_volume()))
-                    .child(Spacer::new().flex(1.0))
-                    .child(
-                        text(
-                            TextRole::Caption,
-                            tokens.text_muted,
-                            &format!("{}%", card.volume),
-                        )
-                        .id("profile-card-volume-value"),
-                    ),
-                20.0,
+                volume_line(
+                    tokens,
+                    msg::member_volume(),
+                    figures(text(
+                        TextRole::Caption,
+                        tokens.text_muted,
+                        &msg::common_percent(card.volume),
+                    ))
+                    .id("profile-card-volume-value"),
+                ),
+                VOLUME_LINE,
             )
             .gap(6.0)
             .push(
@@ -355,54 +495,16 @@ fn card(
             )
             .gap(15.0)
             .push(if muted { mute.class("on") } else { mute }, BUTTON);
+        if model.hears_music_of(user) {
+            content = music(content, tokens, model, user);
+        }
     }
 
     // Only what the user may do to this member: nothing to the owner or to
     // anybody of the same rank or higher.
     let actions = card.actions;
     if actions.moderates() && !card.is_self {
-        let server_muted = card.server_muted;
-        let mut buttons = Row::new().width(FILL).height(BUTTON).spacing(8.0).arrows();
-        if actions.mute {
-            buttons = buttons.child(
-                action(
-                    tokens,
-                    "profile-card-server-mute",
-                    Icon::MicOff,
-                    if server_muted {
-                        msg::member_unmute()
-                    } else {
-                        msg::member_server_mute()
-                    },
-                    false,
-                )
-                .on_click(model.admin(AdminCommand::SetServerMute(user, !server_muted))),
-            );
-        }
-        if actions.kick {
-            buttons = buttons.child(
-                action(
-                    tokens,
-                    "profile-card-kick",
-                    Icon::Kick,
-                    msg::member_kick(),
-                    true,
-                )
-                .on_click(model.admin(AdminCommand::KickMember(user))),
-            );
-        }
-        if actions.ban {
-            buttons = buttons.child(
-                action(
-                    tokens,
-                    "profile-card-ban",
-                    Icon::Ban,
-                    msg::member_ban(),
-                    true,
-                )
-                .on_click(model.admin(AdminCommand::BanMember(user))),
-            );
-        }
+        let (buttons, buttons_height) = moderation(tokens, model, card);
         content = rule(content, tokens, 15.0, 14.0)
             .push(
                 Row::new()
@@ -416,7 +518,7 @@ fn card(
                 16.0,
             )
             .gap(7.0)
-            .push(buttons, BUTTON);
+            .push(buttons, buttons_height);
     }
 
     let (column, height) = content.finish();

@@ -123,8 +123,6 @@ impl Component for Settings {
             .max_width(PAGE_MOST)
             .padding_custom(Padding::new().right(PANEL_GAP).bottom(PANEL_GAP))
             .spacing(PANEL_GAP)
-            // The shadow of the last card reaches past the end of the column.
-            .overflow_visible()
             .child(page_header(&tokens, page, page.summary()));
         match page {
             SettingsPage::VoiceAndAudio => {
@@ -145,9 +143,9 @@ impl Component for Settings {
                 ];
                 content = content.child(lights_card(&tokens, &model));
                 if beside {
-                    let mut row = Row::new().width(FILL).spacing(PANEL_GAP).overflow_visible();
+                    let mut row = Row::new().width(FILL).spacing(PANEL_GAP);
                     for card in cards {
-                        row = row.child(Column::new().flex(1.0).overflow_visible().child(card));
+                        row = row.child(Column::new().flex(1.0).child(card));
                     }
                     content = content.child(row);
                 } else {

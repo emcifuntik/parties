@@ -18,8 +18,7 @@
 //! touched by it.
 
 use lurq::{
-    components::{Button, Column, Rect, Row, Slider, Spacer, Stack, Text},
-    core::Signal,
+    components::{Button, Column, Rect, Row, Spacer, Stack, Text},
     layout::{Alignment, layout_kind::Justify},
     node::{Element, color::Color},
 };
@@ -29,6 +28,7 @@ use super::{
     icon::{Icon, icon},
     list_popup::opens_list,
     settings::{card, switch},
+    slider::{SLIDER, slider},
     split,
     surface::{FILL, surfaced},
 };
@@ -39,7 +39,7 @@ use crate::{
     theme::{
         Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_CONTROL,
-        typography::{paragraph, text},
+        typography::{figures, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -54,8 +54,6 @@ const FIELD: f32 = 42.0;
 /// The level meter: its bars and its height.
 const METER_BARS: usize = 40;
 const METER_HEIGHT: f32 = 44.0;
-/// Height of a slider's row; the thumb is as tall.
-const SLIDER: f32 = 16.0;
 /// Height of an input mode card.
 const MODE_CARD: f32 = 70.0;
 /// Height of a row with a switch: two lines of text.
@@ -179,39 +177,6 @@ fn unavailable(part: Column) -> Column {
         .class("inert")
         .inert(true)
         .pointer_events_none()
-}
-
-/// A slider over `value` from `min` to `max`, called `name`. The arrows
-/// move it, Home and End go to its ends.
-pub(crate) fn slider(
-    tokens: &Tokens,
-    (id, name): (&'static str, &str),
-    value: Signal<i32>,
-    (min, max): (i32, i32),
-) -> Row {
-    let (track, fill, thumb) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
-    Row::new()
-        .id(id)
-        .width(FILL)
-        .height(SLIDER)
-        .align_items(Alignment::Center)
-        .child(
-            Slider::new(value)
-                .range(min, max)
-                .tab_index(0)
-                .id(format!("{id}-slider"))
-                .called(name)
-                .ringed_apart(tokens.focus_ring)
-                .track(move |part| part.height(3.0).rounded(1.5).background(track))
-                .fill(move |part| part.height(3.0).rounded(1.5).background(fill))
-                .thumb(move |part| {
-                    part.size(SLIDER, SLIDER)
-                        .rounded(SLIDER / 2.0)
-                        .background(thumb)
-                })
-                .width(FILL)
-                .height(SLIDER),
-        )
 }
 
 /// The microphone level as bars. The bars under the sensitivity are dim:
@@ -382,11 +347,11 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
     } else {
         Spacer::new().into()
     };
-    let sensitivity = text(
+    let sensitivity = figures(text(
         TextRole::Caption,
         tokens.text_muted,
         &msg::common_decibels(voice.sensitivity_db),
-    )
+    ))
     .id("voice-sensitivity-value");
 
     let device = if voice.no_microphone {
@@ -537,11 +502,11 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
 
 /// "Output": what the user hears through, and how loud.
 fn output_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Stack {
-    let volume = text(
+    let volume = figures(text(
         TextRole::Caption,
         tokens.text_muted,
         &format!("{}%", voice.output_volume),
-    )
+    ))
     .id("voice-output-volume-value");
     card(
         tokens,

@@ -127,9 +127,12 @@ The "effective for…" checker matters: the most common support question with
 Discord-style permissions is "why can't this person do that". The resolver
 returns its decision trace, so the UI can answer directly.
 
-Everyday moderation is also reachable in place: the context menu on a member
-(mute, move, timeout, kick, ban, roles) and on a message (delete, pin), each
-shown only when permitted.
+Everyday moderation is also reachable in place: on a member and on a message
+(delete, pin), each shown only when permitted. The right button on a member
+opens their card wherever the window draws them
+([08](08-client-design.md) section 6.2), with server mute, kick and ban; the
+menu of their row in the Members section has their roles and their name in
+the party as well. Moving somebody and a timeout are not in the client yet.
 
 On iOS the same sections exist in a stacked layout. Role reordering and
 overwrite editing are included; nothing is desktop-only by design.

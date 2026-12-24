@@ -81,12 +81,21 @@ pub(crate) fn stop(tokens: &Tokens) -> Button {
     ringed_stop(tokens.focus_ring)
 }
 
+/// A [`stop`] that is a bare line of text: its ring stands around the words
+/// and not on them.
+pub(crate) fn edgeless_stop(tokens: &Tokens) -> Button {
+    bare_stop().ringed_apart(tokens.focus_ring)
+}
+
 fn ringed_stop(ring: Color) -> Button {
+    bare_stop().ringed(ring)
+}
+
+fn bare_stop() -> Button {
     Button::empty()
         .align_items(Alignment::Start)
         .tab_index(0)
         .focus_on_press(false)
-        .ringed(ring)
 }
 
 /// What is laid out as a [`control`] and is none: a field that only shows
@@ -427,7 +436,7 @@ macro_rules! has_menu {
     )*};
 }
 
-has_menu!(Button, Column, Stack);
+has_menu!(Button, Column, Row, Stack);
 
 /// A control that can do nothing now.
 pub(crate) trait Off {
