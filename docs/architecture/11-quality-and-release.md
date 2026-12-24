@@ -554,7 +554,9 @@ made on: enough to try the client, and no release.
 download, `Parties-<version>-macos-<arm64|x86_64>.dmg`, with the bundle beside
 a link to the Applications folder, and the bill of materials next to it. The
 same file is the package of the update feed, so that one signature and one
-notarisation serve both. The image of the
+notarisation serve both. When something of the system holds the new image
+(`hdiutil` ends with "Resource busy", as it did at GitHub on 2026-12-24), it is
+tried again up to five times within a minute. The image of the
 client was 19 MB (2026-12-22). With an identity it is signed as well, and with
 `--notarise-with <PROFILE>` Apple looks at it and its ticket is stapled to it.
 The profile is made once with `xcrun notarytool store-credentials`, so no

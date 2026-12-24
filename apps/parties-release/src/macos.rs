@@ -37,6 +37,7 @@ use parties_update::mac::{APP, EXECUTABLE, image_identifier};
 use crate::licences::{self, NOTICES_FILE, Papers, Product};
 use crate::{ReleaseError, file, made_for, source_root};
 
+mod busy;
 mod client;
 mod signature;
 
@@ -181,11 +182,13 @@ fn write_image(app: &Path, shown: &Path, image: &Path) -> Result<(), ReleaseErro
         let link = shown.join("Applications");
         std::os::unix::fs::symlink("/Applications", &link).map_err(file(&link))?;
     }
-    run(Command::new("/usr/bin/hdiutil")
+    let mut create = Command::new("/usr/bin/hdiutil");
+    create
         .args(["create", "-ov", "-volname", "Parties", "-fs", "HFS+"])
         .args(["-format", "ULMO", "-srcfolder"])
         .arg(shown)
-        .arg(image))?;
+        .arg(image);
+    busy::patiently(|| run(&mut create), std::thread::sleep)?;
     Ok(())
 }
 
