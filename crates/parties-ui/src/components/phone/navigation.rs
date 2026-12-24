@@ -516,6 +516,7 @@ impl Navigation {
             return;
         }
         let party = before.and_then(|before| before.party);
+        let has_come = before.is_some() && party.is_none() && shown.party.is_some();
         if party != shown.party {
             self.leave_pages_of_a_party(shown.party.is_none());
         }
@@ -523,7 +524,7 @@ impl Navigation {
         if let Some(place) = places::follow(place, party, &shown) {
             self.to_root(place.tab());
             self.show(place);
-        } else if before.is_some() && party.is_none() && place.waits_for_a_party() {
+        } else if has_come && place.waits_for_a_party() {
             // The page in front was filled where it is; the party has its own
             // page all the same.
             self.to_root(Tab::Parties);
