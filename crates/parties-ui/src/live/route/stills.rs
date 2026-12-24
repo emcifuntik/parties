@@ -24,6 +24,7 @@ use super::super::source::Sources;
 use super::super::view::ViewState;
 use super::front;
 use super::video::room_in_view;
+use crate::model::STRIP_TILES_FROM;
 
 /// The streams whose still the window draws right now, at most
 /// [`MAX_SHOWN_STILLS`]. None while nobody can see them: on another view, in
@@ -53,7 +54,7 @@ pub fn wanted_stills(view: &ViewState, sources: &Sources) -> Vec<StreamKey> {
     let covered = view
         .stream
         .is_some_and(|shown| shown.fullscreen && !shown.popped_out);
-    if covered || (in_the_strip && tiles.len() < 2) {
+    if covered || (in_the_strip && tiles.len() < STRIP_TILES_FROM) {
         return Vec::new();
     }
     tiles

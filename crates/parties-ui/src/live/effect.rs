@@ -16,8 +16,10 @@ use super::authenticator::AuthenticatorError;
 use super::source::SessionKey;
 use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop};
 
+mod answer;
 mod chat;
 
+pub use self::answer::{Answer, Then};
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
 
 /// Something outside the view state that a command asks for.
@@ -447,38 +449,6 @@ pub enum PartyRequest {
     CreateJoinCode(v2::CreateJoinCode),
     RevokeJoinCode(v2::RevokeJoinCode),
     FetchServerStats(v2::FetchServerStats),
-}
-
-/// What a request returned.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Answer {
-    /// Nothing the window reads: what changed arrives as an event.
-    Done,
-    Channel(v2::Channel),
-    Role(v2::Role),
-    JoinCode(v2::CreateJoinCodeResult),
-    Stats(v2::FetchServerStatsResult),
-}
-
-/// What the window does once a request has been answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Then {
-    /// Nothing on success; a notice when it was refused.
-    Nothing,
-    /// Show the new join code in the dialog of the party menu.
-    ShowCodeInPrompt,
-    /// Show the new join code in the panel of the Join codes page.
-    ShowCodeOnPage,
-    /// Put the new role into the role editor.
-    EditNewRole,
-    /// Put the new channel into the editor of the Channels page.
-    NewChannel,
-    /// Keep the statistics for Overview.
-    KeepStats,
-    /// Fetch the list again: the request changed a row of it.
-    Refetch(PageKind),
-    /// The user's nickname in the party changed: keep it on the record.
-    KeepNickname(Option<String>),
 }
 
 /// The lists of the party settings that a bulk request fills.

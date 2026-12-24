@@ -275,12 +275,10 @@ Only the view changes: how far the strip is scrolled, what is under the pointer,
 
 ## What the engine has to be asked
 
-`wanted_stills` in `live/route/video.rs` asks for no still while a stream is on show, and never for the one that is watched. With
-the strip it has to: **while a stream is on show and the room has two picture streams or more, it asks for the stills of
-all picture streams of others, the watched one included**, within the bound it has (32). With one stream, in full screen, and
-when the window is hidden, it asks for none, as today. Its test
-(`stills_are_wanted_for_the_tiles_of_others_and_only_while_they_are_drawn`) and the paragraph on stills in document 08 say the old rule
-and change with it. So does what document 08 says of the strip and of the tiles as stops of the keyboard.
+`wanted_stills` in `live/route/stills.rs` names the streams whose stills the engine fetches. **While a stream is on show and the
+room has two picture streams or more, it asks for the stills of all picture streams of others, the watched one included**,
+within its bound (32). With one stream, in full screen, and when the window is hidden, it asks for none. While no stream is on
+show it asks for those of the tiles of the room, as before the strip. The paragraph on stills in document 08 says the same.
 
 The stills of your own streams are not asked for and not fetched: the engine keeps the last one it made of each share in the row of
 that stream (`VideoStream::preview`), also when it did not reach the server.

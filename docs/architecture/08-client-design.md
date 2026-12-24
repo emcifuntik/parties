@@ -2074,9 +2074,12 @@ with the button of the bar, with Enter in the name, and with Ctrl + Enter
 (Command + Enter on a Mac) in the description, where Enter is a new line.
 The rules are the server's (`parties_proto::text`), so a description may
 have up to 32 lines: while it would refuse a text, the bar says why and
-"Save changes" is off; nothing is cut and nothing put back. What was typed stays on another
-page, during a save, after a refusal and when somebody else changes the
-party; a field that was not touched follows the party. lurq's own slider and text input serve
+"Save changes" is off; nothing is cut and nothing put back. What was typed
+stays on another page, during a save, after a refusal and when somebody else
+changes the party; a field that was not touched follows the party. One save
+of the profile, or of a role, is under way at a time (`live::view::Saving`):
+until the party has answered and what it changed is here, or the save has
+failed, a second one is not sent, and no text is taken for saved. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed
 from rows and rectangles. The button in the header of a party opens its menu (a join
 code shown once, the settings, the address, and for a member the way out),
@@ -2504,7 +2507,8 @@ has four parts, three of them pure:
   the end is in view. It counts the messages of others since the end was
   last in view (`Unseen`, up to 99): not the user's own, not the notices of
   the party, not what was deleted meanwhile. Where the window does not reach
-  them, nobody has counted them, and the button has a dot. A press
+  them, nobody has counted them, and the button has a dot, unless the
+  newest is the user's own, written on another device. A press
   (`Command::ShowNewestMessages`) goes to the end and gives the keyboard to
   the composer. Newest messages the window lacks are fetched first, and the
   list stays where it is until they are there; if they do not come, a notice
@@ -2861,7 +2865,10 @@ has four parts, three of them pure:
   still the others are sent, not the capture: a second live picture would
   be read back from the graphics card for it. The tiles of streams are 206 px
   wide and 116 px high, and people give way down to 176; what does not fit is scrolled to
-  with the wheel, the arrows over the ends, and the keyboard. By itself the
+  with the wheel, the arrows over the ends, and the keyboard. The press that
+  reaches an end takes its arrow away; the place of the arrow takes the
+  presses that follow for half a second (`ARROW_LINGER`) or until the pointer
+  leaves it, so a double press puts no stream on show. By itself the
   strip scrolls only to a stream that comes on show.
 - **A camera next to a screen is a picture in a corner of it.** When the
   member whose screen is on show has a camera on, the camera is a small

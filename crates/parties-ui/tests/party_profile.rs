@@ -143,6 +143,20 @@ fn a_description_of_many_lines_is_saved_and_stays_in_its_box() {
     assert_eq!(after, rest, "nothing moved");
 }
 
+/// The counter and the bar go by the same count: a break that was pasted as
+/// two characters is one, and white space at the ends is none.
+#[test]
+fn the_counter_counts_as_the_party_does() {
+    let mut shell = overview();
+    let pasted = format!("{}{}  ", "x\r\n".repeat(10), "x".repeat(1004));
+    typed(&mut shell, "Night Shift", &pasted);
+    assert_eq!(shell.text("party-description-count"), "1024 / 1024");
+    assert!(shell.exists("party-profile-save"));
+    typed(&mut shell, "Night Shift", &format!("{pasted}x"));
+    assert_eq!(shell.text("party-description-count"), "1027 / 1024");
+    assert!(!shell.exists("party-profile-save"));
+}
+
 #[test]
 fn what_the_party_would_refuse_cannot_be_saved_and_is_not_cut() {
     let mut shell = overview();

@@ -119,7 +119,7 @@ pub mod shell;
 mod slider;
 mod stage_grid;
 mod stream_still;
-mod stream_strip;
+pub mod stream_strip;
 mod stream_tile;
 pub mod stream_view;
 pub mod surface;

@@ -208,7 +208,7 @@ pub(crate) fn card(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin, heig
         .height(FILL),
         saves(model),
     ));
-    let count = admin.description.chars().count();
+    let count = admin.description_chars();
     titled_card(
         tokens,
         "party-profile",

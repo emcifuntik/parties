@@ -79,8 +79,9 @@ pub(super) struct Previews {
     shown: BTreeSet<u32>,
     /// The pictures held, by track: at most [`MAX_HELD_STREAM_PREVIEWS`].
     held: BTreeMap<u32, StreamPreview>,
-    /// The picture each share of the user sent last, by track: at most one
-    /// a [`ShareKind`]. None of them is fetched.
+    /// The picture made last of each share of the user, by track, whether
+    /// or not it reached the server: at most one a [`ShareKind`]. None of
+    /// them is fetched.
     own: BTreeMap<u32, StreamPreview>,
     /// The fetches under way, by track: at most
     /// [`MAX_STREAM_PREVIEW_FETCHES`].

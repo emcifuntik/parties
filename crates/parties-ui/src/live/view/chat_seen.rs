@@ -84,8 +84,10 @@ impl ChatSeen {
     pub fn unseen(&self, window: &ChatData, data: &PartyData) -> Unseen {
         if window.has_newer {
             let marker = data.read_states.get(window.channel_id);
+            // What the user wrote elsewhere moves how far they have read.
             let more = marker.is_some_and(|marker| {
-                marker.last_message_id > self.newest_seen.unwrap_or(marker.last_read_id)
+                let seen = self.newest_seen.unwrap_or(0).max(marker.last_read_id);
+                marker.last_message_id > seen
             });
             return if more {
                 Unseen::Unknown

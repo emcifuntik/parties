@@ -3,11 +3,14 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::{Harness, close, strip::*};
-use lurq::app::events::ScrollPhase;
+use lurq::app::events::{MouseButton, ScrollPhase};
 use parties_ui::{
     Command,
-    model::{RoomActivity, StreamSource, UserId},
+    components::stream_strip::ARROW_LINGER,
+    model::{RoomActivity, ShellState, StreamSource, UserId},
 };
 
 // --- The keyboard ---
@@ -157,6 +160,110 @@ fn an_arrow_stands_over_the_end_behind_which_there_is_more() {
     shell.click("strip-back");
     shell.pass();
     assert_eq!(arrows(&mut shell), (true, true));
+}
+
+/// Presses the left button at `at` and draws, as often as a window does
+/// between two presses.
+fn press_at(shell: &mut Harness, at: (f32, f32)) {
+    shell.tree.mouse_move(at.0, at.1);
+    shell.tree.mouse_down(at.0, at.1, MouseButton::Left);
+    shell.tree.mouse_up(at.0, at.1, MouseButton::Left);
+    for _ in 0..3 {
+        shell.pass();
+    }
+}
+
+fn middle(shell: &mut Harness, id: &str) -> (f32, f32) {
+    let (x, y, width, height) = shell.bounds(id);
+    (x + width / 2.0, y + height / 2.0)
+}
+
+/// Whether the panel of an arrow is drawn around `at`, also one that fades.
+fn arrow_drawn(shell: &mut Harness, at: (f32, f32)) -> bool {
+    let panel = (at.0 - 14.0, at.1 - 22.0, 28.0, 44.0);
+    shell.quads().iter().any(|quad| {
+        quad.border.is_some()
+            && quad.opacity > 0.0
+            && (quad.x, quad.y, quad.width, quad.height) == panel
+    })
+}
+
+type Window = fn(ShellState) -> Harness;
+
+/// A window that moves as little as it can, and one whose clock stands
+/// still while the arrow fades out.
+const WINDOWS: [(Window, bool); 2] = [(Harness::with, false), (Harness::moving, true)];
+
+/// The left arrow is one press from the start: the second of eight streams
+/// is on show, and 100 px are out of view.
+fn near_the_start(window: Window) -> Harness {
+    let mut shell = window(strip(8, 2));
+    shell.click(SECOND);
+    wheel(&mut shell, (-100.0, 0.0));
+    assert_eq!(shell.bounds(FIRST).0, X - 100.0);
+    shell
+}
+
+/// The press that reaches an end takes the arrow away. The one that follows
+/// it at once was meant for the arrow, not for the tile that lay under it.
+#[test]
+fn a_double_press_on_the_left_arrow_puts_no_stream_on_show() {
+    for (window, moves) in WINDOWS {
+        let mut shell = near_the_start(window);
+        let showing = on_show(&shell);
+        let at = middle(&mut shell, "strip-back");
+        for _ in 0..3 {
+            press_at(&mut shell, at);
+            assert!(!shell.exists("strip-back"));
+            assert!(!moves || arrow_drawn(&mut shell, at), "it fades");
+            assert_eq!(shell.bounds(FIRST).0, X);
+            assert_eq!(on_show(&shell), showing);
+        }
+    }
+}
+
+#[test]
+fn a_double_press_on_the_right_arrow_puts_no_stream_on_show() {
+    for (window, moves) in WINDOWS {
+        // Everybody has a stream, so the last tile is one to press.
+        let mut state = strip(4, 0);
+        let room = &mut state.voice_rooms[0];
+        let owners: Vec<UserId> = room.streams.iter().map(|stream| stream.owner).collect();
+        room.members.retain(|member| owners.contains(&member.user));
+        let mut shell = window(state);
+        let last = tiles(&mut shell).pop().expect("a tile");
+        assert!(last.starts_with("strip-stream-"), "{last}");
+        let showing = on_show(&shell);
+        let at = middle(&mut shell, "strip-more");
+        for _ in 0..3 {
+            press_at(&mut shell, at);
+            assert!(!shell.exists("strip-more"));
+            assert!(!moves || arrow_drawn(&mut shell, at), "it fades");
+            assert!(whole(&mut shell, &last));
+            assert_eq!(on_show(&shell), showing);
+        }
+    }
+}
+
+/// The tile under the arrow that is gone is not dead for long.
+#[test]
+fn the_place_of_an_arrow_is_the_tiles_again_after_a_moment_or_when_the_pointer_leaves() {
+    let first = Some((UserId(2), StreamSource::Screen));
+    let mut shell = near_the_start(Harness::with);
+    let at = middle(&mut shell, "strip-back");
+    press_at(&mut shell, at);
+    let later = Instant::now() + ARROW_LINGER + Duration::from_millis(50);
+    shell.tree.tick_timers_at(later);
+    shell.pass();
+    press_at(&mut shell, at);
+    assert_eq!(on_show(&shell), first, "after a moment");
+
+    let mut shell = near_the_start(Harness::with);
+    press_at(&mut shell, at);
+    shell.tree.mouse_move(at.0 + 100.0, at.1);
+    shell.pass();
+    press_at(&mut shell, at);
+    assert_eq!(on_show(&shell), first, "the pointer was elsewhere");
 }
 
 /// In the smallest window an arrow still goes a whole tile on.

@@ -447,17 +447,17 @@
 //!   from soon after the stream starts and anew once a minute
 //!   ([`RoomStream::preview`](crate::model::RoomStream::preview)). The
 //!   engine fetches a preview only when it is told that it is shown, so
-//!   each turn names the streams whose tiles are drawn
+//!   each turn names the streams whose stills are drawn
 //!   ([`route::wanted_stills`], at most [`limits::MAX_SHOWN_STILLS`]) and
-//!   a task of the driver tells the engine when that list changed: none
-//!   while the chat is in the middle, while a stream is on show in place
-//!   of the tiles or while the window is not on the screen, none for a
-//!   stream that is watched, and none for the user's own, whose tile
-//!   shows what is captured. What the engine holds is copied once into a
-//!   picture of the window ([`source::Stills`]) and never written to
-//!   disk; the toolkit decodes it on a thread of its own, and until it
-//!   has, the tile shows the still from before, which the window keeps
-//!   for that
+//!   a task of the driver tells the engine when that list changed: on the
+//!   tiles of the room those nobody opened, in the strip under a stream
+//!   every one of others, that stream too. None while neither is in view,
+//!   and none of the user's own, which the engine makes itself: the strip
+//!   shows it, the tile of the room what is captured. What the engine
+//!   holds is copied once into a picture of the window
+//!   ([`source::Stills`]) and never written to disk; the toolkit decodes
+//!   it on a thread of its own, and until it has, the tile shows the
+//!   still from before, which the window keeps for that
 //!   ([`RoomStream::preview_before`](crate::model::RoomStream::preview_before)).
 //!   The still fills its tile and is cut to its shape, never squeezed
 //!   ([`cover`](crate::model::cover)).

@@ -5,7 +5,7 @@
 //! what is wrong while the user types, with the same answer the server
 //! would give.
 
-use parties_proto::text::{TextError, description, server_name};
+use parties_proto::text::{TextError, description, normal_description, server_name};
 
 use super::PartyAdmin;
 use crate::msg;
@@ -79,6 +79,12 @@ impl ProfileProblem {
 }
 
 impl PartyAdmin {
+    /// How many characters the description in the field has as the party
+    /// counts them, for the counter under it.
+    pub fn description_chars(&self) -> usize {
+        normal_description(&self.description).chars().count()
+    }
+
     /// What the fields of the Overview page would change of the party
     /// ([`PartyProfile::changed_by`]).
     pub fn profile_change(&self) -> Option<Result<ProfileChange, ProfileProblem>> {

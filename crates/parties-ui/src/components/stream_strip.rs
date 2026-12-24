@@ -22,11 +22,12 @@ use std::sync::{
     Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
 use lurq::{
     app::{
         component::Component,
-        ctx::{Ctx, FocusHandle},
+        ctx::{Ctx, FocusHandle, Timeout},
         events::{MouseEvent, ScrollEvent},
     },
     components::{Button, Row, ScrollHorizontal, Stack},
@@ -49,7 +50,7 @@ use super::{
     tokens,
 };
 use crate::{
-    model::{RoomMember, RoomStream, StreamSource, UserId, VoiceRoom},
+    model::{RoomMember, RoomStream, STRIP_TILES_FROM, StreamSource, UserId, VoiceRoom},
     msg,
     theme::{
         Animated, Enter, Exit, Surface, Tokens,
@@ -67,11 +68,13 @@ pub(super) const STREAM: f32 = 206.0;
 /// The least the tile of a person is wide; the people share what the
 /// streams leave.
 const PERSON_LEAST: f32 = 176.0;
-/// From this many streams with a picture on each has a tile.
-const TILES_FROM: usize = 2;
 /// An arrow, and how far it stands from the end of the strip.
 const ARROW: (f32, f32) = (28.0, 44.0);
 const ARROW_INSET: f32 = 8.0;
+/// How long after a press on an arrow its place takes the presses that
+/// follow, when the arrow is gone: as long as the second press of a double
+/// one may take.
+pub const ARROW_LINGER: Duration = Duration::from_millis(500);
 /// Less than this out of view is nothing to scroll to.
 const SAME: f32 = 0.5;
 
@@ -94,6 +97,10 @@ pub(super) struct StreamStrip {
     scroll: ScrollState,
     /// Whether there is more on the left and on the right.
     more: Signal<(bool, bool)>,
+    /// The arrow that was pressed, for [`ARROW_LINGER`] or until the pointer
+    /// moves off its place.
+    pressed: Signal<Option<Side>>,
+    lets_go: Timeout,
     drawn: Mutex<Drawn>,
     /// The tile the keyboard was on is gone.
     left_the_keyboard: AtomicBool,
@@ -155,7 +162,7 @@ fn streams(room: &VoiceRoom) -> Vec<(&RoomStream, &RoomMember)> {
             Some((stream, owner))
         })
         .collect();
-    if shown.len() < TILES_FROM {
+    if shown.len() < STRIP_TILES_FROM {
         return Vec::new();
     }
     shown
@@ -207,11 +214,18 @@ impl Component for StreamStrip {
     type Props = StreamStripProps;
 
     fn create(ctx: &mut Ctx) -> Self {
+        let pressed = ctx.signal(None);
+        let lets_go = ctx.create_timeout(ARROW_LINGER, {
+            let pressed = pressed.clone();
+            move || pressed.set(None)
+        });
         Self {
             model: ctx.props::<StreamStripProps>().model.clone(),
             focus: ctx.focus_handle(),
             scroll: ScrollState::new(),
             more: ctx.signal((false, false)),
+            pressed,
+            lets_go,
             drawn: Mutex::default(),
             left_the_keyboard: AtomicBool::new(false),
         }
@@ -298,12 +312,13 @@ impl Component for StreamStrip {
             );
         let (back, more) = self.more.get();
         let step = (props.width - STREAM - GAP).max(STREAM + GAP);
-        if back {
-            strip = strip.child(self.arrow(&tokens, Side::Back, ARROW_INSET, step));
-        }
-        if more {
-            let x = props.width - ARROW_INSET - ARROW.0;
-            strip = strip.child(self.arrow(&tokens, Side::More, x, step));
+        let right = props.width - ARROW_INSET - ARROW.0;
+        for (side, there, x) in [(Side::Back, back, ARROW_INSET), (Side::More, more, right)] {
+            if there {
+                strip = strip.child(self.arrow(&tokens, side, x, step));
+            } else if self.pressed.get() == Some(side) {
+                strip = strip.child(self.catcher(side, x));
+            }
         }
         strip
     }
@@ -354,6 +369,40 @@ enum Side {
 }
 
 impl StreamStrip {
+    /// The wheel turns the strip over an arrow too.
+    fn turned(&self) -> impl Fn(ScrollEvent) + Send + Sync + 'static {
+        let scroll = self.scroll.clone();
+        move |event: ScrollEvent| {
+            event.prevent_default();
+            let turned = if event.delta_x == 0.0 {
+                event.delta_y
+            } else {
+                event.delta_x
+            };
+            scroll.scroll_by(-turned, 0.0);
+        }
+    }
+
+    /// Stands where the arrow of `side` was when the press on it reached the
+    /// end: the second press of a double one is not for the tile under it.
+    fn catcher(&self, side: Side, x: f32) -> Stack {
+        let id = match side {
+            Side::Back => "strip-back-was",
+            Side::More => "strip-more-was",
+        };
+        let (pressed, lets_go) = (self.pressed.clone(), self.lets_go.clone());
+        Stack::new()
+            .id(id)
+            .key(id)
+            .absolute(x, (STRIP - ARROW.1) / 2.0, ARROW.0, ARROW.1)
+            .on_mouse_down(move |event: MouseEvent| {
+                event.stop_propagation();
+                lets_go.restart();
+            })
+            .on_mouse_leave(move || pressed.set(None))
+            .on_wheel(self.turned())
+    }
+
     /// The arrow over an end behind which there is more. The keyboard
     /// scrolls the strip with the tiles it goes to and has no use for it.
     fn arrow(&self, tokens: &Tokens, side: Side, x: f32, step: f32) -> Button {
@@ -371,9 +420,10 @@ impl StreamStrip {
                 step,
             ),
         };
-        let (pressed, wheeled) = (self.scroll.clone(), self.scroll.clone());
+        let scroll = self.scroll.clone();
+        let (pressed, lets_go) = (self.pressed.clone(), self.lets_go.clone());
         surfaced!(
-            control(tokens).id(id),
+            control(tokens).id(id).key(id),
             Surface {
                 radius: RADIUS_CHIP,
                 ..tokens.overlay_panel
@@ -383,18 +433,11 @@ impl StreamStrip {
         .focusable(false)
         .on_click(move |event: MouseEvent| {
             event.stop_propagation();
-            pressed.scroll_by(by, 0.0);
+            scroll.scroll_by(by, 0.0);
+            pressed.set(Some(side));
+            lets_go.restart();
         })
-        // The wheel turns the strip over it too.
-        .on_wheel(move |event: ScrollEvent| {
-            event.prevent_default();
-            let turned = if event.delta_x == 0.0 {
-                event.delta_y
-            } else {
-                event.delta_x
-            };
-            wheeled.scroll_by(-turned, 0.0);
-        })
+        .on_wheel(self.turned())
         .called(name)
         .entering(tokens.motion, Enter::Fade)
         .leaving(tokens.motion, Exit::Fade)

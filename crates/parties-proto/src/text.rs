@@ -278,6 +278,17 @@ pub fn topic(input: &str) -> Result<Cow<'_, str>, TextError> {
     name_like(input, 0, MAX_TOPIC_CHARS)
 }
 
+/// The normal form of a description: NFC, trimmed, and every line break
+/// U+000A. What [`description`] checks and counts, for a text it may refuse.
+pub fn normal_description(input: &str) -> Cow<'_, str> {
+    if input.contains('\r') {
+        let broken = input.replace("\r\n", "\n").replace('\r', "\n");
+        Cow::Owned(normalized(&broken).into_owned())
+    } else {
+        normalized(input)
+    }
+}
+
 /// The description of a server: at most 1024 characters on at most 32
 /// lines; it may be empty. A line ends with U+000A, which counts as a
 /// character. A carriage return with or without a line feed after it
@@ -288,12 +299,7 @@ pub fn topic(input: &str) -> Result<Cow<'_, str>, TextError> {
 /// A [`TextError`] when the description is too long, has too many lines or
 /// holds a forbidden character.
 pub fn description(input: &str) -> Result<Cow<'_, str>, TextError> {
-    let text = if input.contains('\r') {
-        let broken = input.replace("\r\n", "\n").replace('\r', "\n");
-        Cow::Owned(normalized(&broken).into_owned())
-    } else {
-        normalized(input)
-    };
+    let text = normal_description(input);
     let forbidden = |character: char| character != '\n' && is_forbidden_in_names(character);
     checked(&text, forbidden, 0, MAX_DESCRIPTION_CHARS)?;
     let lines = text.split('\n').count();

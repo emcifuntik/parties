@@ -408,6 +408,10 @@ pub struct StreamStats {
     pub freezes: String,
 }
 
+/// From this many streams with a picture on, the strip under a stream has a
+/// tile for each: with fewer there is nothing to switch to.
+pub const STRIP_TILES_FROM: usize = 2;
+
 /// A stream shared into a voice room.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomStream {
@@ -431,8 +435,9 @@ pub struct RoomStream {
     /// A recent frame, for the tile of the stream: the preview picture
     /// its owner's client sends when the stream starts and once a minute
     /// after that. It fills the tile, and what does not fit its shape is
-    /// cut off ([`cover`]). `None` until the first one arrived, and for
-    /// the user's own stream, whose tile shows what is captured.
+    /// cut off ([`cover`]). Of the user's own stream it is the picture
+    /// made for the others: the strip shows it, the tile of the room what
+    /// is captured. `None` until the first one is there.
     pub preview: Option<Picture>,
     /// The preview picture from before this one, where there was one:
     /// the tile goes on showing it until the new one is decoded, so that

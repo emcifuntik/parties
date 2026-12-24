@@ -101,6 +101,14 @@ fn a_window_that_ends_before_the_newest_message_knows_only_that_some_came() {
     read_marker(&mut sources, 3, 40);
     chat_upkeep(&mut view, &sources);
     assert_eq!(shown(&sources, &view).unseen, Unseen::Unknown);
+    // The user wrote the newest one on another device: they have read it,
+    // and all before it.
+    read_marker(&mut sources, 41, 41);
+    chat_upkeep(&mut view, &sources);
+    assert_eq!(shown(&sources, &view).unseen, Unseen::Nothing);
+    read_marker(&mut sources, 41, 42);
+    chat_upkeep(&mut view, &sources);
+    assert_eq!(shown(&sources, &view).unseen, Unseen::Unknown);
     // The end of such a window is not the end of the chat.
     end_in_view(&mut view, &sources, true);
     assert_eq!(shown(&sources, &view).unseen, Unseen::Unknown);

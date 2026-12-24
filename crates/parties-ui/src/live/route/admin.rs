@@ -5,11 +5,11 @@ use parties_proto::v2::{self, delete_overwrite, overwrite::Target};
 
 use super::super::effect::{Effect, Page, PageKind, PartyRequest, Then};
 use super::super::project::{
-    OWNER_ROW, admin_channel, channel_row, overrides, role_draft, role_list, wire_color,
+    OWNER_ROW, admin_channel, channel_row, overrides, role_draft, role_list,
 };
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::{ProfileDraft, ViewState};
+use super::super::view::ViewState;
 use super::{ask, confirm, copy, front, picks, profile};
 use crate::commands::AdminCommand;
 use crate::model::{
@@ -17,6 +17,10 @@ use crate::model::{
     RoleId, RoleKind, Roles, UserId,
 };
 use crate::msg;
+
+mod save_role;
+
+use self::save_role::save_role;
 
 /// The name to show for an id: the party's, or that of a page the user loaded.
 pub(super) fn name_of(view: &ViewState, data: &PartyData, party: u64, user: u64) -> String {
@@ -157,57 +161,6 @@ fn ask_remove(view: &mut ViewState, data: &PartyData, party: u64, user: u64, ban
             msg::kick_accept(),
         )
     });
-}
-
-/// Saves the role editor: the name field and every change.
-fn save_role(
-    view: &mut ViewState,
-    data: &PartyData,
-    party: u64,
-    session: &SessionSource,
-) -> Vec<Effect> {
-    let list = role_list(data);
-    let mut role = role_draft(&list, view);
-    let Some(saved) = list.iter().find(|entry| entry.id == role.id) else {
-        return Vec::new();
-    };
-    let Some(row) = data.roles.get(role.id.0) else {
-        return Vec::new();
-    };
-    role.name = role.name.trim().to_owned();
-    if role.name.is_empty() || role.kind != RoleKind::Custom {
-        role.name.clone_from(&saved.name);
-    }
-    let update = v2::UpdateRole {
-        role_id: row.id,
-        base_revision: row.revision,
-        name: Some(role.name.clone()).filter(|name| *name != saved.name),
-        color: (role.color != saved.color).then(|| wire_color(role.color)),
-        permissions: (role.permissions != saved.permissions).then(|| role.permissions.bits()),
-        limits: None,
-        hoisted: (role.hoisted != saved.hoisted).then_some(role.hoisted),
-        mentionable: (role.mentionable != saved.mentionable).then_some(role.mentionable),
-        requires_hardware_key: None,
-    };
-    let unchanged = update.name.is_none()
-        && update.color.is_none()
-        && update.permissions.is_none()
-        && update.hoisted.is_none()
-        && update.mentionable.is_none();
-    let failed = msg::failed_save_role(&saved.name);
-    // The draft stays as edited: it reads as saved once the party says the
-    // role is what the draft is.
-    set_draft(view, Some(role));
-    if unchanged {
-        return Vec::new();
-    }
-    vec![ask(
-        party,
-        session,
-        PartyRequest::UpdateRole(update),
-        failed,
-        Then::Nothing,
-    )]
 }
 
 fn cycle_role_filter(view: &mut ViewState, data: &PartyData) {
@@ -386,7 +339,7 @@ pub(super) fn route(
     match command {
         AdminCommand::CommitPartyProfile => profile::commit(view, data, party, session),
         AdminCommand::ResetPartyProfile => {
-            view.admin.profile = ProfileDraft::default();
+            view.admin.profile.reset();
             Vec::new()
         }
         // The shell chooses the file; the dialog that adjusts it opens once

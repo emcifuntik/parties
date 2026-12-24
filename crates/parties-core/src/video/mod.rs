@@ -1218,9 +1218,9 @@ impl VideoControl {
     }
 
     /// Says which streams of the room the caller shows a preview picture
-    /// of right now: the tiles of streams it does not watch, while
-    /// somebody can see them. The session fetches the preview of each
-    /// when its publisher sent one and whenever a newer one is there, and
+    /// of right now, watched or not, while somebody can see them. The
+    /// session fetches the preview of each when its publisher sent one and
+    /// whenever a newer one is there, and
     /// puts it into the stream's row ([`VideoStream::preview`]); for a
     /// stream that is not named nothing is fetched. A preview that was
     /// fetched stays in the row while there is room for it
@@ -1229,10 +1229,10 @@ impl VideoControl {
     ///
     /// At most
     /// [`MAX_SHOWN_STREAM_PREVIEWS`](crate::limits::MAX_SHOWN_STREAM_PREVIEWS)
-    /// streams; the rest are ignored. The user's own shares have no
-    /// preview here. Each call replaces the set of the one before; an
-    /// empty one ends the fetching. Returns once the session has taken
-    /// the set; nothing is waited for beyond that.
+    /// streams; the rest are ignored. The user's own shares are not named:
+    /// their rows have the picture made last. Each call replaces the set of
+    /// the one before; an empty one ends the fetching. Returns once the
+    /// session has taken the set; nothing is waited for beyond that.
     ///
     /// # Errors
     ///
