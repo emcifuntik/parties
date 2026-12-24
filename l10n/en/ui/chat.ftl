@@ -93,6 +93,16 @@ file-not-saved = A file was not saved.
 
 # A sentence with the reason follows each of these.
 the-file-not-attached = The file was not attached.
+attach-not-allowed = You may not attach files in this channel.
+attach-no-file = Only files can be attached, not folders.
+pasted-picture-too-large = The picture has too many pixels to be pasted. Save it as a file and attach the file.
+pasted-picture-unusable = Nothing could be made of the picture. Save it as a file and attach the file.
+
+# The name of the file a pasted picture becomes. A file cannot have any of
+# these in its name: \ / : * ? " < > |
+# $date (String) - the day it was pasted: "2026-12-23"
+# $time (String) - the time of day: "23.41.07"
+pasted-picture-name = Screenshot { $date } at { $time }.png
 
 the-file-not-saved = The file was not saved.
 file-saved = File saved

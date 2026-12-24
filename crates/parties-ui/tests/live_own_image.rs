@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use live_support::real::TempDir;
 use live_support::{GENERAL, Live, ME, Peer, Setup, TestServer, snapshot, soon};
+use parties_perm::Permissions;
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::frame::FrameCodec;
 use parties_proto::stream::StreamType;
@@ -162,7 +163,13 @@ async fn the_picture_of_an_own_image_is_asked_for_once_the_party_has_the_message
     let dir = TempDir::new("live-own-image");
     let photo = dir.file("holiday.png");
     std::fs::write(&photo, png()).expect("the file is written");
-    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    let mut ready = snapshot("Night Shift");
+    let rights = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES | Permissions::ATTACH_FILES;
+    ready.channel_permissions.push(v2::ChannelPermissions {
+        channel_id: GENERAL,
+        permissions: rights.bits(),
+    });
+    let mut server = TestServer::start(1, ready);
     let live = attaching(photo).await;
     live.join(&server).await;
     let mut peer = server.peer().await;

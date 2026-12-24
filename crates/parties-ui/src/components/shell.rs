@@ -8,7 +8,8 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{KeyboardEvent, MouseEvent},
+        events::{EditCommand, KeyboardEvent, MouseEvent},
+        window::WindowHandle,
     },
     components::{
         ChromeBorderPolicy, ChromeTitleBar, Column, Rect, ResizeHandlePlacement,
@@ -109,9 +110,13 @@ impl Component for Shell {
         // dialog. The toolkit gives a key to the handlers from the root
         // down, so this one is asked before any field's.
         let keys = model.clone();
+        let pastes_in = window.clone();
         let (released, moved, press) = (model.clone(), model.clone(), model.clone());
         let backdrop = backdrop
-            .on_key_down(move |event: KeyboardEvent| layer_key(&keys, &event))
+            .on_key_down(move |event: KeyboardEvent| {
+                layer_key(&keys, &event);
+                paste_key(&keys, &pastes_in, &event);
+            })
             .on_key_up(move |event: KeyboardEvent| released.follow_features_key(&event, false))
             .on_mouse_move(move |event: MouseEvent| moved.features_key_under(&event))
             .on_mouse_down(move |event: MouseEvent| press.pressed(&event));
@@ -245,6 +250,24 @@ fn layer_key(model: &ShellModel, event: &KeyboardEvent) {
         event.prevent_default();
         event.stop_propagation();
     }
+}
+
+/// The keys that paste, while the chat is in view and no text field has the
+/// keyboard: the composer is given it, and the paste. The toolkit pastes
+/// into what has the keyboard only, so it is asked for the paste by itself:
+/// it runs it once the keyboard is in the composer. The clipboard is read
+/// there, as for a paste into the field.
+fn paste_key(model: &ShellModel, window: &WindowHandle, event: &KeyboardEvent) {
+    if event.default_prevented()
+        || event.text_input_focused
+        || event.edit_command() != Some(EditCommand::Paste)
+        || !model.snapshot().composer_takes_paste()
+    {
+        return;
+    }
+    event.prevent_default();
+    model.focus_composer();
+    window.edit(EditCommand::Paste);
 }
 
 /// The window's own frame around `body`: lurq's chrome supplies the drag

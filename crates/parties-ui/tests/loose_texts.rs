@@ -77,13 +77,17 @@ const ALLOWED: &[&str] = &[
     "the client database could not be read: {error}",
     "the runtime is shutting down",
     "parties: the MCP endpoint could not start",
+    // The answer to a tool that waits for a picture of the window.
+    "the renderer of the window failed",
 ];
 
 fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).expect("a folder of the source") {
         let path = entry.expect("an entry of it").path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if SILENT.contains(&&*name) || name.ends_with("tests.rs") {
+        // The parts of a module of tests are in a folder of its name.
+        let has_tests = name.ends_with("tests.rs") || name.ends_with("tests");
+        if SILENT.contains(&&*name) || has_tests {
             continue;
         }
         if path.is_dir() {
