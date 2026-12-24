@@ -3,6 +3,10 @@
 /// The longest file name a save dialog is opened with, in characters.
 const MAX_SUGGESTED_NAME: usize = 120;
 
+/// The longest ending that is kept when a name is shortened, in bytes, with its
+/// dot.
+const MAX_ENDING_BYTES: usize = 20;
+
 /// What a save dialog is opened with when the name of the file is of no
 /// use.
 const FALLBACK_NAME: &str = "download";
@@ -15,7 +19,8 @@ const FALLBACK_NAME: &str = "download";
 /// the last separator is kept; the characters a file name cannot hold,
 /// control characters and the marks that turn the direction of text
 /// (which hide an extension) are dropped; spaces and dots are trimmed
-/// from the ends; the length is bounded; and a name of a device of
+/// from the ends; the length is bounded, by leaving out what stands in front
+/// of the ending, which says what kind of file it is; and a name of a device of
 /// Windows (`CON`, `NUL`, `COM1`) or nothing at all becomes `download`.
 #[must_use]
 pub fn suggested_file_name(name: &str) -> String {
@@ -31,9 +36,9 @@ pub fn suggested_file_name(name: &str) -> String {
                         | '\u{2066}'..='\u{2069}'
                 )
         })
-        .take(MAX_SUGGESTED_NAME)
         .collect();
-    let trimmed = kept.trim_matches([' ', '.']);
+    let shortened = shortened(kept.trim_matches([' ', '.']));
+    let trimmed = shortened.trim_matches([' ', '.']);
     // `NUL.txt` is the device as much as `NUL` is.
     let stem = trimmed
         .split('.')
@@ -58,6 +63,23 @@ pub fn suggested_file_name(name: &str) -> String {
         FALLBACK_NAME.to_owned()
     } else {
         trimmed.to_owned()
+    }
+}
+
+/// `name` with at most [`MAX_SUGGESTED_NAME`] characters.
+fn shortened(name: &str) -> String {
+    let (stem, ending) = stem_and_ending(name);
+    let room = MAX_SUGGESTED_NAME - ending.chars().count();
+    stem.chars().take(room).chain(ending.chars()).collect()
+}
+
+/// A name and its ending, which begins with the last dot. A dot in front, and
+/// one with too much behind it, begin none.
+#[must_use]
+pub fn stem_and_ending(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(at) if at > 0 && name.len() - at <= MAX_ENDING_BYTES => name.split_at(at),
+        _ => (name, ""),
     }
 }
 
@@ -127,5 +149,17 @@ mod tests {
     fn the_length_is_bounded() {
         let long = "x".repeat(10_000);
         assert_eq!(suggested_file_name(&long).chars().count(), 120);
+        // Every character has two bytes, and the ending stays.
+        let photo = format!("{}.jpeg", "\u{444}".repeat(130));
+        let name = suggested_file_name(&photo);
+        assert_eq!(name.chars().count(), 120);
+        assert!(name.ends_with("\u{444}.jpeg"), "{name}");
+        assert_eq!(suggested_file_name(&name), name);
+        // A dot far from the end begins no ending.
+        let odd = suggested_file_name(&format!("a.{long}"));
+        assert_eq!(odd.chars().count(), 120);
+        // What is cut in front of a space or a dot does not end with it.
+        let spaced = suggested_file_name(&format!("{} {}", "x".repeat(119), "y".repeat(50)));
+        assert_eq!(spaced, "x".repeat(119));
     }
 }
