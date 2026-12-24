@@ -370,7 +370,7 @@
 //!   member who shares it and apart from that member's voice: the slider
 //!   of the bar (0 to 200 %) and its speaker, which mutes the stream for
 //!   the user ([`Command::SetStreamMuted`]). Both are heard at once and
-//!   last as long as the session. A stream without sound the user hears
+//!   kept for that member. A stream without sound the user hears
 //!   has them dimmed ([`StreamView::has_sound`](crate::model::StreamView::has_sound)),
 //!   a tile says whether its stream has sound
 //!   ([`RoomStream::sound`](crate::model::RoomStream::sound)), and a share

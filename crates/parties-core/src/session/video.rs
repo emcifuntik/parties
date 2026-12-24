@@ -130,7 +130,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use parties_audio::ring::AudioPacket;
+use parties_audio::{playback::MixKind, ring::AudioPacket};
 use parties_encdec::CodecSet;
 use parties_media::{ConnectionStatsSample, TokenBucket, VIDEO_ADAPT_MIN_BITRATE};
 use parties_perm::LimitKind;
@@ -1534,7 +1534,7 @@ impl SessionTask {
     /// frames, its sound alone, or nothing
     /// ([`crate::video::watch::carried`]).
     fn video_carry(&mut self) {
-        let muted = self.shared.audio.muted_streams(self.id);
+        let heard = |user_id| self.shared.audio.heard(MixKind::Stream, self.id, user_id);
         let wanted: Vec<(u32, Carried)> = self
             .video
             .pipelines
@@ -1542,7 +1542,7 @@ impl SessionTask {
             .map(|(track_id, watch)| {
                 let stream = self.state.streams.get(*track_id);
                 let has_sound = stream.is_some_and(|stream| stream.audio_track.is_some());
-                let sound_muted = stream.is_some_and(|stream| muted.contains(&stream.user_id));
+                let sound_muted = stream.is_some_and(|stream| heard(stream.user_id).muted);
                 (
                     *track_id,
                     carried(watch.pipeline.is_some(), has_sound, sound_muted),

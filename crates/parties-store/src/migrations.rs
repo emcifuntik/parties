@@ -27,10 +27,16 @@ pub(crate) struct Migration {
 }
 
 /// Every migration, oldest first.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("../migrations/0001_initial.sql"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("../migrations/0001_initial.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("../migrations/0002_member_audio.sql"),
+    },
+];
 
 /// The schema version this code reads and writes.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS[MIGRATIONS.len() - 1].version;
@@ -76,7 +82,10 @@ mod tests {
 
     /// Rows for every table of a schema version, so that the migration that
     /// follows it is tried on a database with content. One per version.
-    const SEEDS: &[&str] = &[include_str!("../tests/seeds/v1.sql")];
+    const SEEDS: &[&str] = &[
+        include_str!("../tests/seeds/v1.sql"),
+        include_str!("../tests/seeds/v2.sql"),
+    ];
 
     fn memory() -> Connection {
         let conn = Connection::open_in_memory().expect("an in-memory database");
@@ -155,6 +164,7 @@ mod tests {
             [
                 "identity_keys",
                 "key_links",
+                "member_audio",
                 "parties",
                 "profile_picture",
                 "settings",

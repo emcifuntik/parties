@@ -16,6 +16,10 @@ pub const MAX_PARTY_NAME_CHARS: usize = 64;
 /// (`docs/architecture/04-connection-security.md` section 7).
 pub const MAX_DISPLAY_NAME_CHARS: usize = 32;
 
+/// How many members of one party have a row of their own for how the user
+/// hears them. Past it the row that was changed longest ago goes.
+pub const MAX_MEMBER_AUDIO_ROWS: usize = 256;
+
 /// How many keys an identity holds on this device.
 pub const MAX_KEYS: usize = 16;
 

@@ -9,8 +9,8 @@ use common::{NOW, address, dir};
 use parties_identity::PhraseVersion;
 use parties_store::settings::{HotkeyAction, HotkeyBinding, InputMode, Light};
 use parties_store::{
-    APPLICATION_ID, KeyAlgorithm, KeyHome, NewParty, PartyIcon, PictureType, SCHEMA_VERSION, Store,
-    StoreError, Window,
+    APPLICATION_ID, Heard, KeyAlgorithm, KeyHome, MemberAudio, NewParty, PartyIcon, PictureType,
+    SCHEMA_VERSION, Store, StoreError, Window,
 };
 use rusqlite::Connection;
 
@@ -181,7 +181,69 @@ fn the_seed_of_the_current_version_reads_through_the_api() {
     drop(conn);
 
     let store = Store::open(&path).unwrap();
+    assert_reads_as_the_seed(&store);
 
+    // Whom the user hears differently, party by party.
+    let parties = store.parties().unwrap();
+    let night_shift = store.member_audio(parties[0].id).unwrap();
+    assert_eq!(night_shift.len(), 2);
+    assert_eq!(night_shift[&7].voice.volume, 40);
+    assert!(night_shift[&7].stream.muted);
+    assert_eq!(night_shift[&7].music.volume, 25);
+    // A user id above the signed range is stored as a negative number.
+    assert!(night_shift[&(u64::MAX - 1)].voice.muted);
+    let film_club = store.member_audio(parties[1].id).unwrap();
+    assert_eq!(film_club[&7].voice.volume, 200);
+    assert!(store.member_audio(parties[2].id).unwrap().is_empty());
+}
+
+/// A database of the client that was released with schema version 1, with
+/// rows in every table: this client opens it, and everything is there.
+#[test]
+fn a_database_of_version_1_opens_with_everything_that_was_in_it() {
+    let dir = dir();
+    let path = dir.path().join("client.sqlite");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(include_str!("../migrations/0001_initial.sql"))
+        .expect("the schema of version 1");
+    conn.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    conn.execute_batch(include_str!("seeds/v1.sql"))
+        .expect("the rows of version 1");
+    drop(conn);
+
+    let mut store = Store::open(&path).expect("a database of version 1");
+    assert_reads_as_the_seed(&store);
+
+    // Nobody was turned down in it, and from now on somebody can be.
+    let parties = store.parties().unwrap();
+    for party in &parties {
+        assert!(store.member_audio(party.id).unwrap().is_empty());
+    }
+    let quiet = MemberAudio {
+        voice: Heard {
+            volume: 30,
+            muted: false,
+        },
+        ..MemberAudio::default()
+    };
+    store
+        .set_member_audio(parties[0].id, &[(7, quiet)])
+        .unwrap();
+    drop(store);
+
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(user_version(&conn), i64::from(SCHEMA_VERSION));
+    drop(conn);
+    let store = Store::open(&path).expect("a database of this version");
+    assert_reads_as_the_seed(&store);
+    assert_eq!(store.member_audio(parties[0].id).unwrap()[&7], quiet);
+}
+
+/// What the seeds of the versions have in common, read through the typed
+/// interface.
+fn assert_reads_as_the_seed(store: &Store) {
     let parties = store.parties().unwrap();
     assert_eq!(parties.len(), 3);
     assert_eq!(parties[0].address.to_string(), "voice.example.org:7800");
