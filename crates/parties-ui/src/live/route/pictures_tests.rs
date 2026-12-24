@@ -217,6 +217,26 @@ fn the_size_is_the_decoded_one_and_until_then_what_the_party_says() {
 }
 
 #[test]
+fn each_page_has_the_size_its_picture_will_have() {
+    let mut row = message(1, JONAS, "");
+    let stated = v2::Attachment {
+        width: 4000,
+        height: 3000,
+        ..image(FIRST, "image/png", 1000)
+    };
+    row.attachments = vec![stated, image(FIRST + 1, "image/png", 1000)];
+    let (mut sources, mut view) = on_chat(vec![row]);
+    go(&mut view, &mut sources, Command::OpenPicture(FIRST + 1));
+    let viewer = shown(&sources, &view).viewer.expect("the viewer");
+    let pages: Vec<_> = (viewer.pages.iter())
+        .map(|page| (page.attachment, page.pixels))
+        .collect();
+    let first = (FIRST, Some((4000, 3000)));
+    // One whose size nobody said stands at that of its small copy.
+    assert_eq!(pages, [first, (FIRST + 1, None)]);
+}
+
+#[test]
 fn the_viewer_and_the_menu_go_with_their_message_and_with_the_chat() {
     let open = || {
         let (mut sources, mut view) = window();

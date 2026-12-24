@@ -26,6 +26,10 @@ goes: `Navigation::open_image`, `fill_with`, `close_image`, `follow_image`, `Ope
 
 All sizes are logical pixels. `W` and `H` are the window's.
 
+**As built** the ids begin with `phone-viewer` where this spec has `phone-picture` (`phone-viewer-close`, `-from`, `-steps`, …): the page that
+crops the user's own picture has `phone-picture`. `phone-viewer-strip` is the list of the pages, and `-zoom` and `-save` lie beside each other without a
+row of a name.
+
 ```text
 phone-picture               Stack, FILL x FILL, behind_video, over the frame and under sheets and notices; under the system's bars too
 +- phone-picture-pages      lurq Pager, horizontal, FILL x FILL: one page for each picture of the message
@@ -93,7 +97,8 @@ nothing. They are in the names that are read out.
 
 **Not loaded** (`phone-picture-problem`): `min(340, W - 2E)` wide, as high as its content, `menu` opaque with its border and `RADIUS_BLOCK`,
 padding 20, spacing 16: a Row, spacing 14, align Start: `Warning` 20 `danger_icon`; a Column, spacing 2: the head `Title` `text`, the reason
-`Detail` `text_secondary`, both wrap; then a wide button plain (`phone-people-and-you.md`, Shared parts).
+`Detail` `text_secondary`, both wrap; then a wide button plain (`phone-people-and-you.md`, Shared parts). **As built** a finger on the card is the
+picture's, but for one on its button: it closes and turns the page as beside the card.
 
 ## Tokens
 
@@ -139,8 +144,11 @@ opens the sheet of the message, where each file has its row `Download`.
 | `Done` | `phone-picture-saved` `Control` `text` and `Check` 20 `accent`, padding 0 11 0 14, for 3 s; then `Download` again, which saves once more |
 | `Failed` | `phone-picture-not-saved` `Control` and `Retry` 20, both `danger_label`, padding 0 11 0 14. The whole part saves again. It stays |
 
+**As built** the wide button of `NotShown` says the same: the percent with `Close`, "Saved" with `Check`, "Not saved" with `Retry`. While
+"Saved" stands a press does nothing.
+
 A picture that was saved before the viewer opened starts with `Download`. While the connection is lost `Download` and `Retry` are at
-0.4 and deaf; stopping works.
+0.4 and deaf, and so is "Try again" of a picture that did not load; stopping works.
 
 **Buttons**: pressed 72 %, focused `focus_ring`, off 0.4 and deaf, as over a stream. No hover.
 
@@ -164,6 +172,16 @@ edge turns the page. The buttons and the arrow keys do the same as the finger. N
 - The page that is dragged in shows its small copy. The full picture is asked for when the page is at rest: `Pager::on_index_change` sends
   one `StepPicture`. A step the state took (a button, a key) goes to the pager through its `index` signal, and is not told back.
 - Its own arrow keys are switched off (`keys(false)`), or a press would step twice.
+- **As built** the pages are a list of their own (`phone/viewer/strip.rs`) that a finger moves as it does a `Pager`. lurq 0.85.0's `Pager` loses an
+  index it is given while a thrown page still glides, and page and state stayed apart. All pages are built, at most ten; a mouse wheel turns none.
+- **As built** a key counts from the page a finger threw to, and the pages travel on once that one is at rest. A step the state does not answer
+  within two seconds is given up, and the page goes back to the picture of the state.
+- **As built** a tap on "previous" or "next" while a thrown page still glides only stops the pages: that is how the toolkit's lists take a finger.
+- **Known gap** of lurq 0.85.0, left open by the owner's word: a list that a finger stopped on its way to a page keeps where it was going
+  (`caught_page` in `app/runtime/touch.rs`; `touch_scroll_settle` does not clear it), in pixels, and the next gesture begins from there. So
+  after a swipe that a tap stopped, and then a turn of the phone or the removal of an earlier picture, the next swipe goes to a wrong
+  picture, up to three away and at times to the other side. The count and "save" go with it, and the swipe after that is right. Without a
+  turn, the swipe after a short flick that was tapped at once may do nothing. To be corrected in lurq.
 - A picture that leaves the view goes back to size 1.
 
 **Larger.**
@@ -182,13 +200,15 @@ The full picture that arrives over its small copy keeps size and place.
 sends them away; Tab brings them and goes to the first. That is `Parts`, as over a stream. They **stay** while the picture is on its way,
 not loaded or cannot be shown, while it is being saved, after a save that broke off, and while the keyboard's focus is in one of them. A new
 picture starts the 3 s anew. A tap counts once it is sure that it is not the first of a double tap (lurq holds the click back by
-itself where a double tap is listened for).
+itself where a double tap is listened for). **As built** a new picture, and a reason to stay that begins, also bring the parts where they
+are gone: a save that broke off would not be seen.
 
 **A long press** does nothing. The menu of the desktop (`OpenPictureMenu`) has nothing here that the two buttons have not.
 
 **Keyboard** (connected): Left, Right step; Escape closes. **Focus order**: close, previous, next, zoom, save; it does not leave the viewer.
 When a step turns off the button that has the focus, the focus goes to the other one. After closing it is on the picture the viewer was
-opened from.
+opened from. **As built** only after a key: lurq 0.85.0 scrolls what takes the focus into view, and after a finger a chat whose picture is
+half out of view would move. With `Coming` and no small copy, zoom is at 0.4 and deaf.
 
 **Motion** (`theme::motion`; less motion follows from the names)
 
@@ -202,6 +222,8 @@ opened from.
 | the word in the save button | none: the part takes its new width at once, from its right edge |
 
 **Turning.** The place follows the window at once, the size goes back to 1. The viewer never turns the phone and is never opened by turning it.
+**As built** a turn of the phone while a finger drags or has thrown a page ends the turn of the page: the picture that was looked at stays, and
+nothing is sent. It is at its place once the pages rest. A picture of the message that goes meanwhile does the same.
 
 **Haptics**: `Selection` when another picture is at rest; `Light` when a save is done.
 
@@ -235,8 +257,8 @@ The parts must not leave by themselves while a screen reader is on. lurq does no
 | Stop the save | `CancelDownload(attachment)` |
 | Size, parts, which page is dragged | view only |
 
-`OpenPictureMenu` is not sent by the phone. **State shown**: `PictureViewer`, the attachments of its message for the small copies of the
-neighbours, `reconnecting`.
+`OpenPictureMenu` is not sent by the phone. **State shown**: `PictureViewer`, `reconnecting`. **As built** the small copies and the sizes of
+the neighbours are in the viewer (`PictureViewer::pages`), in the order it steps through: the chat may draw one of them as a file card.
 
 ## Texts
 

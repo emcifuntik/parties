@@ -122,11 +122,30 @@ impl Phone {
     /// The slow core answers the first command that waits, and the window is
     /// drawn.
     pub fn answer(&mut self) {
+        assert_eq!(self.answer_at_once(1), 1, "one waits");
+    }
+
+    /// It answers up to `most` of those that wait before the window is drawn
+    /// again. How many it did.
+    pub fn answer_at_once(&mut self, most: usize) -> usize {
         let mut waiting = self.waiting.lock().unwrap();
-        let first = waiting.as_mut().and_then(VecDeque::pop_front);
+        let commands: Vec<Command> = waiting.as_mut().map_or(Vec::new(), |waiting| {
+            let count = waiting.len().min(most);
+            waiting.drain(..count).collect()
+        });
         drop(waiting);
-        answer(&self.core, &self.window.model, first.expect("one waits"));
+        let count = commands.len();
+        for command in commands {
+            answer(&self.core, &self.window.model, command);
+        }
         self.window.pass();
+        count
+    }
+
+    /// The slow core never answers what waits.
+    pub fn forget(&mut self) {
+        let mut waiting = self.waiting.lock().unwrap();
+        waiting.iter_mut().for_each(VecDeque::clear);
     }
 
     /// Lets what was started come to its end: the timers of the toolkit

@@ -2289,6 +2289,21 @@ decides when the message arrives. A third, `has_newer`, says that the
 messages are an older part of the chat, which gets nothing that comes: the
 phone offers the way to the newest while it is set.
 
+A picture of a message at its full size is the viewer of the state on both
+roots. The phone has a layout of its own for it (`phone/viewer.rs`,
+`docs/design/specs/phone-picture-viewer.md`), as a layer over the page of the
+channel, and turns the pictures of a message as pages. For the pages beside
+the one that is looked at `PictureViewer::pages` has the small copy and the
+stated size of each picture; the desktop does not read it. A page a finger
+turned becomes one `StepPicture`, and a step the state took turns the page
+(`phone/viewer/steps.rs`): the state decides which picture is looked at.
+Whenever nothing moves and no step is unanswered, the page in the window is
+the picture of the state. A step without an answer is given up after two
+seconds. The pages are a list of their own (`phone/viewer/strip.rs`) and not
+the toolkit's `Pager`, which loses a page it is given while a finger's throw
+still glides. What the two viewers share is in
+`components/picture_viewing.rs`.
+
 The members of a party, the sheet of one, and the user's own pages
 (`phone/members.rs`, `phone/member.rs`, `phone/you/`) are in
 `docs/design/specs/phone-people-and-you.md`. Which members a search finds and

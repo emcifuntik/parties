@@ -162,9 +162,11 @@ impl Place {
     /// to a page also while another is in front.
     pub(super) const fn shows(self, layer: Layer) -> bool {
         match layer {
-            Layer::Mentions | Layer::ChatDrawer | Layer::Editing | Layer::Replying => {
-                matches!(self, Self::Channel)
-            }
+            Layer::Mentions
+            | Layer::PictureViewer
+            | Layer::ChatDrawer
+            | Layer::Editing
+            | Layer::Replying => matches!(self, Self::Channel),
             Layer::Stream => matches!(self, Self::Room),
             // A phone has no shortcuts, and the card of a member and what is
             // said about a key are sheets: one that is none is not seen.

@@ -7,7 +7,6 @@
 //! - [`composer`]: the field a message is written into, and [`lines`] what
 //!   stands over it.
 //! - [`menu`], [`emoji`]: what the sheets of a message show.
-//! - [`image`]: an image that fills the phone.
 //!
 //! What a message says of itself and how a mention is written is the same as
 //! on a desktop ([`message_facts`](crate::components::message_facts),
@@ -17,7 +16,6 @@ mod attachments;
 mod channels;
 mod composer;
 mod emoji;
-mod image;
 mod lines;
 mod menu;
 mod message;
@@ -25,12 +23,7 @@ mod messages;
 mod part;
 mod place;
 
-pub(super) use self::{
-    channels::Channels,
-    emoji::emoji_sheet,
-    image::{FilledImage, OpenImage, ShownImage},
-    menu::message_sheet,
-};
+pub(super) use self::{channels::Channels, emoji::emoji_sheet, menu::message_sheet};
 
 use std::time::Duration;
 

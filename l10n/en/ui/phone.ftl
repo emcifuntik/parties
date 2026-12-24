@@ -118,3 +118,13 @@ phone-pictures-not-kept = Pictures are not kept on this phone.
 phone-clear-search = Clear the search
 # Beside the number of the version.
 phone-version = Version
+
+# A picture of a message at its full size.
+# Under the name of who sent it.
+# $day (String) - the day it was sent, as the chat names it: "Today"
+# $time (String) - the time of day, as the chat writes it: "18:41"
+phone-picture-when = { $day }, { $time }
+# In the button that saves the picture, for a moment once it is saved.
+phone-picture-saved = Saved
+# In the same button when saving broke off. A press tries again.
+phone-picture-not-saved = Not saved
