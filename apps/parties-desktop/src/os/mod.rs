@@ -28,7 +28,7 @@ use parties_audio::sounds::Cue;
 use parties_ui::live::authenticator::Authenticator;
 #[cfg(windows)]
 use parties_ui::window::NativeWindow;
-use parties_ui::window::{HoldShape, Host};
+use parties_ui::window::{BeforeFullScreen, HoldShape, Host};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::l10n::msg;
@@ -255,14 +255,6 @@ impl WindowControl for SystemWindow {
         // lurq's borderless full screen on the monitor the window is on;
         // leaving it puts the window back where the system remembers it.
         if let Some(host) = self.host() {
-            #[cfg(windows)]
-            if full_screen
-                && !host
-                    .native()
-                    .is_some_and(windows::win32::full_screen::fill_monitor)
-            {
-                tracing::warn!("a maximised window may end at the taskbar in full screen");
-            }
             host.set_full_screen(full_screen);
         }
     }
@@ -317,6 +309,24 @@ pub fn hold_shape() -> Option<HoldShape> {
         }))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// What has to be done to the main window before it fills its monitor or is
+/// put back, where the toolkit falls short: on Windows.
+#[must_use]
+pub fn before_full_screen() -> Option<BeforeFullScreen> {
+    #[cfg(windows)]
+    {
+        Some(Arc::new(|window, full_screen| {
+            if !windows::win32::full_screen::prepare(window, full_screen) {
+                tracing::warn!("a maximised window may end at the taskbar in full screen");
+            }
+        }))
+    }
+    #[cfg(not(windows))]
     {
         None
     }

@@ -1,13 +1,13 @@
 //! `layout_tree` and `window_mode`: where every element is, and the mode
 //! of the window.
 
-use lurq::app::window::WindowHandle;
 use lurq::layout::layout_result::LayoutResult;
 use lurq::mcp::McpTool;
 use lurq::node::ElementRef;
 use serde_json::{Value, json};
 
 use super::{SCOPE, text};
+use crate::window::Host;
 
 /// The most elements `layout_tree` lists.
 pub const MAX_LAYOUT_NODES: usize = 20_000;
@@ -138,7 +138,7 @@ impl Walk<'_> {
     }
 }
 
-pub(super) fn window_mode_tool(window: WindowHandle) -> McpTool {
+pub(super) fn window_mode_tool(host: Host) -> McpTool {
     McpTool::new("window_mode")
         .description(
             "Put the main window into a mode: `maximized`, `full_screen` (borderless, on \
@@ -160,6 +160,7 @@ pub(super) fn window_mode_tool(window: WindowHandle) -> McpTool {
             "required": ["mode"]
         }))
         .handler(move |ctx, args| {
+            let window = &host.window;
             let coordinate = |name: &str| {
                 args.get(name)
                     .and_then(Value::as_i64)
@@ -172,12 +173,12 @@ pub(super) fn window_mode_tool(window: WindowHandle) -> McpTool {
             }
             match text(&args, "mode") {
                 Some("normal") => {
-                    window.set_full_screen(false);
+                    host.set_full_screen(false);
                     window.set_minimized(false);
                     window.set_maximized(false);
                 }
                 Some("maximized") => window.set_maximized(true),
-                Some("full_screen") => window.set_full_screen(true),
+                Some("full_screen") => host.set_full_screen(true),
                 Some("minimized") => window.set_minimized(true),
                 _ => return Err("mode is normal, maximized, full_screen or minimized".to_owned()),
             }

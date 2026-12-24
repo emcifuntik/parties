@@ -4,12 +4,17 @@
 //! a window and gives it the size of its monitor, but leaves it maximised if
 //! it was. And of a maximised window without decorations winit cuts what the
 //! window draws in down to the work area, so a strip as large as the taskbar
-//! stayed black. [`fill_monitor`] puts a procedure in front of winit's that
-//! answers for a window in full screen, and for no other.
-//!
-//! This module can go once lurq is built on a winit that has
+//! stayed black. The procedure [`prepare`] puts in front of winit's answers
+//! for a window in full screen, and for no other. It is not needed once lurq
+//! is built on a winit that has
 //! <https://github.com/rust-windowing/winit/pull/4918>, which fixes
 //! <https://github.com/rust-windowing/winit/issues/4756>.
+//!
+//! A window can also leave full screen while it is minimised: the stream
+//! ended. winit then does not give it back the styles of its frame, and
+//! brings it back onto the screen by itself, over the taskbar. [`prepare`]
+//! gives the styles back, and the procedure keeps the window minimised. That
+//! pull request does not change this.
 
 use core::ptr;
 
@@ -20,21 +25,32 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetWindowLongPtrW, NCCALCSIZE_PARAMS, WM_NCCALCSIZE, WM_NCDESTROY, WS_CAPTION,
+    GWL_STYLE, GetWindowLongPtrW, IsIconic, NCCALCSIZE_PARAMS, SC_MINIMIZE, SC_RESTORE,
+    SendMessageW, SetWindowLongPtrW, WM_NCCALCSIZE, WM_NCDESTROY, WM_QUERYOPEN, WM_SYSCOMMAND,
+    WS_CAPTION, WS_OVERLAPPEDWINDOW,
 };
 
-/// The number `fill_in_full_screen` is known by among the procedures of a
-/// window.
-const FILL_SUBCLASS: usize = 0x5041_524D;
+/// The number `in_full_screen` is known by among the procedures of a window.
+const FULL_SCREEN_SUBCLASS: usize = 0x5041_524D;
+
+/// What the procedure is given for a window that leaves full screen while it
+/// is minimised, and is to stay so; 0 for any other.
+const STAYS_MINIMISED: usize = 1;
+
+/// The part of a `WM_SYSCOMMAND` that says the command: the system uses the
+/// lowest four bits itself.
+const COMMAND: usize = 0xFFF0;
 
 /// What a window with `style` draws in when it is given the place `asked`
 /// on `monitor`: all of the monitor when the window is in full screen, and
 /// `None`, which leaves it to winit, when it is not.
 ///
 /// winit keeps the styles of a caption on every window, one without
-/// decorations too, and takes them off in full screen only. It does so
-/// before it gives the window the size of the monitor: until then the answer
-/// stays winit's, so that the window changes its size once and not twice.
+/// decorations too, and takes them off for full screen. After it winit gives
+/// them back, but not to a minimised window: that is up to [`prepare`]. On
+/// the way in they are off before the window has the size of the monitor:
+/// until then the answer stays winit's, so that the window changes its size
+/// once and not twice.
 fn drawn_in(style: u32, asked: RECT, monitor: RECT) -> Option<RECT> {
     let framed = style & WS_CAPTION != 0;
     let covers = asked.left <= monitor.left
@@ -70,16 +86,16 @@ fn monitor_at(place: &RECT) -> Option<RECT> {
     known.then_some(info.rcMonitor)
 }
 
-/// The procedure [`fill_monitor`] puts in front of the window's own: it
-/// answers what a window in full screen draws in, and passes everything
-/// else on.
-unsafe extern "system" fn fill_in_full_screen(
+/// The procedure [`prepare`] puts in front of the window's own: it
+/// answers what a window in full screen draws in, keeps one minimised that
+/// leaves full screen so, and passes everything else on.
+unsafe extern "system" fn in_full_screen(
     window: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
     _id: usize,
-    _data: usize,
+    state: usize,
 ) -> LRESULT {
     if message == WM_NCCALCSIZE && wparam != 0 {
         // SAFETY: a `WM_NCCALCSIZE` whose first parameter is not zero
@@ -102,25 +118,66 @@ unsafe extern "system" fn fill_in_full_screen(
             }
         }
     }
+    // winit's last step out of full screen would open the window. A user who
+    // opens it before that has a window that is not minimised any more.
+    if state == STAYS_MINIMISED {
+        let by_the_user = message == WM_SYSCOMMAND && wparam & COMMAND == SC_RESTORE as usize;
+        if message == WM_QUERYOPEN || by_the_user {
+            install(window, 0);
+        }
+        if message == WM_QUERYOPEN {
+            return 0;
+        }
+    }
     if message == WM_NCDESTROY {
         // SAFETY: the last message of a window; the procedure and the
-        // number are the ones `fill_monitor` installed on this window.
-        unsafe { RemoveWindowSubclass(window, Some(fill_in_full_screen), FILL_SUBCLASS) };
+        // number are the ones `install` put on this window.
+        unsafe { RemoveWindowSubclass(window, Some(in_full_screen), FULL_SCREEN_SUBCLASS) };
     }
     // SAFETY: the message is passed on to the window's own procedure with
     // the values the system gave this one.
     unsafe { DefSubclassProc(window, message, wparam, lparam) }
 }
 
-/// Makes `window` draw on the whole of its monitor whenever it is in full
-/// screen, for as long as it lives. On the thread that owns the window, and
-/// before it goes into full screen; doing it again changes nothing. Returns
-/// whether it is done.
-pub fn fill_monitor(window: NativeWindow) -> bool {
+/// Puts the procedure in front of the window's own, or gives the one that
+/// is there a new `state`. Returns whether it is there.
+fn install(window: HWND, state: usize) -> bool {
     // SAFETY: the procedure is a function of this module, which lives as
     // long as the program; a handle that is no window, or one of another
     // thread, makes the call fail, which is what is returned.
-    unsafe { SetWindowSubclass(window as HWND, Some(fill_in_full_screen), FILL_SUBCLASS, 0) != 0 }
+    unsafe { SetWindowSubclass(window, Some(in_full_screen), FULL_SCREEN_SUBCLASS, state) != 0 }
+}
+
+/// Makes the main window ready to go into full screen (`true`) or out of it
+/// (`false`), just before the toolkit is asked: in full screen it draws on
+/// the whole of its monitor, and one that is minimised as it leaves stays so
+/// and is opened as it was before. On the thread that owns the window.
+/// Returns whether it is ready.
+pub fn prepare(window: NativeWindow, full_screen: bool) -> bool {
+    let window = window as HWND;
+    // SAFETY: both calls take a handle by value and answer 0 when it is no
+    // window. The styles are the low 32 bits of what is returned.
+    let (style, minimised) = unsafe {
+        (
+            GetWindowLongPtrW(window, GWL_STYLE) as u32,
+            IsIconic(window) != 0,
+        )
+    };
+    let leaves_minimised = !full_screen && minimised && style & WS_CAPTION == 0;
+    if leaves_minimised {
+        // The main window has every part of a frame, which is what winit
+        // took off.
+        let framed = style | WS_OVERLAPPEDWINDOW;
+        // SAFETY: a window of this thread; a command without a pointer, and
+        // styles winit itself gives the window. winit knows of a minimised
+        // window only by this command: "show the desktop" does not send it.
+        // On a window that is minimised it does nothing else.
+        unsafe {
+            SendMessageW(window, WM_SYSCOMMAND, SC_MINIMIZE as WPARAM, 0);
+            SetWindowLongPtrW(window, GWL_STYLE, framed as isize);
+        }
+    }
+    install(window, if leaves_minimised { STAYS_MINIMISED } else { 0 })
 }
 
 #[cfg(test)]

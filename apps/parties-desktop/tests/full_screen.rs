@@ -44,7 +44,7 @@ mod on_windows {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use parties_desktop::os::SystemWindow;
+    use parties_desktop::os::{self, SystemWindow};
     use parties_desktop::services::WindowControl;
     use parties_ui::ShellModel;
     use parties_ui::fixtures::{self, Pictures};
@@ -57,9 +57,9 @@ mod on_windows {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowPlacement,
-        GetWindowRect, HCBT_ACTIVATE, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-        SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, SetWindowsHookExW, ShowWindow, WH_CBT,
-        WINDOWPLACEMENT, WS_CAPTION,
+        GetWindowRect, HCBT_ACTIVATE, IsIconic, IsZoomed, SC_MINIMIZE, SC_RESTORE, SW_MAXIMIZE,
+        SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos,
+        SetWindowsHookExW, ShowWindow, WH_CBT, WINDOWPLACEMENT, WM_SYSCOMMAND, WS_CAPTION,
     };
 
     use crate::asked::Asked;
@@ -70,6 +70,8 @@ mod on_windows {
     const TO_OPEN: Duration = Duration::from_secs(60);
     const TO_ANSWER: Duration = Duration::from_secs(20);
     const BETWEEN_LOOKS: Duration = Duration::from_millis(10);
+    /// How long nothing may change for the window to be done.
+    const TO_SETTLE: Duration = Duration::from_millis(200);
 
     /// The size of the window before it is maximised or fills the screen.
     const SIZE: (i32, i32) = (1000, 700);
@@ -100,6 +102,7 @@ mod on_windows {
         /// winit takes the styles of a frame off in full screen only.
         framed: bool,
         maximised: bool,
+        minimised: bool,
         outer: Sides,
         /// Where the window draws.
         client: Sides,
@@ -122,7 +125,7 @@ mod on_windows {
         // SAFETY: each pointer is a valid place for what its call writes,
         // and the placement says its size; a handle that is no window makes
         // the calls fail, which is checked.
-        let (known, style, maximised) = unsafe {
+        let (known, style, maximised, minimised) = unsafe {
             (
                 GetWindowRect(window, &raw mut outer) != 0
                     && GetClientRect(window, &raw mut client) != 0
@@ -130,12 +133,14 @@ mod on_windows {
                     && GetWindowPlacement(window, &raw mut placement) != 0,
                 GetWindowLongPtrW(window, GWL_STYLE) as u32,
                 IsZoomed(window) != 0,
+                IsIconic(window) != 0,
             )
         };
         assert!(known, "the window is there");
         Seen {
             framed: style & WS_CAPTION != 0,
             maximised,
+            minimised,
             outer: sides(outer),
             client: [
                 corner.x,
@@ -276,6 +281,17 @@ mod on_windows {
             }
         }
 
+        /// Gives the window a command of its system menu, as a click on its
+        /// button in the taskbar does.
+        fn command(&self, command: u32) -> Seen {
+            self.on_its_thread(move |window| {
+                // SAFETY: the window of this thread, and a message without a
+                // pointer.
+                unsafe { SendMessageW(window, WM_SYSCOMMAND, command as WPARAM, 0) };
+                look(window)
+            })
+        }
+
         fn show(&self, command: i32) -> Seen {
             self.on_its_thread(move |window| {
                 // SAFETY: the window of this thread, and a documented command.
@@ -318,13 +334,38 @@ mod on_windows {
                         "round {round}, asked {ask} times, before it {before:?}"
                     );
                 }
-                self.show(SW_MINIMIZE);
-                let again = self.show(SW_RESTORE);
+                self.command(SC_MINIMIZE);
+                let again = self.command(SC_RESTORE);
                 assert_eq!(
                     again.client, monitor.whole,
                     "minimised, before it {before:?}"
                 );
                 assert_eq!(self.full_screen(false), before, "back, round {round}");
+            }
+        }
+
+        /// Out of full screen while the window is minimised, by the user
+        /// (the taskbar) and by the system ("show the desktop"): it stays
+        /// minimised, and is as it was once it is opened.
+        fn back_while_minimised(&self, monitor: Monitor) {
+            let before = self.seen();
+            for by_the_user in [true, false] {
+                assert_eq!(self.full_screen(true).client, monitor.whole);
+                let away = if by_the_user {
+                    self.command(SC_MINIMIZE)
+                } else {
+                    self.show(SW_MINIMIZE)
+                };
+                assert!(away.minimised, "{away:?}");
+                self.full_screen(false);
+                // The styles of a frame come back before the toolkit is asked.
+                std::thread::sleep(TO_SETTLE);
+                let left = self.seen();
+                assert!(left.minimised, "by the user: {by_the_user}, {left:?}");
+                let opened = self.command(SC_RESTORE);
+                assert_eq!(opened, before, "by the user: {by_the_user}");
+                // And the next time is as the first.
+                self.there_and_back(monitor);
             }
         }
 
@@ -339,11 +380,13 @@ mod on_windows {
                 let normal = self.put_on(monitor);
                 assert!(normal.framed && !normal.maximised, "{normal:?}");
                 self.there_and_back(monitor);
+                self.back_while_minimised(monitor);
 
                 let maximised = self.show(SW_MAXIMIZE);
                 assert!(maximised.framed && maximised.maximised, "{maximised:?}");
                 assert_eq!(maximised.client, monitor.work, "maximised on {monitor:?}");
                 self.there_and_back(monitor);
+                self.back_while_minimised(monitor);
 
                 assert_eq!(self.show(SW_RESTORE), normal, "restored on {monitor:?}");
             }
@@ -390,6 +433,7 @@ mod on_windows {
                         job();
                     }
                 })),
+                before_full_screen: os::before_full_screen(),
                 ..StartOptions::default()
             },
         );

@@ -246,6 +246,11 @@ pub type OnWake = Arc<dyn Fn() + Send + Sync>;
 /// The host's answer to a close: `true` closes the window.
 pub type OnClose = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Given the main window just before it is made to fill its monitor
+/// (`true`) or is put back (`false`), on the window's thread: for what a
+/// system needs that the toolkit does not do.
+pub type BeforeFullScreen = Arc<dyn Fn(NativeWindow, bool) + Send + Sync>;
+
 /// Given a link the system opens the application with.
 pub type OnLink = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -290,6 +295,9 @@ pub struct StartOptions {
     /// Keeps the window of a popped-out stream in the proportions of its
     /// picture while an edge is dragged. Without it nothing does.
     pub hold_shape: Option<HoldShape>,
+    /// Told before the window goes into full screen or out of it
+    /// ([`Host::set_full_screen`]).
+    pub before_full_screen: Option<BeforeFullScreen>,
     /// Serve lurq's MCP endpoint with the tools of [`crate::mcp`], for a
     /// test that drives the window. Without it nothing listens.
     #[cfg(feature = "mcp")]
@@ -308,13 +316,15 @@ impl core::fmt::Debug for StartOptions {
 }
 
 /// The main window as its host holds it. Everything here may be called
-/// from any thread; the window acts on it on its own.
+/// from any thread, but for [`Self::set_full_screen`]; the window acts on it
+/// on its own.
 #[derive(Clone)]
 pub struct Host {
-    window: WindowHandle,
+    pub(crate) window: WindowHandle,
     wake: OnWake,
     /// Whether the window was last told to be hidden, by this host.
     hidden: Arc<AtomicBool>,
+    before_full_screen: Option<BeforeFullScreen>,
 }
 
 impl Host {
@@ -393,8 +403,12 @@ impl Host {
     /// over the taskbar, or brings it back to the place, the size and the
     /// maximised state it had (lurq's borderless full screen, which is
     /// winit's: the system keeps where the window was). A window that is
-    /// as asked already stays as it is.
+    /// as asked already stays as it is. On the window's thread, for the
+    /// host's [`StartOptions::before_full_screen`].
     pub fn set_full_screen(&self, full_screen: bool) {
+        if let (Some(before), Some(window)) = (&self.before_full_screen, self.native()) {
+            before(window, full_screen);
+        }
         self.window.set_full_screen(full_screen);
     }
 }
@@ -418,6 +432,7 @@ struct HostedProps {
     /// Whether the window starts hidden.
     hidden: bool,
     hold_shape: Option<HoldShape>,
+    before_full_screen: Option<BeforeFullScreen>,
     host: HostSlot,
 }
 
@@ -486,6 +501,7 @@ impl Component for Hosted {
             window,
             wake,
             hidden: Arc::new(AtomicBool::new(props.hidden)),
+            before_full_screen: props.before_full_screen,
         });
         Self {
             _wake: timer,
@@ -525,6 +541,7 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
             on_link: options.on_link,
             hidden: options.hidden,
             hold_shape: options.hold_shape,
+            before_full_screen: options.before_full_screen,
             host: Arc::clone(&slot),
         },
     );
@@ -532,8 +549,7 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     let host = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     #[cfg(feature = "mcp")]
     if let Some(mcp) = options.mcp {
-        let window = host.as_ref().map(|host| host.window.clone());
-        let handle = crate::mcp::enable(&mut tree, &tree_model, window, mcp);
+        let handle = crate::mcp::enable(&mut tree, &tree_model, host.clone(), mcp);
         if handle.port() == 0 {
             eprintln!("parties: the MCP endpoint could not start");
         }
