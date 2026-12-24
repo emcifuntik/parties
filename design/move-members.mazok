@@ -1,0 +1,1087 @@
+{"mazok":1}
+{"t":"file","name":"move-members","widths":[1440,1020],"phase":"review"}
+{"t":"brief","idea":"Whoever may move members drags one of them, from the rooms on the left or from the members panel on the right, onto another voice room. The left button does nothing else in the members panel. The card of the member has the same way without a mouse.","preferences":"Calm, close to what Apple makes, for people who are not technicians. Present tokens and components only.","direction":"Part of the window as it is: its glass panels, its rows, its notices, its card, Inter in the roles of the type scale. A quick design of one feature. While a member is held, an outline means \"drop here\", the accent and the words \"Move here\" mean \"here now\", and what takes nothing steps back. No red for a room that takes nothing, no growing rows, no big card at the pointer.","platform":"desktop","inputs":["pointer","keyboard"],"screens":["Held over an empty room","Held from the members panel","Move to in the card","The rooms, step by step","Parts and states"],"inventory":["Room","Room member","Panel member","Held member","Notice","Card button"]}
+{"t":"token","id":"color/accent","kind":"color","value":"#8FDCFF","description":"tokens.accent of the light Night."}
+{"t":"token","id":"color/accent_text","kind":"color","value":"#A9E4FF","description":"tokens.accent_text."}
+{"t":"token","id":"color/base","kind":"color","value":"#090B0F","description":"The backdrop of the window in the light Night."}
+{"t":"token","id":"color/block","kind":"color","value":"#FFFFFF0A","description":"tokens.block.fill: a room that takes the member who is held."}
+{"t":"token","id":"color/block_line","kind":"color","value":"#FFFFFF1A","description":"tokens.block.border."}
+{"t":"token","id":"color/block_lit","kind":"color","value":"#8FDCFF14","description":"tokens.block_lit.fill: the room the user is in."}
+{"t":"token","id":"color/block_lit_line","kind":"color","value":"#8FDCFF33","description":"tokens.block_lit.border."}
+{"t":"token","id":"color/clear","kind":"color","value":"#00000000","description":"Nothing."}
+{"t":"token","id":"color/control","kind":"color","value":"#FFFFFF14","description":"tokens.control.fill: a button, and the row that is held."}
+{"t":"token","id":"color/control_danger","kind":"color","value":"#FF5A5224","description":"tokens.control_danger.fill."}
+{"t":"token","id":"color/control_danger_line","kind":"color","value":"#FF5A524D","description":"tokens.control_danger.border."}
+{"t":"token","id":"color/control_hover","kind":"color","value":"#FFFFFF1F","description":"tokens.control_hover.fill."}
+{"t":"token","id":"color/control_line","kind":"color","value":"#FFFFFF1F","description":"tokens.control.border."}
+{"t":"token","id":"color/control_lit","kind":"color","value":"#8FDCFF26","description":"tokens.control_lit.fill: the room under the pointer that takes the member."}
+{"t":"token","id":"color/control_lit_line","kind":"color","value":"#8FDCFF66","description":"tokens.control_lit.border."}
+{"t":"token","id":"color/danger_icon","kind":"color","value":"#FF7A73","description":"tokens.danger_icon."}
+{"t":"token","id":"color/danger_label","kind":"color","value":"#FF938D","description":"tokens.danger_label."}
+{"t":"token","id":"color/field","kind":"color","value":"#FFFFFF0F","description":"tokens.field.fill."}
+{"t":"token","id":"color/field_line","kind":"color","value":"#FFFFFF1A","description":"tokens.field.border."}
+{"t":"token","id":"color/ground","kind":"color","value":"#14181F","description":"What lies under a part where the drawing shows it alone. Not in the client."}
+{"t":"token","id":"color/hairline","kind":"color","value":"#FFFFFF14","description":"tokens.hairline."}
+{"t":"token","id":"color/idle","kind":"color","value":"#FFC533","description":"tokens.idle."}
+{"t":"token","id":"color/menu","kind":"color","value":"#1D222AF2","description":"The glass of a menu and of the card, with its sheen."}
+{"t":"token","id":"color/online","kind":"color","value":"#59D499","description":"tokens.online."}
+{"t":"token","id":"color/overlay_line","kind":"color","value":"#FFFFFF1F","description":"tokens.overlay_panel.border."}
+{"t":"token","id":"color/overlay_panel","kind":"color","value":"#0B0E13EB","description":"tokens.overlay_panel.fill: a notice, and the member at the pointer."}
+{"t":"token","id":"color/panel","kind":"color","value":"#0E1218CC","description":"A side panel. The client has its glass here."}
+{"t":"token","id":"color/panel_line","kind":"color","value":"#FFFFFF1F","description":"The edge of a panel. The client fades it from top to bottom."}
+{"t":"token","id":"color/panel_reading","kind":"color","value":"#0B0E13E6","description":"The panel in the middle."}
+{"t":"token","id":"color/presence_ring","kind":"color","value":"#12171D","description":"tokens.presence_ring."}
+{"t":"token","id":"color/row_hover","kind":"color","value":"#FFFFFF0D","description":"tokens.row_hover.fill."}
+{"t":"token","id":"color/slider_thumb","kind":"color","value":"#F4F4F6","description":"tokens.slider_thumb."}
+{"t":"token","id":"color/switch_track","kind":"color","value":"#FFFFFF29","description":"tokens.switch_track."}
+{"t":"token","id":"color/text","kind":"color","value":"#F4F4F6","description":"tokens.text."}
+{"t":"token","id":"color/text_muted","kind":"color","value":"#A8A8AD","description":"tokens.text_muted."}
+{"t":"token","id":"color/text_secondary","kind":"color","value":"#CDCDD0","description":"tokens.text_secondary."}
+{"t":"token","id":"color/wash_bottom_right","kind":"color","value":"#0F4A46","description":"The wash from the bottom right. Only in the drawing."}
+{"t":"token","id":"color/wash_mid","kind":"color","value":"#0F435C","description":"The wash from the top left. Only in the drawing."}
+{"t":"token","id":"font/text","kind":"font","value":"Inter","description":"The font of the interface."}
+{"t":"token","id":"radius/block","kind":"number","value":14,"description":"RADIUS_BLOCK.","role":"radius"}
+{"t":"token","id":"radius/chip","kind":"number","value":8,"description":"RADIUS_CHIP.","role":"radius"}
+{"t":"token","id":"radius/control","kind":"number","value":12,"description":"RADIUS_CONTROL.","role":"radius"}
+{"t":"token","id":"radius/menu","kind":"number","value":16,"description":"RADIUS_MENU.","role":"radius"}
+{"t":"token","id":"radius/panel","kind":"number","value":20,"description":"RADIUS_PANEL.","role":"radius"}
+{"t":"token","id":"radius/round","kind":"number","value":999,"description":"A circle.","role":"radius"}
+{"t":"token","id":"shadow/focus","kind":"shadow","value":{"blur":0,"color":"#A9E4FF","inset":true,"spread":2,"x":0,"y":0},"description":"The ring of the keyboard, inside the edge."}
+{"t":"token","id":"shadow/menu","kind":"shadow","value":{"blur":40,"color":"#08030573","inset":false,"spread":0,"x":0,"y":16},"description":"tokens.menu.shadow."}
+{"t":"section","id":"move-members","name":"Move members","order":"a2"}
+{"t":"section","id":"shared-components","name":"Shared components","order":"a1","role":"shared"}
+{"t":"section","id":"ui-kit","name":"UI kit","order":"a0","role":"kit"}
+{"t":"page","id":"f2b479","section":"move-members","name":"Move members","order":"a0"}
+{"t":"page","id":"vck7gl","section":"move-members","name":"Window","order":"a1"}
+{"t":"page","id":"ntu62a","section":"move-members","name":"Steps","order":"a2"}
+{"t":"page","id":"dj171a","section":"move-members","name":"Card","order":"a3"}
+{"t":"set","id":"Behind / Party header","description":"The name of the party at the top of the left panel, as it is today.","kind":"display","group":"containers","specimen":248}
+{"t":"set","id":"Behind / Room","description":"The middle of the window with the tiles of the room, in outline. Nothing in it changes while a member is held.","kind":"display","group":"containers","specimen":700}
+{"t":"set","id":"Behind / Title bar","description":"The title bar of the window as it is, in outline. It is no design of the bar.","kind":"display","group":"containers","specimen":1020}
+{"t":"set","id":"Behind / Voice block","description":"The block of the user's own voice at the foot of the left panel, in outline. It is no design of the block.","kind":"display","group":"containers","specimen":248}
+{"t":"set","id":"Card button","description":"A button of the card of a member. The one that moves them opens a list of rooms, so it has a caret at its end; the others are as they are today.","kind":"button","axes":[{"key":"tone","role":"tone","values":["move","plain","danger"]},{"key":"state","role":"state","values":["default","hover","focus","pressed","disabled"]}],"notes":["move, disabled: the move is on its way. The caret goes and the words say where to."],"group":"actions"}
+{"t":"set","id":"Held member","description":"What follows the pointer while a member is held: their picture and name, nothing more. Over a room that does not take them it also says why.","kind":"overlay","axes":[{"key":"over","role":"other","values":["plain","refuses"],"default":"plain"}],"notes":["Its top left corner is 10 right of and 16 below the tip of the pointer, so the row under the pointer stays readable. It stays 8 inside the window."],"group":"feedback"}
+{"t":"set","id":"Notice","description":"A short notice under the title bar, as it is today. Used here for who was moved, and for a move the party refused.","kind":"feedback","axes":[{"key":"about","role":"other","values":["member","failed"],"default":"member"}],"group":"feedback"}
+{"t":"set","id":"Panel member","description":"A member in the panel on the right, as today. The left button only holds it, where the member may be moved; the right button and the keyboard open the card.","kind":"display","axes":[{"key":"hold","role":"other","values":["rest","hover","held"],"default":"rest"}],"notes":["rest and hover without the grip: a row that cannot be held, such as somebody who is in no voice room."],"group":"navigation","specimen":248}
+{"t":"set","id":"Room choice","description":"A room in the list that hangs from Move to another room. It is a row of the list of choices the client has, without the mark of the choice in use.","kind":"row","axes":[{"key":"state","role":"state","values":["default","hover","focus"]}],"without":[{"key":"state","value":"pressed","reason":"It dims as every control of the client does, and the list closes at once."},{"key":"state","value":"disabled","reason":"A room the member cannot go to is not in the list."},{"key":"value","value":"selected","reason":"The room the member is in is not in the list."}],"group":"selection","specimen":266}
+{"t":"set","id":"Room member","description":"Somebody under a voice room in the left panel, as today, with a grip in the empty place before the picture while the pointer is on a row that can be held.","kind":"display","axes":[{"key":"hold","role":"other","values":["rest","hover","held"],"default":"rest"}],"notes":["The grip is there only on a row that can be held. It takes no room of its own: nothing in the row moves."],"group":"navigation","specimen":248}
+{"t":"set","id":"Room row","description":"The row of a voice room in the left panel, as it is today, with a word at its end while a member is held over it or on the way to it. The surface around it belongs to the block of the room, not to the row.","kind":"display","axes":[{"key":"drop","role":"other","values":["rest","target","sent"],"default":"rest"}],"notes":["rest: as today. target: the member goes here when let go. sent: let go here, and the party has not answered for 300 ms."],"group":"navigation","specimen":248}
+{"t":"set","id":"Rooms","description":"The voice rooms and text channels of the left panel in each step of moving a member. No row changes its height or its place until the party has moved the member.","kind":"display","axes":[{"key":"step","role":"other","values":["rest","empty","lit","refuses","sent","done"],"default":"rest"}],"notes":["rest: the pointer is on a row that can be held. empty, lit, refuses: held over an empty room, the user's own room, a room that does not take them. sent: let go, not answered yet. done: moved."],"group":"navigation","specimen":248}
+{"t":"set","id":"Text channel row","description":"A text channel in the left panel, as it is today. It takes no member.","kind":"display","group":"navigation","specimen":248}
+{"t":"node","id":"03eqqu","section":"move-members","parent":"eaz8vj","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"idaqen"}
+{"t":"node","id":"0btlgz","section":"move-members","parent":"7rgxi8","order":"a1","kind":"frame","name":"Panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"0c6upm","section":"move-members","parent":"rxn4ks","order":"a5","kind":"text","name":"Held words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","margin":[8,0,0,0]},"text":"Held, or let go and not answered yet."}
+{"t":"node","id":"0cn7dq","section":"move-members","parent":"s088uy","order":"a0","kind":"frame","name":"Rows","style":{"display":"flex","flex-direction":"column","height":256,"overflow":"hidden"}}
+{"t":"node","id":"0fcjg0","section":"move-members","parent":"lj4xqv","order":"a1","kind":"frame","name":"Scroll bar","style":{"background":[{"color":"$color/switch_track"}],"border-radius":"$radius/round","height":170,"position":"absolute","right":3,"top":8,"width":4}}
+{"t":"node","id":"0ig9og","section":"move-members","parent":"wjnblx","order":"a2","kind":"instance","name":"Held","style":{"left":60,"position":"absolute","top":444},"component":"xydv4w"}
+{"t":"node","id":"0s9m4s","section":"move-members","parent":"tokiu3","order":"a1","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"0wvw53"}
+{"t":"node","id":"10wjfa","section":"move-members","parent":"nsmsfa","order":"a5","kind":"instance","name":"Rank","component":"l6n7fj","overrides":{"sf7sda":{"text":"Could not move Maks. Your roles do not rank high enough for that."}}}
+{"t":"node","id":"1afgq3","section":"move-members","parent":"ruz4z7","order":"a1","kind":"instance","name":"Ban","component":"q1s3ld","overrides":{"03pycy":{"text":"Ban"},"rqr24i":{"asset":"7dab6c9d295b578a7ec5df0b21c2e5ee56869ccd76ea23e2696d74fa7ae5be59"}}}
+{"t":"node","id":"1fg78p","section":"move-members","parent":"cj4i7b","order":"a4","kind":"frame","name":"Volume","style":{"align-items":"center","display":"flex","height":20,"justify-content":"space-between"}}
+{"t":"node","id":"1r4rvu","section":"move-members","parent":"hy8jy9","order":"a8","kind":"instance","name":"Maks","component":"rxg05m","overrides":{"61azw7":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"},"v6co28":{"text":"In General"},"xeojpb":{"text":"Maks"}}}
+{"t":"node","id":"1v9tx5","section":"move-members","parent":"ggnyr4","order":"a2","kind":"frame","name":"Members panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"height":576,"overflow":"hidden","padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"20gc39","section":"move-members","parent":"c6verp","order":"a0","kind":"instance","name":"Row","component":"g9o8q3","overrides":{"i3wk1r":{"text":"Quiet focus"},"yd9340":{"text":"Join"}}}
+{"t":"node","id":"24a3gi","section":"move-members","parent":"4f0j6o","order":"a1","kind":"text","name":"More","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"The whole block takes them, also over the rows of its members."}
+{"t":"node","id":"27obui","section":"move-members","parent":"g9esox","order":"a2","kind":"instance","name":"Voice","component":"z5kmdm"}
+{"t":"node","id":"2gaw61","section":"move-members","parent":"cj4i7b","order":"a7","kind":"frame","name":"Line 3","style":{"background":[{"color":"$color/hairline"}],"height":1,"margin":[15,0,14,0]}}
+{"t":"node","id":"2j7vkl","section":"move-members","parent":"hcef1a","order":"a1","kind":"frame","name":"Panels","style":{"display":"flex","flex-grow":1,"gap":12,"min-height":0,"padding":[0,12,12,12]}}
+{"t":"node","id":"2krt0p","section":"move-members","parent":"op57ye","order":"a1","kind":"text","name":"Rest words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"At rest, under the pointer, focused, pressed"}
+{"t":"node","id":"2x76uj","section":"move-members","parent":"j7cgse","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text_muted","height":15,"width":15},"asset":"f9fa2561978a9a3291e8ae0ebfcb651104f5069fade8f84871627bca68889cde","alt":""}
+{"t":"node","id":"30cidp","section":"move-members","parent":"64xj9v","order":"a5","kind":"instance","name":"Maya","component":"e2bgwn"}
+{"t":"node","id":"34d94i","section":"move-members","parent":"j0f4cf","order":"a2","kind":"frame","name":"Members panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"34faqx","section":"move-members","parent":"g520v0","order":"a7","kind":"instance","name":"User cannot","component":"xydv4w","overrides":{"ooxapk":{"text":"You cannot enter this room"}}}
+{"t":"node","id":"3cvpk7","section":"move-members","parent":"k3wtlz","order":"a4","kind":"frame","name":"Step 5","style":{"display":"flex","flex-direction":"column","gap":8,"position":"relative","width":264}}
+{"t":"node","id":"3ljiml","section":"move-members","parent":"g520v0","order":"a4","kind":"text","name":"Refuses words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","margin":[8,0,0,0]},"text":"Over what does not take them"}
+{"t":"node","id":"40oncf","section":"move-members","parent":"cj4i7b","order":"a3","kind":"frame","name":"Line 2","style":{"background":[{"color":"$color/hairline"}],"height":1,"margin":[9,0,14,0]}}
+{"t":"node","id":"4co2ni","section":"move-members","parent":"1fg78p","order":"a0","kind":"text","name":"What","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px"},"text":"Volume for you"}
+{"t":"node","id":"4f0j6o","section":"move-members","parent":"wwe6tf","order":"a0","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":3,"height":56}}
+{"t":"node","id":"4jekr4","section":"move-members","parent":"zwh1s2","order":"a1","kind":"text","name":"Words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px"},"text":"Search members"}
+{"t":"node","id":"4lx6tl","section":"move-members","parent":"of2c95","order":"a0","kind":"frame","name":"Left panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"height":576,"padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"4uqow0","section":"move-members","parent":"rxn4ks","order":"a6","kind":"instance","name":"Held","component":"rxg05m"}
+{"t":"node","id":"52kmxi","section":"move-members","parent":"iqfzhh","order":"a2","kind":"frame","name":"Away","style":{"display":"flex","gap":8}}
+{"t":"node","id":"53bv40","section":"move-members","parent":"64xj9v","order":"a7","kind":"instance","name":"Liam","component":"e2bgwn","overrides":{"4x8ud1":{"style":{"background":[{"color":"$color/idle"}]}},"fuv6q5":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"jd5ibb":{"text":"Liam"},"jptzu6":{"text":"Idle, 12 min"}}}
+{"t":"node","id":"542bs1","section":"move-members","parent":"1v9tx5","order":"a7","kind":"instance","name":"ivan","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"},"jd5ibb":{"text":"ivan"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"54fzlj","section":"move-members","parent":"op57ye","order":"a4","kind":"instance","name":"Focus","component":"3idyo4"}
+{"t":"node","id":"54vr63","section":"move-members","parent":"zwh1s2","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text_muted","height":15,"width":15},"asset":"f9fa2561978a9a3291e8ae0ebfcb651104f5069fade8f84871627bca68889cde","alt":""}
+{"t":"node","id":"5d00xu","section":"move-members","parent":"1v9tx5","order":"a4","kind":"instance","name":"IceTroll","component":"e2bgwn","overrides":{"4x8ud1":{"style":{"display":"none"}},"fuv6q5":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"jd5ibb":{"text":"IceTroll"},"jptzu6":{"style":{"color":"$color/accent"},"text":"Speaking in General"}}}
+{"t":"node","id":"5tco1t","section":"move-members","parent":"oq53b6","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"4. Over a room that does not"}
+{"t":"node","id":"5ure9x","section":"move-members","parent":"hy8jy9","order":"a6","kind":"text","name":"Online","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Online"}
+{"t":"node","id":"64xj9v","section":"move-members","parent":"of2c95","order":"a2","kind":"frame","name":"Members panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"height":576,"padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"69ft60","section":"move-members","parent":"lj4xqv","order":"a0","kind":"frame","name":"Rows","style":{"display":"flex","flex-direction":"column","height":256,"overflow":"hidden"}}
+{"t":"node","id":"6csqps","section":"move-members","parent":"vavdz3","order":"a0","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":3,"height":56}}
+{"t":"node","id":"6gfscm","section":"move-members","parent":"3cvpk7","order":"a0","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":3,"height":56}}
+{"t":"node","id":"6h1q8g","section":"move-members","parent":"op57ye","order":"a2","kind":"instance","name":"Rest","component":"91xqx8"}
+{"t":"node","id":"6jjsf3","section":"move-members","parent":"7rgxi8","order":"a0","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":3,"height":56}}
+{"t":"node","id":"6lusoi","section":"move-members","parent":"52kmxi","order":"a0","kind":"instance","name":"Kick","component":"q1s3ld"}
+{"t":"node","id":"6n3dys","section":"move-members","parent":"f7arkw","order":"a0","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":3,"height":56}}
+{"t":"node","id":"6oejry","section":"move-members","parent":"4lx6tl","order":"a0","kind":"instance","name":"Party","component":"4u1yvf"}
+{"t":"node","id":"78yt2m","section":"move-members","parent":"6csqps","order":"a1","kind":"text","name":"More","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"Rooms that take them have an outline. The one under the pointer lights up."}
+{"t":"node","id":"7fu3w1","section":"move-members","parent":"hcef1a","order":"a0","kind":"instance","name":"Title bar","component":"anjzem"}
+{"t":"node","id":"7m4bq5","section":"move-members","parent":"ggnyr4","order":"a1","kind":"instance","name":"Room","component":"jfjk7m"}
+{"t":"node","id":"7rgxi8","section":"move-members","parent":"k3wtlz","order":"a0","kind":"frame","name":"Step 1","style":{"display":"flex","flex-direction":"column","gap":8,"position":"relative","width":264}}
+{"t":"node","id":"7u5df5","section":"move-members","parent":"69ft60","order":"a1","kind":"instance","name":"Quiet focus","component":"4m3amc","overrides":{"9bravj":{"text":"Late night"}}}
+{"t":"node","id":"816fio","section":"move-members","parent":"t1n72j","order":"a0","kind":"frame","name":"Head","style":{"align-items":"center","display":"flex","gap":13,"height":64}}
+{"t":"node","id":"85ixnx","section":"move-members","parent":"eahxwv","order":"a0","kind":"frame","name":"Track","style":{"background":[{"color":"$color/switch_track"}],"border-radius":"$radius/round","height":4,"left":0,"position":"absolute","top":7,"width":278}}
+{"t":"node","id":"87ft4c","section":"move-members","page":"ntu62a","order":"a3","kind":"frame","name":"Parts and states","style":{"background":[{"color":"$color/base"}],"display":"flex","gap":56,"height":660,"padding":32,"width":1440}}
+{"t":"node","id":"8b1rft","section":"move-members","parent":"op57ye","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"The button in the card"}
+{"t":"node","id":"8gpkbx","section":"move-members","parent":"bdrwqr","order":"a0","kind":"instance","name":"Party","component":"4u1yvf"}
+{"t":"node","id":"8oh1wo","section":"move-members","parent":"69ft60","order":"a0","kind":"instance","name":"Late night","component":"jfl1xr","overrides":{"1p49uz":{"text":"General"}}}
+{"t":"node","id":"8tf4s8","section":"move-members","parent":"wjnblx","order":"a3","kind":"image","name":"Pointer","style":{"height":24,"left":44,"position":"absolute","top":426,"width":20},"asset":"a61902ab58f15140aeb2161c9944c337a6c7fe6a31081d1b41c63dac261554fd","alt":""}
+{"t":"node","id":"8tvg0c","section":"move-members","parent":"iqfzhh","order":"a1","kind":"instance","name":"Move","style":{"background":[{"color":"$color/control_hover"}],"box-shadow":[]},"component":"3idyo4"}
+{"t":"node","id":"8twpgm","section":"move-members","parent":"69ft60","order":"a7","kind":"instance","name":"Away","component":"jfl1xr","overrides":{"1p49uz":{"text":"Away for a moment"}}}
+{"t":"node","id":"8w0sza","section":"move-members","parent":"iqfzhh","order":"a0","kind":"instance","name":"Server mute","component":"cloal8"}
+{"t":"node","id":"9ggk6e","section":"move-members","parent":"neifiu","order":"a0","kind":"instance","name":"Title bar","component":"anjzem"}
+{"t":"node","id":"9ic73l","section":"move-members","parent":"34d94i","order":"a0","kind":"frame","name":"Search","style":{"align-items":"center","background":[{"color":"$color/field"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"padding":[0,10],"stroke":{"color":"$color/field_line","width":1}}}
+{"t":"node","id":"9izjzl","section":"move-members","parent":"vavdz3","order":"a3","kind":"image","name":"Pointer","style":{"height":24,"left":118,"position":"absolute","top":392,"width":20},"asset":"a61902ab58f15140aeb2161c9944c337a6c7fe6a31081d1b41c63dac261554fd","alt":""}
+{"t":"node","id":"9o44cf","section":"move-members","parent":"rxn4ks","order":"a3","kind":"text","name":"Cannot","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","margin":[8,0,0,0]},"text":"Cannot be held, under the pointer: in no voice room, or the user may not move them. No grip."}
+{"t":"node","id":"9omcly","section":"move-members","parent":"g520v0","order":"a6","kind":"instance","name":"Member cannot","component":"xydv4w"}
+{"t":"node","id":"a3aqno","section":"move-members","parent":"g520v0","order":"a8","kind":"instance","name":"Text","component":"xydv4w","overrides":{"ooxapk":{"text":"Not a voice room"}}}
+{"t":"node","id":"aozgwo","section":"move-members","parent":"bdrwqr","order":"a1","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"idaqen"}
+{"t":"node","id":"aq6sld","section":"move-members","parent":"wlm90e","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text_muted","height":15,"width":15},"asset":"f9fa2561978a9a3291e8ae0ebfcb651104f5069fade8f84871627bca68889cde","alt":""}
+{"t":"node","id":"ar6e30","section":"move-members","parent":"hy8jy9","order":"a7","kind":"instance","name":"ivan","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"},"jd5ibb":{"text":"ivan"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"axjzy2","section":"move-members","parent":"816fio","order":"a1","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":4}}
+{"t":"node","id":"b1j8uv","section":"move-members","parent":"6n3dys","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"6. The party has moved them"}
+{"t":"node","id":"b1l17e","section":"move-members","parent":"0cn7dq","order":"a2","kind":"instance","name":"Long","component":"jfl1xr","overrides":{"1p49uz":{"text":"Raid planning and strategy with E…"}}}
+{"t":"node","id":"b3i8k5","section":"move-members","page":"dj171a","order":"a5","kind":"frame","name":"Move from the card / 1020","style":{"background":[{"color":"$color/base"},{"linear":{"angle":160,"stops":[["$color/wash_mid",0],["$color/base",0.45],["$color/base",0.7],["$color/wash_bottom_right",1]]}}],"display":"flex","flex-direction":"column","height":640,"position":"relative","width":1020}}
+{"t":"node","id":"bdrwqr","section":"move-members","parent":"2j7vkl","order":"a0","kind":"frame","name":"Left panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"begksg","section":"move-members","parent":"69ft60","order":"a3","kind":"instance","name":"Music","component":"jfl1xr","overrides":{"1p49uz":{"text":"Music"}}}
+{"t":"node","id":"bjhcb5","section":"move-members","parent":"zd8kph","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"c7ao0f"}
+{"t":"node","id":"bl0wg6","section":"move-members","parent":"4lx6tl","order":"a1","kind":"frame","name":"List","style":{"flex-grow":1,"min-height":0,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"c21bss","section":"move-members","parent":"mlxafy","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":64,"width":64},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"c48ju2","section":"move-members","parent":"pkv97p","order":"a1","kind":"instance","name":"Move","component":"bf3ydo"}
+{"t":"node","id":"c5j5b8","section":"move-members","page":"ntu62a","order":"a2","kind":"frame","name":"The rooms, step by step","style":{"background":[{"color":"$color/base"}],"display":"flex","flex-direction":"column","height":680,"padding":28,"width":1720}}
+{"t":"node","id":"c6verp","section":"move-members","parent":"op57ye","order":"a9","kind":"frame","name":"Own","style":{"background":[{"color":"$color/control_lit"}],"border-radius":"$radius/block","stroke":{"color":"$color/control_lit_line","width":1}}}
+{"t":"node","id":"cj4i7b","section":"move-members","parent":"w4pyvh","order":"a2","kind":"frame","name":"Card","style":{"background":[{"color":"$color/base"},{"linear":{"angle":0,"stops":[["$color/menu",0],["$color/menu",1]]}}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","flex-direction":"column","height":439,"left":842,"padding":16,"position":"absolute","stroke":{"color":"$color/overlay_line","width":1},"top":184,"width":310}}
+{"t":"node","id":"cj64mh","section":"move-members","parent":"g520v0","order":"a2","kind":"instance","name":"Plain","component":"5rza0g"}
+{"t":"node","id":"cmtufp","section":"move-members","parent":"b3i8k5","order":"a0","kind":"instance","name":"Title bar","component":"anjzem"}
+{"t":"node","id":"csn729","section":"move-members","parent":"2j7vkl","order":"a1","kind":"instance","name":"Room","component":"jfjk7m"}
+{"t":"node","id":"ctiaxi","section":"move-members","parent":"816fio","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":64,"width":64},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"de6ewm","section":"move-members","parent":"wlm90e","order":"a1","kind":"text","name":"Words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px"},"text":"Search members"}
+{"t":"node","id":"eahxwv","section":"move-members","parent":"cj4i7b","order":"a5","kind":"frame","name":"Slider","style":{"height":18,"margin":[6,0,15,0],"position":"relative"}}
+{"t":"node","id":"eaz8vj","section":"move-members","parent":"vavdz3","order":"a1","kind":"frame","name":"Panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"f7arkw","section":"move-members","parent":"k3wtlz","order":"a5","kind":"frame","name":"Step 6","style":{"display":"flex","flex-direction":"column","gap":8,"position":"relative","width":264}}
+{"t":"node","id":"fbql1y","section":"move-members","parent":"ujzemb","order":"a1","kind":"text","name":"Status","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"In Quiet focus"}
+{"t":"node","id":"fd85jw","section":"move-members","parent":"axjzy2","order":"a0","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":24,"font-weight":600,"line-height":"30px"},"text":"Maks"}
+{"t":"node","id":"fgntkx","section":"move-members","parent":"op57ye","order":"a7","kind":"instance","name":"Sent","component":"1i9hj7"}
+{"t":"node","id":"g520v0","section":"move-members","parent":"87ft4c","order":"a1","kind":"frame","name":"At the pointer","style":{"align-items":"start","display":"flex","flex-direction":"column","flex-shrink":0,"gap":10,"width":264}}
+{"t":"node","id":"g944lo","section":"move-members","parent":"6csqps","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"2. Over an empty room"}
+{"t":"node","id":"g9esox","section":"move-members","parent":"ggnyr4","order":"a0","kind":"frame","name":"Left panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"height":576,"padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"gdxbi6","section":"move-members","parent":"hcef1a","order":"a2","kind":"instance","name":"Held Maks","style":{"left":146,"position":"absolute","top":452},"component":"5rza0g"}
+{"t":"node","id":"ge558e","section":"move-members","parent":"hy8jy9","order":"aA","kind":"instance","name":"Liam","component":"e2bgwn","overrides":{"4x8ud1":{"style":{"background":[{"color":"$color/idle"}]}},"fuv6q5":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"jd5ibb":{"text":"Liam"},"jptzu6":{"text":"Idle, 12 min"}}}
+{"t":"node","id":"ggh436","section":"move-members","parent":"f7arkw","order":"a1","kind":"frame","name":"Panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"ggnyr4","section":"move-members","parent":"neifiu","order":"a1","kind":"frame","name":"Panels","style":{"display":"flex","gap":12,"height":588,"padding":[0,12,12,12]}}
+{"t":"node","id":"gk3xsq","section":"move-members","parent":"rxn4ks","order":"a1","kind":"text","name":"Can","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"Can be held, under the pointer. The pointer stays an arrow."}
+{"t":"node","id":"gl0tz5","section":"move-members","parent":"op57ye","order":"a6","kind":"text","name":"Sent words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","margin":[8,0,0,0]},"text":"On its way"}
+{"t":"node","id":"gvz2m5","section":"move-members","parent":"g9esox","order":"a0","kind":"instance","name":"Party","component":"4u1yvf"}
+{"t":"node","id":"hcef1a","section":"move-members","page":"vck7gl","order":"a0","kind":"frame","name":"Held over an empty room / 1440","style":{"background":[{"color":"$color/base"},{"linear":{"angle":160,"stops":[["$color/wash_mid",0],["$color/base",0.45],["$color/base",0.7],["$color/wash_bottom_right",1]]}}],"display":"flex","flex-direction":"column","height":900,"position":"relative","width":1440}}
+{"t":"node","id":"hvk37r","section":"move-members","parent":"0cn7dq","order":"a6","kind":"instance","name":"Trio","component":"jfl1xr","overrides":{"1p49uz":{"text":"Trio"}}}
+{"t":"node","id":"hy8jy9","section":"move-members","parent":"2j7vkl","order":"a2","kind":"frame","name":"Members panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"hyea2s","section":"move-members","parent":"wwe6tf","order":"a2","kind":"instance","name":"Held","style":{"left":156,"position":"absolute","top":226},"component":"5rza0g","overrides":{"e5c2up":{"text":"Maya"},"jheac9":{"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"i2j6xr","section":"move-members","parent":"z1nl8t","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"p3o0rz","waive":{"dmf234/wmopsd:text-clipped":"It lies in a list that scrolls."}}
+{"t":"node","id":"id775u","section":"move-members","parent":"rxn4ks","order":"a7","kind":"image","name":"Pointer","style":{"height":22,"left":150,"position":"absolute","top":94,"width":16},"asset":"924385867e453759303dbfd8fb130cb500f4cd08f7f486fe7b30046c9adffdad","alt":""}
+{"t":"node","id":"ihzog7","section":"move-members","parent":"6n3dys","order":"a1","kind":"text","name":"More","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"Only now does the row change its room. No notice to the one who moved."}
+{"t":"node","id":"ijkigg","section":"move-members","parent":"1v9tx5","order":"a3","kind":"text","name":"Moderators","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Moderators"}
+{"t":"node","id":"iqfzhh","section":"move-members","parent":"t1n72j","order":"a2","kind":"frame","name":"Buttons","style":{"display":"flex","flex-direction":"column","gap":8,"margin":[0,0,-3,0]}}
+{"t":"node","id":"iru3eq","section":"move-members","parent":"69ft60","order":"a4","kind":"instance","name":"Duo 1","component":"jfl1xr","overrides":{"1p49uz":{"text":"Duo 1"}}}
+{"t":"node","id":"itk787","section":"move-members","parent":"69ft60","order":"a5","kind":"instance","name":"Duo 2","component":"jfl1xr","overrides":{"1p49uz":{"text":"Duo 2"}}}
+{"t":"node","id":"iyb5ul","section":"move-members","parent":"64xj9v","order":"a2","kind":"instance","name":"tuxick","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"},"jd5ibb":{"text":"tuxick"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"izeffq","section":"move-members","parent":"axjzy2","order":"a1","kind":"text","name":"Status","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"In Quiet focus"}
+{"t":"node","id":"j0f4cf","section":"move-members","parent":"w4pyvh","order":"a1","kind":"frame","name":"Panels","style":{"display":"flex","flex-grow":1,"gap":12,"min-height":0,"padding":[0,12,12,12]}}
+{"t":"node","id":"j5uaht","section":"move-members","parent":"69ft60","order":"a6","kind":"instance","name":"Trio","component":"jfl1xr","overrides":{"1p49uz":{"text":"Trio"}}}
+{"t":"node","id":"j7cgse","section":"move-members","parent":"64xj9v","order":"a0","kind":"frame","name":"Search","style":{"align-items":"center","background":[{"color":"$color/field"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"padding":[0,10],"stroke":{"color":"$color/field_line","width":1}}}
+{"t":"node","id":"j7rx30","section":"move-members","parent":"hy8jy9","order":"a2","kind":"instance","name":"tuxick","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"},"jd5ibb":{"text":"tuxick"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"j9lyac","section":"move-members","parent":"ggh436","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"0wvw53"}
+{"t":"node","id":"jj11dw","section":"move-members","parent":"o2mz02","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"p63rhr"}
+{"t":"node","id":"jmr3uw","section":"move-members","parent":"g520v0","order":"a1","kind":"text","name":"Plain words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"Everywhere, and with a long name"}
+{"t":"node","id":"jnzzor","section":"move-members","parent":"cj4i7b","order":"a8","kind":"text","name":"Moderation","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","margin":[0,0,7,0]},"text":"Moderation"}
+{"t":"node","id":"jud3j6","section":"move-members","parent":"bdrwqr","order":"a2","kind":"frame","name":"Space","style":{"flex-grow":1}}
+{"t":"node","id":"k0jxgi","section":"move-members","parent":"pnls2o","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"p3o0rz"}
+{"t":"node","id":"k3wtlz","section":"move-members","parent":"c5j5b8","order":"a0","kind":"frame","name":"Steps","style":{"display":"flex","gap":16}}
+{"t":"node","id":"k6a58a","section":"move-members","parent":"hy8jy9","order":"a9","kind":"instance","name":"Maya","component":"e2bgwn"}
+{"t":"node","id":"k73zxj","section":"move-members","parent":"ruz4z7","order":"a0","kind":"instance","name":"Kick","component":"q1s3ld"}
+{"t":"node","id":"knv0w3","section":"move-members","parent":"g520v0","order":"a9","kind":"instance","name":"Full","component":"xydv4w","overrides":{"d5xn8m":{"text":"tuxick"},"oiomh9":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"},"ooxapk":{"text":"This room is full"}}}
+{"t":"node","id":"kwzd26","section":"move-members","parent":"6gfscm","order":"a1","kind":"text","name":"More","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"The row stays dim where it is. Moving shows only after 300 ms."}
+{"t":"node","id":"l0j4ux","section":"move-members","parent":"64xj9v","order":"a1","kind":"text","name":"Owner","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Owner"}
+{"t":"node","id":"l8umn3","section":"move-members","parent":"4lx6tl","order":"a2","kind":"instance","name":"Voice","component":"z5kmdm"}
+{"t":"node","id":"lj4xqv","section":"move-members","parent":"b3i8k5","order":"a3","kind":"frame","name":"List","style":{"background":[{"color":"$color/base"},{"linear":{"angle":0,"stops":[["$color/menu",0],["$color/menu",1]]}}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"height":268,"left":438,"overflow":"hidden","padding":6,"position":"absolute","stroke":{"color":"$color/overlay_line","width":1},"top":263,"width":278}}
+{"t":"node","id":"lxi2ca","section":"move-members","parent":"34d94i","order":"a2","kind":"instance","name":"tuxick","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"},"jd5ibb":{"text":"tuxick"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"lxqkd8","section":"move-members","parent":"0cn7dq","order":"a4","kind":"instance","name":"Duo 1","component":"jfl1xr","overrides":{"1p49uz":{"text":"Duo 1"}}}
+{"t":"node","id":"m4qxj5","section":"move-members","parent":"9ic73l","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text_muted","height":15,"width":15},"asset":"f9fa2561978a9a3291e8ae0ebfcb651104f5069fade8f84871627bca68889cde","alt":""}
+{"t":"node","id":"m8etrt","section":"move-members","parent":"1v9tx5","order":"a5","kind":"instance","name":"Sara","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"},"jd5ibb":{"text":"Sara"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"mfpo10","section":"move-members","parent":"1fg78p","order":"a1","kind":"text","name":"Value","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"100 %"}
+{"t":"node","id":"mlxafy","section":"move-members","parent":"cj4i7b","order":"a0","kind":"frame","name":"Head","style":{"align-items":"center","display":"flex","gap":13,"height":64}}
+{"t":"node","id":"n48j1p","section":"move-members","parent":"34d94i","order":"a7","kind":"instance","name":"Liam","component":"e2bgwn","overrides":{"4x8ud1":{"style":{"background":[{"color":"$color/idle"}]}},"fuv6q5":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"jd5ibb":{"text":"Liam"},"jptzu6":{"text":"Idle, 12 min"}}}
+{"t":"node","id":"n5kx3h","section":"move-members","parent":"0cn7dq","order":"a3","kind":"instance","name":"Music","component":"jfl1xr","overrides":{"1p49uz":{"text":"Music"}}}
+{"t":"node","id":"napawu","section":"move-members","parent":"neifiu","order":"a2","kind":"instance","name":"Held Maya","style":{"left":172,"position":"absolute","top":256},"component":"5rza0g","overrides":{"e5c2up":{"text":"Maya"},"jheac9":{"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"nb8k7s","section":"move-members","parent":"op57ye","order":"a8","kind":"text","name":"Own title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px","margin":[22,0,0,0]},"text":"One's own row over a room"}
+{"t":"node","id":"neifiu","section":"move-members","page":"vck7gl","order":"a1","kind":"frame","name":"Held from the members panel / 1020","style":{"background":[{"color":"$color/base"},{"linear":{"angle":160,"stops":[["$color/wash_mid",0],["$color/base",0.45],["$color/base",0.7],["$color/wash_bottom_right",1]]}}],"display":"flex","flex-direction":"column","height":640,"position":"relative","width":1020}}
+{"t":"node","id":"ngujju","section":"move-members","parent":"w4pyvh","order":"a4","kind":"image","name":"Pointer","style":{"height":24,"left":1010,"position":"absolute","top":624,"width":20},"asset":"a61902ab58f15140aeb2161c9944c337a6c7fe6a31081d1b41c63dac261554fd","alt":""}
+{"t":"node","id":"nhg82w","section":"move-members","parent":"s088uy","order":"a1","kind":"frame","name":"Scroll bar","style":{"background":[{"color":"$color/switch_track"}],"border-radius":"$radius/round","height":170,"position":"absolute","right":3,"top":8,"width":4}}
+{"t":"node","id":"nrfet2","section":"move-members","parent":"cj4i7b","order":"a2","kind":"frame","name":"Since","style":{"align-items":"center","display":"flex","height":26}}
+{"t":"node","id":"nsmsfa","section":"move-members","parent":"87ft4c","order":"a3","kind":"frame","name":"Notices","style":{"align-items":"start","display":"flex","flex-direction":"column","flex-shrink":0,"gap":10,"width":416}}
+{"t":"node","id":"o2mz02","section":"move-members","parent":"3cvpk7","order":"a1","kind":"frame","name":"Panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"of2c95","section":"move-members","parent":"b3i8k5","order":"a1","kind":"frame","name":"Panels","style":{"display":"flex","gap":12,"height":588,"padding":[0,12,12,12]}}
+{"t":"node","id":"ofs36k","section":"move-members","parent":"64xj9v","order":"a6","kind":"instance","name":"ivan","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"},"jd5ibb":{"text":"ivan"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"oj7i93","section":"move-members","parent":"cj4i7b","order":"a1","kind":"frame","name":"Line 1","style":{"background":[{"color":"$color/hairline"}],"height":1,"margin":[13,0,10,0]}}
+{"t":"node","id":"op57ye","section":"move-members","parent":"87ft4c","order":"a2","kind":"frame","name":"Card and own row","style":{"display":"flex","flex-direction":"column","flex-shrink":0,"gap":10,"width":278}}
+{"t":"node","id":"oq53b6","section":"move-members","parent":"wjnblx","order":"a0","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":3,"height":56}}
+{"t":"node","id":"p5pumo","section":"move-members","parent":"1v9tx5","order":"a2","kind":"instance","name":"tuxick","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"},"jd5ibb":{"text":"tuxick"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"pbwp8s","section":"move-members","parent":"rxn4ks","order":"a2","kind":"instance","name":"Can be held","component":"uzi5c6"}
+{"t":"node","id":"petf2s","section":"move-members","parent":"op57ye","order":"a5","kind":"instance","name":"Pressed","component":"28z41w"}
+{"t":"node","id":"pkv97p","section":"move-members","parent":"cj4i7b","order":"a9","kind":"frame","name":"Buttons","style":{"display":"flex","flex-direction":"column","gap":8}}
+{"t":"node","id":"pl1w2a","section":"move-members","parent":"ujzemb","order":"a0","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":24,"font-weight":600,"line-height":"30px"},"text":"Maks"}
+{"t":"node","id":"pnls2o","section":"move-members","parent":"wwe6tf","order":"a1","kind":"frame","name":"Panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"pxwtkj","section":"move-members","parent":"hy8jy9","order":"a1","kind":"text","name":"Owner","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Owner"}
+{"t":"node","id":"pykxdv","section":"move-members","parent":"1v9tx5","order":"a8","kind":"instance","name":"Maks","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"},"jd5ibb":{"text":"Maks"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"q9whs5","section":"move-members","parent":"0cn7dq","order":"a0","kind":"instance","name":"Late night","component":"jfl1xr","overrides":{"1p49uz":{"text":"General"}}}
+{"t":"node","id":"qrhnnv","section":"move-members","parent":"nsmsfa","order":"a4","kind":"instance","name":"Failed","style":{"height":44},"component":"l6n7fj"}
+{"t":"node","id":"qsd9uv","section":"move-members","parent":"1v9tx5","order":"a1","kind":"text","name":"Owner","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Owner"}
+{"t":"node","id":"qw1m3k","section":"move-members","parent":"nsmsfa","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"Notices under the title bar"}
+{"t":"node","id":"r0vn4s","section":"move-members","parent":"bdrwqr","order":"a3","kind":"instance","name":"Voice","component":"z5kmdm"}
+{"t":"node","id":"r6dhtv","section":"move-members","parent":"oq53b6","order":"a1","kind":"text","name":"More","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"Dim, without an outline. What follows the pointer says why."}
+{"t":"node","id":"rd8ymj","section":"move-members","parent":"neifiu","order":"a3","kind":"image","name":"Pointer","style":{"height":22,"left":161,"position":"absolute","top":239,"width":16},"asset":"924385867e453759303dbfd8fb130cb500f4cd08f7f486fe7b30046c9adffdad","alt":""}
+{"t":"node","id":"rrqxd4","section":"move-members","parent":"g520v0","order":"a3","kind":"instance","name":"Long name","style":{"width":240},"component":"5rza0g","overrides":{"e5c2up":{"text":"Alexandra from the night sh…"},"jheac9":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"rs2a30","section":"move-members","parent":"6gfscm","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"5. Let go, on its way"}
+{"t":"node","id":"ru4k7p","section":"move-members","parent":"4f0j6o","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"3. Over the user's own room"}
+{"t":"node","id":"ruz4z7","section":"move-members","parent":"pkv97p","order":"a2","kind":"frame","name":"Away","style":{"display":"flex","gap":8}}
+{"t":"node","id":"rxn4ks","section":"move-members","parent":"87ft4c","order":"a0","kind":"frame","name":"Members panel","style":{"display":"flex","flex-direction":"column","flex-shrink":0,"gap":10,"position":"relative","width":264}}
+{"t":"node","id":"ryozsv","section":"move-members","parent":"cj4i7b","order":"a6","kind":"instance","name":"Mute for me","component":"cloal8","overrides":{"i8ftyl":{"text":"Mute for me"},"w2sgnm":{"asset":"66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013"}}}
+{"t":"node","id":"rzuean","section":"move-members","parent":"z1nl8t","order":"a1","kind":"frame","name":"Scroll bar","style":{"background":[{"color":"$color/switch_track"}],"border-radius":"$radius/round","height":236,"position":"absolute","right":0,"top":2,"width":4}}
+{"t":"node","id":"s088uy","section":"move-members","parent":"w4pyvh","order":"a3","kind":"frame","name":"List","style":{"background":[{"color":"$color/base"},{"linear":{"angle":0,"stops":[["$color/menu",0],["$color/menu",1]]}}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"height":268,"left":858,"overflow":"hidden","padding":6,"position":"absolute","stroke":{"color":"$color/overlay_line","width":1},"top":570,"width":278}}
+{"t":"node","id":"sb1ze2","section":"move-members","parent":"j0f4cf","order":"a1","kind":"instance","name":"Room","component":"jfjk7m"}
+{"t":"node","id":"sbraf2","section":"move-members","parent":"0cn7dq","order":"a5","kind":"instance","name":"Duo 2","component":"jfl1xr","overrides":{"1p49uz":{"text":"Duo 2"}}}
+{"t":"node","id":"sf45dw","section":"move-members","parent":"0cn7dq","order":"a1","kind":"instance","name":"Quiet focus","component":"y6e0fj","overrides":{"l4jkc5":{"text":"Late night"}}}
+{"t":"node","id":"sirxkp","section":"move-members","parent":"52kmxi","order":"a1","kind":"instance","name":"Ban","component":"q1s3ld","overrides":{"03pycy":{"text":"Ban"},"rqr24i":{"asset":"7dab6c9d295b578a7ec5df0b21c2e5ee56869ccd76ea23e2696d74fa7ae5be59"}}}
+{"t":"node","id":"sisx1l","section":"move-members","parent":"nsmsfa","order":"a2","kind":"instance","name":"Moved","component":"y3pu0h"}
+{"t":"node","id":"su8xxa","section":"move-members","parent":"6jjsf3","order":"a1","kind":"text","name":"More","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"The grip shows while the pointer is on it. A click still opens the card."}
+{"t":"node","id":"t1n72j","section":"move-members","parent":"b3i8k5","order":"a2","kind":"frame","name":"Card","style":{"background":[{"color":"$color/base"},{"linear":{"angle":0,"stops":[["$color/menu",0],["$color/menu",1]]}}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","flex-direction":"column","height":439,"left":422,"padding":16,"position":"absolute","stroke":{"color":"$color/overlay_line","width":1},"top":189,"width":310}}
+{"t":"node","id":"t1r0q1","section":"move-members","parent":"nrfet2","order":"a1","kind":"text","name":"Value","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px"},"text":"12 March"}
+{"t":"node","id":"t3ghz2","section":"move-members","parent":"9ic73l","order":"a1","kind":"text","name":"Words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px"},"text":"Search members"}
+{"t":"node","id":"t7sil1","section":"move-members","parent":"g520v0","order":"a5","kind":"instance","name":"Same room","component":"xydv4w","overrides":{"ooxapk":{"text":"Already in this room"}}}
+{"t":"node","id":"te57qw","section":"move-members","parent":"nsmsfa","order":"a1","kind":"text","name":"Moved words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px"},"text":"To the one who was moved"}
+{"t":"node","id":"tlggr5","section":"move-members","parent":"hy8jy9","order":"a4","kind":"instance","name":"IceTroll","component":"e2bgwn","overrides":{"4x8ud1":{"style":{"display":"none"}},"fuv6q5":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"jd5ibb":{"text":"IceTroll"},"jptzu6":{"style":{"color":"$color/accent"},"text":"Speaking in General"}}}
+{"t":"node","id":"tokiu3","section":"move-members","parent":"j0f4cf","order":"a0","kind":"frame","name":"Left panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-shrink":0,"gap":2,"padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"tpzv6r","section":"move-members","parent":"j7cgse","order":"a1","kind":"text","name":"Words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px"},"text":"Search members"}
+{"t":"node","id":"u18cig","section":"move-members","parent":"34d94i","order":"a5","kind":"instance","name":"Maya","component":"e2bgwn"}
+{"t":"node","id":"ud9gdb","section":"move-members","parent":"1v9tx5","order":"a9","kind":"instance","name":"Maya","component":"rxg05m"}
+{"t":"node","id":"udmgi9","section":"move-members","parent":"1v9tx5","order":"aA","kind":"instance","name":"Liam","component":"e2bgwn","overrides":{"4x8ud1":{"style":{"background":[{"color":"$color/idle"}]}},"fuv6q5":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"jd5ibb":{"text":"Liam"},"jptzu6":{"text":"Idle, 12 min"}}}
+{"t":"node","id":"uioe51","section":"move-members","parent":"34d94i","order":"a3","kind":"text","name":"Online","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Online"}
+{"t":"node","id":"ujzemb","section":"move-members","parent":"mlxafy","order":"a1","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","gap":4}}
+{"t":"node","id":"up07rt","section":"move-members","parent":"t1n72j","order":"a1","kind":"frame","name":"Rest","style":{"flex-grow":1}}
+{"t":"node","id":"v1tiqr","section":"move-members","parent":"rxn4ks","order":"a4","kind":"instance","name":"Cannot be held","style":{"background":[{"color":"$color/row_hover"}]},"component":"e2bgwn","overrides":{"4x8ud1":{"style":{"background":[{"color":"$color/online"}]}},"fuv6q5":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"},"jd5ibb":{"text":"Nora"},"jptzu6":{"text":"Online"}}}
+{"t":"node","id":"v2omtk","section":"move-members","parent":"7rgxi8","order":"a2","kind":"image","name":"Pointer","style":{"height":24,"left":130,"position":"absolute","top":262,"width":20},"asset":"a61902ab58f15140aeb2161c9944c337a6c7fe6a31081d1b41c63dac261554fd","alt":""}
+{"t":"node","id":"v5sbzl","section":"move-members","parent":"g520v0","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"At the pointer"}
+{"t":"node","id":"v7sim8","section":"move-members","parent":"op57ye","order":"a3","kind":"instance","name":"Hover","component":"bf3ydo"}
+{"t":"node","id":"v95sjp","section":"move-members","parent":"1v9tx5","order":"a6","kind":"text","name":"Online","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Online"}
+{"t":"node","id":"vavdz3","section":"move-members","parent":"k3wtlz","order":"a1","kind":"frame","name":"Step 2","style":{"display":"flex","flex-direction":"column","gap":8,"position":"relative","width":264}}
+{"t":"node","id":"vfpo9e","section":"move-members","parent":"34d94i","order":"a4","kind":"instance","name":"Maks","style":{"background":[{"color":"$color/row_hover"}]},"component":"e2bgwn","overrides":{"fuv6q5":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"},"jd5ibb":{"text":"Maks"},"jptzu6":{"text":"In Quiet focus"}}}
+{"t":"node","id":"vw6nmq","section":"move-members","parent":"vavdz3","order":"a2","kind":"instance","name":"Held","style":{"left":134,"position":"absolute","top":410},"component":"5rza0g"}
+{"t":"node","id":"w0ts80","section":"move-members","parent":"pkv97p","order":"a0","kind":"instance","name":"Server mute","component":"cloal8"}
+{"t":"node","id":"w4pyvh","section":"move-members","page":"dj171a","order":"a4","kind":"frame","name":"Move from the card / 1440","style":{"background":[{"color":"$color/base"},{"linear":{"angle":160,"stops":[["$color/wash_mid",0],["$color/base",0.45],["$color/base",0.7],["$color/wash_bottom_right",1]]}}],"display":"flex","flex-direction":"column","height":900,"position":"relative","width":1440}}
+{"t":"node","id":"wehlxy","section":"move-members","parent":"wwe6tf","order":"a3","kind":"image","name":"Pointer","style":{"height":24,"left":140,"position":"absolute","top":208,"width":20},"asset":"a61902ab58f15140aeb2161c9944c337a6c7fe6a31081d1b41c63dac261554fd","alt":""}
+{"t":"node","id":"wjnblx","section":"move-members","parent":"k3wtlz","order":"a3","kind":"frame","name":"Step 4","style":{"display":"flex","flex-direction":"column","gap":8,"position":"relative","width":264}}
+{"t":"node","id":"wlm90e","section":"move-members","parent":"hy8jy9","order":"a0","kind":"frame","name":"Search","style":{"align-items":"center","background":[{"color":"$color/field"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"padding":[0,10],"stroke":{"color":"$color/field_line","width":1}}}
+{"t":"node","id":"wsl1ji","section":"move-members","parent":"eahxwv","order":"a1","kind":"frame","name":"Fill","style":{"background":[{"color":"$color/accent"}],"border-radius":"$radius/round","height":4,"left":0,"position":"absolute","top":7,"width":139}}
+{"t":"node","id":"wwe6tf","section":"move-members","parent":"k3wtlz","order":"a2","kind":"frame","name":"Step 3","style":{"display":"flex","flex-direction":"column","gap":8,"position":"relative","width":264}}
+{"t":"node","id":"wywxdy","section":"move-members","parent":"64xj9v","order":"a3","kind":"text","name":"Online","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Online"}
+{"t":"node","id":"wzfxk3","section":"move-members","parent":"eahxwv","order":"a2","kind":"frame","name":"Thumb","style":{"background":[{"color":"$color/slider_thumb"}],"border-radius":"$radius/round","height":16,"left":131,"position":"absolute","top":1,"width":16}}
+{"t":"node","id":"x2zm5l","section":"move-members","parent":"6jjsf3","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"1. A row that can be held"}
+{"t":"node","id":"x56u4l","section":"move-members","parent":"0cn7dq","order":"a7","kind":"instance","name":"Away","component":"jfl1xr","overrides":{"1p49uz":{"text":"Away for a moment"}}}
+{"t":"node","id":"xmfaxp","section":"move-members","parent":"tokiu3","order":"a2","kind":"frame","name":"Space","style":{"flex-grow":1}}
+{"t":"node","id":"xmzfjh","section":"move-members","parent":"nsmsfa","order":"a3","kind":"text","name":"Failed words","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","margin":[8,0,0,0]},"text":"To the one who moves, when the party refuses"}
+{"t":"node","id":"xsckzr","section":"move-members","parent":"rxn4ks","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"In the members panel"}
+{"t":"node","id":"y0eojn","section":"move-members","parent":"tokiu3","order":"a0","kind":"instance","name":"Party","component":"4u1yvf"}
+{"t":"node","id":"ykg7oi","section":"move-members","parent":"tokiu3","order":"a3","kind":"instance","name":"Voice","component":"z5kmdm"}
+{"t":"node","id":"ype0t0","section":"move-members","parent":"0btlgz","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"n28d99"}
+{"t":"node","id":"ytijl7","section":"move-members","parent":"hy8jy9","order":"a5","kind":"instance","name":"Sara","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"},"jd5ibb":{"text":"Sara"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"yxjjvl","section":"move-members","parent":"69ft60","order":"a2","kind":"instance","name":"Long","component":"jfl1xr","overrides":{"1p49uz":{"text":"Raid planning and strategy with E…"}}}
+{"t":"node","id":"yz8exj","section":"move-members","parent":"34d94i","order":"a6","kind":"instance","name":"ivan","component":"e2bgwn","overrides":{"fuv6q5":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"},"jd5ibb":{"text":"ivan"},"jptzu6":{"text":"In General"}}}
+{"t":"node","id":"z1nl8t","section":"move-members","parent":"g9esox","order":"a1","kind":"frame","name":"List","style":{"flex-grow":1,"min-height":0,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"z22zn9","section":"move-members","parent":"hy8jy9","order":"a3","kind":"text","name":"Moderators","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Moderators"}
+{"t":"node","id":"zd8kph","section":"move-members","parent":"wjnblx","order":"a1","kind":"frame","name":"Panel","style":{"background":[{"color":"$color/panel"}],"border-radius":"$radius/panel","padding":8,"stroke":{"color":"$color/panel_line","width":1},"width":264}}
+{"t":"node","id":"zg5c7u","section":"move-members","parent":"34d94i","order":"a1","kind":"text","name":"Owner","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","padding":[10,8,6,8]},"text":"Owner"}
+{"t":"node","id":"zhusnd","section":"move-members","parent":"64xj9v","order":"a4","kind":"instance","name":"Maks","style":{"background":[{"color":"$color/row_hover"}]},"component":"e2bgwn","overrides":{"fuv6q5":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"},"jd5ibb":{"text":"Maks"},"jptzu6":{"text":"In Quiet focus"}}}
+{"t":"node","id":"zrlpmu","section":"move-members","parent":"of2c95","order":"a1","kind":"instance","name":"Room","component":"jfjk7m"}
+{"t":"node","id":"zs9xlz","section":"move-members","parent":"w4pyvh","order":"a0","kind":"instance","name":"Title bar","component":"anjzem"}
+{"t":"node","id":"zuftfg","section":"move-members","parent":"nrfet2","order":"a0","kind":"text","name":"What","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","width":101},"text":"Member since"}
+{"t":"node","id":"zwh1s2","section":"move-members","parent":"1v9tx5","order":"a0","kind":"frame","name":"Search","style":{"align-items":"center","background":[{"color":"$color/field"}],"border-radius":"$radius/control","display":"flex","flex-shrink":0,"gap":8,"height":36,"padding":[0,10],"stroke":{"color":"$color/field_line","width":1}}}
+{"t":"node","id":"zxdtqh","section":"move-members","parent":"bl0wg6","order":"a0","kind":"instance","name":"Rooms","style":{"background":[{"color":"$color/clear"}]},"component":"0wvw53","waive":{"rmpov2/wmopsd:text-clipped":"It lies in a list that scrolls."}}
+{"t":"node","id":"zxw46c","section":"move-members","parent":"hcef1a","order":"a3","kind":"image","name":"Pointer","style":{"height":24,"left":130,"position":"absolute","top":434,"width":20},"asset":"a61902ab58f15140aeb2161c9944c337a6c7fe6a31081d1b41c63dac261554fd","alt":""}
+{"t":"node","id":"07jb78","section":"shared-components","parent":"wa0fwv","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"0g2he3":{"style":{"color":"$color/accent"}},"akqlyb":{"text":"5"},"wmopsd":{"style":{"color":"$color/text"},"text":"General"}}}
+{"t":"node","id":"0jxdfy","section":"shared-components","parent":"p63rhr","order":"a1","kind":"frame","name":"General","style":{"background":[{"color":"$color/block_lit"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","padding":[2,2,4,2],"stroke":{"color":"$color/block_lit_line","width":1}}}
+{"t":"node","id":"0vymfn","section":"shared-components","parent":"p63rhr","order":"a2","kind":"frame","name":"Late night","style":{"border-radius":"$radius/block","display":"flex","flex-direction":"column","gap":2}}
+{"t":"node","id":"0wvw53","section":"shared-components","order":"a5","kind":"component","name":"Rooms / Moved","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","gap":2,"width":248},"variant":{"step":"done"},"set":"Rooms"}
+{"t":"node","id":"1cb49u","section":"shared-components","parent":"qwbab2","order":"a2","kind":"instance","name":"Liam","component":"azchmb","overrides":{"o6wboc":{"text":"Liam"},"s5b3ax":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"wimnel":{"style":{"display":"flex"},"asset":"66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013"}}}
+{"t":"node","id":"1iy6nd","section":"shared-components","parent":"4gv0fe","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Voice rooms"}
+{"t":"node","id":"22ja1y","section":"shared-components","parent":"c7ao0f","order":"a0","kind":"frame","name":"Voice rooms","style":{"align-items":"center","display":"flex","height":32,"justify-content":"space-between","padding":[8,6,4,8]}}
+{"t":"node","id":"232lc0","section":"shared-components","parent":"n28d99","order":"a2","kind":"frame","name":"Late night","style":{"border-radius":"$radius/block","display":"flex","flex-direction":"column","gap":2}}
+{"t":"node","id":"2o2o9j","section":"shared-components","parent":"bl46d8","order":"a0","kind":"instance","name":"Row","component":"pl0hh8"}
+{"t":"node","id":"2thzdj","section":"shared-components","parent":"22ja1y","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"2zrg8z","section":"shared-components","parent":"p3o0rz","order":"a1","kind":"frame","name":"General","style":{"background":[{"color":"$color/control_lit"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","padding":[2,2,4,2],"stroke":{"color":"$color/control_lit_line","width":1}}}
+{"t":"node","id":"3kk0pn","section":"shared-components","parent":"6i7u85","order":"a2","kind":"instance","name":"clips-and-links","component":"42z9ky"}
+{"t":"node","id":"3lxxjn","section":"shared-components","parent":"uep1t8","order":"a2","kind":"instance","name":"Liam","component":"azchmb","overrides":{"o6wboc":{"text":"Liam"},"s5b3ax":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"wimnel":{"style":{"display":"flex"},"asset":"66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013"}}}
+{"t":"node","id":"3mw2pk","section":"shared-components","parent":"2zrg8z","order":"a0","kind":"instance","name":"Row","component":"g9o8q3","overrides":{"i3wk1r":{"text":"General"}}}
+{"t":"node","id":"3opx3l","section":"shared-components","parent":"22ja1y","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Voice rooms"}
+{"t":"node","id":"42o9ar","section":"shared-components","parent":"232lc0","order":"a0","kind":"instance","name":"Row","component":"pl0hh8"}
+{"t":"node","id":"48r35k","section":"shared-components","parent":"c7ao0f","order":"a3","kind":"frame","name":"Quiet focus","style":{"background":[{"color":"$color/block"}],"border-radius":"$radius/block","stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"4c3544","section":"shared-components","parent":"232lc0","order":"a2","kind":"instance","name":"Liam","component":"azchmb","overrides":{"o6wboc":{"text":"Liam"},"s5b3ax":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"wimnel":{"style":{"display":"flex"},"asset":"66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013"}}}
+{"t":"node","id":"4gv0fe","section":"shared-components","parent":"p63rhr","order":"a0","kind":"frame","name":"Voice rooms","style":{"align-items":"center","display":"flex","height":32,"justify-content":"space-between","padding":[8,6,4,8]}}
+{"t":"node","id":"4plvxq","section":"shared-components","parent":"f6l7un","order":"a3","kind":"instance","name":"ivan","component":"azchmb","overrides":{"o6wboc":{"text":"ivan"},"s5b3ax":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"6daikx","section":"shared-components","parent":"z6wd20","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"6i7u85","section":"shared-components","parent":"c7ao0f","order":"a5","kind":"frame","name":"Text","style":{"display":"flex","flex-direction":"column","gap":2,"opacity":0.45}}
+{"t":"node","id":"6ln233","section":"shared-components","parent":"a8hq4t","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"6wye8k","section":"shared-components","parent":"0jxdfy","order":"a1","kind":"instance","name":"tuxick","component":"azchmb","overrides":{"91qpzs":{"style":{"display":"flex"}},"o6wboc":{"text":"tuxick"},"s5b3ax":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"}}}
+{"t":"node","id":"7ykmjd","section":"shared-components","parent":"6i7u85","order":"a0","kind":"frame","name":"Text channels","style":{"align-items":"center","display":"flex","height":38,"justify-content":"space-between","padding":[14,6,4,8]}}
+{"t":"node","id":"8bgy79","section":"shared-components","parent":"0wvw53","order":"a3","kind":"frame","name":"Quiet focus","style":{"border-radius":"$radius/block","display":"flex","flex-direction":"column","gap":2}}
+{"t":"node","id":"8etnda","section":"shared-components","parent":"c7ao0f","order":"a4","kind":"frame","name":"Officers","style":{"border-radius":"$radius/block","opacity":0.45}}
+{"t":"node","id":"929fwg","section":"shared-components","parent":"hnm5jr","order":"a3","kind":"instance","name":"off-topic","component":"42z9ky","overrides":{"0eoih2":{"text":"off-topic"}}}
+{"t":"node","id":"97uyaf","section":"shared-components","parent":"0jxdfy","order":"a5","kind":"instance","name":"Maks","component":"czc3f0","overrides":{"ttl988":{"style":{"display":"flex"}}}}
+{"t":"node","id":"9cjejk","section":"shared-components","parent":"f6l7un","order":"a4","kind":"instance","name":"Sara","component":"azchmb","overrides":{"o6wboc":{"text":"Sara"},"s5b3ax":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"9it52w","section":"shared-components","parent":"idaqen","order":"a2","kind":"frame","name":"Late night","style":{"background":[{"color":"$color/block"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","gap":2,"stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"9ucp6i","section":"shared-components","parent":"p3o0rz","order":"a3","kind":"frame","name":"Quiet focus","style":{"background":[{"color":"$color/block"}],"border-radius":"$radius/block","stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"a8hq4t","section":"shared-components","parent":"vhxuof","order":"a0","kind":"frame","name":"Text channels","style":{"align-items":"center","display":"flex","height":38,"justify-content":"space-between","padding":[14,6,4,8]}}
+{"t":"node","id":"absye7","section":"shared-components","parent":"txhyv8","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"an1eug","section":"shared-components","parent":"p9bkhl","order":"a5","kind":"instance","name":"Maks","component":"czc3f0","overrides":{"12fthn":{"style":{"opacity":1}},"neq1qa":{"style":{"opacity":1}},"ttl988":{"style":{"display":"flex","opacity":1}}}}
+{"t":"node","id":"aq7opw","section":"shared-components","parent":"jmcj8k","order":"a5","kind":"instance","name":"Maks","component":"czc3f0","overrides":{"12fthn":{"style":{"opacity":1}},"neq1qa":{"style":{"opacity":1}},"ttl988":{"style":{"display":"flex","opacity":1}}}}
+{"t":"node","id":"arnzm2","section":"shared-components","parent":"0vymfn","order":"a2","kind":"instance","name":"Liam","component":"azchmb","overrides":{"o6wboc":{"text":"Liam"},"s5b3ax":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"wimnel":{"style":{"display":"flex"},"asset":"66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013"}}}
+{"t":"node","id":"arrb7e","section":"shared-components","parent":"idaqen","order":"a3","kind":"frame","name":"Quiet focus","style":{"background":[{"color":"$color/control_lit"}],"border-radius":"$radius/block","stroke":{"color":"$color/control_lit_line","width":1}}}
+{"t":"node","id":"auul1a","section":"shared-components","parent":"2zrg8z","order":"a5","kind":"instance","name":"Maks","component":"azchmb","overrides":{"wimnel":{"style":{"display":"flex"}}}}
+{"t":"node","id":"b2s9mj","section":"shared-components","parent":"0jxdfy","order":"a3","kind":"instance","name":"ivan","component":"azchmb","overrides":{"o6wboc":{"text":"ivan"},"s5b3ax":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"b52xx3","section":"shared-components","parent":"0jxdfy","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"0g2he3":{"style":{"color":"$color/accent"}},"akqlyb":{"text":"5"},"wmopsd":{"style":{"color":"$color/text"},"text":"General"}}}
+{"t":"node","id":"b8xe87","section":"shared-components","parent":"2zrg8z","order":"a1","kind":"instance","name":"tuxick","component":"azchmb","overrides":{"91qpzs":{"style":{"display":"flex"}},"o6wboc":{"text":"tuxick"},"s5b3ax":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"}}}
+{"t":"node","id":"bc3nbd","section":"shared-components","parent":"n20o03","order":"a0","kind":"frame","name":"Text channels","style":{"align-items":"center","display":"flex","height":38,"justify-content":"space-between","padding":[14,6,4,8]}}
+{"t":"node","id":"bl46d8","section":"shared-components","parent":"p3o0rz","order":"a2","kind":"frame","name":"Late night","style":{"border-radius":"$radius/block","display":"flex","flex-direction":"column","gap":2,"opacity":0.45}}
+{"t":"node","id":"bu78md","section":"shared-components","parent":"wa0fwv","order":"a4","kind":"instance","name":"Sara","component":"azchmb","overrides":{"o6wboc":{"text":"Sara"},"s5b3ax":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"c7ao0f","section":"shared-components","order":"a3","kind":"component","name":"Rooms / Held over a room that refuses","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","gap":2,"width":248},"variant":{"step":"refuses"},"set":"Rooms"}
+{"t":"node","id":"cht6lx","section":"shared-components","parent":"0wvw53","order":"a5","kind":"frame","name":"Text","style":{"display":"flex","flex-direction":"column","gap":2}}
+{"t":"node","id":"cuvgql","section":"shared-components","parent":"k3bxhe","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"de6j2n","section":"shared-components","parent":"txhyv8","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Voice rooms"}
+{"t":"node","id":"djyin6","section":"shared-components","parent":"jmcj8k","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"0g2he3":{"style":{"color":"$color/accent"}},"akqlyb":{"text":"5"},"wmopsd":{"style":{"color":"$color/text"},"text":"General"}}}
+{"t":"node","id":"dmf234","section":"shared-components","parent":"r1u69r","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Officers"}}}
+{"t":"node","id":"ducqib","section":"shared-components","parent":"8etnda","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Officers"}}}
+{"t":"node","id":"e2y1sz","section":"shared-components","parent":"0jxdfy","order":"a2","kind":"instance","name":"IceTroll","component":"azchmb","overrides":{"o6wboc":{"style":{"color":"$color/text","font-weight":500},"text":"IceTroll"},"s5b3ax":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"wimnel":{"style":{"color":"$color/accent","display":"flex"},"asset":"3be689afd9a500b9c522b5a8097ddec584dd1dd2d261cf1a7bfb9504c97c4bd3"}}}
+{"t":"node","id":"eoppb9","section":"shared-components","parent":"o44o8i","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Text channels","waive":{"text-clipped":"It lies in a list that scrolls."}}
+{"t":"node","id":"ets1d3","section":"shared-components","parent":"n28d99","order":"a3","kind":"frame","name":"Quiet focus","style":{"border-radius":"$radius/block"}}
+{"t":"node","id":"ezg3w6","section":"shared-components","parent":"z6wd20","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Voice rooms"}
+{"t":"node","id":"f3nk8x","section":"shared-components","parent":"n20o03","order":"a1","kind":"instance","name":"general","component":"42z9ky","overrides":{"0eoih2":{"text":"general"}}}
+{"t":"node","id":"f6l7un","section":"shared-components","parent":"0wvw53","order":"a1","kind":"frame","name":"General","style":{"background":[{"color":"$color/block_lit"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","padding":[2,2,4,2],"stroke":{"color":"$color/block_lit_line","width":1}}}
+{"t":"node","id":"fcdcf8","section":"shared-components","parent":"7ykmjd","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"fkvkry","section":"shared-components","parent":"wa0fwv","order":"a2","kind":"instance","name":"IceTroll","component":"azchmb","overrides":{"o6wboc":{"style":{"color":"$color/text","font-weight":500},"text":"IceTroll"},"s5b3ax":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"wimnel":{"style":{"color":"$color/accent","display":"flex"},"asset":"3be689afd9a500b9c522b5a8097ddec584dd1dd2d261cf1a7bfb9504c97c4bd3"}}}
+{"t":"node","id":"fpgimx","section":"shared-components","parent":"idaqen","order":"a5","kind":"frame","name":"Text","style":{"display":"flex","flex-direction":"column","gap":2,"opacity":0.45}}
+{"t":"node","id":"fpmt39","section":"shared-components","parent":"p9bkhl","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"0g2he3":{"style":{"color":"$color/accent"}},"akqlyb":{"text":"5"},"wmopsd":{"style":{"color":"$color/text"},"text":"General"}}}
+{"t":"node","id":"fs98ov","section":"shared-components","parent":"xmukto","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"fyp915","section":"shared-components","parent":"j2qwad","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"g5iqve","section":"shared-components","parent":"f6l7un","order":"a1","kind":"instance","name":"tuxick","component":"azchmb","overrides":{"91qpzs":{"style":{"display":"flex"}},"o6wboc":{"text":"tuxick"},"s5b3ax":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"}}}
+{"t":"node","id":"getgzi","section":"shared-components","parent":"wa0fwv","order":"a3","kind":"instance","name":"ivan","component":"azchmb","overrides":{"o6wboc":{"text":"ivan"},"s5b3ax":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"ghq7be","section":"shared-components","parent":"idaqen","order":"a4","kind":"frame","name":"Officers","style":{"border-radius":"$radius/block","opacity":0.45}}
+{"t":"node","id":"glxpk0","section":"shared-components","parent":"9it52w","order":"a0","kind":"instance","name":"Row","component":"pl0hh8"}
+{"t":"node","id":"gtrzr0","section":"shared-components","parent":"n28d99","order":"a4","kind":"frame","name":"Officers","style":{"border-radius":"$radius/block"}}
+{"t":"node","id":"h1gjk2","section":"shared-components","parent":"ets1d3","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Quiet focus"}}}
+{"t":"node","id":"h36872","section":"shared-components","parent":"cht6lx","order":"a3","kind":"instance","name":"off-topic","component":"42z9ky","overrides":{"0eoih2":{"text":"off-topic"}}}
+{"t":"node","id":"h46omu","section":"shared-components","parent":"n20o03","order":"a3","kind":"instance","name":"off-topic","component":"42z9ky","overrides":{"0eoih2":{"text":"off-topic"}}}
+{"t":"node","id":"h4pekn","section":"shared-components","parent":"bc3nbd","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"hify8z","section":"shared-components","parent":"f6l7un","order":"a2","kind":"instance","name":"IceTroll","component":"azchmb","overrides":{"o6wboc":{"style":{"color":"$color/text","font-weight":500},"text":"IceTroll"},"s5b3ax":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"wimnel":{"style":{"color":"$color/accent","display":"flex"},"asset":"3be689afd9a500b9c522b5a8097ddec584dd1dd2d261cf1a7bfb9504c97c4bd3"}}}
+{"t":"node","id":"hn2amw","section":"shared-components","parent":"jmcj8k","order":"a2","kind":"instance","name":"IceTroll","component":"azchmb","overrides":{"o6wboc":{"style":{"color":"$color/text","font-weight":500},"text":"IceTroll"},"s5b3ax":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"wimnel":{"style":{"color":"$color/accent","display":"flex"},"asset":"3be689afd9a500b9c522b5a8097ddec584dd1dd2d261cf1a7bfb9504c97c4bd3"}}}
+{"t":"node","id":"hnm5jr","section":"shared-components","parent":"n28d99","order":"a5","kind":"frame","name":"Text","style":{"display":"flex","flex-direction":"column","gap":2}}
+{"t":"node","id":"hrkpul","section":"shared-components","parent":"bl46d8","order":"a2","kind":"instance","name":"Liam","component":"azchmb","overrides":{"o6wboc":{"text":"Liam"},"s5b3ax":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"wimnel":{"style":{"display":"flex"},"asset":"66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013"}}}
+{"t":"node","id":"i4ed3g","section":"shared-components","parent":"fpgimx","order":"a2","kind":"instance","name":"clips-and-links","component":"42z9ky"}
+{"t":"node","id":"idaqen","section":"shared-components","order":"a1","kind":"component","name":"Rooms / Held over an empty room","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","gap":2,"width":248},"variant":{"step":"empty"},"set":"Rooms"}
+{"t":"node","id":"ig0zkt","section":"shared-components","parent":"4gv0fe","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"il5j6p","section":"shared-components","parent":"8bgy79","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"text":"1"},"wmopsd":{"text":"Quiet focus"}}}
+{"t":"node","id":"itfvaj","section":"shared-components","parent":"cht6lx","order":"a2","kind":"instance","name":"clips-and-links","component":"42z9ky"}
+{"t":"node","id":"izbe9f","section":"shared-components","parent":"2zrg8z","order":"a2","kind":"instance","name":"IceTroll","component":"azchmb","overrides":{"o6wboc":{"style":{"color":"$color/text","font-weight":500},"text":"IceTroll"},"s5b3ax":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"wimnel":{"style":{"color":"$color/accent","display":"flex"},"asset":"3be689afd9a500b9c522b5a8097ddec584dd1dd2d261cf1a7bfb9504c97c4bd3"}}}
+{"t":"node","id":"j2qwad","section":"shared-components","parent":"hnm5jr","order":"a0","kind":"frame","name":"Text channels","style":{"align-items":"center","display":"flex","height":38,"justify-content":"space-between","padding":[14,6,4,8]}}
+{"t":"node","id":"j77rub","section":"shared-components","parent":"hnm5jr","order":"a2","kind":"instance","name":"clips-and-links","component":"42z9ky"}
+{"t":"node","id":"jdh6w7","section":"shared-components","parent":"fpgimx","order":"a1","kind":"instance","name":"general","component":"42z9ky","overrides":{"0eoih2":{"text":"general"}}}
+{"t":"node","id":"jjxete","section":"shared-components","parent":"48r35k","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Quiet focus"}}}
+{"t":"node","id":"jmcj8k","section":"shared-components","parent":"idaqen","order":"a1","kind":"frame","name":"General","style":{"background":[{"color":"$color/block_lit"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","opacity":0.45,"padding":[2,2,4,2],"stroke":{"color":"$color/block_lit_line","width":1}}}
+{"t":"node","id":"jth0nw","section":"shared-components","parent":"0wvw53","order":"a4","kind":"frame","name":"Officers","style":{"border-radius":"$radius/block"}}
+{"t":"node","id":"k3bxhe","section":"shared-components","parent":"0wvw53","order":"a0","kind":"frame","name":"Voice rooms","style":{"align-items":"center","display":"flex","height":32,"justify-content":"space-between","padding":[8,6,4,8]}}
+{"t":"node","id":"kgfjox","section":"shared-components","parent":"f6l7un","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"0g2he3":{"style":{"color":"$color/accent"}},"akqlyb":{"text":"4"},"wmopsd":{"style":{"color":"$color/text"},"text":"General"}}}
+{"t":"node","id":"kuy7ra","section":"shared-components","parent":"p9bkhl","order":"a1","kind":"instance","name":"tuxick","component":"azchmb","overrides":{"91qpzs":{"style":{"display":"flex"}},"o6wboc":{"text":"tuxick"},"s5b3ax":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"}}}
+{"t":"node","id":"l3l5rg","section":"shared-components","parent":"p9bkhl","order":"a4","kind":"instance","name":"Sara","component":"azchmb","overrides":{"o6wboc":{"text":"Sara"},"s5b3ax":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"l433fq","section":"shared-components","parent":"p63rhr","order":"a3","kind":"frame","name":"Quiet focus","style":{"background":[{"color":"$color/block"}],"border-radius":"$radius/block","stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"l6c3ti","section":"shared-components","parent":"p9bkhl","order":"a3","kind":"instance","name":"ivan","component":"azchmb","overrides":{"o6wboc":{"text":"ivan"},"s5b3ax":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"ldgmxv","section":"shared-components","parent":"xmukto","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Text channels","waive":{"contrast":"It takes no member: dim for as long as one is held, as everything of the client that is off."}}
+{"t":"node","id":"lty633","section":"shared-components","parent":"7ykmjd","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Text channels","waive":{"contrast":"It takes no member: dim for as long as one is held, as everything of the client that is off."}}
+{"t":"node","id":"m7fmp4","section":"shared-components","parent":"l433fq","order":"a0","kind":"instance","name":"Row","component":"m6i1al","overrides":{"tzqk5n":{"text":"Quiet focus"}}}
+{"t":"node","id":"mhpc4s","section":"shared-components","parent":"bc3nbd","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Text channels","waive":{"contrast":"It takes no member: dim for as long as one is held, as everything of the client that is off.","text-clipped":"It lies in a list that scrolls."}}
+{"t":"node","id":"mv5tz1","section":"shared-components","parent":"0vymfn","order":"a1","kind":"instance","name":"Maya","component":"azchmb","overrides":{"o6wboc":{"text":"Maya"},"s5b3ax":{"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"n20o03","section":"shared-components","parent":"p3o0rz","order":"a5","kind":"frame","name":"Text","style":{"display":"flex","flex-direction":"column","gap":2,"opacity":0.45}}
+{"t":"node","id":"n28d99","section":"shared-components","order":"a0","kind":"component","name":"Rooms / Rest","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","gap":2,"width":248},"variant":{"step":"rest"},"set":"Rooms"}
+{"t":"node","id":"n78ufz","section":"shared-components","parent":"p9bkhl","order":"a2","kind":"instance","name":"IceTroll","component":"azchmb","overrides":{"o6wboc":{"style":{"color":"$color/text","font-weight":500},"text":"IceTroll"},"s5b3ax":{"style":{"stroke":{"color":"$color/accent","width":2,"align":"outer"}},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932"},"wimnel":{"style":{"color":"$color/accent","display":"flex"},"asset":"3be689afd9a500b9c522b5a8097ddec584dd1dd2d261cf1a7bfb9504c97c4bd3"}}}
+{"t":"node","id":"nexkjv","section":"shared-components","parent":"uep1t8","order":"a1","kind":"instance","name":"Maya","component":"azchmb","overrides":{"o6wboc":{"text":"Maya"},"s5b3ax":{"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"o44o8i","section":"shared-components","parent":"cht6lx","order":"a0","kind":"frame","name":"Text channels","style":{"align-items":"center","display":"flex","height":38,"justify-content":"space-between","padding":[14,6,4,8]}}
+{"t":"node","id":"olstjg","section":"shared-components","parent":"k3bxhe","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Voice rooms"}
+{"t":"node","id":"opiry2","section":"shared-components","parent":"vhxuof","order":"a1","kind":"instance","name":"general","component":"42z9ky","overrides":{"0eoih2":{"text":"general"}}}
+{"t":"node","id":"p3o0rz","section":"shared-components","order":"a2","kind":"component","name":"Rooms / Held over the lit room","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","gap":2,"width":248},"variant":{"step":"lit"},"set":"Rooms"}
+{"t":"node","id":"p63rhr","section":"shared-components","order":"a4","kind":"component","name":"Rooms / Sent","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","gap":2,"width":248},"variant":{"step":"sent"},"set":"Rooms"}
+{"t":"node","id":"p851tk","section":"shared-components","parent":"vhxuof","order":"a3","kind":"instance","name":"off-topic","component":"42z9ky","overrides":{"0eoih2":{"text":"off-topic"}}}
+{"t":"node","id":"p8ujyp","section":"shared-components","parent":"o44o8i","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"p9bkhl","section":"shared-components","parent":"c7ao0f","order":"a1","kind":"frame","name":"General","style":{"background":[{"color":"$color/block_lit"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","opacity":0.45,"padding":[2,2,4,2],"stroke":{"color":"$color/block_lit_line","width":1}}}
+{"t":"node","id":"ppmks5","section":"shared-components","parent":"u6tdly","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Officers"}}}
+{"t":"node","id":"pqwirn","section":"shared-components","parent":"2zrg8z","order":"a3","kind":"instance","name":"ivan","component":"azchmb","overrides":{"o6wboc":{"text":"ivan"},"s5b3ax":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"qh7hqb","section":"shared-components","parent":"6i7u85","order":"a3","kind":"instance","name":"off-topic","component":"42z9ky","overrides":{"0eoih2":{"text":"off-topic"}}}
+{"t":"node","id":"qpsbxc","section":"shared-components","parent":"bl46d8","order":"a1","kind":"instance","name":"Maya","component":"czc3f0","overrides":{"12fthn":{"style":{"opacity":1},"text":"Maya"},"neq1qa":{"style":{"opacity":1},"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"qwbab2","section":"shared-components","parent":"c7ao0f","order":"a2","kind":"frame","name":"Late night","style":{"background":[{"color":"$color/block"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","gap":2,"stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"qzct9z","section":"shared-components","parent":"hnm5jr","order":"a1","kind":"instance","name":"general","component":"42z9ky","overrides":{"0eoih2":{"text":"general"}}}
+{"t":"node","id":"r1u69r","section":"shared-components","parent":"p3o0rz","order":"a4","kind":"frame","name":"Officers","style":{"border-radius":"$radius/block","opacity":0.45}}
+{"t":"node","id":"rg0rrs","section":"shared-components","parent":"fpgimx","order":"a3","kind":"instance","name":"off-topic","component":"42z9ky","overrides":{"0eoih2":{"text":"off-topic"}}}
+{"t":"node","id":"rmpov2","section":"shared-components","parent":"jth0nw","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Officers"}}}
+{"t":"node","id":"sm18hv","section":"shared-components","parent":"n20o03","order":"a2","kind":"instance","name":"clips-and-links","component":"42z9ky"}
+{"t":"node","id":"sqxq03","section":"shared-components","parent":"j2qwad","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Text channels"}
+{"t":"node","id":"svxu7q","section":"shared-components","parent":"qwbab2","order":"a0","kind":"instance","name":"Row","component":"pl0hh8"}
+{"t":"node","id":"trrd5s","section":"shared-components","parent":"9it52w","order":"a1","kind":"instance","name":"Maya","component":"azchmb","overrides":{"o6wboc":{"text":"Maya"},"s5b3ax":{"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"tukqk1","section":"shared-components","parent":"9ucp6i","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Quiet focus"}}}
+{"t":"node","id":"tvueol","section":"shared-components","parent":"n28d99","order":"a0","kind":"frame","name":"Voice rooms","style":{"align-items":"center","display":"flex","height":32,"justify-content":"space-between","padding":[8,6,4,8]}}
+{"t":"node","id":"txhyv8","section":"shared-components","parent":"idaqen","order":"a0","kind":"frame","name":"Voice rooms","style":{"align-items":"center","display":"flex","height":32,"justify-content":"space-between","padding":[8,6,4,8]}}
+{"t":"node","id":"u4ek9n","section":"shared-components","parent":"jmcj8k","order":"a1","kind":"instance","name":"tuxick","component":"azchmb","overrides":{"91qpzs":{"style":{"display":"flex"}},"o6wboc":{"text":"tuxick"},"s5b3ax":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"}}}
+{"t":"node","id":"u6tdly","section":"shared-components","parent":"p63rhr","order":"a4","kind":"frame","name":"Officers","style":{"border-radius":"$radius/block"}}
+{"t":"node","id":"uajc8u","section":"shared-components","parent":"ghq7be","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Officers"}}}
+{"t":"node","id":"uep1t8","section":"shared-components","parent":"0wvw53","order":"a2","kind":"frame","name":"Late night","style":{"border-radius":"$radius/block","display":"flex","flex-direction":"column","gap":2}}
+{"t":"node","id":"uifa6e","section":"shared-components","parent":"jmcj8k","order":"a4","kind":"instance","name":"Sara","component":"azchmb","overrides":{"o6wboc":{"text":"Sara"},"s5b3ax":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"ursxkw","section":"shared-components","parent":"0vymfn","order":"a0","kind":"instance","name":"Row","component":"pl0hh8"}
+{"t":"node","id":"v1zlwp","section":"shared-components","parent":"wa0fwv","order":"a5","kind":"instance","name":"Maks","component":"igh551","overrides":{"kp3in7":{"style":{"display":"flex"}}}}
+{"t":"node","id":"v6avl4","section":"shared-components","parent":"tvueol","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Voice rooms"}
+{"t":"node","id":"v874qr","section":"shared-components","parent":"wa0fwv","order":"a1","kind":"instance","name":"tuxick","component":"azchmb","overrides":{"91qpzs":{"style":{"display":"flex"}},"o6wboc":{"text":"tuxick"},"s5b3ax":{"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977"}}}
+{"t":"node","id":"vhxuof","section":"shared-components","parent":"p63rhr","order":"a5","kind":"frame","name":"Text","style":{"display":"flex","flex-direction":"column","gap":2}}
+{"t":"node","id":"vrdojz","section":"shared-components","parent":"cht6lx","order":"a1","kind":"instance","name":"general","component":"42z9ky","overrides":{"0eoih2":{"text":"general"}}}
+{"t":"node","id":"vrq3ar","section":"shared-components","parent":"8bgy79","order":"a1","kind":"instance","name":"Maks","component":"azchmb","overrides":{"wimnel":{"style":{"display":"flex"}}}}
+{"t":"node","id":"vvcvk7","section":"shared-components","parent":"6i7u85","order":"a1","kind":"instance","name":"general","component":"42z9ky","overrides":{"0eoih2":{"text":"general"}}}
+{"t":"node","id":"vvwdzu","section":"shared-components","parent":"0jxdfy","order":"a4","kind":"instance","name":"Sara","component":"azchmb","overrides":{"o6wboc":{"text":"Sara"},"s5b3ax":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"vy0eno","section":"shared-components","parent":"jmcj8k","order":"a3","kind":"instance","name":"ivan","component":"azchmb","overrides":{"o6wboc":{"text":"ivan"},"s5b3ax":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"wa0fwv","section":"shared-components","parent":"n28d99","order":"a1","kind":"frame","name":"General","style":{"background":[{"color":"$color/block_lit"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","padding":[2,2,4,2],"stroke":{"color":"$color/block_lit_line","width":1}}}
+{"t":"node","id":"wkfjgj","section":"shared-components","parent":"tvueol","order":"a1","kind":"image","name":"Add","style":{"color":"$color/text_muted","height":14,"width":14},"asset":"d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4","alt":""}
+{"t":"node","id":"wwq37d","section":"shared-components","parent":"qwbab2","order":"a1","kind":"instance","name":"Maya","component":"azchmb","overrides":{"o6wboc":{"text":"Maya"},"s5b3ax":{"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"wx0zhg","section":"shared-components","parent":"gtrzr0","order":"a0","kind":"instance","name":"Row","component":"pl0hh8","overrides":{"akqlyb":{"style":{"display":"none"}},"wmopsd":{"text":"Officers"}}}
+{"t":"node","id":"wyfnx0","section":"shared-components","parent":"2zrg8z","order":"a4","kind":"instance","name":"Sara","component":"azchmb","overrides":{"o6wboc":{"text":"Sara"},"s5b3ax":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"x6h8e2","section":"shared-components","parent":"232lc0","order":"a1","kind":"instance","name":"Maya","component":"azchmb","overrides":{"o6wboc":{"text":"Maya"},"s5b3ax":{"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b"}}}
+{"t":"node","id":"xmukto","section":"shared-components","parent":"fpgimx","order":"a0","kind":"frame","name":"Text channels","style":{"align-items":"center","display":"flex","height":38,"justify-content":"space-between","padding":[14,6,4,8]}}
+{"t":"node","id":"yhbkxh","section":"shared-components","parent":"a8hq4t","order":"a0","kind":"text","name":"Title","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Text channels"}
+{"t":"node","id":"yl0hu5","section":"shared-components","parent":"9it52w","order":"a2","kind":"instance","name":"Liam","component":"azchmb","overrides":{"o6wboc":{"text":"Liam"},"s5b3ax":{"asset":"9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9"},"wimnel":{"style":{"display":"flex"},"asset":"66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013"}}}
+{"t":"node","id":"ysj5em","section":"shared-components","parent":"vhxuof","order":"a2","kind":"instance","name":"clips-and-links","component":"42z9ky"}
+{"t":"node","id":"z6wd20","section":"shared-components","parent":"p3o0rz","order":"a0","kind":"frame","name":"Voice rooms","style":{"align-items":"center","display":"flex","height":32,"justify-content":"space-between","padding":[8,6,4,8]}}
+{"t":"node","id":"zjpdxq","section":"shared-components","parent":"arrb7e","order":"a0","kind":"instance","name":"Row","component":"g9o8q3","overrides":{"i3wk1r":{"text":"Quiet focus"}}}
+{"t":"node","id":"zoktrh","section":"shared-components","parent":"uep1t8","order":"a0","kind":"instance","name":"Row","component":"pl0hh8"}
+{"t":"node","id":"03pycy","section":"ui-kit","parent":"q1s3ld","order":"a1","kind":"text","name":"Label","style":{"color":"$color/danger_label","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Kick","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"0eoih2","section":"ui-kit","parent":"42z9ky","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"clips-and-links","waive":{"contrast":"Too light only on the light sheet of the Kit. Dim in the window only while a member is held: a text channel takes nobody.","text-clipped":"It lies in a list that scrolls."}}
+{"t":"node","id":"0g2he3","section":"ui-kit","parent":"pl0hh8","order":"a0","kind":"image","name":"Icon","style":{"color":"$color/text_muted","flex-shrink":0,"height":16,"width":16},"asset":"caca5fc1ee8489ac19232301d2c96f6d4048802491d75d761bbb89d5c98e459d","alt":""}
+{"t":"node","id":"0utevt","section":"ui-kit","parent":"28z41w","order":"a2","kind":"image","name":"Caret","style":{"color":"$color/text_muted","height":12,"position":"absolute","right":12,"top":12,"width":12},"asset":"53f0cf2d0b144ac3cb07e353e0cd0853ffb3ed432d741460ce288edfcb0924b1","alt":""}
+{"t":"node","id":"12fthn","section":"ui-kit","parent":"czc3f0","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px","opacity":0.45,"white-space":"nowrap"},"text":"Maks","waive":{"contrast":"The row is held: it can do nothing now, and is as dim as everything of the client that is off."}}
+{"t":"node","id":"1i9hj7","section":"ui-kit","order":"aH","kind":"component","name":"Card button / Move / On its way","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"justify-content":"center","opacity":0.45,"padding":[0,12],"position":"relative","stroke":{"color":"$color/control_line","width":1},"width":278},"variant":{"state":"disabled","tone":"move"},"set":"Card button"}
+{"t":"node","id":"1l7pwi","section":"ui-kit","parent":"4u1yvf","order":"a2","kind":"image","name":"More","style":{"color":"$color/text_muted","height":18,"margin":[0,5,0,0],"width":18},"asset":"ca4e748007101155641ec3041cd129bb03a8030d0eed16e313b9dd75e6beac77","alt":""}
+{"t":"node","id":"1p49uz","section":"ui-kit","parent":"jfl1xr","order":"a0","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":14,"font-weight":400,"line-height":"20px","white-space":"nowrap"},"text":"Quiet focus","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"1pmkir","section":"ui-kit","parent":"4u1yvf","order":"a0","kind":"frame","name":"Tile","style":{"background":[{"color":"$color/control_lit"}],"border-radius":"$radius/control","flex-shrink":0,"height":36,"stroke":{"color":"$color/control_lit_line","width":1},"width":36}}
+{"t":"node","id":"21zs6e","section":"ui-kit","parent":"3idyo4","order":"a1","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Move to another room","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"28z41w","section":"ui-kit","order":"aG","kind":"component","name":"Card button / Move / Pressed","style":{"align-items":"center","background":[{"color":"$color/control_hover"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"justify-content":"center","opacity":0.8,"padding":[0,12],"position":"relative","stroke":{"color":"$color/control_line","width":1},"width":278},"variant":{"state":"pressed","tone":"move"},"set":"Card button"}
+{"t":"node","id":"2cz1mv","section":"ui-kit","parent":"m2ue09","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","height":16,"width":16},"asset":"b49dabfaf603e82594cef0c5e5784c747f4c098b7723d2973c92965745ca93a9","alt":""}
+{"t":"node","id":"3idyo4","section":"ui-kit","order":"aF","kind":"component","name":"Card button / Move / Focus","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","box-shadow":["$shadow/focus"],"display":"flex","gap":8,"height":36,"justify-content":"center","padding":[0,12],"position":"relative","stroke":{"color":"$color/control_line","width":1},"width":278},"variant":{"state":"focus","tone":"move"},"set":"Card button"}
+{"t":"node","id":"3wopgs","section":"ui-kit","parent":"91xqx8","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","flex-shrink":0,"height":14,"width":14},"asset":"e45bc4a12592b8723110db42c6deffdf177e4fe7704cf50324963fa0a59b2d74","alt":""}
+{"t":"node","id":"42z9ky","section":"ui-kit","order":"aN","kind":"component","name":"Text channel row","style":{"align-items":"center","border-radius":"$radius/control","display":"flex","gap":8,"height":32,"padding":[0,8],"width":"fill"},"set":"Text channel row"}
+{"t":"node","id":"4c4etv","section":"ui-kit","parent":"igh551","order":"a0","kind":"image","name":"Grip","style":{"color":"$color/text_muted","height":14,"left":11,"position":"absolute","top":7,"width":14},"asset":"01e0c8e778cec9c1c0ff5c2e4aaadc5808a8d1dec0db8b9a51bcd5c5e9c8dcae","alt":""}
+{"t":"node","id":"4e851t","section":"ui-kit","parent":"m6i1al","order":"a0","kind":"image","name":"Icon","style":{"color":"$color/text_muted","flex-shrink":0,"height":16,"width":16},"asset":"caca5fc1ee8489ac19232301d2c96f6d4048802491d75d761bbb89d5c98e459d","alt":""}
+{"t":"node","id":"4m3amc","section":"ui-kit","order":"aM","kind":"component","name":"Room choice / Focus","style":{"align-items":"center","border-radius":"$radius/control","box-shadow":["$shadow/focus"],"display":"flex","height":32,"padding":[0,8],"width":266},"variant":{"state":"focus"},"set":"Room choice"}
+{"t":"node","id":"4njtz9","section":"ui-kit","parent":"uzi5c6","order":"a1","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","flex-grow":1,"min-width":0}}
+{"t":"node","id":"4oje5w","section":"ui-kit","parent":"3idyo4","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","flex-shrink":0,"height":14,"width":14},"asset":"e45bc4a12592b8723110db42c6deffdf177e4fe7704cf50324963fa0a59b2d74","alt":""}
+{"t":"node","id":"4u1yvf","section":"ui-kit","order":"aP","kind":"component","name":"Behind / Party header","style":{"align-items":"center","display":"flex","flex-shrink":0,"gap":10,"height":52,"padding":[6,4,10,8],"width":"fill"},"set":"Behind / Party header"}
+{"t":"node","id":"4x8ud1","section":"ui-kit","parent":"zgwauo","order":"a1","kind":"frame","name":"Dot","style":{"background":[{"color":"$color/online"}],"border-radius":"$radius/round","height":10,"left":19,"position":"absolute","stroke":{"color":"$color/presence_ring","width":2,"align":"outer"},"top":19,"width":10}}
+{"t":"node","id":"5rza0g","section":"ui-kit","order":"a9","kind":"component","name":"Held member / Plain","style":{"align-items":"center","background":[{"color":"$color/overlay_panel"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":32,"max-width":240,"padding":[0,12,0,6],"stroke":{"color":"$color/overlay_line","width":1},"width":"hug"},"variant":{"over":"plain"},"set":"Held member"}
+{"t":"node","id":"61azw7","section":"ui-kit","parent":"bdy1mh","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":28,"width":28},"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b","alt":""}
+{"t":"node","id":"65m89n","section":"ui-kit","parent":"uzi5c6","order":"a2","kind":"image","name":"Grip","style":{"color":"$color/text_muted","flex-shrink":0,"height":14,"width":14},"asset":"01e0c8e778cec9c1c0ff5c2e4aaadc5808a8d1dec0db8b9a51bcd5c5e9c8dcae","alt":""}
+{"t":"node","id":"67pbdq","section":"ui-kit","parent":"28z41w","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","flex-shrink":0,"height":14,"width":14},"asset":"e45bc4a12592b8723110db42c6deffdf177e4fe7704cf50324963fa0a59b2d74","alt":""}
+{"t":"node","id":"6f11he","section":"ui-kit","parent":"czc3f0","order":"a3","kind":"frame","name":"Space","style":{"flex-grow":1}}
+{"t":"node","id":"6gm6pl","section":"ui-kit","parent":"jfjk7m","order":"a2","kind":"frame","name":"Tiles","style":{"display":"grid","flex-grow":1,"gap":12,"grid-template-columns":"1fr 1fr","padding":16}}
+{"t":"node","id":"6pvb4t","section":"ui-kit","parent":"gao3c8","order":"a0","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px"},"text":"Stream","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"6qvgk9","section":"ui-kit","parent":"igh551","order":"a1","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","flex-shrink":0,"height":20,"width":20},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"7lxll6","section":"ui-kit","parent":"azchmb","order":"a3","kind":"frame","name":"Space","style":{"flex-grow":1}}
+{"t":"node","id":"7qft0u","section":"ui-kit","parent":"xydv4w","order":"a0","kind":"frame","name":"Who","style":{"align-items":"center","display":"flex","gap":8}}
+{"t":"node","id":"8o3wj4","section":"ui-kit","parent":"uzi5c6","order":"a0","kind":"frame","name":"Face","style":{"flex-shrink":0,"height":28,"position":"relative","width":28}}
+{"t":"node","id":"8ttppc","section":"ui-kit","parent":"28z41w","order":"a1","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Move to another room","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"91qpzs","section":"ui-kit","parent":"azchmb","order":"a2","kind":"text","name":"You","style":{"color":"$color/text_muted","display":"none","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"you","waive":{"contrast":"Dim in the window only while a member is held whom the room does not take."}}
+{"t":"node","id":"91xqx8","section":"ui-kit","order":"aD","kind":"component","name":"Card button / Move","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"justify-content":"center","padding":[0,12],"position":"relative","stroke":{"color":"$color/control_line","width":1},"width":278},"variant":{"state":"default","tone":"move"},"set":"Card button"}
+{"t":"node","id":"9bravj","section":"ui-kit","parent":"4m3amc","order":"a0","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":14,"font-weight":400,"line-height":"20px","white-space":"nowrap"},"text":"Quiet focus","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"9w2v93","section":"ui-kit","parent":"g9o8q3","order":"a0","kind":"image","name":"Icon","style":{"color":"$color/accent","flex-shrink":0,"height":16,"width":16},"asset":"caca5fc1ee8489ac19232301d2c96f6d4048802491d75d761bbb89d5c98e459d","alt":""}
+{"t":"node","id":"af5nnk","section":"ui-kit","parent":"czc3f0","order":"a2","kind":"text","name":"You","style":{"color":"$color/text_muted","display":"none","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","opacity":0.45,"white-space":"nowrap"},"text":"you"}
+{"t":"node","id":"akqlyb","section":"ui-kit","parent":"pl0hh8","order":"a2","kind":"text","name":"Count","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":500,"line-height":"16px","white-space":"nowrap"},"text":"2","waive":{"contrast":"Too light only on the light sheet of the Kit. Dim in the window only while a member is held whom the room does not take."}}
+{"t":"node","id":"anjzem","section":"ui-kit","order":"aO","kind":"component","name":"Behind / Title bar","style":{"align-items":"center","display":"flex","flex-shrink":0,"height":52,"justify-content":"space-between","padding":[0,16],"width":"fill"},"set":"Behind / Title bar"}
+{"t":"node","id":"azchmb","section":"ui-kit","order":"a3","kind":"component","name":"Room member / Rest","style":{"align-items":"center","border-radius":"$radius/control","display":"flex","gap":8,"height":28,"padding":[0,8,0,32],"position":"relative","width":"fill"},"variant":{"hold":"rest"},"set":"Room member"}
+{"t":"node","id":"bdy1mh","section":"ui-kit","parent":"rxg05m","order":"a0","kind":"frame","name":"Face","style":{"flex-shrink":0,"height":28,"opacity":0.45,"position":"relative","width":28}}
+{"t":"node","id":"bf3ydo","section":"ui-kit","order":"aE","kind":"component","name":"Card button / Move / Hover","style":{"align-items":"center","background":[{"color":"$color/control_hover"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"justify-content":"center","padding":[0,12],"position":"relative","stroke":{"color":"$color/control_line","width":1},"width":278},"variant":{"state":"hover","tone":"move"},"set":"Card button"}
+{"t":"node","id":"bows1q","section":"ui-kit","parent":"anjzem","order":"a1","kind":"image","name":"Close","style":{"color":"$color/text_secondary","height":16,"width":16},"asset":"7397b15e1fa66eaf6ff9b59fe91d483cb5c3bcf75b2fe052097ab6f0593b513a","alt":""}
+{"t":"node","id":"btiqnu","section":"ui-kit","parent":"l6n7fj","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/danger_icon","flex-shrink":0,"height":17,"width":17},"asset":"047c8edbdfddb9f1692bbf56acc85b7e4649b567c60eb39470e98e4f9ddc6a2e","alt":""}
+{"t":"node","id":"c3f7qq","section":"ui-kit","parent":"1i9hj7","order":"a1","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Moving to Quiet focus"}
+{"t":"node","id":"cloal8","section":"ui-kit","order":"aI","kind":"component","name":"Card button / Plain","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"justify-content":"center","padding":[0,12],"stroke":{"color":"$color/control_line","width":1},"width":278},"variant":{"state":"default","tone":"plain"},"set":"Card button"}
+{"t":"node","id":"curayh","section":"ui-kit","parent":"ntagmo","order":"a1","kind":"frame","name":"Sound","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","flex-grow":1,"height":34,"justify-content":"center","stroke":{"color":"$color/control_line","width":1}}}
+{"t":"node","id":"czc3f0","section":"ui-kit","order":"a5","kind":"component","name":"Room member / Held","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":28,"padding":[0,8,0,32],"position":"relative","width":"fill"},"variant":{"hold":"held"},"set":"Room member"}
+{"t":"node","id":"d0v2w3","section":"ui-kit","parent":"8o3wj4","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":28,"width":28},"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b","alt":""}
+{"t":"node","id":"d5xn8m","section":"ui-kit","parent":"7qft0u","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Maks"}
+{"t":"node","id":"e2bgwn","section":"ui-kit","order":"a6","kind":"component","name":"Panel member / Rest","style":{"align-items":"center","border-radius":"$radius/control","display":"flex","gap":10,"height":44,"padding":[0,8],"width":"fill"},"variant":{"hold":"rest"},"set":"Panel member"}
+{"t":"node","id":"e5c2up","section":"ui-kit","parent":"5rza0g","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Maks"}
+{"t":"node","id":"f7umbj","section":"ui-kit","parent":"ntagmo","order":"a2","kind":"frame","name":"Leave","style":{"align-items":"center","background":[{"color":"$color/control_danger"}],"border-radius":"$radius/control","display":"flex","flex-grow":1,"height":34,"justify-content":"center","stroke":{"color":"$color/control_danger_line","width":1}}}
+{"t":"node","id":"f9kmh2","section":"ui-kit","parent":"8o3wj4","order":"a1","kind":"frame","name":"Dot","style":{"background":[{"color":"$color/online"}],"border-radius":"$radius/round","height":10,"left":19,"position":"absolute","stroke":{"color":"$color/presence_ring","width":2,"align":"outer"},"top":19,"width":10}}
+{"t":"node","id":"fdscog","section":"ui-kit","parent":"tm45gv","order":"a0","kind":"image","name":"Icon","style":{"color":"$color/text_muted","height":18,"width":18},"asset":"caca5fc1ee8489ac19232301d2c96f6d4048802491d75d761bbb89d5c98e459d","alt":""}
+{"t":"node","id":"fj0efy","section":"ui-kit","parent":"6gm6pl","order":"a3","kind":"frame","name":"Tile 4","style":{"align-items":"center","background":[{"color":"$color/block"}],"border-radius":"$radius/block","display":"flex","justify-content":"center","stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"fuv6q5","section":"ui-kit","parent":"zgwauo","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":28,"width":28},"asset":"92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b","alt":""}
+{"t":"node","id":"g9o8q3","section":"ui-kit","order":"a1","kind":"component","name":"Room row / Target","style":{"align-items":"center","border-radius":"$radius/control","display":"flex","gap":8,"height":32,"padding":[0,8],"width":"fill"},"variant":{"drop":"target"},"set":"Room row"}
+{"t":"node","id":"gao3c8","section":"ui-kit","parent":"z5kmdm","order":"a2","kind":"frame","name":"Stream","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","height":34,"justify-content":"center","stroke":{"color":"$color/control_line","width":1}}}
+{"t":"node","id":"ge6h7v","section":"ui-kit","parent":"bf3ydo","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","flex-shrink":0,"height":14,"width":14},"asset":"e45bc4a12592b8723110db42c6deffdf177e4fe7704cf50324963fa0a59b2d74","alt":""}
+{"t":"node","id":"gioo9a","section":"ui-kit","parent":"bf3ydo","order":"a1","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Move to another room","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"h613wy","section":"ui-kit","parent":"igh551","order":"a4","kind":"frame","name":"Space","style":{"flex-grow":1}}
+{"t":"node","id":"h82qm9","section":"ui-kit","parent":"m6i1al","order":"a2","kind":"text","name":"Word","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"Moving","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"hcbh0g","section":"ui-kit","parent":"mtwh6i","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text_secondary","flex-shrink":0,"height":14,"margin":[0,3,0,0],"width":14},"asset":"7dab6c9d295b578a7ec5df0b21c2e5ee56869ccd76ea23e2696d74fa7ae5be59","alt":""}
+{"t":"node","id":"hn86r8","section":"ui-kit","parent":"qgofv0","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":72,"width":72},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932","alt":""}
+{"t":"node","id":"hwjpv2","section":"ui-kit","parent":"f7umbj","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/danger_label","height":16,"width":16},"asset":"2bf702e6d6c8e5329e518cbdeb8abcf2a347fd5761350075cb07e6bdb64b276f","alt":""}
+{"t":"node","id":"i3wk1r","section":"ui-kit","parent":"g9o8q3","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text","flex-grow":1,"font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Late night","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"i8ftyl","section":"ui-kit","parent":"cloal8","order":"a1","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Server mute","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"ig4ntm","section":"ui-kit","parent":"6gm6pl","order":"a2","kind":"frame","name":"Tile 3","style":{"align-items":"center","background":[{"color":"$color/block"}],"border-radius":"$radius/block","display":"flex","justify-content":"center","stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"igh551","section":"ui-kit","order":"a4","kind":"component","name":"Room member / Hover","style":{"align-items":"center","background":[{"color":"$color/row_hover"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":28,"padding":[0,8,0,32],"position":"relative","width":"fill"},"variant":{"hold":"hover"},"set":"Room member"}
+{"t":"node","id":"jd5ibb","section":"ui-kit","parent":"sbpxy6","order":"a0","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Maya","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"jfjk7m","section":"ui-kit","order":"aR","kind":"component","name":"Behind / Room","style":{"background":[{"color":"$color/panel_reading"}],"border-radius":"$radius/panel","display":"flex","flex-direction":"column","flex-grow":1,"height":"fill","min-width":0,"stroke":{"color":"$color/panel_line","width":1}},"set":"Behind / Room"}
+{"t":"node","id":"jfl1xr","section":"ui-kit","order":"aK","kind":"component","name":"Room choice / Default","style":{"align-items":"center","border-radius":"$radius/control","display":"flex","height":32,"padding":[0,8],"width":266},"variant":{"state":"default"},"set":"Room choice"}
+{"t":"node","id":"jheac9","section":"ui-kit","parent":"5rza0g","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","flex-shrink":0,"height":20,"width":20},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"jptzu6","section":"ui-kit","parent":"sbpxy6","order":"a1","kind":"text","name":"Status","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"In Late night","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"jxc45a","section":"ui-kit","parent":"jfjk7m","order":"a1","kind":"frame","name":"Line","style":{"background":[{"color":"$color/hairline"}],"flex-shrink":0,"height":1}}
+{"t":"node","id":"ka7abs","section":"ui-kit","parent":"bf3ydo","order":"a2","kind":"image","name":"Caret","style":{"color":"$color/text_muted","height":12,"position":"absolute","right":12,"top":12,"width":12},"asset":"53f0cf2d0b144ac3cb07e353e0cd0853ffb3ed432d741460ce288edfcb0924b1","alt":""}
+{"t":"node","id":"kp3in7","section":"ui-kit","parent":"igh551","order":"a5","kind":"image","name":"Mark","style":{"color":"$color/text_muted","display":"none","flex-shrink":0,"height":14,"width":14},"asset":"fca7244103fc780eec4124d0a9f10237d92fab2c05e038a9f0c1d87ccb8d951c","alt":"Muted"}
+{"t":"node","id":"l4jkc5","section":"ui-kit","parent":"y6e0fj","order":"a0","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":14,"font-weight":400,"line-height":"20px","white-space":"nowrap"},"text":"Quiet focus","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"l6n7fj","section":"ui-kit","order":"aC","kind":"component","name":"Notice / Failed","style":{"align-items":"center","background":[{"color":"$color/overlay_panel"}],"border-radius":"$radius/block","display":"flex","gap":10,"height":62,"padding":[0,14],"stroke":{"color":"$color/control_danger_line","width":1},"width":416},"variant":{"about":"failed"},"set":"Notice"}
+{"t":"node","id":"lh08qt","section":"ui-kit","parent":"y3pu0h","order":"a1","kind":"text","name":"Text","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"You were moved to Late night."}
+{"t":"node","id":"lpruml","section":"ui-kit","parent":"anjzem","order":"a0","kind":"text","name":"App","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":700,"line-height":"18px","white-space":"nowrap"},"text":"Parties","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"lvwh0m","section":"ui-kit","parent":"igh551","order":"a2","kind":"text","name":"Name","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px","white-space":"nowrap"},"text":"Maks","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"m2ue09","section":"ui-kit","parent":"ntagmo","order":"a0","kind":"frame","name":"Mic","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","flex-grow":1,"height":34,"justify-content":"center","stroke":{"color":"$color/control_line","width":1}}}
+{"t":"node","id":"m6i1al","section":"ui-kit","order":"a2","kind":"component","name":"Room row / Sent","style":{"align-items":"center","border-radius":"$radius/control","display":"flex","gap":8,"height":32,"padding":[0,8],"width":"fill"},"variant":{"drop":"sent"},"set":"Room row"}
+{"t":"node","id":"meoarm","section":"ui-kit","parent":"nxhd1u","order":"a0","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":14,"font-weight":600,"line-height":"17px","white-space":"nowrap"},"text":"tuxick","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"mtwh6i","section":"ui-kit","parent":"xydv4w","order":"a1","kind":"frame","name":"Why","style":{"align-items":"center","display":"flex","gap":8,"padding":[0,0,0,3]}}
+{"t":"node","id":"mvyiif","section":"ui-kit","parent":"bdy1mh","order":"a1","kind":"frame","name":"Dot","style":{"background":[{"color":"$color/online"}],"border-radius":"$radius/round","height":10,"left":19,"position":"absolute","stroke":{"color":"$color/presence_ring","width":2,"align":"outer"},"top":19,"width":10}}
+{"t":"node","id":"ndd2ng","section":"ui-kit","parent":"tm45gv","order":"a1","kind":"text","name":"Room","style":{"color":"$color/text","font-family":"$font/text","font-size":17,"font-weight":600,"line-height":"20px","white-space":"nowrap"},"text":"General"}
+{"t":"node","id":"neq1qa","section":"ui-kit","parent":"czc3f0","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","flex-shrink":0,"height":20,"opacity":0.45,"width":20},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"ntagmo","section":"ui-kit","parent":"z5kmdm","order":"a1","kind":"frame","name":"Buttons","style":{"display":"flex","gap":6}}
+{"t":"node","id":"nxhd1u","section":"ui-kit","parent":"zzxhlw","order":"a1","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column"}}
+{"t":"node","id":"o6wboc","section":"ui-kit","parent":"azchmb","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":13,"font-weight":400,"line-height":"17px","white-space":"nowrap"},"text":"Maks","waive":{"contrast":"Too light only on the light sheet of the Kit. Dim in the window only while a member is held whom the room does not take."}}
+{"t":"node","id":"oiomh9","section":"ui-kit","parent":"7qft0u","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","flex-shrink":0,"height":20,"width":20},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"ooxapk","section":"ui-kit","parent":"mtwh6i","order":"a1","kind":"text","name":"Reason","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"They cannot enter this room"}
+{"t":"node","id":"pczxhi","section":"ui-kit","parent":"y3pu0h","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/accent","flex-shrink":0,"height":17,"width":17},"asset":"e45bc4a12592b8723110db42c6deffdf177e4fe7704cf50324963fa0a59b2d74","alt":""}
+{"t":"node","id":"pgz9n5","section":"ui-kit","parent":"42z9ky","order":"a0","kind":"image","name":"Icon","style":{"color":"$color/text_muted","flex-shrink":0,"height":16,"width":16},"asset":"d4bbccddbcd96657fdc42f1c2e4fe50d5fd6a6ab7fdc4321a95b577060b7c745","alt":""}
+{"t":"node","id":"pl0hh8","section":"ui-kit","order":"a0","kind":"component","name":"Room row / Rest","style":{"align-items":"center","border-radius":"$radius/control","display":"flex","gap":8,"height":32,"padding":[0,8],"width":"fill"},"variant":{"drop":"rest"},"set":"Room row"}
+{"t":"node","id":"ptfw9n","section":"ui-kit","parent":"4njtz9","order":"a1","kind":"text","name":"Status","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"In Late night","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"q1s3ld","section":"ui-kit","order":"aJ","kind":"component","name":"Card button / Danger","style":{"align-items":"center","background":[{"color":"$color/control_danger"}],"border-radius":"$radius/control","display":"flex","gap":8,"height":36,"justify-content":"center","padding":[0,12],"stroke":{"color":"$color/control_danger_line","width":1},"width":135},"variant":{"state":"default","tone":"danger"},"set":"Card button"}
+{"t":"node","id":"qgofv0","section":"ui-kit","parent":"6gm6pl","order":"a1","kind":"frame","name":"Tile 2","style":{"align-items":"center","background":[{"color":"$color/block"}],"border-radius":"$radius/block","display":"flex","justify-content":"center","stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"qhk7uq","section":"ui-kit","parent":"ujxss5","order":"a1","kind":"text","name":"Online","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"12 of 64 online","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"qnnayg","section":"ui-kit","parent":"rxg05m","order":"a1","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","flex-grow":1,"min-width":0,"opacity":0.45}}
+{"t":"node","id":"qz58f0","section":"ui-kit","parent":"91xqx8","order":"a1","kind":"text","name":"Label","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Move to another room","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"rbfi9l","section":"ui-kit","parent":"curayh","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","height":16,"width":16},"asset":"992d04ff6759f1f12d40259298a92589c18556bf5b2ea6f82bc23e74d9c48185","alt":""}
+{"t":"node","id":"reutz1","section":"ui-kit","parent":"ig4ntm","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":72,"width":72},"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1","alt":""}
+{"t":"node","id":"rqr24i","section":"ui-kit","parent":"q1s3ld","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/danger_label","flex-shrink":0,"height":14,"width":14},"asset":"2582236704a313bb05d4f1ed954c0fe389067f9a95de2cf8c1ace7377b63a820","alt":""}
+{"t":"node","id":"rxg05m","section":"ui-kit","order":"a8","kind":"component","name":"Panel member / Held","style":{"align-items":"center","background":[{"color":"$color/control"}],"border-radius":"$radius/control","display":"flex","gap":10,"height":44,"padding":[0,8],"width":"fill"},"variant":{"hold":"held"},"set":"Panel member"}
+{"t":"node","id":"s5b3ax","section":"ui-kit","parent":"azchmb","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","flex-shrink":0,"height":20,"width":20},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"sbpxy6","section":"ui-kit","parent":"e2bgwn","order":"a1","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","flex-grow":1,"min-width":0}}
+{"t":"node","id":"sf7sda","section":"ui-kit","parent":"l6n7fj","order":"a1","kind":"text","name":"Text","style":{"color":"$color/danger_label","flex-grow":1,"font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","min-width":0},"text":"Could not move Maks. They cannot enter that room."}
+{"t":"node","id":"tm45gv","section":"ui-kit","parent":"jfjk7m","order":"a0","kind":"frame","name":"Header","style":{"align-items":"center","display":"flex","flex-shrink":0,"gap":10,"height":51,"padding":[0,18]}}
+{"t":"node","id":"ttl988","section":"ui-kit","parent":"czc3f0","order":"a4","kind":"image","name":"Mark","style":{"color":"$color/text_muted","display":"none","flex-shrink":0,"height":14,"opacity":0.45,"width":14},"asset":"fca7244103fc780eec4124d0a9f10237d92fab2c05e038a9f0c1d87ccb8d951c","alt":"Muted"}
+{"t":"node","id":"tzqk5n","section":"ui-kit","parent":"m6i1al","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text_secondary","flex-grow":1,"font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Late night","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"ujxss5","section":"ui-kit","parent":"4u1yvf","order":"a1","kind":"frame","name":"Words","style":{"display":"flex","flex-direction":"column","flex-grow":1,"gap":1}}
+{"t":"node","id":"uu6gt8","section":"ui-kit","parent":"91xqx8","order":"a2","kind":"image","name":"Caret","style":{"color":"$color/text_muted","height":12,"position":"absolute","right":12,"top":12,"width":12},"asset":"53f0cf2d0b144ac3cb07e353e0cd0853ffb3ed432d741460ce288edfcb0924b1","alt":""}
+{"t":"node","id":"uzi5c6","section":"ui-kit","order":"a7","kind":"component","name":"Panel member / Hover","style":{"align-items":"center","background":[{"color":"$color/row_hover"}],"border-radius":"$radius/control","display":"flex","gap":10,"height":44,"padding":[0,8],"width":"fill"},"variant":{"hold":"hover"},"set":"Panel member"}
+{"t":"node","id":"v1eb02","section":"ui-kit","parent":"6gm6pl","order":"a0","kind":"frame","name":"Tile 1","style":{"align-items":"center","background":[{"color":"$color/block"}],"border-radius":"$radius/block","display":"flex","justify-content":"center","stroke":{"color":"$color/block_line","width":1}}}
+{"t":"node","id":"v6co28","section":"ui-kit","parent":"qnnayg","order":"a1","kind":"text","name":"Status","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"In Late night","waive":{"contrast":"The row is held: it can do nothing now, and is as dim as everything of the client that is off."}}
+{"t":"node","id":"v8jja9","section":"ui-kit","parent":"v1eb02","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":72,"width":72},"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977","alt":""}
+{"t":"node","id":"w2sgnm","section":"ui-kit","parent":"cloal8","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","flex-shrink":0,"height":14,"width":14},"asset":"fca7244103fc780eec4124d0a9f10237d92fab2c05e038a9f0c1d87ccb8d951c","alt":""}
+{"t":"node","id":"wimnel","section":"ui-kit","parent":"azchmb","order":"a4","kind":"image","name":"Mark","style":{"color":"$color/text_muted","display":"none","flex-shrink":0,"height":14,"width":14},"asset":"fca7244103fc780eec4124d0a9f10237d92fab2c05e038a9f0c1d87ccb8d951c","alt":"Muted"}
+{"t":"node","id":"wmopsd","section":"ui-kit","parent":"pl0hh8","order":"a1","kind":"text","name":"Name","style":{"color":"$color/text_secondary","flex-grow":1,"font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Late night","waive":{"contrast":"Too light only on the light sheet of the Kit. Dim in the window only while a member is held whom the room does not take."}}
+{"t":"node","id":"x14nsc","section":"ui-kit","parent":"1i9hj7","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text","flex-shrink":0,"height":14,"width":14},"asset":"e45bc4a12592b8723110db42c6deffdf177e4fe7704cf50324963fa0a59b2d74","alt":""}
+{"t":"node","id":"xeojpb","section":"ui-kit","parent":"qnnayg","order":"a0","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Maya","waive":{"contrast":"The row is held: it can do nothing now, and is as dim as everything of the client that is off."}}
+{"t":"node","id":"xjjf39","section":"ui-kit","parent":"zzxhlw","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":32,"width":32},"asset":"d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977","alt":""}
+{"t":"node","id":"xojmeg","section":"ui-kit","parent":"fj0efy","order":"a0","kind":"image","name":"Picture","style":{"border-radius":"$radius/round","height":72,"width":72},"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056","alt":""}
+{"t":"node","id":"xrixvp","section":"ui-kit","parent":"4njtz9","order":"a0","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"line-height":"17px","white-space":"nowrap"},"text":"Maya","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"xt4ubs","section":"ui-kit","parent":"igh551","order":"a3","kind":"text","name":"You","style":{"color":"$color/text_muted","display":"none","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"you"}
+{"t":"node","id":"xydv4w","section":"ui-kit","order":"aA","kind":"component","name":"Held member / Refuses","style":{"background":[{"color":"$color/overlay_panel"}],"border-radius":"$radius/control","display":"flex","flex-direction":"column","gap":4,"max-width":240,"padding":[6,12,8,6],"stroke":{"color":"$color/overlay_line","width":1},"width":"hug"},"variant":{"over":"refuses"},"set":"Held member"}
+{"t":"node","id":"y3pu0h","section":"ui-kit","order":"aB","kind":"component","name":"Notice / Member","style":{"align-items":"center","background":[{"color":"$color/overlay_panel"}],"border-radius":"$radius/block","display":"flex","gap":10,"height":44,"padding":[0,14],"stroke":{"color":"$color/overlay_line","width":1},"width":"hug"},"variant":{"about":"member"},"set":"Notice"}
+{"t":"node","id":"y5aav6","section":"ui-kit","parent":"nxhd1u","order":"a1","kind":"text","name":"Room","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"line-height":"16px","white-space":"nowrap"},"text":"In General","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"y6e0fj","section":"ui-kit","order":"aL","kind":"component","name":"Room choice / Hover","style":{"align-items":"center","background":[{"color":"$color/row_hover"}],"border-radius":"$radius/control","display":"flex","height":32,"padding":[0,8],"width":266},"variant":{"state":"hover"},"set":"Room choice"}
+{"t":"node","id":"yd9340","section":"ui-kit","parent":"g9o8q3","order":"a2","kind":"text","name":"Word","style":{"color":"$color/accent_text","font-family":"$font/text","font-size":12,"font-weight":600,"line-height":"16px","white-space":"nowrap"},"text":"Move here","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"yvbeo6","section":"ui-kit","parent":"ujxss5","order":"a0","kind":"text","name":"Party","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px","white-space":"nowrap"},"text":"Night Shift","waive":{"contrast":"Only on the light sheet of the Kit. The client is always dark, and there it passes."}}
+{"t":"node","id":"z5kmdm","section":"ui-kit","order":"aQ","kind":"component","name":"Behind / Voice block","style":{"background":[{"color":"$color/block"}],"border-radius":"$radius/block","display":"flex","flex-direction":"column","flex-shrink":0,"gap":10,"padding":10,"stroke":{"color":"$color/block_line","width":1},"width":"fill"},"set":"Behind / Voice block"}
+{"t":"node","id":"zgwauo","section":"ui-kit","parent":"e2bgwn","order":"a0","kind":"frame","name":"Face","style":{"flex-shrink":0,"height":28,"position":"relative","width":28}}
+{"t":"node","id":"zn6k8u","section":"ui-kit","parent":"3idyo4","order":"a2","kind":"image","name":"Caret","style":{"color":"$color/text_muted","height":12,"position":"absolute","right":12,"top":12,"width":12},"asset":"53f0cf2d0b144ac3cb07e353e0cd0853ffb3ed432d741460ce288edfcb0924b1","alt":""}
+{"t":"node","id":"zzxhlw","section":"ui-kit","parent":"z5kmdm","order":"a0","kind":"frame","name":"Me","style":{"align-items":"center","display":"flex","gap":10}}
+#assets
+#asset 01e0c8e778cec9c1c0ff5c2e4aaadc5808a8d1dec0db8b9a51bcd5c5e9c8dcae image/svg+xml 367
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0xMDQsNjBBMTIsMTIsMCwxLDEsOTIs
+NDgsMTIsMTIsMCwwLDEsMTA0LDYwWm02MCwxMmExMiwxMiwwLDEsMC0xMi0xMkExMiwxMiwwLDAs
+MCwxNjQsNzJaTTkyLDExNmExMiwxMiwwLDEsMCwxMiwxMkExMiwxMiwwLDAsMCw5MiwxMTZabTcy
+LDBhMTIsMTIsMCwxLDAsMTIsMTJBMTIsMTIsMCwwLDAsMTY0LDExNlpNOTIsMTg0YTEyLDEyLDAs
+MSwwLDEyLDEyQTEyLDEyLDAsMCwwLDkyLDE4NFptNzIsMGExMiwxMiwwLDEsMCwxMiwxMkExMiwx
+MiwwLDAsMCwxNjQsMTg0WiIvPjwvc3ZnPg==
+#asset 047c8edbdfddb9f1692bbf56acc85b7e4649b567c60eb39470e98e4f9ddc6a2e image/svg+xml 543
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMzYuOCwxODguMDksMTQ5LjM1LDM2
+LjIyaDBhMjQuNzYsMjQuNzYsMCwwLDAtNDIuNywwTDE5LjIsMTg4LjA5YTIzLjUxLDIzLjUxLDAs
+MCwwLDAsMjMuNzJBMjQuMzUsMjQuMzUsMCwwLDAsNDAuNTUsMjI0aDE3NC45YTI0LjM1LDI0LjM1
+LDAsMCwwLDIxLjMzLTEyLjE5QTIzLjUxLDIzLjUxLDAsMCwwLDIzNi44LDE4OC4wOVpNMjIyLjkz
+LDIwMy44YTguNSw4LjUsMCwwLDEtNy40OCw0LjJINDAuNTVhOC41LDguNSwwLDAsMS03LjQ4LTQu
+Miw3LjU5LDcuNTksMCwwLDEsMC03LjcyTDEyMC41Miw0NC4yMWE4Ljc1LDguNzUsMCwwLDEsMTUs
+MGw4Ny40NSwxNTEuODdBNy41OSw3LjU5LDAsMCwxLDIyMi45MywyMDMuOFpNMTIwLDE0NFYxMDRh
+OCw4LDAsMCwxLDE2LDB2NDBhOCw4LDAsMCwxLTE2LDBabTIwLDM2YTEyLDEyLDAsMSwxLTEyLTEy
+QTEyLDEyLDAsMCwxLDE0MCwxODBaIi8+PC9zdmc+
+#asset 10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932 image/webp 3254
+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
+G1gkAAA=
+#asset 2582236704a313bb05d4f1ed954c0fe389067f9a95de2cf8c1ace7377b63a820 image/svg+xml 426
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yNTYsMTM2YTgsOCwwLDAsMS04LDhI
+MjAwYTgsOCwwLDAsMSwwLTE2aDQ4QTgsOCwwLDAsMSwyNTYsMTM2Wm0tNTcuODcsNTguODVhOCw4
+LDAsMCwxLTEyLjI2LDEwLjNDMTY1Ljc1LDE4MS4xOSwxMzguMDksMTY4LDEwOCwxNjhzLTU3Ljc1
+LDEzLjE5LTc3Ljg3LDM3LjE1YTgsOCwwLDAsMS0xMi4yNS0xMC4zYzE0Ljk0LTE3Ljc4LDMzLjUy
+LTMwLjQxLDU0LjE3LTM3LjE3YTY4LDY4LDAsMSwxLDcxLjksMEMxNjQuNiwxNjQuNDQsMTgzLjE4
+LDE3Ny4wNywxOTguMTMsMTk0Ljg1Wk0xMDgsMTUyYTUyLDUyLDAsMSwwLTUyLTUyQTUyLjA2LDUy
+LjA2LDAsMCwwLDEwOCwxNTJaIi8+PC9zdmc+
+#asset 2bf702e6d6c8e5329e518cbdeb8abcf2a347fd5761350075cb07e6bdb64b276f image/svg+xml 755
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMzEuNTksOTAuMTNoMEMxNzUuNDQs
+MzQsODAuNTYsMzQsMjQuNDEsOTAuMTNjLTIwLDIwLTIxLjkyLDQ5LjQ5LTQuNjksNzEuNzFBMTYs
+MTYsMCwwLDAsMzIuMzUsMTY4YTE1LjgsMTUuOCwwLDAsMCw1Ljc1LTEuMDhsNDktMTcuMzcuMjkt
+LjExYTE2LDE2LDAsMCwwLDkuNzUtMTEuNzNsNS45LTI5LjUyYTc2LjUyLDc2LjUyLDAsMCwxLDQ5
+LjY4LS4xMWgwbDYuMjEsMjkuNzVhMTYsMTYsMCwwLDAsOS43MiwxMS41OWwuMjkuMTEsNDksMTcu
+MzlhMTYsMTYsMCwwLDAsMTguMzgtNS4wNkMyNTMuNTEsMTM5LjYyLDI1MS41OCwxMTAuMTMsMjMx
+LjU5LDkwLjEzWk0yMjMuNjcsMTUybC0uMy0uMTItNDguODItMTcuMzMtNi4yMS0yOS43NEExNiwx
+NiwwLDAsMCwxNTgsOTNhOTIuNTYsOTIuNTYsMCwwLDAtNjAuMzQuMTMsMTYsMTYsMCwwLDAtMTAu
+MzIsMTJsLTUuOSwyOS41MUwzMi42MywxNTEuODZjLS4xLDAtLjE3LjEzLS4yNy4xNy0xMi4zMy0x
+NS45MS0xMS0zNi4yMywzLjM2LTUwLjU4LDI1LTI1LDU4LjY1LTM3LjUzLDkyLjI4LTM3LjUzczY3
+LjI3LDEyLjUxLDkyLjI4LDM3LjUzQzIzNC42MSwxMTUuOCwyMzYsMTM2LjEyLDIyMy42NywxNTJa
+bS4zMiw0OGE4LDgsMCwwLDEtOCw4SDQwYTgsOCwwLDAsMSwwLTE2SDIxNkE4LDgsMCwwLDEsMjI0
+LDIwMFoiLz48L3N2Zz4=
+#asset 3be689afd9a500b9c522b5a8097ddec584dd1dd2d261cf1a7bfb9504c97c4bd3 image/svg+xml 388
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMzkuMjQsMTMxLjRjLTIyLDQ2Ljgt
+NDEuNCw2OC42LTYxLjIsNjguNi0yNS4xLDAtNDAuNzMtMzMuMzItNTcuMjgtNjguNkMxMDcuNywx
+MDMuNTYsOTIuOSw3Miw3OCw3MmMtMTYuNCwwLTM2LjMxLDM3LjIxLTQ2LjcyLDU5LjRhOCw4LDAs
+MCwxLTE0LjQ4LTYuOEMzOC43MSw3Ny44LDU4LjE2LDU2LDc4LDU2YzI1LjEsMCw0MC43MywzMy4z
+Miw1Ny4yOCw2OC42QzE0OC4zLDE1Mi40NCwxNjMuMSwxODQsMTc4LDE4NGMxNi40LDAsMzYuMzEt
+MzcuMjEsNDYuNzItNTkuNGE4LDgsMCwwLDEsMTQuNDgsNi44WiIvPjwvc3ZnPg==
+#asset 438a1f319d53d86e840af73fb7b1d224c9224a437b9fa449a4e2cb45a82a3552 image/svg+xml 348
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0xMjgsMjRBMTA0LDEwNCwwLDEsMCwy
+MzIsMTI4LDEwNC4xMSwxMDQuMTEsMCwwLDAsMTI4LDI0Wm0wLDE5MmE4OCw4OCwwLDEsMSw4OC04
+OEE4OC4xLDg4LjEsMCwwLDEsMTI4LDIxNlptMTYtNDBhOCw4LDAsMCwxLTgsOCwxNiwxNiwwLDAs
+MS0xNi0xNlYxMjhhOCw4LDAsMCwxLDAtMTYsMTYsMTYsMCwwLDEsMTYsMTZ2NDBBOCw4LDAsMCwx
+LDE0NCwxNzZaTTExMiw4NGExMiwxMiwwLDEsMSwxMiwxMkExMiwxMiwwLDAsMSwxMTIsODRaIi8+
+PC9zdmc+
+#asset 53f0cf2d0b144ac3cb07e353e0cd0853ffb3ed432d741460ce288edfcb0924b1 image/svg+xml 214
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMTMuNjYsMTAxLjY2bC04MCw4MGE4
+LDgsMCwwLDEtMTEuMzIsMGwtODAtODBBOCw4LDAsMCwxLDUzLjY2LDkwLjM0TDEyOCwxNjQuNjls
+NzQuMzQtNzQuMzVhOCw4LDAsMCwxLDExLjMyLDExLjMyWiIvPjwvc3ZnPg==
+#asset 66b75267ea8ba8759a70e4c8312bfe06b834fc8fcf0dd1710d9819877f0c8013 image/svg+xml 647
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik01My45MiwzNC42MkE4LDgsMCwxLDAs
+NDIuMDgsNDUuMzhMNzMuNTUsODBIMzJBMTYsMTYsMCwwLDAsMTYsOTZ2NjRhMTYsMTYsMCwwLDAs
+MTYsMTZINzcuMjVsNjkuODQsNTQuMzFBOCw4LDAsMCwwLDE2MCwyMjRWMTc1LjA5bDQyLjA4LDQ2
+LjI5YTgsOCwwLDEsMCwxMS44NC0xMC43NlpNMzIsOTZINzJ2NjRIMzJaTTE0NCwyMDcuNjQsODgs
+MTY0LjA5Vjk1Ljg5bDU2LDYxLjZabTQyLTYzLjc3YTI0LDI0LDAsMCwwLDAtMzEuNzIsOCw4LDAs
+MSwxLDEyLTEwLjU3LDQwLDQwLDAsMCwxLDAsNTIuODgsOCw4LDAsMCwxLTEyLTEwLjU5Wm0tODAu
+MTYtNzZhOCw4LDAsMCwxLDEuNC0xMS4yM2wzOS44NS0zMUE4LDgsMCwwLDEsMTYwLDMydjc0Ljgz
+YTgsOCwwLDAsMS0xNiwwVjQ4LjM2bC0yNi45NCwyMUE4LDgsMCwwLDEsMTA1Ljg0LDY3LjkxWk0y
+NDgsMTI4YTc5LjksNzkuOSwwLDAsMS0yMC4zNyw1My4zNCw4LDgsMCwwLDEtMTEuOTItMTAuNjcs
+NjQsNjQsMCwwLDAsMC04NS4zMyw4LDgsMCwxLDEsMTEuOTItMTAuNjdBNzkuODMsNzkuODMsMCww
+LDEsMjQ4LDEyOFoiLz48L3N2Zz4=
+#asset 6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1 image/webp 1576
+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
+#asset 73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056 image/webp 1670
+UklGRn4GAABXRUJQVlA4IHIGAADwHACdASpQAFAAPlEijUSjoiEVy43AOAUEsQBOmU4lckvW3tih
+mO3bP16XP8vutPMB5s/o43nX0GOl6/cDEBo1PEDFY0kOL2lV1cwTTitIGMX9qDQ8G/Wj9WIvxN/q
+CjhYKFZJiRVB1v5zgBj98x002qKEm2KQBedThRseCdqTP4SbBiIokLFMRT6lF0slT2gFuXvGLM64
+EgKOpUsPXBlpo2iD8/guV2MB0gMEAwDIadvB5GBBFhSlOjbXxFCQRYqs6WBdO4TCHki9cOHIZc6Z
+MXs4Anb3tjYclM6BfaHSp2GzODVzVtuy3zSsolqOLgAA/vol3wb5wwqsOEZkQF8ddVoCnk3xhAuF
+ftpGheA8RraeH/LuPvZyPTG4JVufJIMPtaS3sgduRhh7Ug9jDdxvJpx2iYnJJoIwXyL/EoafP3zU
+tn93hFy+N40tRlwsmb29jjsGS84Gx8P3xSICyuQAKLTuyOI/QVs4yxBvwYVFnO+h4Y3N+A1B3gZC
+84EDFgMUcWG+aeQlsXj76FbNg1nL1CfJopVI8ho/L9+kMs6EW3cBXdsIvs0cCHW302H9DNYRfV05
+hxq4zMhWosZMw/ZFr4IxBYP5hQIKQq4C6PKr19R/Ic+r6f3XdYRenuJy9oGgQhsUbla0o0hTRQSw
+cKdtDAcNApwMvNTAYArrpkgssfODQCVE8Skti3PKvG9No3TmJgosCUqco7VWvKqll30SnRYQNRNf
+yK3CljzF4qb7x7CgOWfnbtN3wERq471OTbztYn30ZrTrk2FnHI3BkYbexMS/l9jcXdyGUbkzEIGe
+rD5uGz8nOHdkp8DxQVVGkGZ9Jwku+cA5pOCXL+VOETgeeXXRxPbViBjvhFd2MrR1JiaM92f8A+zp
+Qm52Y2EAdHt2rQPrMqGCsc+v6ycFe4C5oy2DofSAiF4pc8BvfenDJFBMWfREOzIZo/lWqKOAUcg/
+G1oRcNFbO5OoNn9K4NFG/c+vfidnVns+sTZ42SxsY4rCoJw/56/sWntHhkZMCkOB1a/8CrWOaT+C
+QnfsLXfzuQfbzLSBO6MlkKdrzOjmBz+W7zmI9Rnd6sJ4Jy54CYQGVqOznP/vAJcXVXm2xQfzUMsw
+Uy1mUOj/41mPdqdu6BU+me3adzqOyhIehXXBIaPnSL8GdOveVKXnGuv+nuHQHobsbrdvnDEl+WQM
+q7Jr2IOGIKYsJLef2RUivI5HjtYC1hOKLoIw8QoIMtZEP6VsKGdMWdUb8QyiC0hbpj4vgKCIewL3
+q3Sb7zIrJUaiOb9g3pYuuro9c7Dv+aRP/TUGiLKAF5T8gUL1m3Btfa4Ld5LPYZxIExEmdmchqij4
+39zwOCp8PZXrxGLICN6J8EnKkIXSVU6iuOcARf50VEG6ODyXlAjvRo8mAYHiLovjZPtPYbhm54DH
+q15sg56YMMEAcPWycCPZ2kpCSs81g/tTOogLpvOOdAMqUAS6rfP5GvaelJIxGmBOPJ7f01CcAC1E
+R715dwKqEzK6oR8GqdJZuukPF/qVhTE22TTjqqRRXenoAEBrsV0Y3woE6ZNlrHfSz80RD08d03Hv
+YQrk3oWkytH7t7hhee9hYDCqybJFAr3BYLZWrnW26BXgHzqzz73TMfk6hX9U2lDGejnK7kEo0fKv
+44uMcz2Pi7yPanwYVGkO4qnAS8JfbB2gSp+SR+9owiwWfkF3F0i3asyB3JstQvWrHaZpObUV5uyO
+CXMMsKdt1AlloYfr4G+Ia+XEbC7IGTUn3SzBcJcNwGeBWv+aGWQFfhsn7/D27/+0NeiGjyFRn0zH
+sy4xj5dXPqJfNftgVuYnDTJkaXmHz6Jm9iTJpvNJpVV49tLfOWE0zlw895DscQy5jAGMnf3SQfuT
+i2uNUnd44CndJD6bvd7qivjgPCxyLqRQaCj+D7GyWJCWXdpztS+qUdpSvoI/Sp8iuNmYUljJG6Cw
+ofWVDhd30c+MUpqg6Ga4lbMbvt0AclAsogNFrADF6EovkGw0d6Kjds8HlgOpdFqv3bZr0YFP3B++
+waXbK2Af0v4uHvkPWIh4vEuGK/azj+kYSakHHKy0B/svV4Py4nrmIJLgFaCmoVnbcIeBPL7sn/d7
+7/ertskS8dmO22c10gpdjFTU+WWlhsfJcfZzX2K3ciODkRSlpHYNwgV1JgiILsH4ayjE2Jo2KYsL
+66eSx5nuJj9BRA5y/6Hi4AA=
+#asset 7397b15e1fa66eaf6ff9b59fe91d483cb5c3bcf75b2fe052097ab6f0593b513a image/svg+xml 284
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMDUuNjYsMTk0LjM0YTgsOCwwLDAs
+MS0xMS4zMiwxMS4zMkwxMjgsMTM5LjMxLDYxLjY2LDIwNS42NmE4LDgsMCwwLDEtMTEuMzItMTEu
+MzJMMTE2LjY5LDEyOCw1MC4zNCw2MS42NkE4LDgsMCwwLDEsNjEuNjYsNTAuMzRMMTI4LDExNi42
+OWw2Ni4zNC02Ni4zNWE4LDgsMCwwLDEsMTEuMzIsMTEuMzJMMTM5LjMxLDEyOFoiLz48L3N2Zz4=
+#asset 7dab6c9d295b578a7ec5df0b21c2e5ee56869ccd76ea23e2696d74fa7ae5be59 image/svg+xml 296
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0xMjgsMjRBMTA0LDEwNCwwLDEsMCwy
+MzIsMTI4LDEwNC4xMSwxMDQuMTEsMCwwLDAsMTI4LDI0Wm04OCwxMDRhODcuNTYsODcuNTYsMCww
+LDEtMjAuNDEsNTYuMjhMNzEuNzIsNjAuNEE4OCw4OCwwLDAsMSwyMTYsMTI4Wk00MCwxMjhBODcu
+NTYsODcuNTYsMCwwLDEsNjAuNDEsNzEuNzJMMTg0LjI4LDE5NS42QTg4LDg4LDAsMCwxLDQwLDEy
+OFoiLz48L3N2Zz4=
+#asset 924385867e453759303dbfd8fb130cb500f4cd08f7f486fe7b30046c9adffdad image/svg+xml 241
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAy
+MiIgd2lkdGg9IjE2IiBoZWlnaHQ9IjIyIj48cGF0aCBkPSJNMSAxIEwxIDE3LjIgTDQuOSAxMy42
+IEw3LjYgMjAgTDEwLjQgMTguOCBMNy44IDEyLjYgTDEzLjIgMTIuMiBaIiBmaWxsPSIjRkZGRkZG
+IiBzdHJva2U9IiMwQTBBMEMiIHN0cm9rZS13aWR0aD0iMS4yIiBzdHJva2UtbGluZWpvaW49InJv
+dW5kIi8+PC9zdmc+Cg==
+#asset 92c2c7539d90d45fd54e54cac083b882f38e3334ecb9748f88912244bc4f962b image/webp 2440
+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
+#asset 992d04ff6759f1f12d40259298a92589c18556bf5b2ea6f82bc23e74d9c48185 image/svg+xml 508
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMDEuODksNTQuNjZBMTAzLjQzLDEw
+My40MywwLDAsMCwxMjguNzksMjRIMTI4QTEwNCwxMDQsMCwwLDAsMjQsMTI4djU2YTI0LDI0LDAs
+MCwwLDI0LDI0SDY0YTI0LDI0LDAsMCwwLDI0LTI0VjE0NGEyNCwyNCwwLDAsMC0yNC0yNEg0MC4z
+NkE4OCw4OCwwLDAsMSwxMjgsNDBoLjY3YTg3LjcxLDg3LjcxLDAsMCwxLDg3LDgwSDE5MmEyNCwy
+NCwwLDAsMC0yNCwyNHY0MGEyNCwyNCwwLDAsMCwyNCwyNGgxNmEyNCwyNCwwLDAsMCwyNC0yNFYx
+MjhBMTAzLjQxLDEwMy40MSwwLDAsMCwyMDEuODksNTQuNjZaTTY0LDEzNmE4LDgsMCwwLDEsOCw4
+djQwYTgsOCwwLDAsMS04LDhINDhhOCw4LDAsMCwxLTgtOFYxMzZabTE1Miw0OGE4LDgsMCwwLDEt
+OCw4SDE5MmE4LDgsMCwwLDEtOC04VjE0NGE4LDgsMCwwLDEsOC04aDI0WiIvPjwvc3ZnPg==
+#asset 9b06cd993a54620453c0f89a7edcd51c2454dd0cc5b7c29e449e4b71724c2bc9 image/webp 2670
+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
+#asset 9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80 image/webp 2744
+UklGRrAKAABXRUJQVlA4IKQKAACQJQCdASpQAFAAPlEgjUUjoiEUfJYAOAUEsQBOmWEe4+Z8yewd
+WqKPb19EW2+8x/nH+lfeafQd6YGzBNt35XwD8Evqn9g85TAH1U6gXZf+s8mv1s8Qffr/h+oF+P/0
+DzDHmHLz570Avb/7b+vnIPpNdAPxP8+D1Z7B/7BdbT0af2AY/8Rmwa4ovIMcT+P7GrlNp7XLNby9
+V2qOmobNIMF89zhNJJFLFcaC2OVl4W1aBWGoKI4Qfsp1JvyA0P4WWn7U7vboP0kBlQzkY7kn9MPt
+wiZ1DKoTuNhR3jVK3nOQ+3TigNePjbi+9lrUFcZjI1o4YltAKQV7QGmHf+MyqkMSimgRebS71Ra4
+KQ/+QKZHELxOXAwceT3DCTGRTX1Swg12Y1zl5SaSLDXwYDfhOH0ep1caLWAA/u+i1ImIjMrvQIRa
+K6S+UOlFuju94FBbyJ/M0uj3jENqCej6TEOErlghu8gOY+A/J/JGX50jTPbMkB+4aVGn2nzHGcYA
+7yzTmI9Rr+TqBlBmxXX//86TP92rROt1Dbr/+gy2ddUyv4mDbhAK+grb/eE1x6BdzAxii4v1LfTl
+X1+PcJtGGqzkNkfp93TDvCtPkTaHkcdt45B4d1eyg5WcYAMUbt4YaKkcMFyVVVZqreYVnfi+HhdM
+5KUj2KtLvXBnpgH34h7xvS0/dSf5i6Lwltf6pHEwY4IhtcAFBBQNIz63i5TrDVlTZnF7Sa/FHJNp
+O3cP82UMKK4mNX+poMTK0XzF+S8mqhD085bpcLklW4752nr33uchA/yRs+kaOD6wTJ8/lC7fv3i0
+Ji/QoDumCUbD4SITj24xaV1ztxQ4wxqGFrzObLWPDMv9L53UfEOs+53dWLfrZA3F99utuI7rqqJr
+42dYu9BPYdNLZ+2BcUNrkIhOmy3rGAl+kT9QFVnqZNZPeXBrSSBXWQuPprqBHY12MbmuDhwmogLD
+985ltMnIErZPVr87mWZ6twVxYoTub1V4NkJ3eUaNMI+DbUqR+aQ845e+lUGcmML8pB4ly1Inajzg
+gUp+xA/Q8v95HzVhsH8Y8tFtTxbZ2Cr1FCit52uTTbnpJymJGrSEJbdQpk6SWLuFXvZpK0rw7qJF
+x10XMr565TaU937iNP8gL+5ImiId7bKvqmaVUhyStOg253w4Iz4gP/EhXcB8Upw0QniydbCSednv
+v7HYzg6C/owb5qN4xnOgwSbm5VhQki9Cg+Btx31rkMjp2qxAhFFQYSRr+J5AqtiKQyd3vFjuLSdp
+5g6OC3jVqJRFTe7OLcNL6/qMgESJmDXxnXVltYtFe7CpFFhMuPlH9NKKN/a4y16AN9q74ZTDF/mq
+I3l6/n6HgfTSCCi8T/BybgwR9KX+4UDMVh+rdNOr/YQbu5oIheDEZij3CWzVRwwbf2DE4IXMxAci
+EZp5TYEAOWAdxkbEnNM3Pf8D30JPuWKj5AWVbCHoDn01fZFC/wF1KSixH1qiMTa1EX766OwQPSw9
+y8WI2Z4Jva2L6Lj4j+1YT57/WuEFt6zCJjMN3XaVukdkFkVf1A/J1qodJ1D8P1a89j7n2+Ha7PPr
+8Vm6qBOsC6ufR+xcFUKkDyZ3H3/8cL3DHGQkFEIqd1TCzi4x9eCd9cZwxTB0dou6buTtRQ9RxLGZ
+MXxq3UYy0xwhezZ6fsiyYhDsw8Paka6zqJD/mI6hX/m+FUWiyOmd8vcbSEZBU/dVE9ZPLMuzKJ5N
+hIXZU3LXBf5Vbm1iYHHVjdvQfx+fWgJBYgrTxNmp3uOpIzuhN8yzfk4++GVXz1te3CcckNyV8jW/
+W90tio+CzZ+/PrjyZtjr8xJAEgrl7ahoTR4f9ZrQ1i6ZKVNkSzcBFKCft1rtPtwUTtRzoX7yZWIE
+/5um7bnYbnh0maKmekz6Z2XwB+iTqiCaIgrWHJU946LFgNQvyLQrO2kmhuigPeJT9QRc/1pDJa4s
+nLjenf/qv2qhRJkkZ6dTJDdNODjwDg4D/hj12VdJEreyScV8AbmlvxDTepOtaTh+NJE8WIVGsJKM
+4zHMMotap+R3Ve6t5IZtr3i3BJX+jLSinbJehrkhnwOQyPuB8ptqILFd9Xnb2tAF/1jOLMX26GdV
+GoGYh/u/aGxvyoPGTLlEQDP/ZIYbiAdHGGtfeLzzCktqK4Tsl427X2AgvwwUv3tqdR1h3fuB9MkA
+mBShxNob+o5l/d4r/NHYz7SGZJ2Gct9+Vfwhv/uTSYpwJPk/w7pnXqpH4nVGt9BHao3oU8lU/DVx
+i3V4bnnp5n5/Ed0aD+Vu4RbYWU2XCMMWAb8MVNBdzBuWex8ea/Slb1nRHOUcQxFKk3pU3LvBBndH
+SryT7DROADIeBWdWDQRxfYnwXalMJgqmxmqIBc7/jZBcRbq2JuPY/mTo5rOggjMhdF4OioLK2GhU
+FTlxJhLHQm0VLxaF0Do+CGXupaqcpda2Bkxt/MiiKJsX9zaJ8M7N+IJZoYGf/0NqKFi027ENhtSP
+0AqtOrZRmj7K3AyI6FcEZ8veGvTe8ChE8NtP8mOUhZuOj9DLL2JO1XcpQjsAwKvrDxGqFHr7wLZx
+7f8MjRYi9fK3t2BP1gCsqkDVna2A2iKlTSFSxRDBwJ8gDG7cDC60nfw6CgBlp+Mg/pZW++KLv2ef
+ysErQTwcA7fN9+oWeHwIy7GKCopCjwHn9ZH1hOS8Q6FpPDKa3BgjOxpE0YT7CAp1CaLDw5NciNIT
+heUpmEqGuzweOM3yi57D62i3ht20uEdOY65SSa30wjW8gq4607ISKqJwTwNeb0ZeqPdgs31aSjzU
+LxLkA6dQeKBsgAMdg+9GVWUc2xGpyPeerv/DqTV1xRM4WTBPmZRcMrAqhGfyuRJTwpXO3yqut2Sb
+pDzYvV/mz+l7O5X307jvID3s/gdOR1mBtL1PIMvoSS7nMGkx2d4HRL7maa0P3udp5DzTJSoeZkIy
+fs+sKfbJP0HaFkIoo6snuXwnP2Fe5xGfDYfuTeFjB4CdRaW8l6L3hHuP4Gjpw1byuby4+ykwvDzr
+2eEiFOIGHGbrcUfWdmvzxVS/glBCXuGZgSRNCpGGiksZtbwG+kaml4tTmNp5GkGvvCo5AG+sN1cN
+CwU4l7xPdbIjxNgRS8fjRPIcWOlx/d8JSG3U3zQtsoSTnx2sTMCiZTwMbj4EZhk9CZ50ubdvSSkI
+PRKc1K3ECJDXxmw9BSqbYVoOYj2jFzwztAa4PbZdPOA05bI9cfexyJs3jYQtRE4w+TE6sX7qgryq
+asOVzukJ7QS896g85jhiJm4cudTf2GcXYWldeH3wD+oAXu+MFZq+DJiicVqVQJJzR1C6mLd1W/tX
+hawtIHEAwlZ9EUnP+M+u0S/EvuRQvppGktzZPIrqhjzm+Zsg/E0Bizw+lGdtjCcmDE7UJaQMruyc
+UWCYT2BzbOc1uue1cwyl19Sj6ki6BpfBHGeBv1Q5YZCXtsECpeZ2VwMSqrfSqUZSE4E6bvV/SOdr
+718xAfwmwy0m4CtXeO+m8Ay/HBG8maTHtDF+drMZoU7B0GYThRP44ZJ80sXyJLIBfN4ew7PbazF4
+wekglaz7kSQloFOtvKDoUzcZP05C6Hzc4iF6X6PUzz3RsKnkFpAPBpFVakPmIEZZjWt1nMKYmpM5
+IDZNFkAAAAA=
+#asset a61902ab58f15140aeb2161c9944c337a6c7fe6a31081d1b41c63dac261554fd image/svg+xml 370
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMCAy
+NCIgd2lkdGg9IjIwIiBoZWlnaHQ9IjI0Ij48cGF0aCBkPSJNNiAxMy41IFYzLjYgYTEuOCAxLjgg
+MCAwIDEgMy42IDAgVjEwIGwxLjItLjMgYTEuNiAxLjYgMCAwIDEgMS44IDEgYTEuNyAxLjcgMCAw
+IDEgMi42LjkgYTEuNiAxLjYgMCAwIDEgMi42IDEuNCBWMTcgYzAgMy40LTIgNi01LjYgNiBoLTEu
+NiBjLTIgMC0zLjQtLjktNC41LTIuNiBMMi4yIDE1LjYgYTEuNyAxLjcgMCAwIDEgMi44LTEuOSBa
+IiBmaWxsPSIjRkZGRkZGIiBzdHJva2U9IiMwQTBBMEMiIHN0cm9rZS13aWR0aD0iMS4yIiBzdHJv
+a2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+Cg==
+#asset b49dabfaf603e82594cef0c5e5784c747f4c098b7723d2973c92965745ca93a9 image/svg+xml 362
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0xMjgsMTc2YTQ4LjA1LDQ4LjA1LDAs
+MCwwLDQ4LTQ4VjY0YTQ4LDQ4LDAsMCwwLTk2LDB2NjRBNDguMDUsNDguMDUsMCwwLDAsMTI4LDE3
+NlpNOTYsNjRhMzIsMzIsMCwwLDEsNjQsMHY2NGEzMiwzMiwwLDAsMS02NCwwWm00MCwxNDMuNlYy
+NDBhOCw4LDAsMCwxLTE2LDBWMjA3LjZBODAuMTEsODAuMTEsMCwwLDEsNDgsMTI4YTgsOCwwLDAs
+MSwxNiwwLDY0LDY0LDAsMCwwLDEyOCwwLDgsOCwwLDAsMSwxNiwwQTgwLjExLDgwLjExLDAsMCwx
+LDEzNiwyMDcuNloiLz48L3N2Zz4=
+#asset ca4e748007101155641ec3041cd129bb03a8030d0eed16e313b9dd75e6beac77 image/svg+xml 237
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0xNDAsMTI4YTEyLDEyLDAsMSwxLTEy
+LTEyQTEyLDEyLDAsMCwxLDE0MCwxMjhabTU2LTEyYTEyLDEyLDAsMSwwLDEyLDEyQTEyLDEyLDAs
+MCwwLDE5NiwxMTZaTTYwLDExNmExMiwxMiwwLDEsMCwxMiwxMkExMiwxMiwwLDAsMCw2MCwxMTZa
+Ii8+PC9zdmc+
+#asset caca5fc1ee8489ac19232301d2c96f6d4048802491d75d761bbb89d5c98e459d image/svg+xml 514
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0xNTUuNTEsMjQuODFhOCw4LDAsMCww
+LTguNDIuODhMNzcuMjUsODBIMzJBMTYsMTYsMCwwLDAsMTYsOTZ2NjRhMTYsMTYsMCwwLDAsMTYs
+MTZINzcuMjVsNjkuODQsNTQuMzFBOCw4LDAsMCwwLDE2MCwyMjRWMzJBOCw4LDAsMCwwLDE1NS41
+MSwyNC44MVpNMzIsOTZINzJ2NjRIMzJaTTE0NCwyMDcuNjQsODgsMTY0LjA5VjkxLjkxbDU2LTQz
+LjU1Wm01NC0xMDYuMDhhNDAsNDAsMCwwLDEsMCw1Mi44OCw4LDgsMCwwLDEtMTItMTAuNTgsMjQs
+MjQsMCwwLDAsMC0zMS43Miw4LDgsMCwwLDEsMTItMTAuNThaTTI0OCwxMjhhNzkuOSw3OS45LDAs
+MCwxLTIwLjM3LDUzLjM0LDgsOCwwLDAsMS0xMS45Mi0xMC42Nyw2NCw2NCwwLDAsMCwwLTg1LjMz
+LDgsOCwwLDEsMSwxMS45Mi0xMC42N0E3OS44Myw3OS44MywwLDAsMSwyNDgsMTI4WiIvPjwvc3Zn
+Pg==
+#asset d0416ad7b25655bedc5728384f5d0e9947dc8beb0580706f6cc26cdfa478b977 image/webp 2096
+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
+#asset d4bbccddbcd96657fdc42f1c2e4fe50d5fd6a6ab7fdc4321a95b577060b7c745 image/svg+xml 512
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMjQsODhIMTc1LjRsOC40Ny00Ni41
+N2E4LDgsMCwwLDAtMTUuNzQtMi44NmwtOSw0OS40M0gxMTEuNGw4LjQ3LTQ2LjU3YTgsOCwwLDAs
+MC0xNS43NC0yLjg2TDk1LjE0LDg4SDQ4YTgsOCwwLDAsMCwwLDE2SDkyLjIzTDgzLjUsMTUySDMy
+YTgsOCwwLDAsMCwwLDE2SDgwLjZsLTguNDcsNDYuNTdhOCw4LDAsMCwwLDYuNDQsOS4zQTcuNzks
+Ny43OSwwLDAsMCw4MCwyMjRhOCw4LDAsMCwwLDcuODYtNi41N2w5LTQ5LjQzSDE0NC42bC04LjQ3
+LDQ2LjU3YTgsOCwwLDAsMCw2LjQ0LDkuM0E3Ljc5LDcuNzksMCwwLDAsMTQ0LDIyNGE4LDgsMCww
+LDAsNy44Ni02LjU3bDktNDkuNDNIMjA4YTgsOCwwLDAsMCwwLTE2SDE2My43N2w4LjczLTQ4SDIy
+NGE4LDgsMCwwLDAsMC0xNlptLTc2LjUsNjRIOTkuNzdsOC43My00OGg0Ny43M1oiLz48L3N2Zz4=
+#asset d688feb9dd2e41c1721d6906a05a2a42e18cd774762fe706d72b2bdfd91cddc4 image/svg+xml 212
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMjQsMTI4YTgsOCwwLDAsMS04LDhI
+MTM2djgwYTgsOCwwLDAsMS0xNiwwVjEzNkg0MGE4LDgsMCwwLDEsMC0xNmg4MFY0MGE4LDgsMCww
+LDEsMTYsMHY4MGg4MEE4LDgsMCwwLDEsMjI0LDEyOFoiLz48L3N2Zz4=
+#asset e45bc4a12592b8723110db42c6deffdf177e4fe7704cf50324963fa0a59b2d74 image/svg+xml 245
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMjEuNjYsMTMzLjY2bC03Miw3MmE4
+LDgsMCwwLDEtMTEuMzItMTEuMzJMMTk2LjY5LDEzNkg0MGE4LDgsMCwwLDEsMC0xNkgxOTYuNjlM
+MTM4LjM0LDYxLjY2YTgsOCwwLDAsMSwxMS4zMi0xMS4zMmw3Miw3MkE4LDgsMCwwLDEsMjIxLjY2
+LDEzMy42NloiLz48L3N2Zz4=
+#asset f9fa2561978a9a3291e8ae0ebfcb651104f5069fade8f84871627bca68889cde image/svg+xml 243
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMjkuNjYsMjE4LjM0bC01MC4wNy01
+MC4wNmE4OC4xMSw4OC4xMSwwLDEsMC0xMS4zMSwxMS4zMWw1MC4wNiw1MC4wN2E4LDgsMCwwLDAs
+MTEuMzItMTEuMzJaTTQwLDExMmE3Miw3MiwwLDEsMSw3Miw3MkE3Mi4wOCw3Mi4wOCwwLDAsMSw0
+MCwxMTJaIi8+PC9zdmc+
+#asset fca7244103fc780eec4124d0a9f10237d92fab2c05e038a9f0c1d87ccb8d951c image/svg+xml 773
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMTMuOTIsMjE4LjYybC0xNjAtMTc2
+QTgsOCwwLDAsMCw0Mi4wOCw1My4zOEw4MCw5NS4wOVYxMjhhNDgsNDgsMCwwLDAsNjkuMTEsNDMu
+MTJsMTEuMSwxMi4yQTYzLjQxLDYzLjQxLDAsMCwxLDEyOCwxOTJhNjQuMDcsNjQuMDcsMCwwLDEt
+NjQtNjQsOCw4LDAsMCwwLTE2LDAsODAuMTEsODAuMTEsMCwwLDAsNzIsNzkuNlYyNDBhOCw4LDAs
+MCwwLDE2LDBWMjA3LjU5YTc4LjgzLDc4LjgzLDAsMCwwLDM1LjE2LTEyLjIybDMwLjkyLDM0YTgs
+OCwwLDEsMCwxMS44NC0xMC43NlpNMTI4LDE2MGEzMiwzMiwwLDAsMS0zMi0zMlYxMTIuNjlsNDEu
+NjYsNDUuODJBMzIsMzIsMCwwLDEsMTI4LDE2MFptNTcuNTItMy45MUE2My4zMiw2My4zMiwwLDAs
+MCwxOTIsMTI4YTgsOCwwLDAsMSwxNiwwLDc5LjE2LDc5LjE2LDAsMCwxLTguMTEsMzUuMTIsOCw4
+LDAsMCwxLTcuMTksNC40OSw3Ljg4LDcuODgsMCwwLDEtMy41MS0uODJBOCw4LDAsMCwxLDE4NS41
+MiwxNTYuMDlaTTg0LDQ0Ljg3QTQ4LDQ4LDAsMCwxLDE3Niw2NHY2NGE0OS4xOSw0OS4xOSwwLDAs
+MS0uMjYsNSw4LDgsMCwwLDEtOCw3LjE3LDguMTMsOC4xMywwLDAsMS0uODQsMCw4LDgsMCwwLDEt
+Ny4xMi04Ljc5Yy4xMS0xLjEuMTctMi4yNC4xNy0zLjM2VjY0QTMyLDMyLDAsMCwwLDk4LjY0LDUx
+LjI1LDgsOCwwLDEsMSw4NCw0NC44N1oiLz48L3N2Zz4=
