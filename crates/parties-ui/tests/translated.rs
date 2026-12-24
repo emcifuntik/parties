@@ -147,6 +147,7 @@ const SAMPLES: &[&str] = &[
     "Default device",
     "Automatic (AV1)",
     "Same as source (2560 \u{d7} 1440)",
+    "Match report",
     "Full-screen game, 2560 \u{d7} 1440",
     "protocol 2.0",
     "Idle, 12 min",

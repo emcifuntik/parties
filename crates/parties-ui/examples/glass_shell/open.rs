@@ -5,7 +5,7 @@ use parties_ui::{
     Command, ShellModel,
     commands::AdminCommand,
     fixtures::{self, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
-    model::{AdminChannel, AppSwitch, ListField, StreamSource, UserId},
+    model::{AdminChannel, AppSwitch, ListField, Pasted, StreamSource, UserId},
 };
 
 use crate::usage;
@@ -83,6 +83,11 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
             fixtures::diagnostics::open_share(&mut now);
             model.apply(now);
         }
+        // Ten files on the message being written: as many as it takes.
+        "ten-files" => {
+            let files = (1..=10).map(|n| format!("Match report {n}.pdf").into());
+            model.dispatch(Command::AttachPasted(Pasted::Files(files.collect())));
+        }
         // The overlay, as the switch of the App page and the hotkey show it.
         "overlay" => model.dispatch(Command::SetAppSwitch(AppSwitch::DiagnosticsOverlay, true)),
         // "key-unlock", "key-pin" and the others: a dialog about a key.
@@ -102,7 +107,8 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
         other => usage(&format!(
             "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, \
              join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, \
-             message-menu, picture-menu[-corner], viewer[-<state>], pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
+             message-menu, picture-menu[-corner], viewer[-<state>], pinned, search, reply, ten-files, \
+             diagnostics, share-diagnostics, overlay or key-<name>"
         )),
     }
 }

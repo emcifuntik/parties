@@ -26,7 +26,7 @@ pub(in crate::live) use self::admin::{
 pub(in crate::live) use self::chat::{
     EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, delivered_file, download_of,
     is_picture, mention_rows, picture_beside, preview_candidate, preview_files, reply_draft,
-    selected_channel, shown_reactions, shown_text, why_not_sent,
+    selected_channel, shown_reactions, shown_text, why_not_attach, why_not_sent,
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{

@@ -529,10 +529,9 @@ impl FixtureCore {
             Command::RunSearch => chat::run_search(state),
             Command::CloseChatDrawer => state.chat.drawer = None,
             Command::JumpToMessage(message) => chat::jump_to(state, message),
-            Command::AttachFile => {
-                if chat::attach(state, self.next_upload + 1) {
-                    self.next_upload += 1;
-                }
+            Command::AttachFile => chat::attach(state, &mut self.next_upload),
+            Command::AttachPasted(pasted) => {
+                chat::attach_pasted(state, &mut self.next_upload, &pasted);
             }
             Command::RemoveUpload(id) => state.chat.uploads.retain(|upload| upload.id != id),
             Command::SetShowChatImages(_)

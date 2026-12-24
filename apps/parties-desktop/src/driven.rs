@@ -46,9 +46,9 @@
 //! the windows really are is under `system.window.fence.showing`, read
 //! from the system.
 //!
-//! Pasting needs nothing here: the toolkit's own MCP input pastes a text
-//! the test gives, and refuses the key chord that would read the real
-//! clipboard.
+//! Pasting needs nothing here: the toolkit's own MCP input pastes a text,
+//! files and a picture the test gives into what has the keyboard, and
+//! refuses the key chord that would read the real clipboard.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};

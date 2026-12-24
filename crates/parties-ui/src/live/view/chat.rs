@@ -5,6 +5,15 @@ use super::{MAX_KEPT_DRAFTS, Picked, ViewState};
 use crate::live::effect::ChatKey;
 use crate::model::ReplyDraft;
 
+/// The lists that hang from the header of a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drawer {
+    /// The pinned messages.
+    Pinned,
+    /// The search.
+    Search,
+}
+
 /// What the composer held in a chat that was left: its text, the message
 /// it answered, and the mentions taken for the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,7 +29,7 @@ impl ViewState {
     /// in, and so does what hangs from the header of its chat: the draft,
     /// the answer and the mentions are kept for that chat (`kept_drafts`),
     /// what hangs from the header is not. A message being edited is no
-    /// draft: its text is not kept.
+    /// draft: its text is not kept. What is no upload yet is given up.
     pub fn leave_chat(&mut self) {
         if let Some(seen) = self.chat_seen.take() {
             self.kept_drafts.retain(|(chat, _)| *chat != seen.chat);
@@ -50,6 +59,7 @@ impl ViewState {
         self.highlighted = None;
         self.mention = None;
         self.picked.clear();
+        self.attaching.clear();
         self.chat_pins = None;
         self.chat_found = None;
     }
