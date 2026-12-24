@@ -172,3 +172,20 @@ fn the_first_run_ends_at_the_parties() {
     assert!(phone.exists("phone-parties") && phone.exists("phone-tabs"));
     assert!(!phone.exists("phone-first-start"));
 }
+
+/// While no party is in front, the state shows the home for the room and the
+/// chat, and something else for the user's own pages: going from one to the
+/// other brings no party.
+#[test]
+fn going_from_you_to_the_chat_opens_no_party() {
+    for tab in ["phone-tab-chat", "phone-tab-room"] {
+        let mut state = fixtures::glass_home(&Pictures::none());
+        state.switcher.connected = None;
+        let mut phone = Phone::new(state);
+        phone.press("phone-tab-you");
+        phone.press(tab);
+        phone.press("phone-tab-parties");
+        assert!(phone.exists("phone-parties"), "{tab}");
+        assert!(!phone.exists("phone-party"), "{tab}");
+    }
+}
