@@ -3,7 +3,7 @@
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
 > **Steps 1 to 3 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md),
 > [spike 010](../spikes/010-android-connection.md)). No phone was tried. The client is `apps/parties-android`. It joined a party and
-> chatted in the layout of the desktop; since step 6 it has the phone layout, whose first run and joining are still empty pages.
+> chatted in the layout of the desktop; since step 6 it has the phone layout, whose pages for members and "You" are still empty.
 > **Step 4, voice, works in the emulator** ([spike 011](../spikes/011-android-voice.md)) and is not done: the echo,
 > the earpiece and headsets need a phone. **Step 5, voice in the background, works in the emulator**
 > ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone.
@@ -180,6 +180,10 @@ Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) a
   strip away, upright and turned; the last message stays in view; Return makes a line; a drag over the messages and Back put the keyboard
   away and keep the draft. Whoever reads further up stays there when messages arrive. Read, written, answered and reacted to; **not
   tried: images and two fingers on them, editing and deleting, a chat of thousands of messages, a phone.**
+- **First run, joining and keys** (run in the emulator of Android 16, 2026-12-24): a name, a key made on the phone, its phrase; joining by a
+  link; the page for a party that answers with another key; Back on each. The keyboard corrects neither the code nor the phrase, but it
+  offers words for both, and may learn them. The phrase is also seen in the list of recent applications. Android has a flag against each
+  (`IME_FLAG_NO_PERSONALIZED_LEARNING`, `FLAG_SECURE`); neither is set yet. **Not tried: restoring a key from its phrase, a picture.**
 
 ### Voice
 
@@ -321,7 +325,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 | 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 010](../spikes/010-android-connection.md) | — |
 | 4 | **Works in the emulator, 2026-12-23; not done before a phone was tried. Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | A phone |
 | 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
-| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before the first run and "You" are there. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
+| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before members and "You" are there. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
 | 7 | **Works in the emulator with pictures through memory, 2026-12-24; not done before half an hour on a phone. Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | A phone |
 | 8 | **Being a good application**: files and photos, clipboard, links, notifications in a call | A checklist gone through on the phone | — |
 | 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |
