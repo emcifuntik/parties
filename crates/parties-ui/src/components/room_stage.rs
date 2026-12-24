@@ -1,10 +1,11 @@
 //! The voice room in the middle panel: a header and a tile for everyone in
 //! the room and for every stream.
 //!
-//! Tiles stand in three columns and share the height of the panel. A stream
-//! takes two columns and stands in for its owner, who gets no tile of their
-//! own. Whoever is speaking comes first, then the streams, then the others
-//! in the order of the room.
+//! Tiles stand in three columns, in the middle of the panel
+//! ([`super::stage_grid`]). A stream takes two columns and stands in for its
+//! owner, who gets no tile of their own. The streams come first, then the
+//! people in the order of the room ([`VoiceRoom::people_without`]): a tile
+//! that is lit says who speaks, and none ever moves for it.
 //!
 //! From two streams on the stage belongs to them: a grid of two columns of
 //! stream tiles in the shape of a picture, in the middle of the panel. The
@@ -28,21 +29,21 @@ use lurq::{
     components::{Button, Column, Grid, Rect, Row, Spacer, Stack},
     layout::{
         Alignment,
-        grid::GridTrack,
         layout_kind::{Justify, ShrinkLimit},
-        text_style::TextAlign,
     },
-    node::{Element, border::Border, color::Color, padding::Padding},
+    node::{Element, border::Border, color::Color, dimension::Dimension, padding::Padding},
 };
 
 use super::{
     Arrivals,
     avatar::{AvatarLook, avatar},
-    channel_list::renames,
+    card_place::OpensCard,
     chat_panel::{header_title, header_topic},
-    control::{Grouped, Named, Said, control, filled, still, stop},
+    control::{Grouped, Named, Said, control, filled, still},
     icon::{Icon, icon},
     icon_button,
+    person_tile::{LEAST_HEIGHT, person_id, person_tile},
+    stage_grid::{GAP, in_the_middle, row_height},
     stream_view::{stream_picture, stream_view},
     surface::{FILL, surfaced},
     tokens,
@@ -53,25 +54,22 @@ use crate::{
     msg,
     theme::{
         Animated, Enter, Surface, TextRole, Tokens,
-        metrics::{PANEL_GAP, TITLE_BAR_HEIGHT, main_panel},
+        metrics::main_panel,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
-        typography::{excerpt, fixed, paragraph, text},
+        typography::{excerpt, fixed, text},
     },
-    view_model::ShellModel,
+    view_model::{CardSide, ShellModel},
 };
 
 /// Height of the room header, as the chat header.
 const HEADER: f32 = 52.0;
 /// Side of a header action button.
 const ACTION: f32 = 32.0;
-/// Padding around the tiles and the gap between them.
+/// Padding around the tiles.
 const PADDING: f32 = 16.0;
-const GAP: f32 = 12.0;
 /// Columns of the grid, and how many of them a stream takes.
 const COLUMNS: usize = 3;
 const STREAM_SPAN: usize = 2;
-/// Side of a person's picture on their tile.
-const AVATAR: f32 = 96.0;
 /// Height of the line under a stream's picture: who shares, and "Watch".
 const STREAM_FOOTER: f32 = 58.0;
 /// The space between two words that are laid out as texts of their own.
@@ -80,13 +78,10 @@ const WORD_GAP: f32 = 3.0;
 const GRID_FROM: usize = 2;
 /// Columns of the grid of streams.
 const GRID_COLUMNS: usize = 2;
-/// The tallest a tile of the grid gets, and the line under its picture.
-const GRID_TILE: f32 = 285.0;
+/// The line under the picture of a tile of the grid, and the least the tile
+/// is high.
 const GRID_FOOTER: f32 = 56.0;
-/// What stands above and below the grid besides the stage itself: the
-/// title bar, the header, the padding of the stage and the gap under the
-/// panel.
-const GRID_CHROME: f32 = TITLE_BAR_HEIGHT + HEADER + PADDING * 2.0 + PANEL_GAP;
+const GRID_LEAST: f32 = GRID_FOOTER + 60.0;
 
 /// The id of the tile of a stream: `stage-stream-4` for the first stream
 /// a member shares into the room, and with what it is for their second
@@ -112,6 +107,12 @@ enum Tile<'a> {
 }
 
 impl Tile<'_> {
+    const fn user(&self) -> UserId {
+        match self {
+            Self::Person(member) | Self::Stream(_, member) => member.user,
+        }
+    }
+
     const fn span(&self) -> usize {
         match self {
             Self::Person(_) => 1,
@@ -122,39 +123,43 @@ impl Tile<'_> {
 
 /// The tiles of `room` in the order the stage shows them.
 fn tiles(room: &VoiceRoom) -> Vec<Tile<'_>> {
-    let streaming = |user: UserId| room.streams.iter().any(|stream| stream.owner == user);
-    let speaking = |member: &&RoomMember| member.activity == RoomActivity::Speaking;
-    let people = || room.members.iter().filter(|member| !streaming(member.user));
-    let mut tiles: Vec<Tile<'_>> = people().filter(speaking).map(Tile::Person).collect();
-    for stream in &room.streams {
-        if let Some(owner) = room
+    let streams = room.streams.iter().filter_map(|stream| {
+        let owner = room
             .members
             .iter()
-            .find(|member| member.user == stream.owner)
-        {
-            tiles.push(Tile::Stream(stream, owner));
-        }
-    }
-    tiles.extend(
-        people()
-            .filter(|member| !speaking(member))
-            .map(Tile::Person),
-    );
-    tiles
+            .find(|member| member.user == stream.owner)?;
+        Some(Tile::Stream(stream, owner))
+    });
+    let people = room.people_without(|user| room.shares(user));
+    streams.chain(people.map(Tile::Person)).collect()
 }
 
-/// The rows a grid of [`COLUMNS`] columns needs for `tiles`, placed as the
-/// grid places them: left to right, a tile that does not fit starts a row.
-fn rows_for(tiles: &[Tile<'_>]) -> usize {
-    let (mut rows, mut used) = (0, COLUMNS);
+/// The rows a grid of [`COLUMNS`] columns needs for `tiles`, and how many of
+/// its columns the widest of them fills. They are placed as the grid places
+/// them: left to right, a tile that does not fit starts a row.
+fn rows_for(tiles: &[Tile<'_>]) -> (usize, usize) {
+    let (mut rows, mut used, mut widest) = (0, COLUMNS, 0);
     for tile in tiles {
         if used + tile.span() > COLUMNS {
             rows += 1;
             used = 0;
         }
         used += tile.span();
+        widest = widest.max(used);
     }
-    rows
+    (rows, widest)
+}
+
+/// How wide the grid is that fills `columns` of the [`COLUMNS`] columns of a
+/// stage of `width`: few tiles are no wider than many, and stand in the
+/// middle.
+fn grid_width(columns: usize, width: f32) -> Dimension {
+    if columns >= COLUMNS {
+        return FILL;
+    }
+    let column = (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+    let gaps = columns.saturating_sub(1) as f32 * GAP;
+    Dimension::Px((columns as f32 * column + gaps).max(0.0))
 }
 
 pub(crate) struct RoomStage {
@@ -189,13 +194,12 @@ impl Component for RoomStage {
         };
         stage = stage.child(header(&tokens, &model, room, model.members_panel_open()));
         // The stage under its header, and what it has inside its padding.
-        let (window_height, stage_size, size) = {
+        let (stage_size, size) = {
             let window = ctx.window();
             let window = (window.logical_width(), window.logical_height());
             let panel = main_panel(window, model.members_panel_open());
             let stage = (panel.0, (panel.1 - HEADER).max(0.0));
             (
-                window.1,
                 stage,
                 (
                     (stage.0 - 2.0 * PADDING).max(0.0),
@@ -216,7 +220,7 @@ impl Component for RoomStage {
                 stream_view(&tokens, &model, room, stream, &view, (me.user, size)).into()
             }
             None if room.streams.len() >= GRID_FROM => {
-                streams_grid(&tokens, &model, room, me.user, window_height).into()
+                streams_grid(&tokens, &model, room, me.user, size.1)
             }
             None => {
                 let tiles = tiles(room);
@@ -227,15 +231,15 @@ impl Component for RoomStage {
                 let opened_with = self
                     .arrivals
                     .opened_with(room.id, || tiles.iter().map(name).collect());
-                let mut grid = Grid::with_columns(COLUMNS)
-                    .rows(vec![GridTrack::Fr(1.0); rows_for(&tiles)])
-                    .gap(GAP)
-                    .width(FILL)
-                    .flex(1.0);
+                let (rows, columns) = rows_for(&tiles);
+                let row = row_height(rows, size.1, LEAST_HEIGHT);
+                let mut grid = Grid::with_columns(columns.max(1))
+                    .id("room-grid")
+                    .width(grid_width(columns, size.0));
                 for tile in &tiles {
                     let built = match tile {
                         Tile::Person(member) => {
-                            person_tile(&tokens, &model, member, member.user == me.user)
+                            person_tile(&tokens, &model, member, member.user == me.user, row)
                         }
                         // Music has no picture to watch: its tile holds
                         // what can be done about its sound.
@@ -247,6 +251,7 @@ impl Component for RoomStage {
                                 stream,
                                 owner,
                                 owner.user == me.user,
+                                row,
                             )
                             .column_span(STREAM_SPAN)
                         }
@@ -255,13 +260,14 @@ impl Component for RoomStage {
                                 .column_span(STREAM_SPAN)
                         }
                     };
+                    let built = built.opens_card(&model, tile.user(), CardSide::Tile);
                     grid = grid.child(if opened_with.contains(&name(tile)) {
                         built
                     } else {
                         built.entering(tokens.motion, Enter::Tile)
                     });
                 }
-                grid.into()
+                in_the_middle(&tokens, grid, (rows, row), size.1)
             }
         };
         // The diagnostics card of a share of the user lies over the stage
@@ -352,106 +358,6 @@ fn header(tokens: &Tokens, model: &ShellModel, room: &VoiceRoom, members_open: b
                         .named(msg::control_members()),
                 ),
         )
-}
-
-/// What a person in the room is doing, as the line under their name.
-fn activity_line(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
-    let line = Row::new().spacing(6.0).align_items(Alignment::Center);
-    match member.activity {
-        RoomActivity::Speaking => {
-            line.child(icon(Icon::Speaking, 14.0, tokens.accent))
-                .child(text(
-                    TextRole::Detail,
-                    tokens.accent_text,
-                    msg::room_speaking(),
-                ))
-        }
-        RoomActivity::Muted => line
-            .child(icon(Icon::MicOff, 14.0, tokens.text_muted))
-            .child(text(TextRole::Detail, tokens.text_muted, msg::room_muted())),
-        RoomActivity::Deafened => line
-            .child(icon(Icon::SpeakerOff, 14.0, tokens.text_muted))
-            .child(text(
-                TextRole::Detail,
-                tokens.text_muted,
-                msg::room_deafened(),
-            )),
-        // A sentence: on a narrow tile it takes a second line.
-        RoomActivity::Listening | RoomActivity::SharingScreen if is_self => {
-            line.width(FILL).justify(Justify::Center).child(
-                paragraph(TextRole::Detail, tokens.text_muted, msg::room_rename_hint())
-                    .text_align(TextAlign::Center)
-                    .flex(1.0),
-            )
-        }
-        RoomActivity::Listening | RoomActivity::SharingScreen => line.child(text(
-            TextRole::Detail,
-            tokens.text_muted,
-            msg::room_listening(),
-        )),
-    }
-}
-
-/// A person in the room: picture, name and what they are doing. The tile of
-/// whoever is speaking is lit.
-/// The name of the tile of somebody in the room.
-fn person_id(member: &RoomMember) -> String {
-    format!("stage-person-{}", member.user.0)
-}
-
-fn person_tile(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self: bool) -> Column {
-    let speaking = member.activity == RoomActivity::Speaking;
-    let surface = Surface {
-        radius: RADIUS_MENU,
-        ..if speaking {
-            tokens.block_lit
-        } else {
-            tokens.block
-        }
-    };
-    let words = text(TextRole::Title, tokens.text, &member.name);
-    let name: Element = if is_self {
-        // A double click on one's own name renames oneself in this party,
-        // here as in the list of the room: the field opens there, with
-        // the caret in it.
-        renames(stop(tokens), model)
-            .id("stage-own-name")
-            .spacing(8.0)
-            .align_items(Alignment::Center)
-            .child(words)
-            .child(fixed(
-                TextRole::Caption,
-                tokens.text_muted,
-                msg::common_you(),
-            ))
-            .into()
-    } else {
-        words.into()
-    };
-    // The name and the line under it have the width of the tile less
-    // this, and end in an ellipsis in it.
-    let tile = surfaced!(
-        Column::new()
-            .id(person_id(member))
-            .padding_horizontal(8.0)
-            .align_items(Alignment::Center)
-            .justify(Justify::Center),
-        surface
-    )
-    .child(avatar(
-        tokens,
-        &member.avatar,
-        AvatarLook::plain(AVATAR).speaking(speaking),
-    ))
-    .child(Spacer::new().height(20.0))
-    .child(name)
-    .child(Spacer::new().height(6.0))
-    .child(activity_line(tokens, member, is_self));
-    if speaking {
-        tile.class("speaking")
-    } else {
-        tile
-    }
 }
 
 /// "3 watching", where the number is known ([`RoomStream::watching`]).
@@ -723,14 +629,6 @@ fn live_line(room: &VoiceRoom) -> Option<String> {
     (!parts.is_empty()).then(|| msg::room_live(&crate::l10n::list(&parts)))
 }
 
-/// The height of a row of the grid: a picture-shaped tile, or less when
-/// the window is too low for that many rows.
-fn grid_row(rows: usize, window_height: f32) -> f32 {
-    let rows = rows.max(1) as f32;
-    let room = window_height - GRID_CHROME - GAP * (rows - 1.0);
-    (room / rows).clamp(GRID_FOOTER + 60.0, GRID_TILE)
-}
-
 /// One stream of the grid. A click watches it full size; the user's own
 /// camera is only shown. `id` is [`tile_id`].
 fn grid_tile(
@@ -909,14 +807,15 @@ fn grid_tile(
     }
 }
 
-/// Every stream of the room in two columns, in the middle of the stage.
+/// Every stream of the room in two columns, in the middle of a stage of
+/// `height`.
 fn streams_grid(
     tokens: &Tokens,
     model: &ShellModel,
     room: &VoiceRoom,
     me: UserId,
-    window_height: f32,
-) -> Column {
+    height: f32,
+) -> Element {
     let shown: Vec<(&RoomStream, &RoomMember)> = room
         .streams
         .iter()
@@ -928,50 +827,34 @@ fn streams_grid(
         })
         .collect();
     let rows = shown.len().div_ceil(GRID_COLUMNS);
-    let row = grid_row(rows, window_height);
-    let height = rows as f32 * row + GAP * (rows.max(1) - 1) as f32;
+    let row = row_height(rows, height, GRID_LEAST);
     let mut grid = Grid::with_columns(GRID_COLUMNS)
-        .rows(vec![GridTrack::Px(row); rows])
-        .gap(GAP)
         .id("streams-grid")
-        .width(FILL)
-        .height(height);
+        .width(FILL);
     for (stream, owner) in shown {
         let id = tile_id(room, stream);
         grid = grid.child(if stream.source == StreamSource::Music {
-            Element::from(super::music_menu::tile(
-                tokens,
-                model,
-                &id,
-                stream,
-                owner,
-                owner.user == me,
-            ))
+            Element::from(
+                super::music_menu::tile(tokens, model, &id, stream, owner, owner.user == me, row)
+                    .opens_card(model, owner.user, CardSide::Tile),
+            )
         } else {
-            Element::from(grid_tile(
-                tokens,
-                model,
-                &id,
-                stream,
-                owner,
-                owner.user == me,
-            ))
+            Element::from(
+                grid_tile(tokens, model, &id, stream, owner, owner.user == me).opens_card(
+                    model,
+                    owner.user,
+                    CardSide::Tile,
+                ),
+            )
         });
     }
-    Column::new()
-        .width(FILL)
-        .flex(1.0)
-        .justify(Justify::Center)
-        .child(grid)
+    in_the_middle(tokens, grid, (rows, row), height)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        fixtures::{Pictures, ROOM_GENERAL, glass_shell},
-        model::Avatar,
-    };
+    use crate::fixtures::{Pictures, ROOM_GENERAL, glass_shell};
 
     fn general() -> VoiceRoom {
         glass_shell(&Pictures::none())
@@ -992,14 +875,30 @@ mod tests {
     }
 
     #[test]
-    fn the_speaker_comes_first_and_a_stream_stands_in_for_its_owner() {
+    fn the_streams_come_first_and_stand_in_for_their_owners() {
         let room = general();
         assert_eq!(
             names(&tiles(&room)),
-            ["IceTroll", "stream of ivan", "tuxick", "Sara", "Maks"]
+            ["stream of ivan", "tuxick", "IceTroll", "Sara", "Maks"]
         );
-        // One row of a person and the stream, one row of three people.
-        assert_eq!(rows_for(&tiles(&room)), 2);
+        // One row of the stream and a person, one row of three people.
+        assert_eq!(rows_for(&tiles(&room)), (2, 3));
+    }
+
+    #[test]
+    fn who_speaks_changes_the_place_of_nobody() {
+        let mut room = general();
+        let silent = names(&tiles(&room));
+        for speaking in 0..room.members.len() {
+            for (index, member) in room.members.iter_mut().enumerate() {
+                member.activity = if index == speaking {
+                    RoomActivity::Speaking
+                } else {
+                    RoomActivity::Muted
+                };
+            }
+            assert_eq!(names(&tiles(&room)), silent);
+        }
     }
 
     #[test]
@@ -1008,33 +907,20 @@ mod tests {
         room.streams.clear();
         // Five people: three and two.
         assert_eq!(tiles(&room).len(), 5);
-        assert_eq!(rows_for(&tiles(&room)), 2);
+        assert_eq!(rows_for(&tiles(&room)), (2, 3));
 
-        room.members.truncate(3);
-        assert_eq!(rows_for(&tiles(&room)), 1);
+        room.members.truncate(2);
+        assert_eq!(rows_for(&tiles(&room)), (1, 2));
         room.members.clear();
-        assert_eq!(rows_for(&tiles(&room)), 0);
+        assert_eq!(rows_for(&tiles(&room)), (0, 0));
 
-        // A stream that does not fit next to two people starts a row.
+        // Two people and a stream before them: one fits beside it.
         let mut room = general();
-        room.members.push(RoomMember {
-            user: UserId(99),
-            name: "Zed".to_owned(),
-            avatar: Avatar::monogram("Zed"),
-            activity: RoomActivity::Speaking,
-        });
-        // Speakers IceTroll and Zed, then the stream (new row), then three.
+        room.members.truncate(3);
         assert_eq!(
             names(&tiles(&room)),
-            [
-                "IceTroll",
-                "Zed",
-                "stream of ivan",
-                "tuxick",
-                "Sara",
-                "Maks"
-            ]
+            ["stream of ivan", "tuxick", "IceTroll"]
         );
-        assert_eq!(rows_for(&tiles(&room)), 3);
+        assert_eq!(rows_for(&tiles(&room)), (2, 3));
     }
 }

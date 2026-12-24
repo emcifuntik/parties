@@ -30,8 +30,8 @@ use crate::{
         PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop, PopOutPlace,
         Popup, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
         SettingsPage, SharePicker, ShellState, StorageSettings, StreamView, Switcher, TextChannel,
-        Toast, TrustDialog, Upload, UserId, VideoSettings, View, VoiceBlockMenu, VoiceRoom,
-        VoiceSettings, WayOut, emoji,
+        Toast, TrustDialog, Upload, VideoSettings, View, VoiceBlockMenu, VoiceRoom, VoiceSettings,
+        WayOut, emoji,
     },
     theme::LightId,
 };
@@ -396,11 +396,6 @@ fn search_text(chat: &Chat) -> Option<String> {
     }
 }
 
-/// The stored card with the volume its slider holds.
-fn card_now(stored: Option<ProfileCard>, volume: i32) -> Option<ProfileCard> {
-    stored.map(|card| ProfileCard { volume, ..card })
-}
-
 /// The stored picture being adjusted, at the zoom its slider holds and
 /// around the middle it was dragged to.
 fn crop_now(stored: Option<PictureCrop>, zoom: i32, center: (f32, f32)) -> Option<PictureCrop> {
@@ -472,6 +467,7 @@ struct Inner {
     /// How much of it was carried out ([`ShellModel::lets_go`]).
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
+    people: people::PeoplePlace,
     stream_pictures: stream_surfaces::StreamPictures,
 }
 
@@ -683,6 +679,7 @@ impl ShellModel {
                 let_go: Signal::new(0),
                 let_go_seen: AtomicU64::new(0),
                 updates: updates::UpdatesPlace::new(),
+                people: people::PeoplePlace::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
             }),
         }
@@ -878,7 +875,7 @@ impl ShellModel {
                 .home_menu
                 .get_untracked()
                 .filter(|_| signals.home_menu_open.get_untracked()),
-            profile_card: card_now(
+            profile_card: people::card_now(
                 signals.profile_card.get_untracked(),
                 signals.card_volume.get_untracked(),
             ),
@@ -895,7 +892,7 @@ impl ShellModel {
             share: signals.share.get_untracked(),
             camera_menu: signals.camera_menu.get_untracked(),
             music_menu: signals.music_menu.get_untracked(),
-            music_heard: signals.music_heard.get_untracked(),
+            music_heard: self.music_heard_now(),
             key_dialog: key_dialog_now(
                 signals.key_dialog.get_untracked(),
                 signals.key_dialog_text.get_untracked(),
@@ -1086,7 +1083,7 @@ impl ShellModel {
         set_if_changed(&signals.share, state.share);
         set_if_changed(&signals.camera_menu, state.camera_menu);
         set_if_changed(&signals.music_menu, state.music_menu);
-        set_if_changed(&signals.music_heard, state.music_heard);
+        self.set_music_heard(state.music_heard, None);
         if let Some(text) = state.key_dialog.as_ref().and_then(KeyDialog::text) {
             set_if_changed(&signals.key_dialog_text, text.to_owned());
         }
@@ -1913,21 +1910,6 @@ impl ShellModel {
         self.inner.signals.music_menu.get()
     }
 
-    /// How the user hears the music `owner` shares into the room: what
-    /// was set, or music nobody has touched.
-    pub fn music_heard(&self, owner: UserId) -> MusicHeard {
-        self.inner
-            .signals
-            .music_heard
-            .with(|heard: &Vec<MusicHeard>| {
-                heard
-                    .iter()
-                    .find(|row| row.owner == owner)
-                    .copied()
-                    .unwrap_or(MusicHeard::untouched(owner))
-            })
-    }
-
     /// The small dialog with the text its name field holds right now.
     pub fn prompt(&self) -> Option<Prompt> {
         let signals = &self.inner.signals;
@@ -1968,27 +1950,6 @@ impl ShellModel {
     /// [`Self::stream_menu_signal`].
     pub fn channel_menu_signal(&self) -> Signal<bool> {
         self.inner.signals.channel_menu_open.clone()
-    }
-
-    /// The open card of a member, with the volume its slider holds.
-    pub fn profile_card(&self) -> Option<ProfileCard> {
-        let signals = &self.inner.signals;
-        card_now(signals.profile_card.get(), signals.card_volume.get())
-    }
-
-    /// The member whose card is open. Cheaper to follow than the card,
-    /// which changes while its slider moves.
-    pub fn profile_card_user(&self) -> Option<UserId> {
-        self.inner
-            .signals
-            .profile_card
-            .with(|card: &Option<ProfileCard>| card.as_ref().map(|card| card.user))
-    }
-
-    /// The volume of the member of the open card, in percent. The slider
-    /// edits it in place.
-    pub fn card_volume_signal(&self) -> Signal<i32> {
-        self.inner.signals.card_volume.clone()
     }
 
     /// Whether the user's own name is being edited in the channel list.
@@ -2380,7 +2341,7 @@ impl ShellModel {
         set_if_changed(&signals.share, state.share);
         set_if_changed(&signals.camera_menu, state.camera_menu);
         set_if_changed(&signals.music_menu, state.music_menu);
-        set_if_changed(&signals.music_heard, state.music_heard);
+        self.set_music_heard(state.music_heard, Some(&base.music_heard));
         set_if_changed(&signals.key_dialog, state.key_dialog);
         set_if_changed(&signals.crop, state.crop);
         set_if_changed(&signals.open_list, state.open_list);
@@ -2409,9 +2370,11 @@ impl ShellModel {
     }
 }
 
+mod people;
 mod stream_surfaces;
 mod updates;
 
+pub(crate) use self::people::{CardOrigin, CardSide, OwnName};
 pub use self::stream_surfaces::StreamSurface;
 
 #[cfg(test)]

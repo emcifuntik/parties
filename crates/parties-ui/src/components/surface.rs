@@ -15,7 +15,7 @@ use lurq::{
     node::{BoxShadow, Element, Gradient, HitTestBehavior, color::Color, dimension::Dimension},
 };
 
-use crate::theme::{Glass, Tokens};
+use crate::theme::{Glass, Tokens, tokens::Shadow};
 
 /// Applies a flat [`Surface`](crate::theme::Surface) (fill, 1 px inside
 /// border, radius) to any container builder. A macro because lurq's builders
@@ -61,32 +61,21 @@ fn vertical(top: Color, bottom: Color) -> Gradient {
 /// So the content and the border share the one cell of a grid: the content
 /// sizes it where the caller did not, and the border is stretched over it.
 pub(crate) fn glass(glass: &Glass, content: impl Into<Element>) -> Stack {
-    let shadow = glass.shadow;
-    Stack::new()
-        .rounded(glass.radius)
-        .backdrop_blur(glass.backdrop_blur)
-        .background_gradient(vertical(glass.fill_top, glass.fill_bottom))
-        .box_shadow(BoxShadow::new(
-            0.0,
-            shadow.offset_y,
-            shadow.blur,
-            shadow.color,
-        ))
-        .child(
-            Grid::new()
-                .columns([GridTrack::Fr(1.0)])
-                .rows([GridTrack::Fr(1.0)])
-                .width(FILL)
-                .height(FILL)
-                // The grid is no surface of its own: a press on it is a
-                // press on the stack, which the caller may have told to
-                // let presses through.
-                .hit_test(HitTestBehavior::ContentOnly)
-                // The first item takes the cell; the second names it, and
-                // is put there over the first.
-                .child(content)
-                .child(glass_border(glass).grid_column(0).grid_row(0)),
-        )
+    glass_ground(glass).child(
+        Grid::new()
+            .columns([GridTrack::Fr(1.0)])
+            .rows([GridTrack::Fr(1.0)])
+            .width(FILL)
+            .height(FILL)
+            // The grid is no surface of its own: a press on it is a
+            // press on the stack, which the caller may have told to
+            // let presses through.
+            .hit_test(HitTestBehavior::ContentOnly)
+            // The first item takes the cell; the second names it, and
+            // is put there over the first.
+            .child(content)
+            .child(glass_border(glass).grid_column(0).grid_row(0)),
+    )
 }
 
 /// A glass surface that is as wide as `content` makes it: a list whose
@@ -95,19 +84,32 @@ pub(crate) fn glass(glass: &Glass, content: impl Into<Element>) -> Stack {
 /// for the whole width there is, which a surface without a width of its
 /// own does not have to give.
 pub(crate) fn glass_fitted(glass: &Glass, content: impl Into<Element>) -> Stack {
-    let shadow = glass.shadow;
-    Stack::new()
+    glass_ground(glass)
+        .child(content)
+        .child(glass_border(glass).absolute(0.0, 0.0, FILL, FILL))
+}
+
+/// What lies under the content of a glass surface: the blur of what is
+/// behind it, its fill, and the shadow of one that floats.
+fn glass_ground(glass: &Glass) -> Stack {
+    let ground = Stack::new()
         .rounded(glass.radius)
         .backdrop_blur(glass.backdrop_blur)
-        .background_gradient(vertical(glass.fill_top, glass.fill_bottom))
-        .box_shadow(BoxShadow::new(
+        .background_gradient(vertical(glass.fill_top, glass.fill_bottom));
+    throwing(ground, glass.shadow)
+}
+
+/// `stack` with `shadow` below it, where it has one.
+pub(crate) fn throwing(stack: Stack, shadow: Option<Shadow>) -> Stack {
+    match shadow {
+        Some(shadow) => stack.box_shadow(BoxShadow::new(
             0.0,
             shadow.offset_y,
             shadow.blur,
             shadow.color,
-        ))
-        .child(content)
-        .child(glass_border(glass).absolute(0.0, 0.0, FILL, FILL))
+        )),
+        None => stack,
+    }
 }
 
 /// The fading border of a glass surface, as an overlay that takes no input.

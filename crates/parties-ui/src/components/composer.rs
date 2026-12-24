@@ -71,7 +71,7 @@ use crate::{
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
-        typography::{excerpt, fixed, text, text_area},
+        typography::{excerpt, figures, fixed, text, text_area},
     },
     view_model::{ComposerMode, ShellModel},
 };
@@ -599,7 +599,8 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
         format!("upload-{}-name", upload.id),
     ))
     .child(
-        fixed(TextRole::Caption, detail_color, &detail).id(format!("upload-{}-detail", upload.id)),
+        figures(fixed(TextRole::Caption, detail_color, &detail))
+            .id(format!("upload-{}-detail", upload.id)),
     )
     .child(
         icon_button(

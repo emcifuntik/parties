@@ -26,7 +26,7 @@ use lurq::{
     app::{App, theme::TypographyStyle},
     components::{Text, TextInput, TextOverflow},
     core::Signal,
-    layout::text_style::{FontWeight, GenericFamily, TextStyle},
+    layout::text_style::{FontFeature, FontWeight, GenericFamily, TextStyle},
     node::color::Color,
 };
 
@@ -193,6 +193,11 @@ impl TextRole {
         self.spec().size
     }
 
+    /// Height of one line in logical pixels.
+    pub const fn line(self) -> f32 {
+        self.spec().line
+    }
+
     /// The text style of the role. Text inputs take a style, not a role name.
     pub fn style(self) -> TextStyle {
         let spec = self.spec();
@@ -289,12 +294,33 @@ pub fn fixed(role: TextRole, color: Color, content: &str) -> Text {
         .nowrap()
 }
 
+/// `line` with figures that are all of one width: for a number that changes
+/// where it stands (a latency, the percent of a slider, a time that runs),
+/// so that what is beside it does not move with every new value. They are
+/// the tabular figures of the interface's own font. The font of the codes
+/// is for codes.
+pub fn figures(line: Text) -> Text {
+    line.font_features([FontFeature::enable(*b"tnum")])
+}
+
 /// Text in `role` that wraps to the width it is given.
 pub fn paragraph(role: TextRole, color: Color, content: &str) -> Text {
     Text::new(content)
         .variant(role.typography_style())
         .foreground(color)
         .transition(motion::tint())
+}
+
+/// `content` as `build` makes it ([`text`], [`paragraph`]), where there is
+/// any. A text of nothing is a line high all the same, and pushes what
+/// stands over it out of the middle of its row.
+pub fn if_any(
+    build: fn(TextRole, Color, &str) -> Text,
+    role: TextRole,
+    color: Color,
+    content: &str,
+) -> Option<Text> {
+    (!content.is_empty()).then(|| build(role, color, content))
 }
 
 /// A single-line text input whose text and placeholder use `role`.

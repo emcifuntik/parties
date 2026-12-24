@@ -27,6 +27,7 @@ mod picture_crop;
 mod pop_out;
 mod profile_card;
 mod prompt;
+mod room;
 mod settings;
 mod share;
 mod streams;

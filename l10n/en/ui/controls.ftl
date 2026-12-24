@@ -59,8 +59,7 @@ control-refresh-sources = Look for windows and screens again
 
 ## Music
 
-control-quieter = Quieter
-control-louder = Louder
+control-music-volume = Volume of the music
 control-mute-music = Mute the music
 
 ## A stream

@@ -21,7 +21,7 @@ use super::{
     icon_button,
     party_settings::{BUTTON, plain_button, primary_button},
     picture::picture as pictured,
-    settings_voice::slider,
+    slider::slider,
     surface::{FILL, surfaced},
 };
 use crate::{
