@@ -45,7 +45,7 @@ use crate::model::{
     Access, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard, InputMode, KeyStorage, Keys,
     MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName,
     PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview, RoomRef, SelfState,
-    ShellState, StorageSettings, Streams, Switcher, UserId, VideoSettings, View, VoiceSettings,
+    ShellState, StorageSettings, Switcher, UserId, VideoSettings, View, VoiceSettings,
 };
 use crate::msg;
 use crate::theme::LightId;
@@ -460,29 +460,17 @@ fn no_chat() -> Chat {
 /// The user while no party is in front: the name of the profile.
 fn nobody(sources: &Sources) -> SelfState {
     let name = sources.client.settings.account.display_name.clone();
+    let picture = sources.client.picture.as_ref();
+    let avatar = Avatar::monogram(&name).with_picture(picture.map(|own| own.picture.clone()));
     SelfState {
-        user: UserId(0),
-        avatar: Avatar::monogram(&name).with_picture(
-            sources
-                .client
-                .picture
-                .as_ref()
-                .map(|own| own.picture.clone()),
-        ),
-        name,
         // What the user chose is what every party is told on connect.
         presence: if sources.client.settings.app.do_not_disturb {
             Presence::DoNotDisturb
         } else {
             Presence::Online
         },
-        room: None,
-        latency_ms: None,
-        muted: false,
-        deafened: false,
-        server_muted: false,
-        server_deafened: false,
-        streams: Streams::default(),
+        joining: sources.on_the_way.is_some(),
+        ..SelfState::new(UserId(0), name, avatar)
     }
 }
 

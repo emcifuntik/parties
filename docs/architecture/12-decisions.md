@@ -315,6 +315,7 @@ voice-processing unit on iOS.
 **First evidence (2026-11-16):** D-32 compares the candidates on a
 simulated room and records what was built. The listening test is still to
 be done.
+**Since 2026-12-24** the suppressor is DeepFilterNet3, not RNNoise: D-47.
 
 ### D-17 — Update mechanism
 **Decided by the owner (confirmed 2026-12-22), for Windows:** our own small
@@ -444,6 +445,11 @@ that work found on 2026-12-22, **for the owner to confirm**:
   names the source package at Debian; whether that is enough, or the project
   must offer the source itself, is open. It goes away when `partiesctl` is
   built without the audio devices, which it does not use.
+- **The network of the noise suppression** (2026-12-24). DeepFilterNet3 is
+  given under the MIT licence or the Apache licence 2.0, at our choice; the MIT
+  text is in the repository beside the model and in the notices. `tract` and
+  what it brings, about 35 crates, are under licences of the allow-list by what they
+  declare; `cargo deny` has not been run on them locally.
 - **Fonts.** Three are built into the client: Inter and Geist Mono, both
   under the SIL Open Font License 1.1 (D-46), whose texts are in the notices,
   and the icon font of lurq, which its author draws and gives under the MIT
@@ -639,9 +645,9 @@ What that says:
   and is not built.
 
 **Gain control.** `parties_audio::gain` against the AGC2 that comes with
-`sonora`: AGC2 runs a second neural voice detector beside RNNoise and
-moves at 6 dB a second; ours takes RNNoise's verdict, which the chain
-already has, rises at 10 dB a second and falls at 60, and has a limiter
+`sonora`: AGC2 runs a second neural voice detector beside the suppressor and
+moves at 6 dB a second; ours takes the suppressor's verdict (D-47), which the
+chain already has, rises at 10 dB a second and falls at 60, and has a limiter
 that keeps every sample below -1 dB. Tested on level steps
 (`gain.rs`): a talker 22 dB too quiet is at the target after 2.2 s and
 never above it; one 17 dB too loud after 0.3 s without a clipped sample;
@@ -1025,6 +1031,41 @@ the codes, the owner decided the same day that Geist Mono stays for codes and fi
 **Where:** `crates/parties-ui/fonts/`, `theme::typography`, [08](08-client-design.md) section 6.2.
 **Costs:** 1.05 MB in every client.
 
+### D-47 — Noise suppression by DeepFilterNet3, and a microphone that opens on speech
+**Decided by the owner (2026-12-24):** RNNoise is replaced by DeepFilterNet3, after "noise cancellation does not work at
+all, I hear the guys typing". One suppressor, one switch, no choice of strength. The download of the model was allowed.
+**Proposed with it**, and the answer to Q19: with suppression on, the gate opens on level **and** speech.
+
+- **Why RNNoise was not enough.** It knows steady noise. Of computed typing it left all but 8 to 11 dB between the words;
+  what was left opened a gate that looked at the level only. DeepFilterNet3 takes 25 to 38 dB away, and does less harm to
+  clean speech. A steady fan RNNoise removes better between the words. Numbers and what they do not show:
+  [spike 007](../spikes/007-deep-filter-net.md).
+- **How it is built.** The model of the project (`crates/parties-audio/model/deepfilternet3`) is compiled into the
+  client. `tract` runs it; the signal part around it is written here (`parties_audio::deep_filter`), because the project's
+  own crate for it is not on crates.io and `deny.toml` allows no dependency on a repository. Two things differ from the
+  original: the network is told that everything is 10 dB louder than it is, or it takes a quiet microphone for noise;
+  and digital silence teaches it nothing.
+- **Who says what is speech.** Shutting out somebody who speaks is worse than letting a key through that is 25 dB quieter
+  already. So what lasts is let in: a key falls from the moment it is struck, a voice stays near its loudest for a
+  tenth of a second. And because waiting for that makes a word late, what the network and RNNoise both take for a voice is let
+  in after 40 ms; that is all RNNoise is still for (`parties_audio::denoise::judge`). What was held back goes ahead,
+  up to 140 ms. Automatic gain goes by the same verdict.
+  At the threshold of a new client, -54 dB, computed typing opened the gate in none of 1536 bouts after quiet, in 9 of
+  1152 runs a second after speech, all of them in an echoing room, and in 6 of 768 bouts beside a loud fan.
+- **Whom it still shuts out.** Whispering in a quiet room: the network takes it for noise, and a fifth to a third is not
+  sent, more at a threshold above that of a new client. Music that is plucked or struck. For both there is the switch, or push-to-talk ([08](08-client-design.md) section 4).
+- **A computer that is too slow.** The network is tried on a thread of its own before it is heard, and taken off after two
+  blocks that take longer than they last. Three more tries, after 30 s, 2 min and 8 min; then none until the
+  user turns the switch.
+- **Only the clients carry it.** The network is the feature `denoise` of `parties-audio` and `parties-core`. `parties-desktop` turns it
+  on, and the clients for phones have to; `partiesctl`, which ships with the server, does not.
+- **With suppression off** the level decides alone, as before. With push-to-talk there is no gate.
+
+**Costs:** 30 ms of delay instead of 10; about 8 % of one core of a desktop processor while the microphone is open; the
+allocations `tract` makes for every block ([08](08-client-design.md) section 9); 12 MB of memory; about 35 more crates to
+build; and **36 MB in every client** (`parties.exe` 54.9 MB before, 90.9 MB now), 27 of them `tract`. The owner accepted that size on 2026-12-24.
+**Not known yet:** real typing in a real room, how it sounds to people, and slower computers.
+
 ### D-48 — Crash reports are on in the client, off in the server
 **Decided by the owner (2026-12-23):** the client sends crash reports from its first start, with a switch in the
 settings and no question at the first run. The server sends none until whoever runs it turns them on. No usage analytics.
@@ -1069,7 +1110,7 @@ section 12.
 | Q16 | Linking a second key to an account: is the proposed proof acceptable? | [13](13-profiles-access-and-hardware-keys.md) section 6.4 now gives its bytes, marked proposed; the documents had none |
 | Q17 | A party presents another key than the pinned one: may the dialog offer "Trust the new key"? | The Glass frame draws that link; [04](04-connection-security.md) section 4 says the connect path offers no "accept anyway" and re-pinning is a deliberate act on the party's entry. The window was built without the link (2026-11-13). One of the two has to give |
 | Q18 | Which defaults does a new installation get where 1.x and the Glass frames differ: echo cancellation, automatic gain, the input sensitivity, the bitrate of a screen share, start with the system? | Found while writing `parties-store` (2026-11-14). The store follows 1.x where 1.x has the setting (echo cancellation and automatic gain off, sensitivity at -54 dB) and leaves start-with-system off; the fixture of the window shows other values. Decided by the owner on 2026-12-22: a share starts at 8 Mbit/s, where 1.x has 2. Measured that day with `parties-testkit` on a line of 4 Mbit/s: as the uplink of the sharer, the bitrate came down by itself, with 50 frames a second in the first five seconds, 55 later, and pictures 0.2 to 0.5 s old; as the line of one viewer, that viewer saw 3 to 9 frames a second with stops of seconds, and went on so, while the others saw all 60. At 2 Mbit/s all of them saw 60. The owner leaves it so: a share does not go down for a viewer who cannot keep up. The rest is open |
-| Q19 | Does the microphone open on level, as 1.x does, or on the speech probability of the noise suppressor, as [08](08-client-design.md) section 4 proposes? | Found while writing `parties-audio` (2026-11-14). The capture chain gates on level and reports the probability next to it; switching is a change of one condition, but it changes what users are used to |
+| Q19 | Does the microphone open on level, as 1.x does, or on the speech probability of the noise suppressor, as [08](08-client-design.md) section 4 proposes? | Answered 2026-12-24 (D-47): on both together while noise suppression is on, so that typing does not open it; on level alone while it is off |
 | Q20 | Windows builds of libopus: require `clang-cl`? | Found the same day. Built with `cl.exe`, the bundled libopus falls back to one scratch buffer for the whole process and is not thread-safe; `parties-audio` therefore takes a process-wide lock around every libopus call, which costs nothing while one worker uses it. With `CC=clang-cl` the library is built thread-safe and the lock is only a precaution |
 | Q21 | May the tree hold a CC0-1.0 crate? | Found while writing `parties-encdec` (2026-11-14). `rav1d`, the BSD-2-Clause Rust port of dav1d that decodes AV1 in software, depends on `to_method`, which is CC0-1.0; the allow-list of [11](11-quality-and-release.md) section 4 does not name that licence. The other candidates were worse: the C binding of dav1d does not build with cargo alone, and `rav1d-safe` is AGPL or commercial |
 | Q22 | How does the first owner of a new server get in? | Answered 2026-12-16 (D-34): with the join code the server prints at its first start; the claim token below is gone. Found while writing the second pass of `parties-server` (2026-11-14). `ClaimOwnership` makes a member the owner, but a new server admits only with a join code, and nobody exists yet to create one: the claimer cannot become a member first. It works today with `[owner] key` in the configuration, with the open or password policy, or for someone who is a member already. Proposal: the claim token the server prints at its first start also admits its bearer once (as a join code would), so "start the server, paste the token" is the whole first run. It needs a credential for it in `Authenticate`. Related: decision D-27. Implemented as proposed (2026-11-14), still awaits the owner's word: `owner_claim_token` in `Authenticate`; a wrong, spent or expired token is refused like a wrong join code and counts toward the same lockout |

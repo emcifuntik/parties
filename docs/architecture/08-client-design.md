@@ -115,8 +115,14 @@ somebody looks. What the documents left open and the crate settles:
   said (so a member who was moved comes back to where they were moved to,
   and one who was disconnected from voice does not come back to it), and the
   mute and deafen flags, which are the user's and are kept while the session
-  is in no voice channel. What the user shared and watched is not restored:
-  see "Nothing of video outlives its room or its connection" below.
+  is in no voice channel. A press the connection did not outlive, or one made
+  while reconnecting, counts here too: after "Leave" the session joins
+  nothing, also when the server had not answered it in time, and after a
+  press for a room it joins that one. The exception is a
+  user who is in a room of another server: a server that is away does not
+  take them out of it, and the press fails. What the user shared and watched
+  is not restored: see "Nothing of video outlives its room or its connection"
+  below.
 - **The member's own permissions** are the server's values. For a channel
   the server has sent none for yet (one that was just created), and for
   previews, the client resolves them with `parties-perm` from the roles and
@@ -137,12 +143,80 @@ somebody looks. What the documents left open and the crate settles:
   the voice is on hold in both directions.
 - **The microphone's track** is asked for by the session itself
   (`PublishTrack`) once the server lists it in a room, and again after a
-  reconnect or when the server ends the track. A session the server gives
-  no track listens.
+  reconnect or when the server ends the track. A member who may not speak
+  there listens, and is asked for again once they may. After any other
+  failure it is asked for again, after 0.5 s and then twice as long each
+  time up to 10 s, for as long as the session is in the room. A session with
+  the microphone that has been in a room without its track for 2 s says so
+  (`VoiceIntent::unheard`), and the window says it in the voice block: a
+  member who looks unmuted and whom nobody hears is never left to find out
+  from the others.
+- **Requests the server puts off.** Every request waits in the lane of its
+  rate class ([03](03-protocol-v2.md) section 9), of which at most eight are
+  unanswered. One that is answered `RATE_LIMITED` was not carried out: it
+  goes back to its place in the lane and is sent again when the server said,
+  for as long as somebody wants it (a track for the room the session has left
+  meanwhile is not). From then on the lane sends no faster than the server
+  said until it has been quiet, so what is sent again does not add up to the
+  refusals a server closes a connection for. Requests that act on the same
+  thing (the voice room, the flags, a track, the messages of a channel) keep
+  their order. Who waits for an answer is told `RATE_LIMITED` only when the
+  time of the request is over; the session's own requests wait on. A typing
+  notice is dropped instead, which its caller hears as `RATE_LIMITED` too. A
+  message of a member whom slow mode binds in its channel fails with the time
+  to wait: the wait is taken for the channel's. The server answers a chat
+  send over the connection's rate the same way, so for such a member that one
+  fails as well; for whoever may ignore slow mode it waits its turn.
+- **From room to room.** The engine decides, for all servers together: it
+  numbers every press for a room and every "Leave" as it is made, and the
+  last one counts, whichever session it was for and in whatever order the
+  servers answer. A later press withdraws the joins that wait elsewhere, a
+  room that lets the user in after a later press is left again and gets
+  neither the microphone nor the sound, and "Leave" ends every room and
+  every way into one. From the press on, nothing of the microphone, of what
+  the user shares or of its sound is sent to the room they are leaving. It
+  is sent again once they are in the last room they asked for, or stay where
+  they are because that room refused them or did not answer in the time of
+  the request.
+
+  Each session keeps what the user wants (`session/wish.rs`) until its
+  server has them there or refuses it. A request for it that is given up,
+  put off, replaced by a newer one or lost with its connection changes
+  nothing about that:
+
+  | What happened | Then |
+  |---|---|
+  | "Leave" is not answered in the time of a request, or the session leaves by itself for a room elsewhere and is refused | It is asked for again after 0.5 s, then after twice as long each time, five times in all. Nothing is sent to the room meanwhile or afterwards, and the session does not come back to it |
+  | "Leave", pressed in the room, is refused | The user is still in the room and heard there, and is told so |
+  | "Leave" gave its place to another room, which refuses | The user is in no room |
+  | A join was not answered in time | They are where they were. The server may still carry it out, so a "Leave" pressed next is sent although the session is in no room |
+
+  In one session one join or leave is under way at a time, and of the
+  ones asked for meanwhile only the last is sent. The callers of the others
+  hear what became of it. The one that waits goes before everything else in
+  its lane. A press that leads to where the session is (back to the room it is
+  still in, or "Leave" before the first join was sent) takes back what waits
+  and asks the server for nothing; with a join or a leave under way it is sent
+  after that one. The window therefore passes on every press and does not
+  judge it by where the mirror still shows the user. The microphone's track
+  is asked for once the session is in the last room. A join tells the mute
+  and deafen flags of the moment it is sent.
+
+  Whose voice the devices carry is decided in one place (`audio/service/route.rs`).
+  A session says its route in every round, and it counts only while that
+  session has the microphone: one that is late does not take the route from
+  the session the user is on now, and one that got the microphone back before
+  it noticed the loss is heard again.
+- **A press about the user's own voice waits for nothing else.** Mute, deafen,
+  "Leave" and joining a room have a queue and places of their own in the
+  window's runner, apart from the 16 effects under way at once, and 16 places
+  in the session beyond the 64 requests that may be unanswered or waiting.
 - **Mute and deafen** take effect before the server answers. When the
   server refuses the change, or the request could not be sent, the flag goes
   back to what it was; a connection that is lost meanwhile keeps it, and the
-  next join carries it. A deafened user does not send, as in 1.x. Server
+  next join carries it. The two are the user's own and not a server's: pressed
+  on any session, they hold in the room the user is in and in the one they
+  are on the way to. A deafened user does not send, as in 1.x. Server
   mute and server deafen are read from the member's own record and close
   the same two paths, whatever the user set.
 - **The devices are open only in a voice room**, as in 1.x, or while the
@@ -180,8 +254,8 @@ somebody looks. What the documents left open and the crate settles:
   be the one, so there is never a second row. A message whose answer did
   not come in 30 s, or that the server refused, stays as a failed row to
   retry or discard. Text is checked with the server's rules before it is
-  sent. After a `RATE_LIMITED` answer nothing more is sent in that channel
-  until the time the server named has passed.
+  sent. When the slow mode of a channel refuses a message, nothing more is
+  sent in that channel until the time the server named has passed.
 - **After a reconnect** each open window that follows its chat fetches the
   newest page, 100 messages. When the page reaches back to the newest
   message the window held, the gap is closed: new messages are added, and
@@ -207,7 +281,10 @@ somebody looks. What the documents left open and the crate settles:
   item; [13](13-profiles-access-and-hardware-keys.md) section 3.3). A
   fetched picture is taken only when it has its hash, is the
   format it claims and states no more than 256 by 256 pixels; the engine
-  reads headers and decodes nothing.
+  reads headers and decodes nothing. One the server does not have, or that
+  does not pass, is asked for again after a minute; a request that failed
+  on the way says nothing about its pictures, and they are asked for again
+  after 5 s. A picture the engine holds stays whatever becomes of a request.
 - **An attachment that is shown in place** (the picture of an image in a
   message) is fetched into memory on a download stream, with the checks of
   a download: the announced size and hash are those of the record, not one
@@ -606,10 +683,13 @@ graph LR
 | Real-time discipline | Device callbacks only copy samples to and from lock-free rings. DSP, encode, decode and mixing run on one real-time-priority worker. Today all of that runs inside the capture callback |
 | Format | 48 kHz, 10 ms blocks, mono voice; resampling only at the device edge |
 | Opus | Unchanged defaults: 40 kbit/s VOIP profile with in-band FEC; music profile for auxiliary audio. DTX becomes an option now that packets carry timestamps |
-| Order of the capture stages | Input volume, echo cancellation, noise suppression, automatic gain, gate. The canceller needs the microphone before anything changes it by its content; the gain is steered by the suppressor's verdict on each block and must not level echo or noise; the gate and the meter see what is sent (`parties_audio::capture`) |
+| Order of the capture stages | Input volume, echo cancellation, noise suppression, automatic gain, gate. The canceller needs the microphone before anything changes it by its content; the gain and the gate are steered by the suppressor's verdict on each block and must not level echo or noise; the gate and the meter see what is sent (`parties_audio::capture`) |
 | Echo cancellation | The far-end reference is what the playback chain hands to the device, after the mix and the limiter: voices, auxiliary audio, cues. Both chains run on the audio worker, so the reference is handed over by a call, with no queue between threads. Anything the client plays must go through that chain (the sound of a watched stream too), or it comes back as echo; the interface sounds the desktop shell plays on a stream of its own, as 1.x did, are not in it yet. The delay between reference and echo is not known and drifts: the canceller finds and follows it; the worker only tells it of silence a starved device played. Off, nothing is built and nothing is copied (`parties_audio::echo`) |
 | Automatic gain | Speech is brought to -23 dB. The gain rises by at most 10 dB a second, and only while the block is speech, and falls by at most 60; a limiter keeps every sample below -1 dB. No added delay. 1.x had no gain on the microphone: its "normalise" levelled what was received (`parties_audio::gain`) |
-| Voice detection | Push-to-talk, or voice activity using the noise suppressor's speech probability instead of the current RMS threshold |
+| Noise suppression | DeepFilterNet3, one suppressor with one switch (decision D-47, [spike 007](../spikes/007-deep-filter-net.md)). It holds the microphone back by 30 ms (1.x: 10), which is in the timestamps of the packets. The network is built and tried on a thread of its own when the first block comes, about 0.2 s; until then, and whenever it is not there, the microphone passes as it is, as late as with the network, so that nothing is lost or heard twice. A computer that is too slow for it: found out in the trial, nothing is heard of it; found out in the call, the network is taken off after two blocks that took longer than 10 ms, which the speakers may miss some ms by. It is tried again after 30 s, 2 min and 8 min and then not until the switch is turned. A network that breaks is built anew, three times. The page of the diagnostics says which it is: on, off, too slow for this computer, not loaded (`parties_audio::denoise`). It is the feature `denoise`, which only the clients turn on |
+| Voice detection | Push-to-talk, or voice activity. With noise suppression on, a block opens the gate when it is over the threshold **and** is speech, so that typing leaves it shut (now and then not: beside a loud fan, or in an echoing room after speech, D-47). Speech is what stays near its loudest for 70 of 120 ms after suppression, or what DeepFilterNet3 and RNNoise both take for a voice for 40 ms (`parties_audio::denoise::judge`). When the gate opens, what came from 50 ms before the first loud block is sent ahead, 140 ms at most: in the trial every word of a normal or low voice kept its start in quiet, one of 448 lost 30 ms beside typing, and one or two of 28 lost up to 40 ms under a loud fan. The listener hears that talkspurt as much later. It stays open for 300 ms after the last such block. With suppression off, or while the network is not there, the level alone decides |
+| Whom voice activity shuts out | With noise suppression on: whispering in a quiet room (at the threshold of a new client a fifth to a third is not sent, at a higher one more, up to a half), and music through the microphone, above all what is plucked or struck, which may be lost altogether. What the user sees: they whisper or play, and their own row does not show them speaking. What they do: turn "Noise suppression" off in the settings, after which the level alone opens the microphone. Push-to-talk opens it for everything too, but the network still takes away what it holds for noise, so who plays music switches suppression off |
+| Nothing from before | Between the microphone and a packet some 200 ms of sound wait: in the ring of the device, the network, the pre-roll and the encoder. All of it is forgotten, and the gate is shut, whenever the microphone is another one or whom it is sent to changes: another session or track, muted, deafened, the key of push-to-talk (`CaptureChain::forget_sound`). The audio service numbers these changes (`parties_audio::worker::Outlet`), a packet carries the number it was made for, and the session sends none of another. The echo canceller goes on with what it knows of the room, so the first 10 ms it gives back are silenced; without noise suppression the next 50 ms are faded in, or its high-pass filter would be heard as a thump after a low voice that has just stopped |
 | Volume sliders | One curve for every slider (`parties_audio::constants::volume_position_to_gain`): of a member, of a stream, of music, of the output, of the microphone and of the sounds. Below 100 % it follows loudness: each halving of the slider takes 10 dB off, which is heard as half as loud, so the gain is the position to the power of 1.66 and runs into mute without a step. 0 % is mute, 25 % is -20 dB (0.100 of the amplitude), 50 % is -10 dB (0.316), 75 % is -4.2 dB (0.620), 100 % is 0 dB. Above it the slider is linear in decibels up to +6 dB at 200 %. Until 2026-12-20 the curve was linear in decibels over 40 dB: half the slider left a tenth of the amplitude (-20 dB, a quarter of the loudness; music at 0.250 came out at 0.025), and the last step before mute was a jump from -40 dB |
 | Jitter buffer and mixers | Port of `VoiceMixer`: priming, FEC recovery, concealment, resync, per-user gain and compression; separate auxiliary bus without make-up gain. A third mix plays the sound of watched streams: stereo, no make-up gain, no normalisation, a jitter buffer of its own depth that follows the path in both directions because a film has no pauses to start over in (`parties_audio::jitter`, `JitterDepth::STREAM`). After every block it renders, the worker says which capture moment of each watched stream is handed to the device, and when: the pictures of the stream are shown by that (`parties_audio::stream_clock`, section 5.2) |
 | Devices | Hot-plug, follow-default, per-device sample-rate handling, clear errors when a device disappears |
@@ -619,7 +699,7 @@ Platform specifics:
 
 | Platform | Capture and playback | Echo cancellation and suppression |
 |---|---|---|
-| Windows | WASAPI shared mode | Software chain (decision D-16): AEC3 through a port to Rust (decision D-32), RNNoise, the gain above |
+| Windows | WASAPI shared mode | Software chain (decision D-16): AEC3 through a port to Rust (decision D-32), DeepFilterNet3 (decision D-47), the gain above |
 | macOS | CoreAudio | Software chain by default; the system voice-processing unit as an option |
 | iOS | `AVAudioSession` (play-and-record, voice chat mode) owned by the Swift host; the voice-processing I/O unit | The system unit. It is far better than a software canceller on a phone speaker and cheaper on battery |
 
@@ -3306,6 +3386,17 @@ never draws a frame for ends with an error after 45 seconds.
    in again. The shell mounts them with `mount_keyed` now. The rule for
    components: what is mounted after something that comes and goes has a
    key.
+6. *What leaves keeps the nodes of the components in it.* A component that
+   an element declares and that has not changed is not rendered again: lurq
+   (0.85) moves its live nodes from the old tree into the new one. When
+   they are in a row that leaves by its animation, the row has taken them
+   before, and the new place keeps an empty node for good. Components
+   without a key are told apart by their order, so the row of a member who
+   goes to another voice room gave its picture's component to the new row:
+   the picture was gone there until the window was opened anew. The
+   pictures of the window are therefore never taken for unchanged
+   (`components/picture.rs`): they are rendered with what they are in, and
+   their pixels come from the cache of decoded images.
 
 **The window opens complete.** A keyframe animation plays from the moment
 its element is mounted, and at the start everything is mounted at once:
@@ -3716,11 +3807,18 @@ passkey.
 | Memory, voice only | No more than the C++ client on the same machine, and at most 100 MB |
 | Memory, watching one 1080p stream | At most 220 MB, plus at most 150 MB of GPU memory |
 | Growth over an eight-hour session | None beyond the cache budgets |
-| Allocations per audio or video frame in steady state | Zero |
+| Allocations per audio or video frame in steady state | Zero; one exception, the network of the noise suppression (below) |
 | Cold start to usable UI | < 1.5 s on desktop |
 
 These are targets to measure against the C++ client on the same hardware
 during Phases 2 and 3.
+
+**What noise suppression costs** ([spike 007](../spikes/007-deep-filter-net.md)):
+0.7 to 0.9 ms for every 10 ms of an open microphone on a desktop processor of 2022.
+That is 8 % of one core, and more than the row for an idle voice room allows by
+itself; a muted microphone costs nothing of it. `tract`, which runs the network,
+allocates 260 times a block and frees as often. The client is 36 MB larger. All would go down with a
+runtime written for this one network; nobody has decided that.
 
 The diagnostics are inside these budgets. What they added to the paths
 that run whether or not anybody looks:

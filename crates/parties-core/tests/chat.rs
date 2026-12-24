@@ -529,9 +529,9 @@ async fn a_refused_send_fails_with_its_reason_and_can_be_retried_or_discarded() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn slow_mode_holds_the_next_message_back() {
     let server = ChatServer::start(1, "Night Shift");
+    server.set_slow_mode(GENERAL, Duration::from_millis(1_500));
     let mut mila = seat(&server, 9).await;
     soon(mila.handle.open_chat(GENERAL)).await.expect("opens");
-    server.set_slow_mode(GENERAL, Duration::from_millis(1_500));
 
     soon(mila.handle.send_message(GENERAL, NewMessage::text("one")))
         .await

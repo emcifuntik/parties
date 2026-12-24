@@ -39,32 +39,55 @@
 //! |---|---|
 //! | `track` | The track the server assigned to the microphone |
 //! | `seq` | Starts at 0 and grows by one per packet. It has no gap across a pause: the receiver's jitter buffer relies on that |
-//! | `timestamp` | The capture time of the first sample of the frame, in samples at 48 kHz. It does jump across a pause |
+//! | `timestamp` | The capture time of the first sample of the frame, in samples at 48 kHz: the delay of the suppressor is taken off. It does jump across a pause |
 //! | `flags` | `END_OF_TALKSPURT` on the packet with which the gate closes |
 //! | `level` | The level of the frame after suppression, in -dBov |
 //!
+//! # Speech
+//!
+//! While the suppressor works, a block opens the gate only if it is loud
+//! enough **and** is speech ([`crate::denoise`]), so that typing leaves it
+//! shut. The automatic gain goes by the same verdict. Without the suppressor,
+//! or before its network is there, both judge by level alone.
+//!
 //! # Edges
 //!
+//! - **The gate opens where the sound began.** The verdict comes 40 to
+//!   120 ms after a word has begun, so what was not sent goes first, from
+//!   [`LEAD_BLOCKS`] before the first loud block and at most
+//!   [`PRE_ROLL_BLOCKS`]: a packet with every block until they are caught up
+//!   with. Only with the verdict: by level alone the gate opens with the block
+//!   that is loud.
 //! - **The gate closes on a frame boundary.** The block on which the gate
 //!   closes completes the frame, the packet goes out marked as the end of the
 //!   talkspurt, and nothing is kept: a block left over would be sent glued to
 //!   the first block of the next talkspurt, however much later.
-//! - **Muting drops what is buffered** for the same reason, and the meter
-//!   falls to zero while muted.
+//! - **Muting drops what is buffered** for the same reason, everywhere
+//!   ([`CaptureChain::forget_sound`]): the last 30 ms before it are not sent.
+//!   The meter falls to zero while muted.
 //! - **Samples that are not finite numbers are replaced by silence** before
 //!   anything else: the suppressor would carry them for ever, and the bundled
 //!   libopus ends the process on them ([`crate::codec`]).
+
+mod pre_roll;
 
 use parties_proto::ids::TrackId;
 use parties_proto::media::{AudioFlags, AudioHeader};
 
 use crate::codec::{CodecError, Encoder, EncoderConfig};
 use crate::constants::{FRAME_SIZE, MAX_OPUS_PACKET, OPUS_FRAME_SIZE};
-use crate::denoise::Denoiser;
+use crate::denoise::{DELAY, Denoiser, SuppressionState};
 use crate::echo::EchoStage;
 use crate::gain::AutomaticGain;
 use crate::gate::{GateDecision, VoiceGate};
 use crate::level::{InputLevel, level_dbov, rms};
+
+use self::pre_roll::PreRoll;
+pub use self::pre_roll::{LEAD_BLOCKS, PRE_ROLL_BLOCKS};
+
+/// For so many blocks after the sound was forgotten the echo canceller gives
+/// back something of before: 10 ms of silence and 50 ms of fading in.
+const SETTLING_BLOCKS: usize = 6;
 
 /// A packet the chain produced: the header of its datagram and its Opus
 /// payload, borrowed from the chain until the next block.
@@ -85,9 +108,9 @@ pub struct CaptureOutcome<'a> {
     /// Whether the block is being sent: the gate is open and the microphone is
     /// not muted.
     pub transmitting: bool,
-    /// The probability that the block holds speech, when noise
-    /// suppression is on.
-    pub speech_probability: Option<f32>,
+    /// Whether the block is speech; `None` while noise suppression does
+    /// not work and nobody can say.
+    pub speech: Option<bool>,
     /// The gain automatic gain control gave the block, in dB, when it is
     /// on.
     pub gain_db: Option<f32>,
@@ -125,6 +148,13 @@ pub struct CaptureChain {
     frame_len: usize,
     /// The capture time of the first sample in `frame`.
     frame_timestamp: u32,
+    /// The blocks before the gate opens, and until they are sent.
+    pre_roll: PreRoll,
+    /// Blocks in `pre_roll` are still to be sent, although the gate may
+    /// have closed.
+    catching_up: bool,
+    /// Blocks since the sound was forgotten, up to [`SETTLING_BLOCKS`].
+    settled: usize,
     /// The sequence number of the next packet.
     seq: u16,
     packet: [u8; MAX_OPUS_PACKET],
@@ -151,13 +181,22 @@ impl CaptureChain {
     /// client: not muted, the microphone at its own level, noise
     /// suppression on, automatic gain off, voice activation on at the
     /// default threshold.
+    ///
+    /// The network of the suppressor is read on a thread that the first
+    /// block starts.
     pub fn new(track: TrackId) -> Result<Self, CodecError> {
+        Self::with_denoiser(track, Denoiser::new())
+    }
+
+    /// The same with this suppressor, for example one whose network is
+    /// there from the first block ([`Denoiser::loaded`]).
+    pub fn with_denoiser(track: TrackId, denoiser: Denoiser) -> Result<Self, CodecError> {
         Ok(Self {
             track,
             muted: false,
             input_gain: 1.0,
             denoise_enabled: true,
-            denoiser: Denoiser::new(),
+            denoiser,
             agc_enabled: false,
             agc: AutomaticGain::new(),
             gate: VoiceGate::new(),
@@ -165,6 +204,9 @@ impl CaptureChain {
             frame: [0.0; OPUS_FRAME_SIZE],
             frame_len: 0,
             frame_timestamp: 0,
+            pre_roll: PreRoll::new(),
+            catching_up: false,
+            settled: SETTLING_BLOCKS,
             seq: 0,
             packet: [0; MAX_OPUS_PACKET],
             stats: CaptureStats::default(),
@@ -172,19 +214,34 @@ impl CaptureChain {
     }
 
     /// Sets the track the packets are sent on, for example after joining
-    /// another channel.
+    /// another channel: whoever is there hears nothing from before.
     pub fn set_track(&mut self, track: TrackId) {
+        if track != self.track {
+            self.forget_sound();
+        }
         self.track = track;
+    }
+
+    /// Forgets every sound that was not sent yet, and that the gate was
+    /// open. For whenever what is captured from now on goes to somebody else
+    /// or comes from another microphone.
+    pub fn forget_sound(&mut self) {
+        self.drop_unsent();
+        self.gate.reset();
+        self.denoiser.forget_sound();
+        self.settled = 0;
+        if self.encoder.forget_sound().is_err() {
+            self.stats.encode_errors = self.stats.encode_errors.wrapping_add(1);
+        }
     }
 
     /// Mutes or unmutes the microphone (`set_muted`). Push-to-talk is this
     /// call. While muted nothing is suppressed, measured, encoded or kept.
     pub fn set_muted(&mut self, muted: bool) {
-        self.muted = muted;
-        if muted {
-            self.frame_len = 0;
-            self.gate.reset();
+        if muted != self.muted {
+            self.forget_sound();
         }
+        self.muted = muted;
     }
 
     /// Whether the microphone is muted.
@@ -231,8 +288,18 @@ impl CaptureChain {
         self.agc_enabled.then(|| self.agc.gain_db())
     }
 
-    /// Turns noise suppression on or off (`set_denoise_enabled`).
+    /// Turns noise suppression on or off (`set_denoise_enabled`). It delays
+    /// the microphone by [`DELAY`]: turned on it starts with that much
+    /// silence, turned off it drops as much. Turned on again it also tries
+    /// anew a network that was too slow for the computer.
     pub fn set_denoise_enabled(&mut self, enabled: bool) {
+        if enabled != self.denoise_enabled {
+            self.denoiser.forget_sound();
+            self.drop_unsent();
+            if enabled {
+                self.denoiser.try_again();
+            }
+        }
         self.denoise_enabled = enabled;
     }
 
@@ -240,6 +307,16 @@ impl CaptureChain {
     #[must_use]
     pub const fn denoise_enabled(&self) -> bool {
         self.denoise_enabled
+    }
+
+    /// What noise suppression does right now.
+    #[must_use]
+    pub const fn suppression(&self) -> SuppressionState {
+        if self.denoise_enabled {
+            self.denoiser.state()
+        } else {
+            SuppressionState::Off
+        }
     }
 
     /// The gate: voice activation and its threshold.
@@ -267,7 +344,13 @@ impl CaptureChain {
     /// Starts the sequence over at 0, as for a new connection.
     pub fn reset_sequence(&mut self) {
         self.seq = 0;
+        self.forget_sound();
+    }
+
+    fn drop_unsent(&mut self) {
         self.frame_len = 0;
+        self.pre_roll.clear();
+        self.catching_up = false;
     }
 
     /// The counters.
@@ -285,7 +368,7 @@ impl CaptureChain {
     pub fn process<'a>(
         &'a mut self,
         block: &mut [f32; FRAME_SIZE],
-        capture_time: u32,
+        mut capture_time: u32,
         echo: &mut EchoStage,
     ) -> CaptureOutcome<'a> {
         self.stats.blocks = self.stats.blocks.wrapping_add(1);
@@ -304,7 +387,13 @@ impl CaptureChain {
             }
         }
 
-        echo.process_capture(block);
+        let cancelled = echo.process_capture(block);
+        self.settle(block, cancelled);
+
+        // Muted too: the network is ready before the first word.
+        if self.denoise_enabled {
+            self.denoiser.load();
+        }
 
         // Muted: keep the canceller going, but run no part of the
         // transmit chain and keep no sample of the microphone.
@@ -312,438 +401,146 @@ impl CaptureChain {
             return CaptureOutcome {
                 level: InputLevel::SILENT,
                 transmitting: false,
-                speech_probability: None,
+                speech: None,
                 gain_db: None,
                 packet: None,
             };
         }
 
-        let speech_probability = if self.denoise_enabled {
-            Some(self.denoiser.process(block))
+        let speech = if self.denoise_enabled {
+            capture_time = capture_time.wrapping_sub(DELAY as u32);
+            self.denoiser.process(block)
         } else {
             None
         };
 
         let gain_db = if self.agc_enabled {
-            Some(self.agc.process(block, speech_probability).gain_db)
+            Some(self.agc.process(block, speech).gain_db)
         } else {
             None
         };
 
         let level = InputLevel { rms: rms(block) };
 
-        let (transmitting, end_of_talkspurt) = match self.gate.decide(level.rms) {
+        let (transmitting, end_of_talkspurt) = match self.gate.decide(level.rms, speech) {
             GateDecision::Open { hold_expired } => (true, hold_expired),
-            GateDecision::Closed => {
-                if self.frame_len == 0 {
-                    return CaptureOutcome {
-                        level,
-                        transmitting: false,
-                        speech_probability,
-                        gain_db,
-                        packet: None,
-                    };
-                }
-                // The gate closes inside a frame: this block completes it.
-                (false, true)
-            }
+            // The gate closes inside a frame: this block completes it.
+            GateDecision::Closed => (false, true),
         };
 
-        if self.frame_len == 0 {
-            self.frame_timestamp = capture_time;
-        }
-        self.frame[self.frame_len..self.frame_len + FRAME_SIZE].copy_from_slice(block);
-        self.frame_len += FRAME_SIZE;
-
         let mut packet = None;
-        if self.frame_len >= OPUS_FRAME_SIZE {
-            self.frame_len = 0;
-            match self.encoder.encode(&self.frame, &mut self.packet) {
-                Ok(len) if len > 0 => {
-                    let header = AudioHeader {
-                        track: self.track,
-                        seq: self.seq,
-                        timestamp: self.frame_timestamp,
-                        flags: AudioFlags::EMPTY
-                            .with(AudioFlags::END_OF_TALKSPURT, end_of_talkspurt),
-                        level: level_dbov(rms(&self.frame)),
-                    };
-                    self.seq = self.seq.wrapping_add(1);
-                    self.stats.packets = self.stats.packets.wrapping_add(1);
-                    packet = Some(EncodedPacket {
-                        header,
-                        payload: &self.packet[..len],
-                    });
-                }
-                Ok(_) => {}
-                Err(_) => self.stats.encode_errors = self.stats.encode_errors.wrapping_add(1),
+        if transmitting || self.frame_len > 0 || self.catching_up {
+            if !self.catching_up {
+                self.pre_roll.open();
             }
+            self.pre_roll.send(block);
+            packet = self.send_waiting(capture_time, end_of_talkspurt);
+        } else if speech.is_some() {
+            self.pre_roll.keep(block, self.gate.is_loud(level.rms));
+        } else {
+            self.pre_roll.clear();
         }
 
         CaptureOutcome {
             level,
             transmitting,
-            speech_probability,
+            speech,
             gain_db,
-            packet,
+            packet: packet.map(|(header, len)| EncodedPacket {
+                header,
+                payload: &self.packet[..len],
+            }),
+        }
+    }
+
+    /// Keeps back what the echo canceller still holds after the sound was
+    /// forgotten; it goes on with what it knows of the room.
+    ///
+    /// It gives everything back 9 ms late, so the first block is silenced. Its
+    /// high-pass filter then rings for 100 ms. When a low voice has just
+    /// stopped that is a thump, so the sound is faded in over the first half.
+    /// The network takes the thump away by itself, and gets the first word as
+    /// it is.
+    fn settle(&mut self, block: &mut [f32; FRAME_SIZE], cancelled: bool) {
+        if self.settled == SETTLING_BLOCKS {
+            return;
+        }
+        let since = self.settled;
+        self.settled += 1;
+        if !cancelled {
+            return;
+        }
+        if since == 0 {
+            block.fill(0.0);
+        } else if self.suppression() != SuppressionState::Working {
+            let faded = (since - 1) * FRAME_SIZE;
+            let whole = ((SETTLING_BLOCKS - 1) * FRAME_SIZE) as f32;
+            for (index, sample) in block.iter_mut().enumerate() {
+                let share = (faded + index) as f32 / whole;
+                *sample *= share * share;
+            }
+        }
+    }
+
+    /// Hands the blocks that wait to the encoder until a packet is made.
+    /// The last of them is of `capture_time`, and ends the talkspurt if
+    /// `end_of_talkspurt`.
+    fn send_waiting(
+        &mut self,
+        capture_time: u32,
+        end_of_talkspurt: bool,
+    ) -> Option<(AudioHeader, usize)> {
+        let mut packet = None;
+        while packet.is_none()
+            && let Some(block) = self.pre_roll.take_oldest()
+        {
+            let behind = self.pre_roll.len();
+            let time = capture_time.wrapping_sub((behind * FRAME_SIZE) as u32);
+            packet = self.append(&block, time, end_of_talkspurt && behind == 0);
+        }
+        self.catching_up = self.pre_roll.len() > 0;
+        packet
+    }
+
+    /// Appends a block to the frame, and encodes the frame when that
+    /// completes it. Returns the header of the packet and its length in
+    /// `packet`.
+    fn append(
+        &mut self,
+        block: &[f32; FRAME_SIZE],
+        capture_time: u32,
+        end_of_talkspurt: bool,
+    ) -> Option<(AudioHeader, usize)> {
+        if self.frame_len == 0 {
+            self.frame_timestamp = capture_time;
+        }
+        self.frame[self.frame_len..self.frame_len + FRAME_SIZE].copy_from_slice(block);
+        self.frame_len += FRAME_SIZE;
+        if self.frame_len < OPUS_FRAME_SIZE {
+            return None;
+        }
+        self.frame_len = 0;
+        match self.encoder.encode(&self.frame, &mut self.packet) {
+            Ok(len) if len > 0 => {
+                let header = AudioHeader {
+                    track: self.track,
+                    seq: self.seq,
+                    timestamp: self.frame_timestamp,
+                    flags: AudioFlags::EMPTY.with(AudioFlags::END_OF_TALKSPURT, end_of_talkspurt),
+                    level: level_dbov(rms(&self.frame)),
+                };
+                self.seq = self.seq.wrapping_add(1);
+                self.stats.packets = self.stats.packets.wrapping_add(1);
+                Some((header, len))
+            }
+            Ok(_) => None,
+            Err(_) => {
+                self.stats.encode_errors = self.stats.encode_errors.wrapping_add(1);
+                None
+            }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::codec::{ChannelLayout, Decoder};
-    use crate::echo::{EchoCanceller, EchoStage, FAR_END_BLOCK};
-    use crate::gain::AGC_TARGET_DBFS;
-    use crate::gate::VAD_HOLD_FRAMES;
-
-    const TRACK: TrackId = TrackId(11);
-
-    /// A tone of the given amplitude; `index` is the number of the block.
-    fn tone(index: u32, amplitude: f32) -> [f32; FRAME_SIZE] {
-        let mut block = [0.0; FRAME_SIZE];
-        for (i, sample) in block.iter_mut().enumerate() {
-            let n = (index as usize * FRAME_SIZE + i) as f32;
-            *sample = amplitude * (n * 2.0 * std::f32::consts::PI * 300.0 / 48_000.0).sin();
-        }
-        block
-    }
-
-    /// A chain without suppression, so that the level of a block is what
-    /// the test put in.
-    fn plain_chain() -> CaptureChain {
-        let mut chain = CaptureChain::new(TRACK).expect("encoder");
-        chain.set_denoise_enabled(false);
-        chain
-    }
-
-    /// Runs `blocks` through the chain and returns the headers of the
-    /// packets, each with the index of the block that completed it.
-    fn run(chain: &mut CaptureChain, blocks: &[(u32, f32)]) -> Vec<(u32, AudioHeader)> {
-        let mut echo = EchoStage::off();
-        let mut packets = Vec::new();
-        for &(index, amplitude) in blocks {
-            let mut block = tone(index, amplitude);
-            let outcome = chain.process(&mut block, index * FRAME_SIZE as u32, &mut echo);
-            if let Some(packet) = outcome.packet {
-                assert!(!packet.payload.is_empty());
-                assert!(packet.payload.len() <= MAX_OPUS_PACKET);
-                packets.push((index, packet.header));
-            }
-        }
-        packets
-    }
-
-    #[test]
-    fn two_blocks_make_a_packet() {
-        let mut chain = plain_chain();
-        let blocks: Vec<(u32, f32)> = (0..10).map(|index| (index, 0.3)).collect();
-        let packets = run(&mut chain, &blocks);
-        assert_eq!(packets.len(), 5);
-        for (number, (completed_by, header)) in packets.iter().enumerate() {
-            assert_eq!(*completed_by as usize, number * 2 + 1);
-            assert_eq!(header.track, TRACK);
-            assert_eq!(usize::from(header.seq), number);
-            assert_eq!(header.timestamp as usize, number * OPUS_FRAME_SIZE);
-            assert_eq!(header.flags, AudioFlags::EMPTY);
-            // A sine of amplitude 0.3 has a root mean square of 0.212:
-            // -13.5 dBov.
-            assert!((13..=14).contains(&header.level), "level {}", header.level);
-        }
-        assert_eq!(chain.stats().packets, 5);
-        assert_eq!(chain.next_seq(), 5);
-    }
-
-    #[test]
-    fn a_quiet_microphone_sends_nothing() {
-        let mut chain = plain_chain();
-        let blocks: Vec<(u32, f32)> = (0..50).map(|index| (index, 0.001)).collect();
-        assert!(run(&mut chain, &blocks).is_empty());
-        let mut echo = EchoStage::off();
-        let outcome = chain.process(&mut tone(50, 0.001), 0, &mut echo);
-        assert!(!outcome.transmitting);
-        assert!(outcome.level.rms > 0.0);
-    }
-
-    #[test]
-    fn the_hold_keeps_sending_and_the_last_packet_ends_the_talkspurt() {
-        let mut chain = plain_chain();
-        // Four loud blocks, then quiet for ever.
-        let blocks: Vec<(u32, f32)> = (0..80)
-            .map(|index| (index, if index < 4 { 0.3 } else { 0.001 }))
-            .collect();
-        let packets = run(&mut chain, &blocks);
-        // 4 loud blocks and 30 blocks of hold: 34 blocks, 17 packets.
-        assert_eq!(packets.len(), (4 + VAD_HOLD_FRAMES as usize) / 2);
-        let (last_block, last) = packets.last().expect("packets");
-        assert_eq!(*last_block, 33);
-        assert_eq!(last.flags, AudioFlags::END_OF_TALKSPURT);
-        for (_, header) in &packets[..packets.len() - 1] {
-            assert_eq!(header.flags, AudioFlags::EMPTY);
-        }
-    }
-
-    #[test]
-    fn a_gate_that_closes_inside_a_frame_completes_it() {
-        let mut chain = plain_chain();
-        // Three loud blocks: the hold runs out on block 32, the first half
-        // of a frame, and block 33 is below the threshold.
-        let blocks: Vec<(u32, f32)> = (0..80)
-            .map(|index| (index, if index < 3 { 0.3 } else { 0.001 }))
-            .collect();
-        let packets = run(&mut chain, &blocks);
-        let (last_block, last) = packets.last().expect("packets");
-        assert_eq!(*last_block, 33);
-        assert_eq!(last.flags, AudioFlags::END_OF_TALKSPURT);
-        assert_eq!(last.timestamp, 32 * FRAME_SIZE as u32);
-        assert_eq!(packets.len(), 17);
-    }
-
-    #[test]
-    fn the_sequence_has_no_gap_across_a_pause_and_the_timestamp_jumps() {
-        let mut chain = plain_chain();
-        let blocks: Vec<(u32, f32)> = (0..300)
-            .map(|index| {
-                let loud = index < 4 || (200..204).contains(&index);
-                (index, if loud { 0.3 } else { 0.001 })
-            })
-            .collect();
-        let packets = run(&mut chain, &blocks);
-        for (number, (_, header)) in packets.iter().enumerate() {
-            assert_eq!(usize::from(header.seq), number);
-        }
-        let first_of_second = packets
-            .iter()
-            .find(|(block, _)| *block >= 200)
-            .expect("a second talkspurt");
-        assert_eq!(first_of_second.1.seq, 17);
-        assert_eq!(first_of_second.1.timestamp, 200 * FRAME_SIZE as u32);
-        // Nothing of the first talkspurt is in the second.
-        let ends: Vec<u16> = packets
-            .iter()
-            .filter(|(_, header)| header.flags.contains(AudioFlags::END_OF_TALKSPURT))
-            .map(|(_, header)| header.seq)
-            .collect();
-        assert_eq!(ends, [16, 33]);
-    }
-
-    #[test]
-    fn without_voice_activation_everything_is_sent() {
-        let mut chain = plain_chain();
-        chain.gate_mut().set_enabled(false);
-        let blocks: Vec<(u32, f32)> = (0..20).map(|index| (index, 0.0)).collect();
-        let packets = run(&mut chain, &blocks);
-        assert_eq!(packets.len(), 10);
-        // Digital silence is level 127.
-        assert!(packets.iter().all(|(_, header)| header.level == 127));
-    }
-
-    #[test]
-    fn muting_stops_at_once_and_keeps_nothing() {
-        let mut chain = plain_chain();
-        let mut echo = EchoStage::off();
-        // One block is waiting for its second half.
-        assert!(
-            chain
-                .process(&mut tone(0, 0.3), 0, &mut echo)
-                .packet
-                .is_none()
-        );
-        chain.set_muted(true);
-        assert!(chain.muted());
-        for index in 1..10 {
-            let outcome = chain.process(&mut tone(index, 0.3), index * 480, &mut echo);
-            assert_eq!(outcome.level, InputLevel::SILENT);
-            assert!(!outcome.transmitting);
-            assert!(outcome.packet.is_none());
-        }
-        chain.set_muted(false);
-        // A whole new frame is needed: the block from before is gone.
-        assert!(
-            chain
-                .process(&mut tone(10, 0.3), 4800, &mut echo)
-                .packet
-                .is_none()
-        );
-        let outcome = chain.process(&mut tone(11, 0.3), 5280, &mut echo);
-        let packet = outcome.packet.expect("a packet");
-        assert_eq!(packet.header.seq, 0);
-        assert_eq!(packet.header.timestamp, 4800);
-    }
-
-    #[test]
-    fn samples_that_are_not_numbers_become_silence() {
-        let mut chain = CaptureChain::new(TRACK).expect("encoder");
-        chain.gate_mut().set_enabled(false);
-        let mut echo = EchoStage::off();
-        let mut packets = 0;
-        for index in 0..20 {
-            let mut block = tone(index, 0.3);
-            block[7] = f32::NAN;
-            block[100] = f32::INFINITY;
-            let outcome = chain.process(&mut block, index * 480, &mut echo);
-            assert!(outcome.level.rms.is_finite());
-            assert!(block.iter().all(|sample| sample.is_finite()));
-            packets += usize::from(outcome.packet.is_some());
-        }
-        assert_eq!(packets, 10);
-        assert_eq!(chain.stats().bad_samples, 40);
-        assert_eq!(chain.stats().encode_errors, 0);
-    }
-
-    #[test]
-    fn the_packets_decode_to_the_signal() {
-        let mut chain = plain_chain();
-        let mut decoder = Decoder::new(ChannelLayout::Mono).expect("decoder");
-        let mut echo = EchoStage::off();
-        let mut pcm = [0.0_f32; OPUS_FRAME_SIZE];
-        let mut energy = 0.0_f64;
-        for index in 0..100 {
-            let mut block = tone(index, 0.3);
-            let outcome = chain.process(&mut block, index * 480, &mut echo);
-            assert!(outcome.transmitting);
-            assert_eq!(outcome.speech_probability, None);
-            if let Some(packet) = outcome.packet {
-                decoder.decode(packet.payload, &mut pcm).expect("decode");
-                if index >= 20 {
-                    energy += pcm
-                        .iter()
-                        .map(|&s| f64::from(s) * f64::from(s))
-                        .sum::<f64>();
-                }
-            }
-        }
-        // 40 frames of a sine of amplitude 0.3: 0.045 per sample.
-        let expected = 40.0 * 960.0 * 0.045;
-        assert!(
-            (energy / expected - 1.0).abs() < 0.25,
-            "energy {energy}, expected about {expected}"
-        );
-    }
-
-    #[test]
-    fn suppression_reports_a_speech_probability() {
-        let mut chain = CaptureChain::new(TRACK).expect("encoder");
-        let mut echo = EchoStage::off();
-        let outcome = chain.process(&mut tone(0, 0.3), 0, &mut echo);
-        let probability = outcome.speech_probability.expect("suppression is on");
-        assert!((0.0..=1.0).contains(&probability));
-    }
-
-    #[test]
-    fn the_input_gain_scales_the_microphone_and_stays_within_full_scale() {
-        let mut chain = plain_chain();
-        chain.gate_mut().set_enabled(false);
-        let mut echo = EchoStage::off();
-        let plain = chain.process(&mut tone(0, 0.1), 0, &mut echo).level.rms;
-        chain.set_input_gain(2.0);
-        assert_eq!(chain.input_gain(), 2.0);
-        let mut block = tone(1, 0.1);
-        let doubled = chain.process(&mut block, 480, &mut echo).level.rms;
-        assert!(
-            (doubled / plain - 2.0).abs() < 0.01,
-            "{doubled} against {plain}"
-        );
-        // Far too much gain: clipped, not beyond full scale.
-        chain.set_input_gain(100.0);
-        let mut block = tone(2, 0.3);
-        chain.process(&mut block, 960, &mut echo);
-        assert!(block.iter().all(|sample| sample.abs() <= 1.0));
-        // Nonsense is ignored.
-        chain.set_input_gain(f32::NAN);
-        chain.set_input_gain(-1.0);
-        chain.set_input_gain(f32::INFINITY);
-        assert_eq!(chain.input_gain(), 100.0);
-    }
-
-    /// Doubles the microphone and remembers the level it was given.
-    struct Doubler(std::sync::Arc<std::sync::Mutex<Vec<f32>>>);
-
-    impl EchoCanceller for Doubler {
-        fn analyze_far_end(&mut self, _stereo: &[f32; FAR_END_BLOCK]) {}
-
-        fn process_capture(&mut self, block: &mut [f32; FRAME_SIZE]) {
-            self.0.lock().expect("levels").push(rms(block));
-            for sample in block.iter_mut() {
-                *sample *= 2.0;
-            }
-        }
-
-        fn reset(&mut self) {}
-    }
-
-    #[test]
-    fn the_canceller_sits_between_the_input_gain_and_everything_else() {
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut echo = EchoStage::with(Box::new(Doubler(std::sync::Arc::clone(&seen))));
-        let mut chain = plain_chain();
-        chain.gate_mut().set_enabled(false);
-        chain.set_input_gain(0.5);
-        let raw = rms(&tone(0, 0.2));
-        let outcome = chain.process(&mut tone(0, 0.2), 0, &mut echo);
-        // The canceller saw the microphone after the input gain, and the
-        // meter saw what the canceller made of it.
-        let given = seen.lock().expect("levels")[0];
-        assert!((given / raw - 0.5).abs() < 0.001, "{given} against {raw}");
-        assert!((outcome.level.rms / raw - 1.0).abs() < 0.001);
-
-        // Muted: the canceller still sees every block, and nothing else
-        // runs.
-        chain.set_muted(true);
-        for index in 1..5 {
-            let outcome = chain.process(&mut tone(index, 0.2), index * 480, &mut echo);
-            assert_eq!(outcome.level, InputLevel::SILENT);
-        }
-        assert_eq!(seen.lock().expect("levels").len(), 5);
-    }
-
-    #[test]
-    fn automatic_gain_brings_a_quiet_microphone_to_the_target_and_the_gate_sees_it() {
-        let mut chain = plain_chain();
-        let mut echo = EchoStage::off();
-        // Off: a tone at -46 dB stays below the default threshold of
-        // -34 dB, and nothing is sent.
-        let quiet = 0.007;
-        let mut sent = 0;
-        for index in 0..100 {
-            let outcome = chain.process(&mut tone(index, quiet), index * 480, &mut echo);
-            assert_eq!(outcome.gain_db, None);
-            sent += usize::from(outcome.packet.is_some());
-        }
-        assert_eq!(sent, 0);
-        assert_eq!(chain.automatic_gain_db(), None);
-
-        // On, with words and pauses so that the stage (which judges by
-        // level here: suppression is off) knows the voice from the floor.
-        chain.set_automatic_gain(true);
-        assert!(chain.automatic_gain());
-        let mut last_word_level = 0.0;
-        let mut sent = 0;
-        for index in 100..1_100 {
-            let word = index % 50 < 30;
-            let amplitude = if word { quiet } else { 0.000_05 };
-            let outcome = chain.process(&mut tone(index, amplitude), index * 480, &mut echo);
-            assert!(outcome.gain_db.is_some());
-            if word {
-                last_word_level = outcome.level.rms;
-            }
-            sent += usize::from(outcome.packet.is_some());
-        }
-        let level_db = 20.0 * last_word_level.log10();
-        assert!(
-            (level_db - AGC_TARGET_DBFS).abs() < 1.0,
-            "the words are at {level_db} dB"
-        );
-        let gain = chain.automatic_gain_db().expect("it is on");
-        assert!((gain - 23.1).abs() < 1.0, "{gain} dB");
-        // The gate opened for them.
-        assert!(sent > 300, "{sent} packets");
-
-        // Off again: the microphone is as it was.
-        chain.set_automatic_gain(false);
-        let outcome = chain.process(&mut tone(1_100, quiet), 0, &mut echo);
-        let untouched = rms(&tone(1_100, quiet));
-        assert!((outcome.level.rms / untouched - 1.0).abs() < 0.001);
-    }
-}
+mod tests;

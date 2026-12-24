@@ -358,6 +358,7 @@ pub fn sources(parties: Vec<(u64, &str, Option<PartyData>)>) -> Sources {
         // Without one the voice follows the party in front: a test that
         // has rooms in two parties says which has it.
         microphone: None,
+        on_the_way: None,
         audio: super::source::AudioData::silent(),
         reach: BTreeMap::new(),
         kept: None,
