@@ -832,12 +832,7 @@ impl Inner {
             return;
         };
         let volume = facts::cue_volume(app.sounds, app.sound_volume);
-        let wanted = NotifyFor {
-            mentions: app.is_on(AppSwitch::NotifyMentions),
-            room_joins: app.is_on(AppSwitch::NotifyRoomJoins),
-            streams: app.is_on(AppSwitch::NotifyStreams),
-            do_not_disturb: app.do_not_disturb,
-        };
+        let wanted = NotifyFor::of(&app);
         let in_front = self.window.is_in_front();
         for happening in happenings {
             if let (Some(volume), Some(cue)) = (volume, facts::cue(happening, wanted)) {
@@ -1097,9 +1092,9 @@ impl Shell {
                 // Called on the blocking pool: a dialog may stay open.
                 let dialogs = Arc::clone(&inner.dialogs);
                 Arc::new(move |request: &FileRequest| match request {
-                    FileRequest::Attach => dialogs.open_attachments(),
+                    FileRequest::Attach { .. } => dialogs.open_attachments(),
                     FileRequest::Picture => dialogs.open_picture().into_iter().collect(),
-                    FileRequest::Save { name } => dialogs.save_download(name).into_iter().collect(),
+                    FileRequest::Save { name, .. } => Vec::from_iter(dialogs.save_download(name)),
                 })
             }),
             full_screen: Some({

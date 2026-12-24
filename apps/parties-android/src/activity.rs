@@ -7,24 +7,35 @@
 //! and `android_main` returns, which the main thread of Java waits for. Java
 //! ends the process then.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock};
 
-use jni::objects::JClass;
+use jni::errors::Error as JniError;
+use jni::objects::{JClass, JObjectArray, JString};
 use jni::sys::jboolean;
-use jni::{EnvUnowned, jni_sig, jni_str};
+use jni::{EnvUnowned, Outcome, jni_sig, jni_str};
 use parties_audio::device::aaudio_backend::AaudioBackend;
 use parties_core::audio::AudioHost;
 use parties_encdec::{Registry, RegistryError};
 use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
-use parties_ui::window::{self, AndroidApp, Form, StartOptions};
+use parties_ui::window::{self, AndroidApp, Clipboard, Form, StartOptions};
 
 use crate::call_audio::PhoneCallAudio;
 use crate::call_notification::CallNotification;
-use crate::client::{Client, Displays, StartError};
+use crate::choices::{Answer, Choices};
+use crate::client::{Client, Displays, Services, StartError};
+use crate::clipboard::Texts;
+use crate::files::Access;
 use crate::java::{Activity, JavaError, with_java};
+use crate::keys::Keys;
+use crate::links::Links;
 use crate::orders::{Attention, Line, Order};
+use crate::phone_clipboard::PhoneClipboard;
+use crate::phone_files::PhoneFiles;
+use crate::phone_notices::PhoneNotices;
 use crate::phone_screen::PhoneScreen;
+use crate::phone_zone::PhoneZone;
+use crate::zone::Zone;
 use crate::{logging, phone_video, video_codecs};
 
 /// Whether this process had its window. winit makes one event loop in a
@@ -35,6 +46,22 @@ static WINDOW_OPENED: AtomicBool = AtomicBool::new(false);
 
 /// What Java tells the client of this process.
 static LINE: Line = Line::new();
+
+/// The links the system opened the application with, from before there is a
+/// client on.
+static LINKS: LazyLock<Arc<Links>> = LazyLock::new(Arc::default);
+
+/// The files the user is asked for.
+static CHOICES: LazyLock<Arc<Choices>> = LazyLock::new(Arc::default);
+
+/// The keys that are pressed with Ctrl.
+static KEYS: LazyLock<Keys> = LazyLock::new(Keys::default);
+
+/// The time zone, once there is a client that shows times.
+static ZONE: OnceLock<Arc<Zone>> = OnceLock::new();
+
+/// The directory of the copies of chosen files, in the cache.
+const COPIES: &str = "chosen";
 
 /// Why there is no window.
 #[derive(Debug, thiserror::Error)]
@@ -107,6 +134,84 @@ extern "system" fn Java_app_parties_client_MainActivity_windowSeen(
     LINE.attend(Attention::of(shown, focused));
 }
 
+/// `MainActivity.linkOpened`: the system opened the application with a link. On
+/// the main thread of Java, which does not wait for what comes of it.
+#[expect(
+    unsafe_code,
+    reason = "Java finds it by this name, which no other library of the package exports"
+)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_parties_client_MainActivity_linkOpened<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    link: JString<'local>,
+) {
+    let link = env.with_env(|env| link.try_to_string(env)).into_outcome();
+    if let Outcome::Ok(link) = link {
+        LINKS.arrived(&link);
+    }
+}
+
+/// `MainActivity.keyWithControl`: a key that types something was pressed with
+/// Ctrl. On the main thread of Java, which does not wait for what comes of it.
+#[expect(
+    unsafe_code,
+    reason = "Java finds it by this name, which no other library of the package exports"
+)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_parties_client_MainActivity_keyWithControl(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    types: i32,
+    key: i32,
+    shift: jboolean,
+) {
+    KEYS.pressed(types, key, shift);
+}
+
+/// `Zone.changed`: the phone has another time zone. On the main thread of
+/// Java.
+#[expect(
+    unsafe_code,
+    reason = "Java finds it by this name, which no other library of the package exports"
+)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_parties_client_Zone_changed(_env: EnvUnowned<'_>, _class: JClass<'_>) {
+    if let Some(zone) = ZONE.get() {
+        zone.changed();
+    }
+}
+
+/// `Files.chosen`: what the user chose under this number, or null where the
+/// system could not ask them. On the main thread of Java.
+#[expect(
+    unsafe_code,
+    reason = "Java finds it by this name, which no other library of the package exports"
+)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_parties_client_Files_chosen<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    number: i32,
+    addresses: JObjectArray<'local, JString<'local>>,
+) {
+    let read = env.with_env(|env| -> Result<Answer, JniError> {
+        if addresses.is_null() {
+            return Ok(None);
+        }
+        (0..addresses.len(env)?)
+            .map(|index| addresses.get_element(env, index)?.try_to_string(env))
+            .collect::<Result<_, _>>()
+            .map(Some)
+    });
+    // Whoever waits gets an answer whatever Java handed over.
+    let answer = match read.into_outcome() {
+        Outcome::Ok(answer) => answer,
+        _ => None,
+    };
+    CHOICES.answer(number, answer);
+}
+
 /// `MainActivity.activityEnds`: the system destroys the activity, and waits
 /// for `android_main` next. On the main thread of Java.
 #[expect(
@@ -118,6 +223,7 @@ extern "system" fn Java_app_parties_client_MainActivity_activityEnds(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) {
+    CHOICES.end();
     LINE.end();
 }
 
@@ -151,22 +257,45 @@ fn run(app: AndroidApp) -> Result<(), ActivityError> {
     let activity = Activity::of(&app)?;
     let call = PhoneCallAudio::of(&activity)?;
     let sound = Arc::new(move || AudioHost::devices(AaudioBackend::new(call.clone())));
+    let screen = Arc::new(PhoneScreen(activity.clone()));
     let displays = Displays {
         call: Arc::new(CallNotification(activity.clone())),
-        screen: Arc::new(PhoneScreen(activity.clone())),
+        screen: screen.clone(),
+        notices: Arc::new(PhoneNotices(activity.clone())),
+        secrets: screen,
+    };
+    let clipboard: Arc<dyn Clipboard> = Arc::new(Texts(PhoneClipboard::of(&activity)?));
+    let files = PhoneFiles::of(&activity)?;
+    let zone = Arc::new(Zone::new(Arc::new(PhoneZone::of(&activity)?)));
+    let services = Services {
+        clipboard: Some(Arc::clone(&clipboard)),
+        files: Some(Access {
+            copies: files.cache()?.join(COPIES),
+            phone: Arc::new(files),
+            choices: Arc::clone(&CHOICES),
+        }),
+        links: Arc::clone(&LINKS),
+        zone: Some(Arc::clone(ZONE.get_or_init(|| zone))),
     };
     let video = phone_video::host(Registry::with_builtin(), {
         let activity = activity.clone();
         move || video_codecs::of_phone(&activity)
     })?;
-    let client = Client::start(&data, keystore, sound, video, displays)?;
+    let client = Client::start(&data, keystore, sound, video, displays, services)?;
     LINE.answer(client.orders(), client.attention());
     if !LINE.has_ended() {
         WINDOW_OPENED.store(true, Ordering::Release);
         let options = StartOptions {
             form: Form::Phone,
             on_back: Some(Arc::new(move || to_background(&activity))),
-            on_start: Some(Box::new(|host| LINE.window_opens(move || host.close()))),
+            on_start: Some(Box::new(|host| {
+                let (wakes, edits) = (host.clone(), host.clone());
+                KEYS.window_opens(move |command| edits.edit(command));
+                LINKS.window_opens(move || wakes.wake());
+                LINE.window_opens(move || host.close());
+            })),
+            on_wake: Some(Arc::new(client.opens_links())),
+            clipboard: Some(clipboard),
             ..StartOptions::default()
         };
         window::run_in(app, client.model(), options);

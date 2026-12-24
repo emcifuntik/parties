@@ -47,6 +47,8 @@ use lurq::{
 };
 
 pub use self::{
+    clipboard::Clipboard,
+    edit::{EditCommand, shortcut},
     form::{Form, app, frameless},
     gpu_memory::{
         GPU_MEMORY_INTERVAL, GpuAllocations, GpuMemory, MAX_GPU_MEMORY_KINDS, OnGpuMemory,
@@ -66,6 +68,8 @@ use crate::{
     theme::metrics::{WINDOW_HEIGHT, WINDOW_WIDTH},
 };
 
+mod clipboard;
+mod edit;
 mod form;
 mod gpu_memory;
 mod menu;
@@ -278,6 +282,8 @@ pub struct StartOptions {
     /// Keeps the window of a popped-out stream in the proportions of its
     /// picture while an edge is dragged. Without it nothing does.
     pub hold_shape: Option<HoldShape>,
+    /// The clipboard of the text fields; the toolkit's own when `None`.
+    pub clipboard: Option<Arc<dyn Clipboard>>,
     /// Serve lurq's MCP endpoint with the tools of [`crate::mcp`], for a
     /// test that drives the window. Without it nothing listens.
     #[cfg(feature = "mcp")]
@@ -522,6 +528,9 @@ pub fn run_in(activity: AndroidApp, model: ShellModel, options: StartOptions) {
 /// system it is what a test looks at.
 pub fn mounted(model: &ShellModel, options: &StartOptions) -> (App, Tree, Option<Host>) {
     let mut app = options.form.app();
+    if let Some(clipboard) = &options.clipboard {
+        clipboard::install(&app, clipboard);
+    }
     let mut tree = tree_with(options.on_gpu_memory.clone());
     let slot = HostSlot::default();
     tree.mount_root::<Hosted>(

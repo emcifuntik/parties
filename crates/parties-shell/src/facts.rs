@@ -60,6 +60,7 @@ use parties_audio::sounds::Cue;
 use parties_core::{SessionState, ShareKind, SharePhase};
 use parties_proto::v2::TrackKind;
 use parties_ui::l10n::APP;
+use parties_ui::model::{AppSettings, AppSwitch};
 
 use crate::l10n::msg;
 
@@ -200,6 +201,8 @@ pub enum Happening {
     LeftRoom,
     /// Others came into the user's room.
     OthersJoined {
+        /// The session with the party, by the engine's id.
+        session: u32,
         /// The party.
         party: String,
         /// The room.
@@ -217,6 +220,8 @@ pub enum Happening {
     ShareLive,
     /// Others in the user's room started to share a screen or a camera.
     StreamsStarted {
+        /// The session with the party, by the engine's id.
+        session: u32,
         /// The party.
         party: String,
         /// The room.
@@ -226,6 +231,8 @@ pub enum Happening {
     },
     /// Messages mentioned the user.
     Mentioned {
+        /// The session with the party, by the engine's id.
+        session: u32,
         /// The party.
         party: String,
         /// The channels they were written in, by name.
@@ -264,6 +271,7 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
                     .collect();
                 if !came.is_empty() {
                     happened.push(Happening::OthersJoined {
+                        session: id,
                         party: new.party.clone(),
                         room: now.name.clone(),
                         names: came,
@@ -284,6 +292,7 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
                     .collect();
                 if !live.is_empty() {
                     happened.push(Happening::StreamsStarted {
+                        session: id,
                         party: new.party.clone(),
                         room: now.name.clone(),
                         names: live,
@@ -316,6 +325,7 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
                 .collect();
             if !mentioned.is_empty() {
                 happened.push(Happening::Mentioned {
+                    session: id,
                     party: new.party.clone(),
                     channels: mentioned,
                 });
@@ -374,6 +384,19 @@ pub struct NotifyFor {
     pub do_not_disturb: bool,
 }
 
+impl NotifyFor {
+    /// What the App page of the settings says, as the window holds it.
+    #[must_use]
+    pub fn of(app: &AppSettings) -> Self {
+        Self {
+            mentions: app.is_on(AppSwitch::NotifyMentions),
+            room_joins: app.is_on(AppSwitch::NotifyRoomJoins),
+            streams: app.is_on(AppSwitch::NotifyStreams),
+            do_not_disturb: app.do_not_disturb,
+        }
+    }
+}
+
 /// A notification of the system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
@@ -415,7 +438,9 @@ pub fn notification(
         return None;
     }
     let (party, body) = match happening {
-        Happening::OthersJoined { party, room, names } if wanted.room_joins => (
+        Happening::OthersJoined {
+            party, room, names, ..
+        } if wanted.room_joins => (
             party,
             about(
                 names,
@@ -425,7 +450,9 @@ pub fn notification(
                 |name, others| msg::notify_joined_more(name, others, room),
             ),
         ),
-        Happening::StreamsStarted { party, room, names } if wanted.streams => (
+        Happening::StreamsStarted {
+            party, room, names, ..
+        } if wanted.streams => (
             party,
             about(
                 names,
@@ -435,7 +462,9 @@ pub fn notification(
                 |name, others| msg::notify_live_more(name, others, room),
             ),
         ),
-        Happening::Mentioned { party, channels } if wanted.mentions => (
+        Happening::Mentioned {
+            party, channels, ..
+        } if wanted.mentions => (
             party,
             about(
                 channels,

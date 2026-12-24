@@ -4,6 +4,16 @@
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
+/// A secret in the window that lets whoever sees it be the user, or into a
+/// party ([`ShellModel::secret_on_show`](crate::ShellModel::secret_on_show)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretOnShow {
+    /// The words of a recovery phrase, or the field they are typed into.
+    RecoveryPhrase,
+    /// A join code that was just made.
+    JoinCode,
+}
+
 /// A value whose `Debug` output says that there is one and nothing else.
 ///
 /// The state, the effects and the outcomes are printed whole: by a failed

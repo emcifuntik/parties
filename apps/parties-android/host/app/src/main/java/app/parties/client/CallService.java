@@ -238,16 +238,17 @@ public final class CallService extends Service {
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setShowWhen(false)
-        .setContentIntent(openWindow());
+        .setContentIntent(openWindow(this));
   }
 
-  private PendingIntent openWindow() {
+  /** What a tap on a notification does. */
+  static PendingIntent openWindow(Context context) {
     // As the launcher does it, which brings the one window there is to the front.
-    Intent intent = new Intent(this, MainActivity.class)
+    Intent intent = new Intent(context, MainActivity.class)
         .setAction(Intent.ACTION_MAIN)
         .addCategory(Intent.CATEGORY_LAUNCHER)
         .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+    return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE);
   }
 
   private PendingIntent press(int button) {

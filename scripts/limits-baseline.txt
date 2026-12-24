@@ -5,7 +5,7 @@
 1365 0 apps/parties-desktop/src/os/windows/win32.rs
 755 0 apps/parties-desktop/src/os/windows/win32/webauthn.rs
 746 0 apps/parties-desktop/src/services.rs
-1452 0 apps/parties-desktop/src/shell.rs
+1447 0 apps/parties-desktop/src/shell.rs
 863 0 apps/parties-desktop/tests/wiring.rs
 700 1 apps/parties-e2e/src/audit.rs
 1337 0 apps/parties-e2e/src/client.rs
@@ -79,7 +79,7 @@
 1342 0 crates/parties-core/src/session/media.rs
 1191 0 crates/parties-core/src/session/mod.rs
 2006 0 crates/parties-core/src/session/task.rs
-995 0 crates/parties-core/src/session/transfers.rs
+956 0 crates/parties-core/src/session/transfers.rs
 3489 0 crates/parties-core/src/session/video.rs
 1057 0 crates/parties-core/src/state/apply.rs
 811 0 crates/parties-core/src/transfer/worker.rs
@@ -217,10 +217,10 @@
 885 0 crates/parties-ui/src/fixtures/core/admin.rs
 1251 3 crates/parties-ui/src/fixtures/mod.rs
 607 0 crates/parties-ui/src/fixtures/party_admin.rs
-4528 0 crates/parties-ui/src/live/driver.rs
+4471 0 crates/parties-ui/src/live/driver.rs
 791 0 crates/parties-ui/src/live/effect.rs
 711 0 crates/parties-ui/src/live/lists.rs
-1193 0 crates/parties-ui/src/live/mod.rs
+1177 0 crates/parties-ui/src/live/mod.rs
 1023 0 crates/parties-ui/src/live/project/admin.rs
 1059 0 crates/parties-ui/src/live/project/diagnostics_tests.rs
 1504 0 crates/parties-ui/src/live/project/diagnostics.rs

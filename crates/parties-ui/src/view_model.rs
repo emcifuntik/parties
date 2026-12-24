@@ -436,8 +436,7 @@ struct Inner {
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
     stream_pictures: stream_surfaces::StreamPictures,
-    /// Whether a command that copies a text does it
-    /// ([`ShellModel::copies_texts`]).
+    /// See [`ShellModel::copies_texts`].
     copies_texts: Signal<bool>,
 }
 
@@ -2303,6 +2302,7 @@ impl ShellModel {
 mod changed;
 mod first_run;
 mod platform;
+mod secret_on_show;
 mod share_pictures;
 mod stream_surfaces;
 mod updates;

@@ -730,6 +730,7 @@ pub mod diagnostics;
 mod driver;
 pub mod effect;
 mod error;
+mod files;
 pub mod limits;
 pub mod lists;
 pub mod picture;
@@ -744,8 +745,8 @@ pub mod text;
 pub mod updates;
 pub mod video;
 pub mod view;
+mod zone;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use lurq::core::effect::Effect as Watch;
@@ -758,6 +759,7 @@ use self::driver::Shared;
 pub use self::driver::ThumbnailCounters;
 pub use self::effect::{Effect, Outcome};
 pub use self::error::LiveError;
+pub use self::files::{ChooseFiles, FileRequest, files_left_out};
 use self::limits::{EFFECT_QUEUE_CAPACITY, MAX_EFFECTS_IN_FLIGHT, STOP_POLL};
 pub use self::project::project;
 pub use self::route::{route, settle};
@@ -797,24 +799,6 @@ pub type FullScreen = Arc<dyn Fn(bool) + Send + Sync>;
 /// Is shown every command of the user before it is routed, on the thread
 /// it was sent from (the window's). It changes nothing of the command.
 pub type Observer = Arc<dyn Fn(&Command) + Send + Sync>;
-
-/// What the core asks the shell's file dialogs for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FileRequest {
-    /// Files to attach to the message being written: any number.
-    Attach,
-    /// One picture, to become the user's profile picture.
-    Picture,
-    /// Where to save a file of a message. `name` is the name the file has
-    /// in the party: text of another member, a suggestion for the dialog
-    /// to show and nothing to build a path from.
-    Save { name: String },
-}
-
-/// Asks the user for files, as a file dialog does, and returns the paths
-/// they chose: none when they chose nothing. It is called on a thread that
-/// may block for as long as the dialog is open.
-pub type ChooseFiles = Arc<dyn Fn(&FileRequest) -> Vec<PathBuf> + Send + Sync>;
 
 /// How a live core is set up.
 #[derive(Clone, Default)]

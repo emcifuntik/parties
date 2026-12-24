@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use common::{STEP, join, server, shows, signed_in, started, tempdir};
 use parties_android::call::CallNotice;
 use parties_android::call_watch::CallDisplay;
+use parties_android::client::Services;
 use parties_android::orders::Order;
 use parties_ui::Command;
 use parties_ui::commands::AdminCommand;
@@ -66,7 +67,7 @@ fn the_phone_follows_the_room_and_its_buttons_act_on_it() {
     let (data, server_data) = (tempdir(), tempdir());
     let (server, link) = server(&runtime, server_data.path(), 200);
     let phone = Arc::new(Phone::default());
-    let client = signed_in(data.path(), phone.clone(), &link);
+    let client = signed_in(data.path(), phone.clone(), Services::default(), &link);
     let press = |order| client.orders().try_send(order).expect("it is heard");
 
     let state = client.model().snapshot();
@@ -118,7 +119,7 @@ fn leave_the_moment_the_server_is_back_ends_the_call_for_good() {
     let (server, link) = server(&runtime, server_data.path(), 200);
     let port = server.local_addrs()[0].port();
     let phone = Arc::new(Phone::default());
-    let client = signed_in(data.path(), phone.clone(), &link);
+    let client = signed_in(data.path(), phone.clone(), Services::default(), &link);
     let state = client.model().snapshot();
     let room = &state.voice_rooms[0];
     let (name, party) = (room.name.as_str(), state.party.name.as_str());
@@ -158,7 +159,7 @@ fn from_a_room_of_one_party_into_one_of_another_the_call_goes_on() {
     let (server_a, link_a) = server(&runtime, data_a.path(), 200);
     let (server_b, link_b) = server(&runtime, data_b.path(), 201);
     let phone = Arc::new(Phone::default());
-    let client = signed_in(data.path(), phone.clone(), &link_a);
+    let client = signed_in(data.path(), phone.clone(), Services::default(), &link_a);
     let model = client.model();
 
     // The user owns both, and gives the first a name of its own.
@@ -215,7 +216,7 @@ fn two_presses_of_mute_at_once_mute() {
     let (data, server_data) = (tempdir(), tempdir());
     let (server, link) = server(&runtime, server_data.path(), 200);
     let phone = Arc::new(Phone::default());
-    let client = signed_in(data.path(), phone.clone(), &link);
+    let client = signed_in(data.path(), phone.clone(), Services::default(), &link);
     let state = client.model().snapshot();
     let room = &state.voice_rooms[0];
     let party = state.party.name.as_str();

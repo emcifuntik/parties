@@ -200,7 +200,10 @@ somebody looks. What the documents left open and the crate settles:
   downloads run at once in a session; the rest queue. A download is written
   to the caller's path with `.part` appended and renamed once it is whole
   and has the hash of its attachment; a partial file is continued by a
-  later attempt. Uploads that no message was sent with are cancelled when
+  later attempt at the same path. The row of a download has that path
+  (`Transfer::path`), so when the user tries a failed one again the shell is
+  told where it was to go (`FileRequest::Save`): a shell without a dialog
+  gives the same path. Uploads that no message was sent with are cancelled when
   their chat closes.
 - **Pictures** are kept in memory, 16 MiB for the whole engine, least
   recently used first out, and behind that on disk (the next but one
@@ -2143,7 +2146,14 @@ What the platform under the window can do is no part of the state. Whether a
 copied text reaches a clipboard is `ShellModel::copies_texts`: the live core
 sets it once, from whether the shell gave it one (`LiveOptions::clipboard`),
 and a view asks nothing else before it offers what is of use only once
-copied.
+copied. Cut, copy and paste in a field are lurq's, on the clipboard of the
+system; where lurq has none, as on Android, the shell hands the window one
+(`StartOptions::clipboard`).
+
+Whether the window shows a secret now, a recovery phrase or a join code, is
+one question to the model, `ShellModel::secret_on_show`. A phone keeps
+pictures of the window from being taken by its answer
+([20](20-android-client.md) section 4).
 
 The typography contract in `AGENTS.md` (semantic roles, two font families,
 Inter as primary) carries over unchanged in intent.

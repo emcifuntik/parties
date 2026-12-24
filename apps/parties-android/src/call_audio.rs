@@ -1,17 +1,13 @@
 //! The bridge to `CallAudio.java`, which has Android's `AudioManager` and
 //! the permission for the microphone.
 
-use std::sync::Arc;
-
-use jni::objects::JObject;
-use jni::refs::Global;
 use jni::{JValue, jni_sig, jni_str};
 use parties_audio::device::DeviceError;
 use parties_audio::device::call::{
     CallAudio, CallDevice, CallDevices, CallState, MicrophoneAccess,
 };
 
-use crate::java::{Activity, JavaError, text_lines, with_java};
+use crate::java::{Activity, JavaError, Object, text_lines, with_java};
 use crate::{call_devices, call_state};
 
 /// What `CallAudio.microphone` answers when it is allowed, and when the
@@ -21,7 +17,7 @@ const BEING_ASKED: i32 = 1;
 
 /// The object of `CallAudio.java` that belongs to the activity.
 #[derive(Clone)]
-pub struct PhoneCallAudio(Arc<Global<JObject<'static>>>);
+pub struct PhoneCallAudio(Object);
 
 impl PhoneCallAudio {
     /// The one of this activity.
@@ -30,18 +26,12 @@ impl PhoneCallAudio {
     ///
     /// Java is not there or refused.
     pub fn of(activity: &Activity) -> Result<Self, JavaError> {
-        with_java(|env| {
-            let object = env
-                .call_method(
-                    activity.object(),
-                    jni_str!("callAudio"),
-                    jni_sig!("()Lapp/parties/client/CallAudio;"),
-                    &[],
-                )?
-                .l()?;
-            env.new_global_ref(object)
-        })
-        .map(|object| Self(Arc::new(object)))
+        activity
+            .owned(
+                jni_str!("callAudio"),
+                jni_sig!("()Lapp/parties/client/CallAudio;"),
+            )
+            .map(Self)
     }
 }
 

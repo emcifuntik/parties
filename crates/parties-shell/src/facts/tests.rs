@@ -110,6 +110,7 @@ fn others_coming_and_going_are_one_sound_each_however_many() {
     assert_eq!(
         changes(&alone, &two),
         [Happening::OthersJoined {
+            session: 1,
             party: "Night Shift".to_owned(),
             room: "Room 5".to_owned(),
             names: vec!["Juno".to_owned(), "Ravi".to_owned()],
@@ -239,11 +240,13 @@ fn a_switch_gates_the_sound_it_names_and_do_not_disturb_those_of_others() {
 #[test]
 fn a_notification_needs_its_switch_and_a_window_that_is_not_in_front() {
     let joined = Happening::OthersJoined {
+        session: 1,
         party: "Night Shift".to_owned(),
         room: "Lobby".to_owned(),
         names: vec!["Mila".to_owned()],
     };
     let live = Happening::StreamsStarted {
+        session: 1,
         party: String::new(),
         room: "Lobby".to_owned(),
         names: vec!["Mila".to_owned(), "Juno".to_owned(), String::new()],
@@ -301,6 +304,7 @@ fn a_count_of_mentions_that_rose_is_a_mention() {
     let twice = one(mentioned(&[(7, "general", 2), (8, "clips", 1)]));
     let said = |channels: &[&str]| {
         vec![Happening::Mentioned {
+            session: 1,
             party: "Night Shift".to_owned(),
             channels: channels.iter().map(|name| (*name).to_owned()).collect(),
         }]
@@ -324,6 +328,7 @@ fn a_count_of_mentions_that_rose_is_a_mention() {
 #[test]
 fn a_mention_is_notified_when_its_switch_is_on() {
     let one_channel = Happening::Mentioned {
+        session: 1,
         party: "Night Shift".to_owned(),
         channels: vec!["general".to_owned()],
     };
@@ -350,6 +355,7 @@ fn a_mention_is_notified_when_its_switch_is_on() {
     // "a channel".
     let mentioned = |channels: &[&str]| {
         said(&Happening::Mentioned {
+            session: 1,
             party: String::new(),
             channels: owned(channels),
         })
@@ -369,6 +375,7 @@ fn a_mention_is_notified_when_its_switch_is_on() {
 fn people_are_named_or_counted() {
     let joined = |names: &[&str]| {
         said(&Happening::OthersJoined {
+            session: 1,
             party: String::new(),
             room: "Lobby".to_owned(),
             names: owned(names),
@@ -376,6 +383,7 @@ fn people_are_named_or_counted() {
     };
     let live = |names: &[&str]| {
         said(&Happening::StreamsStarted {
+            session: 1,
             party: String::new(),
             room: "Lobby".to_owned(),
             names: owned(names),
@@ -416,4 +424,65 @@ fn a_name_is_shortened() {
     let long = "x".repeat(500);
     assert_eq!(shown(&long).chars().count(), MAX_NAME_CHARS);
     assert_eq!(shown("Mila"), "Mila");
+}
+
+/// Each switch asks for its own kind, and the rest stays quiet.
+#[test]
+fn the_settings_ask_for_what_their_switches_say() {
+    let mut app = AppSettings {
+        switches: vec![AppSwitch::CloseToTray],
+        language: None,
+        notification_sound: String::new(),
+        sounds: true,
+        sound_volume: 100,
+        do_not_disturb: false,
+        version: String::new(),
+        build: String::new(),
+        updates: None,
+    };
+    assert_eq!(NotifyFor::of(&app), NotifyFor::default());
+    for (switch, wanted) in [
+        (
+            AppSwitch::NotifyMentions,
+            NotifyFor {
+                mentions: true,
+                ..NotifyFor::default()
+            },
+        ),
+        (
+            AppSwitch::NotifyRoomJoins,
+            NotifyFor {
+                room_joins: true,
+                ..NotifyFor::default()
+            },
+        ),
+        (
+            AppSwitch::NotifyStreams,
+            NotifyFor {
+                streams: true,
+                ..NotifyFor::default()
+            },
+        ),
+    ] {
+        app.set(switch, true);
+        assert_eq!(NotifyFor::of(&app), wanted, "{switch:?}");
+        app.set(switch, false);
+    }
+    app.do_not_disturb = true;
+    assert!(NotifyFor::of(&app).do_not_disturb);
+}
+
+/// Two parties can have one name: the session tells them apart.
+#[test]
+fn a_happening_names_the_session_it_was_in() {
+    let before = Facts::from([(4, session(None)), (9, session(None))]);
+    let after = Facts::from([(4, session(None)), (9, mentioned(&[(3, "general", 1)]))]);
+    assert_eq!(
+        changes(&before, &after),
+        [Happening::Mentioned {
+            session: 9,
+            party: "Night Shift".to_owned(),
+            channels: vec!["general".to_owned()],
+        }]
+    );
 }

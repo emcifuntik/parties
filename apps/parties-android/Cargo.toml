@@ -45,6 +45,9 @@ parties-encdec = { path = "../../crates/parties-encdec", features = ["software-a
 # The texts outside of the window (the notification of a call), and which
 # language is in use.
 parties-l10n = { path = "../../crates/parties-l10n" }
+# What the shells of all clients share: what is worth a notification, links
+# from outside, the names of files.
+parties-shell = { path = "../../crates/parties-shell" }
 # The client database and the keystore of the system.
 parties-store = { path = "../../crates/parties-store" }
 # What the client says about itself in the handshake.
@@ -75,6 +78,8 @@ parties-l10n-build = { path = "../../crates/parties-l10n-build" }
 parties-identity = { path = "../../crates/parties-identity", default-features = false }
 # A directory per test for the data of the client.
 tempfile = "3"
+# A clock that a test moves (`test-util`), for what is put off.
+tokio = { version = "1.44", default-features = false, features = ["test-util"] }
 
 # The test of a call runs the client against a real server in the same
 # process. On Android the tests are only linted, and the server is not built

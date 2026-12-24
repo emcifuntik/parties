@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parties_android::call_watch::CallDisplay;
-use parties_android::client::{Client, Displays};
+use parties_android::client::{Client, Displays, Services};
+use parties_android::notices::{Notice, NoticeDisplay};
 use parties_android::screen::{Screen, ScreenDisplay};
+use parties_android::secrets::{Secrecy, SecretDisplay};
 use parties_core::audio::AudioHost;
 use parties_core::video::VideoHost;
 use parties_identity::{Host, JoinCode, JoinLink, SigningKey};
@@ -31,6 +33,19 @@ impl ScreenDisplay for NoStream {
     fn set(&self, screen: Screen) {
         panic!("nobody watches a stream: {screen:?}");
     }
+}
+
+/// A phone that shows no notifications and lets pictures be taken.
+struct Heedless;
+
+impl NoticeDisplay for Heedless {
+    fn show(&self, _notice: &Notice) {}
+
+    fn clear(&self) {}
+}
+
+impl SecretDisplay for Heedless {
+    fn keep(&self, _secrecy: Secrecy) {}
 }
 
 /// A new server on the loopback interface with the key of `seed`, and the join
@@ -92,26 +107,46 @@ pub fn shows(client: &Client, what: &str, wanted: impl Fn(&ShellState) -> bool) 
 }
 
 /// A client with a new identity, signed in to the server of `link`.
-pub fn signed_in(data: &Path, call: Arc<dyn CallDisplay>, link: &str) -> Client {
-    let keystore = Arc::new(MemoryKeystore::new());
-    let (sound, video) = (Arc::new(AudioHost::silent), VideoHost::synthetic());
-    let displays = Displays {
+pub fn signed_in(
+    data: &Path,
+    call: Arc<dyn CallDisplay>,
+    services: Services,
+    link: &str,
+) -> Client {
+    let client = new_client(data, heedless(call), services);
+    create_identity(&client);
+    join(&client, link);
+    client
+}
+
+/// Displays that show nothing but the call.
+pub fn heedless(call: Arc<dyn CallDisplay>) -> Displays {
+    Displays {
         call,
         screen: Arc::new(NoStream),
-    };
-    let client = Client::start(data, keystore, sound, video, displays).expect("the client starts");
+        notices: Arc::new(Heedless),
+        secrets: Arc::new(Heedless),
+    }
+}
+
+/// A client on the empty directory `data`, which asks for an identity.
+pub fn new_client(data: &Path, displays: Displays, services: Services) -> Client {
+    let keystore = Arc::new(MemoryKeystore::new());
+    let (sound, video) = (Arc::new(AudioHost::silent), VideoHost::synthetic());
+    Client::start(data, keystore, sound, video, displays, services).expect("the client starts")
+}
+
+/// Goes through the first start.
+pub fn create_identity(client: &Client) {
     let model = client.model();
     model.onboarding_name_signal().set("Mila".to_owned());
     model.dispatch(Command::CreateIdentity);
-    shows(&client, "the recovery phrase", |state| {
+    shows(client, "the recovery phrase", |state| {
         matches!(state.onboarding, Some(Onboarding::Backup(_)))
     });
     model.dispatch(Command::SetPhraseWritten(true));
     model.dispatch(Command::FinishBackup);
-    shows(&client, "Home", |state| state.onboarding.is_none());
-
-    join(&client, link);
-    client
+    shows(client, "Home", |state| state.onboarding.is_none());
 }
 
 /// Joins the party of `link` and brings it to the front: what the window

@@ -101,14 +101,14 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-store` | rusqlite, keyring | Forbidden | |
 | `parties-core` | all client crates except UI | Forbidden | Headless-capable |
 | `parties-ui` | `parties-core`, lurq; beside the core, what the core's own interface names: `parties-store`, `parties-identity`, `parties-proto`, `parties-perm`, `parties-transport` (the reasons of a refusal only), tokio, `image` (the codecs lurq draws pictures with, to cut and encode the user's own picture) | Forbidden | Decision D-04. Everything but lurq and `parties-perm` is behind the feature `live`: without it the crate is the window on fixture data |
-| `parties-shell` | `parties-ui` (`live`, without its window), `parties-core`; `parties-audio`, `parties-store`, `parties-identity`, `parties-proto`, `parties-l10n`, tokio | Forbidden | The rules every shell needs and no system: which cue and which notification a change in a party is, the check of a link from outside and its wait for the end of the first run, the name a file is saved under. Calls into a system stay in the applications. `parties-desktop` uses it; `parties-android` and `parties-ios` are to |
+| `parties-shell` | `parties-ui` (`live`, without its window), `parties-core`; `parties-audio`, `parties-store`, `parties-identity`, `parties-proto`, `parties-l10n`, tokio | Forbidden | The rules every shell needs and no system: which cue and which notification a change in a party is, the check of a link from outside and its wait for the end of the first run, the name a file is saved under. Calls into a system stay in the applications. `parties-desktop` and `parties-android` use it; `parties-ios` is to |
 | `parties-l10n` | fluent-bundle, unic-langid | Forbidden | Shared by the window, the shells and the installer. Decision D-40 |
 | `parties-l10n-build` | fluent-syntax | Forbidden | A build dependency only; reads `l10n/` |
 | `parties-resources-build` | None | Forbidden | A build dependency; a test of each program reads the executable back with it. [11](11-quality-and-release.md) section 5.5 |
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer, the release command and Depot, the service the updates come from, which has a repository of its own ([17](17-depot.md)). Depends on no workspace crate. Decision D-17 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
-| `parties-android` | core, audio, store, transport, ui; jni; lurq from our fork | Denied; allowed for the name `android_main`, by which the activity finds the library, and for the activity's reference, which comes as a pointer (`call_audio.rs`) | Outside the workspace, with a lock file of its own: [20](20-android-client.md) section 4 |
+| `parties-android` | core, audio, store, transport, ui, shell; jni; lurq from our fork | Denied; allowed for the name `android_main`, by which the activity finds the library, and for the activity's reference, which comes as a pointer (`java.rs`) | Outside the workspace, with a lock file of its own: [20](20-android-client.md) section 4 |
 | `parties-fuzz`, `parties-load` | what they test | Allowed, used in one module each (an allocator that counts; processor time and memory of a process) | Not shipped. [11](11-quality-and-release.md) sections 2.1 and 9.1 |
 
 ```mermaid
@@ -132,9 +132,10 @@ graph TD
     core --> ui[parties-ui]
     ui --> shell[parties-shell]
     shell --> desktop[parties-desktop]
+    shell --> android[parties-android]
     ui --> desktop
     ui --> ios[parties-ios]
-    ui --> android[parties-android]
+    ui --> android
     server --> serverd[parties-serverd]
     core --> ctl[partiesctl]
     core --> testkit[parties-testkit]

@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use parties_android::call::CallNotice;
 use parties_android::call_watch::CallDisplay;
-use parties_android::client::{Client, Displays, SoundOfPhone, StartError};
+use parties_android::client::{Client, Displays, Services, SoundOfPhone, StartError};
+use parties_android::notices::{Notice, NoticeDisplay};
 use parties_android::screen::{Screen, ScreenDisplay};
+use parties_android::secrets::{Secrecy, SecretDisplay};
 use parties_core::audio::AudioHost;
 use parties_core::video::VideoHost;
 use parties_identity::PhraseV2;
@@ -19,7 +21,7 @@ fn silent() -> SoundOfPhone {
     Arc::new(AudioHost::silent)
 }
 
-/// A phone that is never told of a call or a stream: nobody enters a room here.
+/// A phone that is told of nothing: nobody has a party here.
 struct NoCall;
 
 impl CallDisplay for NoCall {
@@ -34,6 +36,20 @@ impl ScreenDisplay for NoCall {
     }
 }
 
+impl NoticeDisplay for NoCall {
+    fn show(&self, notice: &Notice) {
+        panic!("nothing happens: {notice:?}");
+    }
+
+    fn clear(&self) {}
+}
+
+impl SecretDisplay for NoCall {
+    fn keep(&self, secrecy: Secrecy) {
+        panic!("no secret is on show: {secrecy:?}");
+    }
+}
+
 fn start(data: &Path, keystore: Arc<dyn Keystore>) -> Result<Client, StartError> {
     Client::start(
         data,
@@ -43,7 +59,10 @@ fn start(data: &Path, keystore: Arc<dyn Keystore>) -> Result<Client, StartError>
         Displays {
             call: Arc::new(NoCall),
             screen: Arc::new(NoCall),
+            notices: Arc::new(NoCall),
+            secrets: Arc::new(NoCall),
         },
+        Services::default(),
     )
 }
 
@@ -54,7 +73,7 @@ fn a_start_makes_the_database_in_the_directory_it_is_given() {
     assert!(data.path().join(DATABASE_FILE_NAME).is_file());
     // Nobody has an identity here yet: the window asks for one.
     assert!(client.model().snapshot().onboarding.is_some());
-    // There is no way to the clipboard of the phone, and nothing offers one.
+    // This start was given no clipboard, and nothing offers one.
     assert!(!client.model().copies_texts());
     client.stop();
 }

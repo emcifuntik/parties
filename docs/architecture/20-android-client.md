@@ -9,8 +9,8 @@
 > ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone.
 > **Step 6, the phone layout, works in the emulator as far as its pages are built** ([spike 014](../spikes/014-android-phone-layout.md)).
 > **Step 7, watching, works in the emulator** with its pictures through memory ([spike 015](../spikes/015-android-hardware-decoding.md));
-> half an hour of it needs a phone. "Run"
-> is what was seen in the emulator of
+> half an hour of it needs a phone. **Step 8, files, clipboard, links and notifications, works in the emulator**
+> except for what section 4, "What the client asks of the system", names as not seen or not tried. "Run" is what was seen in the emulator of
 > Android 16, "checked" is the type checker alone,
 > "seen" is from our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
 
@@ -36,7 +36,7 @@
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
 | `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore, the sound and the decoders of the phone are connected; what is shared is the test pattern of the engine, and the layout offers no share. The interface sounds (`cues`) are not played |
 | `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
-| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need moves into `parties-shell` ([18](18-ios-client.md) section 2). The rules for notifications and links are there and not connected here yet |
+| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need moves into `parties-shell` ([18](18-ios-client.md) section 2). The rules for notifications, links and names of files are there, and the Android client uses them |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
 C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. All of it builds with NDK r30, for x86-64 and arm64. So
@@ -54,7 +54,8 @@ What lurq needs, from the trial and from its source:
 | Fallback fonts for each script and for emoji | A list as `ios_fallback.rs` is one |
 | Text input | Written in the trial in 214 lines; run. `GameActivity` keeps the text of the input and hands it over whole; the shell compares and applies it. On iOS the same task took 1816 lines. Not there: the underline of a word being composed, and the bar with "copy" and "paste" |
 | Emoji | Written in the trial in 350 lines; run. The system's font keeps them in a format lurq does not draw |
-| Clipboard, links, haptics, the settings of the system, files and photos | Not written; each is a call into Java |
+| Clipboard, links, files and photos | Not in lurq's shell. The client has them by itself, through Java (section 4); lurq takes the clipboard from it |
+| Haptics, the settings of the system | Not written; each is a call into Java |
 | The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. The patch is not carried: the Back key goes to the application, and where Android ends the activity we close the window ourselves and then end the process (section 4; run) |
 | Pictures of a hardware decoder without a copy | lurq shares textures by handle on Windows and Apple only (seen). Through memory it works on every system; an `AHardwareBuffer` in Vulkan comes after it |
 | Screen readers | Nothing in lurq for Android, as on iOS |
@@ -63,7 +64,7 @@ The choices:
 
 | Choice | Costs | Judgement |
 |---|---|---|
-| **An Android shell in lurq**, written by us, carried as a patch at first and offered upstream | About 700 lines so far, and 30 in winit; the clipboard, links, haptics and files are still to come. Every new lurq is tried by us until its author takes it | **Proposed.** One window for all systems, as `AGENTS.md` asks. The iOS shell shows that the toolkit allows for it |
+| **An Android shell in lurq**, written by us, carried as a patch at first and offered upstream | About 700 lines so far, and 30 in winit; haptics are still to come; the clipboard, links and files are in our client. Every new lurq is tried by us until its author takes it | **Proposed.** One window for all systems, as `AGENTS.md` asks. The iOS shell shows that the toolkit allows for it |
 | Ask lurq's author for Android and wait | Nothing of ours, and no date | Worth asking at once, beside the first |
 | A window in Kotlin on top of the engine | Every screen a second time, with its own faults, for one system. It breaks the rule of one UI layer | Not needed: steps 1 and 2 showed that lurq can do it |
 
@@ -88,12 +89,12 @@ winit.
 ```text
 apps/parties-android/
   src/        the library: `android_main`, PlatformServices of Android
-  host/       the Gradle project: manifest, activity, `CallAudio.java`, `CallService.java`, `Permissions.java`,
-              `VideoDecoders.java`
+  host/       the Gradle project: manifest, activity, `CallAudio.java`, `CallService.java`, `Clipboard.java`,
+              `Files.java`, `Notices.java`, `Permissions.java`, `VideoDecoders.java`, `Zone.java`
   build.ps1   builds the library and puts it where Gradle packs it; with `-Lint` it lints it
 crates/parties-audio/src/device/          `aaudio_backend.rs`, the streams; `call.rs`, the rules of a call
 crates/parties-encdec/src/backends/       `media_codec/`, the decoder; how long it waits and where the samples are
-l10n/en/android.ftl                       the texts of the notification
+l10n/en/android.ftl                       the texts of the notifications, and what is said of files
 ```
 
 To build it, with `ANDROID_NDK_HOME` naming NDK r30, and Java and the SDK of section 7 for Gradle 8.13. The emulator's library also takes
@@ -134,8 +135,8 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
   neither the documentation nor the annotations of the calls we make name it (seen in the sources and the annotations of platform 36), but
   no Bluetooth device was tried. The microphone is not required, so that a device without one can install the client. AndroidX adds one more to the package, `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which the
   application declares for itself and which gives it nothing of the system's.
-- **Not connected yet:** the time zone and the language of the phone. The window is in English until the user chooses another language,
-  and shows times in UTC. The picture cache on disk is off: pictures are fetched again after each start.
+- **Not connected yet:** the language of the phone. The window is in English until the user chooses another language. The picture cache on
+  disk is off: pictures are fetched again after each start.
 - **The window lies under the bars of the system on every version.** From Android 15 on the system wants that; for the earlier ones the
   activity asks for it and the bars are transparent, or the safe area of lurq would count them a second time (run on Android 16
   only).
@@ -173,17 +174,18 @@ Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) a
   at it* is the focus and not `onResume`: beside another application both are resumed, and the window stays so under the
   notifications pulled down over it; a question for a permission takes the focus too. Without the focus no message is marked as read.
 - **The size of text chosen in the system is not followed yet** (run): the shared layout has one size for each role.
-- **What the phone cannot do is not offered**, with one exception. The layout has no control for the camera or for sharing the screen. It
+- **What the phone cannot do is not offered.** The layout has no control for the camera or for sharing the screen. It
   shows what is only of use once copied, a join code, the address of a party and "Copy text" of a message, where `copies_texts` says so, and
-  here it says no. The exception is the paper clip of the chat: it is shown and does nothing until files can be chosen (step 8).
+  since the clipboard is connected it says yes.
 - **The chat with the software keyboard** (run in the emulator of Android 16, 2026-12-24): the field stands above the keyboard, with tabs and
   strip away, upright and turned; the last message stays in view; Return makes a line; a drag over the messages and Back put the keyboard
   away and keep the draft. Whoever reads further up stays there when messages arrive. Read, written, answered and reacted to; **not
   tried: images and two fingers on them, editing and deleting, a chat of thousands of messages, a phone.**
 - **First run, joining and keys** (run in the emulator of Android 16, 2026-12-24): a name, a key made on the phone, its phrase; joining by a
   link; the page for a party that answers with another key; Back on each. The keyboard corrects neither the code nor the phrase, but it
-  offers words for both, and may learn them. The phrase is also seen in the list of recent applications. Android has a flag against each
-  (`IME_FLAG_NO_PERSONALIZED_LEARNING`, `FLAG_SECURE`); neither is set yet. **Not tried: restoring a key from its phrase, a picture.**
+  offers words for both, and may learn them. Android has a flag against it (`IME_FLAG_NO_PERSONALIZED_LEARNING`), which is not set yet. The
+  phrase was also seen in the list of recent applications; what is done against that is below, under "A secret on the screen".
+  **Not tried: restoring a key from its phrase, a picture.**
 
 ### Voice
 
@@ -307,12 +309,105 @@ decoders hardware; they are the computer's. Its AV1 decoder is one on the proces
   The overlap starts only when units follow each other within `RIGHT_AFTER` (1 ms), an estimate to be measured on a phone.
   Shares above 60 pictures a second are judged as 60, so at 120 a decoder slower than 8 ms through falls behind.
 
+### What the client asks of the system
+
+Written on 2026-12-24. The rules are in Rust and have tests that need no phone (`cargo test` in `apps/parties-android`). What is said of
+Android here is read in the sources of platform 36 or in its documentation, unless it says otherwise.
+
+**Seen in the emulator, Android 16, and nowhere else:** the chooser with photos and files, several documents at once, going back without a
+choice; saving to Downloads, also beside a file of that name from another application; links with the client open, closed and in its first
+run, none opened a second time from the recent applications, broken ones refused; a mention and a join as notifications, without names on
+the locked screen, gone after a tap that opens the window; copying to other applications, and pasting with the button of the screen
+keyboard; the picture of the first run; the phrase kept out of screenshots and of the recent applications from its first frame on, and
+the window free again after it; the client swiped away, also with the chooser open; an application that dies while its file is
+copied; a phone without room for a download, which is said, and the same download when there is room; the times after a change of the
+zone; Ctrl with A, C, V, X, Z and with a letter that has no command; a mention without the permission for notifications.
+
+**Not seen in the emulator:** a second try that goes on in the middle of a file (a test does it with a real server), and the word about too
+many files. **Not tried:** a stream as a notification, which is off until the user turns it on. Once in six tries the window stayed paler than it should be after a link had come during the first run;
+that is not explained and was not seen again.
+
+| Part | Rules | Java |
+|---|---|---|
+| Clipboard | `src/clipboard.rs`; `parties_ui::window::Clipboard` is what lurq is given | `Clipboard.java` |
+| Files that are sent | `src/files.rs`, `src/choices.rs` (the open question), `src/copies.rs`, `src/file_names.rs` | `Files.java` |
+| Files that are saved | `src/downloads.rs` | `Files.downloads` |
+| Links | `src/links.rs`, on `parties_shell::links` | `MainActivity.openLink` |
+| Notifications | `src/notices.rs`, on `parties_shell::facts` | `Notices.java` |
+| A secret on the screen | `src/secrets.rs`, on `ShellModel::secret_on_show` | `MainActivity.setSecrecy` |
+| Ctrl and a letter | `src/keys.rs`, on `parties_ui::window::shortcut` | `MainActivity.dispatchKeyEvent` |
+| The time zone | `src/zone.rs` | `Zone.java` |
+
+**The clipboard** holds texts only. It is read when the user pastes and at no other time, because Android 12 and later say on the screen that an
+application read it. A pasted text is cut at `MAX_PASTED_CHARS`. What is copied is not logged. lurq has no bar with "copy" and "paste" on
+Android: a field takes them from the keys of a keyboard, or from lurq's gestures of three fingers.
+
+**Ctrl and a letter** of a connected keyboard would type the letter: the text input of `GameActivity` takes the key and does not look at Ctrl (seen
+in its class files and in the emulator), and winit 0.30, to which it could be left, tells no modifiers on Android (seen in its source). So
+the activity takes these keys before both, and the window runs the command of the key by itself (`Host::edit`): select all, copy, cut,
+paste, undo and redo. Every other character with Ctrl does nothing. With Alt held too, as AltGr is, a key types as before. Shift with an arrow and
+Ctrl with an arrow still reach nobody as such: that takes a change in `GameActivity`'s text input and in winit.
+
+**Files that are sent**
+
+- "Attach" opens one chooser of the system: the documents, and beside them the photo picker where the phone has one (Android 13, or an
+  older one whose modules were updated). The user's picture is asked for with the photo picker, and with the documents where there is none.
+- A chosen file is an address of another application (`content:`; no other kind is taken). It is copied into a directory of its own in the
+  cache, under the name that application gives it, made harmless, and the engine reads the copy. A name cannot lead out of the directory.
+- **An application that dies while its file is copied does not take ours with it.** The system ends a process that holds a stable reference to a
+  provider that dies, and `ContentResolver.openInputStream` takes one (seen: a copy from `com.android.externalstorage` ended the client).
+  `Files.java` holds an unstable one. The file counts as one that could not be read, also when it came through a pipe, which ends then as
+  if it were whole: the other side is asked once more after the last byte.
+- As many as the message still takes, ten at most (`Chat::MAX_UPLOADS`); if more were chosen, the window says how many were taken. A copy leaves `RESERVE` of the storage free. An application that gives nothing for
+  `MAX_SILENCE` is not waited for. What could not be read is said in the window, and the others are sent.
+- **Known gap:** of ten files chosen at once only about five are sent. The server takes five announcements in five seconds
+  ([03](03-protocol-v2.md), "Rate classes"), and the engine counts the refusal of the others as their end instead of waiting (seen with
+  thirteen files). The desktop has the same engine.
+- **Known gap:** nothing shows between the choice and the row of the upload, which for a large file is as long as its copy takes. It is a
+  matter of the phone's design.
+- The copies are deleted at the next start, all of them. Not earlier: the engine does not say which copy an upload that ended had read.
+- A question that is open when the client stops, or whose activity is gone, is answered with nothing, so no thread of the engine waits on.
+
+**Files that are saved** go to the phone's Downloads without a question, under a name that is free there ("report (1).pdf"). From Android 11 on an
+application may write its own files there by their path, without a permission. The engine writes a file `.part` there and
+renames it (seen on Android 16; 11 to 15 were not tried). Android 10 does not allow it: there the files go to the application's own directory, which
+goes when the application is removed. The window says once in a run where they are. A download that failed and is tried again gets
+the path of the first try, which the core names (`FileRequest::Save`), and goes on where that stopped. **If the user never tries again, or only
+after a new start or sixteen more downloads, the `.part` stays in the folder**, and the file starts anew under another name.
+
+**Links.** `parties://` opens the application, from a browser too. The link goes the way of the desktop's (`parties_shell::links`): it is
+checked, waits for the end of a first run, and opens "Join a party". Nothing is sent to its host before the user joins. A link
+longer than `MAX_LINK_LEN` is dropped in Java, and none is logged. An activity that is opened from the recent applications, or made anew by the
+system, still has the link it once began with; that one is not opened again.
+
+**Notifications** tell of a mention, of somebody who joins the user's room and of a stream that begins in it, while the user is not at the
+window. When, is decided as on the desktop, by the settings of the client and "do not disturb".
+
+- There is one for each party and each kind, and the next takes its place. All go when the user is at the window again.
+- Two channels, which the user finds in the settings of Android: "Mentions" makes a sound, "In your voice room" makes none.
+- A locked screen that hides private content shows no name. Names and texts are shortened and not logged. A tap opens the window, not the place.
+- The permission is the one asked for with the first room. Without it nothing is shown, and the rest goes on.
+- They come only while the application runs, which outside a voice room is not long (below). The sounds of the interface (`cues`) are not played.
+
+**A secret on the screen**
+
+- A recovery phrase, shown or typed: the window is `FLAG_SECURE`, against screenshots, recordings and the picture among the recent
+  applications. It is set as soon as the key is being made, and taken back when the page is off the screen (`WAY_OUT`).
+  **On Android 10 and 11 this may not be enough.** `GameActivity` draws into a surface of its own; whether a screenshot may have that is asked
+  of the surface alone there, and from Android 12 on of the window above it too (read in the system's `Layer.cpp` of 11 and 12).
+- A join code: people do send a screenshot of one, so that is left to them. From Android 13 on it is kept out of the recent applications
+  (`setRecentsScreenshotEnabled`): the picture the system keeps is empty. Opened straight from the client, the list shows the living
+  window for as long as the user looks at it, and the code with it (both seen on Android 16). **Before that nothing is done**, and the code is seen there: the only means would forbid the screenshot too.
+
+**The time zone.** The dates and times of the window are those of the phone's zone at the moment they speak of, so a message of last winter has
+winter time. When the phone gets another zone, they are written again.
+
 What it is to become:
 
 - **Outside a voice room the system stops the application** some time after it left the screen, as on an iPhone. Messages then wait
   until it is opened. Push notifications take a relay run by the project (question Q4) and are not in version one.
 - **The host stays thin**: Java only where the system wants Java. The rules are in Rust.
-- **`parties://`** is an intent filter. The camera asks for a permission when first used, as the microphone does, not at the start.
+- **The camera** asks for a permission when first used, as the microphone does, not at the start.
 
 ## 5. Steps
 
@@ -327,7 +422,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 | 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
 | 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before members and "You" are there. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
 | 7 | **Works in the emulator with pictures through memory, 2026-12-24; not done before half an hour on a phone. Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | A phone |
-| 8 | **Being a good application**: files and photos, clipboard, links, notifications in a call | A checklist gone through on the phone | — |
+| 8 | **Works in the emulator, 2026-12-24, but for what section 4 names; not done before a phone. Being a good application**: files and photos, clipboard, links, notifications (section 4) | A checklist gone through on the phone | — |
 | 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |
 | 10 | After version one: the camera, then the screen with MediaProjection | A picture on another client | Leave for camera and screen |
 

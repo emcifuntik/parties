@@ -86,7 +86,7 @@ pub use self::{
     prompt::{
         Confirm, ConfirmAction, CreateChannel, JoinQr, Nickname, NicknameOf, Prompt, RenameChannel,
     },
-    secret::Secret,
+    secret::{Secret, SecretOnShow},
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage,
         StorageSettings, VideoSettings, VoiceSettings,

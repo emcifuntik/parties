@@ -132,10 +132,10 @@ use std::time::{Duration, Instant};
 
 use parties_core::{
     CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
-    EncoderSurvey, Engine, InlineLookup, MessageKey, NamedKey, NewMessage, NewUpload, PictureHash,
+    EncoderSurvey, Engine, InlineLookup, MessageKey, NamedKey, NewMessage, PictureHash,
     PictureLookup, PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle,
-    SessionId, SessionState, ShareKind as VideoKind, TransferId, Update, VideoDiagnostics,
-    VideoError, VideoFrames,
+    SessionId, SessionState, ShareKind as VideoKind, Update, VideoDiagnostics, VideoError,
+    VideoFrames,
 };
 use parties_identity::key_link::LinkStatement;
 use parties_identity::{PhraseV2, passkey};
@@ -182,11 +182,12 @@ use super::video::{FreezeBook, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
-use crate::model::{FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
+use crate::model::{KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
 use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
 
+mod files;
 mod pictures;
 mod surfaces;
 mod thumbnails;
@@ -812,7 +813,7 @@ impl Shared {
     }
 
     /// A turn that does not come from the window's thread.
-    fn background(self: &Arc<Self>, model: &ShellModel, input: Input) {
+    pub(super) fn background(self: &Arc<Self>, model: &ShellModel, input: Input) {
         let apply = match self.options.apply {
             ApplyOn::Driver => Apply::FromAnotherThread,
             ApplyOn::Pump => Apply::Later,
@@ -1607,16 +1608,6 @@ impl Shared {
         engine.session(Self::session_id(engine, session)?)
     }
 
-    /// Asks the shell for files. The shell may show a dialog and block for
-    /// as long as the user takes: it is called on the blocking pool.
-    /// `None` when the shell gave the core no way to ask.
-    async fn ask_files(&self, request: FileRequest) -> Option<Vec<PathBuf>> {
-        let files = self.options.files.clone()?;
-        tokio::task::spawn_blocking(move || files(&request))
-            .await
-            .ok()
-    }
-
     /// Runs one call of a chat. Returns what it led to, when the window
     /// has something to do about it: what a call changes in the chat
     /// arrives as state.
@@ -1661,13 +1652,7 @@ impl Shared {
                 .rev()
                 .find(|key| key.get() == number)
         };
-        let transfer_of = |number: u64| -> Option<TransferId> {
-            session
-                .state()
-                .transfers
-                .ids()
-                .find(|id| id.get() == number)
-        };
+        let transfer_of = |number: u64| files::transfer_of(&session, number);
         match call {
             ChatCall::LoadOlder => session
                 .load_older(channel)
@@ -1791,31 +1776,7 @@ impl Shared {
                     .map(|found| found.messages);
                 done(ChatDone::Found { query, result })
             }
-            ChatCall::Attach { room } => {
-                // No path is made here: every one is the user's choice.
-                let paths = self.ask_files(FileRequest::Attach).await?;
-                let mut refusal = None;
-                // The uploads whose file is called an image: each gets a
-                // small copy for its chip. What a file is, is read from
-                // its bytes when the copy is made.
-                let mut pictured = Vec::new();
-                for path in paths.into_iter().take(room) {
-                    let upload = NewUpload::file(path.clone());
-                    let image = FileKind::of(&upload.name, "") == FileKind::Image;
-                    match session.upload(channel, upload).await {
-                        Ok(id) if image => pictured.push((id.get(), path)),
-                        Ok(_) => {}
-                        Err(error) => refusal = Some(error),
-                    }
-                }
-                self.picture_uploads(chat.session, pictured);
-                refusal.and_then(|error| {
-                    done(ChatDone::FileRefused {
-                        upload: true,
-                        error,
-                    })
-                })
-            }
+            ChatCall::Attach { room } => self.attach(chat, &session, room).await,
             ChatCall::CancelTransfer(number) => {
                 if let Some(id) = transfer_of(number) {
                     session.cancel_transfer(id).await;
@@ -1823,26 +1784,8 @@ impl Shared {
                 None
             }
             ChatCall::Download { attachment, again } => {
-                // The name an attachment has is shown to the shell as a
-                // suggestion and nothing else: where the file goes is what
-                // the user chose there.
-                let request = FileRequest::Save {
-                    name: attachment.name.clone(),
-                };
-                let path = self.ask_files(request).await?.into_iter().next()?;
-                if let Some(id) = again.and_then(transfer_of) {
-                    session.cancel_transfer(id).await;
-                }
-                session
-                    .download(&attachment, path)
+                self.save_attachment(chat, &session, &attachment, again)
                     .await
-                    .err()
-                    .and_then(|error| {
-                        done(ChatDone::FileRefused {
-                            upload: false,
-                            error,
-                        })
-                    })
             }
         }
     }

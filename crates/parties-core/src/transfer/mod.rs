@@ -95,6 +95,9 @@ pub struct Transfer {
     pub id: TransferId,
     /// Upload or download, and of what.
     pub kind: TransferKind,
+    /// A download: where the caller wanted the file. A second try that is
+    /// given the same path continues what the first one got.
+    pub path: Option<PathBuf>,
     /// The name of the file, to show: the cleaned name of an upload, or
     /// the name the attachment has on the server. It is data, not a path.
     pub name: String,

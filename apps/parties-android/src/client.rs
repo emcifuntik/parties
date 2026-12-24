@@ -12,14 +12,21 @@ use parties_core::{Engine, EngineError, PlatformServices};
 use parties_store::{DATABASE_FILE_NAME, Keystore, Store, StoreError};
 use parties_transport::handshake::client::ClientInfo;
 use parties_ui::ShellModel;
-use parties_ui::live::{LiveCore, LiveError, LiveOptions};
+use parties_ui::live::{ChooseFiles, FileRequest, LiveCore, LiveError, LiveOptions};
+use parties_ui::window::Clipboard;
 use tokio::runtime::Runtime;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::call_watch::{self, CallDisplay, LanguageWatch};
+use crate::choices::Choices;
+use crate::files::{Access, Files, MAX_WORDS, Word};
+use crate::links::Links;
+use crate::notices::{self, NoticeDisplay};
 use crate::orders::{Attention, MAX_WAITING_ORDERS, Order};
 use crate::screen::{self, ScreenDisplay, ScreenWatch};
+use crate::secrets::{self, SecretDisplay};
+use crate::zone::{self, Zone};
 
 /// How long the client gets to leave the room and its sessions and to close
 /// the database. The thread of the activity waits for the stop, and Android
@@ -86,6 +93,24 @@ pub struct Displays {
     pub call: Arc<dyn CallDisplay>,
     /// The screen of the phone, while a stream is watched.
     pub screen: Arc<dyn ScreenDisplay>,
+    /// What happens while the user is not at the window.
+    pub notices: Arc<dyn NoticeDisplay>,
+    /// Who may take a picture of the window.
+    pub secrets: Arc<dyn SecretDisplay>,
+}
+
+/// What the window takes from the phone and gives to it. Without one of them
+/// it offers nothing that needs it.
+#[derive(Clone, Default)]
+pub struct Services {
+    /// The clipboard for texts.
+    pub clipboard: Option<Arc<dyn Clipboard>>,
+    /// The files of the phone.
+    pub files: Option<Access>,
+    /// The links the system opens the application with.
+    pub links: Arc<Links>,
+    /// The time zone of the phone; the times are UTC without it.
+    pub zone: Option<Arc<Zone>>,
 }
 
 /// Tells the window's feed whether somebody sees the window, until it is
@@ -107,8 +132,14 @@ async fn attend(mut said: watch::Receiver<Attention>, core: Arc<LiveCore>) {
     }
 }
 
+/// Shows what there is to say of the files of the phone, until it is aborted.
+async fn say(mut words: mpsc::Receiver<Word>, core: Arc<LiveCore>) {
+    while let Some(Word { failed, text }) = words.recv().await {
+        core.notice(failed, &text);
+    }
+}
+
 /// The running client, without its window.
-#[derive(Debug)]
 pub struct Client {
     runtime: Runtime,
     core: Arc<LiveCore>,
@@ -116,6 +147,15 @@ pub struct Client {
     tasks: Vec<JoinHandle<()>>,
     orders: mpsc::Sender<Order>,
     attention: watch::Sender<Attention>,
+    links: Arc<Links>,
+    /// Where a thread may wait for the user.
+    choices: Option<Arc<Choices>>,
+}
+
+impl core::fmt::Debug for Client {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Client").finish_non_exhaustive()
+    }
 }
 
 impl Client {
@@ -133,6 +173,7 @@ impl Client {
         sound: SoundOfPhone,
         video: VideoHost,
         displays: Displays,
+        services: Services,
     ) -> Result<Self, StartError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -147,14 +188,38 @@ impl Client {
         });
         let language = LanguageWatch::new();
         let screen = Arc::new(ScreenWatch::default());
+        let turned = Arc::new(Notify::new());
+        let Services {
+            clipboard,
+            files,
+            links,
+            zone,
+        } = services;
+        if let Some(zone) = &zone {
+            zone.install();
+        }
+        let choices = files.as_ref().map(|files| Arc::clone(&files.choices));
+        let (says, words) = mpsc::channel(MAX_WORDS);
         let options = LiveOptions {
             wake: Some(Arc::new({
                 let (language, screen) = (Arc::clone(&language), Arc::clone(&screen));
+                let (turned, links) = (Arc::clone(&turned), Arc::clone(&links));
                 move || {
                     language.look();
                     screen.look();
+                    turned.notify_one();
+                    links.turned();
                 }
             })),
+            clipboard: clipboard.map(|clipboard| {
+                Arc::new(move |text: &str| {
+                    clipboard.write(text);
+                }) as parties_ui::live::Clipboard
+            }),
+            files: files.map(|access| {
+                let files = Files::new(access, says);
+                Arc::new(move |request: &FileRequest| files.paths(request)) as ChooseFiles
+            }),
             full_screen: Some(Arc::new({
                 let screen = Arc::clone(&screen);
                 move |fills| screen.fill(fills)
@@ -172,7 +237,13 @@ impl Client {
         let (orders, pressed) = mpsc::channel(MAX_WAITING_ORDERS);
         let core = Arc::new(core);
         let (attention, said) = watch::channel(Attention::default());
-        let tasks = vec![
+        let mut tasks = vec![
+            runtime.spawn(notices::follow(
+                state.clone(),
+                core.model(),
+                attention.subscribe(),
+                displays.notices,
+            )),
             runtime.spawn(call_watch::follow(
                 state,
                 core.model(),
@@ -181,8 +252,13 @@ impl Client {
                 displays.call,
             )),
             runtime.spawn(screen::follow(screen, core.model(), displays.screen)),
+            runtime.spawn(secrets::follow(turned, core.model(), displays.secrets)),
             runtime.spawn(attend(said, Arc::clone(&core))),
+            runtime.spawn(say(words, Arc::clone(&core))),
         ];
+        if let Some(zone) = zone {
+            tasks.push(runtime.spawn(zone::follow(zone, Arc::clone(&core))));
+        }
         tracing::info!("the client started");
         Ok(Self {
             runtime,
@@ -190,6 +266,8 @@ impl Client {
             tasks,
             orders,
             attention,
+            links,
+            choices,
         })
     }
 
@@ -203,6 +281,19 @@ impl Client {
     #[must_use]
     pub fn attention(&self) -> watch::Sender<Attention> {
         self.attention.clone()
+    }
+
+    /// Opens the link the system opened the application with, once it can: to
+    /// be called on the window's thread each time [`Links`] wakes it.
+    pub fn opens_links(&self) -> impl Fn() + Send + Sync + 'static {
+        // Whoever holds the client keeps it from stopping, and a window may
+        // be held for longer than the client runs.
+        let (core, links) = (Arc::downgrade(&self.core), Arc::clone(&self.links));
+        move || {
+            if let Some(core) = core.upgrade() {
+                links.open(&core);
+            }
+        }
     }
 
     /// The view model the window is opened on.
@@ -219,8 +310,13 @@ impl Client {
             runtime,
             core,
             tasks,
+            choices,
             ..
         } = self;
+        // The engine's feed waits for the threads it asked.
+        if let Some(choices) = choices {
+            choices.end();
+        }
         for task in &tasks {
             task.abort();
         }
@@ -229,7 +325,7 @@ impl Client {
             for task in tasks {
                 let _ = task.await;
             }
-            // Its other holder was one of them.
+            // Its other holders were among them.
             let Some(core) = Arc::into_inner(core) else {
                 tracing::warn!("the client is still in use and was given up");
                 return;

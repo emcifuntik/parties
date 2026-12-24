@@ -57,9 +57,9 @@ async fn client(seed: u8, name: &'static str) -> (Live, Arc<Mutex<Chosen>>) {
                 Arc::new(move |request: &FileRequest| {
                     let mut chosen = chosen.lock().unwrap();
                     match request {
-                        FileRequest::Attach => chosen.attach.clone(),
+                        FileRequest::Attach { .. } => chosen.attach.clone(),
                         FileRequest::Picture => chosen.picture.iter().cloned().collect(),
-                        FileRequest::Save { name } => {
+                        FileRequest::Save { name, .. } => {
                             chosen.asked_to_save.push(name.clone());
                             chosen.save.iter().cloned().collect()
                         }

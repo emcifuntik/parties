@@ -37,6 +37,14 @@
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
+      <!-- A join link in a browser or in another application. The scheme alone: the host is the server of a party, which
+           may be any. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="parties"/>
+      </intent-filter>
     </activity>
     <service
       android:name=".CallService"

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use jni::errors::Error as JniError;
 use jni::objects::{JObject, JObjectArray, JString};
 use jni::refs::Global;
+use jni::signature::MethodSignature;
 use jni::strings::JNIStr;
 use jni::{Env, JavaVM, jni_sig};
 use parties_ui::window::AndroidApp;
@@ -56,9 +57,12 @@ pub fn text_lines(
         .collect()
 }
 
+/// An object of our own Java, for as long as one of these is kept.
+pub type Object = Arc<Global<JObject<'static>>>;
+
 /// The activity, for as long as one of these is kept.
 #[derive(Clone)]
-pub struct Activity(Arc<Global<JObject<'static>>>);
+pub struct Activity(Object);
 
 impl Activity {
     /// The activity of `android_main`.
@@ -82,5 +86,22 @@ impl Activity {
     /// The object its methods are called on.
     pub fn object(&self) -> &JObject<'static> {
         &self.0
+    }
+
+    /// The object its method `name`, which takes nothing, returns.
+    ///
+    /// # Errors
+    ///
+    /// It threw, or there is no such method.
+    pub fn owned(
+        &self,
+        name: &JNIStr,
+        returns: MethodSignature<'_, '_>,
+    ) -> Result<Object, JavaError> {
+        with_java(|env| {
+            let object = env.call_method(self.object(), name, returns, &[])?.l()?;
+            env.new_global_ref(object)
+        })
+        .map(Arc::new)
     }
 }
