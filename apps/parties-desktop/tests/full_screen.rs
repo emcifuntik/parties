@@ -50,6 +50,7 @@ mod on_windows {
 
     use parties_desktop::os::{self, SystemWindow};
     use parties_desktop::services::WindowControl;
+    use parties_desktop::shell::{UiQueue, WindowPlace};
     use parties_ui::ShellModel;
     use parties_ui::fixtures::{self, Pictures};
     use parties_ui::window::{Host, StartOptions, run_with};
@@ -160,8 +161,11 @@ mod on_windows {
     /// The window, as the thread of the test holds it.
     struct Stand {
         host: Host,
-        shell: Arc<SystemWindow>,
+        window: Arc<dyn WindowControl>,
         jobs: Sender<Job>,
+        /// The place the shell would store, and its jobs.
+        place: Arc<WindowPlace>,
+        ui: Arc<UiQueue>,
     }
 
     impl Stand {
@@ -206,8 +210,8 @@ mod on_windows {
 
         /// Asks for full screen, or for the end of it, as the shell does.
         fn ask(&self, on: bool) {
-            let shell = Arc::clone(&self.shell);
-            self.on_its_thread(move |_| shell.set_full_screen(on));
+            self.place.set_full_screen(&self.window, &self.ui, on);
+            self.on_its_thread(|_| ());
         }
 
         /// The same for a window on the screen: what it is then.
@@ -337,10 +341,12 @@ mod on_windows {
         fn hidden_as_the_stream_ends(&self) {
             let before = self.seen();
             self.full_screen(true);
-            let (host, shell) = (self.host.clone(), Arc::clone(&self.shell));
+            let (host, place) = (self.host.clone(), Arc::clone(&self.place));
+            let (window, ui) = (Arc::clone(&self.window), Arc::clone(&self.ui));
             self.on_its_thread(move |_| {
                 host.hide();
-                shell.set_full_screen(false);
+                place.set_full_screen(&window, &ui, false);
+                ui.run();
             });
             self.assert_away(Away::Hidden, "hidden as full screen ends");
             self.open(Opened::Client);
@@ -384,6 +390,7 @@ mod on_windows {
             let away_and_back = || {
                 self.send_away(Away::Minimised);
                 self.open(Opened::Others);
+                self.settled();
             };
             away_and_back();
             assert_eq!(self.full_screen(true).client, monitor.whole, "{before:?}");
@@ -391,13 +398,26 @@ mod on_windows {
             assert_eq!(self.full_screen(false), before);
         }
 
+        /// What the client would open the window at the next time is the
+        /// same after `steps`.
+        fn keeps_its_place(&self, what: &str, steps: impl FnOnce(&Self)) {
+            let before = self.settled();
+            let kept = self.place.to_store();
+            assert!(kept.is_some(), "{what}: the window said where it is");
+            steps(self);
+            self.settled();
+            assert_eq!(self.place.to_store(), kept, "{what}, before it {before:?}");
+        }
+
         /// Everything, for a window that is as it is now.
         fn every_way(&self, monitor: Monitor) {
-            self.there_and_back(monitor);
-            self.opened_by_others(monitor);
-            self.hidden_as_the_stream_ends();
+            self.keeps_its_place("there and back", |stand| stand.there_and_back(monitor));
+            self.keeps_its_place("opened by others", |stand| stand.opened_by_others(monitor));
+            self.keeps_its_place("hidden", Self::hidden_as_the_stream_ends);
             for ways in AWAY_AND_BACK {
-                self.back_while_away(monitor, ways);
+                self.keeps_its_place(&format!("{ways:?}"), |stand| {
+                    stand.back_while_away(monitor, ways);
+                });
             }
             for ways in [AWAY_AND_BACK[0], AWAY_AND_BACK[6]] {
                 self.change_of_mind_while_away(monitor, ways);
@@ -460,6 +480,10 @@ mod on_windows {
         let (jobs, waiting): (Sender<Job>, Receiver<Job>) = channel();
         let waiting = Mutex::new(waiting);
         let (tell, told) = channel();
+        let ui = Arc::new(UiQueue::default());
+        let started_ui = Arc::clone(&ui);
+        let place = Arc::new(WindowPlace::default());
+        let (moved, resized) = (Arc::clone(&place), Arc::clone(&place));
         let model = ShellModel::new(fixtures::glass_stream(&Pictures::none()));
         // Opened as the client opens it. Told to start without the focus,
         // winit would show it at each change with a command that also
@@ -468,12 +492,25 @@ mod on_windows {
             model,
             StartOptions {
                 on_start: Some(Box::new(move |host: Host| {
-                    let shell = Arc::new(SystemWindow::default());
-                    shell.attach(host.clone());
-                    let stand = Stand { host, shell, jobs };
+                    let window = Arc::new(SystemWindow::default());
+                    window.attach(host.clone());
+                    let waker = host.clone();
+                    started_ui.attach(Arc::new(move || waker.wake()));
+                    let stand = Stand {
+                        host,
+                        window,
+                        jobs,
+                        place,
+                        ui: started_ui,
+                    };
                     std::thread::spawn(move || tell.send(check_and_close(&stand)));
                 })),
+                on_moved: Some(Box::new(move |x, y| moved.moved(x, y))),
+                on_resized: Some(Box::new(move |width, height| {
+                    resized.resized(width, height)
+                })),
                 on_wake: Some(Arc::new(move || {
+                    ui.run();
                     let jobs = waiting.lock().unwrap_or_else(PoisonError::into_inner);
                     while let Ok(job) = jobs.try_recv() {
                         job();

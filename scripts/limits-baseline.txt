@@ -6,7 +6,7 @@
 1365 0 apps/parties-desktop/src/os/windows/win32.rs
 755 0 apps/parties-desktop/src/os/windows/win32/webauthn.rs
 884 0 apps/parties-desktop/src/services.rs
-1399 0 apps/parties-desktop/src/shell.rs
+1358 0 apps/parties-desktop/src/shell.rs
 863 0 apps/parties-desktop/tests/wiring.rs
 700 1 apps/parties-e2e/src/audit.rs
 1337 0 apps/parties-e2e/src/client.rs

@@ -251,11 +251,11 @@ impl WindowControl for SystemWindow {
         }
     }
 
-    fn set_full_screen(&self, full_screen: bool) {
+    fn set_full_screen(&self, full_screen: bool, carried_out: Box<dyn Fn() + Send>) {
         // lurq's borderless full screen on the monitor the window is on;
         // leaving it puts the window back where the system remembers it.
         if let Some(host) = self.host() {
-            host.set_full_screen(full_screen);
+            host.set_full_screen_and(full_screen, move |_| carried_out());
         }
     }
 

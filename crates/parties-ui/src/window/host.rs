@@ -114,11 +114,7 @@ impl Host {
 
     /// [`Self::set_full_screen`], and `then` what is asked of the window
     /// after it, whenever that is.
-    pub(crate) fn set_full_screen_and(
-        &self,
-        full_screen: bool,
-        then: impl Fn(&WindowHandle) + 'static,
-    ) {
+    pub fn set_full_screen_and(&self, full_screen: bool, then: impl Fn(&WindowHandle) + 'static) {
         let window = self.window.clone();
         let (Some(change), Some(native)) = (&self.change_full_screen, self.native()) else {
             window.set_full_screen(full_screen);

@@ -143,7 +143,9 @@ unsafe extern "system" fn in_full_screen(
 /// is minimised or hidden now, or about to be hidden. A change that waits is
 /// replaced by the next one. In full screen the window draws on the whole of
 /// its monitor. On the thread that owns the window. Returns whether it is
-/// prepared for all that; if not, `ask` was called wherever the window is.
+/// prepared for all that; if not, `ask` is called for a minimised window too,
+/// and one that is hidden, or about to be, stays as it is until the next
+/// change: nothing carries out what waits.
 pub fn change(window: NativeWindow, ask: AskFullScreen) -> bool {
     // SAFETY: the procedure is a function of this module, which lives as
     // long as the program; a handle that is no window, or one of another
