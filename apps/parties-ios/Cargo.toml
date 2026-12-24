@@ -46,8 +46,9 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 # The sound of the phone.
 parties-audio = { path = "../../crates/parties-audio" }
-# The engine: sessions, the mirror of each server's state, voice.
-parties-core = { path = "../../crates/parties-core" }
+# The engine: sessions, the mirror of each server's state, voice, and the
+# network of the noise suppression, which only the clients carry.
+parties-core = { path = "../../crates/parties-core", features = ["denoise"] }
 # The decoders. With the assembly routines of the AV1 decoder on the
 # processor, as in the other clients: many iPhones have no other for AV1.
 parties-encdec = { path = "../../crates/parties-encdec", features = ["software-av1-asm"] }

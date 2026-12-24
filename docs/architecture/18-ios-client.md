@@ -182,11 +182,12 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
 - **The route**: a car (CarPlay) counts as a headset, so a call stays there. When iOS takes the sound from the device
   that was chosen, the client brings it back three times in a call, and then leaves it where iOS put it until the
   user chooses another device or the connected devices change.
-- **The software canceller, suppressor and gain** are to be off on a phone, where the unit does the same. Nothing does
-  that yet: the settings are those of a computer. The canceller and the gain are off unless the user turns them on. The
-  suppressor is on by default and suppresses nothing yet: D-47 ([12](12-decisions.md)) asks for the feature `denoise` in
-  this client too, and this build does not turn it on. Until it does, the microphone passes as it is, 30 ms late, and
-  the level alone opens the gate.
+- **The software canceller and gain** are to be off on a phone, where the unit does the same. The settings are those of a
+  computer, where both are off unless the user turns them on.
+- **Noise suppression is that of the desktop**: the client carries the network of DeepFilterNet3 (D-47 in
+  [12](12-decisions.md)), and voice activity goes by it. It is built and linted for iOS and has not run there. Not known:
+  whether an iPhone keeps up with it (a phone that is too slow is found out, and the microphone then passes as it is),
+  what it takes of the battery, and what it does together with the suppression of the voice-processing unit.
 - **What the phones share.** The layout knows neither iOS nor Android: it asks for the safe area, for "back", and for
   what the platform can do. What every client needs, a desktop too, is in `parties-shell`: when a change in a party is a
   notification, links from outside, and names of files. What only a phone needs is in `parties-phone`
