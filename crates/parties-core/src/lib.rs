@@ -484,11 +484,11 @@ pub use transfer::{
     NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus, UploadSource,
 };
 pub use video::{
-    AppliedSettings, Camera, CameraFormat, CameraPreviewState, EncoderSurvey, FramePicture, Music,
-    MusicEnd, MusicPhase, MusicSource, MusicTarget, ProbedEncoder, SentStream, Share, ShareCeiling,
-    ShareEnd, ShareKind, SharePhase, SharePreview, ShareSettings, ShareSound, ShareSource,
-    ShareTargets, SoundProblem, StreamPreview, SyntheticPattern, SyntheticTarget, Thumbnail,
-    ThumbnailError, Thumbnails, VideoControl, VideoCounters, VideoDiagnostics, VideoError,
-    VideoFrames, VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
+    AppliedSettings, Camera, CameraFormat, CameraPreviewState, EncoderSurvey, FramePicture,
+    KeepingUp, Music, MusicEnd, MusicPhase, MusicSource, MusicTarget, ProbedEncoder, SentStream,
+    Share, ShareCeiling, ShareEnd, ShareKind, SharePhase, SharePreview, ShareSettings, ShareSound,
+    ShareSource, ShareTargets, SoundProblem, StreamPreview, SyntheticPattern, SyntheticTarget,
+    Thumbnail, ThumbnailError, Thumbnails, VideoControl, VideoCounters, VideoDiagnostics,
+    VideoError, VideoFrames, VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
 };
 pub use voice::departure::LeaveCause;

@@ -22,6 +22,7 @@
 //! | Someone in the user's room started a screen share or a camera | `StreamStarted` |
 //! | The user's own screen share is live | `StreamStarted` |
 //! | A message mentioned the user | none: there is no cue for it |
+//! | The user's computer does not keep up with their share | none: a sound in the middle of a game says nothing |
 //!
 //! `ViewerJoined` is never played: the engine has no video yet, so nobody
 //! can watch the user. Cues play at the volume of the sounds of the
@@ -44,6 +45,10 @@
 //! ("Notify when someone joins my room"), a stream started ("Notify when a
 //! stream goes live"), a message mentioned the user ("Mentions").
 //!
+//! A share of the user that falls behind has no switch of its own: it is
+//! told while any of the three is on, and as rarely as the engine says
+//! ([`KeepingUp::notices`]).
+//!
 //! A mention is read from the unread markers the engine keeps for every
 //! channel, open or not: a channel whose count of unread mentions rose
 //! since the facts before was mentioned in. Only while the session stays
@@ -57,12 +62,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use parties_audio::sounds::Cue;
-use parties_core::{SessionState, ShareKind, SharePhase};
+use parties_core::{KeepingUp, SessionState, ShareKind, SharePhase};
 use parties_proto::v2::TrackKind;
-use parties_ui::l10n::APP;
 
-use crate::l10n::msg;
-use crate::services::Notification;
+mod notification;
+
+pub use self::notification::{NotifyFor, notification};
 
 /// The most characters of a name a notification shows.
 pub const MAX_NAME_CHARS: usize = 48;
@@ -97,6 +102,8 @@ pub struct SessionFacts {
     pub deafened: bool,
     /// The user's own screen share is live.
     pub sharing: bool,
+    /// Whether the computer keeps up with that share.
+    pub keeping_up: KeepingUp,
     /// The channels that hold unread mentions of the user: the id of each,
     /// its name and how many. No more rows than the session mirrors
     /// channels.
@@ -184,6 +191,10 @@ pub fn of_session(state: &SessionState) -> SessionFacts {
                 .shares
                 .get(ShareKind::Screen)
                 .is_some_and(|share| share.phase == SharePhase::Live),
+        keeping_up: state
+            .shares
+            .get(ShareKind::Screen)
+            .map_or_else(KeepingUp::default, |share| share.keeping_up),
         mentions,
     }
 }
@@ -216,6 +227,12 @@ pub enum Happening {
     Deafened(bool),
     /// The user's own screen share is live.
     ShareLive,
+    /// The user's own screen share lags, because their computer does not
+    /// keep up with it.
+    ShareBehind {
+        /// The party.
+        party: String,
+    },
     /// Others in the user's room started to share a screen or a camera.
     StreamsStarted {
         /// The party.
@@ -303,6 +320,11 @@ pub fn changes(before: &Facts, after: &Facts) -> Vec<Happening> {
             if new.sharing && !old.sharing {
                 happened.push(Happening::ShareLive);
             }
+            if new.keeping_up.is_news_since(Some(&old.keeping_up)) {
+                happened.push(Happening::ShareBehind {
+                    party: new.party.clone(),
+                });
+            }
             // A count that rose is a new mention. What a sign-in finds
             // waiting is not: the channel list shows it.
             let mentioned: Vec<String> = new
@@ -344,11 +366,13 @@ pub const fn cue(happening: &Happening, wanted: NotifyFor) -> Option<Cue> {
         Happening::Deafened(false) => Cue::Undeafen,
         Happening::ShareLive => Cue::StreamStarted,
         Happening::StreamsStarted { .. } if others && wanted.streams => Cue::StreamStarted,
-        // The interface sounds have none for a mention.
+        // The interface sounds have none for a mention, nor for a share
+        // that lags.
         Happening::OthersJoined { .. }
         | Happening::OthersLeft
         | Happening::StreamsStarted { .. }
-        | Happening::Mentioned { .. } => return None,
+        | Happening::Mentioned { .. }
+        | Happening::ShareBehind { .. } => return None,
     })
 }
 
@@ -362,96 +386,10 @@ pub fn cue_volume(sounds: bool, percent: i32) -> Option<f32> {
     (sounds && percent > 0).then(|| percent as f32 / 100.0)
 }
 
-/// Which notifications the App settings ask for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NotifyFor {
-    /// "Notify when someone mentions me".
-    pub mentions: bool,
-    /// "Notify when someone joins my room".
-    pub room_joins: bool,
-    /// "Notify when a stream goes live".
-    pub streams: bool,
-    /// "Do not disturb": no notification, and no sound of what others do.
-    pub do_not_disturb: bool,
-}
-
-/// The sentence about `names`: `one` of them, `two`, or the first and how
-/// many `more`. `nobody` stands for a name that is not known.
-fn about(
-    names: &[String],
-    nobody: fn() -> &'static str,
-    one: impl FnOnce(&str) -> String,
-    two: impl FnOnce(&str, &str) -> String,
-    more: impl FnOnce(&str, usize) -> String,
-) -> String {
-    let name = |index: usize| match names.get(index) {
-        Some(name) if !name.is_empty() => name.as_str(),
-        _ => nobody(),
-    };
-    match names.len() {
-        0 | 1 => one(name(0)),
-        2 => two(name(0), name(1)),
-        all => more(name(0), all - 1),
-    }
-}
-
-/// The notification of a happening, if the settings ask for one and the
-/// window is not the one the user is looking at.
-#[must_use]
-pub fn notification(
-    happening: &Happening,
-    wanted: NotifyFor,
-    window_in_front: bool,
-) -> Option<Notification> {
-    if window_in_front || wanted.do_not_disturb {
-        return None;
-    }
-    let (party, body) = match happening {
-        Happening::OthersJoined { party, room, names } if wanted.room_joins => (
-            party,
-            about(
-                names,
-                msg::notify_someone,
-                |name| msg::notify_joined_one(name, room),
-                |first, second| msg::notify_joined_two(first, second, room),
-                |name, others| msg::notify_joined_more(name, others, room),
-            ),
-        ),
-        Happening::StreamsStarted { party, room, names } if wanted.streams => (
-            party,
-            about(
-                names,
-                msg::notify_someone,
-                |name| msg::notify_live_one(name, room),
-                |first, second| msg::notify_live_two(first, second, room),
-                |name, others| msg::notify_live_more(name, others, room),
-            ),
-        ),
-        Happening::Mentioned { party, channels } if wanted.mentions => (
-            party,
-            about(
-                channels,
-                msg::notify_a_channel,
-                msg::notify_mentioned_one,
-                msg::notify_mentioned_two,
-                msg::notify_mentioned_more,
-            ),
-        ),
-        _ => return None,
-    };
-    Some(Notification {
-        title: if party.is_empty() {
-            APP.to_owned()
-        } else {
-            party.clone()
-        },
-        body,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::Notification;
 
     fn room(id: u64, others: &[(u64, &str)], streams: &[(u32, &str)]) -> Room {
         Room {
@@ -476,6 +414,7 @@ mod tests {
             muted: false,
             deafened: false,
             sharing: false,
+            keeping_up: KeepingUp::default(),
             mentions: BTreeMap::new(),
         }
     }
@@ -618,6 +557,30 @@ mod tests {
             [Cue::StreamStarted]
         );
         assert_eq!(cues(&sharing, &quiet), [], "a share that ends is silent");
+    }
+
+    #[test]
+    fn a_share_that_falls_behind_is_news_once_and_has_no_sound() {
+        let sharing = |behind, notices| {
+            one(SessionFacts {
+                sharing: true,
+                keeping_up: KeepingUp { behind, notices },
+                ..session(Some(room(5, &[], &[])))
+            })
+        };
+        let well = sharing(false, 0);
+        let behind = sharing(true, 1);
+        let happened = changes(&well, &behind);
+        assert!(
+            matches!(happened[..], [Happening::ShareBehind { .. }]),
+            "{happened:?}"
+        );
+        assert_eq!(cues(&well, &behind), []);
+        // Over, and again within the time the engine leaves between two.
+        assert_eq!(changes(&behind, &sharing(false, 1)), []);
+        assert_eq!(changes(&sharing(false, 1), &behind), []);
+        // And after it.
+        assert_eq!(changes(&sharing(false, 1), &sharing(true, 2)).len(), 1);
     }
 
     #[test]

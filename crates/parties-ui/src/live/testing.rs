@@ -200,6 +200,7 @@ pub fn share(kind: VideoKind, track: u32) -> (Share, VideoStream) {
             phase: SharePhase::Live,
             track_id: Some(track),
             sound: parties_core::ShareSound::Off,
+            keeping_up: parties_core::KeepingUp::default(),
         },
         VideoStream {
             own: true,
