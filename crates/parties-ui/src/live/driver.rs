@@ -33,7 +33,7 @@
 //! | Pictures of the images of messages | Asked for: `MAX_SHOWN_PREVIEWS`, the newest images of the chat on show. Held: `MAX_HELD_PREVIEWS` copies of at most `MAX_PREVIEW_PICTURE_BYTES` each (`PREVIEW_PICTURES_BYTES` together); the ones that were on show longest ago go first. Decoded: one file at a time, on the blocking pool (all in `limits`) |
 //! | The stream that is watched | One: the newest wish wins, an older one is never queued |
 //! | The full picture of the viewer | One: the latest wish wins, and the one before it is let go. Fetched and decoded within the bounds of the small copies; held as its pixels in four bytes each, and in halves of its size down to `SMALLEST_FULL_SIDE`, which is a third more (all in `limits`) |
-//! | Stills of the streams on the tiles | Asked for: `MAX_SHOWN_STILLS` (in `limits`), the streams whose tiles are drawn; the newest wish wins. Held: a copy of each still the engine holds for the session, which is bounded there (`parties_core::limits::MAX_HELD_STREAM_PREVIEWS`), and of the one it took the place of: two PNGs a stream, of at most 384 KiB each |
+//! | Stills of the streams on the tiles | Asked for: `MAX_SHOWN_STILLS` (in `limits`), the streams whose tiles are drawn, in the room or in the strip; the newest wish wins. Held: a copy of each still the engine holds for the session, which is bounded there (`parties_core::limits::MAX_HELD_STREAM_PREVIEWS`, and one for each own share), and of the one it took the place of: two PNGs a stream, of at most 384 KiB each |
 //! | Surfaces of the streams on show | `MAX_SHOWN_STREAMS` (in `limits`): one per stream of the list a turn gives, which is that long at most. Each holds one picture of the toolkit and the buffers it recycles |
 //! | Freezes of the watched streams | A window per stream the statistics of a session list, each of `MAX_FREEZE_MARKS` marks at most |
 //! | The party the join dialog asks about | One: the newest wish wins, a query for an older one is dropped. How many queries a minute, and how many at once, is the engine's bound |
@@ -163,11 +163,11 @@ use super::pictures::{FullNews, WantedFull, WantedPreview};
 use super::project::{NoteBasis, note_basis, project};
 use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
-    capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_news,
-    full_screen, join_upkeep, kept_in_view, meter_effect, note_place, route, sessions_changed,
+    capture_upkeep, chat_changed, chat_upkeep, diagnostics_in_view, full_news, full_screen,
+    join_upkeep, kept_in_view, meter_effect, note_place, pages_upkeep, route, sessions_changed,
     settle, shown_streams, slider_settings, stats_in_view, stream_upkeep, stream_wish,
-    updates_told, updates_upkeep, wanted_chat, wanted_full, wanted_lookup, wanted_previews,
-    wanted_stills, watch_effect, watch_steps, write_through,
+    updates_told, wanted_chat, wanted_full, wanted_lookup, wanted_previews, wanted_stills,
+    watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, Still,
@@ -900,10 +900,8 @@ impl Shared {
         effects.extend(asked);
         // A capture of a shortcut ends with the page it was started on.
         capture_upkeep(&mut core.view, place);
-        // So do the microphone test and the camera preview, each with its
-        // page; and the cameras are asked for when theirs comes into view.
-        let mut kept = devices_upkeep(&mut core.view, &core.sources);
-        kept.extend(updates_upkeep(&mut core.view, &core.sources));
+        // The other pages of the settings have things to end and to ask too.
+        let kept = pages_upkeep(&mut core.view, &core.sources);
         write_through(&mut core.sources, &kept);
         effects.extend(kept);
         // What the engine keeps on disk: read by every turn, which costs
@@ -1591,7 +1589,7 @@ impl Shared {
                 .jump_to_latest(channel)
                 .await
                 .err()
-                .and_then(|error| refused(msg::failed_go_newest(), error)),
+                .and_then(|error| done(ChatDone::NotAtNewest(error))),
             ChatCall::MarkRead(message) => {
                 session.mark_read(channel, message).await;
                 None

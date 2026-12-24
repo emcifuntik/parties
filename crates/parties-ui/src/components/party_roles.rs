@@ -1,6 +1,6 @@
 //! The Roles page of the party settings: the roles in their order, the
 //! editor of one of them with every permission of the catalogue, and the bar
-//! that holds unsaved changes.
+//! that holds its unsaved changes.
 
 use lurq::{
     components::{Button, Column, Rect, Row, Spacer, Stack},
@@ -15,12 +15,12 @@ use super::{
     enter_does,
     icon::{Icon, icon},
     icon_button,
-    party_settings::{Tall, plain_button, primary_button, role_color},
+    party_settings::{Tall, role_color},
     settings::switch,
     settings_voice::field_label,
     split,
     surface::{FILL, glass, surfaced},
-    swapped,
+    unsaved_bar::{Unsaved, unsaved_bar},
 };
 use crate::{
     commands::{AdminCommand, Command},
@@ -60,10 +60,6 @@ pub(crate) const SECTION_HEAD: (f32, f32, f32) = (12.0, 16.0, 4.0);
 pub(crate) const COLUMN_GAP: f32 = 40.0;
 /// The note under the Administrator permission.
 const WARNING: (f32, f32) = (10.0, 58.0);
-/// Height of the bar of unsaved changes.
-pub(crate) const UNSAVED_BAR: f32 = 56.0;
-/// How much of a button of the bar shows while there is nothing to save.
-const IDLE: f32 = 0.45;
 
 /// The page: the list on the left, the editor and the permissions on the
 /// right.
@@ -801,81 +797,13 @@ fn permissions_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack
 
 // --- Unsaved changes ---
 
-/// The bar under the page: what the editor holds that is not saved, and
-/// the two buttons for it. It is there while nothing is changed too, with
-/// its buttons at rest: a bar that came with the first change took the
-/// place of the last rows in view, the switch that had just been pressed
-/// among them, and put "Save changes" where that switch had been.
+/// The bar under the page: what the editor holds that is not saved.
 pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
-    let row = || {
-        Row::new()
-            .width(FILL)
-            .height(FILL)
-            .padding_custom(Padding::new().left(20.0).right(10.0))
-            .spacing(12.0)
-            .align_items(Alignment::Center)
-    };
-    let (key, row) = match roles.change_summary() {
-        Some(summary) => (
-            "unsaved",
-            row()
-                .id("roles-unsaved")
-                .child(Rect::new(8.0, 8.0).rounded(4.0).background(tokens.accent))
-                .child(
-                    Row::new()
-                        .flex(1.0)
-                        .spacing(12.0)
-                        .align_items(Alignment::Center)
-                        .child(fixed(
-                            TextRole::LabelStrong,
-                            tokens.text,
-                            msg::roles_unsaved(),
-                        ))
-                        .child(
-                            text(TextRole::Body, tokens.text_secondary, &summary)
-                                .id("roles-unsaved-summary"),
-                        ),
-                )
-                .child(
-                    plain_button(tokens, "roles-reset", msg::common_reset())
-                        .on_click(model.admin(AdminCommand::ResetRole)),
-                )
-                .child(
-                    primary_button(tokens, "roles-save", None, msg::common_save_changes())
-                        .on_click(model.admin(AdminCommand::SaveRole)),
-                ),
-        ),
-        None => (
-            "saved",
-            row()
-                .id("roles-saved")
-                .child(
-                    Rect::new(8.0, 8.0)
-                        .rounded(4.0)
-                        .background(tokens.text_muted),
-                )
-                .child(
-                    Row::new()
-                        .flex(1.0)
-                        .align_items(Alignment::Center)
-                        .child(text(TextRole::Body, tokens.text_muted, msg::roles_saved())),
-                )
-                .child(
-                    plain_button(tokens, "roles-reset-idle", msg::common_reset())
-                        .opacity(IDLE)
-                        .off()
-                        .pointer_events_none(),
-                )
-                .child(
-                    primary_button(tokens, "roles-save-idle", None, msg::common_save_changes())
-                        .opacity(IDLE)
-                        .off()
-                        .pointer_events_none(),
-                ),
-        ),
-    };
-    glass(&tokens.panel, swapped(tokens.motion, key, Enter::Fade, row))
-        .id("roles-bar")
-        .width(FILL)
-        .height(UNSAVED_BAR)
+    unsaved_bar(
+        tokens,
+        model,
+        "roles",
+        roles.change_summary().map(Unsaved::Change),
+        (AdminCommand::ResetRole, AdminCommand::SaveRole),
+    )
 }

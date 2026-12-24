@@ -553,8 +553,8 @@ pub struct VideoStream {
     /// The preview picture of the stream this session holds: fetched
     /// because the caller shows it
     /// ([`VideoControl::show_previews`]), and possibly older than
-    /// [`Self::preview_version`] until the newer one arrived. `None` for
-    /// the user's own shares, whose picture is what was captured.
+    /// [`Self::preview_version`] until the newer one arrived. For a share
+    /// of the user the one made here last, numbered from 1 for each share.
     pub preview: Option<StreamPreview>,
 }
 

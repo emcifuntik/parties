@@ -1280,8 +1280,6 @@ fn overview_counts_what_the_session_mirrors() {
     Arc::make_mut(&mut party.settings).default_channel_id = GENERAL;
     Arc::make_mut(&mut party.settings).max_unused_join_codes_per_member = 5;
     let mut view = on_party();
-    view.admin.name = "Night Shift".to_owned();
-    view.admin.description = "Late hours".to_owned();
 
     let admin = project(&sources, &view, NOW).party_admin;
     assert_eq!(admin.name, "Night Shift");

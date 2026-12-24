@@ -5,7 +5,7 @@ use lurq::{
     components::{Button, Column, Placement, Rect, Row, Stack, Text},
     core::ElementRef,
     layout::{Alignment, layout_kind::ShrinkLimit},
-    node::{Element, border::Border, padding::Padding},
+    node::{Element, HitTestBehavior, border::Border, padding::Padding},
 };
 
 use super::{
@@ -20,6 +20,7 @@ use super::{
     message_list::{listed, message_list, message_menu, typing_line},
     picture_menu::{chat_picture_menu, picture_popup},
     surface::{FILL, surfaced},
+    to_newest::{Messages, ToNewest, ToNewestProps},
     tokens,
 };
 use crate::{
@@ -76,17 +77,24 @@ impl Component for ChatPanel {
             .width(FILL)
             .height(FILL)
             .child(header(&tokens, &model, &chat, model.members_panel_open()))
-            .child(message_list(
-                &tokens,
-                &model,
-                &chat,
-                (&self.scroll, &self.menu, &model.picture_origin()),
-                &self.arrivals.opened_with(chat.channel, || listed(&chat)),
-                match emoji {
-                    Some(EmojiTarget::Reaction(message)) => Some(message),
-                    _ => None,
-                },
-            ));
+            .child(
+                Stack::new()
+                    .id("chat-messages")
+                    .width(FILL)
+                    .flex(1.0)
+                    .child(message_list(
+                        &tokens,
+                        &model,
+                        &chat,
+                        (&self.scroll, &self.menu, &model.picture_origin()),
+                        &self.arrivals.opened_with(chat.channel, || listed(&chat)),
+                        match emoji {
+                            Some(EmojiTarget::Reaction(message)) => Some(message),
+                            _ => None,
+                        },
+                    ))
+                    .child(self.to_newest(ctx, &chat)),
+            );
         if let Some(line) = chat.typing_line() {
             column = column.child(typing_line(&tokens, &line));
         }
@@ -166,6 +174,21 @@ impl Component for ChatPanel {
         if let Some(command) = self.scroll.settle() {
             self.model.dispatch(command);
         }
+    }
+}
+
+impl ChatPanel {
+    /// The button to the newest message, over the messages.
+    fn to_newest(&self, ctx: &mut Ctx, chat: &Chat) -> Stack {
+        let props = ToNewestProps {
+            model: self.model.clone(),
+            shown: self.scroll.offers_newest().then_some(chat.unseen),
+            messages: Messages(self.scroll.state()),
+        };
+        Stack::new()
+            .absolute(0.0, 0.0, FILL, FILL)
+            .hit_test(HitTestBehavior::ContentOnly)
+            .child(ctx.mount_keyed::<ToNewest>(&format!("to-newest-{}", chat.channel.0), props))
     }
 }
 

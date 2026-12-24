@@ -152,8 +152,8 @@
 //!   the window ([`LiveCore::set_attended`]), it is on the chat, and its
 //!   window reaches the newest message (`route::reading`).
 //! - **Back to the newest messages**, after paging far back or after a
-//!   jump to an old message: when the user sends, and when they press the
-//!   channel in the list again.
+//!   jump to an old message: when the user sends, presses the channel in
+//!   the list again, or the button there ([`Command::ShowNewestMessages`]).
 //! - **Typing** is told without a turn: a lurq effect reads the composer's
 //!   text, which the toolkit owns, and wakes the task that keeps the chat
 //!   open, at most every [`limits::TYPING_NOTICE_INTERVAL`]. Nothing is

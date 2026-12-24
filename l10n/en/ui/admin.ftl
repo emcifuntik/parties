@@ -170,8 +170,25 @@ roles-changed = Changed
 roles-administrator-hint = Administrators bypass channel overrides. Give this only to people you trust like yourself.
 roles-permissions = Permissions
 roles-permissions-hint = Applies in every channel unless a channel overrides it
-roles-unsaved = Unsaved changes
-roles-saved = No unsaved changes
+
+# What the fields of the profile would change of the party, while it is not saved. Tight.
+profile-change-name = A new name
+profile-change-description = A new description
+profile-change-both = A new name and a new description
+
+# In the same place: why the party would not take what is in the fields. Tight.
+profile-name-empty = A party needs a name
+
+# $most (Number) - how many characters it may have
+profile-name-long = The name is too long: { $most } characters at most
+
+profile-name-forbidden = The name has a character that is not allowed
+
+# $most (Number) - how many characters it may have
+profile-description-long = The description is too long: { $most } characters at most
+
+profile-description-lines = The description has to be on one line
+profile-description-forbidden = The description has a character that is not allowed
 party-settings-back = Back to channels
 party-settings-hidden = You may not see this
 

@@ -30,6 +30,7 @@ use crate::model::{
     SettingsPage, SystemPart, ToastKind, Transfer, UserId,
 };
 
+mod newest;
 mod pasting;
 mod reading;
 mod undelivered_images;
@@ -452,11 +453,8 @@ fn the_drafts_kept_are_bounded() {
     let mut view = on_party();
     for channel in 0..=crate::live::limits::MAX_KEPT_DRAFTS as u64 {
         view.chat_seen = Some(crate::live::view::ChatSeen {
-            end: crate::model::ChatEnd::default(),
-            chat: ChatKey { channel, ..KEY },
-            arrived: false,
-            read_line: None,
-            marked: 0,
+            marked: channel,
+            ..crate::live::view::ChatSeen::new(ChatKey { channel, ..KEY })
         });
         view.draft = format!("draft {channel}");
         view.leave_chat();

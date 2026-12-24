@@ -9,12 +9,12 @@ use super::super::project::{
 };
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::ViewState;
-use super::{ask, confirm, copy, front, picks};
+use super::super::view::{ProfileDraft, ViewState};
+use super::{ask, confirm, copy, front, picks, profile};
 use crate::commands::AdminCommand;
 use crate::model::{
-    AdminChannel, ChannelOverride, ConfirmAction, JoinQr, Nickname, NicknameOf, PartyAdmin, Prompt,
-    Role, RoleId, RoleKind, Roles, UserId,
+    AdminChannel, ChannelOverride, ConfirmAction, JoinQr, Nickname, NicknameOf, Prompt, Role,
+    RoleId, RoleKind, Roles, UserId,
 };
 use crate::msg;
 
@@ -227,49 +227,6 @@ fn cycle_role_filter(view: &mut ViewState, data: &PartyData) {
     view.admin.member_menu = None;
 }
 
-/// Takes the party name and description fields as the party's.
-fn commit_profile(
-    view: &mut ViewState,
-    data: &PartyData,
-    party: u64,
-    session: &SessionSource,
-) -> Vec<Effect> {
-    let settings = &data.settings;
-    let name = view.admin.name.trim().to_owned();
-    if name.is_empty() {
-        // A party keeps its name when the field is emptied.
-        view.admin.name.clone_from(&settings.name);
-    } else {
-        view.admin.name.clone_from(&name);
-    }
-    // What does not fit is cut, as the server would refuse it.
-    if view.admin.description.chars().count() > PartyAdmin::DESCRIPTION_MAX {
-        view.admin.description = view
-            .admin
-            .description
-            .chars()
-            .take(PartyAdmin::DESCRIPTION_MAX)
-            .collect();
-    }
-    let update = v2::UpdateServerSettings {
-        base_revision: settings.revision,
-        name: Some(view.admin.name.clone()).filter(|name| *name != settings.name),
-        description: Some(view.admin.description.clone())
-            .filter(|description| *description != settings.description),
-        ..v2::UpdateServerSettings::default()
-    };
-    if update.name.is_none() && update.description.is_none() {
-        return Vec::new();
-    }
-    vec![ask(
-        party,
-        session,
-        PartyRequest::UpdateServerSettings(Box::new(update)),
-        msg::failed_save_party_profile(),
-        Then::Nothing,
-    )]
-}
-
 /// Takes the name and topic fields as the channel's.
 fn commit_channel(
     view: &mut ViewState,
@@ -427,7 +384,11 @@ pub(super) fn route(
         page,
     };
     match command {
-        AdminCommand::CommitPartyProfile => commit_profile(view, data, party, session),
+        AdminCommand::CommitPartyProfile => profile::commit(view, data, party, session),
+        AdminCommand::ResetPartyProfile => {
+            view.admin.profile = ProfileDraft::default();
+            Vec::new()
+        }
         // The shell chooses the file; the dialog that adjusts it opens once
         // it was read, and what it keeps goes to this party.
         AdminCommand::ChangePartyPicture => {

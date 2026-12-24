@@ -677,12 +677,8 @@ impl ShellModel {
 
     /// Sends what the user asked for to the owner of the state.
     pub fn dispatch(&self, command: Command) {
-        // After these the user goes on typing: a press on a button took
-        // the keyboard from the text, and it goes back.
-        let typing_goes_on = matches!(
-            command,
-            Command::SendDraft | Command::PickMention(_) | Command::RetryMessage(_)
-        );
+        // A press on a button took the keyboard from the text: it goes back.
+        let typing_goes_on = command.typing_goes_on();
         (self.inner.handler)(self, command);
         if typing_goes_on {
             self.focus_composer();

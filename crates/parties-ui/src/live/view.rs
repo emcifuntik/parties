@@ -18,6 +18,7 @@ mod chat;
 mod chat_seen;
 mod handles;
 mod music;
+mod profile_draft;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,8 +28,9 @@ use parties_store::settings as stored;
 
 pub use self::attaching::{Attaching, AttachingRows};
 pub use self::chat::{Drawer, KeptDraft};
-pub use self::chat_seen::ChatSeen;
+pub use self::chat_seen::{ChatSeen, Fetching};
 pub use self::handles::Handles;
+pub use self::profile_draft::ProfileDraft;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
 use super::pictures::PicturesView;
@@ -456,9 +458,8 @@ pub struct TimedToast {
 /// The window's own part of the party settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdminView {
+    pub profile: ProfileDraft,
     /// The texts of the fields, as their inputs hold them.
-    pub name: String,
-    pub description: String,
     pub member_search: String,
     pub channel_name: String,
     pub channel_topic: String,
@@ -544,8 +545,7 @@ impl PartyPages {
 impl Default for AdminView {
     fn default() -> Self {
         Self {
-            name: String::new(),
-            description: String::new(),
+            profile: ProfileDraft::default(),
             member_search: String::new(),
             channel_name: String::new(),
             channel_topic: String::new(),
@@ -827,10 +827,10 @@ impl ViewState {
             dialog.set_text(text.clone());
         }
         if now.admin_name != seen.admin_name {
-            self.admin.name.clone_from(&now.admin_name);
+            self.admin.profile.name = Some(now.admin_name.clone());
         }
         if now.admin_description != seen.admin_description {
-            self.admin.description.clone_from(&now.admin_description);
+            self.admin.profile.description = Some(now.admin_description.clone());
         }
         if now.admin_member_search != seen.admin_member_search {
             self.admin

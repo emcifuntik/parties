@@ -25,6 +25,7 @@ mod music;
 mod notice;
 mod onboarding;
 mod party_admin;
+mod party_profile;
 mod paste;
 pub mod permission_copy;
 mod picker;
@@ -41,6 +42,7 @@ mod streams;
 mod text_channel;
 mod updates;
 
+pub(crate) use self::text_channel::counted;
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     camera::{CameraChoice, CameraMenu},
@@ -50,7 +52,7 @@ pub use self::{
         Transfer, Upload, mention_order, name_matches,
     },
     chat_drawer::{ChatDrawer, ChatSearch, MessageSummary},
-    chat_end::ChatEnd,
+    chat_end::{ChatEnd, Unseen},
     cover::{PicturePart, cover},
     diagnostics::{
         Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph, Health, Overlay,
@@ -85,6 +87,7 @@ pub use self::{
         MemberRow, NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage,
         PartyStats, Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles,
     },
+    party_profile::{PartyProfile, ProfileChange, ProfileProblem},
     paste::{MAX_PASTED_PICTURE_BYTES, MAX_PASTED_PICTURE_SIDE, Pasted, PastedPicture},
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},

@@ -7,7 +7,7 @@
 
 use parties_perm::Permissions;
 
-use super::{Avatar, ChannelId, Presence, RoomId, UserId, permission_copy::copy_of};
+use super::{Avatar, ChannelId, PartyProfile, Presence, RoomId, UserId, permission_copy::copy_of};
 use crate::msg;
 
 /// A role of the party in view.
@@ -90,11 +90,11 @@ impl PartySettingsPage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartyAdmin {
     pub stats: PartyStats,
-    /// The text in the party name field. It becomes the name when the field
-    /// is committed.
+    /// The texts in the name and the description field.
     pub name: String,
-    /// The text in the description field, shown to people before they join.
     pub description: String,
+    /// The name and the description as the party has them.
+    pub saved_profile: PartyProfile,
     /// Host and port. Read-only here: it is set on the server host.
     pub address: String,
     /// The short form of the fingerprint of the party's key.

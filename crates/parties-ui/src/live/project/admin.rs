@@ -1,6 +1,8 @@
 //! The settings of the party in front: Overview, Roles, Members, Join
 //! codes, the audit log, the bans and Channels.
 
+mod no_admin;
+
 use parties_perm::{
     ChannelId as PermChannel, ChannelView, MemberView, NewMemberPolicy, Overwrite, OverwriteTarget,
     Permissions, Role as PermRole, RoleId as PermRoleId, RoleLimits, ServerView, Timestamp,
@@ -9,17 +11,18 @@ use parties_perm::{
 use parties_proto::ids::TimeSortableId;
 use parties_proto::v2::{self, AuditAction, ChannelKind, JoinCodeState, overwrite::Target};
 
+use self::no_admin::no_admin;
 use super::super::lists::{codes_per_member_label, user_limit_label};
 use super::super::source::PartyData;
 use super::super::text;
-use super::super::view::{PartyPages, ViewState};
+use super::super::view::{PartyPages, ProfileDraft, ViewState};
 use super::online_count;
 use super::party::{PartyView, count, joined, people_in, presence};
 use crate::model::{
-    AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditLog, AuditPart, Avatar, Ban,
-    ChannelId, ChannelOverride, ChannelSettings, CodeStatus, EffectiveCheck, JoinCodeRow,
-    JoinCodes, JoinPolicy, MemberKey, MemberRow, PartyAdmin, PartyMembers, PartyStats, Presence,
-    Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles, RoomId, UserId, permission_copy::copy_of,
+    AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditLog, AuditPart, Ban, ChannelId,
+    ChannelOverride, ChannelSettings, CodeStatus, EffectiveCheck, JoinCodeRow, JoinCodes,
+    JoinPolicy, MemberKey, MemberRow, PartyAdmin, PartyMembers, PartyStats, Presence, Role,
+    RoleColor, RoleHolder, RoleId, RoleKind, Roles, RoomId, UserId, permission_copy::copy_of,
 };
 use crate::msg;
 
@@ -66,83 +69,6 @@ pub(in crate::live) fn role_color(rgb: u32) -> RoleColor {
         .map_or(RoleColor::Grey, |(color, _)| *color)
 }
 
-/// The settings of a window that is on no party: empty, with the filters
-/// the user left.
-fn no_admin(view: &ViewState) -> PartyAdmin {
-    let nothing = Role {
-        id: OWNER_ROW,
-        name: String::new(),
-        color: RoleColor::Grey,
-        kind: RoleKind::Custom,
-        member_count: 0,
-        hoisted: false,
-        mentionable: false,
-        permissions: Permissions::EMPTY,
-        holders: Vec::new(),
-    };
-    PartyAdmin {
-        stats: PartyStats {
-            members: 0,
-            joined_this_month: 0,
-            online: 0,
-            in_voice: 0,
-            voice_rooms: 0,
-            voice_rooms_in_use: 0,
-            text_channels: 0,
-            storage_used: String::new(),
-            storage_total: String::new(),
-            storage_fraction: 0.0,
-        },
-        name: String::new(),
-        description: String::new(),
-        address: String::new(),
-        fingerprint: String::new(),
-        join_policy: JoinPolicy::Open,
-        default_channel: String::new(),
-        roles: Roles {
-            list: Vec::new(),
-            draft: nothing,
-        },
-        members: PartyMembers {
-            rows: Vec::new(),
-            total: 0,
-            online: 0,
-            filter: view.admin.member_filter,
-            role_filter: None,
-            search: String::new(),
-            menu: None,
-        },
-        join_codes: JoinCodes {
-            codes: Vec::new(),
-            filter: view.admin.code_filter,
-            created: None,
-            unused_per_member: String::new(),
-        },
-        audit: AuditLog {
-            entries: Vec::new(),
-            filter: view.admin.audit_filter,
-            has_older: false,
-        },
-        bans: Vec::new(),
-        channels: ChannelSettings {
-            selected: AdminChannel::Text(ChannelId(0)),
-            name: String::new(),
-            topic: String::new(),
-            user_limit: String::new(),
-            people_now: 0,
-            overrides: Vec::new(),
-            target: OWNER_ROW,
-            effective: EffectiveCheck {
-                member: String::new(),
-                avatar: Avatar::monogram(""),
-                permission: String::new(),
-                allowed: false,
-                reason: String::new(),
-            },
-        },
-    }
-}
-
 pub(super) fn party_admin(
     party: Option<&PartyView<'_>>,
     view: &ViewState,
@@ -157,10 +83,13 @@ pub(super) fn party_admin(
     let list = role_list(data);
     let draft = role_draft(&list, view);
     let admin = &view.admin;
+    let saved = ProfileDraft::saved(&data.settings);
+    let fields = admin.profile.fields(&saved);
     PartyAdmin {
         stats: stats(party, pages, now_ms),
-        name: admin.name.clone(),
-        description: admin.description.clone(),
+        name: fields.name,
+        description: fields.description,
+        saved_profile: saved,
         address: data.address.to_string(),
         fingerprint: text::short_fingerprint(&data.server_key.fingerprint()),
         join_policy: match v2::JoinPolicy::try_from(data.settings.join_policy) {

@@ -2,7 +2,7 @@
 
 use parties_perm::{Permissions, defaults};
 
-use super::{FIXTURE_PARTY_ADDRESS, Pictures, ROOM_GENERAL};
+use super::{FIXTURE_PARTY_ADDRESS, Pictures, ROOM_GENERAL, party_profile};
 use crate::model::{
     AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Avatar,
     Ban, ChannelOverride, ChannelSettings, CodeEnds, CodeFilter, CodeStatus, EffectiveCheck,
@@ -62,9 +62,9 @@ pub(crate) fn party_admin(pictures: &Pictures) -> PartyAdmin {
             storage_total: "100 GB".to_owned(),
             storage_fraction: 0.48,
         },
-        name: "Night Shift".to_owned(),
-        description: "Late-evening voice hangout for friends. Streams welcome, no agenda."
-            .to_owned(),
+        name: party_profile().name,
+        description: party_profile().description,
+        saved_profile: party_profile(),
         address: FIXTURE_PARTY_ADDRESS.to_owned(),
         fingerprint: FIXTURE_PARTY_FINGERPRINT.to_owned(),
         join_policy: JoinPolicy::JoinCode,
