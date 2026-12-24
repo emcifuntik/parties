@@ -31,21 +31,21 @@ use parties_audio::ring::{AudioPacket, QueueConsumer};
 use parties_audio::stream_clock::StreamClocks;
 use parties_audio::worker::IncomingPacket;
 use parties_proto::ids::TrackId;
+use parties_store::PartyId;
 use parties_store::settings::VoiceSettings;
 use parties_video::SoundReading;
 use tokio::sync::watch;
 
 use super::host::AudioHostFactory;
 use super::io::{Destination, Io};
-use super::{
-    AudioError, AudioFault, AudioLevels, AudioSettings, AudioState, DeviceState, InputMode,
-    UserAudio,
-};
+use super::keep::Pending;
+use super::{AudioFault, AudioLevels, AudioSettings, AudioState, DeviceState, InputMode};
 use crate::engine::SessionId;
-use crate::limits::{MAX_STREAM_AUDIO_ENTRIES, MAX_USER_AUDIO_ENTRIES};
 
+mod members;
 pub(crate) mod route;
 
+use self::members::Volumes;
 use self::route::Route;
 
 /// Takes a lock that only guards plain data. A panic while it was held
@@ -82,7 +82,7 @@ impl Wish {
     }
 
     /// The name the client database keeps for this wish.
-    fn saved_name(&self, known: &DeviceState) -> Option<String> {
+    pub(super) fn saved_name(&self, known: &DeviceState) -> Option<String> {
         match self {
             Self::Default => None,
             Self::Device(id) => Some(
@@ -120,14 +120,15 @@ pub(super) struct Wanted {
     /// audio thread plays one when it has played fewer.
     pub test_sounds: u64,
     pub route: Option<Route>,
-    /// At most [`MAX_USER_AUDIO_ENTRIES`].
-    pub users: BTreeMap<(SessionId, u64), UserAudio>,
-    /// How the user hears the sound of the stream each member shares. At
-    /// most [`MAX_STREAM_AUDIO_ENTRIES`].
-    pub streams: BTreeMap<(SessionId, u64), UserAudio>,
-    /// How the user hears the music each member shares. At most
-    /// [`MAX_STREAM_AUDIO_ENTRIES`].
-    pub music: BTreeMap<(SessionId, u64), UserAudio>,
+    /// How the user hears what each member says, the sound of the stream
+    /// and the music they share, each bounded (`service::members`).
+    pub users: Volumes,
+    pub streams: Volumes,
+    pub music: Volumes,
+    /// The party of the client database each session is of.
+    pub parties: BTreeMap<SessionId, PartyId>,
+    /// What the client database does not have yet.
+    pub pending: Pending,
     /// The lists of devices are to be read again.
     pub refresh: bool,
 }
@@ -244,8 +245,6 @@ pub(super) struct Inner {
     pub(super) diagnostics: Arc<AudioDiagnostics>,
     pub(super) stop: AtomicBool,
     thread: Mutex<ThreadSlot>,
-    /// A write of the settings to the client database is on its way.
-    persisting: AtomicBool,
 }
 
 impl Inner {
@@ -312,7 +311,6 @@ impl AudioService {
                 diagnostics: Arc::default(),
                 stop: AtomicBool::new(false),
                 thread: Mutex::new(ThreadSlot::Idle(host)),
-                persisting: AtomicBool::new(false),
             }),
         }
     }
@@ -391,16 +389,24 @@ impl AudioService {
         change: impl FnOnce(&mut Wanted) -> R,
         publish: impl FnOnce(&Wanted, &mut AudioState),
     ) -> R {
-        let result = {
-            let mut wanted = lock(&self.inner.wanted);
-            let result = change(&mut wanted);
-            self.inner.io.send_to(wanted.destination());
-            // Published under the lock, so that two changes are published
-            // in the order they were made.
-            self.inner.update_state(|state| publish(&wanted, state));
-            result
-        };
+        let result = self.note(change, publish);
         self.wake();
+        result
+    }
+
+    /// [`AudioService::change`] for what the audio thread has nothing to
+    /// do about now: it is not woken, nor started.
+    fn note<R>(
+        &self,
+        change: impl FnOnce(&mut Wanted) -> R,
+        publish: impl FnOnce(&Wanted, &mut AudioState),
+    ) -> R {
+        let mut wanted = lock(&self.inner.wanted);
+        let result = change(&mut wanted);
+        self.inner.io.send_to(wanted.destination());
+        // Published under the lock, so that two changes are published in
+        // the order they were made.
+        self.inner.update_state(|state| publish(&wanted, state));
         result
     }
 
@@ -415,6 +421,7 @@ impl AudioService {
                 let settings = settings.sanitized(&wanted.settings);
                 let changed = settings != wanted.settings;
                 wanted.settings = settings;
+                wanted.pending.settings_changed(changed);
                 changed
             },
             |wanted, state| state.settings = wanted.settings,
@@ -431,6 +438,7 @@ impl AudioService {
                 };
                 let changed = *slot != wish;
                 *slot = wish;
+                wanted.pending.settings_changed(changed);
                 changed
             },
             |wanted, state| {
@@ -484,179 +492,9 @@ impl AudioService {
         );
     }
 
-    /// Changes how the user hears one member.
-    pub(crate) fn set_user(
-        &self,
-        session: SessionId,
-        user_id: u64,
-        change: impl FnOnce(&mut UserAudio),
-    ) -> Result<(), AudioError> {
-        self.change(
-            |wanted| {
-                let key = (session, user_id);
-                let mut user = wanted.users.get(&key).copied().unwrap_or_default();
-                change(&mut user);
-                if user == UserAudio::default() {
-                    wanted.users.remove(&key);
-                } else {
-                    if wanted.users.len() >= MAX_USER_AUDIO_ENTRIES
-                        && !wanted.users.contains_key(&key)
-                    {
-                        return Err(AudioError::TooManyUsers);
-                    }
-                    wanted.users.insert(key, user);
-                }
-                self.inner
-                    .io
-                    .users_generation
-                    .fetch_add(1, Ordering::Relaxed);
-                Ok(())
-            },
-            |wanted, state| {
-                if *state.users != wanted.users {
-                    state.users = Arc::new(wanted.users.clone());
-                }
-            },
-        )
-    }
-
-    /// Changes how the user hears the sound of the stream one member
-    /// shares.
-    pub(crate) fn set_stream(
-        &self,
-        session: SessionId,
-        user_id: u64,
-        change: impl FnOnce(&mut UserAudio),
-    ) -> Result<(), AudioError> {
-        self.change(
-            |wanted| {
-                let key = (session, user_id);
-                let mut stream = wanted.streams.get(&key).copied().unwrap_or_default();
-                change(&mut stream);
-                if stream == UserAudio::default() {
-                    wanted.streams.remove(&key);
-                } else {
-                    if wanted.streams.len() >= MAX_STREAM_AUDIO_ENTRIES
-                        && !wanted.streams.contains_key(&key)
-                    {
-                        return Err(AudioError::TooManyUsers);
-                    }
-                    wanted.streams.insert(key, stream);
-                }
-                self.inner
-                    .io
-                    .users_generation
-                    .fetch_add(1, Ordering::Relaxed);
-                Ok(())
-            },
-            |wanted, state| {
-                if *state.streams != wanted.streams {
-                    state.streams = Arc::new(wanted.streams.clone());
-                }
-            },
-        )
-    }
-
-    /// Changes how the user hears the music one member shares.
-    pub(crate) fn set_music(
-        &self,
-        session: SessionId,
-        user_id: u64,
-        change: impl FnOnce(&mut UserAudio),
-    ) -> Result<(), AudioError> {
-        self.change(
-            |wanted| {
-                let key = (session, user_id);
-                let mut music = wanted.music.get(&key).copied().unwrap_or_default();
-                change(&mut music);
-                if music == UserAudio::default() {
-                    wanted.music.remove(&key);
-                } else {
-                    if wanted.music.len() >= MAX_STREAM_AUDIO_ENTRIES
-                        && !wanted.music.contains_key(&key)
-                    {
-                        return Err(AudioError::TooManyUsers);
-                    }
-                    wanted.music.insert(key, music);
-                }
-                self.inner
-                    .io
-                    .users_generation
-                    .fetch_add(1, Ordering::Relaxed);
-                Ok(())
-            },
-            |wanted, state| {
-                if *state.music != wanted.music {
-                    state.music = Arc::new(wanted.music.clone());
-                }
-            },
-        )
-    }
-
-    /// Marks a write of the settings as on its way. `false` when one is
-    /// already.
-    pub(crate) fn begin_persist(&self) -> bool {
-        !self.inner.persisting.swap(true, Ordering::AcqRel)
-    }
-
-    /// What the client database keeps: the settings and the names of the
-    /// two devices; `None` when all of it was written. Ends the mark of
-    /// [`AudioService::begin_persist`]: a change after this call starts a
-    /// write of its own.
-    pub(crate) fn take_unsaved(&self) -> Option<(AudioSettings, Option<String>, Option<String>)> {
-        if !self.inner.persisting.swap(false, Ordering::AcqRel) {
-            return None;
-        }
-        let wanted = lock(&self.inner.wanted);
-        let state = self.inner.state.borrow();
-        Some((
-            wanted.settings,
-            wanted.input.saved_name(&state.input),
-            wanted.output.saved_name(&state.output),
-        ))
-    }
-
     // -----------------------------------------------------------------
     // For the session tasks
     // -----------------------------------------------------------------
-
-    /// A session ended: what was set for its members goes with it.
-    pub(crate) fn forget_session(&self, session: SessionId) {
-        self.clear_route(session);
-        let has_users = {
-            let wanted = lock(&self.inner.wanted);
-            wanted
-                .users
-                .keys()
-                .chain(wanted.streams.keys())
-                .chain(wanted.music.keys())
-                .any(|(owner, _)| *owner == session)
-        };
-        if has_users {
-            self.change(
-                |wanted| {
-                    wanted.users.retain(|(owner, _), _| *owner != session);
-                    wanted.streams.retain(|(owner, _), _| *owner != session);
-                    wanted.music.retain(|(owner, _), _| *owner != session);
-                    self.inner
-                        .io
-                        .users_generation
-                        .fetch_add(1, Ordering::Relaxed);
-                },
-                |wanted, state| {
-                    if *state.users != wanted.users {
-                        state.users = Arc::new(wanted.users.clone());
-                    }
-                    if *state.streams != wanted.streams {
-                        state.streams = Arc::new(wanted.streams.clone());
-                    }
-                    if *state.music != wanted.music {
-                        state.music = Arc::new(wanted.music.clone());
-                    }
-                },
-            );
-        }
-    }
 
     /// Hands a received packet to the audio worker. `false` when the
     /// queue is full or there is no worker: the packet is dropped.
@@ -691,43 +529,6 @@ impl AudioService {
     /// be sent.
     pub(crate) fn outlet(&self) -> u32 {
         self.inner.io.outlet.number()
-    }
-
-    /// A number that changes whenever a member's volume or mute does.
-    pub(crate) fn users_generation(&self) -> u64 {
-        self.inner.io.users_generation()
-    }
-
-    /// The members of a session the user muted for themselves.
-    pub(crate) fn muted_users(&self, session: SessionId) -> Vec<u64> {
-        lock(&self.inner.wanted)
-            .users
-            .range((session, 0)..=(session, u64::MAX))
-            .filter(|(_, user)| user.muted)
-            .map(|((_, user_id), _)| *user_id)
-            .collect()
-    }
-
-    /// The members of a session whose stream the user muted for
-    /// themselves.
-    pub(crate) fn muted_streams(&self, session: SessionId) -> Vec<u64> {
-        lock(&self.inner.wanted)
-            .streams
-            .range((session, 0)..=(session, u64::MAX))
-            .filter(|(_, stream)| stream.muted)
-            .map(|((_, user_id), _)| *user_id)
-            .collect()
-    }
-
-    /// The members of a session whose music the user muted for
-    /// themselves.
-    pub(crate) fn muted_music(&self, session: SessionId) -> Vec<u64> {
-        lock(&self.inner.wanted)
-            .music
-            .range((session, 0)..=(session, u64::MAX))
-            .filter(|(_, music)| music.muted)
-            .map(|((_, user_id), _)| *user_id)
-            .collect()
     }
 
     /// Encoded packets that were dropped because nobody could send them.
@@ -851,13 +652,30 @@ mod tests {
         assert_eq!(state.output.wanted_name, None);
         assert!(!state.running);
         // Nothing may be sent before a session says so, and what is kept
-        // is what was read.
+        // is what was read, but for what is changed.
         assert!(!service.may_send());
-        assert_eq!(service.take_unsaved(), None, "nothing waits to be written");
-        assert!(service.begin_persist());
-        let (settings, input, output) = service.take_unsaved().expect("a write was begun");
-        assert_eq!(settings, state.settings);
-        assert_eq!((input.as_deref(), output), (Some("Headset"), None));
+        assert!(!service.begin_write());
+        assert!(
+            service.take_unsaved().is_none(),
+            "nothing waits to be written"
+        );
+        service.shutdown();
+        let changed = AudioSettings {
+            output_volume: 0.5,
+            ..state.settings
+        };
+        assert!(service.set_settings(changed));
+        assert!(service.begin_write());
+        let unsaved = service.take_unsaved().expect("a write was begun");
+        let mut voice = VoiceSettings::default();
+        unsaved.settings.expect("they changed").write(&mut voice);
+        assert_eq!(
+            voice,
+            VoiceSettings {
+                output_volume: 50,
+                ..saved
+            }
+        );
     }
 
     #[test]
@@ -897,8 +715,10 @@ mod tests {
             before
         );
         // What the engine writes back holds them.
-        assert!(service.begin_persist());
-        let (saved, _, _) = service.take_unsaved().expect("a write was begun");
+        assert!(service.begin_write());
+        let unsaved = service.take_unsaved().expect("a write was begun");
+        let mut saved = VoiceSettings::default();
+        unsaved.settings.expect("they changed").write(&mut saved);
         assert!(saved.echo_cancellation && saved.automatic_gain);
         // And one of them off again.
         assert!(service.set_settings(AudioSettings {
@@ -907,46 +727,5 @@ mod tests {
         }));
         let last = state.borrow_and_update().settings;
         assert!(last.echo_cancellation && !last.automatic_gain);
-    }
-
-    #[test]
-    fn member_settings_are_bounded_and_only_differences_are_kept() {
-        let service = AudioService::new(
-            &VoiceSettings::default(),
-            Box::new(super::super::AudioHost::silent),
-        );
-        // The thread is never started here: `change` wakes it, so mark it
-        // as stopped first.
-        service.shutdown();
-        let session = SessionId(1);
-        for user in 0..MAX_USER_AUDIO_ENTRIES as u64 {
-            service
-                .set_user(session, user, |audio| audio.muted = true)
-                .expect("room for the member");
-        }
-        assert_eq!(
-            service.set_user(session, u64::MAX, |audio| audio.volume = 0.5),
-            Err(AudioError::TooManyUsers)
-        );
-        // Changing one that is held is fine, and the default frees a slot.
-        service
-            .set_user(session, 3, |audio| audio.volume = 0.5)
-            .expect("the member is held");
-        service
-            .set_user(session, 4, |audio| audio.muted = false)
-            .expect("back to the default");
-        service
-            .set_user(session, u64::MAX, |audio| audio.volume = 0.5)
-            .expect("a slot is free");
-        assert_eq!(
-            service.muted_users(session).len(),
-            MAX_USER_AUDIO_ENTRIES - 1
-        );
-        assert!(service.muted_users(SessionId(2)).is_empty());
-
-        let generation = service.users_generation();
-        service.forget_session(session);
-        assert!(service.inner.state.borrow().users.is_empty());
-        assert_ne!(service.users_generation(), generation);
     }
 }

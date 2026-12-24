@@ -10,6 +10,7 @@
 //! |---|---|
 //! | [`Store`] | The client database: a SQLite file with embedded, forward-only migrations |
 //! | [`parties`] | The parties the user has added: address, name, picture, pinned server key, order, last place, nickname |
+//! | [`member_audio`] | How the user hears single members of a party: volumes and mutes |
 //! | [`identity`] | The keys of the user's identity, where each is kept, and the parties each is linked to |
 //! | [`settings`] | Typed settings for every page of Settings, with their defaults in [`settings::defaults`] |
 //! | [`picture`] | The profile picture and its SHA-512 |
@@ -27,6 +28,7 @@
 //! | The secret of a passkey | With the passkey provider. The key derived from it is in the keystore once the passkey has been unlocked on the device | Yes |
 //! | Public keys, their labels, derivation version and home; credential ids of passkeys and hardware keys; which parties hold which key | The database | No |
 //! | Parties: addresses, names, pinned server keys and when they were pinned, last connection, last channel and voice room, nicknames | The database | No, but see below |
+//! | Whom of a party's members the user turned up or down or muted for themselves, by user id | The database | No |
 //! | Settings, the profile picture, window state | The database | No |
 //! | Join codes, join passwords, session tickets, TLS keys | Not stored at all | |
 //!
@@ -41,8 +43,9 @@
 //! **A copy of the database** (the `.sqlite` file and its `-wal`): the list
 //! of servers the user is a member of, with addresses, names and the name
 //! the user goes by on each; the user's public keys and fingerprints, which
-//! are what those servers show to their members anyway; the picture; device
-//! names, shortcuts and preferences. Not the identity: there is nothing in
+//! are what those servers show to their members anyway; which members, by
+//! user id, the user turned up or down or muted for themselves; the picture;
+//! device names, shortcuts and preferences. Not the identity: there is nothing in
 //! the file to sign in with, and nothing to compute a key from. The file is
 //! not encrypted, so it should not be put where others can read it.
 //!
@@ -130,10 +133,8 @@
 //! - Normalising a picture, which needs an image decoder.
 //! - Asking the operating system for user presence before a recovery
 //!   phrase is shown.
-//! - Per-member volumes, local mutes and message drafts, which
-//!   `docs/architecture/08-client-design.md` section 3 also places in the
-//!   client database: they are keyed by identifiers the client core
-//!   defines and come with it.
+//! - Message drafts, which `docs/architecture/08-client-design.md` section 3
+//!   also places in the client database: nothing keeps them yet.
 
 #![warn(missing_docs)]
 
@@ -161,6 +162,7 @@ pub mod fuzzing {
 pub mod identity;
 pub mod keystore;
 pub mod limits;
+pub mod member_audio;
 pub mod parties;
 pub mod picture;
 pub mod secret;
@@ -173,6 +175,7 @@ pub use identity::{Identity, IdentityKey, KeyAlgorithm, KeyHome, KeyId, KeyLink,
 pub use keystore::{
     HeldSecrets, KEYSTORE_SERVICE, Keystore, KeystoreError, MemoryKeystore, OsKeystore,
 };
+pub use member_audio::{Heard, MemberAudio};
 pub use migrations::SCHEMA_VERSION;
 pub use parties::{NewParty, Party, PartyAddress, PartyIcon, PartyId, Pin};
 pub use picture::{PictureInfo, PictureType, ProfilePicture};

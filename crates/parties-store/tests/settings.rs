@@ -63,6 +63,7 @@ fn changed() -> Settings {
             noise_suppression: false,
             echo_cancellation: true,
             automatic_gain: true,
+            input_volume: 65,
             output_volume: 80,
             push_to_talk_release_ms: 250,
             stream_volume: 150,
@@ -115,7 +116,7 @@ fn changed() -> Settings {
 /// How many values each group has: one row each when none is the default.
 const ROWS: [(&str, i64); 8] = [
     ("account", 1),
-    ("voice", 12),
+    ("voice", 13),
     ("video", 8),
     ("hotkeys", 8),
     ("app", 13),
@@ -148,6 +149,7 @@ fn the_defaults_are_the_documented_ones() {
     assert!(voice.noise_suppression);
     assert!(!voice.echo_cancellation);
     assert!(!voice.automatic_gain);
+    assert_eq!(voice.input_volume, 100);
     assert_eq!(voice.output_volume, 100);
     assert_eq!(voice.push_to_talk_release_ms, 0);
     assert_eq!(voice.stream_volume, 100);

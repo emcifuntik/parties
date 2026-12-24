@@ -270,7 +270,9 @@ pub struct VoiceSettings {
     pub echo_cancellation: bool,
     /// Automatic gain control.
     pub automatic_gain: bool,
-    /// The volume of voices, in percent ([`VOLUME_RANGE`]).
+    /// The volume of the microphone, in percent ([`VOLUME_RANGE`]).
+    pub input_volume: u16,
+    /// The volume of voices, in percent.
     pub output_volume: u16,
     /// How long the microphone stays open after the push-to-talk key is
     /// released, in milliseconds ([`PUSH_TO_TALK_RELEASE_RANGE`]).
@@ -293,6 +295,7 @@ impl Default for VoiceSettings {
             noise_suppression: defaults::NOISE_SUPPRESSION,
             echo_cancellation: defaults::ECHO_CANCELLATION,
             automatic_gain: defaults::AUTOMATIC_GAIN,
+            input_volume: defaults::VOLUME,
             output_volume: defaults::VOLUME,
             push_to_talk_release_ms: defaults::PUSH_TO_TALK_RELEASE_MS,
             stream_volume: defaults::VOLUME,
@@ -328,6 +331,7 @@ impl Group for VoiceSettings {
         access.bool("noise_suppression", &mut self.noise_suppression);
         access.bool("echo_cancellation", &mut self.echo_cancellation);
         access.bool("automatic_gain", &mut self.automatic_gain);
+        access.int("input_volume", &mut self.input_volume, VOLUME_RANGE);
         access.int("output_volume", &mut self.output_volume, VOLUME_RANGE);
         access.int(
             "push_to_talk_release_ms",

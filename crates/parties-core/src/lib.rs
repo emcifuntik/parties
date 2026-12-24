@@ -380,11 +380,8 @@
 //!   on Windows, and no other platform does yet. What the echo canceller and the automatic gain do while
 //!   they run (the delay found, the gain applied): `parties-audio` knows
 //!   both on its worker's thread and publishes neither.
-//! - Keeping the volumes of members and the local mutes: the client
-//!   database has no row for them yet, so a caller sets them after it
-//!   connects.
 //! - Of the chat: keeping its text between runs. The client database has no
-//!   place for drafts or for the history, so a chat starts from the
+//!   place for drafts yet, nor for the history, so a chat starts from the
 //!   server each time; only the pictures of members and the images that
 //!   are shown in place are kept, on disk ([`cache`]), sealed, and only
 //!   for an engine that was given a folder for them. Bringing a window up to date that does not follow
