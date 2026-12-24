@@ -51,7 +51,8 @@ use parties_proto::v2::{
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::task::{Answer, BulkAnswer, BulkJob, Live, SessionTask};
+use super::task::SessionTask;
+use super::wire::{Answer, Live};
 use crate::chat::typing::{TypingNotice, Typists};
 use crate::chat::unread::{self, AckQueue, Mentions};
 use crate::chat::validate::{self, Reader};
@@ -669,13 +670,7 @@ impl SessionTask {
             limit,
         });
         self.chat_flush(channel_id, Rows::new());
-        self.bulk(
-            live,
-            BulkJob {
-                body: request,
-                answer: BulkAnswer::History { channel_id },
-            },
-        );
+        self.send(live, request, String::new(), Answer::History { channel_id });
     }
 
     /// A page of history arrived, or its request failed.
@@ -1327,8 +1322,8 @@ impl SessionTask {
             Ok(message) => message,
             Err(error) => {
                 let error = match error {
-                    // Slow mode, or the rate of the chat: nothing more is
-                    // sent in this channel until the wait is over.
+                    // Slow mode: nothing more is sent in this channel until
+                    // the wait is over.
                     RequestError::RateLimited { retry_after, .. } => {
                         open.blocked_until = Some(now + retry_after);
                         ChatError::SlowMode { retry_after }

@@ -16,7 +16,10 @@ use parties_core::{
     SearchQuery, ServerRef, SessionHandle, SessionReader, SessionState, TransferStatus, Update,
 };
 use parties_proto::bytes::Bytes;
+use parties_proto::limits::{MAX_PENDING_UPLOADS, RateClass, RateLimit};
 use parties_proto::v2::{self, ChannelKind, PictureFormat};
+use parties_server::net::limits::NetLimits;
+use parties_server::net::rate::RateBudgets;
 use sha2::{Digest, Sha512};
 use support::real::{RealServer, TempDir};
 use support::{Client, soon, wait_for};
@@ -279,6 +282,109 @@ async fn two_engines_chat_and_exchange_a_file_through_the_real_server() {
 
     drop(mila);
     drop(jonas_again);
+    server.shutdown().await;
+}
+
+/// Everything the budgets of a server put off arrives, once and in order:
+/// ten files of one message, a run of messages, a read marker, a page. The
+/// budgets are those of 2.0.0-beta.2 in size, with shorter waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_over_the_budgets_of_the_server_arrives_all_the_same() {
+    let rate_budgets = RateBudgets::default()
+        .with(RateClass::Presence, RateLimit::per_second(5, 1))
+        .with(RateClass::ChatSend, RateLimit::per_second(5, 5))
+        .with(RateClass::Pages, RateLimit::per_second(5, 1));
+    let limits = NetLimits {
+        rate_budgets,
+        ..NetLimits::default()
+    };
+    let server = RealServer::start_with_limits(208, limits);
+    let link = ServerRef::link(&server.link(None)).expect("a link");
+    let owner = link.clone().with_join_code(server.owner_code());
+    let mut mila = seat(Client::new(29), owner.with_display_name("Mila")).await;
+    let room = soon(mila.handle.request(v2::CreateChannel {
+        kind: ChannelKind::Text as i32,
+        name: "kitchen".to_owned(),
+        ..v2::CreateChannel::default()
+    }))
+    .await
+    .expect("a channel")
+    .id;
+    let code = soon(mila.handle.request(v2::CreateJoinCode::default()));
+    let code = support::real::secret(&code.await.expect("a join code").code);
+    let again = link.clone();
+    let guest = link.with_display_name("Jonas").with_join_code(code);
+    let mut jonas = seat(Client::new(30), guest).await;
+    // Three pages of each at once, of a budget of one.
+    let open = |seat: &Seat| {
+        let handle = seat.handle.clone();
+        async move {
+            let page = || handle.fetch(v2::ListBans::default());
+            tokio::join!(handle.open_chat(room), page(), page())
+        }
+    };
+    let (opened, first, second) = soon(open(&mila)).await;
+    opened.expect("opens");
+    assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+    soon(jonas.handle.open_chat(room)).await.expect("opens");
+
+    let mut attachments = Vec::new();
+    for number in 0..MAX_PENDING_UPLOADS {
+        let bytes = Bytes::from(format!("file {number}"));
+        let file = NewUpload::bytes(format!("{number}.txt"), bytes);
+        attachments.push(soon(mila.handle.upload(room, file)).await.expect("starts"));
+    }
+    let files = NewMessage {
+        text: "the files".to_owned(),
+        attachments,
+        ..NewMessage::default()
+    };
+    soon(mila.handle.send_message(room, files))
+        .await
+        .expect("queued");
+    let mut expected = vec!["the files".to_owned()];
+    let state = wait_for(&mut jonas.reader, |state| texts(state, room) == expected).await;
+    let window = chat(&state, room);
+    let message = window.messages.values().last().expect("the files");
+    assert_eq!(message.attachments.len(), MAX_PENDING_UPLOADS);
+
+    for number in 0..12 {
+        let text = format!("message {number}");
+        let queued = soon(
+            mila.handle
+                .send_message(room, NewMessage::text(text.clone())),
+        );
+        queued.await.expect("queued");
+        expected.push(text);
+    }
+    let state = wait_for(&mut jonas.reader, |state| {
+        texts(state, room).len() >= expected.len()
+    })
+    .await;
+    assert_eq!(texts(&state, room), expected, "each once, in order");
+    let state = wait_for(&mut mila.reader, |state| {
+        let window = chat(state, room);
+        window
+            .messages
+            .values()
+            .all(|row| row.delivery == Delivery::Sent)
+    })
+    .await;
+    assert_eq!(texts(&state, room), expected);
+
+    // The marker of the reader, next to a run of other small requests.
+    let newest = chat(&state, room).newest_id().expect("messages");
+    for _ in 0..4 {
+        let handle = jonas.handle.clone();
+        tokio::spawn(async move { handle.request(v2::SetPresence::default()).await });
+    }
+    jonas.handle.mark_read(room, newest).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(jonas.handle.state().connection.is_connected());
+    // What the server says it is, to the next session of the member.
+    let again = seat(Client::new(30), again).await;
+    assert_eq!(again.user_id, jonas.user_id);
+    assert!(!again.handle.state().is_unread(room));
     server.shutdown().await;
 }
 

@@ -29,8 +29,19 @@ pub(crate) fn pixels(data: ImageData) -> Pictured {
     bare(Pictured::new(data))
 }
 
+/// `picture` without the box of the design system, made anew with what it
+/// is in.
+///
+/// lurq does not make a component that has not changed again: it moves the
+/// nodes of the old one to the new place. A row or a card that leaves keeps
+/// its nodes until it has faded, so there was nothing to move for the row
+/// of a member who went to another room, and the place of their picture
+/// stayed empty for good. A picture with a listener is never taken for an
+/// unchanged one; its pixels come from the cache, so nothing is loaded
+/// again and nothing flashes.
 fn bare(picture: Pictured) -> Pictured {
     picture
+        .on_load(|| {})
         .bare(true)
         .bar(false)
         .focusable(false)

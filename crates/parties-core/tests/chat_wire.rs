@@ -226,11 +226,10 @@ async fn two_sends_under_way_are_told_apart() {
         .await
         .expect("queued");
     let (first_id, _) = sent(&mut wired.peer).await;
-    let (second_id, _) = sent(&mut wired.peer).await;
 
-    // One event, then both answers: the first send is refused, the second
-    // is the message. The event was taken for the first; the refusal puts
-    // its row back, as failed.
+    // The same text from another device of the user, whose event is taken
+    // for the first send. The refusal puts its row back, as failed, and the
+    // second send, which waited for that answer, is a message of its own.
     wired.peer.event(created(message(900, ME, "same"))).await;
     wait_for(&mut wired.reader, |state| {
         chat(state).message(900).is_some()
@@ -240,9 +239,10 @@ async fn two_sends_under_way_are_told_apart() {
         .peer
         .refuse(first_id, v2::StatusCode::PermissionDenied)
         .await;
+    let (second_id, _) = sent(&mut wired.peer).await;
     wired
         .peer
-        .ok(second_id, answer(message(900, ME, "same")))
+        .ok(second_id, answer(message(901, ME, "same")))
         .await;
     let state = wait_for(&mut wired.reader, |state| {
         chat(state).messages.get(second).is_none()
@@ -252,8 +252,8 @@ async fn two_sends_under_way_are_told_apart() {
                 .is_some_and(|row| matches!(row.delivery, Delivery::Failed(_)))
     })
     .await;
-    assert_eq!(chat(&state).messages.len(), 2);
-    assert_eq!(texts(&state)[0], ("same".to_owned(), Delivery::Sent));
+    assert_eq!(chat(&state).messages.len(), 3);
+    assert_eq!(texts(&state)[1], ("same".to_owned(), Delivery::Sent));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

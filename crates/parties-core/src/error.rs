@@ -9,7 +9,6 @@ use parties_identity::{Fingerprint, KeyHash, PublicKey, SixWords};
 use parties_perm::{Permissions, Rule};
 use parties_proto::codes::StreamResetCode;
 use parties_proto::limits::RateClass;
-use parties_proto::request::RequestKind;
 use parties_proto::v2::{self, HierarchyRule, StatusCode};
 use parties_store::{StoreError, Timestamp};
 use parties_transport::handshake::client::ServerGreeting;
@@ -133,10 +132,10 @@ pub enum RequestError {
 }
 
 impl RequestError {
-    /// The error a status other than OK stands for. `kind` is the request
-    /// that was refused; it names the rate class.
+    /// The error a status other than OK stands for. `class` is the rate
+    /// class of the request that was refused.
     #[must_use]
-    pub fn from_status(status: &v2::Status, kind: RequestKind) -> Self {
+    pub fn from_status(status: &v2::Status, class: RateClass) -> Self {
         let message = status.message.clone();
         match StatusCode::try_from(status.code) {
             Ok(StatusCode::PermissionDenied) => Self::PermissionDenied {
@@ -147,7 +146,7 @@ impl RequestError {
             Ok(StatusCode::NotFound) => Self::NotFound { message },
             Ok(StatusCode::RateLimited) => Self::RateLimited {
                 retry_after: Duration::from_millis(u64::from(status.retry_after_ms)),
-                class: kind.rate_class(),
+                class,
             },
             Ok(StatusCode::Invalid) => Self::Invalid { message },
             Ok(StatusCode::Conflict) => Self::Conflict { message },
@@ -405,7 +404,6 @@ mod tests {
 
     #[test]
     fn every_status_code_has_its_error() {
-        let kind = RequestKind::KickMember;
         let why = || "why".to_owned();
         let cases = [
             (
@@ -450,7 +448,7 @@ mod tests {
             ),
         ];
         for (code, expected) in cases {
-            let error = RequestError::from_status(&status(code), kind);
+            let error = RequestError::from_status(&status(code), RateClass::Admin);
             assert_eq!(error, expected);
             assert!(error.is_refusal());
         }
@@ -461,7 +459,7 @@ mod tests {
         let mut unknown = status(StatusCode::Internal);
         unknown.code = 77;
         assert_eq!(
-            RequestError::from_status(&unknown, RequestKind::JoinVoice),
+            RequestError::from_status(&unknown, RateClass::Join),
             RequestError::UnknownStatus {
                 code: 77,
                 message: "why".to_owned()

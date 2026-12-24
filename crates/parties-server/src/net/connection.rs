@@ -160,7 +160,7 @@ async fn run_session(
         connection.close(CloseCode::ServerShutdown);
         return;
     }
-    let rates = Arc::new(Mutex::new(RequestRates::new()));
+    let rates = Arc::new(Mutex::new(RequestRates::new(&shared.limits.rate_budgets)));
     let (left, leaving) = oneshot::channel();
     // The control stream, which outlives a leave: its writer answers it.
     let mut control = JoinSet::new();
@@ -342,7 +342,7 @@ async fn reader(
         let charge = rates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .charge(rate_class(kind), shared.now_us());
+            .charge(rate_class(frame.body.as_ref()), shared.now_us());
         match charge {
             Charge::Pass => {}
             Charge::Limited { retry_after_ms } => {
@@ -604,12 +604,11 @@ async fn bulk(context: &StreamContext, mut send: SendStream, recv: RecvStream) {
     let shared = &context.shared;
     shared.traffic.add_in(frame.encoded_len());
     let mut writer = FrameWriter::<v2::Response>::new(send, FrameCodec::BULK);
-    let kind = frame.body.as_ref().map(RequestKind::of);
     let charge = context
         .rates
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .charge(rate_class(kind), shared.now_us());
+        .charge(rate_class(frame.body.as_ref()), shared.now_us());
     match charge {
         Charge::Pass => {}
         Charge::Limited { retry_after_ms } => {

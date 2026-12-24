@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::{Client, Harness, Login, OWNER_SEED, config};
 use parties_perm::{ChannelId, Permissions};
+use parties_proto::limits::RateClass;
 use parties_proto::v2::{self, StatusCode, client_frame::Body, response::Payload};
 use parties_server::Storage;
 use parties_server::net::limits::SEARCH_TIME;
@@ -315,9 +316,12 @@ async fn the_limit_on_searches_is_the_members() {
             }
         }
     }
-    // Two at once, and one more for every second it took.
-    let allowed = 2 + usize::try_from(started.elapsed().as_secs()).expect("short");
-    assert!((2..=allowed).contains(&passed), "{passed} of {allowed}");
+    // The burst, and one more for every interval it took.
+    let limit = RateClass::Search.limit();
+    let more = started.elapsed().as_millis() / limit.interval().as_millis();
+    let burst = usize::try_from(limit.burst).expect("small");
+    let allowed = burst + usize::try_from(more).expect("short");
+    assert!((burst..=allowed).contains(&passed), "{passed} of {allowed}");
     soon(server.server.shutdown()).await.expect("stopped");
 }
 
