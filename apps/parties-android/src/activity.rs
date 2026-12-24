@@ -11,18 +11,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use jni::objects::JClass;
+use jni::sys::jboolean;
 use jni::{EnvUnowned, jni_sig, jni_str};
 use parties_audio::device::aaudio_backend::AaudioBackend;
 use parties_core::audio::AudioHost;
+use parties_encdec::{Registry, RegistryError};
 use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
 use parties_ui::window::{self, AndroidApp, Form, StartOptions};
 
 use crate::call_audio::PhoneCallAudio;
 use crate::call_notification::CallNotification;
-use crate::client::{Client, StartError};
+use crate::client::{Client, Displays, StartError};
 use crate::java::{Activity, JavaError, with_java};
-use crate::logging;
-use crate::orders::{Line, Order};
+use crate::orders::{Attention, Line, Order};
+use crate::phone_screen::PhoneScreen;
+use crate::{logging, phone_video, video_codecs};
 
 /// Whether this process had its window. winit makes one event loop in a
 /// process, and lurq panics on its refusal of a second. The process ends
@@ -48,6 +51,9 @@ enum ActivityError {
     /// Java did not hand over the activity or the sound of the phone.
     #[error("the phone could not be reached: {0}")]
     Java(#[from] JavaError),
+    /// The decoders of the phone have no place among those of this build.
+    #[error("the video of the phone could not be set up: {0}")]
+    Video(#[from] RegistryError),
     /// The client did not start.
     #[error(transparent)]
     Start(#[from] StartError),
@@ -82,6 +88,23 @@ extern "system" fn Java_app_parties_client_MainActivity_press(
     if let Some(order) = Order::of_java(button) {
         LINE.press(order);
     }
+}
+
+/// `MainActivity.windowSeen`: whether the window is on the screen, and whether
+/// it has the focus. On the main thread of Java, which does not wait for what
+/// comes of it.
+#[expect(
+    unsafe_code,
+    reason = "Java finds it by this name, which no other library of the package exports"
+)]
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_parties_client_MainActivity_windowSeen(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    shown: jboolean,
+    focused: jboolean,
+) {
+    LINE.attend(Attention::of(shown, focused));
 }
 
 /// `MainActivity.activityEnds`: the system destroys the activity, and waits
@@ -128,9 +151,16 @@ fn run(app: AndroidApp) -> Result<(), ActivityError> {
     let activity = Activity::of(&app)?;
     let call = PhoneCallAudio::of(&activity)?;
     let sound = Arc::new(move || AudioHost::devices(AaudioBackend::new(call.clone())));
-    let notification = Arc::new(CallNotification(activity.clone()));
-    let client = Client::start(&data, keystore, sound, notification)?;
-    LINE.answer(client.orders());
+    let displays = Displays {
+        call: Arc::new(CallNotification(activity.clone())),
+        screen: Arc::new(PhoneScreen(activity.clone())),
+    };
+    let video = phone_video::host(Registry::with_builtin(), {
+        let activity = activity.clone();
+        move || video_codecs::of_phone(&activity)
+    })?;
+    let client = Client::start(&data, keystore, sound, video, displays)?;
+    LINE.answer(client.orders(), client.attention());
     if !LINE.has_ended() {
         WINDOW_OPENED.store(true, Ordering::Release);
         let options = StartOptions {

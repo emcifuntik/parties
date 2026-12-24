@@ -3,11 +3,14 @@
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
 > **Steps 1 to 3 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md),
 > [spike 010](../spikes/010-android-connection.md)). No phone was tried. The client is `apps/parties-android`. It joined a party and
-> chatted in the layout of the desktop; since step 6 it has the phone layout, whose first run, joining and chat are still empty pages.
+> chatted in the layout of the desktop; since step 6 it has the phone layout, whose pages for members and "You" are still empty.
 > **Step 4, voice, works in the emulator** ([spike 011](../spikes/011-android-voice.md)) and is not done: the echo,
 > the earpiece and headsets need a phone. **Step 5, voice in the background, works in the emulator**
 > ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone.
-> **Step 6, the phone layout, works in the emulator as far as its pages are built** ([spike 014](../spikes/014-android-phone-layout.md)). "Run" is what was seen in the emulator of
+> **Step 6, the phone layout, works in the emulator as far as its pages are built** ([spike 014](../spikes/014-android-phone-layout.md)).
+> **Step 7, watching, works in the emulator** with its pictures through memory ([spike 015](../spikes/015-android-hardware-decoding.md));
+> half an hour of it needs a phone. "Run"
+> is what was seen in the emulator of
 > Android 16, "checked" is the type checker alone,
 > "seen" is from our code or the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "assumed" is neither.
 
@@ -29,14 +32,17 @@
 | `parties-transport` | Checked. `ring` has assembly for this target (builds with the NDK); connections, media and trust run | Nothing seen so far. Wi-Fi to mobile data during a call: run, without a reconnect ([spike 012](../spikes/012-android-voice-in-the-background.md)) |
 | `parties-store` | Checked; SQLite is bundled. `OsKeystore` puts the identity key into a file sealed with a key of Android's Keystore, through `android-native-keyring-store`, a crate of the project we use on Windows and macOS; it reaches Java by itself. Run: a second start signs in with the identity of the first | The crate does not say when the system could not write the file (seen), so a full disk may lose a new identity key without a word. If its very first write fails, the next run finds a key without the file's configuration, and the keystore does not open until the application's data is cleared (read in its source) |
 | `parties-audio` | A backend of our own on AAudio, through the crate `ndk` (`device/aaudio_backend.rs`). Run: a room is heard and the microphone reaches it. The one of `cpal` asks for neither the voice preset nor the voice usage (seen), so the system's echo cancellation would stay off; `cpal` is not built for Android. Section 4. A telephone call interrupts a room and it comes back: run | AAudio's own count of underruns is not read; what our ring lacked is counted, as everywhere |
-| `parties-encdec` | Checked. AV1 and H.264 decode on the processor. The platform counts as `Other` (seen) | MediaCodec, decoding first. Without it a phone cannot show H.265, and AV1 on the processor costs battery |
+| `parties-encdec` | `Platform::Android`: MediaCodec decodes H.264, H.265 and AV1 as far as the phone has them in hardware, then H.264 and AV1 on the processor. Run: the pictures are those of the software decoders. Section 4, "Watching" | A phone. Encoding with MediaCodec, which only the camera and the screen need |
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
-| `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore and the sound are connected; the video is what the engine brings itself. The interface sounds (`cues`) are not played |
+| `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore, the sound and the decoders of the phone are connected; what is shared is the test pattern of the engine, and the layout offers no share. The interface sounds (`cues`) are not played |
 | `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
-| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need, in a crate of its own: [18](18-ios-client.md) section 2 |
+| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need moves into `parties-shell` ([18](18-ios-client.md) section 2). The rules for notifications and links are there and not connected here yet |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
-C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. All of it builds with NDK r30, for x86-64 and arm64.
+C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. All of it builds with NDK r30, for x86-64 and arm64. So
+does the assembly of the AV1 decoder on the processor (`rav1d`): the NDK's compiler takes it for arm64, and `nasm` for x86-64. Our library is linked
+with `-Bsymbolic` for it (`build.rs`), because it reaches the tables of the decoder directly, and the linker refuses that for names another
+library could replace (run: without it neither target links).
 
 ## 3. The window
 
@@ -82,14 +88,16 @@ winit.
 ```text
 apps/parties-android/
   src/        the library: `android_main`, PlatformServices of Android
-  host/       the Gradle project: manifest, activity, `CallAudio.java`, `CallService.java`, `Permissions.java`
+  host/       the Gradle project: manifest, activity, `CallAudio.java`, `CallService.java`, `Permissions.java`,
+              `VideoDecoders.java`
   build.ps1   builds the library and puts it where Gradle packs it; with `-Lint` it lints it
 crates/parties-audio/src/device/          `aaudio_backend.rs`, the streams; `call.rs`, the rules of a call
-crates/parties-encdec/src/backends/       MediaCodec (not written)
+crates/parties-encdec/src/backends/       `media_codec/`, the decoder; how long it waits and where the samples are
 l10n/en/android.ftl                       the texts of the notification
 ```
 
-To build it, with `ANDROID_NDK_HOME` naming NDK r30, and Java and the SDK of section 7 for Gradle 8.13:
+To build it, with `ANDROID_NDK_HOME` naming NDK r30, and Java and the SDK of section 7 for Gradle 8.13. The emulator's library also takes
+`nasm` on the PATH, as the desktop client does:
 
 ```powershell
 pwsh apps/parties-android/build.ps1 -Target x86_64-linux-android   # the emulator; without -Target an arm64 phone
@@ -100,8 +108,9 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
   `emcifuntik/lurq`, which holds the three pull requests of section 3, until lurq has them (the owner, 2026-12-23). A patch counts for a
   whole workspace, so inside the main one Windows and macOS would be built on the fork too. The price is a second `Cargo.lock`, which has
   to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
-  Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-store` or `parties-ui`, whose code for Android is compiled
-  nowhere else (of those three it finds what does not compile, and no lint); GitHub's workflows do not know it yet.
+  Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-encdec`, `parties-store` or `parties-ui`, whose code
+  for Android is compiled nowhere else. `parties-encdec` is linted there too, with the test of its decoder; of the other three it finds what does
+  not compile, and no lint. GitHub's workflows do not know it yet.
 - **The start and the end.** `android_main` opens the keystore, makes `client.sqlite` in the application's own directory
   (`internal_data_path`), starts the engine and opens the window; when the window's loop returns, it stops the engine. A start that fails
   is a line in `logcat` (tag `RustStdoutStderr`) and ends the activity.
@@ -134,7 +143,7 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
 ### The phone layout
 
 Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) and run in the emulator of Android 16
-([spike 014](../spikes/014-android-phone-layout.md)). **Not tried: the keyboard in this layout, a stream, a phone.**
+([spike 014](../spikes/014-android-phone-layout.md)). **Not tried: the keyboard in this layout, a phone.**
 
 - **The window has the form of a phone** (`Form::Phone`): `PhoneShell`, the texts at its sizes, and no second window. The safe area, the
   keyboard and the size of a turned phone come from lurq; nothing of the layout is Android's.
@@ -148,11 +157,33 @@ Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) a
 - **While the keyboard is up Back sends it away** (run in spike 003 with the inputs of the trial), and the system gives us no key for it
   (assumed). Should one reach the window all the same, the layout sends the keyboard away and moves no page.
 - **The icons in the bars are light for good**, set in the theme of the activity: all eight lights of the window are dark. That theme is a
-  dark one too, so the window is not white before it is drawn when the phone itself is in light mode. A stream that fills the
-  phone does not hide the bars; over a white picture their icons are hard to read (assumed).
+  dark one too, so the window is not white before it is drawn when the phone itself is in light mode.
+- **A stream that fills the phone has it for itself** (`src/screen.rs`, `MainActivity.setScreen`). `LiveOptions::full_screen` says when; the bars of
+  the system go, a finger from the edge brings them for a moment, and they come back with the room. Run: by the button, by Back, by
+  turning the phone, and when the one who shares stops. The first time ever, Android lays a word of its own over the picture ("Viewing full
+  screen"), and Back does nothing until "Got it" is tapped. The controls over the picture stood where they stood with the bars, because
+  the hole of the camera asks for the same space at the top; where they stand on a phone without one was not tried. Nor was any of Android 10 to 15:
+  AndroidX 1.9.0 calls `WindowInsetsController` from Android 11 on, and only Android 10 gets the old flags. Before Android 15 a window without the
+  status bar reaches beside the hole only when it asks for it, so the theme does (`windowLayoutInDisplayCutoutMode`, `shortEdges`; not tried).
+- **The screen stays lit while the page of the room has a watched stream**, filled or not (run: the flag of the window; that a screen does not go
+  dark was not waited for). There is no signal for it: it is read from what the window shows (`ShellModel::stream_view`, the page and
+  the room), after each turn. The computer stays awake for a watched stream behind a chat too; a phone does not, for there is no picture.
+- **The window says whether somebody sees it** (`MainActivity.windowSeen`, `Attention` in `src/orders.rs`), and only the last word counts, also
+  one from before the client was there. *On the screen* is `onStart` to `onStop`: off it no pictures are decoded and no saved party is asked. *The user is
+  at it* is the focus and not `onResume`: beside another application both are resumed, and the window stays so under the
+  notifications pulled down over it; a question for a permission takes the focus too. Without the focus no message is marked as read.
 - **The size of text chosen in the system is not followed yet** (run): the shared layout has one size for each role.
-- **What the phone cannot do is not offered.** The layout has no control for the camera, for sharing the screen or for choosing a file. It
-  shows what is only of use once copied, a join code and the address of a party, where `copies_texts` says so, and here it says no.
+- **What the phone cannot do is not offered**, with one exception. The layout has no control for the camera or for sharing the screen. It
+  shows what is only of use once copied, a join code, the address of a party and "Copy text" of a message, where `copies_texts` says so, and
+  here it says no. The exception is the paper clip of the chat: it is shown and does nothing until files can be chosen (step 8).
+- **The chat with the software keyboard** (run in the emulator of Android 16, 2026-12-24): the field stands above the keyboard, with tabs and
+  strip away, upright and turned; the last message stays in view; Return makes a line; a drag over the messages and Back put the keyboard
+  away and keep the draft. Whoever reads further up stays there when messages arrive. Read, written, answered and reacted to; **not
+  tried: images and two fingers on them, editing and deleting, a chat of thousands of messages, a phone.**
+- **First run, joining and keys** (run in the emulator of Android 16, 2026-12-24): a name, a key made on the phone, its phrase; joining by a
+  link; the page for a party that answers with another key; Back on each. The keyboard corrects neither the code nor the phrase, but it
+  offers words for both, and may learn them. The phrase is also seen in the list of recent applications. Android has a flag against each
+  (`IME_FLAG_NO_PERSONALIZED_LEARNING`, `FLAG_SECURE`); neither is set yet. **Not tried: restoring a key from its phrase, a picture.**
 
 ### Voice
 
@@ -224,6 +255,58 @@ again. **Not tried: a phone, an hour, the battery, another version of Android, a
 - **The permissions** for it, all given with the installation but the last: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`,
   `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK`, `POST_NOTIFICATIONS`.
 
+### Watching
+
+The decoder is `backends/media_codec` of `parties-encdec`, on the crate `ndk`. Run in the emulator of Android 16, in two ways:
+
+- by its own test (`tests/media_codec.rs`): H.264 up to 1920 x 1080 and AV1 up to 854 x 480 equal the software decoder sample by sample, H.265
+  has the colours it was made of; a change of size, broken units and two streams at once;
+- in the application: a test pattern shared from the computer, H.264 at 1280 x 720 and H.265 at 1920 x 1080, was watched in the tile of the
+  room for about two minutes and half a minute. At 30 pictures a second (H.264) every one was decoded, 6.5 ms each; in H.265 the sender
+  managed no more than 8 to 10. H.265 at 1280 x 720 came with 30 pictures a second and all were decoded, for ten seconds;
+- away from the window: after Home and with the phone locked no picture was decoded for about 25 s each, the call went on, and the
+  pictures were back with the window.
+
+**Not tried: a phone, AV1 on hardware, H.265 at 1920 x 1080 and a full rate, half an hour, temperature and battery.** The emulator calls its H.264 and H.265
+decoders hardware; they are the computer's. Its AV1 decoder is one on the processor, so the client does not take it.
+
+| Part | Where | What |
+|---|---|---|
+| Which decoders the phone has | `host/`, `VideoDecoders.java`, called through `src/video_codecs.rs`, read by `src/video_decoders.rs` | Those the system calls hardware, no encoder, no alias, none for protected video; the first of each codec. Asked once, by a thread of the engine soon after the start: the answer took 29 to 219 ms in the emulator, so the window does not wait for it |
+| What the client decodes with | `src/phone_video.rs` | MediaCodec, then the processor. A room is told of H.265 after a decoder of it was made |
+| One codec | `media_codec/codec.rs` | In byte buffer mode. It tells by itself what is ready, on its own thread |
+| The decoder | `media_codec/decoder.rs` | A keyframe with other parameter sets, and any failure, get a new codec |
+| How long a call waits | `media_codec/flight.rs` | For the picture of its own unit, at most 40 ms (`PICTURE_WAIT`), 250 ms at the first. A wait that ran out says that the decoder holds one unit more, and that many are not waited for again. What is left in it before each unit is the most it can hold, so a decoder that was only late once is waited for again as soon as it is empty when a unit comes. A decoder that overlaps its work gets units ahead, see below (rules with tests, on a made-up clock) |
+| Where the samples are | `media_codec/picture_layout.rs` | NV12 and I420 with their padding. The flexible layout and 10 bits are refused. An H.264 or AV1 stream goes to the processor then. H.265 has no decoder there: the client stops offering it, and the one who shares takes another codec |
+
+- **A decoder may be slow from the input to the output and still take a unit long before that**: 5 ms of work, 30 ms through. If each call waited
+  for its own picture, it would fall behind a share of 60 pictures a second. That many phones are like this without `low-latency` is assumed.
+  A call that begins within 1 ms of the end of the last (`RIGHT_AFTER`) had its unit waiting. When at least three such calls in a row
+  (`CALLS_IN_A_ROW`) waited and together lost a whole picture on 60 a second, one unit more may stay in the decoder, up to three
+  (`MAX_OVERLAP`). The calls are judged together, because overlapped pictures come out in groups, and by their time, because a quick decoder
+  works a burst off by itself and is to get no delay for it. The unit goes again when 30 calls without a unit waiting (`SPARE_CALLS`) did not
+  need it: at once would lose a picture each time with a decoder about as fast as the stream. After a pause of more than 100 ms (`PAUSE`) it
+  goes at once, or a share that changes now and then would show each change only with the next one. Three units are enough for up to about 60 ms
+  through at 60 pictures a second. A slower one falls behind as before.
+- **AV1 on the processor has its assembly**, as in the desktop client. A picture of 1280 x 720 took 4.5 ms with it and 22 ms without in
+  the emulator (run, x86-64, optimised, a made-up stream of 24 pictures). For arm64 it is built and was not run.
+- **The size in the header of an AV1 stream** comes from another member and may say 65536 x 65536. A decoder is made for it only within the bounds of
+  `parties-encdec` (`MAX_FRAME_DIMENSION`, `MAX_FRAME_PIXELS`); otherwise the unit is refused.
+- **The room for one access unit is asked for** (`max-input-size`): half of what the samples of a picture take, at least 1 MiB and at most
+  `MAX_ENCODED_FRAME_BYTES`. The emulator gives more, with it and without: 6 MiB for H.264 and H.265, 2 MiB for AV1 (run). What a phone gives without
+  it is up to its maker.
+- **A decoder the system takes away again and again never leads to the processor**: the receiver counts such a loss for the decoders of a
+  graphics card, and not for one of the system. It asks for a keyframe and makes the same one again. Known, not seen, not changed.
+- **The stream describes itself**: no `csd-*` is given, and the parameter sets in the keyframes were enough for all three codecs (run).
+- **Android leaves chroma samples out of an odd picture in I420**: the last column was not written at 641 x 361 (run). NV12, which is asked for
+  first, is whole.
+- **A decoder that holds pictures back shows a still screen late**: the AV1 decoder of the emulator answers two units later, so the last
+  two pictures of a share that pauses wait for the next. Asked for its low latency (`low-latency`) it answers at once (run); the client asks
+  for it where the decoder lists the feature. What the hardware of a phone does is not known. The units that overlap have the same limit:
+  the last one to three pictures before a pause stay in the decoder until the next unit, because nothing asks a decoder without one.
+  The overlap starts only when units follow each other within `RIGHT_AFTER` (1 ms), an estimate to be measured on a phone.
+  Shares above 60 pictures a second are judged as 60, so at 120 a decoder slower than 8 ms through falls behind.
+
 What it is to become:
 
 - **Outside a voice room the system stops the application** some time after it left the screen, as on an iPhone. Messages then wait
@@ -242,8 +325,8 @@ Each ends in something to look at, and a step starts when the one before was sho
 | 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 010](../spikes/010-android-connection.md) | — |
 | 4 | **Works in the emulator, 2026-12-23; not done before a phone was tried. Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | A phone |
 | 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
-| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before chat, the first run and "You" are there and the keyboard was tried. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
-| 7 | **Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | — |
+| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before members and "You" are there. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
+| 7 | **Works in the emulator with pictures through memory, 2026-12-24; not done before half an hour on a phone. Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | A phone |
 | 8 | **Being a good application**: files and photos, clipboard, links, notifications in a call | A checklist gone through on the phone | — |
 | 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |
 | 10 | After version one: the camera, then the screen with MediaProjection | A picture on another client | Leave for camera and screen |
@@ -275,6 +358,7 @@ images of Android 16. Installed on 2026-12-23, for steps 1 and 2:
 | NDK r30, the long-term version | 728 MB to download (read), 2.1 GB on the disk (measured) | Google |
 | Rust's targets `aarch64-linux-android` and `x86_64-linux-android` for 1.97.1 | 140 MB each on disk (measured on another toolchain) | rustup |
 | `GameActivity` and the plugin of Gradle, with what they need | Not known, assumed under 300 MB | Google's Maven repository |
+| `nasm`, for the x86-64 library alone | It was here, for the desktop client | nasm.us |
 | A virtual device from the Android 16 image that is here | No download; some GB on the disk while it exists (assumed) | — |
 
 Later, before step 9: an image of the oldest Android we promise; the one of Android 9 that is here takes 2.8 GB on the disk (measured).

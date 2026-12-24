@@ -278,3 +278,14 @@ fn a_driven_client_has_its_own_data_and_a_build_made_for_it() {
         Err(CliError::OpenLinkAlone)
     );
 }
+
+#[test]
+fn a_link_is_told_by_its_scheme() {
+    assert!(looks_like_link("parties://x"));
+    assert!(looks_like_link("PARTIES:whatever"));
+    assert!(!looks_like_link("party://x"));
+    assert!(!looks_like_link("--parties://x"));
+    assert!(!looks_like_link("parties"));
+    // A character of several bytes where the scheme would end.
+    assert!(!looks_like_link("partie\u{444}://x"));
+}

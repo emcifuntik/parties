@@ -4,9 +4,12 @@ import android.Manifest;
 import android.os.Bundle;
 import android.os.Process;
 import android.view.KeyEvent;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -22,8 +25,14 @@ public class MainActivity extends GameActivity {
   private Permissions permissions;
   private CallAudio callAudio;
 
+  private boolean shown;
+  private boolean focused;
+
   /** A button of the notification was pressed. */
   static native void press(int button);
+
+  /** Whether the window is on the screen, and whether it has the focus. The library keeps the last word. */
+  private static native void windowSeen(boolean shown, boolean focused);
 
   /** The activity ends: the library closes its window. */
   private static native void activityEnds();
@@ -43,6 +52,31 @@ public class MainActivity extends GameActivity {
     // Before Android 15 the system keeps the window out of its bars and the keyboard, and lurq, whose safe area has
     // them too, would leave room for them a second time.
     WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    shown = true;
+    windowSeen(shown, focused);
+  }
+
+  @Override
+  protected void onStop() {
+    shown = false;
+    windowSeen(shown, focused);
+    super.onStop();
+  }
+
+  /**
+   * The user is at this window. Not `onResume`: beside another application both are resumed, and one stays so under the
+   * notifications that are pulled down over it. A question for a permission takes the focus too.
+   */
+  @Override
+  public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    focused = hasFocus;
+    windowSeen(shown, focused);
   }
 
   @Override
@@ -73,6 +107,11 @@ public class MainActivity extends GameActivity {
     return callAudio;
   }
 
+  /** Called by the library, by its name, on a thread of its own. */
+  String[] videoDecoders() {
+    return VideoDecoders.list();
+  }
+
   /** Called by the library, by its name, on a thread of its own: the user is in a room, or what is said of it changed. */
   void showCall(
       String title,
@@ -98,6 +137,28 @@ public class MainActivity extends GameActivity {
   void toBackground() {
     // Not `finish`, which would end the call with the activity.
     runOnUiThread(() -> moveTaskToBack(true));
+  }
+
+  /**
+   * Called by the library, by its name, on a thread of its own: a stream fills the phone or does not any more, and the
+   * user looks at one or does not. A finger from the edge brings hidden bars back for a moment. How light the icons in
+   * them are is not touched.
+   */
+  void setScreen(boolean hidesBars, boolean staysLit) {
+    runOnUiThread(() -> {
+      WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+      if (hidesBars) {
+        bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        bars.hide(WindowInsetsCompat.Type.systemBars());
+      } else {
+        bars.show(WindowInsetsCompat.Type.systemBars());
+      }
+      if (staysLit) {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      } else {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      }
+    });
   }
 
   /** One press of Back is one step back however long it is held: the window does not tell a repeated key from a new one. */

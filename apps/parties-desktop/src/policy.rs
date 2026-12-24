@@ -3,7 +3,7 @@
 //!
 //! Two more families of decisions live with what they decide about: which
 //! chords are watched ([`crate::hotkeys::registered`]), and when a cue
-//! plays and a notification is shown ([`crate::facts`]).
+//! plays and a notification is shown ([`parties_shell::facts`]).
 
 /// What a close of the window does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

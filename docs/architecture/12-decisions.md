@@ -1032,7 +1032,8 @@ Google Play. Steps, reasons and questions are in [20](20-android-client.md).
 ([spike 010](../spikes/010-android-connection.md)). It has the phone layout of D-43, some pages of which are still empty
 ([spike 014](../spikes/014-android-phone-layout.md)). Voice works there both ways
 ([spike 011](../spikes/011-android-voice.md)); the echo and headsets need a phone. A call goes on in the background there
-([spike 012](../spikes/012-android-voice-in-the-background.md)).
+([spike 012](../spikes/012-android-voice-in-the-background.md)). Streams are watched there through MediaCodec
+([spike 015](../spikes/015-android-hardware-decoding.md)); speed and heat need a phone.
 **Costs:** lurq does not support Android, so its shell there is ours to write, and to keep until lurq has taken it.
 
 ### D-46 — One font in every client, built in

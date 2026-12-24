@@ -64,6 +64,7 @@ crates/
   parties-store/           client database and OS keystore
   parties-core/            client engine: sessions, state store, commands
   parties-ui/              views and view models
+  parties-shell/           what the shells of all clients share: cues and notifications, links from outside, names of files
   parties-l10n/            the texts at run time: the language in use, the formatting
   parties-l10n-build/      for build scripts: checks the Fluent files, makes a function per message
   parties-resources-build/ for build scripts: version and icon of a Windows executable
@@ -95,12 +96,13 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
 | `parties-audio` | cpal, on Android ndk instead, opus, DSP crates, `parties-proto` | Allowed where no dependency wraps the system (`system_capture/windows.rs`: WASAPI process loopback; `system_capture/macos.rs`: ScreenCaptureKit; on macOS real time for the worker and the permission for the microphone; on Android the buffer AAudio gives a callback, `device/aaudio_backend.rs`); denied elsewhere | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive, and the capture of the system's sound for a share |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
-| `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
+| `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, on Android ndk, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
 | `parties-video` | `parties-encdec`, wgpu, windows, objc2-* | Allowed | Capture and pipelines; see [08](08-client-design.md) |
 | `parties-store` | rusqlite, keyring | Forbidden | |
 | `parties-core` | all client crates except UI | Forbidden | Headless-capable |
 | `parties-ui` | `parties-core`, lurq; beside the core, what the core's own interface names: `parties-store`, `parties-identity`, `parties-proto`, `parties-perm`, `parties-transport` (the reasons of a refusal only), tokio, `image` (the codecs lurq draws pictures with, to cut and encode the user's own picture) | Forbidden | Decision D-04. Everything but lurq and `parties-perm` is behind the feature `live`: without it the crate is the window on fixture data |
-| `parties-l10n` | fluent-bundle, unic-langid | Forbidden | Shared by the window, the desktop shell and the installer. Decision D-40 |
+| `parties-shell` | `parties-ui` (`live`, without its window), `parties-core`; `parties-audio`, `parties-store`, `parties-identity`, `parties-proto`, `parties-l10n`, tokio | Forbidden | The rules every shell needs and no system: which cue and which notification a change in a party is, the check of a link from outside and its wait for the end of the first run, the name a file is saved under. Calls into a system stay in the applications. `parties-desktop` uses it; `parties-android` and `parties-ios` are to |
+| `parties-l10n` | fluent-bundle, unic-langid | Forbidden | Shared by the window, the shells and the installer. Decision D-40 |
 | `parties-l10n-build` | fluent-syntax | Forbidden | A build dependency only; reads `l10n/` |
 | `parties-resources-build` | None | Forbidden | A build dependency; a test of each program reads the executable back with it. [11](11-quality-and-release.md) section 5.5 |
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer, the release command and Depot, the service the updates come from, which has a repository of its own ([17](17-depot.md)). Depends on no workspace crate. Decision D-17 |
@@ -128,7 +130,9 @@ graph TD
     video[parties-video] --> core
     store[parties-store] --> core
     core --> ui[parties-ui]
-    ui --> desktop[parties-desktop]
+    ui --> shell[parties-shell]
+    shell --> desktop[parties-desktop]
+    ui --> desktop
     ui --> ios[parties-ios]
     ui --> android[parties-android]
     server --> serverd[parties-serverd]

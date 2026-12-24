@@ -28,6 +28,7 @@ client = [
     "dep:parties-core",
     "dep:parties-desktop",
     "dep:parties-encdec",
+    "dep:parties-shell",
     "dep:parties-store",
     "dep:parties-ui",
     "dep:parties-video",
@@ -49,6 +50,7 @@ parties-store = { path = "../parties-store", features = ["fuzzing"], optional = 
 parties-encdec = { path = "../parties-encdec", optional = true }
 parties-video = { path = "../parties-video", optional = true }
 parties-ui = { path = "../parties-ui", optional = true }
+parties-shell = { path = "../parties-shell", optional = true }
 parties-desktop = { path = "../../apps/parties-desktop", optional = true }
 # Signs what `update_manifest` makes up, so that the text behind the
 # signature is reached. The same crate signs in `parties-update`.

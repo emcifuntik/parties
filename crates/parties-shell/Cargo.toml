@@ -1,0 +1,44 @@
+[package]
+name = "parties-shell"
+description = "What the shells of all clients share: which cue and which notification a change in a party is, links from outside, and the names of files to save."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The names of the interface sounds.
+parties-audio = { path = "../parties-audio" }
+# The engine: the state of its sessions, which the shell follows.
+parties-core = { path = "../parties-core" }
+# Checks a join link.
+parties-identity = { path = "../parties-identity", default-features = false }
+# The texts of the notifications, and which language is in use.
+parties-l10n = { path = "../parties-l10n" }
+# The kinds of track, to tell a stream that started from a microphone.
+parties-proto = { path = "../parties-proto" }
+# The range of the volume of the sounds.
+parties-store = { path = "../parties-store" }
+# The window's feed, which takes a link from outside, and the name of the
+# application. The window itself is the shell's to turn on.
+parties-ui = { path = "../parties-ui", default-features = false, features = ["live"] }
+# The tasks that wait for a change of the engine (MIT).
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "sync"] }
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../parties-l10n-build" }
+
+[dev-dependencies]
+# The client of the test signs in to a real server in the same process.
+parties-server = { path = "../parties-server" }
+# What the server is given and the client says about itself.
+parties-transport = { path = "../parties-transport" }
+# The worker threads the two ends run on.
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+# A directory for the data of the server.
+tempfile = "3"

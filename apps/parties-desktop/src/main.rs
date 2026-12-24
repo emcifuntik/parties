@@ -293,7 +293,7 @@ fn run(options: Options) -> Result<(), String> {
         })),
         on_link: Some(Arc::new({
             let shell = shell.clone();
-            move |link: String| match parties_desktop::links::check(&link) {
+            move |link: String| match parties_shell::links::check(&link) {
                 Ok(link) => shell.open_link(link),
                 Err(error) => tracing::warn!(%error, "the system gave a link that is none"),
             }

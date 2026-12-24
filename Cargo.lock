@@ -3700,6 +3700,7 @@ dependencies = [
  "parties-proto",
  "parties-resources-build",
  "parties-server",
+ "parties-shell",
  "parties-store",
  "parties-transport",
  "parties-ui",
@@ -3736,6 +3737,7 @@ name = "parties-encdec"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "ndk",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",
@@ -3766,6 +3768,7 @@ dependencies = [
  "parties-release",
  "parties-server",
  "parties-serverd",
+ "parties-shell",
  "parties-store",
  "parties-ui",
  "parties-update",
@@ -3932,6 +3935,24 @@ dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
  "windows-registry",
+]
+
+[[package]]
+name = "parties-shell"
+version = "0.0.0"
+dependencies = [
+ "parties-audio",
+ "parties-core",
+ "parties-identity",
+ "parties-l10n",
+ "parties-l10n-build",
+ "parties-proto",
+ "parties-server",
+ "parties-store",
+ "parties-transport",
+ "parties-ui",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

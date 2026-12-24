@@ -7,9 +7,8 @@
 use std::path::PathBuf;
 
 use parties_identity::LinkError;
+use parties_shell::links;
 use parties_update::desktop::{FORGET_IDENTITY_OPTION, START_WITH_SYSTEM_OPTION};
-
-use crate::links;
 
 /// What `--help` prints.
 pub const HELP: &str = "\
@@ -339,7 +338,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
             "--verbose" => options.verbose = true,
             "--log-memory" => options.log_memory = true,
             "--mcp" => options.mcp = true,
-            link if links::looks_like_link(link) => {
+            link if looks_like_link(link) => {
                 if options.link.is_some() {
                     return Err(CliError::TwoLinks);
                 }
@@ -367,6 +366,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Invocation, CliEr
         }
     }
     Ok(Invocation::Run(Box::new(options)))
+}
+
+/// The scheme of a join link, with its colon.
+const SCHEME: &str = "parties:";
+
+/// Whether an argument is meant as a link: it starts with `parties:`, in
+/// any case. Whether it *is* one, [`links::check`] says.
+fn looks_like_link(text: &str) -> bool {
+    text.get(..SCHEME.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(SCHEME))
 }
 
 /// `<x>,<y>`: two whole numbers, either of which may be negative (a

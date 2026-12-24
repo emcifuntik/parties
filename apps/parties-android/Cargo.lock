@@ -2566,6 +2566,7 @@ dependencies = [
  "jni 0.22.4",
  "parties-audio",
  "parties-core",
+ "parties-encdec",
  "parties-identity",
  "parties-l10n",
  "parties-l10n-build",
@@ -2573,6 +2574,7 @@ dependencies = [
  "parties-store",
  "parties-transport",
  "parties-ui",
+ "parties-video",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2634,6 +2636,7 @@ name = "parties-encdec"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "ndk",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",

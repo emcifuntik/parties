@@ -48,28 +48,28 @@
 //! the engine up, which closes the sessions and with them the database),
 //! and the output of the cues is closed.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::io::Read as _;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
-use parties_core::{
-    AudioControl, Engine, EngineConfig, EngineError, PlatformServices, StateReader,
-};
+use parties_core::{AudioControl, Engine, EngineConfig, EngineError, PlatformServices};
 use parties_l10n::Language;
+use parties_shell::facts::{self, NotifyFor};
+use parties_shell::follow;
+use parties_shell::links::OutsideLink;
 use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, HotkeySettings, InputMode};
 use parties_store::{KeystoreError, Store, StoreError, Window, WindowState};
 use parties_ui::live::{FileRequest, LiveCore, LiveError, LiveOptions};
 use parties_ui::model::{self, AppSwitch, KeyDialog, Onboarding, RestoreMethod, StreamSource};
 use parties_ui::{Command, ShellModel};
 use tokio::runtime::Handle;
-use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
-use crate::facts::{self, Facts, NotifyFor};
 use crate::hotkeys::{self, HotkeyEvent, HotkeyService, HotkeySignal};
 use crate::instance::{Answer, Handover};
 use crate::l10n::msg;
@@ -283,9 +283,7 @@ struct Inner {
     tray: AtomicBool,
     /// A link that waits for an identity: the join dialog cannot open
     /// before the user has one.
-    pending_link: Mutex<Option<String>>,
-    /// Whether one waits: what every turn of the window's core looks at.
-    link_waits: AtomicBool,
+    outside_link: OutsideLink,
     /// A `SetHotkey` the shell itself is sending: it is not the user
     /// taking a shortcut away.
     showing_hotkeys: AtomicBool,
@@ -753,8 +751,7 @@ impl Inner {
 
     /// A join link from outside, already checked. From any thread.
     fn open_link(self: &Arc<Self>, link: String) {
-        *lock(&self.pending_link) = Some(link);
-        self.link_waits.store(true, Ordering::Release);
+        self.outside_link.arrived(link);
         let inner = Arc::clone(self);
         self.ui.post(move || {
             inner.window.show(true);
@@ -762,27 +759,11 @@ impl Inner {
         });
     }
 
-    /// Opens the join dialog with the link that waits, once the user has
-    /// an identity: the dialog cannot open during the first run. On the
-    /// window's thread, and never from inside a command: the dialog must
-    /// be open before the link is put into it.
+    /// Opens the join dialog with the link that waits, once it can open
+    /// ([`OutsideLink::open`]). On the window's thread.
     fn open_pending_link(&self) {
-        let Some(model) = self.model() else { return };
-        if model.onboarding_shown() {
-            return;
-        }
-        let Some(link) = lock(&self.pending_link).take() else {
-            return;
-        };
-        self.link_waits.store(false, Ordering::Release);
-        model.dispatch(Command::JoinWithCode);
-        // The field of the dialog is a text input over this signal: this
-        // is the link pasted into it.
-        model.join_code_dialog_signal().set(link.clone());
-        // The link names a host its author chose: the window is told not
-        // to ask that host anything before the user acts.
         if let Some(core) = self.core() {
-            core.link_from_outside(&link);
+            self.outside_link.open(&core);
         }
     }
 
@@ -801,7 +782,7 @@ impl Inner {
                 inner.ui.post(move || ui.show_hotkeys());
             });
         }
-        if !self.link_waits.load(Ordering::Acquire) {
+        if !self.outside_link.waits() {
             return;
         }
         let inner = Arc::clone(self);
@@ -890,7 +871,6 @@ fn read_phrase_file(path: &Path) -> Option<Zeroizing<String>> {
         .then_some(phrase)
 }
 
-/// Follows the engine: the facts of every session, and what changed.
 /// How often the shell asks the system whether its window is the one the
 /// user works in.
 const ATTENTION_PERIOD: Duration = Duration::from_millis(500);
@@ -948,57 +928,6 @@ async fn attend(inner: Weak<Inner>) {
                 }
             }
         }
-    }
-}
-
-async fn follow(inner: Weak<Inner>, mut state: StateReader) {
-    let changed = Arc::new(Notify::new());
-    // One small task per session wakes this one when the session's state
-    // changed. The engine holds at most `parties_core::limits::MAX_SESSIONS`.
-    let mut watchers: BTreeMap<u32, JoinHandle<()>> = BTreeMap::new();
-    let mut before = Facts::new();
-    loop {
-        let engine = state.engine();
-        watchers.retain(|id, watcher| {
-            let alive = engine
-                .sessions
-                .iter()
-                .any(|session| session.id.get() == *id);
-            if !alive {
-                watcher.abort();
-            }
-            alive
-        });
-        let mut facts = Facts::new();
-        for session in &engine.sessions {
-            let Some(mut reader) = state.session(session.id) else {
-                continue;
-            };
-            facts.insert(session.id.get(), facts::of_session(&reader.snapshot()));
-            watchers.entry(session.id.get()).or_insert_with(|| {
-                let changed = Arc::clone(&changed);
-                tokio::spawn(async move {
-                    while reader.changed().await.is_some() {
-                        changed.notify_one();
-                    }
-                    // The session ended: its last state is looked at once.
-                    changed.notify_one();
-                })
-            });
-        }
-        let happened = facts::changes(&before, &facts);
-        before = facts;
-        match inner.upgrade() {
-            Some(inner) => inner.happened(&happened),
-            None => break,
-        }
-        tokio::select! {
-            _ = state.engine_changed() => {}
-            () = changed.notified() => {}
-        }
-    }
-    for watcher in watchers.into_values() {
-        watcher.abort();
     }
 }
 
@@ -1109,8 +1038,7 @@ impl Shell {
             capture: Mutex::new(None),
             clash: Mutex::new(None),
             tray: AtomicBool::new(false),
-            pending_link: Mutex::new(None),
-            link_waits: AtomicBool::new(false),
+            outside_link: OutsideLink::default(),
             showing_hotkeys: AtomicBool::new(false),
             push_muted: AtomicBool::new(false),
             stored_place,
@@ -1224,7 +1152,17 @@ impl Shell {
             inner.start_updater(updates, &settings.updates, installer);
         }
 
-        *lock(&inner.follower) = Some(tokio::spawn(follow(Arc::downgrade(&inner), state)));
+        let follower = follow(state, {
+            let inner = Arc::downgrade(&inner);
+            move |happenings| match inner.upgrade() {
+                Some(inner) => {
+                    inner.happened(happenings);
+                    ControlFlow::Continue(())
+                }
+                None => ControlFlow::Break(()),
+            }
+        });
+        *lock(&inner.follower) = Some(tokio::spawn(follower));
         *lock(&inner.attention) = Some(tokio::spawn(attend(Arc::downgrade(&inner))));
         tracing::info!(
             version = env!("CARGO_PKG_VERSION"),
@@ -1360,7 +1298,7 @@ impl Shell {
     }
 
     /// Opens the join dialog with a link. The link must have been checked
-    /// ([`crate::links::check`]). From any thread.
+    /// ([`parties_shell::links::check`]). From any thread.
     pub fn open_link(&self, link: String) {
         self.inner.open_link(link);
     }

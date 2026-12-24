@@ -23,7 +23,7 @@ does is a `Command`.
 | `parties-audio` | `cpal` has an iOS host, but on the RemoteIO unit, without echo cancellation, and it leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are written for macOS only (seen) |
 | `parties-store` | SQLite is bundled. The keystore is the Keychain, through the store `protected` of the crate we use on macOS: the only one for iOS, and it needs a signed application (read, its documentation). An entry is written with the access "after first unlock, this device only" (seen), because with the default a reconnect behind a locked screen may not sign in (assumed). A probe kept the identity this way in the simulator (tried); the keystore of `parties-store` itself has not run on iOS yet |
 | `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen). Builds for the simulator, and its text is drawn (tried) |
-| `parties-desktop` | The composition (engine, database, feed of the window, cues, notifications) is in the desktop application and cannot be used by a phone (seen) |
+| `parties-desktop` | The composition (engine, database, feed of the window) is in the desktop application and cannot be used by a phone (seen). The rules for cues, notifications and links from outside are in `parties-shell` since 2026-12-24, for every client; nothing of it ran on iOS yet |
 | C code | libopus through CMake, SQLite, OpenH264, `ring`. All of it builds with Xcode's SDK (tried) |
 
 ### lurq 0.85.0
@@ -71,7 +71,8 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   are off on a phone.
 - **What the phones share.** The layout knows neither iOS nor Android: it asks for the safe area, for "back", and for
   what the platform can do. What a phone needs of the desktop's composition is moved into a crate that both use, when
-  the first phone needs it and not before. The Android session has a say in its form.
+  the first phone needs it and not before. The crate is `parties-shell`; so far it has when a change in a party is a
+  notification, links from outside, and names of files ([02](02-target-architecture.md) section 3).
 
 ## 3. What a phone cannot do as a computer does
 
