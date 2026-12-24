@@ -248,7 +248,9 @@ async fn what_was_set_holds_from_the_first_packet_of_the_next_run() {
     assert!(peak(&muting.devices.take_played()) == 0.0);
 
     // Lena turned her down to nothing: her packets are mixed, and the
-    // speakers have been silent from the start.
+    // speakers are silent. That the volume is there with the very first
+    // packet is what `first_volume.rs` of `parties-audio` and the unit test
+    // of `session/media.rs` prove: here it would also pass a moment late.
     eventually("Mila's packets are played", || {
         diagnostics(&quiet.client, lena).played > 300
     })
