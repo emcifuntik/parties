@@ -125,3 +125,27 @@ fn another_party_comes_to_the_front_with_its_lists() {
     assert_eq!(project(&sources, &view, NOW).center, CenterView::Lists);
     assert_eq!(read_to(&mut view, &sources), None);
 }
+
+/// The phone went into the pocket, or the window into the tray, with the test
+/// of the microphone running.
+#[test]
+fn a_window_nobody_sees_hears_no_microphone() {
+    let mut sources = one_party();
+    let mut view = ViewState::new(true, "Mila");
+    view.view = View::Settings;
+    view.settings_page = SettingsPage::VoiceAndAudio;
+    assert_eq!(
+        meter_effect(false, &view),
+        Some(Effect::SetMonitoring(true))
+    );
+    sources.audio.microphone_test = true;
+    assert_eq!(devices_upkeep(&mut view, &sources), []);
+
+    view.shown = false;
+    assert_eq!(
+        meter_effect(true, &view),
+        Some(Effect::SetMonitoring(false))
+    );
+    let ends = Effect::SetMicrophoneTest(false);
+    assert_eq!(devices_upkeep(&mut view, &sources), [ends]);
+}

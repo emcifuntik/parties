@@ -29,8 +29,8 @@ fn a_page_tells_the_state_what_it_shows() {
     assert_eq!(
         phone.sent(),
         [
-            Command::ShowView(View::Settings),
-            Command::ShowSettingsPage(SettingsPage::Profile)
+            Command::ShowSettingsPage(SettingsPage::Profile),
+            Command::ShowView(View::Settings)
         ]
     );
     phone.press("phone-tab-room");

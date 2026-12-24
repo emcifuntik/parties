@@ -33,15 +33,13 @@ use crate::live::project::meter_in_view;
 use crate::live::source::{AudioData, Sources};
 use crate::live::text;
 use crate::live::view::{CameraList, ViewState};
-use crate::model::{ListField, SettingsPage, View};
+use crate::model::{ListField, SettingsPage};
 use crate::msg;
 
 /// Whether the Video and sharing page is in view: its cameras are listed
 /// and its preview may run only then.
 pub fn video_page_in_view(view: &ViewState) -> bool {
-    view.onboarding.is_none()
-        && view.view == View::Settings
-        && view.settings_page == SettingsPage::VideoAndSharing
+    view.shows_settings(SettingsPage::VideoAndSharing)
 }
 
 /// The camera the Video and sharing page is about, once the engine has

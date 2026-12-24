@@ -140,6 +140,10 @@ pub struct VoiceSettings {
 impl VoiceSettings {
     /// The level at the left end of the input meter.
     pub const METER_FLOOR_DB: i32 = -60;
+    /// From where to where the sensitivity goes, in decibels.
+    pub const SENSITIVITY_RANGE: (i32, i32) = (Self::METER_FLOOR_DB, 0);
+    /// From where to where the output volume goes, in percent.
+    pub const OUTPUT_VOLUME_RANGE: (i32, i32) = (0, 100);
 
     /// What the field of the input device says where there is no
     /// microphone ([`VoiceSettings::no_microphone`]).

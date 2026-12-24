@@ -18,6 +18,7 @@ mod key_dialog;
 mod layer;
 mod list;
 mod me;
+mod members;
 mod music;
 mod names;
 mod notice;
@@ -64,6 +65,7 @@ pub use self::{
     layer::{Dialog, Layer, Popup, WayOut, shown_once},
     list::{ListField, ListOption, OpenList},
     me::{RoomRef, SelfState, VoiceBlockMenu},
+    members::FoundGroup,
     music::{MusicChoice, MusicHeard, MusicMenu},
     names::{mention_order, name_matches},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
@@ -520,6 +522,9 @@ pub enum Presence {
 }
 
 impl Presence {
+    /// Those a user chooses from; offline is who is not there.
+    pub const CHOICES: [Self; 3] = [Self::Online, Self::Idle, Self::DoNotDisturb];
+
     /// A short name for element ids.
     pub const fn slug(self) -> &'static str {
         match self {

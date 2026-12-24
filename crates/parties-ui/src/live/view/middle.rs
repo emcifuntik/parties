@@ -1,9 +1,14 @@
 //! What the middle of the window shows of the party in front.
 
 use super::{AdminView, ViewState};
-use crate::model::CenterView;
+use crate::model::{CenterView, SettingsPage, View};
 
 impl ViewState {
+    /// Whether the window is on this page of Settings.
+    pub fn shows_settings(&self, page: SettingsPage) -> bool {
+        self.onboarding.is_none() && self.view == View::Settings && self.settings_page == page
+    }
+
     /// What the middle shows for a user who is in a room of the party in
     /// front, or is not: a room is there only while they are in one.
     pub fn middle(&self, in_room: bool) -> CenterView {

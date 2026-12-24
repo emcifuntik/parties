@@ -2115,7 +2115,10 @@ other changed key. A recovery phrase is in the state only while its step is,
 and what is typed for one in a signal that is emptied when the step is left.
 They come and go at any moment, with a late answer or a link, and their
 buttons stand where others stood: what took the place of another hears no
-finger for the first 400 ms (`phone/just_came.rs`).
+tap for the first 400 ms (`phone/just_came.rs`). The same holds of a page
+that opened over the one with the row that leads to it, of a sheet from the
+moment it is brought up, and of the page a sheet was put away from. A page
+is scrolled in that time as at any other, where the toolkit lets it.
 
 Three rules around them hold for every window, and are kept in the core
 (`live/route/trust.rs`, `live/route/join.rs`), not by the pages:
@@ -2155,6 +2158,31 @@ decides when the message arrives. A third, `has_newer`, says that the
 messages are an older part of the chat, which gets nothing that comes: the
 phone offers the way to the newest while it is set.
 
+The members of a party, the sheet of one, and the user's own pages
+(`phone/members.rs`, `phone/member.rs`, `phone/you/`) are in
+`docs/design/specs/phone-people-and-you.md`. Which members a search finds and
+how they are grouped, the name of a role, who may do what and the ranges of
+the sliders are those of the desktop. A page of the user is a page of the tab
+"You" (`phone/own_pages.rs`), and `places.rs` says which page of the settings
+it is told to the state as. That is what the microphone hangs on: the level
+runs only while the state shows the page "Voice and audio" in a window that is
+seen, and a test ends with the level, whichever way the page went
+(`meter_in_view`, `live/project`). A page of the whole window over it counts
+as leaving it. The state is told the page before the view, or it would have
+the page of last time for a moment. The host of the window says whether it is
+seen: a phone application calls `LiveCore::set_shown(false)` when it goes to
+the background and `set_shown(true)` when it comes back.
+
+Every layer the state can have is one "back" goes through, so the phone must
+draw it or give it up. It draws the card of a member only over the party and
+the recovery phrase only over "Keys" with no page of the whole window over
+it; any other card or dialog about a key it cancels as soon as the state has
+it (`phone/navigation.rs`).
+
+A list that scrolls keeps the row in view where it is while rows before it
+come and go (`phone/held_rows.rs`): it looks for the first row in view that is
+still there and still between its neighbours, and moves by what it moved.
+
 A chat is read by being on show, so the state has to know when it is. On
 the desktop the chat is beside the lists whenever the middle of the party
 is not a room. A phone shows one page: `CenterView::Lists` (`ShowLists`)
@@ -2172,7 +2200,13 @@ What the platform under the window can do is no part of the state. Whether a
 copied text reaches a clipboard is `ShellModel::copies_texts`: the live core
 sets it once, from whether the shell gave it one (`LiveOptions::clipboard`),
 and a view asks nothing else before it offers what is of use only once
-copied. Cut, copy and paste in a field are lurq's, on the clipboard of the
+copied. `ShellModel::picks_files` says the same of a way to choose a file
+(`LiveOptions::files`), and `ShellModel::notifies` of notifications of the
+system (`LiveOptions::notifies`). The three are the `Abilities` of
+`view_model/platform.rs`. Only the phone asks for the last two: every
+desktop has both.
+
+Cut, copy and paste in a field are lurq's, on the clipboard of the
 system; where lurq has none, as on Android, the shell hands the window one
 (`StartOptions::clipboard`).
 

@@ -17,6 +17,7 @@ use parties_ui::{
     components::icon::Icon,
     model::{ChatItem, EmojiGroup, MessageId, Prompt, Reaction, ShellState},
     theme::{Tokens, tokens::RADIUS_CONTROL},
+    view_model::Abilities,
 };
 
 const SHEET: &str = "phone-message-sheet";
@@ -37,7 +38,10 @@ fn sheet_where(id: u64, copies: bool, change: impl FnOnce(&mut ShellState)) -> P
         .retain(|item| matches!(item, ChatItem::Message(entry) if entry.id == MessageId(id)));
     change(&mut state);
     let mut phone = open(state);
-    phone.window.model.set_copies_texts(copies);
+    phone.window.model.set_abilities(Abilities {
+        copies_texts: copies,
+        ..Abilities::ALL
+    });
     phone.long_press(&format!("message-{id}"));
     assert!(phone.exists(SHEET));
     phone.sent();
@@ -318,7 +322,7 @@ fn both_sheets_fit_every_window() {
             ..message(FAILED)
         };
         let mut phone = open_at(state, size);
-        phone.window.model.set_copies_texts(true);
+        phone.window.model.set_abilities(Abilities::ALL);
         let text = format!("message-{FAILED}-text");
         let (_, top, _, height) = phone.bounds("phone-messages");
         let hidden = top + height / 2.0 - phone.bounds(&text).1;

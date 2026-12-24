@@ -15,6 +15,7 @@ use lurq::{
     app::{
         component::Component,
         ctx::{Ctx, Timeout},
+        window::WindowHandle,
     },
     components::{ScrollVertical, Sheet, SheetDetent, SheetNode, SheetProps, SheetStyle},
     core::Signal,
@@ -26,10 +27,12 @@ use super::{
     frame::Frame,
     join_code::{self, Targets},
     long_list::{LongList, no_bar},
+    member::{Volume, member_sheet},
     navigation::Navigation,
     party_menu::{listed_party, party_menu},
     question::asks,
     shows::{Shows, close_empty_menus},
+    you::phrase_sheet,
 };
 use crate::{
     components::tokens,
@@ -59,8 +62,8 @@ pub(super) struct Sheets {
     targets: Targets,
 }
 
-/// The sheet that is drawn. One that is no longer `up` is on its way out and
-/// still shows what it did.
+/// The sheet that is drawn. One that is no longer `up` is on its way out,
+/// still shows what it did and hears nothing: the state is at something else.
 #[derive(Clone, Default)]
 struct Stage {
     shows: Option<Shows>,
@@ -71,6 +74,10 @@ struct Stage {
     by_key: bool,
     /// The window it was drawn in last.
     frame: Option<Frame>,
+    /// How loud its member is, for a finger on it. Every sheet has its own:
+    /// the toolkit lets a finger that holds a slider go on with whatever
+    /// slider has the same value.
+    volume: Volume,
 }
 
 impl Component for Sheets {
@@ -101,19 +108,23 @@ impl Component for Sheets {
         close_empty_menus(&model);
         let (choice, framed) = self.drawn(frame);
         let stage = self.follow(Shows::of(&model), model.pressed_by_key(), tokens.motion);
-        let Some(shows) = stage.shows else {
+        let is_up = stage.up;
+        navigation.sheet_is(stage.shows.as_ref().filter(|_| is_up).map(Shows::key));
+        let Some(shows) = &stage.shows else {
             return Element::new();
         };
-        if stage.up && model.pressed_by_key() {
+        if is_up && model.pressed_by_key() {
             self.focus_follows(ctx, choice, shows.choice());
         }
         // The keyboard came up over the field, or the window was turned.
         if framed != Some(frame) && self.targets.note.focused() {
             ctx.scroll_into_view(&self.targets.note);
         }
-        let content = self.content(&tokens, &frame, &navigation, &shows);
+        let window = ctx.window();
+        let content = self.content(&tokens, (&frame, &window), &navigation, (shows, &stage));
         let motion = tokens.motion;
         let (key, may_go) = (shows.key(), shows.may_go());
+        let shows = shows.clone();
         let props = SheetProps::new(self.open.clone())
             .detents([SheetDetent::Content])
             .style(SheetStyle {
@@ -122,6 +133,7 @@ impl Component for Sheets {
             })
             .dress(move |part, column| match part {
                 SheetNode::Backdrop | SheetNode::Panel => column
+                    .inert(!is_up)
                     .entering(motion, Enter::Sheet)
                     .leaving(motion, Exit::Sheet),
                 SheetNode::Grabber => column,
@@ -134,7 +146,7 @@ impl Component for Sheets {
             .dismissable(may_go)
             .scroll(self.list.scroll().clone())
             .on_dismiss(move || shows.leave(&model));
-        Sheet::mount_keyed(ctx, key, props, content)
+        Sheet::mount_keyed(ctx, &key, props, content)
     }
 
     fn after_layout(&self) {
@@ -189,6 +201,7 @@ impl Sheets {
                 self.going.cancel();
                 self.open.set(true);
                 (stage.up, stage.by_key) = (true, by_key);
+                stage.volume = Volume::default();
             }
             if shows.starts_anew(stage.shows.as_ref()) {
                 self.list.scroll().set_scroll(0.0, 0.0);
@@ -202,9 +215,9 @@ impl Sheets {
     fn content(
         &self,
         tokens: &Tokens,
-        frame: &Frame,
+        (frame, window): (&Frame, &WindowHandle),
         navigation: &Navigation,
-        shows: &Shows,
+        (shows, stage): (&Shows, &Stage),
     ) -> Element {
         let model = navigation.model();
         let content = match shows {
@@ -226,6 +239,11 @@ impl Sheets {
             Shows::Code(code) => join_code::made(tokens, frame, model, code),
             Shows::PartyMenu(party) => party_menu(tokens, frame, model, party),
             Shows::ListedParty(party) => listed_party(tokens, frame, model, party),
+            Shows::Member(shown) => {
+                let volume = (&stage.volume, stage.up);
+                member_sheet(tokens, frame, model, window, shown, volume)
+            }
+            Shows::Phrase(words) => phrase_sheet(tokens, frame, model, words),
         };
         let content = hides_bar(self.list.scrolls(tokens, content));
         content.max_height(frame.sheet()).into()

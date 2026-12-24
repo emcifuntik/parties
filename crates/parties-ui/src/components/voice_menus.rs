@@ -118,7 +118,7 @@ fn presence_mark(tokens: &Tokens, presence: Presence) -> Row {
 /// line. Choosing a presence closes it.
 pub(crate) fn presence_menu(tokens: &Tokens, model: &ShellModel, current: Presence) -> Stack {
     let mut rows = Column::new().width(FILL).padding(PADDING).menu_arrows();
-    for presence in [Presence::Online, Presence::Idle, Presence::DoNotDisturb] {
+    for presence in Presence::CHOICES {
         let id = format!("presence-{}", presence.slug());
         let mut row = menu_row(tokens, id)
             .on_click(model.command(Command::SetPresence(presence)))

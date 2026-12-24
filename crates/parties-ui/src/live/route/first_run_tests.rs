@@ -4,7 +4,7 @@
 use super::super::effect::Outcome;
 use super::super::testing::{NOW, sources};
 use super::*;
-use crate::model::RestoreIdentity;
+use crate::model::{CreateIdentity, Picture, RestoreIdentity};
 
 /// Twelve words nobody has a key of.
 const WORDS: &str = "one two three four five six seven eight nine ten eleven twelve";
@@ -84,4 +84,27 @@ fn a_phrase_is_read_once_however_often_restore_is_pressed() {
     assert_eq!(restore(&mut view).error.as_deref(), Some("No room."));
     assert!(view.toasts.is_empty(), "it is said in the step");
     assert_eq!(go(&mut view, Command::RestoreIdentity).len(), 1);
+}
+
+#[test]
+fn the_way_back_from_a_restore_finds_the_name_and_the_picture_again() {
+    let mut view = ViewState::new(false, "");
+    let entered = CreateIdentity {
+        picture: Some(Picture::from_bytes(vec![1, 2, 3])),
+        ..CreateIdentity::new("Mila".to_owned(), KeyHome::Device)
+    };
+    view.onboarding = Some(Onboarding::Create(entered.clone()));
+    go(&mut view, Command::ShowRestore);
+    restore(&mut view).phrase = WORDS.to_owned().into();
+    // A second press leaves the step it is on.
+    go(&mut view, Command::ShowRestore);
+    go(&mut view, Command::BackToCreate);
+    assert_eq!(view.onboarding, Some(Onboarding::Create(entered.clone())));
+    // Nor does a second press go back from the step it led to.
+    go(&mut view, Command::BackToCreate);
+    assert_eq!(view.onboarding, Some(Onboarding::Create(entered)));
+
+    // The phrase is not kept for the next time.
+    go(&mut view, Command::ShowRestore);
+    assert!(restore(&mut view).phrase.is_empty());
 }

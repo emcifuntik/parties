@@ -436,8 +436,7 @@ struct Inner {
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
     stream_pictures: stream_surfaces::StreamPictures,
-    /// See [`ShellModel::copies_texts`].
-    copies_texts: Signal<bool>,
+    platform: platform::Platform,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -487,7 +486,7 @@ impl ShellModel {
                 model.apply(state);
             }),
         );
-        model.set_copies_texts(true);
+        model.set_abilities(Abilities::ALL);
         model
     }
 
@@ -643,7 +642,7 @@ impl ShellModel {
                 let_go_seen: AtomicU64::new(0),
                 updates: updates::UpdatesPlace::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
-                copies_texts: Signal::new(false),
+                platform: platform::Platform::new(Abilities::default()),
             }),
         }
     }
@@ -1323,18 +1322,6 @@ impl ShellModel {
     /// what is there now and follows nothing.
     pub fn mention_now(&self) -> Option<MentionPicker> {
         self.inner.signals.mention.get_untracked()
-    }
-
-    pub fn members(&self) -> MemberList {
-        self.inner.signals.members.get()
-    }
-
-    pub fn member_search(&self) -> String {
-        self.inner.signals.member_search.get()
-    }
-
-    pub fn members_panel_open(&self) -> bool {
-        self.inner.signals.members_panel_open.get()
     }
 
     pub fn me(&self) -> SelfState {
@@ -2019,11 +2006,6 @@ impl ShellModel {
         self.inner.signals.dialog_name.clone()
     }
 
-    /// The member search text. The text input edits it in place.
-    pub fn member_search_signal(&self) -> Signal<String> {
-        self.inner.signals.member_search.clone()
-    }
-
     /// Whether the Stream menu is open. lurq closes a popup by writing
     /// `false` here when the user presses outside it or presses Escape.
     pub fn stream_menu_signal(&self) -> Signal<bool> {
@@ -2301,6 +2283,7 @@ impl ShellModel {
 
 mod changed;
 mod first_run;
+mod members;
 mod platform;
 mod secret_on_show;
 mod share_pictures;
@@ -2308,6 +2291,7 @@ mod stream_surfaces;
 mod updates;
 
 pub(crate) use self::changed::set_if_changed;
+pub use self::platform::Abilities;
 pub use self::{share_pictures::ShareThumbnail, stream_surfaces::StreamSurface};
 
 #[cfg(test)]

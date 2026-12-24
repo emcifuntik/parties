@@ -4,7 +4,10 @@
 use parties_ui::{
     Command, ShellModel,
     fixtures::{self, MESSAGE_SARA, Pictures},
-    model::{Confirm, Prompt, Reconnecting, ShellState, TrustKind},
+    model::{
+        Confirm, KeyStorage, Prompt, Reconnecting, SettingsPage, ShellState, TrustKind,
+        View as Showing,
+    },
 };
 
 use super::held::Pose;
@@ -28,7 +31,12 @@ pub enum View {
     ChatWriting,
     ChatSheet,
     ChatEmpty,
+    Members,
+    Member,
     You,
+    Keys,
+    Voice,
+    Appearance,
     Muted,
     NoRoom,
     Question,
@@ -47,7 +55,7 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 34] = [
         Self::Parties,
         Self::NoParties,
         Self::Party,
@@ -61,7 +69,12 @@ impl View {
         Self::ChatWriting,
         Self::ChatSheet,
         Self::ChatEmpty,
+        Self::Members,
+        Self::Member,
         Self::You,
+        Self::Keys,
+        Self::Voice,
+        Self::Appearance,
         Self::Muted,
         Self::NoRoom,
         Self::Question,
@@ -94,7 +107,12 @@ impl View {
             Self::ChatWriting => "chat-writing",
             Self::ChatSheet => "chat-sheet",
             Self::ChatEmpty => "chat-empty",
+            Self::Members => "members",
+            Self::Member => "member",
             Self::You => "you",
+            Self::Keys => "keys",
+            Self::Voice => "voice",
+            Self::Appearance => "appearance",
             Self::Muted => "muted",
             Self::NoRoom => "no-room",
             Self::Question => "question",
@@ -155,6 +173,8 @@ impl View {
                     rejoin: state.me.room.as_ref().map(|room| room.name.clone()),
                 });
             }
+            // The key is kept on the phone, which has the words of it.
+            Self::Keys => state.home.identity.key = KeyStorage::Device,
             Self::Muted => state.me.muted = true,
             Self::NoRoom => state.me.room = None,
             Self::Question => {
@@ -200,8 +220,21 @@ impl View {
         Some(state)
     }
 
+    /// What every view starts from, whatever was before it: the settings, with
+    /// no party in front. From there the state of a view leads to a page of
+    /// its own, and nothing is left of the pages and the sheet of the view
+    /// before but what the tab of the user has open.
+    pub fn before(pictures: &Pictures) -> ShellState {
+        let mut state = fixtures::glass_home(pictures);
+        state.switcher.connected = None;
+        state.switcher.view = Showing::Settings;
+        state.settings_page = SettingsPage::Profile;
+        state
+    }
+
     /// What is pressed, one after another, to get there from the page the
-    /// state opens.
+    /// state opens. A tab that is pressed twice shows its first page, whatever
+    /// the view before left open in it.
     pub const fn presses(self) -> &'static [&'static str] {
         match self {
             Self::Room
@@ -214,7 +247,12 @@ impl View {
             // The channel the fixture has open.
             Self::Chat | Self::ChatSheet | Self::ChatEmpty => &["phone-tab-chat", "phone-chat-2"],
             Self::ChatWriting => &["phone-tab-chat", "phone-chat-2", "phone-composer-input"],
-            Self::You => &["phone-tab-you"],
+            Self::Members => &["phone-open-members"],
+            Self::Member => &["phone-open-members", "phone-member-4"],
+            Self::You => &["phone-tab-you", "phone-tab-you"],
+            Self::Keys => &["phone-tab-you", "phone-tab-you", "phone-you-keys"],
+            Self::Voice => &["phone-tab-you", "phone-tab-you", "phone-you-voice"],
+            Self::Appearance => &["phone-tab-you", "phone-tab-you", "phone-you-appearance"],
             Self::Join => &["phone-join"],
             _ => &[],
         }
@@ -223,6 +261,54 @@ impl View {
     /// What a long press there would send.
     pub fn rests_on(self) -> Option<Command> {
         (self == Self::ChatSheet).then_some(Command::OpenMessageMenu(MESSAGE_SARA))
+    }
+
+    /// Something that is in the window only once it is there: a picture without
+    /// it would show another page under this name.
+    pub const fn shows(self) -> &'static str {
+        match self {
+            Self::Parties => "phone-party-list",
+            Self::NoParties => "phone-no-parties",
+            Self::Party | Self::Muted | Self::Notice => "phone-party",
+            Self::PartyMenu => "phone-party-menu",
+            Self::JoinCode => "phone-code-draft",
+            Self::JoinCodeMade => "phone-code-made",
+            Self::ConnectionLost => "phone-connection-lost",
+            Self::Room | Self::RoomWatching => "phone-controls",
+            Self::RoomStream => "phone-stills",
+            Self::Channels => "phone-channel-list",
+            Self::Chat | Self::ChatWriting => "phone-messages",
+            Self::ChatSheet => "phone-message-sheet",
+            Self::ChatEmpty => "phone-chat-empty",
+            Self::Members => "phone-member-list",
+            Self::Member => "phone-member",
+            Self::You => "phone-you-rows",
+            Self::Keys => "phone-keys-list",
+            Self::Voice => "phone-voice",
+            Self::Appearance => "phone-looks",
+            Self::NoRoom => "phone-no-room",
+            Self::Question => "phone-question",
+            Self::WatchingFilled | Self::WatchingTurned => "phone-stream-ground",
+            Self::Join | Self::JoinFound => "phone-join-page",
+            Self::Trust => "phone-check-key",
+            Self::KeyChanged => "phone-key-changed",
+            Self::FirstStart => "phone-first-start",
+            Self::Backup => "phone-write-down",
+            Self::Restore => "phone-restore",
+        }
+    }
+
+    /// Whether what it shows is on a sheet: over any other view there is none.
+    pub const fn is_sheet(self) -> bool {
+        matches!(
+            self,
+            Self::PartyMenu
+                | Self::JoinCode
+                | Self::JoinCodeMade
+                | Self::ChatSheet
+                | Self::Member
+                | Self::Question
+        )
     }
 
     /// How the phone is held once it is there.

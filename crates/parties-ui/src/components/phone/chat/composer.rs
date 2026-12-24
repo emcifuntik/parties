@@ -30,8 +30,8 @@ use crate::{
         icon_button,
         mentions::{follow_caret, follow_mention, pick_mention},
         phone::{
-            buttons::{deaf, goes_on},
-            frame::{Frame, GAP, ICON, TARGET},
+            buttons::{able, goes_on},
+            frame::{Frame, GAP, ICON, MARGIN, TARGET},
             navigation::Navigation,
         },
         surface::{FILL, surfaced},
@@ -52,6 +52,8 @@ const BOX: f32 = 52.0;
 const BOX_LOW: f32 = TARGET;
 /// Space above and under the text in the box.
 const OVER_TEXT: f32 = 11.0;
+/// Space between a button and the edge of the box.
+const SIDE: f32 = 4.0;
 /// How much of the button to send shows while there is nothing to send.
 const NOTHING_TO_SEND: f32 = 0.45;
 
@@ -130,12 +132,13 @@ impl Component for Composer {
                 tokens.row_hover.fill,
             )
         };
-        let attach = button(Icon::Attach, tokens.text_secondary).id("phone-attach");
-        let attach = if uploads.len() < Chat::MAX_UPLOADS {
-            attach.on_click(goes_on(&model, Command::AttachFile))
-        } else {
-            deaf(attach)
-        };
+        // A file is attached where the platform lets the user choose one.
+        let attach = model.picks_files().then(|| {
+            let attach = button(Icon::Attach, tokens.text_secondary).id("phone-attach");
+            let can_add = uploads.len() < Chat::MAX_UPLOADS;
+            able(attach, can_add, goes_on(&model, Command::AttachFile))
+                .named(msg::control_attach_file())
+        });
         let send = surfaced!(
             button(Icon::Send, tokens.on_accent).id("phone-send"),
             Surface {
@@ -170,20 +173,24 @@ impl Component for Composer {
             // Higher with every line of the text.
             .min_height(least)
             .padding_vertical(over)
-            .padding_horizontal(4.0)
+            .padding_right(SIDE)
+            .padding_left(if attach.is_some() { SIDE } else { MARGIN })
             .spacing(GAP)
             .align_items(Alignment::End);
-        let place = surfaced!(
+        let mut place = surfaced!(
             place,
             Surface {
                 border,
                 radius: RADIUS_MENU,
                 ..tokens.composer
             }
-        )
-        .child(attach.named(msg::control_attach_file()))
-        .child(self.field(&tokens, &frame, &props))
-        .child(send.named(msg::control_send()));
+        );
+        if let Some(attach) = attach {
+            place = place.child(attach);
+        }
+        let place = place
+            .child(self.field(&tokens, &frame, &props).key("words"))
+            .child(send.named(msg::control_send()));
         if props.is_lost {
             place.class("dim").opacity(INERT).inert(true)
         } else {

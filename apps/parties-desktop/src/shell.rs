@@ -1059,9 +1059,9 @@ impl Shell {
 
         let options = LiveOptions {
             languages,
-            // The dialogs of the system for a passkey or a hardware key
-            // belong to the main window.
+            // Its dialogs belong to the main window.
             authenticator,
+            notifies: true,
             clipboard: Some({
                 let clipboard = Arc::clone(&inner.clipboard);
                 Arc::new(move |text: &str| {

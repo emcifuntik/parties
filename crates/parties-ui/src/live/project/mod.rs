@@ -526,11 +526,10 @@ pub fn volume_percent(volume: f32) -> i32 {
     (volume.max(0.0) * 100.0).round() as i32
 }
 
-/// Whether the input meter is in view: the Voice and audio page is.
+/// Whether the input meter is in view: the Voice and audio page is, on the
+/// screen. Nobody is listened to by a window that is not seen.
 pub fn meter_in_view(view: &ViewState) -> bool {
-    view.onboarding.is_none()
-        && view.view == View::Settings
-        && view.settings_page == crate::model::SettingsPage::VoiceAndAudio
+    view.shown && view.shows_settings(crate::model::SettingsPage::VoiceAndAudio)
 }
 
 /// Whether there is no microphone: the system lists no input device, and

@@ -20,7 +20,11 @@
 //!   [`turning`] says when a phone that is turned gives it that.
 //!   [`over_picture`], [`camera_inset`]: what lies on a picture, there and on
 //!   the stage. [`parts`]: that it goes by itself, over a stream and an image.
-//! - [`panel`], [`rows`], [`long_list`]: what that is made from.
+//! - [`members`]: the people of the party, which [`held_rows`] keeps in
+//!   place while others come and go, and [`member`], the sheet of one.
+//! - [`you`]: the user, and their pages, which [`own_pages`] lists.
+//! - [`panel`], [`rows`], [`setting_rows`], [`long_list`]: what that is made
+//!   from.
 //! - [`whole`]: the pages that have the window for themselves: [`joining`],
 //!   [`party_key`], [`first_start`], [`phrase`], [`picture`]. They are laid
 //!   out by [`whole_page`], with [`slider`]. [`just_came`] keeps the second
@@ -45,15 +49,19 @@ mod field;
 mod filled;
 mod first_start;
 mod frame;
+mod held_rows;
 mod join_code;
 mod joining;
 mod just_came;
 mod long_list;
 mod looked_at;
+mod member;
+mod members;
 mod navigation;
 mod no_room;
 mod notices;
 mod over_picture;
+mod own_pages;
 mod own_room;
 mod pages;
 mod panel;
@@ -68,6 +76,7 @@ mod places;
 mod question;
 mod room;
 mod rows;
+mod setting_rows;
 mod sheet_parts;
 mod sheets;
 mod shows;
@@ -80,6 +89,7 @@ mod turning;
 mod voice_strip;
 mod whole;
 mod whole_page;
+mod you;
 
 use std::sync::{
     Mutex, PoisonError,
@@ -101,7 +111,7 @@ use self::{
     controls::{Controls, held_line},
     filled::PhoneStream,
     frame::{BAR_HEIGHT, Frame, GAP, MARGIN},
-    just_came::JustCame,
+    just_came::{Hearing, JustCame},
     navigation::Navigation,
     notices::Notices,
     own_room::is_filled,
@@ -125,6 +135,7 @@ use crate::{theme::Enter, view_model::ShellModel};
 pub struct PhoneShell {
     look: WindowLook,
     navigation: Navigation,
+    hearing: Hearing,
     ways: Ways,
 }
 
@@ -170,9 +181,12 @@ impl Component for PhoneShell {
     fn create(ctx: &mut Ctx) -> Self {
         let navigation = Navigation::new(ctx.props::<ShellModel>().clone(), pages::routes);
         ctx.provide(navigation.clone());
+        let hearing = Hearing::new(ctx);
+        ctx.provide(hearing.clone());
         Self {
             look: WindowLook::new(),
             navigation,
+            hearing,
             ways: Ways::default(),
         }
     }
@@ -233,8 +247,7 @@ impl Component for PhoneShell {
             .on_mouse_down(move |event: MouseEvent| press.pressed(&event))
             .child(steps)
             .child(backdrop(&tokens.backdrop, frame.width, frame.height))
-            .child(view)
-            .child(ctx.mount_keyed::<JustCame>("just-came", navigation.clone()))
+            .child(self.hearing.page(view))
             .child(
                 Stack::new()
                     .id("phone-sheets")
@@ -243,6 +256,7 @@ impl Component for PhoneShell {
             )
             // After the sheets: of two layers over the window, the one that
             // comes later is over the other.
+            .child(ctx.mount_keyed::<JustCame>("just-came", navigation.clone()))
             .child(ctx.mount_keyed::<Notices>("notices", model.clone()))
             .child(ctx.mount_keyed::<LetGo>("let-go", model))
     }

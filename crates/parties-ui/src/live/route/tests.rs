@@ -2376,7 +2376,7 @@ fn an_identity_comes_back_from_its_phrase() {
 fn a_missing_key_takes_its_phrase_and_another_identity_asks_first() {
     let sources = one_party();
     let mut view = on_party();
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::missing(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::missing(
         "71:08:BB:6E:20:91:4F:3A".to_owned(),
     )));
     let phrase = "a b c d e f g h i j k l";

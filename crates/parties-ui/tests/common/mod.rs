@@ -13,6 +13,8 @@ pub mod audit;
 pub mod chat;
 pub mod entrance;
 pub mod looks;
+pub mod own;
+pub mod people;
 pub mod phone;
 pub mod room;
 pub mod screens;

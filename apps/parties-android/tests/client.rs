@@ -73,8 +73,11 @@ fn a_start_makes_the_database_in_the_directory_it_is_given() {
     assert!(data.path().join(DATABASE_FILE_NAME).is_file());
     // Nobody has an identity here yet: the window asks for one.
     assert!(client.model().snapshot().onboarding.is_some());
-    // This start was given no clipboard, and nothing offers one.
-    assert!(!client.model().copies_texts());
+    // This start was given no clipboard and no files, and nothing offers one.
+    // Notifications every phone has.
+    let model = client.model();
+    assert!(!model.copies_texts() && !model.picks_files());
+    assert!(model.notifies());
     client.stop();
 }
 

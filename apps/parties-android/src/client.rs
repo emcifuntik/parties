@@ -224,6 +224,7 @@ impl Client {
                 let screen = Arc::clone(&screen);
                 move |fills| screen.fill(fills)
             })),
+            notifies: true,
             ..LiveOptions::default()
         };
         let (state, core) = runtime.block_on(async {

@@ -1,10 +1,10 @@
 //! The table between the pages of the phone and the view of the window, row
 //! by row, in both directions.
 
-use super::{Place, Shown, Tab, commands, follow, start};
+use super::{OwnPage, Place, Shown, Tab, commands, follow, start};
 use crate::{
     commands::Command,
-    model::{CenterView, Dialog, Layer, PartyId, Popup, SettingsPage, View},
+    model::{CenterView, Dialog, Layer, PartyId, Popup, SettingsPage, UserId, View},
 };
 
 const FRONT: PartyId = PartyId(1);
@@ -139,6 +139,36 @@ fn no_step_between_two_places_passes_through_the_chat() {
     }
 }
 
+/// The page that shows the level of the microphone has it opened, and the
+/// state may have that page from before, as it does after a start.
+#[test]
+fn no_step_between_two_places_passes_through_the_page_that_listens() {
+    let voice = Place::Own(OwnPage::Voice);
+    let listens = |shown: &Shown| {
+        shown.view == View::Settings && shown.settings_page == SettingsPage::VoiceAndAudio
+    };
+    for settings_page in [SettingsPage::VoiceAndAudio, SettingsPage::Keys] {
+        for from in Place::all() {
+            let start = Shown {
+                view: from.view(Some(FRONT)),
+                center: from.center(Some(FRONT), Some(FRONT)),
+                settings_page: from.settings_page().unwrap_or(settings_page),
+                ..HOME
+            };
+            assert_eq!(told(from, &start), [], "in step at {from:?}");
+            for to in Place::all().filter(|to| *to != from) {
+                let mut shown = start;
+                for command in told(to, &start) {
+                    shown = after(shown, &command);
+                    let is_open = listens(&shown);
+                    assert!(!is_open || to == voice, "{from:?} to {to:?}: {command:?}");
+                }
+                assert_eq!(listens(&shown), to == voice, "{from:?} to {to:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_user_and_their_pages_are_the_settings_with_a_page() {
     let settings = Command::ShowView(View::Settings);
@@ -146,27 +176,32 @@ fn the_user_and_their_pages_are_the_settings_with_a_page() {
         told(Place::You, &CHAT),
         [
             Command::ShowLists,
-            settings.clone(),
-            Command::ShowSettingsPage(SettingsPage::Profile)
+            Command::ShowSettingsPage(SettingsPage::Profile),
+            settings.clone()
         ]
     );
-    for page in SettingsPage::ALL {
-        let place = Place::Settings(page);
+    for page in OwnPage::ALL {
+        let place = Place::Own(page);
+        let settings_page = page.settings_page();
         let there = Shown {
-            settings_page: page,
+            settings_page,
             ..SETTINGS
         };
         assert_eq!(told(place, &there), []);
         let away = Shown {
-            settings_page: page,
+            settings_page,
             ..LISTS
         };
         assert_eq!(told(place, &away), std::slice::from_ref(&settings));
     }
     assert_eq!(
-        told(Place::Settings(SettingsPage::Keys), &SETTINGS),
+        told(Place::Own(OwnPage::Keys), &SETTINGS),
         [Command::ShowSettingsPage(SettingsPage::Keys)]
     );
+    // Only the page that shows the level has the microphone listened to.
+    let listens = |place: &Place| place.settings_page() == Some(SettingsPage::VoiceAndAudio);
+    let listening: Vec<_> = Place::all().filter(listens).collect();
+    assert_eq!(listening, [Place::Own(OwnPage::Voice)]);
 }
 
 #[test]
@@ -213,11 +248,7 @@ fn a_room_of_another_party_brings_that_party_to_the_front() {
 
 #[test]
 fn a_party_that_comes_to_the_front_shows_its_page() {
-    for place in [
-        Place::YourParties,
-        Place::You,
-        Place::Settings(SettingsPage::Keys),
-    ] {
+    for place in [Place::YourParties, Place::You, Place::Own(OwnPage::Keys)] {
         assert_eq!(follow(place, None, &CHAT), Some(Place::Party), "{place:?}");
     }
     // What shows the party already stays.
@@ -252,7 +283,7 @@ fn a_party_that_comes_to_the_front_with_the_room_of_the_user_shows_the_room() {
     let place = follow(Place::Channels, Some(OTHER), &CHAT);
     assert_eq!(place, Some(Place::Party));
     // And under the settings a party comes to the front unseen.
-    let keys = Place::Settings(SettingsPage::Keys);
+    let keys = Place::Own(OwnPage::Keys);
     assert_eq!(follow(keys, Some(OTHER), &SETTINGS), None);
 }
 
@@ -276,10 +307,7 @@ fn the_phone_follows_the_view_to_home_and_to_the_settings() {
     );
     assert_eq!(follow(Place::Room, None, &SETTINGS), Some(Place::You));
     assert_eq!(follow(Place::YourParties, None, &HOME), None);
-    assert_eq!(
-        follow(Place::Settings(SettingsPage::Keys), None, &SETTINGS),
-        None
-    );
+    assert_eq!(follow(Place::Own(OwnPage::Keys), None, &SETTINGS), None);
     // Without a party the tabs of a party stay, and say so.
     let none = Shown {
         party: None,
@@ -318,9 +346,41 @@ fn a_layer_of_a_page_is_seen_from_that_page_only() {
             assert_eq!(place.shows(layer), place == Place::Channel, "{place:?}");
         }
         assert_eq!(place.shows(Layer::Stream), place == Place::Room);
-        let on_hotkeys = place == Place::Settings(SettingsPage::Hotkeys);
-        assert_eq!(place.shows(Layer::HotkeyCapture), on_hotkeys);
+        // What no page draws is seen from none.
+        let undrawn = [
+            Layer::HotkeyCapture,
+            Layer::ProfileCard(UserId(1)),
+            Layer::Dialog(Dialog::Key),
+        ];
+        assert!(undrawn.iter().all(|layer| !place.shows(*layer)));
         assert!(place.shows(Layer::Dialog(Dialog::Prompt)));
         assert!(place.shows(Layer::Popup(Popup::PartyMenu)));
     }
+}
+
+#[test]
+fn a_page_is_over_those_of_its_tab_that_lead_to_it() {
+    let over = |place: Place| -> Vec<Place> {
+        Place::all().filter(|other| place.is_over(*other)).collect()
+    };
+    assert_eq!(over(Place::Party), [Place::YourParties]);
+    assert_eq!(
+        over(Place::PartyMembers),
+        [Place::YourParties, Place::Party]
+    );
+    assert_eq!(over(Place::RoomMembers), [Place::Room]);
+    assert_eq!(over(Place::Own(OwnPage::Voice)), [Place::You]);
+    for tab in Tab::ALL {
+        assert_eq!(over(tab.root()), []);
+    }
+}
+
+#[test]
+fn the_page_with_the_level_is_the_only_one_that_goes_quiet_under_another() {
+    let quiet: Vec<_> = Place::all()
+        .filter(|place| place.unseen() != *place)
+        .collect();
+    assert_eq!(quiet, [Place::Own(OwnPage::Voice)]);
+    let told = commands(quiet[0].unseen(), Some(FRONT), &SETTINGS);
+    assert!(!told.contains(&Command::ShowSettingsPage(SettingsPage::VoiceAndAudio)));
 }

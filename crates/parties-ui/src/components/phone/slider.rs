@@ -9,7 +9,10 @@ use lurq::{
 
 use super::frame::{GAP, TARGET};
 use crate::{
-    components::{control::Said, surface::FILL},
+    components::{
+        control::{INERT, Said},
+        surface::FILL,
+    },
     theme::{
         Animated, TextRole, Tokens,
         typography::{fixed, text},
@@ -18,7 +21,7 @@ use crate::{
 
 const TRACK: f32 = 4.0;
 /// The knob, and the same under a finger.
-const KNOB: f32 = 22.0;
+pub(super) const KNOB: f32 = 22.0;
 const KNOB_HELD: f32 = 26.0;
 
 /// A slider called `name` over `value`, which goes from `range.0` to
@@ -30,11 +33,24 @@ pub(super) fn slider(
     said: &str,
     is_held: &Signal<bool>,
 ) -> Column {
+    slider_that(tokens, (id, name), (value, range), said, is_held, |_| {})
+}
+
+/// [`slider`] that tells `moved` of each value somebody moves it to.
+pub(super) fn slider_that(
+    tokens: &Tokens,
+    (id, name): (&'static str, &str),
+    (value, range): (Signal<i32>, (i32, i32)),
+    said: &str,
+    is_held: &Signal<bool>,
+    moved: impl Fn(f32) + Send + Sync + 'static,
+) -> Column {
     let (track, fill, knob) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
     let side = if is_held.get() { KNOB_HELD } else { KNOB };
     let (lands, lifts, lost) = (is_held.clone(), is_held.clone(), is_held.clone());
     let slides = Slider::new(value)
         .range(range.0, range.1)
+        .on_change(move |value, _| moved(value))
         .tab_index(0)
         .id(id)
         .called(name)
@@ -58,4 +74,9 @@ pub(super) fn slider(
         )
         .child(fixed(TextRole::Control, tokens.text_muted, said).id(format!("{id}-value")));
     Column::new().width(FILL).child(title).child(slides)
+}
+
+/// `part`, which holds a slider, as it is while that sets nothing.
+pub(super) fn deaf_slider(part: Column) -> Column {
+    part.class("dim").opacity(INERT).inert(true)
 }

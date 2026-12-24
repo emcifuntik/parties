@@ -19,9 +19,9 @@ use crate::{
         CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, JoinDialog,
         JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS,
         MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
-        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod, RoomId,
-        RoomMember, RoomRef, Secret, ShareKind, ShellState, StorageSettings, StreamSource,
-        StreamView, Streams, Toast, ToastKind, UserId, View, VoiceBlockMenu,
+        PartySettingsPage, PictureCrop, Presence, Prompt, RestoreMethod, RoomId, RoomMember,
+        RoomRef, Secret, ShareKind, ShellState, StorageSettings, StreamSource, StreamView, Streams,
+        Toast, ToastKind, UserId, View, VoiceBlockMenu,
     },
     msg,
 };
@@ -202,14 +202,11 @@ impl FixtureCore {
             }
             Command::CreateIdentity => create_identity(state),
             Command::ShowRestore => {
-                if state.onboarding.is_some() {
-                    state.onboarding = Some(Onboarding::Restore(RestoreIdentity::new()));
-                }
+                state.onboarding = state.onboarding.take().map(Onboarding::restores);
             }
             Command::BackToCreate => {
-                if state.onboarding.is_some() {
-                    state.onboarding = Some(first_step());
-                }
+                let step = state.onboarding.take();
+                state.onboarding = step.map(|step| step.left().unwrap_or_else(first_step));
             }
             Command::UseAnotherIdentity => {
                 state.prompt = Some(Prompt::Confirm(Confirm::use_another_identity()));

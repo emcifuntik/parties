@@ -100,7 +100,7 @@ remembered, and `remember` is true from the start.
 and "Restore this key" (section 4), by a finger or by a keyboard. These pages come when an answer does, and the second tap of two
 would agree to a key that nobody saw. It is not drawn: a button that lights up would ask for a second look every time.
 
-**As built**: no page hears a finger for the first 400 ms after it took the place of another, where one of the two is a page of the
+**As built**: no page hears a tap for the first 400 ms after it took the place of another, where one of the two is a page of the
 whole window (`phone/just_came.rs`): "Cancel" stands where "Join" of the page under it does, "Save picture" where "Continue" of the
 first start does, and the foot where the tabs and the controls of a room are. The same holds when a question gives way to another
 question, and a link to another link, on the same page. Nothing of it is drawn, and "back" of the system is heard at once. The keyboard
@@ -166,6 +166,10 @@ Head: back, "Members", line `phone-room-line` with the party and its number of p
 (ring in `accent` around the picture while speaking); Column flex 1: name `BodyStrong`, `status` `Caption` `text_muted`. Offline: 0.6.
 At the end, when `members.hidden` is not 0: `members-show-more` as a line of text, not as a button.
 
+**As built**: the search scrolls away with the list. Members come, leave and change their state all the time, and who is scrolled past the
+search keeps the rows in view where they are; at the top somebody who arrives is seen, and a search begins at the top. A long press does
+what a tap does.
+
 ### 6. A member (A7)
 
 A sheet, detent Content (`phone-frame.md`), padding 8 16 S 16 under the grabber, spacing 16:
@@ -181,6 +185,13 @@ A sheet, detent Content (`phone-frame.md`), padding 8 16 S 16 under the grabber,
 | Key | Row: `member-key` `Control` `text_muted`, the fingerprint `Code` `text_secondary` | `fingerprint` is not empty |
 
 **Differs**: "Move to another room" is not built: there is no command for it.
+**As built**: role and state are one line of the list's own form, "Moderator, Online, in General". The sheet belongs to one member: another
+who comes to the same place in the list never takes it over. When the connection is lost the sheet goes once, with every other layer over
+the party; it can be opened again from the list, which stays, and has the moderation at 0.4 and deaf then. The haptic at 100 % is asked for
+once for each time the slider comes to it; no test covers that, for the toolkit gives a test no way to see a haptic. Each sheet has a
+volume of its own: a finger that is still on the slider when the sheet goes, or when the state names somebody else, sets nobody's volume any
+more, and the next sheet has its knob at rest. A sheet on its way out hears nothing.
+
 In the drawing "Key" always stands; a party of today's protocol does not tell a member's key, so the row is mostly absent.
 
 ### 7. You (A8)
@@ -203,6 +214,8 @@ Head "You" (`Display`). It scrolls:
 
 At 360 wide "Do not disturb" wraps to two lines `Caption`; the three segments stay equal and grow to 52.
 
+**As built**: a name of a row is never cut, its value ends in an ellipsis first.
+
 ### 8. Keys (A14)
 
 Head: back, "Keys". Hint `phone-keys-hint` `Body`, padding 8 20 12. Panel, padding 4 16: for this phone's own key a Row of at least 64: `Fingerprint` 20,
@@ -213,6 +226,12 @@ Under it a wide button plain "Show recovery phrase" (**not drawn**): it opens th
 
 **Differs**: "Add a key" and the hardware key held to the phone are not built. Keys of these kinds come to the phone after the
 first version (`docs/architecture/18-ios-client.md`, section 4).
+
+**As built**: the row "This phone" is there unless the identity is in a hardware key, which is among the others. "Show recovery phrase" is
+drawn only for a key that is kept on the phone (`KeyStorage::Device`): that of a passkey would need the dialogs that are not built. The sheet
+with the words is there only over this page; a dialog about a key that the phone does not draw is given up as soon as the state has it, so
+that "back" is never taken by something nobody sees. Any page of the whole window that comes while the words are on show (a link, a question
+about a key) puts the sheet away, and the words are gone from the state: after it the user asks for them again.
 
 ### 9. Voice and audio (A15)
 
@@ -226,6 +245,13 @@ Head: back, "Voice and audio".
 **Differs**: the row "Input mode" is not built. The other mode is "Push to talk", which holds a key, and a phone has none: the row would
 offer one choice. On a phone the mode is voice activity.
 
+**As built**: without a microphone, or without the right to it, the row "Test microphone" is deaf as the slider is. "Leaving the page" is
+also a page of the whole window over it (a link that was opened, a question about a key): the state is told the tab's first page until it is
+gone, and the page and its level come back after it. On the way to "You" the state is told the page before the view: it remembers the page
+of the settings that was open last, and with "Voice and audio" there the microphone would be opened for a moment. A window nobody sees ends
+both too, where its host says so: a phone application has to call `LiveCore::set_shown(false)` when it goes to the background and
+`set_shown(true)` when it comes back.
+
 The switches for noise, echo and gain are not on the phone: the phone does all three by itself. Neither is the choice of devices.
 
 ### 10. The other pages (**not drawn**, made of the parts above)
@@ -237,6 +263,12 @@ The switches for noise, echo and gain are not on the phone: the phone does all t
 | Appearance | the eight lights as circles of 44, four in a row, the chosen one ringed, its name under them; switch rows "Reduce transparency", "Reduce motion", "Show images in chat" | `Appearance` |
 | Storage | "In use" with its value, button "Clear" plain | `Storage` |
 | About | "Version", "Build", and the language once there is more than one | none: view state |
+
+**As built**: Appearance and Storage are over two panels each, the lights and what is in use in the first. About and the first page of the tab
+are told to the state as `Profile`: neither needs anything of it. What needs a file from the device ("Change picture", "Choose another", the
+picture of First start, attaching in the chat) is drawn only where the platform can choose one (`ShellModel::picks_files`), and
+"Notifications" only where it shows them (`ShellModel::notifies`). A picture can be removed without either. The name and the picture
+typed on First start are there again after "I already have a key" and back.
 
 Not on the phone: Hotkeys, Video and sharing (until the phone sends its camera), start with the system, minimised, tray, the overlay,
 the logs folder, and everything about updates: an application store does that.
@@ -295,6 +327,14 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 - **Kick** asks first: the question of the state is a sheet in its place.
 - **Presence** acts at once.
 - **A swipe on a member's row** does nothing; a long press does what a tap does.
+- **The second tap of two** does nothing, on a page that opened over the one with its row and on a sheet as on a page of the whole window:
+  what has just come hears no tap for 400 ms. **As built** (`phone/just_came.rs`): a sheet that takes the place of another counts from the
+  moment it is brought up, and what is under it hears nothing while it waits. A page that a sheet was put away from counts as one that has
+  just come: the second tap on "Cancel" or "Close" must not press a row. A finger that landed in that time presses nothing when it lifts
+  later. A scroll or a swipe goes through on a page, with three exceptions that the toolkit makes. While it carries a page or a sheet it
+  gives the window to nobody, so with motion a page is scrolled once it stands, about 370 ms after the tap; with less motion at once. A
+  page whose text field has the focus stays covered, for making it deaf would take the focus and the keyboard from the field; so does one
+  that was reached by a key. A sheet stays covered too: it is a layer of the toolkit's own.
 - **Motion**: pages and sheets as in `phone-frame.md`; First start changes its step by `Enter::Page`; a line under the join code by `Enter::Fade`.
   **As built**: a line that goes does so at once.
 - **Focus order**: back, fields, buttons from top to bottom; in the sheet: slider, mute, moderation.
@@ -314,13 +354,13 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 | … I wrote it down, continue | `SetPhraseWritten(bool)`, `FinishBackup` |
 | … I already have a key, restore, back | `ShowRestore`, `SetRestoreMethod(RestoreMethod::Phrase)`, `RestoreIdentity`, `BackToCreate` |
 | Search members | `member_search_signal()` |
-| A member; put the sheet away | `ToggleProfileCard(user)` |
+| A member; put the sheet away | `ToggleProfileCard(user)`; `CloseMenus` |
 | Volume for you; mute for me | `card_volume_signal()`; `SetMutedForMe(bool)` |
 | Server mute; kick | `Admin(SetServerMute(user, bool))`; `Admin(KickMember(user))`, then `AcceptPrompt` or `CancelPrompt` |
 | **Move to another room** | **no command exists** |
 | **Scan a QR code** | **no command exists** |
 | Presence | `SetPresence(presence)` |
-| A row of You | `ShowSettingsPage(page)`; the page itself is view state |
+| A row of You | `ShowSettingsPage(page)`, before `ShowView(Settings)` where the view changes too; the page itself is view state |
 | Name, picture | `CommitDisplayName`, `ChangePicture`, `RemovePicture`; `SaveCrop`, `CancelCrop`, `ChooseAnotherPicture` |
 | Keys | `ShowRecoveryPhrase`, `KeyDialogCancel`, `RemoveKey(id)` (asks first) |
 | Voice | `sensitivity_signal()`, `output_volume_signal()`, `TestMicrophone` |
@@ -363,6 +403,7 @@ Texts with "computer", "Windows Hello" or "Esc" in them are not used on the phon
 | `phone-this-phone`, `phone-used-now` | This phone; Used now |
 | `phone-notify-hint` | Notices come while you are in a voice room. |
 | `phone-version` | Version |
+| `phone-pictures-not-kept`, `phone-clear-search` | Pictures are not kept on this phone.; Clear the search (as built) |
 
 ## Assets
 
