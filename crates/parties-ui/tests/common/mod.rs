@@ -11,6 +11,7 @@
 
 pub mod audit;
 pub mod chat;
+pub mod entrance;
 pub mod looks;
 pub mod phone;
 pub mod room;

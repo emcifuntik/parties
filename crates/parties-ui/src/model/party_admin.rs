@@ -7,7 +7,7 @@
 
 use parties_perm::Permissions;
 
-use super::{Avatar, ChannelId, Presence, RoomId, UserId, permission_copy::copy_of};
+use super::{Avatar, ChannelId, Presence, RoomId, Secret, UserId, permission_copy::copy_of};
 use crate::msg;
 
 /// A role of the party in view.
@@ -676,9 +676,9 @@ pub struct NewJoinCode {
     /// The whole code, in one piece: the party's address, the hash of its
     /// key and the secret that admits. This is what "Copy code" copies.
     /// Empty while the dialog asks how the code is to be made.
-    pub code: String,
+    pub code: Secret<String>,
     /// The same as a `parties://` link: what the QR code holds.
-    pub link: String,
+    pub link: Secret<String>,
     pub role: RoleId,
     /// "24 hours".
     pub expires: String,
@@ -695,8 +695,8 @@ impl NewJoinCode {
     pub fn draft(role: RoleId, expires: impl Into<String>) -> Self {
         Self {
             id: 0,
-            code: String::new(),
-            link: String::new(),
+            code: Secret::default(),
+            link: Secret::default(),
             role,
             expires: expires.into(),
             note: String::new(),
@@ -1038,8 +1038,8 @@ mod tests {
     fn new_code(code: &str) -> NewJoinCode {
         NewJoinCode {
             id: 1,
-            code: code.to_owned(),
-            link: String::new(),
+            code: code.to_owned().into(),
+            link: Secret::default(),
             role: RoleId(4),
             expires: String::new(),
             note: String::new(),

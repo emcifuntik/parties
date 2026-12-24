@@ -81,7 +81,7 @@ pub fn lookup(text: &str) -> Option<Lookup> {
     let text = text.trim();
     let code = JoinLink::read(text).ok()?;
     Some(Lookup {
-        text: text.to_owned(),
+        text: text.to_owned().into(),
         address: PartyAddress::new(code.host().clone(), code.port()).ok()?,
         key_hash: *code.key_hash(),
         serial: 0,
@@ -118,7 +118,8 @@ mod tests {
 
     fn target(code: &str) -> JoinTarget {
         JoinTarget {
-            code: code.to_owned(),
+            number: 1,
+            code: code.to_owned().into(),
             name: None,
             new_key: false,
         }

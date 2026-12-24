@@ -15,11 +15,14 @@ mod admin;
 mod away;
 mod chat;
 mod devices;
+mod first_run;
+mod join;
 mod lookup;
 mod middle;
 mod mute;
 mod picks;
 mod settle;
+mod trust;
 mod updates;
 mod video;
 
@@ -45,33 +48,27 @@ pub use self::video::{
     stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stills, wanted_stream,
     watch_steps,
 };
-use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
+use super::effect::{Ask, Effect, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
     channel_row, mbps, meter_in_view, sensitivity_db, stored_light, volume_percent,
 };
 use super::source::{PartyData, SessionSource, Sources};
-use super::target;
 use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
-    CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
-    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Nickname,
-    NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence,
-    Prompt, RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage,
-    TrustDialog, TrustKind, View, VoiceBlockMenu,
+    CreateChannel, CreateIdentity, HotkeyClash, InputMode, KeyDialog, KeyHome, KeyKind, KeyStorage,
+    KeyTask, KeyWait, ListField, NewJoinCode, Nickname, NicknameOf, Onboarding, PartyId,
+    PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
+    RestoreMethod, RoleId, RoomId, SettingsPage, View, VoiceBlockMenu,
 };
 use crate::msg;
 
 /// The first step of the first run. The key lives on this device until
 /// the user chooses another home for it.
 pub fn first_step() -> Onboarding {
-    Onboarding::Create(CreateIdentity {
-        name: String::new(),
-        picture: None,
-        home: KeyHome::Device,
-    })
+    Onboarding::Create(CreateIdentity::new(String::new(), KeyHome::Device))
 }
 
 /// The party in front and its session.
@@ -384,58 +381,6 @@ fn connect(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
     }
     view.unreachable.remove(&party);
     vec![Effect::Connect { party }]
-}
-
-/// Opens the join dialog with its field empty: Home has no field of its
-/// own, the code is pasted into the dialog's.
-fn open_join(view: &mut ViewState, sources: &Sources) {
-    view.join_line = None;
-    // A new dialog asks anew, also about a code the last one held.
-    view.join_asks = view.join_asks.wrapping_add(1);
-    view.join = Some(JoinDialog {
-        holds: JoinHolds::Nothing,
-        server: JoinServer::Unknown,
-        code: String::new(),
-        name: sources.client.settings.account.display_name.clone(),
-        error: None,
-    });
-}
-
-/// "Join" of the join dialog: connect to the party its code names, with
-/// the hash of the code as what the server's key must have and the secret
-/// of the code as what admits.
-/// Joins with the code in the join dialog; with `new_key`, the user
-/// chose the key the code names over the one this device trusts for the
-/// party at its address.
-fn continue_join(view: &mut ViewState, sources: &Sources, new_key: bool) -> Vec<Effect> {
-    if view.joining {
-        // One attempt at a time. The line of the dialog does not say so:
-        // it also reads "looking" while the party is only asked about,
-        // which holds nobody up.
-        return Vec::new();
-    }
-    let Some(dialog) = &mut view.join else {
-        return Vec::new();
-    };
-    dialog.holds = target::holds(&dialog.code);
-    if !dialog.holds.is_party() {
-        // What is wrong with the text stands under the field already: a
-        // typing mistake is told here, and nothing is sent anywhere.
-        dialog.error = None;
-        return Vec::new();
-    }
-    dialog.error = None;
-    dialog.server = JoinServer::Looking;
-    view.joining = true;
-    let name = dialog.name.trim();
-    vec![Effect::Join(JoinTarget {
-        code: dialog.code.trim().to_owned(),
-        // The name of the profile is what the client signs in with anyway.
-        name: Some(name.to_owned()).filter(|name| {
-            !name.is_empty() && *name != sources.client.settings.account.display_name
-        }),
-        new_key,
-    })]
 }
 
 /// A name as a channel takes it: trimmed, and for a text channel in lower
@@ -1014,21 +959,6 @@ fn everywhere(sources: &Sources, failed: &str, request: impl Fn() -> PartyReques
         .collect()
 }
 
-fn create_identity(view: &mut ViewState) -> Vec<Effect> {
-    let Some(Onboarding::Create(create)) = &view.onboarding else {
-        return Vec::new();
-    };
-    let name = create.name.trim().to_owned();
-    if name.is_empty() {
-        return Vec::new();
-    }
-    match create.home {
-        KeyHome::Device => vec![Effect::CreateIdentity { name }],
-        KeyHome::Passkey => ask_key(view, KeyKind::Passkey, KeyTask::Create),
-        KeyHome::HardwareKey => ask_key(view, KeyKind::HardwareKey, KeyTask::Create),
-    }
-}
-
 /// Asks the system for a passkey or a hardware key: opens the dialog that
 /// waits for the system's own, and starts the request. Every request to a
 /// key starts here, and "Try again" starts the same one again.
@@ -1179,49 +1109,6 @@ fn ask_remove_key(view: &mut ViewState, sources: &Sources, key: u32) {
     )));
 }
 
-fn restore_identity(view: &mut ViewState) -> Vec<Effect> {
-    let Some(Onboarding::Restore(restore)) = &mut view.onboarding else {
-        return Vec::new();
-    };
-    match restore.method {
-        RestoreMethod::Phrase => {}
-        // The system asks for the passkey or the hardware key: for the one
-        // on record, or for whichever the user has.
-        RestoreMethod::Passkey | RestoreMethod::HardwareKey => {
-            let kind = if restore.method == RestoreMethod::Passkey {
-                KeyKind::Passkey
-            } else {
-                KeyKind::HardwareKey
-            };
-            let task = if restore.missing.is_some() {
-                KeyTask::Unlock
-            } else {
-                KeyTask::Restore
-            };
-            restore.error = None;
-            return ask_key(view, kind, task);
-        }
-        // A key file is chosen in a dialog of the shell: no source yet.
-        RestoreMethod::KeyFile => return Vec::new(),
-    }
-    if restore.words().len() < PHRASE_WORDS {
-        restore.error = Some(msg::phrase_word_count().to_owned());
-        return Vec::new();
-    }
-    restore.error = None;
-    let phrase = restore.phrase.clone();
-    vec![if restore.missing.is_some() {
-        // The key on record says which phrase is the right one: nothing
-        // else is taken.
-        Effect::RestoreSecret { phrase }
-    } else if restore.found().is_some() {
-        // The user saw the key of these words, and says it is theirs.
-        Effect::RestoreIdentity { phrase }
-    } else {
-        Effect::CheckPhrase { phrase }
-    }]
-}
-
 /// The text a "copy" command puts on the clipboard, with the notice that
 /// says so.
 fn copy(text: impl Into<String>, said: &str) -> Vec<Effect> {
@@ -1230,7 +1117,7 @@ fn copy(text: impl Into<String>, said: &str) -> Vec<Effect> {
         return Vec::new();
     }
     vec![Effect::Copy {
-        text,
+        text: text.into(),
         said: said.to_owned(),
     }]
 }
@@ -1420,7 +1307,7 @@ pub fn route(
             }
             Vec::new()
         }
-        Command::CreateIdentity => create_identity(view),
+        Command::CreateIdentity => first_run::create(view),
         Command::ShowRestore => {
             if view.onboarding.is_some() {
                 view.onboarding = Some(Onboarding::Restore(RestoreIdentity::new()));
@@ -1444,7 +1331,7 @@ pub fn route(
             }
             Vec::new()
         }
-        Command::RestoreIdentity => restore_identity(view),
+        Command::RestoreIdentity => first_run::restore(view),
         Command::UseAnotherIdentity => {
             if sources.client.identity.is_some() {
                 view.prompt = Some(Prompt::Confirm(Confirm::use_another_identity()));
@@ -1845,61 +1732,20 @@ pub fn route(
             Vec::new()
         }
         Command::JoinWithCode => {
-            open_join(view, sources);
+            join::open(view, sources);
             Vec::new()
         }
         Command::CancelJoin => {
             // The connect that may be under way is not waited for any more.
-            view.joining = false;
+            view.joining.give_up();
             view.join = None;
             Vec::new()
         }
-        Command::ContinueJoin => continue_join(view, sources, false),
-        Command::TrustParty => match view.trust.take() {
-            Some(TrustDialog {
-                kind: TrustKind::FirstContact { remember, .. },
-                ..
-            }) => {
-                view.joining = true;
-                vec![Effect::AnswerTrust {
-                    accept: true,
-                    remember,
-                }]
-            }
-            // "Trust the new key": the code is joined with again, and the
-            // pin gives way to its key once the server proved it.
-            Some(TrustDialog {
-                kind: TrustKind::NewKeyInCode { .. },
-                ..
-            }) => continue_join(view, sources, true),
-            // A changed key has no "trust it anyway": a new join code from
-            // the party's owner is the way back.
-            other => {
-                view.trust = other;
-                Vec::new()
-            }
-        },
-        Command::CancelTrust => {
-            view.joining = false;
-            match view.trust.take() {
-                Some(TrustDialog {
-                    kind: TrustKind::FirstContact { .. },
-                    ..
-                }) => vec![Effect::AnswerTrust {
-                    accept: false,
-                    remember: false,
-                }],
-                _ => Vec::new(),
-            }
-        }
+        Command::ContinueJoin => join::go_on(view, sources, false),
+        Command::TrustParty(key) => trust::accept(view, sources, &key),
+        Command::CancelTrust => trust::turn_down(view),
         Command::SetRememberKey(remember) => {
-            if let Some(TrustDialog {
-                kind: TrustKind::FirstContact { remember: kept, .. },
-                ..
-            }) = &mut view.trust
-            {
-                *kept = remember;
-            }
+            trust::set_remember(view, remember);
             Vec::new()
         }
         Command::CopyFingerprint => sources
@@ -1909,18 +1755,7 @@ pub fn route(
             .and_then(|identity| identity.fingerprint.as_ref())
             .map(|fingerprint| copy(fingerprint.to_string(), msg::copied_fingerprint()))
             .unwrap_or_default(),
-        Command::CopyPartyKey => match &view.trust {
-            Some(TrustDialog {
-                kind: TrustKind::FirstContact { fingerprint, .. },
-                ..
-            }) => copy(fingerprint.clone(), msg::copied_party_key()),
-            Some(TrustDialog {
-                kind:
-                    TrustKind::KeyChanged { presented, .. } | TrustKind::NewKeyInCode { named: presented, .. },
-                ..
-            }) => copy(presented.clone(), msg::copied_party_key()),
-            None => Vec::new(),
-        },
+        Command::CopyPartyKey => trust::copy_key(view),
         Command::ShowPartySettings(page) => show_party_settings(view, sources, page),
         Command::ClosePartySettings => {
             view.party_settings = None;
@@ -1977,7 +1812,13 @@ mod chat_tests;
 #[cfg(test)]
 mod devices_tests;
 #[cfg(test)]
+mod first_run_tests;
+#[cfg(test)]
 mod interruption_tests;
+#[cfg(test)]
+mod join_tests;
+#[cfg(test)]
+mod joined_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
@@ -1987,7 +1828,11 @@ mod lookup_tests;
 #[cfg(test)]
 mod middle_tests;
 #[cfg(test)]
+mod secret_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trust_tests;
 #[cfg(test)]
 mod updates_tests;
 #[cfg(test)]

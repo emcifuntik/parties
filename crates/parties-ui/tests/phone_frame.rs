@@ -52,7 +52,7 @@ fn the_window_has_the_parts_of_the_frame() {
 fn the_first_run_takes_the_whole_window() {
     let mut phone = Phone::new(fixtures::glass_welcome(&Pictures::none()));
     assert!(all_close(
-        &<[f32; 4]>::from(phone.bounds("phone-onboarding")),
+        &<[f32; 4]>::from(phone.bounds("phone-first-start")),
         &[0.0, 0.0, 390.0, 844.0]
     ));
     assert!(!phone.exists("phone-tabs") && !phone.exists("phone-pages"));
@@ -238,7 +238,7 @@ fn the_strip_stays_over_a_room_the_user_does_not_talk_in() {
     phone.sent();
     phone.press("phone-strip-mic");
     phone.press("phone-strip-leave");
-    assert_eq!(phone.sent(), [Command::ToggleMute, Command::LeaveRoom]);
+    assert_eq!(phone.sent(), [Command::ToggleMute, Command::GiveUpRoom]);
 
     // Its words open the room itself, which has the controls.
     let mut phone = Phone::new(party());
@@ -262,7 +262,7 @@ fn the_buttons_of_the_strip_mute_and_leave() {
     assert_eq!(phone.window.has_class("phone-strip-mic", "off"), !muted);
 
     phone.press("phone-strip-leave");
-    assert_eq!(phone.sent(), [Command::LeaveRoom]);
+    assert_eq!(phone.sent(), [Command::GiveUpRoom]);
     assert!(!phone.exists("phone-voice-strip"));
 }
 
@@ -276,7 +276,7 @@ fn a_moderator_holds_the_microphone_of_the_strip() {
 }
 
 #[test]
-fn the_strip_says_that_the_connection_is_lost_and_does_nothing_meanwhile() {
+fn the_strip_says_that_the_connection_is_lost_and_lets_the_user_leave() {
     let mut phone = Phone::new(party());
     assert_eq!(phone.window.text("phone-strip-name"), "tuxick");
     let place = phone.window.text("phone-strip-place");
@@ -297,12 +297,18 @@ fn the_strip_says_that_the_connection_is_lost_and_does_nothing_meanwhile() {
         "Connection lost, trying again"
     );
     phone.press("phone-strip-mic");
-    phone.press("phone-strip-leave");
     assert_eq!(phone.sent(), []);
 
     // The words still open the room.
     phone.press("phone-strip-room");
     assert_eq!(phone.sent(), [Command::ShowRoom]);
+
+    // Or the user would be in the room again, heard by everybody.
+    phone.press("phone-tab-parties");
+    phone.sent();
+    assert!(!phone.window.has_class("phone-strip-leave", "off"));
+    phone.press("phone-strip-leave");
+    assert_eq!(phone.sent().first(), Some(&Command::GiveUpRoom));
 }
 
 #[test]

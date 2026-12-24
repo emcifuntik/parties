@@ -8,7 +8,7 @@ Brief: how somebody gets into the application and into a party, whom they meet t
 settings a phone has.
 
 Built on `phone-frame.md`: page, head, tokens, sizes of text, states of buttons, sheets, back and the table of places hold
-here. "**Not drawn**" marks what this spec adds. Several things in these nine frames cannot be built as drawn, because the
+here. "**Not drawn**" marks what this spec adds, "**As built**" where the code had to differ and why. Several things in these nine frames cannot be built as drawn, because the
 client works otherwise; each is marked "**Differs**" and listed under Open questions.
 
 ## Structure
@@ -29,6 +29,12 @@ client works otherwise; each is marked "**Differs**" and listed under Open quest
 F is the larger of 12 and the safe area's bottom plus 4 (34 gives the drawn 38). With the keyboard up the foot stays 8 over it
 and its line goes.
 
+**As built**: `phone/whole.rs` says which of these pages the state asks for, and has the one order: a picture that is adjusted, the
+first start, a question about a key, a join code. What waits under another page is not seen, and "back" does nothing to it: a link
+that is opened during the first start waits until it is over. A sheet is over such a page and is left before it. A page comes in with
+`Enter::Page` in the place of the tabs and the strip, and what was under it, kept as it was with its scroll, is there again by
+`Enter::Fade`. It is no page of a tab, so it does not follow a finger from the edge; let go of far enough, that finger leads back.
+
 **Wide button**: fill x 52, `RADIUS_CONTROL`, label `LabelStrong` centred, an icon of 20 before it with spacing 8. Accent: `send`,
 `on_accent`. Plain: `control`, `text`. Danger: `control_danger`, `danger_label`.
 
@@ -47,7 +53,9 @@ whole row is the target.
 Open while `join` is some. Title "Join a party", hint `phone-join-hint`. Panel:
 
 1. field "Join code", placeholder "Paste a join code". It takes the focus only when the page was opened by the user, not by
-   a link. Under it the line of section "What the code holds" below.
+   a link. Under it the line of section "What the code holds" below. **As built**: the keyboard is the one for links
+   (`KeyboardKind::Url`, `ContentKind::None`). lurq 0.85.0 has no word for "do not correct": its iOS side corrects and begins with
+   a capital only for `Text` and `Search`, which was read in its source and not tried on a device.
 2. field "Your name in this party", filled with the user's name by the state.
 
 Foot: wide button accent "Join". **Differs**: the drawing says "Next, you check the key of the party." and "Continue". A join code
@@ -70,6 +78,11 @@ the phone opens it, and the link opens this page with the code in the field.
 | … Unreachable | dot `do_not_disturb`, `join-unreachable` and `join-ask-for-new` |
 | `join.error` | that sentence in place of all of it, `Warning` 16, `danger_label` |
 
+**As built**: the lines without a colour above are `text_secondary`. Of a found party the count and `join-needs-code` share one line
+under its name, which ends in an ellipsis when it is long. "While it connects" is a state of its own, `JoinServer::Joining`: the state
+said "Looking" both for a look at the party, which holds nobody up, and for the join. Then the fields are deaf and the button
+says `join-looking`; the line under the field says nothing more.
+
 ### 2. Check the key (A5)
 
 Open while `trust.kind` is `FirstContact`. This happens when a party of the list is connected to whose key this phone has not
@@ -82,6 +95,16 @@ as six words, and the text of the state is shown as it is); then, only when `mat
 
 Foot: "Trust and join" accent, "Cancel" plain. The desktop's switch "Remember this key" is not here: the drawing says that it is
 remembered, and `remember` is true from the start.
+
+**As built**: for the first 600 ms after a key is on show "Trust and join" does nothing, and neither do "Trust the new key" (section 3)
+and "Restore this key" (section 4), by a finger or by a keyboard. These pages come when an answer does, and the second tap of two
+would agree to a key that nobody saw. It is not drawn: a button that lights up would ask for a second look every time.
+
+**As built**: no page hears a finger for the first 400 ms after it took the place of another, where one of the two is a page of the
+whole window (`phone/just_came.rs`): "Cancel" stands where "Join" of the page under it does, "Save picture" where "Continue" of the
+first start does, and the foot where the tabs and the controls of a room are. The same holds when a question gives way to another
+question, and a link to another link, on the same page. Nothing of it is drawn, and "back" of the system is heard at once. The keyboard
+that came with the page stays: a tap in that time does not take the focus from its field.
 
 ### 3. The key changed (A13)
 
@@ -108,18 +131,29 @@ where it can be done.
 **Create** — title `phone-name-title`, padding 72 20 0 20 (24 in a window lower than 700), hint `phone-name-hint`. Panel, spacing 14:
 picture 64 round, `control`, `Plus` 20, or the chosen picture; the field "Your name", 52. Foot: `phone-key-made-here`, "Continue"
 accent; under it `onboarding-have-key` as a plain button (**not drawn**). The key is kept on the device (`KeyHome::Device`, the state's own
-start); the other places are not offered in version one.
+start); the other places are not offered in version one. **As built**: where the state starts with another place the phone sends
+`SetKeyHome(Device)` before it makes the key. While the key is made both buttons are deaf (`CreateIdentity::making`). That it could
+not be made is a notice, as on the desktop: the state has no sentence for the page.
 
 **Backup** (**not drawn**, and the state always has it after Create) — title `backup-title`, hint `backup-only-way`. Panel: twelve words in two
 columns of six, each a Row 40: number `Control` `text_muted`, 24 wide, word `CodeBody` `text`; then `Warning` 20 `idle` with `backup-anyone`
 `Detail`. Foot: a check row 52 "I wrote it down", "Continue" accent, 0.4 and deaf until it is checked. No "Copy" and no "Save as file":
-both need what the platform cannot do yet.
+both need what the platform cannot do yet. **As built**: the space over the title is 24 in every window, as the words need the room. The
+words are read down the first column and then down the second.
 
 **Restore** (**not drawn**) — back leads to Create. Title `restore-title-phrase`, hint `phone-restore-hint` (`restore-line-phrase` when the key of a known
 identity is missing). Panel: one field of three lines for the twelve words, `CodeBody`, no corrections by the keyboard, under it
 `restore-progress`; when all are there the fingerprint `Code` with `restore-key-of-phrase` and `restore-check-fingerprint`. Foot: "Restore this key" accent.
 Only the way "Recovery phrase" is offered; an identity whose key is in a passkey or a hardware key cannot be unlocked on a phone in
 version one, and is not made there.
+
+**As built**: the button is "Restore" until the words were read, and "Restore this key" once the fingerprint is there, as on the
+desktop. Return has the words read and never stores a key; on words that are not all there it sends the keyboard away. An error
+takes the place of `restore-progress`, with `Warning` 16 in `danger_label`. A known identity whose key is missing or in a passkey
+takes its phrase in one step, for its fingerprint is known already; one in a hardware key has no phrase and no field here. The
+keyboard is the one for addresses (`KeyboardKind::Email`, `ContentKind::None`), the one of those without corrections that has a space
+(read in the source of lurq, not tried). The words live in one signal of the view model, which is emptied when the step is left
+(`view_model/first_run.rs`), whoever leaves it.
 
 ### 5. Members (A6)
 
@@ -208,7 +242,8 @@ Not on the phone: Hotkeys, Video and sharing (until the phone sends its camera),
 the logs folder, and everything about updates: an application store does that.
 
 **Adjusting a picture** (`crop`): a page of the whole window: the picture in a square of the width less 24, round mask, moved by one finger
-and made larger by two; slider "Zoom"; foot "Save picture" accent, "Choose another" plain.
+and made larger by two; slider "Zoom"; foot "Save picture" accent, "Choose another" plain. **As built**: in a low window the square is
+smaller, down to 200, so that the slider is in the window with it: a finger on the picture moves the picture and scrolls nothing.
 
 ## Tokens
 
@@ -239,18 +274,29 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 ## Behaviour
 
 - **Join** opens over the page the user is on, as a page, and closes by back (`CancelJoin`). When the join goes through, the state
-  shows the party: Parties has Your parties and the party under each other, and the page of Join is gone.
+  shows the party: Parties has Your parties and the party under each other, and the page of Join is gone. **As built**: that is so from
+  every tab, but only for a join that was sent here and not given up since. Back and a second link give it
+  up: whatever its answer says is dropped, and never taken for the answer of the next join. A party that lets the user in all
+  the same is not left again: the session stays, and the party stands connected in Your parties, where it can be opened or left. The
+  phone stays on its page and says nothing. A question about the key of another party may come over Join while it connects; neither
+  answer to it is one about the join, which goes on. It may also end meanwhile: the question stays, and once nothing is asked the
+  party that was joined is shown, or the page of Join with its error. A join that ended because the key of its party changed says so in
+  place of the other question and shows no party.
 - **Return** on the join code goes to the name; on the name it joins; on "Your name" it continues; on "Display name" it saves
   and puts the keyboard away. Leaving that field saves too.
 - **Paste**: a long press in a field brings the system's own menu.
 - **Check the key** has no default: Return does nothing, and back means Cancel. A tap beside does not exist, it is a page.
+  **As built**: a press trusts the key that was on show when it was made. When another question has taken its place by then, the press
+  does nothing and the new question stays.
 - **First start**: back on Create leaves the application to the system; on Backup it does nothing; on Restore it leads to Create.
+  **As built**: "I wrote it down" stands where "Continue" of Create was: the second tap of two ticks nothing (section 2).
 - **The sheet of a member** follows the state: when the member leaves the party it goes down. Its slider acts at once, each
   step of 1 %, with `Haptic::Selection` at 100 %. Dragging the slider does not drag the sheet.
 - **Kick** asks first: the question of the state is a sheet in its place.
 - **Presence** acts at once.
 - **A swipe on a member's row** does nothing; a long press does what a tap does.
 - **Motion**: pages and sheets as in `phone-frame.md`; First start changes its step by `Enter::Page`; a line under the join code by `Enter::Fade`.
+  **As built**: a line that goes does so at once.
 - **Focus order**: back, fields, buttons from top to bottom; in the sheet: slider, mute, moderation.
 - **Sizes**: at 360 x 640 with the keyboard up, Join shows the field that is written in and the button; the rest scrolls. Sideways the whole
   window pages are a column of at most 480 in the middle, and the foot scrolls with the content when less than 200 are left over it.
@@ -262,7 +308,7 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 |---|---|
 | Write the code, the name | the signals `join_code_dialog_signal()`, `join_name_signal()` |
 | Join; back | `ContinueJoin`; `CancelJoin` |
-| Trust and join, Trust the new key | `TrustParty` |
+| Trust and join, Trust the new key | `TrustParty(key)`: the six words, or the hash of the code, as the page shows them |
 | Cancel, Stay out, back | `CancelTrust` |
 | First start: picture, continue | `ChangePicture`, `CreateIdentity`; the name is `onboarding_name_signal()` |
 | … I wrote it down, continue | `SetPhraseWritten(bool)`, `FinishBackup` |

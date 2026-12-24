@@ -307,7 +307,7 @@ fn onboarding_now(stored: Option<Onboarding>, name: String, phrase: String) -> O
         Onboarding::Restore(restore) => {
             let error = restore.error.filter(|_| restore.phrase == phrase);
             Onboarding::Restore(RestoreIdentity {
-                phrase,
+                phrase: phrase.into(),
                 error,
                 ..restore
             })
@@ -506,7 +506,7 @@ impl ShellModel {
                 _ => String::new(),
             }),
             onboarding_phrase: Signal::new(match &state.onboarding {
-                Some(Onboarding::Restore(restore)) => restore.phrase.clone(),
+                Some(Onboarding::Restore(restore)) => restore.phrase.to_string(),
                 _ => String::new(),
             }),
             onboarding: Signal::new(state.onboarding),
@@ -516,7 +516,7 @@ impl ShellModel {
                 state
                     .join
                     .as_ref()
-                    .map(|dialog| dialog.code.clone())
+                    .map(|dialog| dialog.code.to_string())
                     .unwrap_or_default(),
             ),
             dialog_name: Signal::new(
@@ -925,20 +925,12 @@ impl ShellModel {
         set_if_changed(&signals.reduce_motion, state.reduce_motion);
         set_if_changed(&signals.language, state.language);
         set_if_changed(&signals.switcher, state.switcher);
-        match &state.onboarding {
-            Some(Onboarding::Create(create)) => {
-                set_if_changed(&signals.onboarding_name, create.name.clone());
-            }
-            Some(Onboarding::Restore(restore)) => {
-                set_if_changed(&signals.onboarding_phrase, restore.phrase.clone());
-            }
-            Some(Onboarding::Backup(_)) | None => {}
-        }
+        signals.follow_first_run(&state.onboarding, None);
         set_if_changed(&signals.onboarding, state.onboarding);
         set_if_changed(&signals.home_parties, state.home.parties);
         set_if_changed(&signals.identity, state.home.identity);
         if let Some(dialog) = &state.join {
-            set_if_changed(&signals.dialog_code, dialog.code.clone());
+            set_if_changed(&signals.dialog_code, dialog.code.to_string());
             set_if_changed(&signals.dialog_name, dialog.name.clone());
         } else if signals
             .join
@@ -1453,7 +1445,7 @@ impl ShellModel {
                 JoinHolds::Unfinished
             },
             server: JoinServer::Unknown,
-            code,
+            code: code.into(),
             name,
             error: None,
         }
@@ -1824,6 +1816,12 @@ impl ShellModel {
         self.inner.list_anchors[field.index()].clone()
     }
 
+    /// Whether a picture is being adjusted, whatever is done to it.
+    pub fn crop_shown(&self) -> bool {
+        let crop = &self.inner.signals.crop;
+        crop.with(|crop: &Option<PictureCrop>| crop.is_some())
+    }
+
     /// The picture being adjusted, as its slider and the drag have it
     /// right now.
     pub fn crop(&self) -> Option<PictureCrop> {
@@ -1995,6 +1993,13 @@ impl ShellModel {
         self.inner.signals.trust.get()
     }
 
+    /// Whether the join dialog is open. Cheaper to follow than what is in it,
+    /// which changes with every keystroke.
+    pub fn join_shown(&self) -> bool {
+        let join = &self.inner.signals.join;
+        join.with(|join: &Option<JoinDialog>| join.is_some())
+    }
+
     /// The join dialog with what its inputs hold right now.
     pub fn join_dialog(&self) -> Option<JoinDialog> {
         let signals = &self.inner.signals;
@@ -2078,27 +2083,12 @@ impl ShellModel {
         let signals = &self.inner.signals;
         set_if_changed(&signals.recent_emoji, state.recent_emoji.clone());
         // The toolkit's own signals first, each against what `base` held.
-        let name_of = |step: &Option<Onboarding>| match step {
-            Some(Onboarding::Create(create)) => Some(create.name.clone()),
-            _ => None,
-        };
-        let phrase_of = |step: &Option<Onboarding>| match step {
-            Some(Onboarding::Restore(restore)) => Some(restore.phrase.clone()),
-            _ => None,
-        };
-        if let Some(name) = name_of(&state.onboarding) {
-            let kept = name_of(&base.onboarding).as_ref() == Some(&name);
-            set_unless_kept(&signals.onboarding_name, name, kept);
-        }
-        if let Some(phrase) = phrase_of(&state.onboarding) {
-            let kept = phrase_of(&base.onboarding).as_ref() == Some(&phrase);
-            set_unless_kept(&signals.onboarding_phrase, phrase, kept);
-        }
+        signals.follow_first_run(&state.onboarding, base.onboarding.as_ref());
         if let Some(dialog) = &state.join {
             let before = base.join.as_ref();
             set_unless_kept(
                 &signals.dialog_code,
-                dialog.code.clone(),
+                dialog.code.to_string(),
                 before.is_some_and(|before| before.code == dialog.code),
             );
             set_unless_kept(
@@ -2311,6 +2301,7 @@ impl ShellModel {
 }
 
 mod changed;
+mod first_run;
 mod platform;
 mod share_pictures;
 mod stream_surfaces;

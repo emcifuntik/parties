@@ -65,14 +65,11 @@ impl Component for VoiceStrip {
             ))
         };
         let danger = (tokens.control_danger, tokens.danger_icon);
-        let mut leave = icon_target(&tokens, danger, Icon::Leave).id("phone-strip-leave");
-        // The engine comes back to the room by itself, and to leave it now
-        // would not keep it from that.
-        leave = if lost {
-            leave.opacity(INERT).off()
-        } else {
-            leave.on_click(felt(&model, &window, Command::LeaveRoom, Haptic::Light))
-        };
+        // Also while the party is lost: the engine comes back to the room by
+        // itself, unless the room is given up.
+        let leave = icon_target(&tokens, danger, Icon::Leave)
+            .id("phone-strip-leave")
+            .on_click(felt(&model, &window, Command::GiveUpRoom, Haptic::Light));
 
         let row = Row::new()
             .size(FILL, FILL)

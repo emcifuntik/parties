@@ -422,7 +422,7 @@ fn the_microphone_and_the_sound_say_whether_they_are_on() {
     phone.press("phone-tab-room");
     assert_eq!(phone.sent(), [Command::ShowLists, Command::ShowRoom]);
     phone.press("phone-leave");
-    assert_eq!(phone.sent(), [Command::LeaveRoom]);
+    assert_eq!(phone.sent(), [Command::GiveUpRoom]);
     assert!(phone.exists("phone-no-room") && !phone.exists("phone-controls"));
 }
 

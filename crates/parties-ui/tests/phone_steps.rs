@@ -170,5 +170,5 @@ fn the_first_run_ends_at_the_parties() {
     let mut phone = Phone::new(fixtures::glass_welcome(&Pictures::none()));
     phone.change(|state| state.onboarding = None);
     assert!(phone.exists("phone-parties") && phone.exists("phone-tabs"));
-    assert!(!phone.exists("phone-onboarding"));
+    assert!(!phone.exists("phone-first-start"));
 }

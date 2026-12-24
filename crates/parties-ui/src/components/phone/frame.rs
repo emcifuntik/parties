@@ -23,10 +23,12 @@ const OVER_KEYBOARD: f32 = 8.0;
 /// How far the bars may reach into the room the system asks for at the
 /// lower edge.
 const INTO_BOTTOM: f32 = 4.0;
+/// Space between a button at the lower edge and what the system asks for.
+const OVER_BOTTOM: f32 = 4.0;
 /// A window lower than this is one turned sideways.
 const LOW: f32 = 480.0;
 /// In one lower than this a message being written leaves less room to the
-/// others, and so do the names of a mention.
+/// others, and so do the names of a mention and the space over a first title.
 const TIGHT: f32 = 700.0;
 /// The most notices a low window draws at once.
 const NOTICES_LOW: usize = 1;
@@ -85,6 +87,21 @@ impl Frame {
         }
     }
 
+    /// The space under the buttons of a page that has the whole window. They
+    /// stay over the keyboard.
+    pub(super) fn under_foot(&self) -> f32 {
+        if self.keyboard_up {
+            self.under_page()
+        } else {
+            (self.bottom + OVER_BOTTOM).max(MARGIN)
+        }
+    }
+
+    /// Whether what is high has to give some of its room away.
+    pub(super) const fn is_tight(&self) -> bool {
+        self.height < TIGHT
+    }
+
     /// Space left over the highest sheet.
     pub(super) const OVER_SHEET: f32 = 8.0;
 
@@ -103,7 +120,7 @@ impl Frame {
     pub(super) const fn lines_to_write(&self) -> usize {
         if self.low {
             2
-        } else if self.height < TIGHT {
+        } else if self.is_tight() {
             4
         } else {
             6
@@ -112,7 +129,7 @@ impl Frame {
 
     /// The most names of a mention seen at once.
     pub(super) const fn names_seen(&self) -> usize {
-        if self.height < TIGHT { 2 } else { 4 }
+        if self.is_tight() { 2 } else { 4 }
     }
 
     /// The most notices drawn at once.

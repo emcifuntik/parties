@@ -234,7 +234,7 @@ fn the_join_dialog_opens_empty_and_closes_on_cancel() {
     assert_eq!(dialog.error, None);
 
     // Cancel drops what was pasted and leaves everything as it was.
-    state.join.as_mut().expect("still open").code = FIXTURE_JOIN_CODE.to_owned();
+    state.join.as_mut().expect("still open").code = FIXTURE_JOIN_CODE.to_owned().into();
     core.handle(&mut state, Command::CancelJoin);
     assert_eq!(state, before, "cancel leaves everything as it was");
 }
@@ -251,7 +251,7 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     let error = |state: &ShellState| state.join.as_ref().and_then(|dialog| dialog.error.clone());
 
     core.handle(&mut state, Command::JoinWithCode);
-    state.join.as_mut().expect("open").code = "FRE0g".to_owned();
+    state.join.as_mut().expect("open").code = "FRE0g".to_owned().into();
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(
         error(&state).as_deref(),
@@ -262,7 +262,7 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
         Some(JoinHolds::Unfinished)
     );
     // An address is no join code: there is nowhere to type one.
-    state.join.as_mut().expect("still open").code = "night.example.org:7800".to_owned();
+    state.join.as_mut().expect("still open").code = "night.example.org:7800".to_owned().into();
     core.handle(&mut state, Command::ContinueJoin);
     assert!(matches!(
         state.join.as_ref().map(|dialog| &dialog.holds),
@@ -270,7 +270,7 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     ));
     assert!(state.join.is_some(), "the dialog stays");
 
-    state.join.as_mut().expect("still open").code = REFUSED_JOIN_CODE.to_owned();
+    state.join.as_mut().expect("still open").code = REFUSED_JOIN_CODE.to_owned().into();
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(
         error(&state).as_deref(),
@@ -278,7 +278,7 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     );
 
     // Case is part of a code: in lower case it is none.
-    state.join.as_mut().expect("still open").code = FIXTURE_JOIN_CODE.to_lowercase();
+    state.join.as_mut().expect("still open").code = FIXTURE_JOIN_CODE.to_lowercase().into();
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(
         state.join.as_ref().map(|dialog| dialog.holds.clone()),
@@ -291,7 +291,7 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
     // the party. The code names the party's key, so no key is shown for
     // the user to compare.
     let (first, second) = FIXTURE_JOIN_CODE.split_at(28);
-    state.join.as_mut().expect("still open").code = format!("{first}\n{second}=");
+    state.join.as_mut().expect("still open").code = format!("{first}\n{second}=").into();
     core.handle(&mut state, Command::ContinueJoin);
     assert_eq!(state.join, None);
     assert_eq!(state.trust, None);
@@ -312,14 +312,19 @@ fn continuing_refuses_what_is_no_code_and_a_used_code_and_enters_with_a_good_one
             ..
         })
     ));
-    core.handle(&mut state, Command::TrustParty);
+    // Another key than the one on show is not trusted.
+    let asked = state.trust.clone().expect("the question");
+    core.handle(&mut state, Command::TrustParty("cobalt".to_owned()));
+    assert_eq!(state.trust, Some(asked.clone()));
+    let key = asked.kind.asks_about().expect("a key to trust").to_owned();
+    core.handle(&mut state, Command::TrustParty(key.clone()));
     assert_eq!(state.trust, None);
     assert_eq!(state.switcher.view, View::Party(NIGHT_SHIFT));
 
     // With no dialog open there is nothing to continue or to trust.
     let settled = state.clone();
     core.handle(&mut state, Command::ContinueJoin);
-    core.handle(&mut state, Command::TrustParty);
+    core.handle(&mut state, Command::TrustParty(key));
     core.handle(&mut state, Command::SetRememberKey(true));
     assert_eq!(state, settled);
 }

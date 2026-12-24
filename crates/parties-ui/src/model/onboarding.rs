@@ -1,7 +1,7 @@
 //! The first run: making an identity, bringing one back, and writing down
 //! the recovery phrase of a key that lives on this device.
 
-use super::{KeyKind, Picture};
+use super::{KeyKind, Picture, Secret};
 use crate::{ON_A_MAC, msg};
 
 /// How many words a recovery phrase has.
@@ -24,6 +24,20 @@ pub struct CreateIdentity {
     pub picture: Option<Picture>,
     /// Where the new key will live.
     pub home: KeyHome,
+    /// The key is being made on this device.
+    pub making: bool,
+}
+
+impl CreateIdentity {
+    /// The step for a user who may be called `name`, with a key in `home`.
+    pub const fn new(name: String, home: KeyHome) -> Self {
+        Self {
+            name,
+            picture: None,
+            home,
+            making: false,
+        }
+    }
 }
 
 /// Where a new key lives.
@@ -86,9 +100,11 @@ pub struct RestoreIdentity {
     pub method: RestoreMethod,
     /// What is typed or pasted into the boxes of the phrase: the words,
     /// separated by spaces.
-    pub phrase: String,
+    pub phrase: Secret<String>,
     /// Why the last attempt was refused.
     pub error: Option<String>,
+    /// The words that were sent, while what comes of them is not known.
+    pub asking: Option<Secret<Vec<String>>>,
     /// The key the phrase was read as. Nothing is stored before the user
     /// saw its fingerprint and said that it is theirs: a phrase with a
     /// word out of place can still be a phrase, of another key.
@@ -112,7 +128,7 @@ impl Default for RestoreIdentity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedPhrase {
     /// The words that were read, as [`RestoreIdentity::words`] gives them.
-    pub words: Vec<String>,
+    pub words: Secret<Vec<String>>,
     /// The fingerprint of the key they make, as Settings shows one.
     pub fingerprint: String,
 }
@@ -122,8 +138,9 @@ impl RestoreIdentity {
     pub const fn new() -> Self {
         Self {
             method: RestoreMethod::Phrase,
-            phrase: String::new(),
+            phrase: Secret::new(String::new()),
             error: None,
+            asking: None,
             checked: None,
             missing: None,
             kept: None,
@@ -209,6 +226,13 @@ impl RestoreIdentity {
             .as_ref()
             .filter(|checked| checked.words == self.words())
             .map(|checked| checked.fingerprint.as_str())
+    }
+
+    /// Whether the words in the boxes were sent and are not answered yet.
+    pub fn is_asking(&self) -> bool {
+        self.asking
+            .as_ref()
+            .is_some_and(|asked| *asked == self.words())
     }
 
     /// The words typed so far, in lower case, at most a whole phrase.
@@ -297,7 +321,7 @@ impl RestoreMethod {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupPhrase {
     /// The words, in order.
-    pub words: Vec<String>,
+    pub words: Secret<Vec<String>>,
     /// The user says they wrote them down.
     pub written: bool,
     /// The key is in a passkey, which brings the identity to the user's
@@ -311,7 +335,7 @@ mod tests {
 
     fn restore(phrase: &str) -> RestoreIdentity {
         RestoreIdentity {
-            phrase: phrase.to_owned(),
+            phrase: phrase.to_owned().into(),
             ..RestoreIdentity::new()
         }
     }
@@ -321,15 +345,15 @@ mod tests {
         let mut step = restore("a b c d e f g h i j k l");
         assert_eq!(step.found(), None);
         step.checked = Some(CheckedPhrase {
-            words: step.words(),
+            words: step.words().into(),
             fingerprint: "71:08:BB:6E:20:91:4F:3A".to_owned(),
         });
         assert_eq!(step.found(), Some("71:08:BB:6E:20:91:4F:3A"));
         // Spaces and case are not words.
-        step.phrase = " A b c d e f g h i j k l ".to_owned();
+        step.phrase = " A b c d e f g h i j k l ".to_owned().into();
         assert_eq!(step.found(), Some("71:08:BB:6E:20:91:4F:3A"));
         // Two words swapped are another phrase.
-        step.phrase = "b a c d e f g h i j k l".to_owned();
+        step.phrase = "b a c d e f g h i j k l".to_owned().into();
         assert_eq!(step.found(), None);
     }
 

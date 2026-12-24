@@ -269,7 +269,7 @@ fn server_line(tokens: &Tokens, server: &JoinServer) -> Option<Row> {
         // No party is named yet: the line is not there.
         JoinServer::Unknown => return None,
         JoinServer::NotAsked => (tokens.text_faint, msg::join_nothing_sent().to_owned()),
-        JoinServer::Looking => (tokens.idle, msg::join_looking().to_owned()),
+        JoinServer::Looking | JoinServer::Joining => (tokens.idle, msg::join_looking().to_owned()),
         // Nobody vouches for what was answered: none of it is shown. The
         // code names its key by a hash, which the handshake of "Join"
         // checks before anything is sent.

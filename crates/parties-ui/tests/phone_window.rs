@@ -163,7 +163,7 @@ fn back_reaches_the_host_from_the_first_page_alone() {
 #[test]
 fn back_reaches_the_host_from_the_first_run() {
     let mut phone = Window::phone(fixtures::glass_welcome(&Pictures::none()));
-    assert!(phone.exists("phone-onboarding"));
+    assert!(phone.exists("phone-first-start"));
     phone.back();
     assert_eq!(phone.told(), 1);
 }

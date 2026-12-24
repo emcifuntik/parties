@@ -1,7 +1,7 @@
 //! The small dialogs around keys: a passkey being made or asked for, a
 //! hardware key being added, touched or unlocked, and what went wrong.
 
-use super::KeyKind;
+use super::{KeyKind, Secret};
 use crate::msg;
 
 /// A dialog about a key. One is open at a time.
@@ -21,7 +21,7 @@ pub enum KeyDialog {
     Problem(KeyProblem),
     /// "Your recovery phrase": the words, in order, for as long as the
     /// dialog is open and no longer.
-    RecoveryPhrase(Vec<String>),
+    RecoveryPhrase(Secret<Vec<String>>),
 }
 
 impl KeyDialog {
@@ -42,7 +42,7 @@ impl KeyDialog {
     pub fn set_text(&mut self, text: String) {
         match self {
             Self::NameHardwareKey(name) => name.name = text,
-            Self::Pin(pin) => pin.pin = text,
+            Self::Pin(pin) => pin.pin = text.into(),
             Self::Waiting(_)
             | Self::PasskeyIntro
             | Self::PasskeyLinked(_)
@@ -104,7 +104,7 @@ pub struct KeyPin {
     /// The party that asks for the PIN as well as a touch.
     pub party: String,
     /// What is typed. It never leaves the dialog but for the key.
-    pub pin: String,
+    pub pin: Secret<String>,
     /// The PIN is shown as typed.
     pub shown: bool,
     /// How many wrong tries the key still allows.

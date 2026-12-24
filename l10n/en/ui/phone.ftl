@@ -65,3 +65,30 @@ phone-may-not-write = You may read this channel, but not write in it.
 phone-code-hint = One new person can join { $party } with it, once.
 # Beside a warning sign, over a join code that was made.
 phone-code-only-now = You see this code only now. Copy it before you close this.
+
+# The page a party is joined on, under "Join a party".
+phone-join-hint = Paste the join code or the link you were sent. It carries the address too.
+
+# The page that asks about the key of a party, under "Check the key of ...".
+phone-trust-hint = This phone has not been in this party yet. Compare the key with the one a member shows you.
+# Over the key, which is six words.
+phone-trust-key = Key of the party
+phone-trust-remember = Parties remembers this key. If the party ever shows another one, you are warned before anything is sent.
+
+# The page that says that a party shows another key than before. A title.
+# $party (String) - the name of the party
+phone-key-changed = { $party } has another key
+phone-key-changed-hint = You are not connected and nothing was sent. Ask the owner whether they moved the party.
+# Over each of the two keys.
+phone-key-known = The key you trusted
+phone-key-now = The key it shows now
+phone-key-way-back = If the key is meant to be new, the owner can give you a new join code. It brings you back.
+# The button that leaves the party alone.
+phone-stay-out = Stay out
+
+# The first start. A title, over a field for the user's own name.
+phone-name-title = What do your friends call you?
+phone-name-hint = Others see this name and picture. You can change both later.
+phone-key-made-here = A key for you is made on this phone and stays on it.
+# Over the field for the twelve words of a recovery phrase.
+phone-restore-hint = Type the twelve words you wrote down, in their order.

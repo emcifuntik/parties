@@ -82,7 +82,7 @@ fn a_key_on_this_device_shows_its_recovery_phrase_before_anything_else() {
     let Some(Onboarding::Backup(backup)) = step(&shell) else {
         panic!("the phrase is shown next");
     };
-    assert_eq!(backup.words, FIXTURE_PHRASE);
+    assert_eq!(*backup.words, FIXTURE_PHRASE);
     assert!(!backup.written);
     assert_eq!(shell.text("onboarding-title"), "Save your recovery phrase");
 

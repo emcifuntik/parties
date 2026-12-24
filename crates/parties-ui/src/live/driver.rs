@@ -134,8 +134,8 @@ use parties_core::{
     CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
     EncoderSurvey, Engine, InlineLookup, MessageKey, NamedKey, NewMessage, NewUpload, PictureHash,
     PictureLookup, PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle,
-    SessionId, SessionState, ShareKind as VideoKind, TransferId, TrustPrompt, Update,
-    VideoDiagnostics, VideoError, VideoFrames,
+    SessionId, SessionState, ShareKind as VideoKind, TransferId, Update, VideoDiagnostics,
+    VideoError, VideoFrames,
 };
 use parties_identity::key_link::LinkStatement;
 use parties_identity::{PhraseV2, passkey};
@@ -190,12 +190,14 @@ use lurq::images::ImageData;
 mod pictures;
 mod surfaces;
 mod thumbnails;
+mod trust;
 mod updates;
 
 pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
 pub use self::thumbnails::ThumbnailCounters;
 use self::thumbnails::WantedThumbnail;
 pub(super) use self::thumbnails::keep_thumbnails;
+use self::trust::TrustSlot;
 
 /// Writes the display name the user typed at the first run.
 fn set_display_name(store: &mut Store, name: String) -> Result<(), String> {
@@ -493,14 +495,6 @@ impl PreviewBook {
     }
 }
 
-/// A trust prompt the engine waits with, and where its answer goes.
-struct PendingTrust {
-    prompt: Box<TrustPrompt>,
-    /// The party of the list the connect was for; `None` for a connect of
-    /// the join dialog.
-    party: Option<u64>,
-}
-
 thread_local! {
     /// The commands that arrived on this thread while a turn of it was
     /// still applying its state; `None` outside a turn.
@@ -526,7 +520,7 @@ pub(super) struct Shared {
     /// A turn changed what the window shows and did not apply it: the
     /// window's thread does, in `pump`.
     unapplied: AtomicBool,
-    trust: Mutex<Option<PendingTrust>>,
+    trust: TrustSlot,
     /// A credential the system made for a key of this kind and that was
     /// not read afterwards: the next try reads it instead of making one
     /// more. One at most; gone once it was read, or found useless.
@@ -710,7 +704,7 @@ impl Shared {
             changed: Notify::new(),
             timer: Notify::new(),
             unapplied: AtomicBool::new(false),
-            trust: Mutex::new(None),
+            trust: TrustSlot::default(),
             made_credential: Mutex::new(None),
             key_cancelled: AtomicBool::new(false),
             row_reads: AtomicU64::new(0),
@@ -928,7 +922,7 @@ impl Shared {
                 // as long as the field holds that text.
                 if let Some(dialog) = &mut core.view.join {
                     link.clone_into(&mut dialog.code);
-                    core.view.join_unasked = Some(link.trim().to_owned());
+                    core.view.join_unasked = Some(link.trim().to_owned().into());
                 }
                 Vec::new()
             }
@@ -1965,16 +1959,15 @@ impl Shared {
             Ok(Connect::Connected(session)) => session,
             Err(ConnectError::AlreadyConnected(session)) => session,
             Ok(Connect::TrustNeeded(prompt)) => {
+                let words = prompt.words().to_string();
                 let shown = Connected::TrustNeeded {
-                    words: prompt.words().to_string(),
+                    words: words.clone(),
                     address: prompt.address().to_string(),
                     // An unknown server has said nothing the client would
                     // repeat yet.
                     name: String::new(),
                 };
-                // A prompt that was still waiting is dropped, which rejects
-                // its key.
-                *lock(&self.trust) = Some(PendingTrust { prompt, party });
+                self.trust.keep(words, prompt, party);
                 return shown;
             }
             Err(ConnectError::KeyChanged(change)) => return Connected::KeyChanged(change),
@@ -2053,7 +2046,7 @@ impl Shared {
             PartyRequest::CreateJoinCode(request) => engine
                 .request(session, request.clone())
                 .await
-                .map(Answer::JoinCode),
+                .map(|made| Answer::JoinCode(made.into())),
             PartyRequest::RevokeJoinCode(request) => done!(request),
             PartyRequest::FetchServerStats(request) => {
                 engine.request(session, *request).await.map(Answer::Stats)
@@ -2167,7 +2160,9 @@ impl Shared {
         }
         match result {
             Ok(_) if restoring => Outcome::IdentityRestored,
-            Ok(words) => Outcome::IdentityCreated { words },
+            Ok(words) => Outcome::IdentityCreated {
+                words: words.into(),
+            },
             Err(text) => Outcome::IdentityFailed(text),
         }
     }
@@ -2358,7 +2353,8 @@ impl Shared {
                 .expose()
                 .split(' ')
                 .map(str::to_owned)
-                .collect()
+                .collect::<Vec<_>>()
+                .into()
         });
         let stored = self
             .with_rows(move |store, platform| -> Result<(), String> {
@@ -2495,8 +2491,8 @@ impl Shared {
         let Ok((phrase, _)) = passkey::unlock(answer.prf.expose(), expected.as_ref()) else {
             return Some(failed(KeyFailure::WrongKey));
         };
-        let words = phrase.expose().split(' ').map(str::to_owned).collect();
-        Some(Outcome::RecoveryPhrase(Ok(words)))
+        let words: Vec<_> = phrase.expose().split(' ').map(str::to_owned).collect();
+        Some(Outcome::RecoveryPhrase(Ok(words.into())))
     }
 
     /// "Add a passkey", "Add a hardware key": one more key of the
@@ -2842,6 +2838,7 @@ impl Shared {
                 Some(Outcome::Connect { party, result })
             }
             Effect::Join(target) => {
+                let number = target.number;
                 let result = match server_ref(&target) {
                     Ok(server) => {
                         let result = engine.connect(server).await;
@@ -2849,26 +2846,13 @@ impl Shared {
                     }
                     Err(text) => Connected::Failed(text),
                 };
-                Some(Outcome::Join { result })
+                Some(Outcome::Join { number, result })
             }
-            Effect::AnswerTrust { accept, remember } => {
-                let pending = lock(&self.trust).take();
-                let Some(PendingTrust { prompt, party }) = pending else {
-                    return accept.then(|| Outcome::Join {
-                        result: Connected::Failed(msg::trust_too_late().to_owned()),
-                    });
-                };
-                if !accept {
-                    prompt.reject();
-                    return None;
-                }
-                let result = prompt.accept(remember).await.map(Connect::Connected);
-                let result = self.connected(model, result, party).await;
-                Some(match party {
-                    Some(party) => Outcome::Connect { party, result },
-                    None => Outcome::Join { result },
-                })
-            }
+            Effect::AnswerTrust {
+                words,
+                accept,
+                remember,
+            } => self.answer_trust(model, &words, accept, remember).await,
             Effect::Reconnect { session } => {
                 if let Some(session) = Self::session_id(&engine, session) {
                     engine.reconnect(session).await;
@@ -3139,7 +3123,7 @@ impl Shared {
             Effect::CheckPhrase { phrase } => {
                 // The key is derived from the words; nothing is stored.
                 let read = tokio::task::spawn_blocking(move || {
-                    let words = phrase.split_whitespace().map(str::to_lowercase).collect();
+                    let words: Vec<_> = phrase.split_whitespace().map(str::to_lowercase).collect();
                     let read = PhraseV2::parse(&phrase)
                         .map(|phrase| {
                             text::short_fingerprint(
@@ -3149,7 +3133,7 @@ impl Shared {
                             )
                         })
                         .map_err(text::phrase_error_text);
-                    (words, read)
+                    (words.into(), read)
                 })
                 .await
                 .ok()?;
@@ -3158,10 +3142,13 @@ impl Shared {
                     read: read.1,
                 })
             }
-            Effect::RestoreIdentity { phrase } => {
-                Some(self.store_identity(model, None, Some(phrase)).await)
+            Effect::RestoreIdentity { phrase } => Some(
+                self.store_identity(model, None, Some(phrase.into_inner()))
+                    .await,
+            ),
+            Effect::RestoreSecret { phrase } => {
+                Some(self.restore_secret(model, phrase.into_inner()).await)
             }
-            Effect::RestoreSecret { phrase } => Some(self.restore_secret(model, phrase).await),
             Effect::CreateKeyIdentity { name, kind } => {
                 Some(self.create_key_identity(model, name, kind).await)
             }
@@ -3357,7 +3344,7 @@ impl Shared {
                             .collect())
                     })
                     .await?;
-                Some(Outcome::RecoveryPhrase(read))
+                Some(Outcome::RecoveryPhrase(read.map(Into::into)))
             }
             // The engine lists them on its blocking pool: the system may
             // take its time over its windows and cameras.
@@ -3462,7 +3449,7 @@ impl Shared {
     /// ([`Engine::close`]).
     pub(super) fn stop(&self) -> Option<Arc<Engine>> {
         self.stop.send_replace(true);
-        lock(&self.trust).take();
+        self.trust.clear();
         lock(&self.engine).take()
     }
 

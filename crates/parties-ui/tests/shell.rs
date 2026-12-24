@@ -2314,7 +2314,7 @@ fn a_refused_code_is_shown_until_the_code_is_edited() {
     shell.click("home-join");
     assert_eq!(
         shell.model.snapshot().join.map(|dialog| dialog.code),
-        Some(String::new())
+        Some(String::new().into())
     );
 
     // Nothing pasted: there is nothing to join with.

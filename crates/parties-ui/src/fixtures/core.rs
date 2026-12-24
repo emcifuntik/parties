@@ -20,8 +20,8 @@ use crate::{
         JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS,
         MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
         PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod, RoomId,
-        RoomMember, RoomRef, ShareKind, ShellState, StorageSettings, StreamSource, StreamView,
-        Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View, VoiceBlockMenu,
+        RoomMember, RoomRef, Secret, ShareKind, ShellState, StorageSettings, StreamSource,
+        StreamView, Streams, Toast, ToastKind, UserId, View, VoiceBlockMenu,
     },
     msg,
 };
@@ -416,7 +416,7 @@ impl FixtureCore {
             // once.
             Command::ShowRecoveryPhrase => {
                 state.key_dialog = Some(KeyDialog::RecoveryPhrase(
-                    FIXTURE_PHRASE.map(str::to_owned).to_vec(),
+                    FIXTURE_PHRASE.map(str::to_owned).to_vec().into(),
                 ));
             }
             Command::EditPartyName(party) => ask_own_name(state, party),
@@ -541,24 +541,9 @@ impl FixtureCore {
             Command::JoinWithCode => open_join(state),
             Command::CancelJoin => state.join = None,
             Command::ContinueJoin => continue_join(state),
-            Command::TrustParty => {
-                // The party is trusted: the client enters it.
-                if state.trust.take().is_some()
-                    && let Some(party) = state.switcher.connected
-                {
-                    state.switcher.view = View::Party(party);
-                }
-            }
+            Command::TrustParty(key) => trust::accept(state, &key),
             Command::CancelTrust => state.trust = None,
-            Command::SetRememberKey(remember) => {
-                if let Some(TrustDialog {
-                    kind: TrustKind::FirstContact { remember: kept, .. },
-                    ..
-                }) = &mut state.trust
-                {
-                    *kept = remember;
-                }
-            }
+            Command::SetRememberKey(remember) => trust::set_remember(state, remember),
             // The clipboard belongs to the shell; the notice is what a
             // person sees of it.
             Command::CopyFingerprint => toast(state, ToastKind::Done, msg::copied_fingerprint()),
@@ -656,7 +641,7 @@ fn key_dialog_accept(state: &mut ShellState) {
         KeyDialog::Pin(mut pin) => {
             if pin.pin.is_empty() {
                 Some(KeyDialog::Pin(pin))
-            } else if pin.pin == WRONG_PIN {
+            } else if *pin.pin == WRONG_PIN {
                 pin.pin.clear();
                 pin.attempts_left = pin.attempts_left.saturating_sub(1);
                 Some(KeyDialog::Pin(pin))
@@ -697,7 +682,7 @@ fn create_identity(state: &mut ShellState) {
     // A key on a hardware key has no phrase to write down (doc 13, 6.7).
     if home != KeyHome::HardwareKey {
         state.onboarding = Some(Onboarding::Backup(BackupPhrase {
-            words: FIXTURE_PHRASE.map(str::to_owned).to_vec(),
+            words: FIXTURE_PHRASE.map(str::to_owned).to_vec().into(),
             written: false,
             in_passkey: home == KeyHome::Passkey,
         }));
@@ -723,7 +708,7 @@ fn restore_identity(state: &mut ShellState) {
     } else if restore.found().is_none() && restore.missing.is_none() {
         // The key of the words is shown first, as the live core does.
         restore.checked = Some(CheckedPhrase {
-            words,
+            words: words.into(),
             fingerprint: FIXTURE_FINGERPRINT.to_owned(),
         });
     } else {
@@ -733,11 +718,7 @@ fn restore_identity(state: &mut ShellState) {
 
 /// The step that makes an identity: what the first run opens with.
 pub(super) fn first_step() -> Onboarding {
-    Onboarding::Create(CreateIdentity {
-        name: String::new(),
-        picture: None,
-        home: KeyHome::Passkey,
-    })
+    Onboarding::Create(CreateIdentity::new(String::new(), KeyHome::Passkey))
 }
 
 /// The row of the Stream menu for `source`: stop it when it is live; else
@@ -1256,7 +1237,7 @@ fn open_join(state: &mut ShellState) {
     state.join = Some(JoinDialog {
         holds: JoinHolds::Nothing,
         server: JoinServer::Unknown,
-        code: String::new(),
+        code: Secret::default(),
         name: state.me.name.clone(),
         error: None,
     });
@@ -1316,4 +1297,5 @@ mod middle;
 mod own_voice;
 #[cfg(test)]
 mod tests;
+mod trust;
 mod updates;
