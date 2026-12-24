@@ -19,8 +19,8 @@ use super::super::limits::{
 use super::super::project::project;
 use super::super::source::{OwnPicture, SessionKey};
 use super::super::testing::{
-    EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, chat, data, image, member,
-    message, one_party, role, table, transfer, voice_state,
+    EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, chat, data, image, join_ended,
+    member, message, one_party, role, table, transfer, voice_state,
 };
 use super::super::view::{Drawer, MentionAsk, Owned, Picked};
 use super::*;
@@ -1031,7 +1031,7 @@ fn a_message_is_reacted_to_pinned_copied_and_deleted() {
     assert_eq!(
         go(&mut view, &sources, Command::CopyMessage(MessageId(1))),
         [Effect::Copy {
-            text: "hi @Mila".to_owned(),
+            text: "hi @Mila".to_owned().into(),
             said: "Message copied".to_owned()
         }]
     );
@@ -1724,7 +1724,7 @@ fn the_first_join_code_of_a_new_party_is_a_join_code_like_any_other() {
     let sources = super::super::testing::sources(vec![]);
     let mut view = ViewState::new(true, "Mila");
     go(&mut view, &sources, Command::JoinWithCode);
-    view.join.as_mut().unwrap().code = first.to_code().as_str().to_owned();
+    view.join.as_mut().unwrap().code = first.to_code().as_str().to_owned().into();
     let effects = go(&mut view, &sources, Command::ContinueJoin);
     let [Effect::Join(target)] = &effects[..] else {
         panic!("a connect was expected: {effects:?}");
@@ -1735,16 +1735,13 @@ fn the_first_join_code_of_a_new_party_is_a_join_code_like_any_other() {
     assert!(!printed.contains("7KQ2M") && !printed.contains(&first.to_code()[..11]));
 
     // A code that was wrong, or used already, is one refusal.
-    settle(
+    join_ended(
         &mut view,
         &sources,
-        Outcome::Join {
-            result: Connected::JoinRequired {
-                server_key: super::super::testing::key(1),
-                name: "New Party".to_owned(),
-            },
+        Connected::JoinRequired {
+            server_key: super::super::testing::key(1),
+            name: "New Party".to_owned(),
         },
-        NOW,
     );
     let dialog = view.join.as_ref().expect("the dialog is back");
     assert_eq!(
@@ -1755,13 +1752,13 @@ fn the_first_join_code_of_a_new_party_is_a_join_code_like_any_other() {
 
     // The token of before is told as what it is: not a join code.
     let token = "0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789abcdef";
-    view.join.as_mut().unwrap().code = token.to_owned();
+    view.join.as_mut().unwrap().code = token.to_owned().into();
     assert!(go(&mut view, &sources, Command::ContinueJoin).is_empty());
     assert!(matches!(
         view.join.as_ref().unwrap().holds,
         crate::model::JoinHolds::Unfinished | crate::model::JoinHolds::Invalid { .. }
     ));
-    assert!(!view.joining);
+    assert!(!view.joining.is_under_way());
 }
 
 // --- Mentions ---

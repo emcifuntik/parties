@@ -56,7 +56,7 @@ async fn a_new_key_is_trusted_only_through_a_new_code_the_user_confirms() {
     assert_eq!(known, old_key.fingerprint().words().to_string());
     assert_eq!(presented, new_key.fingerprint().words().to_string());
     // There is no "trust it anyway".
-    live.dispatch(Command::TrustParty);
+    live.dispatch(Command::TrustParty(presented));
     live.settled().await;
     assert!(live.state().trust.is_some());
     live.dispatch(Command::CancelTrust);
@@ -88,7 +88,7 @@ async fn a_new_key_is_trusted_only_through_a_new_code_the_user_confirms() {
     assert_eq!(pin(&live).await, Some(old_key));
 
     // Yes: the session comes, and the pin is the key the server proved.
-    live.dispatch(Command::TrustParty);
+    live.dispatch(Command::TrustParty(KeyHash::of(&new_key).to_string()));
     live.until("the party again", |state| {
         state.trust.is_none() && state.join.is_none() && state.party.owned
     })
@@ -101,6 +101,35 @@ async fn a_new_key_is_trusted_only_through_a_new_code_the_user_confirms() {
         1,
         "the same party, not a second one"
     );
+
+    server.shutdown().await;
+}
+
+/// The connect of a join that was given up is not ended: when the party lets
+/// the user in, they are in it. The window stays where it is, and the party
+/// stands in the list, connected, to be opened or left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_party_that_let_the_user_in_after_they_gave_up_is_in_the_list() {
+    let server = RealServer::start(1);
+    let live = Live::start().await;
+    live.dispatch(Command::JoinWithCode);
+    live.model
+        .join_code_dialog_signal()
+        .set(server.first_code());
+    live.dispatch(Command::ContinueJoin);
+    live.dispatch(Command::CancelJoin);
+    assert_eq!(live.state().join, None);
+    let state = live
+        .until("the party in the list", |state| {
+            let mut parties = state.home.parties.iter();
+            parties.any(|party| party.link.is_connected())
+        })
+        .await;
+    assert_eq!(state.home.parties.len(), 1);
+    live.settled().await;
+    let state = live.state();
+    assert_eq!((state.switcher.view, state.join), (View::Home, None));
+    assert!(state.toasts.is_empty());
 
     server.shutdown().await;
 }

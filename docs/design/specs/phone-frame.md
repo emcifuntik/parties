@@ -24,7 +24,7 @@ phone-shell                 Stack, fill x fill; what shell.rs does first is done
 |                           without_backdrop_blur, with_motion, with_language, the typography of the phone
 +- backdrop()               fill, the existing two washes, under the system's bars too
 +- one of, by swapped_as(Enter::View):
-|  +- PhoneOnboarding       while model.onboarding_shown()          -> phone-people-and-you.md
+|  +- a page of the whole window, while the state asks for one      -> phone-people-and-you.md
 |  +- PhoneStream           while model.stream_fullscreen()         -> phone-room.md
 |  +- phone-frame           Column, fill
 |     +- phone-pages        flex 1: lurq TabOutlet, one StackOutlet for each tab, no bar of lurq's
@@ -325,7 +325,8 @@ window before an exit of its own could play. That is why there is no `Exit::Stac
 
 1. keyboard up: it goes away;
 2. a sheet is up: what it shows is left, the open list of a choice before the sheet it is in. Under a question an open
-   menu waits. Without a sheet: `ShellState::layers()` has a layer that can be left. One layer for one press; a layer that
+   menu waits. Without a sheet a page of the whole window is left (`phone-people-and-you.md`), and nothing under it. Without
+   that: `ShellState::layers()` has a layer that can be left. One layer for one press; a layer that
    `Stays` takes the event and stays. Layers of a page that is not in front are skipped, or back would do something
    nobody sees: `Mentions`, `ChatDrawer`, `Editing`, `Replying` count only on the channel's page, `Stream` only on the
    root page of Room;
@@ -357,7 +358,7 @@ names by ellipsis. Buttons, badges and signs never.
 
 The window lets itself be turned every way except upside down. Only a watched stream has a layout of its own for it
 (`phone-room.md`). **A link** that opens the application (`AppEvent::OpenUrl`) goes to `link_from_outside`, as on the
-desktop; Join opens on Parties.
+desktop; Join opens over the page the user is on, and the party is in front on Parties once it is joined.
 
 ## Commands
 

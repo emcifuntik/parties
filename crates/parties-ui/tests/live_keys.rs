@@ -135,7 +135,7 @@ async fn entered(live: &Live) -> (parties_ui::model::ShellState, Option<Vec<Stri
     let state = live
         .until("the identity entered", |state| state.onboarding.is_none())
         .await;
-    (state, Some(words))
+    (state, Some(words.into_inner()))
 }
 
 /// Comes into a new server as its owner, with its first join code.

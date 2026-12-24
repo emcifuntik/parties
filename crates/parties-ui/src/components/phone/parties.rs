@@ -67,7 +67,8 @@ impl Component for Parties {
         let tokens = tokens(ctx);
         let frame = Frame::of(ctx);
         let window = ctx.window();
-        let model = ctx.props::<Navigation>().model().clone();
+        let navigation = ctx.props::<Navigation>().clone();
+        let model = navigation.model().clone();
         let parties = model.home_parties();
         let page = if parties.is_empty() {
             Column::new()
@@ -76,12 +77,12 @@ impl Component for Parties {
                     says(&tokens, msg::home_no_parties(), msg::home_no_parties_hint())
                         .id("phone-no-parties"),
                 )
-                .child(panels().child(add_party(&tokens, &model)))
+                .child(panels().child(add_party(&tokens, &navigation)))
         } else {
             let list = self.list(&tokens, &frame, &model, &window, &parties);
             panels()
                 .child(panel(&tokens, list).id("phone-party-list"))
-                .child(add_party(&tokens, &model))
+                .child(add_party(&tokens, &navigation))
         };
         let scrolls = self.list.scrolls(&tokens, middle(&frame, page));
         // What a component is made of last takes its name: by the one of the
@@ -290,7 +291,7 @@ fn room_line(tokens: &Tokens, room: &RoomPreview) -> Row {
         .child(people)
 }
 
-fn add_party(tokens: &Tokens, model: &ShellModel) -> Stack {
+fn add_party(tokens: &Tokens, navigation: &Navigation) -> Stack {
     let join = wide_button(
         tokens,
         (tokens.send, tokens.on_accent),
@@ -310,7 +311,7 @@ fn add_party(tokens: &Tokens, model: &ShellModel) -> Stack {
         .child(hint.width(FILL))
         .child(
             join.id("phone-join")
-                .on_click(model.command(Command::JoinWithCode)),
+                .on_click(navigation.on_press(Navigation::ask_for_code)),
         );
     panel(tokens, content).id("phone-add-party")
 }

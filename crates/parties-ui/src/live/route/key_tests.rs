@@ -81,7 +81,7 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
             &mut view,
             &sources,
             Outcome::KeyIdentityCreated {
-                words: passkey.then(|| words.clone()),
+                words: passkey.then(|| words.clone().into()),
             },
             NOW,
         );
@@ -92,7 +92,7 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
             assert_eq!(
                 view.onboarding,
                 Some(Onboarding::Backup(crate::model::BackupPhrase {
-                    words,
+                    words: words.into(),
                     written: false,
                     in_passkey: true,
                 }))
@@ -133,7 +133,7 @@ fn the_recovery_phrase_of_a_key_in_a_passkey_is_shown_only_after_the_passkey_ans
     );
     // One request at a time.
     assert!(go(&mut view, &sources, Command::ShowRecoveryPhrase).is_empty());
-    let words: Vec<String> = (0..12).map(|n| format!("word{n}")).collect();
+    let words = crate::model::Secret::new((0..12).map(|n| format!("word{n}")).collect::<Vec<_>>());
     settle(
         &mut view,
         &sources,
@@ -522,11 +522,11 @@ fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
         panic!("the step is open");
     };
     assert_eq!(restore.method, RestoreMethod::Phrase);
-    restore.phrase = "a b c d e f g h i j k l".to_owned();
+    restore.phrase = "a b c d e f g h i j k l".to_owned().into();
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
         [Effect::RestoreSecret {
-            phrase: "a b c d e f g h i j k l".to_owned()
+            phrase: "a b c d e f g h i j k l".to_owned().into()
         }]
     );
 

@@ -6,7 +6,7 @@
 //! [`places`](super::places) after every step.
 
 use std::sync::{
-    Arc, Mutex, PoisonError,
+    Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -22,10 +22,11 @@ use super::{
     own_room::{can_fill, is_filled},
     places::{self, Place, Shown, Tab},
     shows::Shows,
+    whole::Whole,
 };
 use crate::{
     commands::Command,
-    model::{ChannelId, Layer, PartyId},
+    model::{ChannelId, JoinHolds, Layer, PartyId, TrustDialog, TrustKind, View},
     view_model::{KeyOutcome, ShellModel},
 };
 
@@ -46,6 +47,25 @@ pub(super) struct Navigation {
     channel: Arc<Mutex<Option<ChannelId>>>,
     /// The image of a message that fills the phone.
     image: Signal<Option<OpenImage>>,
+    /// The page of the whole window that was in front then.
+    whole: Arc<Mutex<Option<Whole>>>,
+    joining: Arc<Joining>,
+}
+
+/// What of joining a party is the phone's own.
+#[derive(Default)]
+struct Joining {
+    /// The page was asked for on the phone, and not by a link.
+    by_hand: AtomicBool,
+    /// The address of the party "Join" was pressed for, which is to be shown
+    /// once it is joined.
+    sent_to: Mutex<Option<String>>,
+}
+
+impl Joining {
+    fn sent_to(&self) -> MutexGuard<'_, Option<String>> {
+        self.sent_to.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Navigation {
@@ -69,6 +89,8 @@ impl Navigation {
             seen: Arc::default(),
             channel: Arc::default(),
             image: Signal::new(None),
+            whole: Arc::default(),
+            joining: Arc::default(),
         };
         navigation.show(places::start(&navigation.shown()));
         navigation
@@ -148,6 +170,50 @@ impl Navigation {
         self.open(Place::Channel);
     }
 
+    /// Opens the page a join code is put into, with the keyboard for it.
+    pub(super) fn ask_for_code(&self) {
+        self.joining.by_hand.store(true, Ordering::Relaxed);
+        self.model.dispatch(Command::JoinWithCode);
+    }
+
+    /// Whether the page of a join code that comes now was asked for with
+    /// [`Self::ask_for_code`]. It is said once.
+    pub(super) fn takes_code_by_hand(&self) -> bool {
+        self.joining.by_hand.swap(false, Ordering::Relaxed)
+    }
+
+    /// Joins the party of the code that was put in.
+    pub(super) fn join(&self) {
+        self.send_join(Command::ContinueJoin);
+    }
+
+    /// Joins with the code again, whose new key the user was shown as `key`
+    /// and trusts.
+    pub(super) fn join_anew(&self, key: &str) {
+        self.send_join(Command::TrustParty(key.to_owned()));
+    }
+
+    fn send_join(&self, command: Command) {
+        self.put_keyboard_away();
+        let holds = self.model.join_dialog().map(|dialog| dialog.holds);
+        *self.joining.sent_to() = match holds {
+            Some(JoinHolds::Party { address, .. }) => Some(address),
+            _ => None,
+        };
+        self.model.dispatch(command);
+    }
+
+    /// Goes back from `whole`, the page that has the window. Whether that is
+    /// for the phone to do.
+    pub(super) fn leave_whole(&self, whole: Whole) -> bool {
+        // Of a join that is given up nothing is shown, whatever comes of it.
+        // One under a question about a key goes on, or went through already.
+        if whole == Whole::Join {
+            *self.joining.sent_to() = None;
+        }
+        whole.leave(&self.model)
+    }
+
     /// The image that fills the phone, if one was asked to. A render that
     /// asks follows it. Whether it is still there says
     /// [`ShownImage::of`](super::chat::ShownImage::of).
@@ -210,7 +276,17 @@ impl Navigation {
     /// It does the first of these that there is to do, and answers whether
     /// there was one.
     pub(super) fn back(&self) -> bool {
-        self.put_keyboard_away() || self.leave_layer() || self.leave_page()
+        if self.put_keyboard_away() {
+            return true;
+        }
+        // A sheet is over a page of the whole window, and nothing under that
+        // page is seen.
+        if Shows::of(&self.model).is_none()
+            && let Some(whole) = Whole::of(&self.model)
+        {
+            return self.leave_whole(whole);
+        }
+        self.leave_layer() || self.leave_page()
     }
 
     /// Sends the keyboard of the device away. Whether it was up.
@@ -316,9 +392,51 @@ impl Navigation {
         }
     }
 
+    /// Sends the keyboard away that was up over another page than the one that
+    /// has the window now.
+    fn follow_whole(&self) {
+        let now = Whole::of(&self.model);
+        let mut seen = self.whole.lock().unwrap_or_else(PoisonError::into_inner);
+        if std::mem::replace(&mut *seen, now) != now && now.is_some() {
+            self.put_keyboard_away();
+        }
+    }
+
+    /// Shows the party a code was joined with, wherever the user was: the page
+    /// in front may be one of a party that stays as it is, or that waited for
+    /// one ([`places::follow`]). While something is asked it waits: the join
+    /// may end under a question about another party.
+    fn follow_join(&self) {
+        let is_asked = Whole::of(&self.model).is_some();
+        let (trust, shown) = (self.model.trust(), self.shown());
+        let mut sent_to = self.joining.sent_to();
+        let Some(address) = &*sent_to else {
+            return;
+        };
+        let is_over = !self.model.join_shown();
+        if is_over && trust.is_some_and(|trust| is_changed_key_at(&trust, address)) {
+            // The join ended in this question, and there is no party to show.
+            *sent_to = None;
+        }
+        if is_asked || sent_to.take().is_none() {
+            return;
+        }
+        drop(sent_to);
+        if matches!(shown.view, View::Party(_)) && self.place() != Place::Party {
+            self.to_root(Tab::Parties);
+            self.open(Place::Party);
+        }
+    }
+
     /// Follows the state where it moved without the phone. Called by every
-    /// render that hears of a change of [`Self::shown`].
+    /// render that hears of a change of what it reads of it.
     pub(super) fn follow(&self) {
+        self.follow_whole();
+        self.follow_shown();
+        self.follow_join();
+    }
+
+    fn follow_shown(&self) {
         let has_left_channel = self.follow_channel();
         let shown = self.shown();
         let before = {
@@ -368,6 +486,12 @@ impl Navigation {
             parties.back();
         }
     }
+}
+
+/// Whether `trust` says that the server at `address` shows another key than the
+/// kept one. A party that was joined there has settled such a question.
+fn is_changed_key_at(trust: &TrustDialog, address: &str) -> bool {
+    matches!(trust.kind, TrustKind::KeyChanged { .. }) && trust.address == address
 }
 
 /// Clones are the same phone, and there is one in a window.

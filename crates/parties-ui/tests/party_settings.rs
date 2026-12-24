@@ -546,7 +546,7 @@ fn the_panel_of_a_new_code_is_as_tall_as_its_code() {
             .created
             .as_mut()
             .expect("the code of the frame")
-            .code = code.to_owned();
+            .code = code.to_owned().into();
         let mut shell = Harness::with(state);
         let created = codes(&shell).created.expect("the code");
         let text = created.lines();
@@ -603,7 +603,7 @@ fn the_join_codes_page_shows_the_new_code_next_to_the_list() {
     // The whole code, on its lines: it names the party's address and key.
     let created = codes(&shell).created.expect("the code of the frame");
     assert_eq!(created.lines().len(), 2);
-    assert_eq!(created.lines().concat(), created.code);
+    assert_eq!(created.lines().concat(), *created.code);
     for (index, line) in created.lines().iter().enumerate() {
         assert_eq!(&shell.text(&format!("new-code-line-{index}")), line);
     }

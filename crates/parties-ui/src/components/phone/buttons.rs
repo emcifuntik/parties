@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Height of a wide button.
-const WIDE: f32 = 52.0;
+pub(super) const WIDE: f32 = 52.0;
 
 /// A button that shows `glyph`, as large as a finger needs it, on a surface
 /// and in a colour. The caller names it and says what it does.

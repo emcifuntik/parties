@@ -104,7 +104,7 @@ fn a_channel_that_is_gone_takes_the_chat_from_the_middle() {
 fn a_layer_that_stays_takes_back_and_keeps_what_is_under_it() {
     let mut state = party();
     let mut code = NewJoinCode::draft(RoleId(4), "7 days");
-    code.code = "code".to_owned();
+    code.code = "code".to_owned().into();
     state.prompt = Some(Prompt::JoinCode(code));
     let (navigation, sent) = phone(state);
     navigation.open(Place::PartyMembers);

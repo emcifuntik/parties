@@ -141,8 +141,8 @@ fn code_prompt(code: &str) -> Harness {
     let mut state = fixtures::glass_shell(&Pictures::none());
     state.prompt = Some(Prompt::JoinCode(NewJoinCode {
         id: 7,
-        code: code.to_owned(),
-        link: String::new(),
+        code: code.to_owned().into(),
+        link: String::new().into(),
         role: fixtures::ROLE_MEMBER,
         expires: "24 hours".to_owned(),
         note: String::new(),
@@ -257,7 +257,7 @@ fn the_menu_creates_a_join_code_and_shows_it_once() {
     assert_eq!(lines.len(), 2, "a code for a host name of 17 characters");
     assert_eq!(
         lines.concat(),
-        code.code,
+        *code.code,
         "the code in one piece, no groups"
     );
     for (index, line) in lines.iter().enumerate() {

@@ -30,6 +30,7 @@ mod picture_crop;
 mod pop_out;
 mod profile_card;
 mod prompt;
+mod secret;
 mod settings;
 mod share;
 mod streams;
@@ -85,6 +86,7 @@ pub use self::{
     prompt::{
         Confirm, ConfirmAction, CreateChannel, JoinQr, Nickname, NicknameOf, Prompt, RenameChannel,
     },
+    secret::Secret,
     settings::{
         AppSettings, AppSwitch, CodecChoice, InputMode, SettingsGroup, SettingsPage,
         StorageSettings, VideoSettings, VoiceSettings,

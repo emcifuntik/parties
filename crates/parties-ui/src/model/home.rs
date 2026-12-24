@@ -1,7 +1,7 @@
 //! Home: the user's parties and their state, the identity card, and the
 //! "Add a party" card.
 
-use super::{Avatar, PartyIcon, PartyId, Picture};
+use super::{Avatar, PartyIcon, PartyId, Picture, Secret};
 use crate::msg;
 
 /// What the Home view shows besides the user's own profile, which is
@@ -138,7 +138,7 @@ impl KeyStorage {
 pub struct JoinDialog {
     /// The text in the one field of the dialog: a join code, or the
     /// `parties://` link that is another spelling of one.
-    pub code: String,
+    pub code: Secret<String>,
     /// What that text holds, read from the text alone: shown before
     /// anything is sent anywhere.
     pub holds: JoinHolds,
@@ -240,6 +240,18 @@ pub enum TrustKind {
     },
 }
 
+impl TrustKind {
+    /// The key the user is asked about, as the question shows it: what
+    /// "Trust" must name. `None` where nothing can be trusted.
+    pub fn asks_about(&self) -> Option<&str> {
+        match self {
+            Self::FirstContact { fingerprint, .. } => Some(fingerprint),
+            Self::NewKeyInCode { named, .. } => Some(named),
+            Self::KeyChanged { .. } => None,
+        }
+    }
+}
+
 /// What the party the join dialog names answered, when it was asked how it
 /// is. A name and a count are shown only from an answer a key the client
 /// trusts signed: the pin of a saved party. A join code names its key by a
@@ -257,6 +269,8 @@ pub enum JoinServer {
     NotAsked,
     /// The party is being asked.
     Looking,
+    /// "Join" was pressed, and the client connects to the party.
+    Joining,
     /// Somebody answers at the address of the code, and nobody vouches
     /// for what the answer says: nothing of it is shown.
     Answers,

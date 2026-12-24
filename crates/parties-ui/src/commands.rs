@@ -274,8 +274,11 @@ pub enum Command {
     CancelJoin,
     /// Join with what the dialog holds.
     ContinueJoin,
-    /// Trust the key the party presents and enter.
-    TrustParty,
+    /// Trust the key the user was shown, and enter: the six words of the
+    /// key a party presents, or the hash a join code names its key by
+    /// ([`TrustKind::asks_about`](crate::model::TrustKind::asks_about)). It
+    /// does nothing when another key is asked about by now.
+    TrustParty(String),
     /// Leave the check of a party's key without trusting it.
     CancelTrust,
     /// Whether the key becomes the party's pin when it is trusted.

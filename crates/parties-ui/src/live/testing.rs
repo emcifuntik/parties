@@ -14,10 +14,13 @@ use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 use parties_store::{PartyAddress, Settings};
 
+use super::effect::{Connected, Effect, Outcome};
+use super::route::settle;
 use super::source::{
     ChatData, ClientData, IdentityData, PartyData, PartyRecord, SessionKey, SessionSource, Sources,
     TransferData, VideoData,
 };
+use super::view::ViewState;
 use crate::model::{KeyStorage, PartyIcon};
 
 /// 2026-03-14 12:00:00 UTC, in milliseconds since the Unix epoch.
@@ -375,4 +378,22 @@ pub fn one_party() -> Sources {
 /// The data of the only session of `sources`, to change it.
 pub fn data(sources: &mut Sources) -> &mut PartyData {
     &mut sources.sessions[0].data
+}
+
+/// The six words of a key somebody is asked about.
+pub const KEY_WORDS: &str = "amber vessel orbit lunar candle river";
+
+/// The engine waits for the user to accept the key with [`KEY_WORDS`].
+pub fn trust_needed() -> Connected {
+    Connected::TrustNeeded {
+        words: KEY_WORDS.to_owned(),
+        address: "night.example.org:7800".to_owned(),
+        name: String::new(),
+    }
+}
+
+/// The connect of the join dialog that was begun last ended.
+pub fn join_ended(view: &mut ViewState, sources: &Sources, result: Connected) -> Vec<Effect> {
+    let number = view.joining.last();
+    settle(view, sources, Outcome::Join { number, result }, NOW)
 }

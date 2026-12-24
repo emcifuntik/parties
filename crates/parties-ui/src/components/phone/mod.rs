@@ -21,6 +21,11 @@
 //!   [`over_picture`], [`camera_inset`]: what lies on a picture, there and on
 //!   the stage. [`parts`]: that it goes by itself, over a stream and an image.
 //! - [`panel`], [`rows`], [`long_list`]: what that is made from.
+//! - [`whole`]: the pages that have the window for themselves: [`joining`],
+//!   [`party_key`], [`first_start`], [`phrase`], [`picture`]. They are laid
+//!   out by [`whole_page`], with [`slider`]. [`just_came`] keeps the second
+//!   tap of two from what came to the front between them, and [`looked_at`]
+//!   keeps a key from being agreed to that nobody saw.
 //! - [`tabs`], [`voice_strip`]: the two bars at the lower edge.
 //! - [`sheets`], [`notices`]: what lies over the pages. [`shows`] says what
 //!   a sheet shows.
@@ -38,9 +43,13 @@ mod connection_lost;
 mod controls;
 mod field;
 mod filled;
+mod first_start;
 mod frame;
 mod join_code;
+mod joining;
+mod just_came;
 mod long_list;
+mod looked_at;
 mod navigation;
 mod no_room;
 mod notices;
@@ -51,7 +60,10 @@ mod panel;
 mod parties;
 mod parts;
 mod party;
+mod party_key;
 mod party_menu;
+mod phrase;
+mod picture;
 mod places;
 mod question;
 mod room;
@@ -59,12 +71,15 @@ mod rows;
 mod sheet_parts;
 mod sheets;
 mod shows;
+mod slider;
 mod speaker;
 mod stage;
 mod tabs;
 mod tiles;
 mod turning;
 mod voice_strip;
+mod whole;
+mod whole_page;
 
 use std::sync::{
     Mutex, PoisonError,
@@ -86,6 +101,7 @@ use self::{
     controls::{Controls, held_line},
     filled::PhoneStream,
     frame::{BAR_HEIGHT, Frame, GAP, MARGIN},
+    just_came::JustCame,
     navigation::Navigation,
     notices::Notices,
     own_room::is_filled,
@@ -94,6 +110,7 @@ use self::{
     tabs::TabBar,
     turning::Turning,
     voice_strip::VoiceStrip,
+    whole::Whole,
 };
 use super::{
     surface::FILL,
@@ -113,28 +130,39 @@ pub struct PhoneShell {
 
 /// How what has the window came to it.
 #[derive(Default)]
-struct Ways(Mutex<Option<(&'static str, Enter)>>);
+struct Ways(Mutex<Option<(&'static str, Over, Enter)>>);
+
+/// What has the window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Over {
+    /// The pages with their bars: over them there is nothing.
+    Nothing,
+    /// A stream or an image alone.
+    Picture,
+    /// A page of the whole window.
+    Page,
+    /// The same, before there is anything it could lie over.
+    FirstStart,
+}
 
 impl Ways {
     /// How `view` comes in over what was there before it: a stream or an image
-    /// that fills the phone, or goes back to its page, fades where it is. The answer is
-    /// the same until another view is there.
-    fn enter(&self, view: &'static str) -> Enter {
+    /// that fills the phone fades where it is, and so does what is there again
+    /// once something that lay over it is gone. The answer is the same until
+    /// another view is there.
+    fn enter(&self, view: &'static str, over: Over) -> Enter {
         let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let enter = match *last {
-            Some((before, enter)) if before == view => enter,
-            Some((STREAM | IMAGE, _)) => Enter::Fade,
-            _ if view == STREAM || view == IMAGE => Enter::Fade,
+            Some((before, _, enter)) if before == view => enter,
+            _ if over == Over::Picture => Enter::Fade,
+            Some(_) if matches!(over, Over::Page | Over::FirstStart) => Enter::Page,
+            Some((_, Over::Picture | Over::Page, _)) => Enter::Fade,
             _ => Enter::View,
         };
-        *last = Some((view, enter));
+        *last = Some((view, over, enter));
         enter
     }
 }
-
-/// The keys of the views that are a stream or an image alone.
-const STREAM: &str = "stream";
-const IMAGE: &str = "image";
 
 impl Component for PhoneShell {
     type Props = ShellModel;
@@ -158,29 +186,36 @@ impl Component for PhoneShell {
         // First, so that what it moves is drawn in the same pass.
         let steps = ctx.mount::<InStep>(navigation.clone());
 
-        // The first run and a stream or an image on the whole screen have no
-        // tabs and no strip: they take the place of all of it. Behind a
-        // picture the pages are kept as they are, each with its scroll, and
-        // are not drawn.
-        let (first_run, fills) = (model.onboarding_shown(), is_filled(&model));
-        let has_image = !fills && ShownImage::of(navigation).is_some();
+        // A page of the whole window, and a stream or an image on the whole
+        // screen, have no tabs and no strip: they take the place of all of it.
+        // Behind them the pages are kept as they are, each with its scroll,
+        // and are not drawn. Before there is a user there are none.
+        let (first_run, whole) = (model.onboarding_shown(), Whole::of(&model));
+        let fills = whole.is_none() && is_filled(&model);
+        let has_image = whole.is_none() && !fills && ShownImage::of(navigation).is_some();
+        let is_seen = whole.is_none() && !fills && !has_image;
         let pages = if first_run {
             Element::new()
         } else {
-            ctx.mount_keyed_offstage::<Pages>("pages", navigation.clone(), !fills && !has_image)
+            ctx.mount_keyed_offstage::<Pages>("pages", navigation.clone(), is_seen)
         };
-        let (key, id, view): (&'static str, &str, Element) = if first_run {
-            ("first-run", "phone-onboarding", whole_window())
+        let (id, over, view): (&'static str, Over, Element) = if let Some(whole) = whole {
+            let over = if first_run {
+                Over::FirstStart
+            } else {
+                Over::Page
+            };
+            (whole.key(), over, whole.mount(ctx, navigation))
         } else if fills {
             let stream = ctx.mount::<PhoneStream>(model.clone());
-            (STREAM, "phone-stream", stream)
+            ("phone-stream", Over::Picture, stream)
         } else if has_image {
             let image = ctx.mount::<FilledImage>(navigation.clone());
-            (IMAGE, "phone-image", image)
+            ("phone-image", Over::Picture, image)
         } else {
-            ("frame", "phone-frame", pages)
+            ("phone-frame", Over::Nothing, pages)
         };
-        let view = swapped_as(tokens.motion, (key, id), self.ways.enter(key), view);
+        let view = swapped_as(tokens.motion, (id, id), self.ways.enter(id, over), view);
 
         let (keys, back, press) = (navigation.clone(), navigation.clone(), model.clone());
         // What lies over the view has keys: the view mounts more or fewer
@@ -199,6 +234,7 @@ impl Component for PhoneShell {
             .child(steps)
             .child(backdrop(&tokens.backdrop, frame.width, frame.height))
             .child(view)
+            .child(ctx.mount_keyed::<JustCame>("just-came", navigation.clone()))
             .child(
                 Stack::new()
                     .id("phone-sheets")
@@ -296,11 +332,6 @@ fn bars(ctx: &mut Ctx, navigation: &Navigation, frame: &Frame) -> Element {
         .padding_bottom(frame.under_bars())
         .child(tabs)
         .into()
-}
-
-/// What has the window for itself.
-fn whole_window() -> Element {
-    Stack::new().size(FILL, FILL).into()
 }
 
 /// Escape is the way back of a keyboard. One that was taken goes no

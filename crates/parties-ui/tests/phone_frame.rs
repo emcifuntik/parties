@@ -52,7 +52,7 @@ fn the_window_has_the_parts_of_the_frame() {
 fn the_first_run_takes_the_whole_window() {
     let mut phone = Phone::new(fixtures::glass_welcome(&Pictures::none()));
     assert!(all_close(
-        &<[f32; 4]>::from(phone.bounds("phone-onboarding")),
+        &<[f32; 4]>::from(phone.bounds("phone-first-start")),
         &[0.0, 0.0, 390.0, 844.0]
     ));
     assert!(!phone.exists("phone-tabs") && !phone.exists("phone-pages"));

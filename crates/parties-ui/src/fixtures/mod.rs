@@ -877,11 +877,10 @@ pub const FIXTURE_PHRASE: [&str; PHRASE_WORDS] = [
 /// a passkey.
 pub fn glass_welcome(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
-    state.onboarding = Some(Onboarding::Create(CreateIdentity {
-        name: "tuxick".to_owned(),
-        picture: None,
-        home: KeyHome::Passkey,
-    }));
+    state.onboarding = Some(Onboarding::Create(CreateIdentity::new(
+        "tuxick".to_owned(),
+        KeyHome::Passkey,
+    )));
     state
 }
 
@@ -890,7 +889,7 @@ pub fn glass_welcome(pictures: &Pictures) -> ShellState {
 pub fn glass_restore(pictures: &Pictures) -> ShellState {
     let mut state = glass_welcome(pictures);
     state.onboarding = Some(Onboarding::Restore(RestoreIdentity {
-        phrase: format!("{} ec", FIXTURE_PHRASE[..7].join(" ")),
+        phrase: format!("{} ec", FIXTURE_PHRASE[..7].join(" ")).into(),
         ..RestoreIdentity::new()
     }));
     state
@@ -900,7 +899,7 @@ pub fn glass_restore(pictures: &Pictures) -> ShellState {
 pub fn glass_backup(pictures: &Pictures) -> ShellState {
     let mut state = glass_welcome(pictures);
     state.onboarding = Some(Onboarding::Backup(BackupPhrase {
-        words: FIXTURE_PHRASE.map(str::to_owned).to_vec(),
+        words: FIXTURE_PHRASE.map(str::to_owned).to_vec().into(),
         written: true,
         in_passkey: false,
     }));
@@ -1006,7 +1005,7 @@ pub fn glass_key_dialog(pictures: &Pictures, name: &str) -> Option<ShellState> {
         "touch" => KeyDialog::Waiting(hardware_key_wait()),
         "pin" => KeyDialog::Pin(KeyPin {
             party: "Night Shift".to_owned(),
-            pin: "482913".to_owned(),
+            pin: "482913".to_owned().into(),
             shown: false,
             attempts_left: 3,
         }),
@@ -1128,7 +1127,7 @@ pub fn glass_key_changed(pictures: &Pictures) -> ShellState {
 pub fn glass_join(pictures: &Pictures) -> ShellState {
     let mut state = glass_home(pictures);
     state.join = Some(JoinDialog {
-        code: FIXTURE_JOIN_CODE.to_owned(),
+        code: FIXTURE_JOIN_CODE.to_owned().into(),
         holds: JoinHolds::Party {
             address: FIXTURE_PARTY_ADDRESS.to_owned(),
             admits: true,

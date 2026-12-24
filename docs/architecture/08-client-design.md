@@ -2074,6 +2074,39 @@ directions; no page sends `ShowView`, `ShowRoom`, `ShowChat` or `ShowLists`
 on its own. What a phone draws is in `docs/design/specs/phone-frame.md`. The example
 `phone_shell` opens it on fixture data and takes its pictures.
 
+The pages by which somebody gets into the application and into a party,
+and the one a picture is adjusted on, have the window of a phone for
+themselves (`docs/design/specs/phone-people-and-you.md`). They are no pages
+of a tab: `phone/whole.rs` reads from the state which of them is asked for,
+as the desktop reads its dialogs from it. Two rules hold there for safety. A
+key that changed is trusted only where a join code names it, by a button
+that is not drawn anywhere else, and the core refuses `TrustParty` for every
+other changed key. A recovery phrase is in the state only while its step is,
+and what is typed for one in a signal that is emptied when the step is left.
+They come and go at any moment, with a late answer or a link, and their
+buttons stand where others stood: what took the place of another hears no
+finger for the first 400 ms (`phone/just_came.rs`).
+
+Three rules around them hold for every window, and are kept in the core
+(`live/route/trust.rs`, `live/route/join.rs`), not by the pages:
+
+- **"Trust" names a key.** `TrustParty` carries the key the user was shown.
+  The state may have another question by the time the press arrives, and the
+  engine another prompt even before that: the core takes the press only for
+  the key it asks about, and the driver answers only the prompt with those
+  words (`live/driver/trust.rs`). A press for another key does nothing.
+- **A join has a number** (`JoinAttempts`). Its outcome carries it, and an
+  answer to a join that was given up is dropped. The connect itself is not
+  ended: a party that lets the user in all the same is connected and in the
+  list. A question about a party of the list, and its answer, touch no join.
+- **What is secret is printed by nobody.** A recovery phrase, a PIN and a
+  join code are `Secret<_>` in the state, the effects and the outcomes: their
+  `Debug` says that there is one. The MCP tool `app_state` prints the state
+  that way. What it adds of the system is not hidden: `system.clipboard` is
+  what was copied last, whole, so after "Copy" the code or the phrase is in
+  it. The end-to-end scenarios read it there; the tool is there only in a
+  client that was started for trials.
+
 The voice room of a phone, with its streams and a stream that fills the
 phone, is in `docs/design/specs/phone-room.md`. It draws the same state as
 the room of the desktop: the picture of a stream has one home,
