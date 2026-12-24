@@ -5,11 +5,13 @@
 use core::mem::discriminant;
 
 use parties_core::fuzzing::{cache_name, open_cached, seal_cached, shows_message_bytes};
-use parties_desktop::{cli, instance, links, services};
+use parties_desktop::{cli, instance};
 use parties_encdec::bitstream::{annexb, obu};
 use parties_encdec::{Backend, Codec, DecoderConfig, EncodedFrame, HardwareDecode, VideoDecoder};
 use parties_proto::bytes::Bytes;
 use parties_proto::limits::MAX_VIDEO_FRAME_STREAM_LEN;
+use parties_shell::file_names::suggested_file_name;
+use parties_shell::links;
 use parties_store::fuzzing::secret_entry;
 use parties_ui::live::{limits as ui_limits, picture, preview};
 use parties_video::transport::unpack_stream;
@@ -353,11 +355,11 @@ fn download_name(data: &[u8]) -> Reached {
     let Ok(input) = core::str::from_utf8(data) else {
         return Reached::at("not text");
     };
-    let name = services::suggested_file_name(input);
+    let name = suggested_file_name(input);
     assert!(!name.is_empty());
     assert!(!name.contains(['/', '\\', ':', '<', '>', '|', '?', '*', '"', '\0']));
     assert!(!name.starts_with('.') && !name.ends_with(['.', ' ']));
-    assert_eq!(services::suggested_file_name(&name), name, "cleaning twice");
+    assert_eq!(suggested_file_name(&name), name, "cleaning twice");
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     assert!(
         !["CON", "PRN", "AUX", "NUL", "COM1", "LPT1", "COM²", "CONIN$"]

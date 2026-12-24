@@ -3475,7 +3475,12 @@ notifications and the microphone were not yet. The updater of both is
 authenticator yet ([13](13-profiles-access-and-hardware-keys.md) section
 7.5). Everything of the operating system is
 behind small traits in it, and the macOS column is a second set of
-implementations. What the table leaves open and the shell settles:
+implementations. What every shell needs and no system answers is in `crates/parties-shell`,
+once for the desktop and the phones: when a change in a party is a cue or a
+notification (`facts`) and the task that finds the changes (`follow`), the
+check of a `parties://` link and its wait for the end of the first run
+(`links`), and the name a file of another member is saved under
+(`file_names`). What the table leaves open and the shell settles:
 
 - **One client per data directory.** The first client owns a named pipe
   whose name is made from its data directory; a second start writes one
@@ -3565,6 +3570,12 @@ implementations. What the table leaves open and the shell settles:
   says above the shortcuts that they work only while the client is in
   front; its button makes the system ask, or opens the page of System
   Settings for a user who refused before.
+- **Links from outside.** Wherever a link comes from (an argument, a second
+  start, an event of the system), it is checked as a join link, at most
+  `MAX_LINK_LEN` bytes long, and put into the join dialog. While the first
+  run is not over the dialog cannot open, and the newest link waits for it.
+  The window does not ask the host of such a link anything before the user
+  acts.
 - **Cues and notifications.** The shell follows the engine's state and
   plays the cues where the C++ client plays them, on an output of its own
   that is open only while a cue sounds, until the engine's audio plays

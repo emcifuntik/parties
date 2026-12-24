@@ -77,9 +77,12 @@ parties-audio = { path = "../../crates/parties-audio" }
 # The seam between a share and its sound, which `share_sound` joins that
 # capture to. The engine brings the crate already.
 parties-video = { path = "../../crates/parties-video" }
-# The texts outside of the window (the tray, the notifications), and which
+# The texts outside of the window (the tray, the file dialogs), and which
 # language is in use.
 parties-l10n = { path = "../../crates/parties-l10n" }
+# What this shell shares with those of the phones: what of the engine's
+# state is a cue or a notification, links from outside, names of files.
+parties-shell = { path = "../../crates/parties-shell" }
 # The window, and `live`, which feeds it from the engine.
 parties-ui = { path = "../../crates/parties-ui" }
 # Join links: a `parties://` link from the command line or from a second
@@ -93,8 +96,6 @@ parties-transport = { path = "../../crates/parties-transport" }
 # to the feed; and the names, the registry keys and the messages this
 # client shares with its installer.
 parties-update = { path = "../../crates/parties-update", features = ["https"] }
-# The kinds of track, to tell a stream that started from a microphone.
-parties-proto = { path = "../../crates/parties-proto" }
 # The runtime the engine and the driver run on (MIT), and the named pipe a
 # second instance hands its link over through.
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
@@ -192,6 +193,8 @@ sha2 = { version = "0.11", default-features = false }
 # The wiring test runs the composition against a real server in the same
 # process, on the loopback interface.
 parties-server = { path = "../../crates/parties-server" }
+# The frames of the second member, whom that test plays on the wire.
+parties-proto = { path = "../../crates/parties-proto" }
 # The worker threads the two ends run on.
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # A directory per test for the data directory and the server's data.

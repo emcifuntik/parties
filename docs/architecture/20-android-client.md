@@ -36,7 +36,7 @@
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
 | `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore, the sound and the decoders of the phone are connected; what is shared is the test pattern of the engine, and the layout offers no share. The interface sounds (`cues`) are not played |
 | `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
-| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need, in a crate of its own: [18](18-ios-client.md) section 2 |
+| `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | The part both phones need moves into `parties-shell` ([18](18-ios-client.md) section 2). The rules for notifications and links are there and not connected here yet |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
 C and C++ code: libopus through CMake, SQLite, OpenH264, `ring`, and `GameActivity`. All of it builds with NDK r30, for x86-64 and arm64. So

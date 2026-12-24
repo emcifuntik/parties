@@ -11,7 +11,7 @@
 //! What arrives on the pipe comes from another process and is treated
 //! like anything from outside: it is bounded ([`MAX_HANDOVER_LEN`]), read
 //! with a time limit ([`HANDOVER_TIMEOUT`]), and a link in it is checked
-//! as a join link ([`crate::links::check`]) before the shell sees it. The
+//! as a join link ([`parties_shell::links::check`]) before the shell sees it. The
 //! pipe refuses remote clients, and Windows gives other users of the
 //! machine no write access to it.
 //!
@@ -46,13 +46,12 @@
 use std::io;
 use std::time::Duration;
 
+use parties_shell::links;
 pub use parties_update::desktop::pipe_name;
 use parties_update::desktop::{
     ANSWER_BUSY, ANSWER_LEAVING, ANSWER_TAKEN, CLOSE_MESSAGE, HANDOVER_MAGIC as MAGIC,
 };
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
-
-use crate::links;
 
 /// The longest message a client reads: the two lines around a link of
 /// `parties_identity::MAX_LINK_LEN` bytes, with room.
