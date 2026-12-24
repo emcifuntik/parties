@@ -26,14 +26,14 @@ use parties_audio::sounds::Cue;
 use parties_ui::live::authenticator::Authenticator;
 #[cfg(windows)]
 use parties_ui::window::NativeWindow;
-use parties_ui::window::{HoldShape, Host};
+use parties_ui::window::{HoldShape, Host, open_url};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::l10n::msg;
 use crate::policy::Awake;
 use crate::services::{
-    Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification, Notifier,
-    ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
+    Autostart, Browser, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification,
+    Notifier, ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
 };
 use crate::updates::{Installer, MayEnd, StartError, Update};
 
@@ -123,6 +123,16 @@ impl FileManager for SystemFiles {
             .spawn()
             .map(|_| ())
             .map_err(ServiceError::failed)
+    }
+}
+
+/// The browser of the system.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemBrowser;
+
+impl Browser for SystemBrowser {
+    fn open(&self, address: &str) -> Result<(), ServiceError> {
+        open_url(address).map_err(ServiceError::failed)
     }
 }
 
@@ -501,6 +511,7 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
         notifier,
         cues,
         files: Arc::new(SystemFiles),
+        browser: Arc::new(SystemBrowser),
         wakefulness: Arc::new(SystemWakefulness::default()),
         time_zone: Arc::new(SystemZone),
         window: Arc::clone(&window) as Arc<dyn WindowControl>,

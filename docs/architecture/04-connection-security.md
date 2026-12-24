@@ -354,6 +354,14 @@ string from the network is untrusted text, images are decoded with size and
 memory limits, downloads are never opened automatically, and a
 `parties://` link always leads to a confirmation dialog.
 
+An address in a message is text of another person too. The client opens only
+one that begins with `http://` or `https://`, only after a press on it, and
+checks it once more on the way to the browser (`parties_proto::links::is_link`):
+no other scheme, no path of a file and nothing before or after the address
+gets there. What is opened is what the message shows, letter for letter; a
+bidirectional control or invisible character ends an address, so that it
+cannot be shown as another. The client itself never contacts it.
+
 ## 8. Resource limits
 
 Named bounds for every buffer and queue are listed in

@@ -166,6 +166,12 @@ pub(super) fn copy(state: &mut ShellState, message: MessageId) {
     }
 }
 
+/// The same for the address of a link.
+pub(super) fn copy_link(state: &mut ShellState) {
+    state.chat.menu = None;
+    toast(state, ToastKind::Done, msg::link_copied());
+}
+
 /// Asks before a message is deleted: the user's own, or any where they
 /// moderate.
 pub(super) fn ask_delete(state: &mut ShellState, message: MessageId) {

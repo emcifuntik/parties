@@ -17,8 +17,10 @@ use super::source::SessionKey;
 use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop};
 
 mod chat;
+mod lists;
 
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
+pub use self::lists::{Page, PageKind, Rows};
 
 /// Something outside the view state that a command asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +128,10 @@ pub enum Effect {
     /// Put a text on the clipboard, and say so with `said` once it is
     /// there. Nothing happens when the shell gave the core no clipboard.
     Copy { text: String, said: String },
+    /// Open an address in the browser of the system: one that was checked
+    /// ([`parties_proto::links::is_link`]). A notice says when it did not
+    /// open. Nothing happens when the shell gave the core no way to.
+    OpenLink { address: String },
     /// Read the recovery phrase of the identity from this device's
     /// keystore, to show it.
     ReadRecoveryPhrase,
@@ -479,40 +485,6 @@ pub enum Then {
     Refetch(PageKind),
     /// The user's nickname in the party changed: keep it on the record.
     KeepNickname(Option<String>),
-}
-
-/// The lists of the party settings that a bulk request fills.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PageKind {
-    Members,
-    JoinCodes,
-    Bans,
-    Audit,
-}
-
-/// One bulk request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    /// Members with an id greater than this one.
-    Members {
-        after: u64,
-    },
-    /// Every join code the user may see, the used ones included.
-    JoinCodes,
-    Bans,
-    /// Audit entries before this one; 0 for the newest.
-    Audit {
-        before: u64,
-    },
-}
-
-/// The rows a bulk request brought.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Rows {
-    Members { after: u64, page: v2::MemberPage },
-    JoinCodes(v2::JoinCodePage),
-    Bans(v2::BanPage),
-    Audit { before: u64, page: v2::AuditPage },
 }
 
 /// How a connect ended.

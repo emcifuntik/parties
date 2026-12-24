@@ -188,6 +188,7 @@ use lurq::images::ImageData;
 mod attach;
 mod full_picture;
 mod lookup;
+mod outside;
 mod pictures;
 mod previews;
 mod run;
@@ -3113,11 +3114,8 @@ impl Shared {
                     result.map_err(|error| text::store_error_text(&error)),
                 ))
             }
-            Effect::Copy { text, said } => {
-                let clipboard = self.options.clipboard.as_ref()?;
-                clipboard(&text);
-                Some(Outcome::Copied { said })
-            }
+            Effect::Copy { text, said } => self.copy(&text, said),
+            Effect::OpenLink { address } => self.open_link(model, address).await,
             Effect::Chat(ask) => self.chat(&engine, *ask).await,
             Effect::ChoosePicture => {
                 let files = self.options.files.clone()?;

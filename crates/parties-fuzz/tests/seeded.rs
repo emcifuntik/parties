@@ -130,4 +130,5 @@ targets! {
     #[cfg(feature = "client")] client_files
     #[cfg(feature = "client")] handover
     #[cfg(feature = "client")] download_name
+    #[cfg(feature = "client")] message_links
 }

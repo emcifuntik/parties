@@ -56,8 +56,10 @@ parties-perm = { path = "../parties-perm" }
 parties-update = { path = "../parties-update" }
 # 0.85: windows draw on lurq's own render thread on Windows. Without the
 # default set: the crate needs no file dialog, forms, router or queries of
-# lurq's. `canvas` draws the SVG icons, `image` decodes the pictures.
-lurq = { version = "0.85", default-features = false, features = ["canvas", "image"] }
+# lurq's. `canvas` draws the SVG icons, `image` decodes the pictures,
+# `markdown` has the texts with links in them: no text is read as Markdown
+# (`components/message_text.rs`). It adds `pulldown-cmark` (MIT).
+lurq = { version = "0.85", default-features = false, features = ["canvas", "image", "markdown"] }
 # Phosphor icons as SVG source strings (MIT). Only the icons named in
 # `components/icon.rs` end up in the binary.
 phosphor-svgs = "0.5"
@@ -81,8 +83,8 @@ parties-store = { path = "../parties-store", optional = true }
 # six words of a server key.
 parties-identity = { path = "../parties-identity", optional = true }
 # The bounds of the wire schema that the views check too (the length of a
-# party's description), and, for `live`, its messages: the rows of a
-# session's state and the requests.
+# party's description), the addresses in the text of a message, and, for
+# `live`, its messages: the rows of a session's state and the requests.
 parties-proto = { path = "../parties-proto" }
 # `live`: the reasons a server refuses a sign-in with, to put them into
 # words.

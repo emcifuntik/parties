@@ -62,6 +62,8 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
                 Err(_) => usage("--open people-<count> or people-<count>-music"),
             }
         }
+        // A chat whose messages hold links.
+        "links" => model.apply(fixtures::glass_links(&pictures())),
         // Members of whom nothing is told under their names.
         "quiet-members" => model.apply(fixtures::glass_quiet_members(&pictures())),
         "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(

@@ -142,6 +142,17 @@ const SAMPLES: &[&str] = &[
     "Passkey",
     "Windows Hello",
     "iCloud Keychain",
+    // The links in what members wrote.
+    "https://example.org/?id=1&host=https%3A%2F%2Fexample.org%2Fserver",
+    "https://example.org/rules",
+    "https://media.example.org/recordings/night-shift/evening/\
+     capture-1440p60-av1-with-the-sound-of-the-room.mkv?token=0123456789abcdef0123456789abcdef&\
+     start=01h12m44s&end=01h58m03s&title=The%20last%20round%20of%20the%20evening#comments",
+    "https://example.org/a_(b)",
+    "http://example.net:8080/maps?floor=2",
+    "https://ru.example.org/wiki/\u{413}\u{43e}\u{43b}\u{43e}\u{441}",
+    "https://example.org/sending",
+    "https://example.org/failed",
     // What the design writes where the live window has words of its own,
     // which come through messages.
     "Default device",
