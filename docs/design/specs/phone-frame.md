@@ -262,7 +262,7 @@ Touch has no hover. Every press target is at least 44 x 44; where the drawn part
   virtualized list: that one scrolls by itself, while here one scroll goes around two panels, and it draws each row
   alone, while the lit block lies whole under its rows. The heights of all rows are known. Names never wrap.
 - **Strip during a lost connection**: the second line is `phone-trying-again` in `idle`; the microphone is off (0.4),
-  Leave is as Open question 3 decides.
+  Leave works, or the user would be in the room again with the microphone on once the party is back.
 - **Notices** (`toasts`): `overlay_panel` with `RADIUS_BLOCK`, fill, padding 12 14, spacing 12, icon 20 (`Check` in
   `online`, a picture of 24, `Warning` in `danger_label`), text `Detail` in `text`, wraps to 4 lines. At most one is
   drawn below 480 high, three otherwise; the newest on top. They stand over an open sheet and its scrim, too, and are
@@ -374,7 +374,7 @@ desktop; Join opens on Parties.
 | Tap a text channel (A1) | `SelectChannel(id)`, then the tab Chat with that channel; back leads to the list |
 | Members | view only: the page opens |
 | More | `TogglePartyMenu`; its rows are in `phone-party-menu.md` |
-| Strip: microphone, leave | `ToggleMute`, `LeaveRoom` (while the connection is lost: Open question 3) |
+| Strip: microphone, leave | `ToggleMute`, `GiveUpRoom`: leaves the room, and while the connection is lost also stops the coming back to it |
 | A question: accept, cancel | `AcceptPrompt`, `CancelPrompt` |
 | A notice | `DismissToast(id)` |
 | Tab, page, back, sheet | view only, with the commands of the table of places and of `way_out` |
@@ -435,7 +435,7 @@ What building it showed (lurq 0.85.0; read in the source, and seen in headless t
 1. **The room of another party**: answered. `RoomRef` and `Reconnecting` carry the `PartyId`, and the strip opens the room
    in its party.
 2. **The menu of a party**: answered by the button "More" in the head of A1 and `phone-party-menu.md`.
-3. **Leave while the connection is lost**: Leave is off (0.4) while the connection is lost, as the microphone is.
+3. **Leave while the connection is lost**: answered. It works, by `GiveUpRoom`, on the strip and in the room.
 4. **Text size of the system**: should the sizes follow it in version one? lurq has `set_text_scale`; the drawings were
    made at 1.0 only.
 5. **Sideways, apart from a stream**, was not drawn. The rule above is the smallest that works; a drawing may follow.

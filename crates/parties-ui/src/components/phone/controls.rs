@@ -134,12 +134,8 @@ impl Component for Controls {
             });
         }
         let leave = talk_button(&tokens, off, Icon::Leave, msg::voice_leave()).id("phone-leave");
-        // As on the strip: the engine comes back to the room by itself.
-        row.child(if lost {
-            deaf(leave)
-        } else {
-            leave.on_click(felt(&model, &window, Command::LeaveRoom, Haptic::Light))
-        })
+        // As on the strip.
+        row.child(leave.on_click(felt(&model, &window, Command::GiveUpRoom, Haptic::Light)))
     }
 }
 

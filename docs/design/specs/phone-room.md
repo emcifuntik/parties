@@ -162,7 +162,7 @@ All from `phone-frame.md`, and:
 | no stream | no stage: the people start at the top |
 | own microphone not allowed | the notice of the existing error; Mic is off |
 | no room | No room yet, `phone-frame.md` |
-| lost connection | Connection lost, `phone-frame.md`: the panel takes the place of the stage; tiles at 0.5 and deaf; Mic and Sound 0.4 and deaf |
+| lost connection | Connection lost, `phone-frame.md`: the panel takes the place of the stage; tiles at 0.5 and deaf; Mic and Sound 0.4 and deaf, Leave works |
 
 | The stage | What it shows |
 |---|---|
@@ -248,7 +248,7 @@ buttons need over each other. The controls never.
 | Tap a person's tile, long press on a camera's tile | `ToggleProfileCard(user)` |
 | Tap one's own tile | nothing: it is no press target |
 | Mute the music of somebody | `SetMusicMuted(user, bool)` |
-| Mic, Sound, Leave | `ToggleMute`, `ToggleDeafen`, `LeaveRoom` |
+| Mic, Sound, Leave | `ToggleMute`, `ToggleDeafen`, `GiveUpRoom` |
 | Camera, once it is there | `ToggleStream(StreamSource::Camera)`; choosing between front and back has no command yet |
 | Members | view only |
 | Parts over the picture, zoom | view only |

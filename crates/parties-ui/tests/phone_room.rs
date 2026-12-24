@@ -389,7 +389,7 @@ fn a_lost_party_shows_its_people_and_nothing_to_watch() {
     assert!(panel <= stage + 8.0);
     assert!(phone.bounds("phone-people").1 >= panel + height);
     assert!(phone.window.has_class("phone-page", "dim"));
-    for id in ["phone-tile-2", "phone-mic", "phone-sound", "phone-leave"] {
+    for id in ["phone-tile-2", "phone-mic", "phone-sound"] {
         phone.press(id);
         assert_eq!(phone.sent(), [], "{id}");
     }
@@ -399,6 +399,17 @@ fn a_lost_party_shows_its_people_and_nothing_to_watch() {
     assert!(phone.back());
     assert!(!phone.sent().contains(&Command::CloseStream));
     assert!(phone.exists("phone-parties") || phone.exists("phone-party"));
+}
+
+#[test]
+fn the_room_of_a_lost_party_can_be_left() {
+    let mut phone = open(watched());
+    lose(&mut phone);
+    phone.sent();
+    assert!(!phone.window.has_class("phone-leave", "dim"));
+    phone.press("phone-leave");
+    assert_eq!(phone.sent().first(), Some(&Command::GiveUpRoom));
+    assert!(phone.window.model.me().room.is_none());
 }
 
 // --- Every size ---
