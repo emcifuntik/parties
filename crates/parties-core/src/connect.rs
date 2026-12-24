@@ -27,10 +27,13 @@
 //! known one is passed over, and is a key change only when no address
 //! presents the right key. Nothing is sent before the winner is chosen.
 
+mod record;
+
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use parties_identity::{Fingerprint, JoinCode, JoinLink, KeyHash, PublicKey, SixWords, Zeroizing};
-use parties_store::{KeyId, NewParty, Party, PartyAddress, PartyId, Store, StoreError, Timestamp};
+use parties_store::{MemberAudio, Party, PartyAddress, PartyId, Store, StoreError, Timestamp};
 use parties_transport::handshake::client::{LocalToken, ServerCheck, TrustedServer, UnknownServer};
 use parties_transport::{
     ClientHandshakeError, ClientSession, ConnectError as TransportConnectError, ConnectionLost,
@@ -38,6 +41,8 @@ use parties_transport::{
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
+use self::record::record;
+use crate::audio::keep;
 use crate::cache::seal::{CacheSecret, ServerFolder};
 use crate::chat::ChatDiagnostics;
 use crate::engine::{SessionId, SessionSummary, Shared};
@@ -460,19 +465,21 @@ async fn admitted(
         .unwrap_or_else(|| session.server.server_name.clone());
     let address = plan.address.clone();
     let replaced = plan.replaced;
+    let engine = Arc::clone(shared);
     let recorded = shared
         .with_store(move |store, platform| {
-            record(store, platform.now(), &plan, &server_key, key, &name)
+            let party = record(store, platform.now(), &plan, &server_key, key, &name)?;
+            Ok((party, keep::members_of(store, &engine.audio, party)))
         })
         .await;
-    let party = match recorded {
-        Some(Ok(party)) => {
+    let (party, members) = match recorded {
+        Some(Ok(recorded)) => {
             // The old key is no longer pinned: what the cache kept of its
             // server goes, as when the list stops pinning it elsewhere.
             if let (Some(old), Some(disk)) = (replaced, shared.pictures.disk.as_ref()) {
                 disk.remove_server(&ServerFolder::of(&old));
             }
-            party
+            recorded
         }
         // A party whose pin could not be written must not look trusted:
         // the session ends before it began. Dropping it closes the
@@ -480,68 +487,12 @@ async fn admitted(
         Some(Err(error)) => return Err(ConnectError::Store(error)),
         None => return Err(ConnectError::ShuttingDown),
     };
+    let party = (party, members);
     start(shared, session, server_key, address, party, once)
 }
 
-/// Writes a successful sign-in to the client database: the party's record
-/// with its pin, and that the key signed in there.
-fn record(
-    store: &mut Store,
-    now: Timestamp,
-    plan: &Plan,
-    server_key: &PublicKey,
-    key: KeyId,
-    name: &str,
-) -> Result<PartyId, StoreError> {
-    let party = match &plan.party {
-        Some(party) => {
-            if plan.replaced.is_some() {
-                // The user's "Trust the new key", now that the server
-                // proved it.
-                store.repin_party(party.id, server_key, now)?;
-            } else if party.pin.is_none() && plan.remember {
-                store.pin_party(party.id, server_key, now)?;
-            }
-            if party.address != plan.address
-                && let Err(error) = store.set_party_address(party.id, &plan.address)
-            {
-                tracing::warn!(%error, "the new address of a party was not recorded");
-            }
-            if !name.is_empty()
-                && party.name != name
-                && let Err(error) = store.set_party_name(party.id, name)
-            {
-                // A name the list cannot hold: the old one stays.
-                tracing::debug!(%error, "the name of a party was not recorded");
-            }
-            party.id
-        }
-        None => {
-            let mut new = NewParty::new(plan.address.clone(), name);
-            new.server_key = plan.remember.then_some(*server_key);
-            match store.add_party(&new, now) {
-                // A name the list cannot hold (empty, too long, a
-                // character it refuses): the address stands in.
-                Err(StoreError::Text { .. }) => {
-                    new.name = plan.address.to_string();
-                    store.add_party(&new, now)?
-                }
-                added => added?,
-            }
-        }
-    };
-    // From here on nothing is worth failing a sign-in for.
-    if let Err(error) = store
-        .record_connected(party, now)
-        .and_then(|()| store.set_key_linked(key, party, now))
-        .and_then(|()| store.record_key_used(key, now))
-    {
-        tracing::warn!(%error, "a sign-in was not recorded in the client database");
-    }
-    Ok(party)
-}
-
-/// Starts the task of an admitted session and adds it to the engine. With
+/// Starts the task of an admitted session and adds it to the engine. The
+/// members of its party are heard as the client database has it. With
 /// `once`, the session signed in with a credential that is good for one
 /// sign-in, and never reconnects.
 fn start(
@@ -549,7 +500,7 @@ fn start(
     mut session: ClientSession,
     server_key: PublicKey,
     address: PartyAddress,
-    party: PartyId,
+    (party, members): (PartyId, BTreeMap<u64, MemberAudio>),
     once: bool,
 ) -> Result<SessionId, ConnectError> {
     // The state a caller reads the moment `connect` returns is the
@@ -561,6 +512,8 @@ fn start(
     // When the engine is full or already has this server, the session is
     // dropped here, which closes its connection with `NORMAL`.
     let (id, task) = shared.register(&server_key, |id| {
+        // Before the session can hear anybody.
+        shared.audio.begin_session(id, party, &members);
         let summary = SessionSummary::new(id, &state);
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE_CAPACITY);
         let (snapshot, snapshots) = watch::channel(Arc::new(state.clone()));

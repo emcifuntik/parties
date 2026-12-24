@@ -8,6 +8,7 @@
 //! | [`real`] | [`real::RealServer`]: the real server (`parties-server`), in process, over a world in a temporary directory |
 //! | [`sound`] | Tones for a virtual microphone, and how much of a tone the virtual speakers played |
 //! | [`voice`] | [`voice::Voice`]: a member with a virtual microphone and speakers in a voice room |
+//! | [`kept`] | [`kept::Installation`]: a client whose database is a file, to start more than once |
 //! | [`greedy`] | [`greedy::greedy_host`]: a video host whose encoder makes more than its target, so that a real server refuses frames of a share |
 //!
 //! [`TestServer`] is the transport's server endpoint and handshake with a script in place of a world: it
@@ -23,6 +24,7 @@
 
 pub mod chat;
 pub mod greedy;
+pub mod kept;
 pub mod query;
 pub mod real;
 pub mod room;
@@ -36,11 +38,11 @@ use std::sync::{Arc, Mutex};
 
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_core::{
-    Change, ChangeStream, Connect, Engine, EngineConfig, HeadlessPlatform, ReconnectPolicy,
-    ServerRef, SessionId, SessionReader, SessionState, Update, VideoHost,
+    Change, ChangeStream, Connect, Engine, EngineConfig, ReconnectPolicy, ServerRef, SessionId,
+    SessionReader, SessionState, Update, VideoHost,
 };
 use parties_identity::handshake::PasswordKey;
-use parties_identity::{Host, JoinLink, PhraseV2, PublicKey, SigningKey};
+use parties_identity::{Host, JoinLink, PublicKey, SigningKey};
 use parties_proto::codes::CloseCode;
 use parties_proto::frame::FrameCodec;
 use parties_proto::stream::StreamType;
@@ -51,10 +53,7 @@ use parties_proto::v2::{
     ServerSettings, Status, StatusCode, event, response,
 };
 use parties_store::settings::VoiceSettings;
-use parties_store::{
-    IdentitySecret, Keystore, MemoryKeystore, NewKey, PartyAddress, Store, Timestamp,
-};
-use parties_transport::handshake::client::ClientInfo;
+use parties_store::{MemoryKeystore, PartyAddress, Store};
 use parties_transport::handshake::server::{Admission, AdmissionRequest, ServerInfo};
 use parties_transport::{
     ClientConfig, Connection, FrameReader, FrameWriter, ReadyFrames, Refusal, ServerConfig,
@@ -618,27 +617,8 @@ impl Client {
                 .set_voice_settings(saved)
                 .expect("the settings are stored");
         }
-        let phrase = PhraseV2::from_entropy(&[seed; 16]).expect("a phrase");
-        let secret = IdentitySecret::from_phrase(phrase);
-        store
-            .add_key(
-                &*keystore,
-                NewKey::Device {
-                    secret: &secret,
-                    label: "This device",
-                },
-                Timestamp::from_unix_millis(1_760_000_000_000),
-            )
-            .expect("the identity is stored");
-        let keystore: Arc<dyn Keystore> = keystore;
-        let mut platform = HeadlessPlatform::new(
-            keystore,
-            ClientInfo {
-                name: "parties-core tests".to_owned(),
-                version: "0".to_owned(),
-                platform: "test".to_owned(),
-            },
-        );
+        kept::add_identity(&mut store, &keystore, seed);
+        let mut platform = kept::platform(keystore);
         if let Some(audio) = audio {
             platform = platform.with_audio(audio);
         }

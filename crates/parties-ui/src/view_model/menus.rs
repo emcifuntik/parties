@@ -21,7 +21,9 @@
 //!
 //! The scrim under a dialog or under a picture is the one thing whose own
 //! answer waits: a press on it closes the topmost thing that is open, as
-//! Escape does, and with a menu open that is the menu.
+//! Escape does, and with a menu open that is the menu. The list of the chat
+//! and the card lie under the viewer of a picture: no press closes them
+//! while it is open.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -74,12 +76,7 @@ impl ShellModel {
         if !on_list {
             self.close_chat_drawer();
         }
-        if self
-            .card_user_now()
-            .is_some_and(|user| toggles != Some(user))
-        {
-            self.dispatch(Command::CloseMenus);
-        }
+        self.close_card(toggles);
     }
 
     /// A press on the title bar, which lies over everything but a menu.
@@ -91,9 +88,7 @@ impl ShellModel {
         }
         self.close_popups();
         self.close_chat_drawer();
-        if self.card_user_now().is_some() {
-            self.dispatch(Command::CloseMenus);
-        }
+        self.close_card(None);
     }
 
     /// The same for a control of the title bar, whose press starts no drag
@@ -154,11 +149,22 @@ impl ShellModel {
         }
     }
 
-    /// Closes the list that hangs from the header of the chat.
+    /// Closes the list that hangs from the header of the chat, unless a
+    /// picture in the viewer lies over it.
     pub(crate) fn close_chat_drawer(&self) {
         let chat = &self.inner.signals.chat;
-        if chat.with_untracked(|chat| chat.drawer.is_some()) {
+        let open = chat.with_untracked(|chat| chat.drawer.is_some());
+        if open && !self.inner.chat_pictures.viewer_open_untracked() {
             self.dispatch(Command::CloseChatDrawer);
+        }
+    }
+
+    /// Closes the card of a member, unless it is that of `toggled`, whose
+    /// row was pressed, or a picture in the viewer lies over it.
+    fn close_card(&self, toggled: Option<UserId>) {
+        let open = self.card_user_now();
+        if open.is_some() && open != toggled && !self.inner.chat_pictures.viewer_open_untracked() {
+            self.dispatch(Command::CloseMenus);
         }
     }
 

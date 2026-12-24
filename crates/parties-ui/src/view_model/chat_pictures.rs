@@ -139,7 +139,7 @@ impl ChatPictures {
             .filter(|_| self.menu_open.get_untracked());
     }
 
-    fn viewer_open_untracked(&self) -> bool {
+    pub(super) fn viewer_open_untracked(&self) -> bool {
         self.viewer.with_untracked(Option::is_some)
     }
 

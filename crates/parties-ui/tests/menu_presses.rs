@@ -9,7 +9,7 @@ use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
     fixtures::{self, CHANNEL_OFF_TOPIC, Pictures},
-    model::{CenterView, Popup, SettingsPage, ShellState, UserId, View, VoiceBlockMenu},
+    model::{CenterView, Layer, Popup, SettingsPage, ShellState, UserId, View, VoiceBlockMenu},
 };
 
 fn state(shell: &Harness) -> ShellState {
@@ -375,6 +375,53 @@ fn a_press_on_the_scrim_closes_a_list_before_the_dialog() {
     assert!(state(&shell).share.is_some(), "the dialog stays");
     on_scrim(&mut shell);
     assert!(state(&shell).share.is_none(), "with nothing open it leaves");
+}
+
+/// The viewer of a picture lies over the list of the chat and the card, and
+/// is part of the view: what is under it waits until it is gone.
+#[test]
+fn a_press_in_the_viewer_closes_nothing_under_it() {
+    let picture = Command::OpenPicture(fixtures::ATTACHMENT_SCOREBOARD);
+    let under_viewer = |command: Command| {
+        let mut shell = Harness::new();
+        shell.model.dispatch(picture.clone());
+        shell.model.dispatch(command.clone());
+        shell.pass();
+        let layers = state(&shell).layers();
+        assert_eq!(layers.len(), 2, "{command:?}: {layers:?}");
+        assert_eq!(layers[0], Layer::PictureViewer);
+        (shell, layers[1])
+    };
+    for command in [
+        Command::TogglePinned,
+        Command::ToggleSearch,
+        Command::ToggleProfileCard(UserId(3)),
+    ] {
+        for (place, along) in [("viewer-scrim", 0.01), ("viewer-close", 0.5)] {
+            let (mut shell, under) = under_viewer(command.clone());
+            shell.press(place, along, MouseButton::Left);
+            assert_eq!(state(&shell).layers(), [under], "{place}");
+            // With the viewer gone a press beside it closes it as ever.
+            shell.press("message-4", 0.1, MouseButton::Left);
+            assert!(nothing_open(&shell), "{under:?}");
+        }
+        for (place, button) in [
+            ("viewer-picture", MouseButton::Left),
+            ("viewer-bar", MouseButton::Left),
+            ("viewer-bar", MouseButton::Right),
+            ("title-bar", MouseButton::Left),
+        ] {
+            let (mut shell, under) = under_viewer(command.clone());
+            shell.press(place, 0.7, button);
+            let expected = [Layer::PictureViewer, under];
+            assert_eq!(state(&shell).layers(), expected, "{place} {button:?}");
+        }
+    }
+    // The menu of the picture opens over both.
+    let (mut shell, under) = under_viewer(Command::TogglePinned);
+    shell.right_click("viewer-picture");
+    let menu = Layer::Popup(Popup::PictureMenu);
+    assert_eq!(state(&shell).layers(), [menu, Layer::PictureViewer, under]);
 }
 
 #[test]

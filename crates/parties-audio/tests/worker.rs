@@ -86,10 +86,8 @@ fn header(track: TrackId, seq: u16) -> AudioHeader {
 }
 
 fn incoming(track: TrackId, packet: &Packet) -> IncomingPacket {
-    IncomingPacket {
-        kind: MixKind::Voice,
-        packet: AudioPacket::new(header(track, packet.seq), &packet.bytes).expect("a packet"),
-    }
+    let packet = AudioPacket::new(header(track, packet.seq), &packet.bytes).expect("a packet");
+    IncomingPacket::new(MixKind::Voice, packet)
 }
 
 fn drain_events(handles: &mut WorkerHandles) -> Vec<WorkerEvent> {
@@ -862,10 +860,7 @@ fn the_worker_says_which_moment_of_a_stream_is_heard() {
     for packet in &packets {
         handles
             .incoming
-            .push(IncomingPacket {
-                kind: MixKind::Stream,
-                packet: *packet,
-            })
+            .push(IncomingPacket::new(MixKind::Stream, *packet))
             .expect("room for a packet");
         run_for(
             &backend,
@@ -1025,10 +1020,7 @@ fn a_stream_heard_again_after_a_pause_has_nothing_from_before_it() {
                           packet: &AudioPacket| {
             handles
                 .incoming
-                .push(IncomingPacket {
-                    kind: MixKind::Stream,
-                    packet: *packet,
-                })
+                .push(IncomingPacket::new(MixKind::Stream, *packet))
                 .expect("room for a packet");
             run_for(&backend, core, handles, &mut sent, now_us, 20, 48_000);
         };
@@ -1092,10 +1084,7 @@ fn a_stream_heard_again_after_a_pause_has_nothing_from_before_it() {
         for packet in &packets[BEFORE + PAUSE..] {
             handles
                 .incoming
-                .push(IncomingPacket {
-                    kind: MixKind::Stream,
-                    packet: *packet,
-                })
+                .push(IncomingPacket::new(MixKind::Stream, *packet))
                 .expect("room for a packet");
             for _ in 0..10 {
                 run_for(
