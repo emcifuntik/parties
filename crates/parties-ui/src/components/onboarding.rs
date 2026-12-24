@@ -155,8 +155,6 @@ fn centred(tokens: &Tokens, step: impl Into<Element>, room: f32) -> Element {
             .padding_vertical(SCROLL_MARGIN)
             .align_items(Alignment::Center)
             .justify(Justify::Center)
-            // The shadow of the card reaches past the row.
-            .overflow_visible()
             .child(step),
     )
     .scrollbar(scrollbar(tokens))

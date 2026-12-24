@@ -1723,40 +1723,34 @@ fn the_voice_room_fills_the_middle_panel_with_tiles() {
     // No text channel is marked while the room is in view.
     assert!(!shell.has_class("channel-2", "selected-channel"));
 
-    // Three columns, 12 px apart, 16 px inside the panel; two equal rows.
-    let (speaker_x, speaker_y, column, row) = shell.bounds("stage-person-2");
-    assert_eq!((speaker_x, speaker_y), (304.0, 120.0));
-    assert!(close(column, (832.0 - 24.0) / 3.0), "column {column}");
-    assert!(close(row, (836.0 - 52.0 - 32.0 - 12.0) / 2.0), "row {row}");
-    assert!(shell.has_class("stage-person-2", "speaking"));
-    // The stream takes two columns next to the speaker and stands in for
-    // its owner, who has no tile.
+    // Three columns, 12 px apart, 16 px inside the panel; the row of the
+    // stream has half of its height, the people are 285 px high in theirs.
+    let (column, share) = ((832.0 - 24.0) / 3.0, (752.0 - 12.0) / 2.0);
+    let (left, top, row) = (304.0, 162.5, 285.0);
+    // The stream comes first: it takes two columns and stands in for its
+    // owner, who has no tile.
     let (x, y, width, height) = shell.bounds("stage-stream-4");
     assert!(
         all_close(
             &[x, y, width, height],
-            &[
-                speaker_x + column + 12.0,
-                speaker_y,
-                2.0 * column + 12.0,
-                row
-            ]
+            &[left, top, 2.0 * column + 12.0, share]
         ),
         "the stream tile is at {x}, {y}, {width} x {height}"
     );
     assert!(!shell.exists("stage-person-4"));
-    // The others stand under them, in the order of the room.
-    let mut x = speaker_x;
-    for user in [1, 3, 5] {
-        let (tile_x, tile_y, tile_width, _) = shell.bounds(&format!("stage-person-{user}"));
+    assert!(shell.has_class("stage-person-2", "speaking"));
+    // The others stand after it, in the order of the room.
+    for (place, user) in (2..).zip([1, 2, 3, 5]) {
+        let at = |place: i32| left + (place % 3) as f32 * (column + 12.0);
+        let below = [(share - row) / 2.0, share + 12.0][place as usize / 3];
+        let (x, y, width, height) = shell.bounds(&format!("stage-person-{user}"));
         assert!(
             all_close(
-                &[tile_x, tile_y, tile_width],
-                &[x, speaker_y + row + 12.0, column]
+                &[x, y, width, height],
+                &[at(place), top + below, column, row]
             ),
-            "the tile of {user} is at {tile_x}, {tile_y}, {tile_width} wide"
+            "the tile of {user} is at {x}, {y}, {width} x {height}"
         );
-        x += column + 12.0;
     }
 }
 
@@ -1827,10 +1821,10 @@ fn a_watched_stream_fills_the_panel_above_a_strip_of_people() {
     // The stream, then 12 px, then a strip of 116 px, 16 px inside the panel.
     assert_eq!(shell.bounds("stream-view"), (304.0, 120.0, 1108.0, 624.0));
     assert_eq!(shell.text("stream-view-owner"), "ivan");
-    // Everyone but the one who shares, the speaker first, in four equal
-    // tiles.
+    // Everyone but the one who shares, in the order of the room, in four
+    // equal tiles.
     let mut x = 304.0;
-    for user in [2, 1, 3, 5] {
+    for user in [1, 2, 3, 5] {
         let (tile_x, tile_y, width, height) = shell.bounds(&format!("strip-person-{user}"));
         assert_eq!((tile_x, tile_y, width, height), (x, 756.0, 268.0, 116.0));
         x += 268.0 + 12.0;

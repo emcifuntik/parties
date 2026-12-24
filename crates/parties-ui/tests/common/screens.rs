@@ -154,6 +154,15 @@ pub fn screens() -> Vec<Screen> {
         screen("share", fixtures::glass_share(&none)),
         screen("camera menu", fixtures::glass_camera_menu(&none)),
         screen("music menu", fixtures::glass_music_menu(&none)),
+        screen("music in the rooms", fixtures::glass_music(&none)),
+        screen("a room of one", fixtures::glass_people(&none, 1, false)),
+        screen("a room of twelve", fixtures::glass_people(&none, 12, true)),
+        screen("a room of forty", fixtures::glass_people(&none, 40, false)),
+        opened(
+            "profile card with music",
+            fixtures::glass_music(&none),
+            [Command::ToggleProfileCard(UserId(2))],
+        ),
         screen("crop", fixtures::glass_crop(&none)),
         screen(
             "share diagnostics",

@@ -10,14 +10,14 @@
 //! The tile of music has nothing to watch, so it has no "Watch" and no way
 //! to the whole screen. In their place stands what can be done about
 //! sound: the user's own music is stopped there, and the music of
-//! somebody else is turned down, turned up or muted, for this user alone
+//! somebody else has the slider of its volume and a mute, for this user alone
 //! and apart from the voice of who shares it.
 //!
 //! `size` and `content` give the dialog layer what it needs; `tile` is the
 //! tile of the voice room.
 
 use lurq::{
-    components::{Button, Column, Row, ScrollVertical, Spacer, Stack, TextOverflow},
+    components::{Button, Column, Row, ScrollVertical, Spacer, Stack, Text, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
     node::Element,
 };
@@ -28,16 +28,17 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     party_settings::{plain_button, primary_button},
+    slider::slider_telling,
     surface::{FILL, scrollbar, sentence, surfaced},
 };
 use crate::{
     commands::Command,
-    model::{MusicChoice, MusicHeard, MusicMenu, RoomMember, RoomStream, StreamSource},
+    model::{MusicChoice, MusicHeard, MusicMenu, RoomMember, RoomStream, StreamSource, UserId},
     msg,
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
-        typography::{paragraph, text},
+        typography::{figures, fixed, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -58,10 +59,16 @@ const LEFT_OUT_LINE: f32 = 4.0 + 18.0;
 /// the smallest window is too narrow to hold both in one.
 const TILE_OWNER_LINE: f32 = 44.0;
 const TILE_CONTROLS_LINE: f32 = 40.0;
-/// A button of the footer of a tile, and the place of the volume between
-/// two of them.
-const TILE_BUTTON: f32 = 28.0;
-const TILE_VOLUME: f32 = 42.0;
+/// The least the place of the picture is high: the note and "Live" are whole
+/// in it.
+const TILE_PICTURE_LEAST: f32 = 46.0;
+/// A button of the footer of a tile, and the place of the volume behind
+/// its slider: at least as wide as "200%", so that the slider keeps its width while
+/// it is moved.
+pub(super) const TILE_BUTTON: f32 = 28.0;
+const TILE_VOLUME: f32 = 38.0;
+/// Between the mute, the slider and the volume.
+pub(super) const SOUND_GAP: f32 = 10.0;
 
 /// The height of the list: as many rows as there are, up to
 /// [`MusicMenu::VISIBLE_ROWS`]; beyond that it scrolls.
@@ -269,20 +276,47 @@ pub(crate) fn content(tokens: &Tokens, model: &ShellModel, menu: &MusicMenu) -> 
     column.child(Spacer::new().height(20.0)).child(buttons)
 }
 
-/// "100%": how loud the music of somebody else is for the user.
-fn volume_text(heard: &MusicHeard) -> String {
-    format!("{}%", heard.volume)
+/// How loud the music of somebody else is for the user: "100%", fainter
+/// while they do not hear it.
+pub(super) fn volume_value(tokens: &Tokens, heard: &MusicHeard) -> Text {
+    figures(fixed(
+        TextRole::Caption,
+        if heard.muted {
+            tokens.text_faint
+        } else {
+            tokens.text_muted
+        },
+        &msg::common_percent(heard.volume),
+    ))
 }
 
-/// A square button of the footer of a tile.
-fn tile_button(
+/// The slider of the volume of the music of `owner`: the same on the tile
+/// of the music and on the card of who shares it.
+pub(super) fn volume_slider(tokens: &Tokens, model: &ShellModel, id: &str, owner: UserId) -> Row {
+    let sent = model.clone();
+    slider_telling(
+        tokens,
+        (id, msg::control_music_volume()),
+        model.music_volume_signal(owner),
+        (0, MusicHeard::VOLUME_MAX),
+        move |volume| sent.dispatch(Command::SetMusicVolume(owner, volume)),
+    )
+}
+
+/// The speaker that mutes the music for the user and brings it back, as
+/// the one of the bar of a watched stream does for its sound.
+pub(super) fn mute_button(
     tokens: &Tokens,
-    id: String,
-    glyph: Icon,
-    command: Command,
     model: &ShellModel,
-) -> Button {
-    surfaced!(
+    id: &str,
+    heard: &MusicHeard,
+) -> Element {
+    let glyph = if heard.muted {
+        Icon::SpeakerOff
+    } else {
+        Icon::Speaker
+    };
+    let mute = surfaced!(
         icon_button(
             tokens,
             glyph,
@@ -293,12 +327,14 @@ fn tile_button(
             tokens.control_hover.fill,
         )
         .id(id)
-        .on_click(model.command(command)),
+        .on_click(model.command(Command::SetMusicMuted(heard.owner, !heard.muted))),
         Surface {
             radius: RADIUS_CONTROL,
             ..tokens.control
         }
     )
+    .switched(heard.muted);
+    if heard.muted { mute.class("on") } else { mute }.named(msg::control_mute_music())
 }
 
 /// What the footer of the tile offers: "Stop" for the user's own music,
@@ -315,7 +351,7 @@ fn tile_controls(
         .width(FILL)
         .height(TILE_CONTROLS_LINE)
         .padding_horizontal(12.0)
-        .spacing(6.0)
+        .spacing(SOUND_GAP)
         .align_items(Alignment::Start);
     if own {
         return controls.child(
@@ -325,69 +361,34 @@ fn tile_controls(
         );
     }
     let heard = model.music_heard(stream.owner);
-    // The speaker mutes the music for the user and brings it back, as the
-    // one of the bar of a watched stream does for its sound.
-    let mute = tile_button(
-        tokens,
-        format!("{id}-mute"),
-        if heard.muted {
-            Icon::SpeakerOff
-        } else {
-            Icon::Speaker
-        },
-        Command::SetMusicMuted(stream.owner, !heard.muted),
-        model,
-    );
     controls
+        .child(mute_button(tokens, model, &format!("{id}-mute"), &heard))
         .child(
-            tile_button(
-                tokens,
-                format!("{id}-quieter"),
-                Icon::Minus,
-                Command::SetMusicVolume(stream.owner, heard.stepped(false)),
-                model,
-            )
-            .named(msg::control_quieter()),
+            Row::new()
+                .flex(1.0)
+                .height(TILE_BUTTON)
+                .align_items(Alignment::Center)
+                .child(volume_slider(
+                    tokens,
+                    model,
+                    &format!("{id}-music-volume"),
+                    stream.owner,
+                )),
         )
         .child(
             Row::new()
-                .size(TILE_VOLUME, TILE_BUTTON)
+                .min_width(TILE_VOLUME)
+                .height(TILE_BUTTON)
                 .align_items(Alignment::Center)
-                .justify(Justify::Center)
-                .child(
-                    text(
-                        TextRole::Code,
-                        if heard.muted {
-                            tokens.text_muted
-                        } else {
-                            tokens.text_secondary
-                        },
-                        &volume_text(&heard),
-                    )
-                    .id(format!("{id}-volume")),
-                ),
-        )
-        .child(
-            tile_button(
-                tokens,
-                format!("{id}-louder"),
-                Icon::Plus,
-                Command::SetMusicVolume(stream.owner, heard.stepped(true)),
-                model,
-            )
-            .named(msg::control_louder()),
-        )
-        .child(
-            if heard.muted { mute.class("on") } else { mute }
-                .switched(heard.muted)
-                .named(msg::control_mute_music()),
+                .justify(Justify::End)
+                .child(volume_value(tokens, &heard).id(format!("{id}-volume"))),
         )
 }
 
 /// The tile of music somebody shares into the room: a note where a stream
 /// has its picture, and under it who shares it and what can be done about
 /// its sound. `id` is the id of the tile; `own` says that the music is the
-/// user's.
+/// user's. A tile too low for the note (`height`) is the lines alone.
 pub(crate) fn tile(
     tokens: &Tokens,
     model: &ShellModel,
@@ -395,6 +396,7 @@ pub(crate) fn tile(
     stream: &RoomStream,
     owner: &RoomMember,
     own: bool,
+    height: f32,
 ) -> Column {
     let muted = !own && model.music_heard(stream.owner).muted;
     let live = Surface {
@@ -474,13 +476,16 @@ pub(crate) fn tile(
         .width(FILL)
         .child(owner_line)
         .child(tile_controls(tokens, model, id, stream, own));
-    surfaced!(
-        Column::new().id(id).clip(),
+    let tile = surfaced!(
+        Column::new().id(id).clip().justify(Justify::Center),
         Surface {
             radius: RADIUS_MENU,
             ..tokens.block
         }
-    )
-    .child(picture)
-    .child(footer)
+    );
+    if height < TILE_PICTURE_LEAST + TILE_OWNER_LINE + TILE_CONTROLS_LINE {
+        tile.child(footer)
+    } else {
+        tile.child(picture).child(footer)
+    }
 }

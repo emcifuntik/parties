@@ -1640,8 +1640,20 @@ decoded. They hold for the session and are not kept between runs.
 **In the room.** Music has a tile without a picture on both sides: "Live"
 and a note where a stream has its picture, the name of who shares it and
 "Sharing music". It has no "Watch" and no way to the whole screen. The
-user's own tile has "Stop"; the tile of somebody else has the volume in
-steps of 10 % and a speaker that mutes it for this user.
+user's own tile has "Stop"; the tile of somebody else has a speaker that
+mutes it for this user, the slider of its volume and the percent. The card
+of the member has the same slider and the same mute while they share music
+into the room the user is in. The two are views of one value
+(`ShellModel::music_volume_signal`): what one is set to the other shows.
+Under every voice room of the left panel, also one the user is not in (the
+party tells the tracks of each room a member can see), whoever shares music
+has a note beside the mark of what they do: speaking, muted, deafened or
+sharing a screen. Neither takes the place of the other.
+
+One slider sets every number in the window that is set by hand
+(`components::slider`): the volumes of a member, of music, of the output,
+of the sounds and of a watched stream, the sensitivity, the bitrate and the
+zoom of a picture.
 
 The log says at INFO what was asked of the capture (the scope, the
 backend: "WASAPI process loopback" on Windows, whether it started, how
@@ -1836,6 +1848,26 @@ panel, where a click watches a stream and the header says what is live), with th
 (the stream over the panel, its diagnostics card and bar of controls, the
 people in a strip under it; on fixture data the picture is a still, and fed
 by the engine it is the live picture of the stream, section 6.4).
+The tiles of the room are the streams first and then the people, in the
+order the room has them in the left panel; the strip has the people in the
+same order (`VoiceRoom::people_without` is the one home of it). Nobody
+moves because somebody speaks: the tile of who does is lit, and that is
+all. Both grids share their rows (`components::stage_grid`): a row is at
+most 285 px high, but for the row of the one screen or camera of a room,
+which has its whole share of the stage for the picture while the people
+beside it keep their height in its middle; the grid stands in the middle of the stage in both
+directions, a low row has a smaller picture of the person, and a room with
+more people than fit scrolls. The line under the name has a place of one
+height on all the tiles of a room, and what the hint how to rename oneself
+needs besides hangs under it: the pictures and the names of a row are level,
+and stay where they are when somebody speaks. A row of people whose
+second line is empty (online and in no room, or offline since nobody knows
+when) has no second line, and the name is level with the middle of the
+picture (`typography::if_any`).
+The three panels and the cards of the pages lie on the backdrop beside each
+other and throw no shadow: it ended in hard edges at the corners of the
+panel next to it (the owner's decision of 2026-12-23). What floats over
+content does: menus, dialogs, notices, the small picture of a camera.
 Somebody in no party sees a card in place of the list that says what a
 party is, with that button on it; "Add a party" and the count of who is
 online are left out then (the owner's decision of 2026-12-22). Home's "Join with a code" opens the "Join a party" dialog over a scrim,
@@ -1887,10 +1919,24 @@ screen" before anything goes out: screens, windows and cameras in tabs, the
 source to share, and how (resolution, frame rate, codec and whose sound);
 the same row stops a share that is live. A double click on the user's own name in the channel list turns it
 into a field (Enter saves, Escape keeps the old name): the new name is
-theirs in that party only. A click on a member of the
-members panel opens their card next to the panel: who they are in the party,
-their volume for the user and "Mute for me" (kept per member), and for a
-moderator server mute, kick and ban. The card is a layer of the shell and not
+theirs in that party only. Their name on their own tile does the same. A
+rename that a key began (Enter or F2) gives the keyboard back to the name it
+was begun on, with its ring; after one that the mouse began nothing has the
+keyboard, and no ring shows (`room_members::OwnRename`). The card of a member
+opens with the right button from every place the window draws one: a row
+under a voice room, a row of the members panel, a tile of the room or of the
+strip under a watched stream. On the rows of others the left button opens it
+as well; on the user's own row under a room that one renames. The menu key
+opens it on the rows of both panels. The tiles of others are no stops of the
+keyboard: whoever has a tile has a row under the room in the left panel,
+which is the way to their card without the mouse. The card
+stands beside what it was opened from and level with it, and is moved as far
+as it takes to lie wholly inside the window (`components::card_place`). It
+says who they are in the party, and holds their volume for the user and
+"Mute for me" (kept per member), the volume and the mute of their music
+while they share some (section 5.7), and for a moderator the server mute
+over the whole width with kick and ban under it in two equal halves; what
+the user may not do is left out and leaves no hole. The card is a layer of the shell and not
 a lurq popup: a picture inside a popup was not drawn (lurq 0.61; seen once,
 not investigated, to be reported upstream). A reconnect is announced by
 a banner under the title bar, and short notices ("Join code copied") stand
@@ -2088,6 +2134,14 @@ Inter covers Latin with its accents, Cyrillic and Greek. Geist Mono has no
 Greek, and nothing that is drawn in it is written in Greek. A script the
 family lacks (Chinese, Japanese, Korean) and emoji fall back to the
 system's face for it.
+
+A number that changes where it stands (the latency, the percent of a
+slider, a time that runs down) is drawn with the figures of Inter that are
+all of one width, its feature `tnum`: `typography::figures` puts it on a
+line, and nothing else asks a font for a feature. The place of the latency
+holds three figures, so the mark beside it stands still between 9 and
+120 ms. Geist Mono is not used for these: it is for codes.
+`tests/figures.rs` measures that lurq applies the feature.
 
 `tests/typography.rs` measures every role in Latin and in Cyrillic
 against the widths of the letters in the two files, at each of the four
@@ -3150,7 +3204,8 @@ sheet (`sheet.png`, a bar under each frame says how far it is).
 `--reduce-motion` starts with the switch on. A recording that the window
 never draws a frame for ends with an error after 45 seconds.
 
-**Four rules the toolkit sets, found the hard way (2026-12-20).**
+**Five rules the toolkit sets, found the hard way (2026-12-20; the fifth
+2026-12-23).**
 
 1. *An element that changes its id is a new element.* lurq carries an
    element from one render to the next only when its key **and** its id
@@ -3195,6 +3250,15 @@ never draws a frame for ends with an error after 45 seconds.
    view around it leaves, too. The rule for components: an exit that
    changes a size begins with a fade that is longer than the way out of a
    view (140 ms) and changes the size after it.
+5. *A component without a key is known by its turn.* `ctx.mount` matches
+   the components of a render with those of the last one by the order they
+   are mounted in. The shell mounts the members panel before the title
+   bar, the profile card, the notices and the dialogs, so with the panel
+   gone or back each of them had another turn, was made anew, and played
+   its way in once more: the item of the switcher and the name in it faded
+   in again. The shell mounts them with `mount_keyed` now. The rule for
+   components: what is mounted after something that comes and goes has a
+   key.
 
 **The window opens complete.** A keyframe animation plays from the moment
 its element is mounted, and at the start everything is mounted at once:
@@ -3354,7 +3418,7 @@ stop without a name.
 | Anywhere | Tab, Shift+Tab | To the next or the previous control, in the order the window is read. A list, a menu, the tabs of a page and a set of choices are one stop |
 | | Enter, Space | Press the control |
 | | Escape | Closes the topmost thing that is open, one at a time, and gives the keyboard back to what opened it |
-| | Menu key, Shift+F10 | The menu of a voice room, a text channel, a message or a picture |
+| | Menu key, Shift+F10 | The menu of a voice room, a text channel, a message or a picture; the card of a member |
 | A list, tabs, choices | Arrows | To the next or the previous |
 | | Home, End, Page Up, Page Down | To the ends, or a page on |
 | Rows with several controls (parties, messages, channels of the settings, emoji) | Up, Down | To the row above or below, at the same place in it |

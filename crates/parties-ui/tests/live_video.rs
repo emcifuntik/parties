@@ -518,9 +518,9 @@ async fn with_a_pump_the_pictures_are_given_on_the_callers_thread() {
     server.shutdown().await;
 }
 
-/// A screen higher than the roles of a new server allow (1440 pixels),
+/// A screen higher than the roles of a new server allow (2160 pixels),
 /// and narrow, so that the software encoder of a debug build keeps up.
-const TALL: (u32, u32) = (128, 1600);
+const TALL: (u32, u32) = (128, 2400);
 
 /// One test pattern in place of the screens of a machine: a tall one.
 struct TallPattern;
@@ -589,11 +589,11 @@ async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
     assert_eq!(dialog.tab, ShareKind::Screen);
     assert_eq!(
         dialog.chosen().map(|source| source.detail.as_str()),
-        Some("128 \u{d7} 1600, 30 fps")
+        Some("128 \u{d7} 2400, 30 fps")
     );
 
-    // The pattern is 1600 pixels high and the roles of a new server allow
-    // 1440: the share goes out scaled, and its tile says so. Nobody opened
+    // The pattern is 2400 pixels high and the roles of a new server allow
+    // 2160: the share goes out scaled, and its tile says so. Nobody opened
     // the diagnostics: the note comes without them.
     let state = jonas
         .until("what holds the share, on its tile", |state| {
@@ -602,7 +602,7 @@ async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
         .await;
     assert_eq!(state.stream_view, None);
     let stream = stream_of(&state, me, StreamSource::Screen).expect("the share");
-    assert_eq!(stream.note, "Sent at 1440p: the limit of your roles");
+    assert_eq!(stream.note, "Sent at 2160p: the limit of your roles");
     // The share has its sound, and its tile says so to both.
     jonas
         .until("the sound of the share", |state| {
@@ -610,7 +610,7 @@ async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
         })
         .await;
     assert!(
-        stream.quality.starts_with("1440p"),
+        stream.quality.starts_with("2160p"),
         "announced as {}",
         stream.quality
     );
@@ -618,7 +618,7 @@ async fn a_share_higher_than_the_roles_allow_says_so_on_its_tile() {
     let seen = mila
         .until("the stream of Jonas", |state| {
             stream_of(state, me, StreamSource::Screen)
-                .is_some_and(|stream| stream.quality.starts_with("1440p"))
+                .is_some_and(|stream| stream.quality.starts_with("2160p"))
         })
         .await;
     assert_eq!(

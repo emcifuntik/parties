@@ -10,6 +10,7 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
+    card_place::OpensCard,
     control::{Grouped, Said, control, still},
     icon::{Icon, icon},
     surface::{FILL, scrollbar, surfaced},
@@ -24,9 +25,9 @@ use crate::{
         metrics::PANEL_PADDING,
         motion::ListRow,
         tokens::RADIUS_CONTROL,
-        typography::{paragraph, text, text_input},
+        typography::{if_any, paragraph, text, text_input},
     },
-    view_model::ShellModel,
+    view_model::{CardSide, ShellModel},
 };
 
 /// Height of a member row.
@@ -180,6 +181,7 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         .rounded(RADIUS_CONTROL)
         .hover_fill(hover)
         .on_click(model.command(Command::ToggleProfileCard(member.user)))
+        .opens_card(model, member.user, CardSide::MembersPanel)
         .child(avatar(tokens, &member.avatar, look))
         .child(
             Column::new()
@@ -187,7 +189,10 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
                 .child(text(TextRole::Label, name_color, &member.name))
                 // "Last seen" takes a second line in a language that says
                 // it with more letters.
-                .child(paragraph(TextRole::Caption, status_color, &member.status).max_lines(2)),
+                .with_children(
+                    if_any(paragraph, TextRole::Caption, status_color, &member.status)
+                        .map(|status| status.max_lines(2)),
+                ),
         );
     if member.speaking {
         row = row.class("speaking");

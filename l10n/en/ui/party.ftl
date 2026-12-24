@@ -52,6 +52,11 @@ member-joined-with = Joined with
 member-muted-for-me = Muted for me
 member-mute-for-me = Mute for me
 member-volume = Volume for you
+
+# On the card of a member who shares music: how loud their music is, apart
+# from their voice. Beside it stands the percent.
+member-music-volume = Music volume
+
 member-unmute = Unmute
 member-server-mute = Server mute
 member-kick = Kick

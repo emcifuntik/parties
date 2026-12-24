@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use self::admin::AdminCore;
 use super::{
     FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, crop_of, hardware_key_wait,
-    music_menu, other_chat, passkey_links, sample_picture, share_picker,
+    music::music_menu, other_chat, passkey_links, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},

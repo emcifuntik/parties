@@ -8,13 +8,17 @@
 pub mod app;
 mod core;
 pub mod diagnostics;
+mod music;
 mod party_admin;
+mod people;
 
 use std::path::{Path, PathBuf};
 
 pub use self::{
     core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
+    music::{glass_music, glass_music_menu},
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
+    people::{glass_people, glass_quiet_members},
 };
 use crate::msg;
 use crate::{
@@ -24,14 +28,13 @@ use crate::{
         FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode,
         JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState,
         KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message,
-        MessageId, MusicChoice, MusicMenu, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
-        PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartySettingsPage, PartyTab,
-        Picture, PictureCrop, Presence, Profile, Reaction, Reconnecting, ReplyReference,
-        RestoreIdentity, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
-        SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
-        StreamSource, StreamStats, StreamView, Streams, Switcher, SystemLine, SystemPart,
-        TextChannel, Toast, ToastKind, Transfer, TrustDialog, TrustKind, UserId, VideoSettings,
-        View, VoiceRoom, VoiceSettings,
+        MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
+        PartyLinkLine, PartyName, PartySettingsPage, PartyTab, Picture, PictureCrop, Presence,
+        Profile, Reaction, Reconnecting, ReplyReference, RestoreIdentity, RoomActivity, RoomId,
+        RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind,
+        SharePicker, ShareSource, ShellState, StorageSettings, StreamSource, StreamStats,
+        StreamView, Streams, Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind,
+        Transfer, TrustDialog, TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -790,36 +793,6 @@ pub(crate) fn camera_menu(room: &str, video: &VideoSettings) -> CameraMenu {
         resolution: video.camera_resolution.clone(),
         frame_rate: video.camera_frame_rate.clone(),
     }
-}
-
-/// What plays sound on the fixture's machine, besides the machine itself.
-pub(crate) const MUSIC_APPLICATIONS: [&str; 3] = ["Spotify", "foobar2000", "Firefox"];
-
-/// The music menu on the fixture's applications, for music that goes into
-/// `room`: everything the machine plays is chosen.
-pub(crate) fn music_menu(room: &str) -> MusicMenu {
-    let sources: Vec<MusicChoice> = (1..)
-        .zip(std::iter::once(msg::music_everything()).chain(MUSIC_APPLICATIONS))
-        .map(|(id, name)| MusicChoice {
-            id,
-            name: name.to_owned(),
-            system: id == 1,
-        })
-        .collect();
-    MusicMenu {
-        room: room.to_owned(),
-        sources,
-        looking: false,
-        selected: Some(1),
-    }
-}
-
-/// The music menu of the Glass design: the voice room with "Share music"
-/// over it.
-pub fn glass_music_menu(pictures: &Pictures) -> ShellState {
-    let mut state = glass_room(pictures);
-    state.music_menu = Some(music_menu("General"));
-    state
 }
 
 /// The camera menu of the Glass design: the voice room with "Turn on your
