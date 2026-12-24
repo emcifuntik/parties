@@ -13,6 +13,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use parties_audio::device::virtual_device::VirtualBackend;
+use parties_core::audio::SuppressionState;
 use parties_core::{AudioControl, Playout, SessionDiagnostics, SessionId};
 use parties_testkit::relay::{ImpairedRelay, LinkImpairment};
 use support::room::RoomServer;
@@ -259,4 +260,34 @@ async fn loss_on_the_way_shows_per_track_and_in_the_jitter_buffer() {
         .await;
     let source = playout.source(track).expect("her voice");
     assert!(source.stats.played > source.stats.concealed, "{source:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_playout_says_whether_noise_is_suppressed() {
+    let _alone = ALONE.lock().await;
+    let server = RoomServer::start(1, "Night Shift");
+    let alice = Voice::in_lobby(33, &server.link()).await;
+    alice.talk();
+    // `in_lobby` switched it off.
+    assert_eq!(alice.audio.playout().suppression, SuppressionState::Off);
+
+    let suppress = |on| {
+        alice
+            .audio
+            .update_settings(|settings| settings.noise_suppression = on);
+    };
+    suppress(true);
+    // Its network is read first; a machine under load may be too slow for it.
+    alice
+        .played_when(|playout| {
+            matches!(
+                playout.suppression,
+                SuppressionState::Working | SuppressionState::TooSlow
+            )
+        })
+        .await;
+    suppress(false);
+    alice
+        .played_when(|playout| playout.suppression == SuppressionState::Off)
+        .await;
 }

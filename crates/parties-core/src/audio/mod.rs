@@ -69,19 +69,22 @@
 //! (`parties_store::settings::VoiceSettings`). The service starts from it
 //! and writes back what a caller changes: the two devices (by name), the
 //! input mode, the sensitivity, noise suppression, echo cancellation,
-//! automatic gain and the output volume.
-//! The input volume, the volumes of members and the local mutes have no
-//! row yet: keeping those is the caller's business. The row is the
-//! service's to write: what another caller writes into it is read at the
-//! next start, and may be written over before that.
+//! automatic gain and the output volume. The input volume, the volumes of
+//! members and the local mutes have no row yet: keeping those is the caller's
+//! business. The row is the service's to write: what another caller writes
+//! into it is read at the next start, and may be written over before that.
 
 pub mod host;
+mod io;
+mod losses;
+mod playout;
 pub(crate) mod service;
 mod thread;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+pub use parties_audio::denoise::SuppressionState;
 pub use parties_audio::device::{DeviceChoice, DeviceError, DeviceId, DeviceInfo, Direction};
 pub use parties_audio::diagnostics::{DeviceDropouts, Dropouts, SourceDiagnostics};
 use parties_store::settings::{SENSITIVITY_RANGE, VOLUME_RANGE, VoiceSettings};
@@ -89,6 +92,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 
 pub use self::host::{AudioHost, AudioHostFactory};
+pub use self::playout::{PlayedSource, Playout};
 use self::service::Wish;
 use crate::engine::{SessionId, Shared};
 use crate::limits::SETTINGS_PERSIST_DELAY;
@@ -352,57 +356,6 @@ pub struct AudioLevels {
     pub input: f32,
     /// Whether the input gate is open: the microphone would be sent now.
     pub gate_open: bool,
-}
-
-/// One source of the playback chain as a diagnostics view shows it: a
-/// member's voice, or the sound of a stream the user watches.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PlayedSource {
-    /// The track of the source.
-    pub track_id: u32,
-    /// The member it belongs to, in the session that has the microphone;
-    /// `None` when the room no longer lists the track.
-    pub user_id: Option<u64>,
-    /// Whether it is the sound of a stream; a voice otherwise.
-    pub stream: bool,
-    /// What its jitter buffer did since the source was made: frames
-    /// played, rebuilt and concealed, packets that came too late, and how
-    /// deep the buffer is right now.
-    pub stats: SourceDiagnostics,
-}
-
-/// What the jitter buffers of the playback chain did, as the audio worker
-/// last copied it ([`AudioControl::playout`]).
-///
-/// The worker copies it four times a second, and only while a diagnostics
-/// view is on show
-/// ([`DiagnosticsControl::set_on_show`](crate::DiagnosticsControl::set_on_show));
-/// otherwise this is what it copied last, or empty.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Playout {
-    /// The session whose room is played: the one that has the microphone.
-    pub session: Option<SessionId>,
-    /// The sources, voices first.
-    pub sources: Vec<PlayedSource>,
-    /// Sources beyond the 32 that have a row: they play all the same.
-    pub unlisted: u32,
-    /// How often the worker has copied the counters since the engine was
-    /// made: it stands still while no diagnostics view is on show.
-    pub copies: u64,
-    /// What the devices lost since the engine was made: the speakers ran
-    /// dry, or the microphone overran. Counted whether or not a
-    /// diagnostics view is on show.
-    pub dropouts: DeviceDropouts,
-}
-
-impl Playout {
-    /// The source of a track.
-    #[must_use]
-    pub fn source(&self, track_id: u32) -> Option<&PlayedSource> {
-        self.sources
-            .iter()
-            .find(|source| source.track_id == track_id)
-    }
 }
 
 /// Why a setting was not taken.

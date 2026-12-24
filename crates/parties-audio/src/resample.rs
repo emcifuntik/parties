@@ -165,6 +165,13 @@ impl Resampler {
         })
     }
 
+    /// Forgets the frames it still holds, as if it were new.
+    pub fn forget(&mut self) {
+        self.pending.fill(0.0);
+        self.pending_frames = self.taps / 2 - 1;
+        self.fraction = 0;
+    }
+
     /// How many more input frames [`Resampler::process`] accepts now.
     #[must_use]
     pub fn input_room(&self) -> usize {

@@ -38,6 +38,10 @@ default = ["aec3"]
 # feature the crate has no canceller and the switch for echo cancellation
 # changes nothing.
 aec3 = ["dep:sonora"]
+# The network of the noise suppression and what runs it, some 36 MB in a
+# program (docs/architecture/12-decisions.md, decision D-47). Only the clients
+# turn it on: not `partiesctl` and the server, which ship together.
+denoise = ["dep:tract-onnx", "dep:tract-pulse", "dep:realfft"]
 
 [dependencies]
 # `TrackId`, the header of the audio datagram and the limits of the media
@@ -47,9 +51,17 @@ parties-proto = { path = "../parties-proto" }
 # crate builds libopus 1.5 from the C sources it bundles (through
 # `opusic-sys`); that needs CMake and a C compiler on the build machine.
 opus = "0.4"
-# RNNoise in pure Rust: the noise suppressor and its speech probability. No
-# default features: they pull in a command-line tool.
+# RNNoise in pure Rust, for its opinion on what is a voice
+# (`src/denoise/judge.rs`) and for the comparison in `examples/noise_trial`. No
+# default features: they pull in a command-line tool. (BSD-3-Clause.)
 nnnoiseless = { version = "0.5", default-features = false }
+# Runs the network of the noise suppression, DeepFilterNet3
+# (`src/deep_filter`, `model/deepfilternet3`), one frame at a time. Rust, with
+# the inner loops in assembly that its build compiles. (MIT OR Apache-2.0.)
+tract-onnx = { version = "0.23", default-features = false, optional = true }
+tract-pulse = { version = "0.23", default-features = false, optional = true }
+# The Fourier transforms around it. (MIT.)
+realfft = { version = "3.5", optional = true }
 # The audio processing module of WebRTC, ported to Rust: its echo canceller
 # (AEC3) is the one of `aec3.rs`. BSD-3-Clause, like the C++ it is a port
 # of; Rust only, so nothing but the Rust toolchain builds it.
@@ -125,6 +137,11 @@ default-features = false
 features = ["std"]
 
 [dev-dependencies]
+# Itself with the network: the tests and examples need it, whatever the
+# features the crate is built with elsewhere.
+parties-audio = { path = ".", features = ["denoise"] }
+# The settings of a new client: the gate is tested at their threshold.
+parties-store = { path = "../parties-store" }
 # Property tests of the jitter buffer.
 proptest = { version = "1", default-features = false, features = ["std"] }
 # A global allocator that counts the allocations made inside a marked
