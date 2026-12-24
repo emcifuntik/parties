@@ -15,6 +15,7 @@
 
 mod attaching;
 mod chat;
+mod chat_seen;
 mod handles;
 mod music;
 
@@ -26,54 +27,20 @@ use parties_store::settings as stored;
 
 pub use self::attaching::{Attaching, AttachingRows};
 pub use self::chat::{Drawer, KeptDraft};
+pub use self::chat_seen::ChatSeen;
 pub use self::handles::Handles;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
 use super::pictures::PicturesView;
 use super::updates::UpdatesView;
 use crate::model::{
-    AdminChannel, AuditFilter, CenterView, ChatDrawer, ChatEnd, CodeFilter, Corner, History,
-    Hotkeys, JoinDialog, KeyDialog, ListField, MAX_TOASTS, MemberFilter, MentionQuery,
-    MentionTarget, NewJoinCode, Onboarding, PartySettingsPage, PictureCrop, Prompt, ReplyDraft,
-    Role, RoleId, SettingsPage, ShareKind, ShellState, Toast, ToastKind, TrustDialog, View,
-    VoiceBlockMenu,
+    AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Corner, History, Hotkeys,
+    JoinDialog, KeyDialog, ListField, MAX_TOASTS, MemberFilter, MentionQuery, MentionTarget,
+    NewJoinCode, Onboarding, PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId,
+    SettingsPage, ShareKind, ShellState, Toast, ToastKind, TrustDialog, View, VoiceBlockMenu,
 };
 
 pub use self::music::{MusicPick, MusicTarget};
-
-/// What the window remembers of the chat it shows, for as long as it
-/// shows that chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ChatSeen {
-    /// The chat.
-    pub chat: ChatKey,
-    /// The chat has come into view since it was last out of it, with its
-    /// first page there: where the "new messages" rule goes was decided
-    /// then.
-    pub arrived: bool,
-    /// The newest message the user had read when the chat came into view:
-    /// the rule lies under it. `None` when there was nothing new, and once
-    /// the user has written.
-    pub read_line: Option<u64>,
-    /// The newest message the engine was told the user read.
-    pub marked: u64,
-    /// Whether the end of the chat is in view, and what took the user
-    /// there.
-    pub end: ChatEnd,
-}
-
-impl ChatSeen {
-    /// A chat that was just turned to: it opens at its end.
-    pub fn new(chat: ChatKey) -> Self {
-        Self {
-            chat,
-            arrived: false,
-            read_line: None,
-            marked: 0,
-            end: ChatEnd::default(),
-        }
-    }
-}
 
 /// The stream the window shows full size, in place of the tiles of the
 /// room.

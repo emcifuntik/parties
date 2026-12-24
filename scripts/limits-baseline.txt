@@ -236,7 +236,7 @@
 1080 0 crates/parties-ui/src/live/source.rs
 1067 0 crates/parties-ui/src/live/text.rs
 976 0 crates/parties-ui/src/live/video.rs
-1018 0 crates/parties-ui/src/live/view.rs
+1005 0 crates/parties-ui/src/live/view.rs
 0 1 crates/parties-ui/src/mcp/frames.rs
 1045 0 crates/parties-ui/src/mcp/sheet.rs
 1112 0 crates/parties-ui/src/model/party_admin.rs
