@@ -46,9 +46,9 @@ use super::admin::resolve;
 use super::party::PartyView;
 use crate::l10n::{Part, split_stressed, stressed};
 use crate::model::{
-    Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionRow,
-    MentionTarget, Message, MessageId, MessageSummary, Reaction, ReplyDraft, ReplyReference,
-    RoleId, SystemLine, SystemPart, UserId, mention_order, name_matches,
+    Avatar, ChannelId, Chat, ChatDrawer, ChatEnd, ChatItem, ChatSearch, Delivery, MentionPicker,
+    MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction, ReplyDraft,
+    ReplyReference, RoleId, SystemLine, SystemPart, UserId, mention_order, name_matches,
 };
 use crate::msg;
 
@@ -536,6 +536,7 @@ impl PartyView<'_> {
                 items(data, window, &images, read_line, self.now_ms)
             }),
         );
+        chat.end = seen.map_or_else(ChatEnd::default, |seen| seen.end);
         if let (Some(channel), Some(window)) = (channel, window) {
             chat.has_older = window.has_older;
             chat.typing = window

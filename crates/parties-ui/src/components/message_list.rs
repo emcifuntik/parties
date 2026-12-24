@@ -1,20 +1,17 @@
 //! The message list of the chat panel: messages with attachments,
 //! reactions and reply references, system lines and dividers.
 //!
-//! The fixture chat is a handful of rows, so this is a plain scrolling
-//! column that sticks to the bottom. A real channel history wants lurq's
-//! `VirtualizedList`.
+//! A plain scrolling column of every row the engine's window of the chat
+//! holds, a few hundred at most. Where it is scrolled is
+//! [`ChatScroll`]'s.
 
 use std::collections::HashSet;
 
 use lurq::{
     app::events::MouseEvent,
-    components::{Button, Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     core::ElementRef,
-    layout::{
-        Alignment,
-        layout_kind::{Justify, ScrollState},
-    },
+    layout::{Alignment, layout_kind::Justify},
     node::padding::Padding,
 };
 
@@ -22,6 +19,7 @@ use super::{
     attachments::{Origin, attached},
     avatar::{AvatarLook, avatar},
     channel_list::{MENU_PADDING, MENU_ROW, MENU_RULE, menu_row},
+    chat_scroll::ChatScroll,
     control::{Grouped, HasMenu, InGrid, Said, control, grid, grid_row, readable},
     icon::{Icon, icon},
     surface::{FILL, glass, scrollbar, surfaced},
@@ -76,7 +74,7 @@ pub(crate) fn message_list(
     tokens: &Tokens,
     model: &ShellModel,
     chat: &Chat,
-    (scroll, menu, origin): (&ScrollState, &ElementRef, &Origin),
+    (scroll, menu, origin): (&ChatScroll, &ElementRef, &Origin),
     opened_with: &HashSet<MessageId>,
     reacting: Option<MessageId>,
 ) -> Column {
@@ -115,7 +113,7 @@ pub(crate) fn message_list(
                     (line, newest == Some(entry.id)),
                 );
                 line += 1;
-                rows.child(row)
+                rows.child(scroll.row(entry.id, row))
             }
             ChatItem::System(line) => rows.child(system_line(tokens, line)),
             ChatItem::NewMessages => rows.child(new_messages(tokens)),
@@ -132,8 +130,8 @@ pub(crate) fn message_list(
         .flex(1.0)
         .child(Spacer::new().flex(1.0))
         .child(
-            ScrollVertical::new(rows)
-                .with_scroll_state(scroll.clone())
+            scroll
+                .area(rows)
                 .scrollbar(scrollbar(tokens))
                 .width(FILL)
                 .flex_shrink(1.0),

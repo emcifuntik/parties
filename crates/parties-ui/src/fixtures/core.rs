@@ -14,13 +14,13 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat,
-        CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, JoinDialog,
-        JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS,
-        MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
+        AdminChannel, Avatar, BackupPhrase, CenterView, ChannelId, Chat, CheckedPhrase, Confirm,
+        Corner, CreateIdentity, HardwareKeyName, History, HotkeyClash, JoinDialog, JoinHolds,
+        JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId,
+        MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
         PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
         RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StorageSettings,
-        StreamSource, StreamView, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
+        StreamSource, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
         VoiceBlockMenu,
     },
     msg,
@@ -39,6 +39,8 @@ pub struct FixtureCore {
     /// that has one: where the user last let it go.
     camera_corner: Corner,
     admin: AdminCore,
+    /// Where the window has been.
+    history: History,
 }
 
 impl Default for FixtureCore {
@@ -56,14 +58,18 @@ impl FixtureCore {
             hidden_pictures: chat::HiddenPictures::new(),
             camera_corner: Corner::default(),
             admin: AdminCore::default(),
+            history: History::default(),
         }
     }
 
-    /// Applies `command` to `state`.
-    pub fn handle(&mut self, state: &mut ShellState, command: Command) {
+    /// Applies `command`, which goes nowhere through the history, to
+    /// `state`.
+    fn apply(&mut self, state: &mut ShellState, command: Command) {
         // What the open card holds for its member is theirs from now on.
         self.admin.remember_card(state);
         match command {
+            // Walked by `handle`, which sends the commands of the way here.
+            Command::GoBack | Command::GoForward => {}
             Command::ShowView(view) => state.switcher.view = view,
             Command::SelectChannel(channel) => self.select_channel(state, channel),
             Command::JoinRoom(room) => {
@@ -96,7 +102,7 @@ impl FixtureCore {
             }
             Command::ShowChat => state.center = CenterView::Chat,
             Command::WatchStream(owner, source) => {
-                watch_stream(state, owner, source, self.camera_corner);
+                streams::watch(state, owner, source, self.camera_corner);
             }
             Command::SetStreamDiagnostics(open) => {
                 if let Some(view) = &mut state.stream_view {
@@ -524,6 +530,11 @@ impl FixtureCore {
             }
             Command::RetryMessage(message) => chat::retry(state, message),
             Command::LoadOlderMessages => chat::load_older(state),
+            Command::ChatEndInView { channel, in_view } => {
+                if state.chat.channel == channel {
+                    state.chat.end.in_view = in_view;
+                }
+            }
             Command::TogglePinned => chat::toggle_pinned(state),
             Command::ToggleSearch => chat::toggle_search(state),
             Command::RunSearch => chat::run_search(state),
@@ -606,6 +617,7 @@ impl FixtureCore {
         state.selected_channel = channel;
         state.center = CenterView::Chat;
         if state.chat.channel == channel {
+            state.chat.end.go_there();
             return;
         }
         let next = self
@@ -1180,55 +1192,6 @@ fn show_own_name(state: &mut ShellState, name: &str) {
     }
 }
 
-/// Starts watching the stream `source` that `owner` shares into the
-/// user's room.
-fn watch_stream(
-    state: &mut ShellState,
-    owner: crate::model::UserId,
-    source: crate::model::StreamSource,
-    camera_corner: Corner,
-) {
-    let shares = |what: StreamSource| {
-        state.me.room.as_ref().is_some_and(|own| {
-            state
-                .voice_rooms
-                .iter()
-                .filter(|room| room.id == own.id)
-                .flat_map(|room| &room.streams)
-                .any(|stream| stream.owner == owner && stream.source == what)
-        })
-    };
-    if !shares(source) {
-        return;
-    }
-    // The camera of who shares the screen is a small picture on it.
-    let camera =
-        (source == StreamSource::Screen && shares(StreamSource::Camera)).then_some(CameraInset {
-            hidden: false,
-            corner: camera_corner,
-        });
-    state.center = CenterView::Room;
-    // Another stream comes on show as the one before was: in the window,
-    // on the whole screen, or in the window of its own.
-    let (fullscreen, popped_out) = state
-        .stream_view
-        .as_ref()
-        .map_or((false, false), |view| (view.fullscreen, view.popped_out));
-    state.stream_view = Some(StreamView {
-        owner,
-        source,
-        volume: 100,
-        has_sound: true,
-        muted: false,
-        diagnostics_open: false,
-        fullscreen,
-        problem: String::new(),
-        camera,
-        popped_out,
-        stats: super::stream_stats(),
-    });
-}
-
 /// A join code no party of the fixture accepts, to show the refusal: a
 /// whole code as far as the fixture can tell, and a used one.
 pub const REFUSED_JOIN_CODE: &str = "FRE0gYdOURcAw8sSU5EYeeAAAAAAAAC7CXyM1aB2eUfPD6DyT27Lu70U";
@@ -1345,8 +1308,10 @@ fn toggle_reaction(state: &mut ShellState, message: MessageId, index: usize) {
 
 mod admin;
 pub(crate) mod chat;
+mod history;
 mod lists;
 mod pictures;
+mod streams;
 #[cfg(test)]
 mod tests;
 mod updates;

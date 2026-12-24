@@ -147,11 +147,10 @@
 //!   messages" rule, system lines, answers, reactions, files. A message
 //!   that was not delivered is a row; its reason is a notice once, when it
 //!   fails ([`route::chat_changed`]), not with every projection.
-//! - **Read** means on show: the window is not told how far the list is
-//!   scrolled, and the panel follows the newest message, so a chat is read
-//!   up to its newest message while the window is on it, somebody looks at
-//!   the window ([`LiveCore::set_attended`]) and its window reaches the
-//!   newest message ([`route::in_view`]).
+//! - **Read** means that the end is on show: the panel says when it comes
+//!   into view and leaves it ([`Command::ChatEndInView`]), somebody looks at
+//!   the window ([`LiveCore::set_attended`]), it is on the chat, and its
+//!   window reaches the newest message (`route::reading`).
 //! - **Back to the newest messages**, after paging far back or after a
 //!   jump to an old message: when the user sends, and when they press the
 //!   channel in the list again.
@@ -700,7 +699,7 @@
 //! | Who mentioned the user, in the notification of the shell | The shell names the channel: the unread marker says how many, not who | The author of the newest mention beside the count, in the engine |
 //! | `AttachFile`, `DownloadAttachment`, `ChangePicture`, `ChooseAnotherPicture` without [`LiveOptions::files`] | Nothing (`ChangePicture` closes the menu) | File dialogs in `PlatformServices`; until then the host gives the hook |
 //! | Slow mode, before the party says so | The composer shows nothing; a message sent too soon comes back to the composer, with a notice that says how long to wait | The slow mode of the channel in the model |
-//! | `chat.highlighted` and where the list is scrolled | The message is lit; the window is not told where the list is scrolled and cannot scroll it there | The scroll position between the panel and the core |
+//! | `chat.highlighted` and where the list is scrolled | The message is lit; the panel does not scroll to it | A place to scroll to between the core and the panel |
 //! | The list of the pins while it is open | As the party listed it when it opened, and again after the user's own pin; a pin somebody else sets meanwhile is not in it | The pins as state in the engine |
 //! | The search of a chat beyond its first page; a search across channels | The newest 25 messages that match, in the channel on show | A "more" in the list of the header |
 //! | `PartyCard::picture`, `PartyTab::picture` of a party the client is not signed in to | `None`: the built-in icon of the record. The picture a party chose is known through a session and fetched by it, like the pictures of its members | Nothing: nothing of a party is read from disk without the key its server hands out at sign-in (`parties_core::cache`) |

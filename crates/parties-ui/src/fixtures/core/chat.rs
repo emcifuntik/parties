@@ -105,6 +105,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         failure: String::new(),
         mentions_me: false,
     }));
+    state.chat.end.go_there();
     true
 }
 

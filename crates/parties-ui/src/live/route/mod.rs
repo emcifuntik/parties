@@ -16,10 +16,12 @@ mod appearance;
 mod attach;
 mod chat;
 mod devices;
+mod history;
 mod lookup;
 mod names;
 mod picks;
 mod pictures;
+mod reading;
 mod rooms;
 mod settle;
 mod updates;
@@ -30,13 +32,15 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
-pub use self::chat::{chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, written};
+pub use self::chat::{chat_changed, kept_mentions, wanted_chat, written};
 pub use self::devices::{
     camera_preview_changed, chosen_camera, devices_upkeep, follow_preview, video_page_in_view,
 };
+pub use self::history::note_place;
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 use self::names::{ask_own_name, set_nickname};
 pub use self::pictures::{full_news, wanted_full, wanted_previews};
+pub use self::reading::{chat_upkeep, in_view};
 pub use self::settle::{sessions_changed, settle};
 pub use self::updates::{updates_told, updates_upkeep};
 pub(super) use self::video::camera_on_show;
@@ -58,10 +62,11 @@ use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
     AdminChannel, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction, CreateChannel,
-    CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyHome,
-    KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Onboarding, PHRASE_WORDS,
-    PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View, VoiceBlockMenu,
+    CreateIdentity, Direction, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
+    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Onboarding,
+    PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel,
+    RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View,
+    VoiceBlockMenu,
 };
 use crate::msg;
 
@@ -1197,6 +1202,8 @@ pub fn route(
     now_ms: i64,
 ) -> Vec<Effect> {
     match command {
+        Command::GoBack => history::travel(view, sources, Direction::Back, now_ms),
+        Command::GoForward => history::travel(view, sources, Direction::Forward, now_ms),
         Command::ShowView(View::Party(PartyId(party))) => {
             if sources.session_of(party).is_some() {
                 show_party(view, party);
@@ -1222,22 +1229,7 @@ pub fn route(
             Some(_) => Vec::new(),
             None => connect(view, sources, party),
         },
-        Command::SelectChannel(ChannelId(channel)) => {
-            let Some((party, session)) = front(view, sources) else {
-                return Vec::new();
-            };
-            if session.data.channel(channel, ChannelKind::Text).is_none() {
-                return Vec::new();
-            }
-            view.center = CenterView::Chat;
-            if view.selected_channel.insert(party, channel) == Some(channel) {
-                return chat::reselected(view, sources);
-            }
-            // A draft belongs to the channel it was typed in, and so does
-            // what hangs from the header of its chat.
-            view.leave_chat();
-            vec![Effect::SaveLastChannel { party, channel }]
-        }
+        Command::SelectChannel(ChannelId(channel)) => chat::select(view, sources, channel),
         Command::JoinRoom(RoomId(room)) => rooms::join(view, sources, room),
         Command::LeaveRoom => rooms::leave(view, sources),
         Command::ShowRoom => {
@@ -1602,6 +1594,7 @@ pub fn route(
         | Command::AskDeleteMessage(_)
         | Command::RetryMessage(_)
         | Command::LoadOlderMessages
+        | Command::ChatEndInView { .. }
         | Command::JumpToMessage(_)
         | Command::AttachFile
         | Command::AttachPasted(_)
@@ -1906,6 +1899,8 @@ pub fn route(
 mod chat_tests;
 #[cfg(test)]
 mod devices_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

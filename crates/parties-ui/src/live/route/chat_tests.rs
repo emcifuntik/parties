@@ -31,6 +31,7 @@ use crate::model::{
 };
 
 mod pasting;
+mod reading;
 mod undelivered_images;
 
 const THUMBS_UP: &str = "\u{1f44d}";
@@ -451,6 +452,7 @@ fn the_drafts_kept_are_bounded() {
     let mut view = on_party();
     for channel in 0..=crate::live::limits::MAX_KEPT_DRAFTS as u64 {
         view.chat_seen = Some(crate::live::view::ChatSeen {
+            end: crate::model::ChatEnd::default(),
             chat: ChatKey { channel, ..KEY },
             arrived: false,
             read_line: None,
@@ -466,146 +468,6 @@ fn the_drafts_kept_are_bounded() {
     view.enter_chat(ChatKey { channel: 1, ..KEY });
     assert_eq!(view.draft, "draft 1");
 }
-
-#[test]
-fn a_chat_is_read_when_it_is_looked_at_and_the_rule_stays_where_reading_began() {
-    let rows = || {
-        vec![
-            message(1, JONAS, "one"),
-            message(2, JONAS, "two"),
-            message(3, ME, "three"),
-            message(4, JONAS, "four"),
-        ]
-    };
-    let mut sources = one_party();
-    data(&mut sources)
-        .chats
-        .insert(GENERAL, chat(GENERAL, rows()));
-    read_marker(&mut sources, 2, 4);
-    let mut view = on_party();
-    // The chat comes into view: the engine is told how far the user read.
-    assert_eq!(
-        the_call(&chat_upkeep(&mut view, &sources)),
-        &ChatCall::MarkRead(4)
-    );
-    // The rule lies above the first message of somebody else that is new:
-    // the user's own was never unread.
-    let kinds = |sources: &Sources, view: &ViewState| -> Vec<u64> {
-        shown(sources, view)
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                ChatItem::Message(message) => Some(message.id.0),
-                ChatItem::NewMessages => Some(0),
-                _ => None,
-            })
-            .collect()
-    };
-    assert_eq!(kinds(&sources, &view), [1, 2, 3, 0, 4]);
-    // Told once: the marker of the engine follows, and nothing is asked
-    // again. The rule does not jump away from under the eyes.
-    assert!(chat_upkeep(&mut view, &sources).is_empty());
-    read_marker(&mut sources, 4, 4);
-    assert!(chat_upkeep(&mut view, &sources).is_empty());
-    assert_eq!(kinds(&sources, &view), [1, 2, 3, 0, 4]);
-
-    // A message arrives while the chat is looked at: read at once.
-    let mut more = rows();
-    more.push(message(5, JONAS, "five"));
-    data(&mut sources)
-        .chats
-        .insert(GENERAL, chat(GENERAL, more.clone()));
-    read_marker(&mut sources, 4, 5);
-    assert_eq!(
-        the_call(&chat_upkeep(&mut view, &sources)),
-        &ChatCall::MarkRead(5)
-    );
-    read_marker(&mut sources, 5, 5);
-
-    // Who writes has read: the rule goes.
-    view.draft = "six".to_owned();
-    go(&mut view, &sources, Command::SendDraft);
-    assert_eq!(kinds(&sources, &view), [1, 2, 3, 4, 5]);
-
-    // Nobody looks: what arrives stays unread, wherever the window is.
-    more.push(message(7, JONAS, "seven"));
-    data(&mut sources)
-        .chats
-        .insert(GENERAL, chat(GENERAL, more));
-    read_marker(&mut sources, 5, 7);
-    for away in [
-        |view: &mut ViewState| view.view = View::Home,
-        |view: &mut ViewState| view.attended = false,
-        |view: &mut ViewState| {
-            view.party_settings = Some(crate::model::PartySettingsPage::Overview);
-        },
-        |view: &mut ViewState| {
-            view.view = View::Settings;
-            view.settings_page = SettingsPage::Keys;
-        },
-    ] {
-        let mut elsewhere = view.clone();
-        away(&mut elsewhere);
-        assert!(chat_upkeep(&mut elsewhere, &sources).is_empty());
-    }
-    // The room in the middle hides the chat, while the user is in a room.
-    let mut in_room = view.clone();
-    in_room.center = crate::model::CenterView::Room;
-    assert!(
-        !chat_upkeep(&mut in_room, &sources).is_empty(),
-        "no room, so the chat"
-    );
-    let mut with_room = sources.clone();
-    data(&mut with_room).voice_states = table(vec![voice_state(MY_SESSION, ME, LOBBY)], |state| {
-        state.session_id
-    });
-    let mut in_room = view.clone();
-    in_room.center = crate::model::CenterView::Room;
-    assert!(chat_upkeep(&mut in_room, &with_room).is_empty());
-
-    // Coming back, the rule lies where the user left off.
-    let mut back = view.clone();
-    back.view = View::Home;
-    chat_upkeep(&mut back, &sources);
-    back.view = View::Party(PartyId(1));
-    assert_eq!(
-        the_call(&chat_upkeep(&mut back, &sources)),
-        &ChatCall::MarkRead(7)
-    );
-    assert_eq!(kinds(&sources, &back), [1, 2, 3, 4, 5, 0, 7]);
-
-    // A window that does not reach the newest message reads nothing.
-    let mut old = sources.clone();
-    data(&mut old).chats.get_mut(&GENERAL).unwrap().has_newer = true;
-    assert!(chat_upkeep(&mut view.clone(), &old).is_empty());
-    // Neither does one whose first page is not there.
-    data(&mut old).chats.get_mut(&GENERAL).unwrap().has_newer = false;
-    data(&mut old).chats.get_mut(&GENERAL).unwrap().loaded = false;
-    let mut fresh = on_party();
-    assert!(chat_upkeep(&mut fresh, &old).is_empty());
-    assert_eq!(fresh.chat_seen.map(|seen| seen.arrived), Some(false));
-}
-
-#[test]
-fn a_channel_that_was_never_read_has_no_rule() {
-    let mut sources = one_party();
-    data(&mut sources)
-        .chats
-        .insert(GENERAL, chat(GENERAL, vec![message(1, JONAS, "one")]));
-    read_marker(&mut sources, 0, 1);
-    let mut view = on_party();
-    assert_eq!(
-        the_call(&chat_upkeep(&mut view, &sources)),
-        &ChatCall::MarkRead(1)
-    );
-    assert!(
-        !shown(&sources, &view)
-            .items
-            .contains(&ChatItem::NewMessages)
-    );
-}
-
-// --- Writing ---
 
 #[test]
 fn the_draft_goes_out_as_a_message_an_answer_or_an_edit() {

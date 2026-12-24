@@ -189,14 +189,6 @@ struct Signals {
     composer_focus: Signal<u64>,
 }
 
-/// A button of the window in the title bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowButton {
-    Minimise,
-    Maximise,
-    Close,
-}
-
 /// What a key that the rule of the layers looked at did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyOutcome {
@@ -448,13 +440,8 @@ struct Inner {
     /// How often the emoji picker was opened: each opening is a picker
     /// of its own ([`ShellModel::emoji_opening`]).
     emoji_openings: AtomicU64,
-    /// The buttons of the window in the title bar, in the order of
-    /// [`WindowButton`].
-    window_buttons: [ElementRef; 3],
-    /// Never true: what the closed list of a field follows, so that the
-    /// toolkit knows the field for something that opens a list
-    /// ([`ShellModel::closed_list_signal`]).
-    list_closed: Signal<bool>,
+    side_button: history::SideButton,
+    scrim_press: menus::ScrimPress,
     /// Whether the last thing a person did was a key, and not a press of
     /// the mouse ([`ShellModel::pressed`]).
     by_key: AtomicBool,
@@ -674,8 +661,8 @@ impl ShellModel {
                 composer: TextInputController::new(),
                 emoji_anchor: ElementRef::new(),
                 emoji_openings: AtomicU64::new(0),
-                window_buttons: core::array::from_fn(|_| ElementRef::new()),
-                list_closed: Signal::new(false),
+                side_button: history::SideButton::default(),
+                scrim_press: menus::ScrimPress::default(),
                 by_key: AtomicBool::new(false),
                 layer_by_key: AtomicBool::new(false),
                 let_go: Signal::new(0),
@@ -1608,27 +1595,6 @@ impl ShellModel {
         self.snapshot().dialog()
     }
 
-    /// A button of the window in the title bar. A press on one is never
-    /// only the press that closes an open menu or list: the window
-    /// closes, or goes to the taskbar, with the one press
-    /// ([`Self::closed_list_signal`]).
-    pub fn window_button(&self, button: WindowButton) -> ElementRef {
-        self.inner.window_buttons[button as usize].clone()
-    }
-
-    /// What says "closed" for the list of a field that is not open.
-    ///
-    /// A press beside an open menu or list only closes it, and is not
-    /// given to what it landed on, unless that is something that opens a
-    /// menu or a list itself: then the same press opens the other one.
-    /// The toolkit knows such a thing by the popup that is declared for
-    /// it, open or closed. The one open list is declared where it is
-    /// drawn ([`Self::list_open_signal`]); every other field declares its
-    /// own, closed, with this.
-    pub fn closed_list_signal(&self) -> Signal<bool> {
-        self.inner.list_closed.clone()
-    }
-
     // --- The composer and the emoji picker. ---
 
     /// The text field of the composer: where its caret is, and the way to
@@ -2382,6 +2348,8 @@ impl ShellModel {
 }
 
 mod chat_pictures;
+mod history;
+mod menus;
 mod people;
 mod stream_surfaces;
 mod updates;

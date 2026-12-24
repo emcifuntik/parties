@@ -64,6 +64,7 @@ mod card_place;
 pub mod channel_list;
 pub mod chat_drawer;
 pub mod chat_panel;
+mod chat_scroll;
 pub mod composer;
 pub(crate) mod control;
 pub mod diagnostics;

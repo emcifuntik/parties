@@ -228,7 +228,7 @@ fn the_tile_and_the_card_follow_one_another() {
     assert_eq!(shell.text(on_the_tile), on_the_card);
     assert!(shell.has_class("stage-stream-3-mute", "on"));
 
-    shell.click("profile-card-outside");
+    shell.click_between_panels();
     shell.press(
         "stage-stream-3-music-volume-slider",
         0.75,

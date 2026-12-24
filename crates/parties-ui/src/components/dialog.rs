@@ -297,7 +297,7 @@ fn layer(
     (id, size, high): (&'static str, (f32, f32), Height),
     content: impl Into<Element>,
 ) -> Stack {
-    let beside = model.clone();
+    let (beside, pressed, scrim) = (model.clone(), model.clone(), model.clone());
     let room = room(window);
     let (width, height) = (size.0.min(room.0), size.1.min(room.1));
     let scrolls = height < size.1 || width < size.0;
@@ -348,14 +348,18 @@ fn layer(
         .entering(motion, Enter::Layer)
         .leaving(motion, Exit::Layer)
         .keeps_leaving()
+        .on_mouse_down(move |event: MouseEvent| pressed.press_in_dialog(&event))
         .child(
             Rect::new(FILL, FILL)
                 .id("dialog-scrim")
                 .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
                 .background(tokens.scrim)
+                .on_mouse_down(move |_: MouseEvent| scrim.press_on_scrim())
                 .on_click(move |event: MouseEvent| {
                     event.stop_propagation();
-                    beside.press_beside_dialog();
+                    if beside.scrim_leaves() {
+                        beside.press_beside_dialog();
+                    }
                 }),
         )
         .child(

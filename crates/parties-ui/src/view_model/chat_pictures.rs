@@ -197,15 +197,6 @@ impl ShellModel {
         self.inner.chat_pictures.menu_signal().clone()
     }
 
-    /// Closes the menu of a picture for a press on the picture it hangs
-    /// from. Whether it was open.
-    pub(crate) fn close_picture_menu(&self) -> bool {
-        let open = self.inner.chat_pictures.menu_signal();
-        let was_open = open.get_untracked();
-        set_if_changed(open, false);
-        was_open
-    }
-
     /// Notes where in the window the menu of a picture was asked for.
     /// `None` for one that a key asks for, which hangs from the picture. The
     /// place of a menu is the view's and no part of the command.
