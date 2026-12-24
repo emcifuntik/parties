@@ -450,10 +450,8 @@ fn steady_steps_of_the_worker(every_stage: bool) {
             let mut header = packet.header;
             header.track = TrackId(77);
             let echoed = AudioPacket::new(header, packet.payload()).expect("a packet");
-            let _ = handles.incoming.push(IncomingPacket {
-                kind: MixKind::Voice,
-                packet: echoed,
-            });
+            let echoed = IncomingPacket::new(MixKind::Voice, echoed);
+            let _ = handles.incoming.push(echoed);
         }
         while handles.events.pop().is_some() {}
         reset_violation_count();

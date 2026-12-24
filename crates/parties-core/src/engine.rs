@@ -334,7 +334,7 @@ impl Shared {
     }
 
     /// Removes a session that ended. The microphone is free again when it
-    /// had it, and what was set for the session's members is forgotten.
+    /// had it, and what was set for its members stays with the party alone.
     pub(crate) fn unregister(&self, id: SessionId) {
         {
             let mut registry = lock(&self.registry);
@@ -880,8 +880,8 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Engine {
     /// Stops the engine and waits until it has stopped: every session ends,
-    /// as when the engine is dropped, audio settings that changed a moment
-    /// ago are written, and then the write-ahead log of the client database
+    /// as when the engine is dropped, audio settings and volumes that just
+    /// changed are written, and then the write-ahead log of the client database
     /// is merged into its file.
     ///
     /// Dropping the engine only tells the sessions to end. The database
@@ -895,7 +895,7 @@ impl Engine {
     /// for: what they write later stays in the log, which the next start
     /// reads.
     pub async fn close(&self) {
-        crate::audio::write_unsaved(&self.shared).await;
+        crate::audio::keep::write_unsaved(&self.shared).await;
         self.shared.shutdown.send_replace(true);
         self.shared.audio.shutdown();
         let mut state = self.shared.state.subscribe();
