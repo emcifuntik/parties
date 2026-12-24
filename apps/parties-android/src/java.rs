@@ -8,9 +8,10 @@
 use std::sync::Arc;
 
 use jni::errors::Error as JniError;
-use jni::objects::JObject;
+use jni::objects::{JObject, JObjectArray, JString};
 use jni::refs::Global;
-use jni::{Env, JavaVM};
+use jni::strings::JNIStr;
+use jni::{Env, JavaVM, jni_sig};
 use parties_ui::window::AndroidApp;
 
 /// Why Java did not do what it was asked for.
@@ -34,6 +35,25 @@ pub fn with_java<T>(run: impl FnOnce(&mut Env<'_>) -> Result<T, JniError>) -> Re
             JniError::CaughtJavaException { name, .. } => JavaError::Threw(name),
             other => JavaError::Unreachable(other),
         })
+}
+
+/// The lines the method `name` of `object`, which takes nothing, returns.
+///
+/// # Errors
+///
+/// It threw, or there is no such method.
+pub fn text_lines(
+    env: &mut Env<'_>,
+    object: &JObject<'_>,
+    name: &JNIStr,
+) -> Result<Vec<String>, JniError> {
+    let told = env
+        .call_method(object, name, jni_sig!("()[Ljava/lang/String;"), &[])?
+        .l()?;
+    let told = env.cast_local::<JObjectArray<JString>>(told)?;
+    (0..told.len(env)?)
+        .map(|index| told.get_element(env, index)?.try_to_string(env))
+        .collect()
 }
 
 /// The activity, for as long as one of these is kept.

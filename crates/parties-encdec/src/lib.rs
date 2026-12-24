@@ -8,7 +8,8 @@
 //! and NVDEC (on `parties-nvcodec`) and AMF encoding and decoding (on
 //! `parties-amf`). NVENC and NVDEC have run on a GPU, in the client and
 //! in the ignored tests; of AMF only the H.264 decoder has. On a Mac
-//! VideoToolbox encodes and decodes. [`backends`] says
+//! VideoToolbox encodes and decodes, on Android MediaCodec decodes.
+//! [`backends`] says
 //! what goes where and what ran.
 //!
 //! | Module | What it holds |
@@ -25,7 +26,7 @@
 //! | [`probe`] | The display adapters and their vendors, listed through DXGI without a device |
 //! | [`bitstream`] | Annex B and OBU helpers |
 //! | [`convert`] | BGRA to I420, NV12 to and from I420, padding |
-//! | [`backends`] | OpenH264, Media Foundation, NVENC and NVDEC, AMF, VideoToolbox, the software AV1 decoder, what the vendor backends share (`vendor`), and the seams and policies of the backends still to come |
+//! | [`backends`] | OpenH264, Media Foundation, NVENC and NVDEC, AMF, VideoToolbox, MediaCodec, the software AV1 decoder, what the vendor backends share (`vendor`), and the seams and policies of the backends still to come |
 //! | `card` (Windows) | A decoded picture that stays on the graphics card: the shared textures and their lease |
 //! | [`limits`] | The named bounds |
 //!
@@ -68,6 +69,8 @@
 //! - `backends::openh264`, around OpenH264's table of function pointers;
 //! - `backends::video_toolbox::{decoder, encoder}`, calls into VideoToolbox,
 //!   CoreMedia and CoreVideo (macOS and iOS);
+//! - `backends::media_codec::codec`, which says that a codec of Android may
+//!   move to another thread; the calls are behind the crate `ndk`;
 //! - `backends::d3d11` (the staging texture of OpenH264's texture input, and
 //!   the texture creation, copies and device checks of the vendor
 //!   encoders, and the device of the AMF and Media Foundation decoders),
@@ -92,6 +95,8 @@
 //! | `video_rate_control.rs` | The rate control of a stream: the size of its buffer, the floor, the saturation |
 //! | `selection.rs`, `registry.rs` | The order of the backends and the fallbacks. Also what the built-in and software registries hold, and the fallback after a device loss |
 //! | `bitstream_annexb.rs`, `bitstream_obu.rs` | The bitstream helpers |
+//! | `media_codec_flight.rs`, `media_codec_policies.rs`, `media_codec_selection.rs` | What the MediaCodec backend decides without a phone: how long a call waits, where the samples are, which decoder is made and in which order |
+//! | `media_codec.rs` | The MediaCodec decoder itself (Android; ignored: it needs the codecs of a phone or an emulator) |
 //! | `backend_policies.rs` | The policy functions of the AMF, Media Foundation and VideoToolbox backends |
 //! | `types.rs` | Codec numbers against the wire schema, frames, configuration, errors |
 //! | `software_av1.rs` | The software AV1 decoder on bitstreams that an AV1 encoder (`rav1e`, a dev-dependency) makes in the test, compared sample by sample with the encoder's own reconstruction |

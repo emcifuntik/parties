@@ -84,7 +84,11 @@ fn backend_kinds() {
     for backend in [Backend::Nvenc, Backend::Nvdec, Backend::Amf] {
         assert_eq!(backend.kind(), BackendKind::VendorGpu);
     }
-    for backend in [Backend::MediaFoundation, Backend::VideoToolbox] {
+    for backend in [
+        Backend::MediaFoundation,
+        Backend::VideoToolbox,
+        Backend::MediaCodec,
+    ] {
         assert_eq!(backend.kind(), BackendKind::OsFramework);
     }
     for backend in [Backend::OpenH264, Backend::SoftwareAv1] {

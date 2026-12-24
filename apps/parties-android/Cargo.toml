@@ -37,6 +37,11 @@ crate-type = ["cdylib", "lib"]
 parties-audio = { path = "../../crates/parties-audio" }
 # The engine: sessions, the mirror of each server's state, voice.
 parties-core = { path = "../../crates/parties-core" }
+# The decoders of the phone: how they are described, and what drives them.
+# With the assembly routines of the AV1 decoder on the processor, as in the
+# desktop client: a phone without a hardware decoder for AV1 has no other.
+# The compiler of the NDK builds them for a phone; the emulator's need `nasm`.
+parties-encdec = { path = "../../crates/parties-encdec", features = ["software-av1-asm"] }
 # The texts outside of the window (the notification of a call), and which
 # language is in use.
 parties-l10n = { path = "../../crates/parties-l10n" }
@@ -44,6 +49,8 @@ parties-l10n = { path = "../../crates/parties-l10n" }
 parties-store = { path = "../../crates/parties-store" }
 # What the client says about itself in the handshake.
 parties-transport = { path = "../../crates/parties-transport" }
+# What the engine decodes with: the phone first, the processor after it.
+parties-video = { path = "../../crates/parties-video" }
 # The window, and `live`, which feeds it from the engine.
 parties-ui = { path = "../../crates/parties-ui" }
 # The runtime the engine and the driver run on (MIT).

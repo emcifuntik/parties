@@ -953,10 +953,10 @@ alone (`Subscribe` with `audio_only`). A stream that has no sound, or
 whose sound the user muted, is not subscribed to at all meanwhile: what
 is neither seen nor heard costs nothing.
 
-| Decoder | Windows | Apple |
-|---|---|---|
-| Hardware | Media Foundation / D3D; NVDEC and AMF directly where they are faster | VideoToolbox |
-| Software | AV1 (`rav1d`, the Rust port of dav1d), H.264 | AV1 (`rav1d`) |
+| Decoder | Windows | Apple | Android |
+|---|---|---|---|
+| Hardware | Media Foundation / D3D; NVDEC and AMF directly where they are faster | VideoToolbox | MediaCodec, through memory; run in an emulator only ([20](20-android-client.md) section 4) |
+| Software | AV1 (`rav1d`, the Rust port of dav1d), H.264 | AV1 (`rav1d`) | AV1 (`rav1d`), H.264 |
 
 ### 5.2.1 What a first run on a real machine showed
 
@@ -1432,7 +1432,7 @@ is ported on top of them.
 |---|---|
 | `parties-nvcodec` | Bindings generated from the NVIDIA Video Codec SDK headers (`nvEncodeAPI.h`, `nvcuvid.h`, `cuviddec.h`) and checked in, the CUDA driver subset written by hand; run-time loading of the NVIDIA libraries; safe types for encoder sessions, registered input resources, bitstream locks, the decoder and its parser, and CUDA contexts; decoding to system memory and into Direct3D 12 textures, with the sequence policy (`nvdec_sequence_policy.h`) they both apply |
 | `parties-amf` | Bindings for AMF core and the encoder and decoder components; run-time loading of the AMF runtime; safe types for the factory, contexts (DX11 and DX12), components, surfaces, buffers and property access, with AMF's reference counting mapped to `Clone` and `Drop`; low-latency encoder and decoder sessions, with the decoder's reading of AMF result codes (`amf_decode_state.h`) |
-| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), what is left of the decoder state machines (`nvdec_surface_wait.h`, if the decoder still needs it), Media Foundation and VideoToolbox backends, and software AV1 decoding |
+| `parties-encdec` | The port of `encdec/`: the encoder and decoder traits below, backend selection and fallback order (`factory.cpp`), rate control (`rate_control.h`), what is left of the decoder state machines (`nvdec_surface_wait.h`, if the decoder still needs it), Media Foundation and VideoToolbox backends, the MediaCodec decoder of Android, and software AV1 decoding |
 
 ```rust
 pub trait VideoEncoder: Send {
@@ -1483,8 +1483,9 @@ decoder is not needed (section 5.3). And dav1d itself is replaced: software
 AV1 decoding is `rav1d`, the Rust port of dav1d, which builds with cargo
 alone; the hand-written assembly it inherits from dav1d needs `nasm` on x86
 and a C toolchain on ARM, so it is a feature of `parties-encdec`
-(`software-av1-asm`) that release builds turn on. On one desktop machine a
-1080p delta frame took about 26 ms without the assembly and 8 ms with it.
+(`software-av1-asm`) that the desktop and the Android client turn on. On one
+desktop machine a 1080p delta frame took about 26 ms without the assembly and
+8 ms with it.
 
 The wrappers do not depend on anything else in the workspace, so they start
 in Phase 0 and run in parallel with the server and voice work; the video

@@ -16,10 +16,15 @@
 //! | `java` | The way to the library's own Java, on Android alone |
 //! | `l10n` | The texts of the notification |
 //! | [`logging`] | What goes to the log of the system |
-//! | [`orders`] | What Java tells the client: the buttons, and that the activity ends |
+//! | [`orders`] | What Java tells the client: the buttons, who looks at the window, and that the activity ends |
+//! | `phone_screen` | The bridge to the bars of the system and the light of the screen; on Android alone |
+//! | [`phone_video`] | What the engine decodes a watched stream with |
+//! | [`screen`] | What the screen of the phone does for a watched stream |
+//! | `video_codecs` | The bridge to `VideoDecoders.java`; on Android alone |
+//! | [`video_decoders`] | The video decoders of the phone as Java tells them |
 //!
-//! The camera, the screen, the clipboard and the files of the phone are not
-//! connected yet.
+//! The camera, the screen as a source, the clipboard and the files of the
+//! phone are not connected yet.
 
 #[cfg(target_os = "android")]
 mod activity;
@@ -37,3 +42,10 @@ mod java;
 mod l10n;
 pub mod logging;
 pub mod orders;
+#[cfg(target_os = "android")]
+mod phone_screen;
+pub mod phone_video;
+pub mod screen;
+#[cfg(target_os = "android")]
+mod video_codecs;
+pub mod video_decoders;

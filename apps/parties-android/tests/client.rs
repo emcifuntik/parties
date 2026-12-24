@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use parties_android::call::CallNotice;
 use parties_android::call_watch::CallDisplay;
-use parties_android::client::{Client, SoundOfPhone, StartError};
+use parties_android::client::{Client, Displays, SoundOfPhone, StartError};
+use parties_android::screen::{Screen, ScreenDisplay};
 use parties_core::audio::AudioHost;
+use parties_core::video::VideoHost;
 use parties_identity::PhraseV2;
 use parties_store::{
     DATABASE_FILE_NAME, IdentitySecret, Keystore, MemoryKeystore, NewKey, Store, Timestamp,
@@ -17,7 +19,7 @@ fn silent() -> SoundOfPhone {
     Arc::new(AudioHost::silent)
 }
 
-/// A phone that is never told of a call: nobody enters a room here.
+/// A phone that is never told of a call or a stream: nobody enters a room here.
 struct NoCall;
 
 impl CallDisplay for NoCall {
@@ -26,8 +28,23 @@ impl CallDisplay for NoCall {
     }
 }
 
+impl ScreenDisplay for NoCall {
+    fn set(&self, screen: Screen) {
+        panic!("nobody watches a stream: {screen:?}");
+    }
+}
+
 fn start(data: &Path, keystore: Arc<dyn Keystore>) -> Result<Client, StartError> {
-    Client::start(data, keystore, silent(), Arc::new(NoCall))
+    Client::start(
+        data,
+        keystore,
+        silent(),
+        VideoHost::synthetic(),
+        Displays {
+            call: Arc::new(NoCall),
+            screen: Arc::new(NoCall),
+        },
+    )
 }
 
 #[test]

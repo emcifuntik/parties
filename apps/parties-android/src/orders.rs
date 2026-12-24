@@ -1,10 +1,14 @@
 //! What Java tells the client at a time of its own: the buttons of the
-//! notification, and that the activity ends.
+//! notification, whether somebody sees the window, and that the activity
+//! ends.
 //!
 //! A button becomes a [`Command`], like everything else the user does. It is
 //! dispatched by the task that follows the engine ([`crate::call_watch`])
 //! and not on the window's thread, which sleeps while the window is in the
 //! background.
+//!
+//! Who looks is a value and not a queue: the client is told the last one, also
+//! when it starts after it was said.
 //!
 //! The end of the activity may come before there is a window, or a client.
 //! It is remembered then, and heeded by the next step of the start.
@@ -12,7 +16,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use parties_ui::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::call::Call;
 
@@ -60,11 +64,44 @@ impl Order {
     }
 }
 
+/// Whether somebody sees the window, as the activity says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attention {
+    /// The window is on the screen, whole or in part.
+    pub shown: bool,
+    /// The user is at it: it has the focus. Never without `shown`.
+    pub attended: bool,
+}
+
+impl Default for Attention {
+    /// What the feed of the window assumes until it is told.
+    fn default() -> Self {
+        Self {
+            shown: true,
+            attended: true,
+        }
+    }
+}
+
+impl Attention {
+    /// For a window that is on the screen or not, with the focus or without.
+    #[must_use]
+    pub const fn of(shown: bool, focused: bool) -> Self {
+        Self {
+            shown,
+            attended: shown && focused,
+        }
+    }
+}
+
 type CloseWindow = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
 struct State {
     orders: Option<mpsc::Sender<Order>>,
+    /// What Java said last, if it said anything yet.
+    attention: Option<Attention>,
+    attention_goes_to: Option<watch::Sender<Attention>>,
     close: Option<CloseWindow>,
     ends: bool,
 }
@@ -84,6 +121,8 @@ impl Line {
     pub const fn new() -> Self {
         Self(Mutex::new(State {
             orders: None,
+            attention: None,
+            attention_goes_to: None,
             close: None,
             ends: false,
         }))
@@ -93,9 +132,15 @@ impl Line {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Where the presses go from now on.
-    pub fn answer(&self, orders: mpsc::Sender<Order>) {
-        self.state().orders = Some(orders);
+    /// Where the presses go from now on, and where it is said who looks:
+    /// what was said before is said there at once.
+    pub fn answer(&self, orders: mpsc::Sender<Order>, attention: watch::Sender<Attention>) {
+        let mut state = self.state();
+        state.orders = Some(orders);
+        if let Some(said) = state.attention {
+            attention.send_replace(said);
+        }
+        state.attention_goes_to = Some(attention);
     }
 
     /// A button was pressed. Never waits.
@@ -104,6 +149,16 @@ impl Line {
             && orders.try_send(order).is_err()
         {
             tracing::warn!(?order, "a button of the notification was not heeded");
+        }
+    }
+
+    /// Somebody sees the window, or nobody does any more. Never waits: only
+    /// the last word is kept.
+    pub fn attend(&self, attention: Attention) {
+        let mut state = self.state();
+        state.attention = Some(attention);
+        if let Some(goes_to) = &state.attention_goes_to {
+            goes_to.send_replace(attention);
         }
     }
 
@@ -178,7 +233,7 @@ mod tests {
         // Before there is a client.
         line.press(Order::Mute);
         let (orders, mut pressed) = mpsc::channel(MAX_WAITING_ORDERS);
-        line.answer(orders);
+        line.answer(orders, watch::Sender::default());
         for _ in 0..MAX_WAITING_ORDERS + 3 {
             line.press(Order::Leave);
         }
@@ -187,6 +242,42 @@ mod tests {
             kept += 1;
         }
         assert_eq!(kept, MAX_WAITING_ORDERS);
+    }
+
+    #[test]
+    fn the_last_word_on_who_looks_is_kept_before_the_client_and_after() {
+        let line = Line::new();
+        // The phone was locked while the client was starting.
+        line.attend(Attention::of(true, true));
+        line.attend(Attention::of(false, false));
+        let (attention, mut said) = watch::channel(Attention::default());
+        line.answer(mpsc::channel(1).0, attention);
+        let away = Attention::of(false, false);
+        assert_eq!(*said.borrow_and_update(), away);
+
+        // Unlocked and locked again before the client looked, then unlocked.
+        let back = Attention::of(true, true);
+        for attention in [back, away, back] {
+            line.attend(attention);
+        }
+        assert_eq!(*said.borrow_and_update(), back);
+        assert!(!said.has_changed().expect("the line is there"));
+    }
+
+    /// Java has said nothing: what the client assumes stays.
+    #[test]
+    fn a_line_that_heard_nothing_says_nothing() {
+        let (attention, said) = watch::channel(Attention::default());
+        let line = Line::new();
+        line.answer(mpsc::channel(1).0, attention);
+        assert!(!said.has_changed().expect("the line is there"));
+    }
+
+    #[test]
+    fn nobody_is_at_a_window_that_is_not_on_the_screen() {
+        assert!(!Attention::of(false, true).attended);
+        assert!(!Attention::of(true, false).attended);
+        assert!(Attention::of(true, true).attended);
     }
 
     #[test]

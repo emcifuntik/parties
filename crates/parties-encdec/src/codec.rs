@@ -208,6 +208,8 @@ pub enum Backend {
     MediaFoundation,
     /// Apple VideoToolbox, encode and decode.
     VideoToolbox,
+    /// Android MediaCodec, decode.
+    MediaCodec,
     /// Cisco OpenH264: software H.264, encode and decode.
     OpenH264,
     /// The software AV1 decoder (`rav1d`).
@@ -229,7 +231,7 @@ pub enum BackendKind {
 
 impl Backend {
     /// How many backends there are.
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 8;
 
     /// Every backend, in declaration order.
     pub const ALL: [Self; Self::COUNT] = [
@@ -238,6 +240,7 @@ impl Backend {
         Self::Amf,
         Self::MediaFoundation,
         Self::VideoToolbox,
+        Self::MediaCodec,
         Self::OpenH264,
         Self::SoftwareAv1,
     ];
@@ -251,6 +254,7 @@ impl Backend {
             Self::Amf => "AMF",
             Self::MediaFoundation => "MFT",
             Self::VideoToolbox => "VideoToolbox",
+            Self::MediaCodec => "MediaCodec",
             Self::OpenH264 => "OpenH264",
             Self::SoftwareAv1 => "Software",
         }
@@ -261,7 +265,9 @@ impl Backend {
     pub const fn kind(self) -> BackendKind {
         match self {
             Self::Nvenc | Self::Nvdec | Self::Amf => BackendKind::VendorGpu,
-            Self::MediaFoundation | Self::VideoToolbox => BackendKind::OsFramework,
+            Self::MediaFoundation | Self::VideoToolbox | Self::MediaCodec => {
+                BackendKind::OsFramework
+            }
             Self::OpenH264 | Self::SoftwareAv1 => BackendKind::Software,
         }
     }
@@ -275,8 +281,9 @@ impl Backend {
             Self::Amf => 2,
             Self::MediaFoundation => 3,
             Self::VideoToolbox => 4,
-            Self::OpenH264 => 5,
-            Self::SoftwareAv1 => 6,
+            Self::MediaCodec => 5,
+            Self::OpenH264 => 6,
+            Self::SoftwareAv1 => 7,
         }
     }
 }

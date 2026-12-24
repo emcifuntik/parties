@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use jni::errors::Error as JniError;
-use jni::objects::{JObject, JObjectArray, JString};
+use jni::objects::JObject;
 use jni::refs::Global;
 use jni::{JValue, jni_sig, jni_str};
 use parties_audio::device::DeviceError;
@@ -12,7 +11,7 @@ use parties_audio::device::call::{
     CallAudio, CallDevice, CallDevices, CallState, MicrophoneAccess,
 };
 
-use crate::java::{Activity, JavaError, with_java};
+use crate::java::{Activity, JavaError, text_lines, with_java};
 use crate::{call_devices, call_state};
 
 /// What `CallAudio.microphone` answers when it is allowed, and when the
@@ -66,20 +65,7 @@ impl CallAudio for PhoneCallAudio {
     }
 
     fn devices(&self) -> Result<CallDevices, DeviceError> {
-        let lines = with_java(|env| {
-            let told = env
-                .call_method(
-                    &*self.0,
-                    jni_str!("devices"),
-                    jni_sig!("()[Ljava/lang/String;"),
-                    &[],
-                )?
-                .l()?;
-            let told = env.cast_local::<JObjectArray<JString>>(told)?;
-            (0..told.len(env)?)
-                .map(|index| told.get_element(env, index)?.try_to_string(env))
-                .collect::<Result<Vec<String>, JniError>>()
-        })?;
+        let lines = with_java(|env| text_lines(env, &self.0, jni_str!("devices")))?;
         Ok(call_devices::read(&lines))
     }
 

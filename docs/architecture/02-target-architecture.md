@@ -95,7 +95,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-media` | `parties-proto` | Forbidden | Ports of `common/src/video_*`, `datagram_backlog.h` |
 | `parties-audio` | cpal, on Android ndk instead, opus, DSP crates, `parties-proto` | Allowed where no dependency wraps the system (`system_capture/windows.rs`: WASAPI process loopback; `system_capture/macos.rs`: ScreenCaptureKit; on macOS real time for the worker and the permission for the microphone; on Android the buffer AAudio gives a callback, `device/aaudio_backend.rs`); denied elsewhere | Real-time rules in section 6. Holds the port of the voice mixer and of its jitter buffers, next to the decoders they drive, and the capture of the system's sound for a share |
 | `parties-amf`, `parties-nvcodec` | Vendor headers, loaded at run time | Allowed | Thin, complete, reusable outside Parties; each owns its handles through RAII types. Decision D-12 |
-| `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
+| `parties-encdec` | `parties-proto`, the two wrappers, windows, objc2-*, on Android ndk, software decoders | Allowed | Port of `encdec/`: same factory order, fallbacks and rate control |
 | `parties-video` | `parties-encdec`, wgpu, windows, objc2-* | Allowed | Capture and pipelines; see [08](08-client-design.md) |
 | `parties-store` | rusqlite, keyring | Forbidden | |
 | `parties-core` | all client crates except UI | Forbidden | Headless-capable |

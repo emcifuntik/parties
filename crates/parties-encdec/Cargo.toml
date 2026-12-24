@@ -1,6 +1,6 @@
 [package]
 name = "parties-encdec"
-description = "Video codec library of Parties 2.0: encoder and decoder traits, backend selection, rate control, decoder policies, bitstream helpers, software H.264 and AV1, and on Windows Media Foundation, NVIDIA NVENC and NVDEC, and AMD AMF."
+description = "Video codec library of Parties 2.0: encoder and decoder traits, backend selection, rate control, decoder policies, bitstream helpers, software H.264 and AV1, on Windows Media Foundation, NVIDIA NVENC and NVDEC, and AMD AMF, and on Android MediaCodec."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -44,8 +44,8 @@ software-h264 = ["dep:openh264-sys2"]
 software-av1 = ["dep:rav1d", "dep:libc"]
 # The hand-written assembly of the software AV1 decoder. Off by default
 # because it needs tools outside cargo at build time: `nasm` on x86 and a C
-# toolchain on ARM. The desktop client turns it on
-# (`av1-asm` in `apps/parties-desktop`).
+# toolchain on ARM. The desktop client (`av1-asm` in `apps/parties-desktop`)
+# and the Android client turn it on.
 #
 # `rav1d/bitdepth_16` comes with it only because `rav1d` 1.1 does not link
 # with the assembly and 8-bit alone (its 16-bit tables reference assembly
@@ -111,6 +111,11 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTBase", "VTCompressionProperties", "VTCompressionSession", "VTDecompressionSession", "VTErrors", "VTSession", "objc2-core-media", "objc2-core-video"] }
+
+# MediaCodec (`src/backends/media_codec`). What a codec tells by itself, which
+# is how it is driven, came with API level 28. (MIT OR Apache-2.0)
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["media", "api-level-28"] }
 
 [dev-dependencies]
 # Generates the AV1 bitstreams of the decoder tests in code (BSD-2-Clause):

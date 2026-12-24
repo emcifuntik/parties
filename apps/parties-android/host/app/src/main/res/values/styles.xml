@@ -1,11 +1,13 @@
 <resources>
   <!-- The window is drawn under the bars of the system. Before Android 15 they have a colour of their own.
        Every light of the window is dark (`theme/lights.rs` of parties-ui), whatever the phone's own dark mode says: the
-       icons in the bars are always light, and the window is dark before anything is drawn in it. -->
+       icons in the bars are always light, and the window is dark before anything is drawn in it.
+       A stream that fills the phone reaches beside the hole of the camera. From Android 15 on every window does. -->
   <style name="Parties" parent="Theme.AppCompat.NoActionBar">
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:windowLightStatusBar">false</item>
     <item name="android:windowLightNavigationBar">false</item>
+    <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
   </style>
 </resources>

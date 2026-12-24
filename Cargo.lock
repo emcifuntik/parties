@@ -3736,6 +3736,7 @@ name = "parties-encdec"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "ndk",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",

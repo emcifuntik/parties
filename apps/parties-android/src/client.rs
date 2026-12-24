@@ -7,17 +7,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parties_core::audio::{AudioHost, AudioHostFactory};
+use parties_core::video::VideoHost;
 use parties_core::{Engine, EngineError, PlatformServices};
 use parties_store::{DATABASE_FILE_NAME, Keystore, Store, StoreError};
 use parties_transport::handshake::client::ClientInfo;
 use parties_ui::ShellModel;
 use parties_ui::live::{LiveCore, LiveError, LiveOptions};
 use tokio::runtime::Runtime;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::call_watch::{self, CallDisplay, LanguageWatch};
-use crate::orders::{MAX_WAITING_ORDERS, Order};
+use crate::orders::{Attention, MAX_WAITING_ORDERS, Order};
+use crate::screen::{self, ScreenDisplay, ScreenWatch};
 
 /// How long the client gets to leave the room and its sessions and to close
 /// the database. The thread of the activity waits for the stop, and Android
@@ -48,12 +50,11 @@ pub enum StartError {
 /// Makes the sound of the phone, on the thread that will own it.
 pub type SoundOfPhone = Arc<dyn Fn() -> AudioHost + Send + Sync>;
 
-/// What the engine has of the phone. The video is what the engine brings
-/// itself: nothing of the phone is filmed, and a stream is decoded on the
-/// processor.
+/// What the engine has of the phone.
 struct AndroidPlatform {
     keystore: Arc<dyn Keystore>,
     sound: SoundOfPhone,
+    video: VideoHost,
 }
 
 impl PlatformServices for AndroidPlatform {
@@ -73,22 +74,55 @@ impl PlatformServices for AndroidPlatform {
         let sound = Arc::clone(&self.sound);
         Box::new(move || sound())
     }
+
+    fn video_host(&self) -> VideoHost {
+        self.video.clone()
+    }
+}
+
+/// Where the client shows what is not in its window.
+pub struct Displays {
+    /// The voice room the user is in.
+    pub call: Arc<dyn CallDisplay>,
+    /// The screen of the phone, while a stream is watched.
+    pub screen: Arc<dyn ScreenDisplay>,
+}
+
+/// Tells the window's feed whether somebody sees the window, until it is
+/// aborted.
+async fn attend(mut said: watch::Receiver<Attention>, core: Arc<LiveCore>) {
+    let mut told = Attention::default();
+    loop {
+        let now = *said.borrow_and_update();
+        if now.shown != told.shown {
+            core.set_shown(now.shown);
+        }
+        if now.attended != told.attended {
+            core.set_attended(now.attended);
+        }
+        told = now;
+        if said.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 /// The running client, without its window.
 #[derive(Debug)]
 pub struct Client {
     runtime: Runtime,
-    core: LiveCore,
-    call: JoinHandle<()>,
+    core: Arc<LiveCore>,
+    /// What follows the engine and the window's feed.
+    tasks: Vec<JoinHandle<()>>,
     orders: mpsc::Sender<Order>,
+    attention: watch::Sender<Attention>,
 }
 
 impl Client {
     /// Opens the client database in the directory `data`, a new one the
     /// first time, and starts the engine and the window's feed on it. No
-    /// device of `sound` is opened before something needs it. The voice room
-    /// the user is in is shown on `display`.
+    /// device of `sound` is opened before something needs it. Watched streams
+    /// are decoded with `video` ([`phone_video`](crate::phone_video)).
     ///
     /// # Errors
     ///
@@ -97,7 +131,8 @@ impl Client {
         data: &Path,
         keystore: Arc<dyn Keystore>,
         sound: SoundOfPhone,
-        display: Arc<dyn CallDisplay>,
+        video: VideoHost,
+        displays: Displays,
     ) -> Result<Self, StartError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -105,12 +140,24 @@ impl Client {
             .build()
             .map_err(StartError::Runtime)?;
         let store = Store::open(data.join(DATABASE_FILE_NAME))?;
-        let platform: Arc<dyn PlatformServices> = Arc::new(AndroidPlatform { keystore, sound });
+        let platform: Arc<dyn PlatformServices> = Arc::new(AndroidPlatform {
+            keystore,
+            sound,
+            video,
+        });
         let language = LanguageWatch::new();
+        let screen = Arc::new(ScreenWatch::default());
         let options = LiveOptions {
             wake: Some(Arc::new({
-                let language = Arc::clone(&language);
-                move || language.look()
+                let (language, screen) = (Arc::clone(&language), Arc::clone(&screen));
+                move || {
+                    language.look();
+                    screen.look();
+                }
+            })),
+            full_screen: Some(Arc::new({
+                let screen = Arc::clone(&screen);
+                move |fills| screen.fill(fills)
             })),
             ..LiveOptions::default()
         };
@@ -123,19 +170,26 @@ impl Client {
             Ok::<_, StartError>((state, core))
         })?;
         let (orders, pressed) = mpsc::channel(MAX_WAITING_ORDERS);
-        let call = runtime.spawn(call_watch::follow(
-            state,
-            core.model(),
-            pressed,
-            language,
-            display,
-        ));
+        let core = Arc::new(core);
+        let (attention, said) = watch::channel(Attention::default());
+        let tasks = vec![
+            runtime.spawn(call_watch::follow(
+                state,
+                core.model(),
+                pressed,
+                language,
+                displays.call,
+            )),
+            runtime.spawn(screen::follow(screen, core.model(), displays.screen)),
+            runtime.spawn(attend(said, Arc::clone(&core))),
+        ];
         tracing::info!("the client started");
         Ok(Self {
             runtime,
             core,
-            call,
+            tasks,
             orders,
+            attention,
         })
     }
 
@@ -143,6 +197,12 @@ impl Client {
     #[must_use]
     pub fn orders(&self) -> mpsc::Sender<Order> {
         self.orders.clone()
+    }
+
+    /// Where it is said whether somebody sees the window.
+    #[must_use]
+    pub fn attention(&self) -> watch::Sender<Attention> {
+        self.attention.clone()
     }
 
     /// The view model the window is opened on.
@@ -158,13 +218,22 @@ impl Client {
         let Self {
             runtime,
             core,
-            call,
+            tasks,
             ..
         } = self;
-        call.abort();
+        for task in &tasks {
+            task.abort();
+        }
         runtime.block_on(async {
-            // It reads the engine, and the database stays open that long.
-            let _ = call.await;
+            // They read the engine, and the database stays open that long.
+            for task in tasks {
+                let _ = task.await;
+            }
+            // Its other holder was one of them.
+            let Some(core) = Arc::into_inner(core) else {
+                tracing::warn!("the client is still in use and was given up");
+                return;
+            };
             match tokio::time::timeout(STOP, core.stop()).await {
                 Ok(()) => tracing::info!("the client stopped"),
                 Err(_) => tracing::warn!("the client did not stop in time and was given up"),
@@ -194,6 +263,7 @@ mod tests {
                     AudioHost::silent()
                 }
             }),
+            video: VideoHost::synthetic(),
         };
         let factory = platform.audio_host();
         assert!(!made.load(Ordering::Relaxed), "only on its own thread");

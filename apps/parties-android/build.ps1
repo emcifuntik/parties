@@ -5,12 +5,14 @@
 .DESCRIPTION
   ANDROID_NDK_HOME names the NDK (r30). The build is an optimised one: in a debug build wgpu names its objects, and
   the Vulkan driver of the emulator ends the process on such a name (docs/spikes/003-lurq-on-android.md, finding 11).
+  With x86_64 the assembly of the AV1 decoder needs nasm on the PATH.
 
   After it, in host/: gradle :app:assembleDebug
 .PARAMETER Target
   A phone, or the emulator on a computer with an Intel or AMD processor.
 .PARAMETER Lint
-  Run clippy on the crate and its tests, and build nothing for Gradle.
+  Run clippy on the crate and on parties-encdec, whose decoder and its test are compiled for Android alone, both with
+  their tests, and build nothing for Gradle.
 .EXAMPLE
   pwsh apps/parties-android/build.ps1 -Target x86_64-linux-android
 #>
@@ -45,6 +47,8 @@ if ($IsWindows -and -not $env:CMAKE_GENERATOR) { $env:CMAKE_GENERATOR = 'Ninja' 
 $manifest = "$PSScriptRoot/Cargo.toml"
 if ($Lint) {
   cargo clippy --locked --all-targets --target $Target --manifest-path $manifest -- -D warnings
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  cargo clippy --locked --all-targets --target $Target --manifest-path "$PSScriptRoot/../../Cargo.toml" -p parties-encdec -- -D warnings
   exit $LASTEXITCODE
 }
 
