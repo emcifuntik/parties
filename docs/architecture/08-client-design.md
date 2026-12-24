@@ -2104,8 +2104,9 @@ its dot. A line under the
 messages says who is typing, a row above the first message loads the
 older ones, and a message the party did not take says why ("Not sent. You
 are writing too fast. You can write again in 4 s.", a timeout, a missing
-right, a text the party does not accept) and offers to send it again. The paperclip attaches files to the message being written
-(up to ten, as the protocol allows): each stands above the field with how
+right, a text the party does not accept) and offers to send it again. The
+paperclip and Ctrl+V (Cmd+V on macOS) attach files to the message being
+written (up to ten, as the protocol allows; pasting is in section 6.4): each stands above the field with how
 far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
 saves it to this device, shows how far that got, stops it, and asks again
@@ -2166,6 +2167,49 @@ client calls `warm_text_styles` for its faces at start-up); about 0.1 ms per
 frame of copying each text into the draw list (a public type owns a `String`);
 shaping of newly visible text on the UI thread; and the native DX12 renderer
 uploading the whole glyph atlas on every change.
+
+lurq keeps every glyph it ever drew in one atlas for the whole application:
+a glyph is there once for each size and each quarter of a pixel it was drawn
+at, and once more, at twice the size or up to four times, for each view it
+moved in as that opened. Nothing leaves the atlas. It is 1024 pixels wide and
+gets twice as high when it is full, and lurq asks the card for textures of
+8192 at most, so the client 2.0.0-beta.2 ended when the atlas got to 16384
+rows. `parties-ui` wraps lurq's renderer (`window/renderer.rs`) for that:
+
+- **What the card holds is bounded.** An atlas of up to 4096 rows is drawn
+  from as it is. From a higher one the glyphs of the frame are copied onto a
+  sheet of ours (`window/glyph_sheet.rs`), 2048 wide and as high as the frame
+  needs, `MAX_SHEET_HEIGHT` = 8192 at most. A sheet that is full begins again
+  with the glyphs of the frame, so what is not drawn any more leaves it. A
+  frame whose glyphs fill the highest sheet goes without the rest of them.
+- **An error of the card ends no window.** lurq answers a validation error of
+  wgpu with a panic, which on its render thread ends the program. The wrapper
+  catches it, puts it into the log, and says that the renderer is lost; lurq
+  then makes another, for every window, as after an update of the driver.
+  After `MAX_FAILED_FRAMES` = 5 failures, each less than
+  `FAILURE_FORGOTTEN` = 30 s after the one before it, the panic goes on. The
+  count is one for the main window and its pop-outs, and a good frame does
+  not begin it anew: a pop-out that never draws would otherwise take the
+  renderer of the main window every second for good. Whoever asked for a
+  picture of a frame that failed is told so.
+- **Less goes into the atlas.** lurq knows the content of a popup again by
+  its id, and the emoji picker had none. So whatever rendered the chat panel,
+  the turn of a page or a message that arrived, played the opening of the
+  picker again, with all the emoji of the page at twice their size. A fresh
+  client got to 16384 rows by turning each page once at a scale of 2; now the
+  same takes 4096 at most, nearly all of it for the one opening.
+
+lurq's own atlas in memory still grows, 4 MiB for each 1024 rows, by what the
+user has seen in every size. To bound it lurq has to let go of glyphs.
+
+An emoji of Windows is a pile of coloured outlines, which `swash` puts
+together. Its picture began a row above the lowest pixels, so nearly every
+emoji lacked its lowest row, and some their right column. The workspace
+builds a copy of swash 0.2.10 with that one place corrected (`vendor/swash`,
+selected in the root `Cargo.toml`). It goes with the first release of swash
+that has the correction
+([pull request 153](https://github.com/dfrg/swash/pull/153), open as of
+2026-12-24).
 
 Pictures on the graphics card are drawn through `CardFrames`, pictures in
 memory through `StreamingImage` (section 6.4).
@@ -2359,6 +2403,65 @@ has four parts, three of them pure:
 - **Typing** costs no turn: an effect of the toolkit reads the composer's
   text and wakes the task that keeps the chat open, at most every three
   seconds.
+- **Pasting into the chat** (`model::paste`). The clipboard often holds one
+  thing in several forms, and one rule says what a paste is. Files that were
+  copied in a file manager are attached, whatever lies beside them. A picture
+  is attached when there is no text with it, or when the text only says
+  where the picture is: the address of an image, or the markup of one, as a
+  browser puts beside a picture it copied. An address is that of an image when
+  its path, without the query and the fragment, ends in the name of one
+  (`.png`, `.jpg` and the others `FileKind` knows), or when it is the image
+  itself (`data:image/`). Everything else is text and goes where the caret is:
+  a copy out of a document or a table has a picture of itself beside its text,
+  and the text is what was meant, also when it is the one link of a cell. The
+  toolkit does not say what HTML the clipboard holds, so the markup is looked
+  for in the text.
+  A paste into the composer attaches, and so does one while the chat is in
+  view and no text field has the keyboard, which gives it to the composer.
+  Another field keeps its paste, and under a dialog, the viewer, a menu or
+  the emoji picker nothing is pasted into the chat.
+  What is attached goes the way of the paperclip: the same uploads, chips,
+  bounds and notices, and nothing is sent before Enter. Of what was chosen
+  or pasted the files that fit are attached, and each reason why others were
+  not is said once: a folder, more than ten, a file the party does not take.
+  From the paste, or the choice in the dialog, until it is an upload, the
+  window holds a row for it (`ViewState::attaching`): a chip like that of an
+  upload, which can be taken off, and which holds the message back, so that
+  Enter right after a paste does not send the text without it. The row ends
+  when the driver says what became of it, which it does on every way out;
+  when its chip is taken off; when the connection is lost; and when the window
+  leaves the chat or the party. What lost its row is not attached any more,
+  and unless the user took it off, a notice says so.
+  A path is another program's choice, and only files are read. A folder, a
+  socket, a FIFO and a device are refused by what the disk says they are; on
+  Windows a path into the devices (`\\.\COM1`, `NUL`, `\\?\pipe\…`,
+  `\\server\pipe\…`) is refused before anything is asked, for a pipe says
+  there that it is a file and a read of it never ends. A path that is not there
+  or not to be read by the user is left to the upload, which says which. One
+  the disk can say nothing about, as on a share that dropped out, is refused
+  as a file that could not be read.
+  Who may not attach files in the channel is told so before anything is
+  asked for or encoded, by a preview of the rights; what the party refuses
+  all the same is said as for the paperclip.
+  A picture that is no file becomes a PNG named by when it was pasted
+  (`Screenshot 2026-12-23 at 23.41.07.png`). It is made off the thread of
+  the window and uploaded out of memory: no temporary file is written, so
+  none can stay behind. The pixels are another program's: at most 16384 a
+  side and 128 MiB together (`MAX_PASTED_PICTURE_SIDE`,
+  `MAX_PASTED_PICTURE_BYTES`), and at most three pictures are made files at
+  once (`MAX_PICTURES_PASTING`); one more is refused. The toolkit has
+  read the picture into memory, on the thread of the window, before these
+  bounds are asked: it offers no size to look at first.
+  The clipboard is read by the toolkit alone. On Windows a picture is the
+  "PNG" another program put there, or else the bitmap (`CF_DIBV5`), and files
+  are `CF_HDROP`; on macOS a picture is read as TIFF only, and files as their
+  addresses; on Linux a picture is `image/png`, read through X11, which under
+  Wayland is XWayland. Read in the code of the toolkit; not tried with the
+  real clipboard of any of them.
+  On macOS the "Paste" of the menu bar pastes into what has the keyboard, and
+  a key that stands beside a menu entry never reaches the window. The entry
+  therefore has no key beside it (`window/menu.rs`), and Cmd+V comes to the
+  window as a key. Not tried on a Mac.
 - **Files and dialogs.** The paths of files to attach, of the picture to
   choose and of where to save a download come from a hook the shell gives,
   called on a thread that may block; without it those commands do nothing.
@@ -2441,8 +2544,11 @@ has four parts, three of them pure:
   under the name. A pointer that rests on
   a name that was cut for half a second is told all of it in a tooltip
   (`components/file_name.rs`).
-  Open, read in the same components and not put right: the row of
-  chips in the composer neither wraps nor scrolls; a picture smaller
+  The chips go on in rows, and beyond three rows they scroll inside the
+  composer: ten files leave the messages room in the smallest window. A file
+  that comes to them is scrolled into view. The crosses are one stop of Tab;
+  the arrows go from one to the next.
+  Open, read in the same components and not put right: a picture smaller
   than its frame is stretched to fill it; "Copy text" on a message
   without text copies nothing and says it did; the send button looks
   inert while a file uploads and still sends; an answer to a deleted
@@ -3531,6 +3637,7 @@ stop without a name.
 | A dialog | Enter | Its default button, unless a button has the keyboard. A question about what cannot be undone has no default, and starts on the button that leaves |
 | The composer | Enter, Shift+Enter | Sends; a new line |
 | | Up, Down, Enter, Tab, Escape | In the list of mentions: choose, take, close |
+| The chat, unless another field has the keyboard | Ctrl+V (Cmd+V) | Pastes into the composer: files and a picture are attached |
 | The viewer of a picture | Left, Right | To the picture before or after it in the message |
 | The search of the emoji | Down | Into the emoji |
 | Your own name in a room | Enter, F2 | Renames you in this party |

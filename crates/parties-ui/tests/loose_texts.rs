@@ -77,6 +77,8 @@ const ALLOWED: &[&str] = &[
     "the client database could not be read: {error}",
     "the runtime is shutting down",
     "parties: the MCP endpoint could not start",
+    // The answer to a tool that waits for a picture of the window.
+    "the renderer of the window failed",
 ];
 
 fn sources(folder: &Path, found: &mut Vec<PathBuf>) {

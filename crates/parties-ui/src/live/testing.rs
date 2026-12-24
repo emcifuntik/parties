@@ -268,7 +268,8 @@ pub fn party_data(name: &str) -> PartyData {
                 Permissions::VIEW_CHANNEL
                     | Permissions::CONNECT
                     | Permissions::SPEAK
-                    | Permissions::SEND_MESSAGES,
+                    | Permissions::SEND_MESSAGES
+                    | Permissions::ATTACH_FILES,
             )],
             |role| role.id,
         ),
@@ -295,7 +296,8 @@ pub fn party_data(name: &str) -> PartyData {
         server_permissions: Permissions::VIEW_CHANNEL
             | Permissions::CONNECT
             | Permissions::SPEAK
-            | Permissions::SEND_MESSAGES,
+            | Permissions::SEND_MESSAGES
+            | Permissions::ATTACH_FILES,
         channel_permissions: Arc::new(BTreeMap::new()),
         video_limits: parties_perm::RoleLimits::EVERYONE_DEFAULT,
         voice: VoiceIntent::default(),

@@ -15,7 +15,13 @@ default = ["window", "live"]
 # The window shell: winit event loop, the wgpu renderer, and pasting from
 # the clipboard of the system into text inputs. Without it the
 # crate only builds element trees, which is all the headless tests need.
-window = ["lurq/winit", "lurq/wgpu", "lurq/clipboard"]
+window = ["lurq/winit", "lurq/wgpu", "lurq/clipboard", "dep:tracing"]
+# What lurq's renderer has only in builds that look at it: pictures of the
+# window, and the timings of its frames. The renderer of this crate
+# (`window/renderer.rs`) hands them through, so whoever wants one asks for it
+# here and not of lurq. Off in a build that ships.
+capture = ["lurq/screenshot"]
+timings = ["lurq/perf_profile"]
 # The client core behind the window (the module `live`): the engine's state
 # becomes the window's state, and the user's commands become requests.
 # Without it the window only shows fixture data.
@@ -33,9 +39,9 @@ live = [
 # the state as JSON, the layout audit. Off by default and never in a build
 # that ships: `apps/parties-desktop` refuses it in a release build. The
 # end-to-end runner (`apps/parties-e2e`) is what it is for.
-# `lurq/perf_profile` is the toolkit's recorder of presented frames, which
-# the contact sheet is made from.
-mcp = ["window", "lurq/mcp", "lurq/perf_profile", "dep:serde_json", "dep:image", "dep:tokio"]
+# `timings` is the toolkit's recorder of presented frames, which the contact
+# sheet is made from.
+mcp = ["window", "capture", "timings", "lurq/mcp", "dep:serde_json", "dep:image", "dep:tokio"]
 
 [dependencies]
 # The texts: which language is in use, and the formatting of a message.
@@ -91,6 +97,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # `mcp`: what the tools answer with (MIT OR Apache-2.0). lurq's MCP server
 # brings the crate already.
 serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
+# `window`: a renderer that failed and was made again is an error of the log
+# (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.
@@ -101,8 +110,8 @@ parties-l10n-build = { path = "../parties-l10n-build" }
 # out of `l10n/` and a control that has no room for a longer one.
 parties-l10n = { path = "../parties-l10n", features = ["pseudo"] }
 # The examples save frames (`--capture`) and print frame timings (`--profile`,
-# and all of `stream_frames`).
-lurq = { version = "0.85", default-features = false, features = ["screenshot", "perf_profile"] }
+# and all of `stream_frames`): the crate itself, with the features for it.
+parties-ui = { path = ".", default-features = false, features = ["capture", "timings"] }
 # The tests of `live` run the engine against a scripted server in one
 # process, on several worker threads so that the two ends really run
 # concurrently.
@@ -133,6 +142,9 @@ parties-testkit = { path = "../parties-testkit" }
 wgpu = "=31.0.1"
 winit = "0.30"
 pollster = "0.4"
+# What lurq draws the glyphs with, to compare an emoji of the window with all
+# of its pixels (Apache-2.0 OR MIT).
+swash = "0.2.10"
 
 [[example]]
 name = "glass_shell"

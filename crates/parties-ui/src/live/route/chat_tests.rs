@@ -26,10 +26,11 @@ use super::super::view::{Drawer, MentionAsk, Owned, Picked};
 use super::*;
 use crate::model::{
     Attachment, Chat, ChatDrawer, ChatItem, Delivery, FileKind, JoinServer, MentionPicker,
-    MentionQuery, MentionTarget, Message, MessageId, Picture, PictureCrop, RoleId, SettingsPage,
-    SystemPart, ToastKind, Transfer, UserId,
+    MentionQuery, MentionTarget, Message, MessageId, Pasted, Picture, PictureCrop, RoleId,
+    SettingsPage, SystemPart, ToastKind, Transfer, UserId,
 };
 
+mod pasting;
 mod undelivered_images;
 
 const THUMBS_UP: &str = "\u{1f44d}";
@@ -344,6 +345,7 @@ fn a_party_without_a_chat_window_shows_the_channel_and_no_rows() {
         Command::RetryMessage(MessageId(1)),
         Command::LoadOlderMessages,
         Command::AttachFile,
+        Command::AttachPasted(Pasted::PictureTooLarge),
         Command::RemoveUpload(1),
         Command::DownloadAttachment(1),
         Command::CancelDownload(1),
@@ -738,7 +740,7 @@ fn the_draft_goes_out_as_a_message_an_answer_or_an_edit() {
     // Two messages sent one after the other arrive in that order: sends
     // run in their turn; what waits for the party runs beside them.
     assert!(ChatCall::Retry(1).in_order() && ChatCall::MarkRead(1).in_order());
-    assert!(!ChatCall::LoadOlder.in_order() && !ChatCall::Attach { room: 1 }.in_order());
+    assert!(!ChatCall::LoadOlder.in_order() && !ChatCall::Attach.in_order());
     let send = Effect::Chat(Box::new(ChatAsk {
         chat: KEY,
         call: ChatCall::Discard(1),
@@ -1393,10 +1395,10 @@ fn files_are_attached_removed_and_saved_through_the_engine() {
     ];
     let (mut sources, mut view) = talking(vec![with_file]);
 
-    // The shell is asked for files: as many as the message still takes.
+    // The shell is asked for files, as long as the message takes one.
     assert_eq!(
         the_call(&go(&mut view, &sources, Command::AttachFile)),
-        &ChatCall::Attach { room: 10 }
+        &ChatCall::Attach
     );
     let party = data(&mut sources);
     party.transfers.insert(1, upload(1, TransferStatus::Done));
@@ -1408,7 +1410,7 @@ fn files_are_attached_removed_and_saved_through_the_engine() {
     party.chats.get_mut(&GENERAL).unwrap().uploads = vec![1, 2, 3];
     assert_eq!(
         the_call(&go(&mut view, &sources, Command::AttachFile)),
-        &ChatCall::Attach { room: 7 }
+        &ChatCall::Attach
     );
     let chat = shown(&sources, &view);
     let states: Vec<_> = chat
@@ -1550,19 +1552,6 @@ fn files_are_attached_removed_and_saved_through_the_engine() {
             "A file was not uploaded. The file has 50.0 MB; you may upload 8.0 MB at most here.",
             ToastKind::Failed
         )]
-    );
-    // A transfer that never started.
-    done(
-        &mut view,
-        &sources,
-        ChatDone::FileRefused {
-            upload: true,
-            error: TransferError::TooMany,
-        },
-    );
-    assert_eq!(
-        view.toasts.last().map(|entry| entry.toast.text.as_str()),
-        Some("The file was not attached. Too many files are on their way already.")
     );
 }
 

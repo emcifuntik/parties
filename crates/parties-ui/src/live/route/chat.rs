@@ -65,12 +65,12 @@ use super::super::project::{
 use super::super::source::{ChatData, PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{ChatSeen, Drawer, MentionAsk, Picked, ViewState};
-use super::{confirm, copy, front, pictures};
+use super::{attach, confirm, copy, front, pictures};
 use crate::commands::Command;
 use crate::l10n::sentences;
 use crate::model::{
-    CenterView, Chat, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId,
-    PartyId, RoleId, UserId, View,
+    CenterView, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId, PartyId,
+    RoleId, UserId, View,
 };
 use crate::msg;
 
@@ -185,6 +185,7 @@ pub fn chat_changed(view: &mut ViewState, before: &[SessionSource], after: &Sour
         return;
     };
     let old = before.iter().find(|old| old.key == session.key);
+    attach::connection_changed(view, old, session, now_ms);
     for chat in session.data.chats.values() {
         let old = old.and_then(|old| old.data.chats.get(&chat.channel_id));
         // The messages that were not delivered are the last rows.
@@ -468,14 +469,10 @@ fn send(view: &mut ViewState, chat: ChatKey, data: &PartyData, window: &ChatData
             )],
         };
     }
-    // Files alone are a message; a file still on its way holds it back.
+    // Files alone are a message; a file still on its way holds it back,
+    // and so does one that is no upload yet.
     let with_files = !window.uploads.is_empty();
-    let ready = window.uploads.iter().all(|id| {
-        data.transfers
-            .get(id)
-            .is_some_and(|transfer| transfer.status == TransferStatus::Done)
-    });
-    if (text.is_empty() && !with_files) || !ready {
+    if (text.is_empty() && !with_files) || !attach::all_there(view, data, window) {
         return Vec::new();
     }
     view.draft.clear();
@@ -763,22 +760,10 @@ pub(super) fn route(
                 vec![call(chat, ChatCall::JumpTo(message))]
             }
         }
-        Command::AttachFile => {
-            let room = Chat::MAX_UPLOADS.saturating_sub(window.uploads.len());
-            if room == 0 {
-                view.failed(msg::chat_error_attachments(), now_ms);
-                Vec::new()
-            } else {
-                vec![call(chat, ChatCall::Attach { room })]
-            }
+        Command::AttachFile | Command::AttachPasted(_) => {
+            attach::route(view, chat, (data, window), command, now_ms)
         }
-        Command::RemoveUpload(upload) => {
-            if window.uploads.contains(&upload) {
-                vec![call(chat, ChatCall::CancelTransfer(upload))]
-            } else {
-                Vec::new()
-            }
-        }
+        Command::RemoveUpload(upload) => attach::remove(view, (chat, window), upload),
         _ => Vec::new(),
     }
 }
@@ -958,13 +943,11 @@ pub(super) fn settle(
                 return vec![call(chat, ChatCall::Pinned)];
             }
         }
-        ChatDone::FileRefused { upload, error } => view.failed(
+        ChatDone::Chosen(files) => return attach::chosen(view, sources, chat, files, now_ms),
+        ChatDone::Attached(ended) => return attach::ended(view, chat, ended, now_ms),
+        ChatDone::NotSaved(error) => view.failed(
             sentences(
-                if upload {
-                    msg::the_file_not_attached()
-                } else {
-                    msg::the_file_not_saved()
-                },
+                msg::the_file_not_saved(),
                 &text::transfer_error_text(&error),
             ),
             now_ms,

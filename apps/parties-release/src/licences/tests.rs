@@ -160,6 +160,21 @@ fn a_bill_of_materials_is_well_formed() {
 }
 
 #[test]
+fn a_crate_with_a_correction_of_ours_is_not_called_the_one_of_the_registry() {
+    let (_, bill) = bills()
+        .find(|(name, _)| name.starts_with("parties-") && name.contains(TARGET))
+        .expect("the client");
+    let components = bill["components"].as_array().expect("a list");
+    let swash = components.iter().find(|one| one["name"] == "swash");
+    let swash = swash.expect("what draws the glyphs (vendor/swash)");
+    let version = swash["version"].as_str().expect("text");
+    assert_eq!(swash["bom-ref"], format!("parties:swash@{version}"));
+    assert!(swash.get("purl").is_none(), "{swash}");
+    let from = &swash["pedigree"]["ancestors"][0];
+    assert_eq!(from["purl"], format!("pkg:cargo/swash@{version}"));
+}
+
+#[test]
 fn the_files_are_written_with_the_notices_first() {
     let temp = tempfile::tempdir().expect("a directory");
     let out = temp.path().join("new");

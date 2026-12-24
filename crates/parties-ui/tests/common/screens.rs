@@ -6,7 +6,7 @@ use parties_ui::{
     commands::AdminCommand,
     fixtures::{self, ATTACHMENT_SCOREBOARD, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
     model::{
-        AdminChannel, AppSwitch, FullPicture, ListField, PartySettingsPage, SettingsPage,
+        AdminChannel, AppSwitch, FullPicture, ListField, PartySettingsPage, Pasted, SettingsPage,
         ShellState, UserId, VoiceBlockMenu,
     },
     theme::{
@@ -16,6 +16,12 @@ use parties_ui::{
 };
 
 use super::tree_for;
+
+/// Ten files, as many as a message takes, with names of every length.
+pub fn ten_files() -> Pasted {
+    let names = (1..=10).map(|n| format!("Match report{}", " 20261223".repeat(n)));
+    Pasted::Files(names.map(Into::into).collect())
+}
 
 /// The sizes a window is audited at, in logical pixels: the smallest, the
 /// ones between, and a maximised window of a 4K monitor at 200 %, 150 %
@@ -245,6 +251,7 @@ pub fn screens() -> Vec<Screen> {
                 Command::AttachFile,
             ],
         ),
+        opened("ten files", party(), [Command::AttachPasted(ten_files())]),
         screen("stream menu", with_menu(room(), VoiceBlockMenu::Stream)),
         screen("presence menu", with_menu(room(), VoiceBlockMenu::Presence)),
         opened(
