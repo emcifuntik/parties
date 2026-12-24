@@ -441,7 +441,7 @@ struct Inner {
     /// of its own ([`ShellModel::emoji_opening`]).
     emoji_openings: AtomicU64,
     side_button: history::SideButton,
-    scrim_press: menus::ScrimPress,
+    presses: menus::Presses,
     /// Whether the last thing a person did was a key, and not a press of
     /// the mouse ([`ShellModel::pressed`]).
     by_key: AtomicBool,
@@ -662,7 +662,7 @@ impl ShellModel {
                 emoji_anchor: ElementRef::new(),
                 emoji_openings: AtomicU64::new(0),
                 side_button: history::SideButton::default(),
-                scrim_press: menus::ScrimPress::default(),
+                presses: menus::Presses::default(),
                 by_key: AtomicBool::new(false),
                 layer_by_key: AtomicBool::new(false),
                 let_go: Signal::new(0),

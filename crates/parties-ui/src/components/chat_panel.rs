@@ -1,7 +1,11 @@
 //! The chat panel: channel header, message list, composer.
 
 use lurq::{
-    app::{component::Component, ctx::Ctx},
+    app::{
+        component::Component,
+        ctx::Ctx,
+        events::{MouseButton, MouseEvent},
+    },
     components::{Button, Column, Placement, Rect, Row, Stack, Text},
     core::ElementRef,
     layout::{Alignment, layout_kind::ShrinkLimit},
@@ -252,6 +256,7 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                 .child(
                     header_list(
                         tokens,
+                        model,
                         action(Icon::Pin),
                         matches!(chat.drawer, Some(ChatDrawer::Pinned(_))),
                     )
@@ -262,6 +267,7 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                 .child(
                     header_list(
                         tokens,
+                        model,
                         action(Icon::Search),
                         matches!(chat.drawer, Some(ChatDrawer::Search(_))),
                     )
@@ -305,6 +311,12 @@ pub(crate) fn header_topic(tokens: &Tokens, id: &str, topic: &str) -> Row {
 }
 
 /// A header button that opens a list: lit while its list is open.
-fn header_list(tokens: &Tokens, button: Button, open: bool) -> Button {
+fn header_list(tokens: &Tokens, model: &ShellModel, button: Button, open: bool) -> Button {
+    let toggles = model.press_on_chat_drawer();
+    let button = button.on_mouse_down(move |event: MouseEvent| {
+        if event.button == MouseButton::Left {
+            toggles();
+        }
+    });
     if open { lit(tokens, button) } else { button }
 }

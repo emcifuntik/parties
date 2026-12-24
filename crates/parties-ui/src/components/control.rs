@@ -45,7 +45,7 @@ use lurq::{
     core::{ElementRef, Signal},
     layout::Alignment,
     node::{
-        CursorIcon, Element, FocusGroup, FocusRows,
+        CursorIcon, Element, FocusGroup, FocusRows, HitTestBehavior,
         border::{Border, BorderPlacement},
         color::Color,
     },
@@ -364,9 +364,13 @@ pub(crate) fn hangs(
     open: Signal<bool>,
     content: Stack,
 ) -> Popup {
-    let shown = open.clone();
-    let content = entered_by_keys(ctx, move || shown.get_untracked(), content);
+    let (shown, inside) = (open.clone(), model.clone());
+    let content = entered_by_keys(ctx, move || shown.get_untracked(), content)
+        .on_mouse_down(move |event: MouseEvent| inside.note_side_button(&event));
     Popup::new(anchor, content)
+        // As it stands, a popup lets a press through its content, which
+        // then hears of none.
+        .hit_test(HitTestBehavior::Auto)
         .open_signal(open)
         .outside_press(OutsidePress::PassThrough)
         .takes_focus(model.pressed_by_key())
@@ -438,6 +442,7 @@ macro_rules! has_menu {
                         press.pressed(&event);
                         press.let_go(&event);
                         press.close_popups();
+                        press.close_chat_drawer();
                         press.menu_asked_at(Some((event.x, event.y)));
                         press.dispatch(command.clone());
                     }

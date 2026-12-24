@@ -291,9 +291,8 @@ fn a_scope_of_the_sound_that_can_be_chosen_is_a_list() {
     let mut shell = Harness::with(state);
     assert!(share(&shell).is_some_and(|picker| !picker.audio_scope_fixed));
     // The closed field of a list, as high as the fields beside it: a
-    // speaker, the value, and the caret at its end. Its fourth child is
-    // not drawn: the list the field declares while it is closed. There is
-    // no fifth, which would lie over the window and take the presses.
+    // speaker, the value, the space that pushes on, and the caret at its
+    // end. There is no fifth child: a closed list lies nowhere.
     let field = shell.bounds("share-audio-scope");
     let codec = shell.bounds("share-codec");
     assert_eq!((field.1, field.3), (codec.1, 40.0));

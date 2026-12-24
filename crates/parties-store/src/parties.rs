@@ -442,8 +442,8 @@ impl Store {
             .transpose()
     }
 
-    /// Removes a party, and with it the record of which keys are linked
-    /// there. Returns whether there was one.
+    /// Removes a party, and with it which keys are linked there and how its
+    /// members are heard. Returns whether there was one.
     ///
     /// # Errors
     ///

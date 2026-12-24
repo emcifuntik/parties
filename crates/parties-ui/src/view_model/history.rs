@@ -53,8 +53,10 @@ impl ShellModel {
 
     /// Notes a side button that goes down: with it the modifiers, and a
     /// page that waits for a shortcut, which has it by the time the button
-    /// comes up.
-    pub(super) fn note_side_button(&self, event: &MouseEvent) {
+    /// comes up. Heard by the root of the window, and by what keeps its
+    /// presses from the root: the title bar, a menu, the card of a member
+    /// and a dialog.
+    pub(crate) fn note_side_button(&self, event: &MouseEvent) {
         let Some(command) = NavigationCommand::of_button(event.button) else {
             return;
         };
@@ -62,8 +64,8 @@ impl ShellModel {
         *self.side_button() = Some((command, self.claims_side_button(command, with)));
     }
 
-    /// Whether the side button that came up is a shortcut. One that went
-    /// down where nobody notes it, on a menu, is asked about now.
+    /// Whether the side button that came up is a shortcut. One that nobody
+    /// saw go down, outside the window, is asked about now.
     fn side_button_is_shortcut(&self, command: NavigationCommand) -> bool {
         match self.side_button().take() {
             Some((noted, claimed)) if noted == command => claimed,

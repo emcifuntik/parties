@@ -247,11 +247,24 @@ somebody looks. What the documents left open and the crate settles:
 - **The audio settings** start from the row of the client database
   ([section 3](#3-persistence-and-secrets)) and are written back to it:
   devices by name, the input mode, the sensitivity as the level at which
-  the gate opens, noise suppression, echo cancellation, automatic gain and
-  the output volume. The row is the engine's to write: a caller sets all
-  of it through the engine's audio, and what is written into the row past
-  the engine is read at the next start. The input volume, the volumes of
-  members and local mutes have no row yet.
+  the gate opens, noise suppression, echo cancellation, automatic gain, the
+  input and the output volume. The row is the engine's to write: a caller
+  sets all of it through the engine's audio, and what is written into the
+  row past the engine is read at the next start.
+- **How the user hears single members** is kept the same way, for each
+  member of each party: the volume and the mute for oneself of their voice,
+  of the sound of their stream and of their music, in whole percent. The
+  key is the party as the client database knows it and the member's user
+  id there, not the session. The engine puts them back as a session
+  begins, before its first packet: a member who is muted for oneself is
+  not decoded, and one who was turned down plays at that volume from the
+  first sample on (the volume goes to the mixer with the packet that
+  creates their source).
+- **What was changed is written once it has rested** for half a second,
+  the audio settings and the volumes alike, so a slider that is dragged is
+  one write; what still waits is written as the client closes, and before
+  the volumes of a party are read. A write that fails is told in the log,
+  and what one hears stays as it was set.
 - **A chat is a window, and only of the chats that are open.** At most
   eight chats are open in a session (the one used longest ago closes), and
   a window holds at most 400 messages. New messages grow it at its newest
@@ -677,8 +690,15 @@ directory. Nothing of a 1.x client is read (D-37): not its identity, its
 recovery phrase, its saved servers nor its settings. The first run starts
 with onboarding, and the user joins each party again with a join code.
 
-`crates/parties-store` implements this table (per-user volumes, local mutes
-and drafts are not in it yet).
+`crates/parties-store` implements this table (drafts are not in it yet:
+they end with the client).
+
+Per-user volumes and local mutes are one row for each member of a party
+whom the user hears differently from the default, for their voice, their
+stream and their music. A member who is back at the default has no row, the
+rows of a party go with the party when it is taken off the list, and a
+party has at most 256: past that the row that was changed longest ago goes.
+A value that cannot be right reads as the default.
 
 ## 4. Audio
 
@@ -1794,7 +1814,8 @@ the room who is not deafened. Each listener has a volume (0 to 200 %, on
 the one curve of every slider: section 4) and
 a mute for the music of each member, apart from that member's voice
 (`AudioControl::set_music_volume`, `set_music_muted`); muted music is not
-decoded. They hold for the session and are not kept between runs.
+decoded. They are kept for the member of that party
+([section 3](#3-persistence-and-secrets)).
 
 **In the room.** Music has a tile without a picture on both sides: "Live"
 and a note where a stream has its picture, the name of who shares it and
@@ -2430,10 +2451,10 @@ has four parts, three of them pure:
   The lists of devices offer what the engine lists, read again each time
   a list opens; a choice is the engine's device at once, in a call too,
   and a chosen device that is gone is said in a notice when the engine
-  has fallen back to the default. How loud a member is, and
-  whether they are muted for the user alone, is set of the engine as well
-  and lasts as long as the session: nothing keeps it between runs yet. What the
-  window set is shown at once; while the effect that tells the engine is
+  has fallen back to the default. How loud a member is, and whether they
+  are muted for the user alone, is set of the engine as well, and the
+  engine keeps it for the member of that party. What the window set is
+  shown at once; while the effect that tells the engine is
   still queued, a turn takes from the engine only what the engine alone
   knows (the devices, what went wrong), and the turn after the last such
   effect takes the engine's word for everything again. The engine listens
@@ -2919,7 +2940,7 @@ has four parts, three of them pure:
 - **The sound of the stream on show** has a slider (0 to 200 %) and a
   speaker that mutes it, in the bar of the stream view and of the whole
   screen. Both are the engine's, for the member who shares, apart from
-  that member's voice, and last as long as the session
+  that member's voice, and kept for that member
   (`AudioControl::set_stream_volume`, `set_stream_muted`). A stream
   without sound the user hears (a camera, a share without sound, the
   user's own) has them dimmed. The tile of a stream with sound carries a
@@ -3371,8 +3392,8 @@ has four parts, three of them pure:
   the menu there, and a press inside the menu or the card stays inside. A
   dialog over a scrim stays modal: a press beside it does not reach what is
   under the scrim, and leaves the dialog, or with a menu open only the menu,
-  as Escape does. The picker of emoji, a list of a field, the menus of the
-  camera and of the music and the card of a member are menus here.
+  as Escape does. The picker of emoji, a list of a field, the card of a member
+  and the lists of the chat's header (pins, search) are menus here.
 - **Back and forward** (`model::history`). The window remembers up to 50
   places the user was on: Home, a page of Settings, and in a party its chat
   with the channel, the voice room, the stream that is watched, or a page of
