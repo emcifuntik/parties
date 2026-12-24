@@ -73,8 +73,8 @@ use parties_proto::v2::{Track, TrackKind, VoiceState};
 use parties_transport::Connection;
 use tokio::time::Instant;
 
-use crate::audio::service::AudioService;
 use crate::audio::service::route::Route;
+use crate::audio::{UserAudio, service::AudioService};
 use crate::diagnostics::TrackDiagnostics;
 use crate::engine::SessionId;
 use crate::error::RequestError;
@@ -96,8 +96,8 @@ struct RouteEntry {
     /// The member it belongs to.
     user_id: u64,
     kind: MixKind,
-    /// The user muted the member for themselves.
-    muted: bool,
+    /// How the user hears it.
+    heard: UserAudio,
     bucket: RateBucket,
     sequence: SequenceTracker,
     /// What became of the track's datagrams, for a diagnostics view.
@@ -345,9 +345,6 @@ impl Media {
         let mut stream_tracks = BTreeMap::new();
         let mut music_tracks = BTreeMap::new();
         if let Some(channel) = channel {
-            let muted = audio.muted_users(self.session);
-            let muted_streams = audio.muted_streams(self.session);
-            let muted_music = audio.muted_music(self.session);
             // At most `MAX_WATCHED_STREAMS`.
             let watched: Vec<u32> = watched.collect();
             for (id, track) in state.tracks.iter() {
@@ -400,14 +397,9 @@ impl Media {
                         session_id: track.session_id,
                         user_id: track.user_id,
                         kind,
-                        // A stream is muted by itself, and so is music:
-                        // muting what a member says leaves what they
-                        // share.
-                        muted: match kind {
-                            MixKind::Stream => muted_streams.contains(&track.user_id),
-                            MixKind::Aux => muted_music.contains(&track.user_id),
-                            MixKind::Voice => muted.contains(&track.user_id),
-                        },
+                        // A stream is set by itself, and so is music: muting
+                        // what a member says leaves what they share.
+                        heard: audio.heard(kind, self.session, track.user_id),
                         bucket,
                         sequence,
                         counts,
@@ -540,7 +532,7 @@ impl Media {
             self.stats.unplayed = self.stats.unplayed.saturating_add(1);
             return None;
         }
-        if entry.muted {
+        if entry.heard.muted {
             self.stats.muted = self.stats.muted.saturating_add(1);
             return None;
         }
@@ -548,8 +540,8 @@ impl Media {
         // queue; one that does not was refused by the decoder above.
         let queued = AudioPacket::new(header, audio_datagram.payload).is_some_and(|packet| {
             audio.push_incoming(IncomingPacket {
-                kind: entry.kind,
-                packet,
+                volume: entry.heard.volume,
+                ..IncomingPacket::new(entry.kind, packet)
             })
         });
         if queued {
@@ -1149,7 +1141,7 @@ mod tests {
         // Muted by the user for themselves: the same, on its own counter.
         fixture
             .audio
-            .set_user(SESSION, ALICE, |user| user.muted = true)
+            .set_member(MixKind::Voice, SESSION, ALICE, |user| user.muted = true)
             .expect("room for a member");
         fixture.sync();
         let _ = fixture
@@ -1159,9 +1151,17 @@ mod tests {
         assert_eq!(fixture.stats().muted, 1);
         fixture
             .audio
-            .set_user(SESSION, ALICE, |user| user.muted = false)
-            .expect("the default");
+            .set_member(MixKind::Voice, SESSION, ALICE, |user| {
+                (user.muted, user.volume) = (false, 0.5);
+            })
+            .expect("room for a member");
         fixture.sync();
+        let packet = datagram(ALICE_TRACK, 7, 20, 3);
+        let _ = fixture.media.received(&packet, &fixture.audio);
+        assert_eq!(
+            fixture.received.pop().map(|packet| packet.volume),
+            Some(0.5)
+        );
 
         // Alice goes to the stage: she is not heard here any more, and
         // her speaking row goes off with her.
@@ -1171,7 +1171,7 @@ mod tests {
         assert_eq!(fixture.spoken(), [(ALICE_SESSION, false)]);
         let _ = fixture
             .media
-            .received(&datagram(ALICE_TRACK, 7, 20, 3), &fixture.audio);
+            .received(&datagram(ALICE_TRACK, 8, 20, 3), &fixture.audio);
         assert!(fixture.received.pop().is_none());
         assert_eq!(fixture.stats().unknown_sender, 4);
     }

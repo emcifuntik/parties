@@ -97,3 +97,6 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 # them, so a mistake in how the first is called does not pass unseen.
 hkdf = "0.13"
 hmac = "0.13"
+# The client database seen from outside (MIT): how often the engine writes
+# to it, and what it does when a write fails.
+rusqlite = { version = "0.42", default-features = false, features = ["bundled"] }
