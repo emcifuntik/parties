@@ -48,6 +48,8 @@ const UPLOAD_WIDEST: f32 = 220.0;
 const PICTURE: f32 = 28.0;
 /// The line under a file that fills as it goes out.
 const PROGRESS: f32 = 2.0;
+/// What the words of a file have to spare in their card.
+const SPARE: f32 = 1.0;
 /// Around the names of a mention.
 const NAMES_PADDING: f32 = 4.0;
 
@@ -176,6 +178,12 @@ fn upload_card(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Grid {
         .flex_shrink(1.0)
         .child(Row::new().child(cut_name(TextRole::Caption, tokens.text, &upload.name)))
         .child(detail.id(format!("phone-upload-{id}-detail")));
+    // The card is as wide as its words, and by the rounding of the toolkit a
+    // hair less is left for them: that would cut a text that has its room.
+    let words = Row::new()
+        .flex_shrink(1.0)
+        .child(words)
+        .child(Rect::new(SPARE, 1.0).flex_shrink(1.0).shrink_order(-1));
     let remove = icon_button(
         tokens,
         Icon::Close,

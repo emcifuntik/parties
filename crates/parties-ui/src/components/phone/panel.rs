@@ -23,13 +23,18 @@ const LOW_WIDTH: f32 = 640.0;
 
 /// The place of the panels of a page, under each other.
 pub(super) fn panels() -> Column {
-    Column::new().width(FILL).spacing(BETWEEN).padding_custom(
-        Padding::new()
-            .top(OVER)
-            .right(MARGIN)
-            .bottom(GAP)
-            .left(MARGIN),
-    )
+    Column::new()
+        .width(FILL)
+        .spacing(BETWEEN)
+        .padding_custom(
+            Padding::new()
+                .top(OVER)
+                .right(MARGIN)
+                .bottom(GAP)
+                .left(MARGIN),
+        )
+        // The shadow of the last one goes on under it.
+        .overflow_visible()
 }
 
 /// Where the first panel begins in [`panels`].
@@ -49,6 +54,7 @@ pub(super) fn middle(frame: &Frame, content: Column) -> Column {
     Column::new()
         .width(FILL)
         .align_items(Alignment::Center)
+        .overflow_visible()
         .child(content)
 }
 

@@ -8,7 +8,7 @@ use common::{
         ANSWER, MARKED, SENDING, in_view, keyboard, kinds, messages, open, open_at, over_the_end,
     },
     close,
-    looks::{SIZES, has_icon, ids, ink, is_filled, is_surface, painted_in, safe_area, texts},
+    looks::{SIZES, cut, has_icon, ids, ink, is_filled, is_surface, painted_in, safe_area, texts},
     phone::{Phone, SIZE},
     room::lose,
 };
@@ -241,6 +241,18 @@ fn files_are_sent_when_all_of_them_are_there() {
     phone.press("phone-send");
     assert_eq!(phone.sent(), [Command::SendDraft]);
     assert!(!phone.exists("phone-uploads"));
+}
+
+#[test]
+fn a_file_with_room_for_its_words_shows_them_whole() {
+    // By their fractions of a pixel these cut a text that had its room.
+    for size in ["22.9 MB", "48 MB", "1.4 KB", "731 KB"] {
+        for name in ["v.mp4", "document.txt", "holiday-24.mp4"] {
+            let files = (1..=4).map(|id| Upload::named(id, name, size, Transfer::Done));
+            let phone = open(with_files(files));
+            assert_eq!(cut(&phone), Vec::<String>::new(), "{name}, {size}");
+        }
+    }
 }
 
 #[test]
