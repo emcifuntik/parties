@@ -1,6 +1,8 @@
 //! What `--open` and the step `open:` show: the dialogs, menus and cards the
 //! example can start with.
 
+use std::path::Path;
+
 use parties_ui::{
     Command, ShellModel,
     commands::AdminCommand,
@@ -9,6 +11,15 @@ use parties_ui::{
 };
 
 use crate::usage;
+
+#[path = "open/viewer.rs"]
+mod viewer;
+
+/// The design's pictures: files Pencil generated into the repository's
+/// `images/` folder. Without them the fixture falls back to monograms.
+pub fn pictures() -> Pictures {
+    Pictures::from_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../images"))
+}
 
 /// Opens what `--open` names, the way a person would: with commands.
 pub fn open_at_start(model: &ShellModel, what: &str) {
@@ -33,6 +44,26 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
             model.dispatch(Command::AcceptPrompt);
         }
         "profile" => model.dispatch(Command::ToggleProfileCard(UserId(2))),
+        // The room while members share music, and the card of one of them.
+        "music" => model.apply(fixtures::glass_music(&pictures())),
+        "music-card" => {
+            model.apply(fixtures::glass_music(&pictures()));
+            model.dispatch(Command::ToggleProfileCard(UserId(2)));
+        }
+        // "people-3", "people-12-music": the room with so many people in it.
+        people if people.starts_with("people-") => {
+            let (count, music) = match people["people-".len()..].split_once('-') {
+                Some((count, "music")) => (count, true),
+                Some(_) => ("", false),
+                None => (&people["people-".len()..], false),
+            };
+            match count.parse() {
+                Ok(count) => model.apply(fixtures::glass_people(&pictures(), count, music)),
+                Err(_) => usage("--open people-<count> or people-<count>-music"),
+            }
+        }
+        // Members of whom nothing is told under their names.
+        "quiet-members" => model.apply(fixtures::glass_quiet_members(&pictures())),
         "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(
             ROOM_LATE_NIGHT,
         ))),
@@ -95,10 +126,13 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other if fixtures::app::show_updates(model, other) => {}
+        other if viewer::open(model, other) => {}
         other => usage(&format!(
             "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, \
              join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, \
-             message-menu, pinned, search, reply, diagnostics, share-diagnostics, overlay or key-<name>"
+             message-menu, picture-menu[-corner], viewer[-<state>], music, music-card, people-<count>, \
+             people-<count>-music, quiet-members, pinned, search, reply, diagnostics, share-diagnostics, \
+             overlay or key-<name>"
         )),
     }
 }

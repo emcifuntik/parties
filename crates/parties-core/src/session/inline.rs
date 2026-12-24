@@ -14,17 +14,24 @@
 //! was fetched is written to the disk.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use parties_proto::bytes::Bytes;
 use parties_proto::limits::MAX_FILE_STREAMS;
+use parties_proto::v2;
 use tokio::time::Instant;
 
 use super::task::{Live, SessionTask};
 use super::transfers::WorkerOutput;
-use crate::limits::{INLINE_RETRY_AFTER, MAX_ACTIVE_INLINE_FETCHES, MAX_WANTED_INLINE};
+use super::{Command, SessionHandle};
+use crate::limits::{
+    INLINE_RETRY_AFTER, MAX_ACTIVE_INLINE_FETCHES, MAX_INLINE_LEN, MAX_WANTED_INLINE,
+};
 use crate::pictures::PictureHash;
 use crate::state::Change;
 use crate::transfer::TransferError;
+use crate::transfer::inline::InlineLookup;
 use crate::transfer::worker::{self, StreamFailure, WantedInline};
 
 /// The fetches into memory of a session.
@@ -54,6 +61,71 @@ impl InlineJobs {
     /// How many file streams the fetches use right now.
     pub(super) fn running(&self) -> usize {
         self.in_flight.len()
+    }
+}
+
+impl SessionHandle {
+    /// An attachment as bytes in memory, to be shown where its message
+    /// is: the file when the engine holds it, otherwise "not yet", and then
+    /// a fetch is queued and [`Change::Inline`](crate::Change::Inline)
+    /// says when to ask again. Never waits.
+    ///
+    /// Only an attachment of at most
+    /// [`MAX_INLINE_LEN`](crate::limits::MAX_INLINE_LEN) bytes is fetched
+    /// this way; anything longer is [`InlineLookup::Unavailable`] at once,
+    /// and so is a record without an id or a SHA-512. The bytes handed out
+    /// are the whole file with the hash of the record; what they are, the
+    /// caller finds out from them and not from what the record says.
+    ///
+    /// Asking fetches. A caller asks only for what is on show, and only once
+    /// a message of the server names it: until then the server refuses it,
+    /// and that is remembered ([`INLINE_RETRY_AFTER`](crate::limits::INLINE_RETRY_AFTER)).
+    #[must_use]
+    pub fn inline_attachment(&self, attachment: &v2::Attachment) -> InlineLookup {
+        let Some(hash) = PictureHash::from_slice(&attachment.sha512) else {
+            return InlineLookup::Unavailable;
+        };
+        if attachment.id == 0 || attachment.size == 0 || attachment.size > MAX_INLINE_LEN {
+            return InlineLookup::Unavailable;
+        }
+        let now = Instant::now();
+        let held = self.pictures.inline.with(|cache| match cache.get(&hash) {
+            Some(bytes) => Some(InlineLookup::Ready(bytes)),
+            None if cache.is_missing(&hash, now) => Some(InlineLookup::Unavailable),
+            None => None,
+        });
+        held.unwrap_or_else(|| {
+            // A queue that is full asks again with the next lookup.
+            let _ = self.commands.try_send(Command::FetchInline(WantedInline {
+                attachment_id: attachment.id,
+                size: attachment.size,
+                sha512: *hash.as_bytes(),
+            }));
+            InlineLookup::Pending
+        })
+    }
+
+    /// How many bytes of an attachment have arrived, while it is being
+    /// fetched into memory; `None` while no fetch of it runs, also when it
+    /// waits for one. It is a number to look at: nothing is published when
+    /// it moves.
+    #[must_use]
+    pub fn inline_received(&self, attachment: &v2::Attachment) -> Option<u64> {
+        let hash = PictureHash::from_slice(&attachment.sha512)?;
+        self.pictures.inline.with(|cache| cache.received(&hash))
+    }
+
+    /// Asks for an attachment again that did not come, because the user
+    /// said so: it does not wait until
+    /// [`INLINE_RETRY_AFTER`] is over. Otherwise it is
+    /// [`Self::inline_attachment`].
+    pub fn retry_inline_attachment(&self, attachment: &v2::Attachment) -> InlineLookup {
+        if let Some(hash) = PictureHash::from_slice(&attachment.sha512) {
+            self.pictures
+                .inline
+                .with(|cache| cache.forget_missing(&hash));
+        }
+        self.inline_attachment(attachment)
     }
 }
 
@@ -162,12 +234,29 @@ impl SessionTask {
                 continue;
             };
             self.inline.in_flight.push(hash);
+            let received = Arc::new(AtomicU64::new(0));
+            self.shared
+                .pictures
+                .inline
+                .with(|cache| cache.fetching(hash, Arc::clone(&received)));
             let connection = live.connection.clone();
             self.transfers.workers.spawn(async move {
-                let result = worker::fetch_inline(connection, wanted).await;
+                let result = worker::fetch_inline(connection, wanted, &received).await;
                 WorkerOutput::Inline { wanted, result }
             });
         }
+    }
+
+    /// The session is over, and the fetches that were under way with it:
+    /// they say nothing any more, and the cache, which outlives the
+    /// session, no longer counts for them.
+    pub(super) fn inline_shutdown(&mut self) {
+        let ended = core::mem::take(&mut self.inline.in_flight);
+        self.shared.pictures.inline.with(|cache| {
+            for hash in &ended {
+                cache.fetched(hash);
+            }
+        });
     }
 
     /// A fetch ended. A file that arrived whole and with its hash is kept;
@@ -182,6 +271,10 @@ impl SessionTask {
             return;
         };
         self.inline.in_flight.retain(|held| *held != hash);
+        self.shared
+            .pictures
+            .inline
+            .with(|cache| cache.fetched(&hash));
         match result {
             Ok(bytes) => {
                 // Whole and with its hash: it goes to the disk as well.

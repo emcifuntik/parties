@@ -247,9 +247,8 @@
 //!   window is given ([`source::Previews`]). Until the copy is there the
 //!   frame is empty; a file that is no picture after all, one beyond the
 //!   bounds, one that is too long, one of a message that was not sent and
-//!   an image that is not among the newest is a file card. A press on the
-//!   picture saves the file, like the button of a file card. An animation
-//!   is its first picture, and a photograph is turned as it says.
+//!   an image not among the newest is a file card. An animation is its first
+//!   picture, a photograph is turned as it says, a press opens it ([`pictures`]).
 //! - **Fetching by itself tells the party something, and costs
 //!   something.** The party sees a download of each image a member's
 //!   window showed. It knows already that the member receives the
@@ -695,7 +694,6 @@
 //! | Music after a reconnect, and on a client whose host captures no sound (every system but Windows today) | Not started again: a notice says that it stopped. Without a capture the music menu opens and "Share music" says "This device cannot capture what it plays." | Nothing for the first (decided so: `08-client-design.md` section 5.7); a capture of what the system plays on the other systems |
 //! | The volume and the mute of somebody's music in the next run | Set of the engine and heard at once; a new session starts from the default | A row in the client database |
 //! | The picture of an image that is longer than [`limits::MAX_PREVIEW_FILE_BYTES`], that states more than [`limits::MAX_PREVIEW_SIDE`] pixels a side, that is older than the newest [`limits::MAX_SHOWN_PREVIEWS`] images of the chat, or of another kind than PNG, JPEG, GIF and WebP | A file card (`Attachment::File`): the picture of an image is made from the whole file, which is fetched for it | A small picture the party makes of an image and sends on request (the protocol has none: `03-protocol-v2.md` section 7); for the older ones, the scroll position between the panel and the core |
-//! | Looking at an image at its full size | A press saves the file, like any file | A viewer in the window |
 //! | The frames of an animation after the first | The first picture | A picture of the toolkit that plays, and a rule for when it may |
 //! | A mention that is typed by hand, `@name` without the list | Text: it notifies nobody. Only a row taken from the list is a mention | Nothing in the window: the protocol never reads a mention out of the text |
 //! | A mention of a member the session does not mirror (a party that sends only a part of its directory) | Not offered by the list; in a message it reads as the party wrote its place, `<@id>` | A request that finds members by name (`ListMembers` with a query) behind the list |
@@ -732,6 +730,7 @@ pub mod effect;
 pub mod limits;
 pub mod lists;
 pub mod picture;
+pub mod pictures;
 pub mod preview;
 pub mod project;
 pub mod route;
@@ -1029,6 +1028,7 @@ impl LiveCore {
             tokio::spawn(driver::follow_encoders(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_diagnostics(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
+            tokio::spawn(driver::keep_viewer(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::follow_kept(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::keep_lookup(Arc::clone(&shared), model.clone())),

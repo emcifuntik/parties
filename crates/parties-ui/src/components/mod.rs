@@ -19,26 +19,29 @@
 //!   (Profile and Keys), [`settings_voice`], [`settings_video`],
 //!   [`settings_hotkeys`], [`settings_app`], [`settings_storage`].
 //! - [`channel_list`]: party header, voice rooms, text channels.
+//!   [`room_members`]: the people under a voice room.
 //! - [`voice_block`] and [`voice_menus`]: the profile and voice block with
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
 //!   [`file_name`]: the name of a file where it is too long for its place.
 //!   [`picture_caption`]: the line under a picture.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
-//!   in it and for every stream. [`stream_view`]: the same panel while a
+//!   in it and for every stream. [`person_tile`]: the tiles of the people.
+//!   [`stream_view`]: the same panel while a
 //!   stream is watched. [`pop_out`]: what the window of a stream that was
 //!   popped out draws.
 //! - [`diagnostics`]: the diagnostics card of a stream and of a share of
 //!   the user, and the overlay that shows the session as a whole.
 //! - [`member_list`]: the members panel. [`profile_card`]: the card of a
-//!   member, which opens next to their row.
+//!   member. [`card_place`]: what opens it, and where it then stands.
 //! - [`notices`]: the banner of a reconnect and the short notices, over the
 //!   view.
 //! - [`party_settings`]: the settings of a party, shown in place of its
 //!   channels and chat; its navigation and the Overview page. The other
-//!   pages: [`party_channels`], [`party_roles`], [`party_members`],
-//!   [`party_codes`], [`party_audit`].
+//!   pages: [`party_channels`], [`party_roles`], [`party_members`] (with
+//!   [`member_name`]), [`party_codes`], [`party_audit`].
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
+//!   [`slider`]: the one slider of the window.
 //!   [`control`]: what every button, row and card that can be pressed is
 //!   made from, for the mouse and the keyboard alike.
 //!
@@ -54,8 +57,10 @@
 //! everything the user does leaves as a
 //! [`Command`](crate::commands::Command).
 
+mod attachments;
 pub mod avatar;
 pub mod camera_menu;
+mod card_place;
 pub mod channel_list;
 pub mod chat_drawer;
 pub mod chat_panel;
@@ -72,6 +77,7 @@ pub mod join_dialog;
 pub mod key_dialog;
 pub mod list_popup;
 pub mod member_list;
+mod member_name;
 pub mod message_list;
 pub mod music_menu;
 pub mod notices;
@@ -82,13 +88,17 @@ pub mod party_codes;
 pub mod party_members;
 pub mod party_roles;
 pub mod party_settings;
+mod person_tile;
 pub(crate) mod picture;
 mod picture_caption;
 pub mod picture_crop;
+mod picture_menu;
+pub mod picture_viewer;
 pub mod pop_out;
 pub mod profile_card;
 pub mod prompts;
 pub mod qr;
+mod room_members;
 pub mod room_stage;
 pub mod settings;
 pub mod settings_account;
@@ -99,6 +109,8 @@ pub mod settings_video;
 pub mod settings_voice;
 pub mod share_picker;
 pub mod shell;
+mod slider;
+mod stage_grid;
 pub mod stream_view;
 pub mod surface;
 pub mod title_bar;
@@ -190,14 +202,12 @@ pub(crate) fn beside(
         Column::new()
             .width(FILL)
             .spacing(gap)
-            .overflow_visible()
             .with_children(parts)
             .into()
     } else {
         Row::new()
             .width(FILL)
             .spacing(gap)
-            .overflow_visible()
             .with_children(parts)
             .into()
     }

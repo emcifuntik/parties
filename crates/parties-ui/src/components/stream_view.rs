@@ -46,43 +46,45 @@ use lurq::{
         ctx::{Ctx, Timeout},
         events::{DragEvent, KeyboardEvent, MouseEvent},
     },
-    components::{Button, Column, Rect, Row, Slider, Spacer, Stack, Video},
+    components::{Button, Column, Rect, Row, Spacer, Stack, Video},
     core::{ElementRef, Signal},
     layout::{
         Alignment,
         layout_kind::{Justify, ShrinkLimit},
     },
     node::{
-        BoxShadow, CursorIcon, Element, HitTestBehavior,
+        CursorIcon, Element, HitTestBehavior,
         border::{Border, BorderPlacement},
-        color::Color,
     },
     ui::{Length, PictureFit},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
+    card_place::OpensCard,
     control::{Named, Off, Said, control, dragged},
     icon::{Icon, icon},
     icon_button,
     party_settings::primary_button,
+    person_tile::strip_tile,
     picture::picture as pictured,
-    surface::{FILL, surfaced},
+    slider::slider,
+    surface::{FILL, surfaced, throwing},
     tokens,
 };
 use crate::{
     commands::Command,
     model::{
-        CameraInset, InsetFrame, InsetMargins, Picture, RoomActivity, RoomMember, RoomStream,
-        StreamSource, StreamView, UserId, VoiceRoom,
+        CameraInset, InsetFrame, InsetMargins, Picture, RoomMember, RoomStream, StreamSource,
+        StreamView, UserId, VoiceRoom,
     },
     msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
-        typography::{fixed, paragraph, text},
+        typography::{figures, fixed, paragraph, text},
     },
-    view_model::ShellModel,
+    view_model::{CardSide, ShellModel},
 };
 
 /// The gap between the stream and the strip, and between tiles of the strip.
@@ -253,19 +255,10 @@ pub(crate) fn stream_view(
         .members
         .iter()
         .find(|member| member.user == stream.owner);
-    // Whoever is speaking comes first, as among the tiles of the room.
-    let others = || {
-        room.members
-            .iter()
-            .filter(|member| member.user != stream.owner)
-    };
-    let speaking = |member: &&RoomMember| member.activity == RoomActivity::Speaking;
     let mut strip = Row::new().width(FILL).height(STRIP).spacing(GAP);
-    for member in others()
-        .filter(speaking)
-        .chain(others().filter(|member| !speaking(member)))
-    {
-        strip = strip.child(strip_tile(tokens, member, member.user == me));
+    for member in room.people_without(|user| user == stream.owner) {
+        let tile = strip_tile(tokens, member, member.user == me);
+        strip = strip.child(tile.opens_card(model, member.user, CardSide::Tile));
     }
     Column::new()
         .width(FILL)
@@ -551,7 +544,6 @@ fn camera_layer(
             .child(icon(Icon::Camera, 20.0, tokens.text_muted))
             .into(),
     };
-    let shadow = tokens.menu.shadow;
     let (let_go, by_key) = (model.clone(), model.clone());
     let (moving, ending) = (drag.clone(), drag);
     let small = dragged(tokens, Stack::new(), move |right, down| {
@@ -603,18 +595,13 @@ fn camera_layer(
             .child(
                 // What places the picture and what throws its shadow is
                 // around it: the tooltip hangs from the picture itself.
-                Stack::new()
-                    .absolute(x, y, size.0, size.1)
-                    .rounded(RADIUS_BLOCK)
-                    .box_shadow(BoxShadow::new(
-                        0.0,
-                        shadow.offset_y,
-                        shadow.blur,
-                        shadow.color,
-                    ))
-                    .child(
-                        small.named_if(msg::control_stream_camera(), pointer != CursorIcon::None),
-                    ),
+                throwing(
+                    Stack::new()
+                        .absolute(x, y, size.0, size.1)
+                        .rounded(RADIUS_BLOCK),
+                    tokens.menu.shadow,
+                )
+                .child(small.named_if(msg::control_stream_camera(), pointer != CursorIcon::None)),
             ),
     )
 }
@@ -687,7 +674,7 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
 }
 
 /// A button of the bar; lit while what it shows is on.
-fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Button {
+pub(crate) fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Button {
     let (surface, color, hover) = if lit {
         (tokens.control_lit, tokens.accent, tokens.control_lit.fill)
     } else {
@@ -717,12 +704,7 @@ fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Button {
 /// sound, the user's own share) has the three dimmed and inert: there is
 /// nothing for them to act on. A muted stream keeps its slider, which
 /// then says how loud the stream is once it is heard again.
-fn sound_controls(
-    tokens: &Tokens,
-    model: &ShellModel,
-    view: &StreamView,
-    (track, fill, thumb): (Color, Color, Color),
-) -> Row {
+fn sound_controls(tokens: &Tokens, model: &ShellModel, view: &StreamView) -> Row {
     let silent = view.muted || !view.has_sound;
     let glyph = if silent {
         Icon::SpeakerOff
@@ -751,33 +733,22 @@ fn sound_controls(
         .shrink_order(-1)
         .child(mute.named(msg::control_mute_stream()))
         .child(
-            Row::new()
-                .id("stream-volume")
-                .width(VOLUME_WIDTH)
-                .min_width(VOLUME_LEAST)
-                .flex_shrink(1.0)
-                .height(16.0)
-                .align_items(Alignment::Center)
-                .child(
-                    Slider::new(model.stream_volume_signal())
-                        .range(0, StreamView::VOLUME_MAX)
-                        .tab_index(0)
-                        .id("stream-volume-slider")
-                        .called(msg::control_stream_volume())
-                        .ringed_apart(tokens.focus_ring)
-                        .track(move |part| part.height(3.0).rounded(1.5).background(track))
-                        .fill(move |part| part.height(3.0).rounded(1.5).background(fill))
-                        .thumb(move |part| part.size(16.0, 16.0).rounded(8.0).background(thumb))
-                        .width(FILL)
-                        .height(16.0),
-                ),
+            slider(
+                tokens,
+                ("stream-volume", msg::control_stream_volume()),
+                model.stream_volume_signal(),
+                (0, StreamView::VOLUME_MAX),
+            )
+            .width(VOLUME_WIDTH)
+            .min_width(VOLUME_LEAST)
+            .flex_shrink(1.0),
         )
         .child(
-            fixed(
-                TextRole::Code,
+            figures(fixed(
+                TextRole::Caption,
                 tokens.text_secondary,
                 &format!("{}%", view.volume),
-            )
+            ))
             .id("stream-volume-value")
             .flex_shrink(1.0)
             .shrink_order(-1)
@@ -806,7 +777,6 @@ fn control_bar(
     view: &StreamView,
     slotted: bool,
 ) -> Row {
-    let (track, fill, thumb) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
     let watching = super::room_stage::watching_label(stream);
     let diagnostics = bar_button(tokens, Icon::Speaking, view.diagnostics_open)
         .id("stream-diagnostics-toggle")
@@ -824,7 +794,7 @@ fn control_bar(
         .id("stream-back")
         .on_click(model.command(Command::CloseStream))
         .named(msg::control_back_to_room());
-    let sound = sound_controls(tokens, model, view, (track, fill, thumb));
+    let sound = sound_controls(tokens, model, view);
     // How many watch, where the party told: it tells the one who shares.
     let watching = watching.map(|watching| {
         Row::new()
@@ -1132,95 +1102,5 @@ impl Component for StreamFullscreen {
                     park.restart();
                 }
             })
-    }
-}
-
-/// A person of the room in the strip under the stream.
-fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
-    let speaking = member.activity == RoomActivity::Speaking;
-    let surface = Surface {
-        radius: RADIUS_MENU,
-        ..if speaking {
-            tokens.block_lit
-        } else {
-            tokens.block
-        }
-    };
-    let (status, status_color, mark) = match member.activity {
-        RoomActivity::Speaking => (
-            msg::room_speaking(),
-            tokens.accent_text,
-            Some((Icon::Speaking, tokens.accent)),
-        ),
-        RoomActivity::Muted => (
-            msg::room_muted(),
-            tokens.text_muted,
-            Some((Icon::MicOff, tokens.text_muted)),
-        ),
-        RoomActivity::Deafened => (
-            msg::room_deafened(),
-            tokens.text_muted,
-            Some((Icon::SpeakerOff, tokens.text_muted)),
-        ),
-        RoomActivity::Listening | RoomActivity::SharingScreen => {
-            (msg::room_listening(), tokens.text_muted, None)
-        }
-    };
-    let mut name = Row::new()
-        .spacing(8.0)
-        .align_items(Alignment::Center)
-        .child(text(TextRole::Title, tokens.text, &member.name));
-    if is_self {
-        name = name.child(fixed(
-            TextRole::Caption,
-            tokens.text_muted,
-            msg::common_you(),
-        ));
-    }
-    let mut tile = surfaced!(
-        Row::new()
-            .id(format!("strip-person-{}", member.user.0))
-            .flex(1.0)
-            .height(FILL)
-            .padding_horizontal(16.0)
-            .spacing(12.0)
-            .align_items(Alignment::Center)
-            .cursor(CursorIcon::Default),
-        surface
-    )
-    .child(avatar(
-        tokens,
-        &member.avatar,
-        AvatarLook::plain(44.0).speaking(speaking),
-    ));
-    // The name and what the member does take what the picture leaves and
-    // give way inside their own row: on a narrow tile the mark at the
-    // right goes first, and only then the name ends in an ellipsis.
-    let mut who = Row::new()
-        .flex(1.0)
-        .spacing(12.0)
-        .align_items(Alignment::Center)
-        .child(
-            Column::new()
-                .flex_shrink(1.0)
-                .spacing(2.0)
-                .child(name)
-                .child(text(TextRole::Caption, status_color, status)),
-        )
-        .child(Spacer::new().flex(1.0));
-    if let Some((glyph, color)) = mark {
-        who = who.child(
-            Row::new()
-                .flex_shrink(1.0)
-                .shrink_order(-1)
-                .shrink_limit(ShrinkLimit::Drop)
-                .child(icon(glyph, 16.0, color)),
-        );
-    }
-    tile = tile.child(who);
-    if speaking {
-        tile.class("speaking")
-    } else {
-        tile
     }
 }

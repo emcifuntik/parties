@@ -20,9 +20,8 @@ use super::{
     icon::{Icon, icon},
     list_popup::opens_list,
     settings::card,
-    settings_voice::{
-        field_label, icon_text_button, labelled, note, radio_mark, slider, switch_row,
-    },
+    settings_voice::{field_label, icon_text_button, labelled, note, radio_mark, switch_row},
+    slider::slider,
     split,
     surface::{FILL, surfaced},
 };
@@ -33,7 +32,7 @@ use crate::{
     theme::{
         Surface, TextRole, Tokens,
         tokens::{RADIUS_BLOCK, RADIUS_CONTROL},
-        typography::text,
+        typography::{figures, text},
     },
     view_model::ShellModel,
 };
@@ -360,9 +359,13 @@ fn sharing_card(tokens: &Tokens, model: &ShellModel, video: &VideoSettings) -> S
         .child(Spacer::new().height(HINT_GAP))
         .child(note(tokens.text_muted, msg::video_encoder_hint()));
 
-    let bitrate: Element = text(TextRole::Caption, tokens.text_muted, &bitrate_value(video))
-        .id("video-bitrate-value")
-        .into();
+    let bitrate: Element = figures(text(
+        TextRole::Caption,
+        tokens.text_muted,
+        &bitrate_value(video),
+    ))
+    .id("video-bitrate-value")
+    .into();
     let format_and_rate = Column::new()
         .child(
             Row::new()

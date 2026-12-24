@@ -215,8 +215,9 @@ somebody looks. What the documents left open and the crate settles:
   8 MiB; each file once, by its hash, whatever the number of messages and
   servers that carry it; two at a time, and never on one of the four file
   streams an upload or a download waits for; a file the server did not
-  send is asked for again after a minute. A server refuses a file that no
-  message names yet, so it is asked for only once the server has the
+  send is asked for again after a minute, or at once when the user says so.
+  How much of a file has arrived can be asked while it is on its way. A
+  server refuses a file that no message names yet, so it is asked for only once the server has the
   message. The files are kept in a cache of
   32 MiB and 256 files, least recently used first out, in memory, and
   behind that on disk (the next item). The
@@ -970,7 +971,7 @@ a mostly still screen), the server and the viewer's picture all worked.
 Three things did not, and they decide what comes next for video:
 
 - **A screen larger than the role limit could not be shared.** The
-  default role allowed 1080 lines then (1440 since D-39). Captured frames stay on the graphics
+  default role allowed 1080 lines then (2160 today, D-39). Captured frames stay on the graphics
   card, the send pipeline did not scale such frames, and the share ended
   at once (`ShareEnd::Limit(MaxVideoHeight)`). Since then the screen
   source gives the pipeline a scaler of its device
@@ -1642,8 +1643,20 @@ decoded. They hold for the session and are not kept between runs.
 **In the room.** Music has a tile without a picture on both sides: "Live"
 and a note where a stream has its picture, the name of who shares it and
 "Sharing music". It has no "Watch" and no way to the whole screen. The
-user's own tile has "Stop"; the tile of somebody else has the volume in
-steps of 10 % and a speaker that mutes it for this user.
+user's own tile has "Stop"; the tile of somebody else has a speaker that
+mutes it for this user, the slider of its volume and the percent. The card
+of the member has the same slider and the same mute while they share music
+into the room the user is in. The two are views of one value
+(`ShellModel::music_volume_signal`): what one is set to the other shows.
+Under every voice room of the left panel, also one the user is not in (the
+party tells the tracks of each room a member can see), whoever shares music
+has a note beside the mark of what they do: speaking, muted, deafened or
+sharing a screen. Neither takes the place of the other.
+
+One slider sets every number in the window that is set by hand
+(`components::slider`): the volumes of a member, of music, of the output,
+of the sounds and of a watched stream, the sensitivity, the bitrate and the
+zoom of a picture.
 
 The log says at INFO what was asked of the capture (the scope, the
 backend: "WASAPI process loopback" on Windows, whether it started, how
@@ -1838,6 +1851,26 @@ panel, where a click watches a stream and the header says what is live), with th
 (the stream over the panel, its diagnostics card and bar of controls, the
 people in a strip under it; on fixture data the picture is a still, and fed
 by the engine it is the live picture of the stream, section 6.4).
+The tiles of the room are the streams first and then the people, in the
+order the room has them in the left panel; the strip has the people in the
+same order (`VoiceRoom::people_without` is the one home of it). Nobody
+moves because somebody speaks: the tile of who does is lit, and that is
+all. Both grids share their rows (`components::stage_grid`): a row is at
+most 285 px high, but for the row of the one screen or camera of a room,
+which has its whole share of the stage for the picture while the people
+beside it keep their height in its middle; the grid stands in the middle of the stage in both
+directions, a low row has a smaller picture of the person, and a room with
+more people than fit scrolls. The line under the name has a place of one
+height on all the tiles of a room, and what the hint how to rename oneself
+needs besides hangs under it: the pictures and the names of a row are level,
+and stay where they are when somebody speaks. A row of people whose
+second line is empty (online and in no room, or offline since nobody knows
+when) has no second line, and the name is level with the middle of the
+picture (`typography::if_any`).
+The three panels and the cards of the pages lie on the backdrop beside each
+other and throw no shadow: it ended in hard edges at the corners of the
+panel next to it (the owner's decision of 2026-12-23). What floats over
+content does: menus, dialogs, notices, the small picture of a camera.
 Somebody in no party sees a card in place of the list that says what a
 party is, with that button on it; "Add a party" and the count of who is
 online are left out then (the owner's decision of 2026-12-22). Home's "Join with a code" opens the "Join a party" dialog over a scrim,
@@ -1889,10 +1922,24 @@ screen" before anything goes out: screens, windows and cameras in tabs, the
 source to share, and how (resolution, frame rate, codec and whose sound);
 the same row stops a share that is live. A double click on the user's own name in the channel list turns it
 into a field (Enter saves, Escape keeps the old name): the new name is
-theirs in that party only. A click on a member of the
-members panel opens their card next to the panel: who they are in the party,
-their volume for the user and "Mute for me" (kept per member), and for a
-moderator server mute, kick and ban. The card is a layer of the shell and not
+theirs in that party only. Their name on their own tile does the same. A
+rename that a key began (Enter or F2) gives the keyboard back to the name it
+was begun on, with its ring; after one that the mouse began nothing has the
+keyboard, and no ring shows (`room_members::OwnRename`). The card of a member
+opens with the right button from every place the window draws one: a row
+under a voice room, a row of the members panel, a tile of the room or of the
+strip under a watched stream. On the rows of others the left button opens it
+as well; on the user's own row under a room that one renames. The menu key
+opens it on the rows of both panels. The tiles of others are no stops of the
+keyboard: whoever has a tile has a row under the room in the left panel,
+which is the way to their card without the mouse. The card
+stands beside what it was opened from and level with it, and is moved as far
+as it takes to lie wholly inside the window (`components::card_place`). It
+says who they are in the party, and holds their volume for the user and
+"Mute for me" (kept per member), the volume and the mute of their music
+while they share some (section 5.7), and for a moderator the server mute
+over the whole width with kick and ban under it in two equal halves; what
+the user may not do is left out and leaves no hole. The card is a layer of the shell and not
 a lurq popup: a picture inside a popup was not drawn (lurq 0.61; seen once,
 not investigated, to be reported upstream). A reconnect is announced by
 a banner under the title bar, and short notices ("Join code copied") stand
@@ -1974,17 +2021,22 @@ far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
 saves it to this device, shows how far that got, stops it, and asks again
 after it broke off. An image is drawn as a picture where its message is,
-248 by 140, with its name and size under it; a press on it saves the file
-as the button of a card does. The system's file dialog is the shell's, and moving
+248 by 140, with its name and size under it. A press on it, or Enter or
+Space while it has the keyboard, opens it at its full size (the viewer,
+section 6.4); the right button, or the menu key, opens a menu of its own
+with "Open" and "Save", where a save that runs is stopped. How far a save
+is stands under the picture. The menu of the message is one press beside
+it: on the text, the author, the line under the picture or the free space of
+the message, or the menu key while the message has the keyboard. The
+system's file dialog is the shell's, and moving
 the bytes is the core's. The pin and the magnifier of the header open a
 panel under themselves: the pinned messages, or a search field with what
 it found (Enter searches; the core asks the server, whose search is whole
 words). A press on a message of either list closes it and lights the
 message in the chat; scrolling to a message that is out of view is not
 built. The panel is part of the chat and not a popup, for the pictures in
-its rows. Not built yet in the chat: looking at an
-image at its full size, dropping files onto the window, and a list that
-draws only the rows in view.
+its rows. Not built yet in the chat: dropping files onto the window, and a
+list that draws only the rows in view.
 
 #### Text rendering
 
@@ -2085,6 +2137,14 @@ Inter covers Latin with its accents, Cyrillic and Greek. Geist Mono has no
 Greek, and nothing that is drawn in it is written in Greek. A script the
 family lacks (Chinese, Japanese, Korean) and emoji fall back to the
 system's face for it.
+
+A number that changes where it stands (the latency, the percent of a
+slider, a time that runs down) is drawn with the figures of Inter that are
+all of one width, its feature `tnum`: `typography::figures` puts it on a
+line, and nothing else asks a font for a feature. The place of the latency
+holds three figures, so the mark beside it stands still between 9 and
+120 ms. Geist Mono is not used for these: it is for codes.
+`tests/figures.rs` measures that lurq applies the feature.
 
 `tests/typography.rs` measures every role in Latin and in Cyrillic
 against the widths of the letters in the two files, at each of the four
@@ -2303,6 +2363,58 @@ has four parts, three of them pure:
   Appearance page now fits the design height by 8 pixels, while a
   settings page that scrolls loses presses in a band of its right
   column in the headless tree (not tried in a window).
+- **The viewer of a picture** (`components::picture_viewer`; the look is in
+  [the spec](../design/specs/chat-picture-viewer.md)) shows an image of a
+  message as large as the window lets it, never cut and never larger than
+  its own pixels: one pixel of the picture is at most one of the screen,
+  whatever the screen is scaled to. The arrows go through the images of the
+  same message and stop at its ends. It is a layer over the view, under the
+  notices and the dialogs. The scrim of the dialogs lies behind the title
+  bar, which stays bright and keeps its presses. The cross, a press beside
+  the picture and Escape close it, and the keyboard is on the picture of the
+  message again. It closes by itself when the message is deleted, when the
+  message was not sent and so shows a file card again, and when the window
+  turns to something else. A picture of a message that was not sent is
+  fetched and saved as the same file of a message that was, when there is
+  one. The chat behind the viewer is drawn as it is without it: a file that
+  is no picture after all stays a file card there, and is counted by the
+  viewer, which says that it cannot be shown.
+  A lost connection does not close it. The small copy stays, the engine
+  keeps the file among those it is to fetch and fetches it from its
+  beginning on the next connection; if it is not to be had then, the viewer
+  says so and offers to try again. Once the session is over (the user left,
+  was removed or gave up connecting) the window goes Home and the viewer
+  closes with the chat.
+  It also closes when so much was written during the loss (about a hundred
+  messages) that the chat starts anew and its message is no longer held.
+  The engine fetches the file into memory as it does for the small copy, so
+  the two share one fetch and its bound: 8 MiB a file (`MAX_INLINE_LEN`). A
+  longer image is a file card and has no viewer: it is saved. A file that
+  states more than 8192 pixels a side, or more than 128 MiB of pixels as it
+  has them (`MAX_PREVIEW_SIDE`, `MAX_PREVIEW_DECODE_BYTES`), is not decoded:
+  it "cannot be shown here". What the viewer keeps is bounded apart from
+  that, because it takes four bytes a pixel whatever the file took, and its
+  smaller copies with it: 128 MiB together (`MAX_FULL_PICTURE_BYTES`), a
+  photograph of 25 megapixels. A larger one is shown from its half, or from
+  half of that, and saving gives the file as it is.
+  While it is made it takes more, for a moment: the pixels of the file and
+  their copy in four bytes are both there, up to 214 MiB, and a photograph
+  that is turned as its EXIF says is there twice, up to 256 MiB. What a
+  decoder takes for itself comes on top; it is told the bound of 128 MiB,
+  and how well each of them keeps to it was not measured. The small copies
+  of the messages and those of files being attached are decoded by two
+  other tasks, each one file at a time and within the same bounds of
+  decoding, and all three may be at it at once. These numbers follow from
+  the bounds and are not measured.
+  Until the file is there the small copy stands in its
+  place, and after 200 ms a card says how much has arrived. A picture that
+  did not come says so and offers to try again; a file that is no picture
+  the window can decode offers to be saved.
+  There is one full picture at a time. It is decoded off the window's
+  thread and given to the window beside its state, with copies at half its
+  size, at half of that and so on: the toolkit draws from the nearest pixels
+  of a picture, so the copy next above what is drawn is taken. All of it is
+  dropped when the viewer closes or turns to another picture.
 - **What fetching by itself gives away.** The party sees which images a
   member's window fetched, and when: that the chat was on show. It knows
   already that the member receives the messages. Nothing is fetched for a
@@ -2910,9 +3022,9 @@ has four parts, three of them pure:
 - **Layers, Escape and Enter.** What is open over the window is a stack
   of layers, and one function of the model says which is on top
   (`model::layer`): a menu or a list, the list of mentions, a dialog or a
-  prompt, a rename in place, the capture of a shortcut, the card of a
-  member, the drawer of the chat (pins, search), an edit or a reply in the
-  composer, a stream on the whole screen, a watched stream. The root of
+  prompt, the viewer of a picture, a rename in place, the capture of a
+  shortcut, the card of a member, the drawer of the chat (pins, search), an
+  edit or a reply in the composer, a stream on the whole screen, a watched stream. The root of
   the window has the one handler for Escape: it closes the topmost layer
   and nothing under it, so two presses close two layers. A layer that
   must not be dismissed stays and says why (the dialog with a join code
@@ -3095,7 +3207,8 @@ sheet (`sheet.png`, a bar under each frame says how far it is).
 `--reduce-motion` starts with the switch on. A recording that the window
 never draws a frame for ends with an error after 45 seconds.
 
-**Four rules the toolkit sets, found the hard way (2026-12-20).**
+**Five rules the toolkit sets, found the hard way (2026-12-20; the fifth
+2026-12-23).**
 
 1. *An element that changes its id is a new element.* lurq carries an
    element from one render to the next only when its key **and** its id
@@ -3140,6 +3253,15 @@ never draws a frame for ends with an error after 45 seconds.
    view around it leaves, too. The rule for components: an exit that
    changes a size begins with a fade that is longer than the way out of a
    view (140 ms) and changes the size after it.
+5. *A component without a key is known by its turn.* `ctx.mount` matches
+   the components of a render with those of the last one by the order they
+   are mounted in. The shell mounts the members panel before the title
+   bar, the profile card, the notices and the dialogs, so with the panel
+   gone or back each of them had another turn, was made anew, and played
+   its way in once more: the item of the switcher and the name in it faded
+   in again. The shell mounts them with `mount_keyed` now. The rule for
+   components: what is mounted after something that comes and goes has a
+   key.
 
 **The window opens complete.** A keyframe animation plays from the moment
 its element is mounted, and at the start everything is mounted at once:
@@ -3299,7 +3421,7 @@ stop without a name.
 | Anywhere | Tab, Shift+Tab | To the next or the previous control, in the order the window is read. A list, a menu, the tabs of a page and a set of choices are one stop |
 | | Enter, Space | Press the control |
 | | Escape | Closes the topmost thing that is open, one at a time, and gives the keyboard back to what opened it |
-| | Menu key, Shift+F10 | The menu of a voice room, a text channel or a message |
+| | Menu key, Shift+F10 | The menu of a voice room, a text channel, a message or a picture; the card of a member |
 | A list, tabs, choices | Arrows | To the next or the previous |
 | | Home, End, Page Up, Page Down | To the ends, or a page on |
 | Rows with several controls (parties, messages, channels of the settings, emoji) | Up, Down | To the row above or below, at the same place in it |
@@ -3309,6 +3431,7 @@ stop without a name.
 | A dialog | Enter | Its default button, unless a button has the keyboard. A question about what cannot be undone has no default, and starts on the button that leaves |
 | The composer | Enter, Shift+Enter | Sends; a new line |
 | | Up, Down, Enter, Tab, Escape | In the list of mentions: choose, take, close |
+| The viewer of a picture | Left, Right | To the picture before or after it in the message |
 | The search of the emoji | Down | Into the emoji |
 | Your own name in a room | Enter, F2 | Renames you in this party |
 | A slider | Arrows, Home, End | Moves it; to its ends |

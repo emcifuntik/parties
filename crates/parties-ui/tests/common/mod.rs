@@ -206,11 +206,22 @@ impl Harness {
 
     /// A left click in the middle of the element, through hit testing.
     pub fn click(&mut self, id: &str) {
+        self.press(id, 0.5, MouseButton::Left);
+    }
+
+    /// The same with the right button.
+    pub fn right_click(&mut self, id: &str) {
+        self.press(id, 0.5, MouseButton::Right);
+    }
+
+    /// Presses `button` and lets it go, `along` the width of the element:
+    /// 0 is its left edge and 1 its right one.
+    pub fn press(&mut self, id: &str, along: f32, button: MouseButton) {
         let (x, y, width, height) = self.bounds(id);
-        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        let (x, y) = (x + width * along, y + height / 2.0);
         self.tree.mouse_move(x, y);
-        self.tree.mouse_down(x, y, MouseButton::Left);
-        self.tree.mouse_up(x, y, MouseButton::Left);
+        self.tree.mouse_down(x, y, button);
+        self.tree.mouse_up(x, y, button);
         self.pass();
     }
 }

@@ -228,5 +228,6 @@ Pictures: none.
   [08](../architecture/08-client-design.md); section 4 of [02](../architecture/02-target-architecture.md).
 - Does the result contradict a document? yes — two budgets of 08 section 9: idle processor time in a voice room, and no
   allocations per frame. Both are said there now.
-- Next step: a trial with a real keyboard, and the owner's word on 36 MB. A small runtime for the few kinds of operation this
+- The owner accepted the 36 MB on 2026-12-24.
+- Next step: a trial with a real keyboard. A small runtime for the few kinds of operation this
   one network has would take away most of the size, the allocations and the 35 crates; it is not written.

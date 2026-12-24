@@ -15,26 +15,22 @@ use lurq::{
         Alignment,
         layout_kind::{Justify, ScrollState},
     },
-    node::{CursorIcon, Element, padding::Padding},
-    ui::PictureFit,
+    node::padding::Padding,
 };
 
 use super::{
+    attachments::{Origin, attached},
     avatar::{AvatarLook, avatar},
     channel_list::{MENU_PADDING, MENU_ROW, MENU_RULE, menu_row},
-    control::{Grouped, HasMenu, InGrid, Named, Said, control, grid, grid_row, readable},
-    file_name::file_name,
+    control::{Grouped, HasMenu, InGrid, Said, control, grid, grid_row, readable},
     icon::{Icon, icon},
-    icon_button,
-    picture::picture as pictured,
-    picture_caption::{PictureCaption, picture_caption},
     surface::{FILL, glass, scrollbar, surfaced},
 };
 use crate::{
     commands::Command,
     model::{
-        Attachment, Chat, ChatItem, Delivery, FileKind, Message, MessageId, Picture, Reaction,
-        ReplyReference, SystemLine, SystemPart, Transfer,
+        Chat, ChatItem, Delivery, Message, MessageId, Reaction, ReplyReference, SystemLine,
+        SystemPart,
     },
     msg,
     theme::{
@@ -49,10 +45,6 @@ use crate::{
 const AVATAR: f32 = 36.0;
 /// Space between the picture column and the message.
 const GUTTER: f32 = 12.0;
-/// Size of an image attachment's preview.
-const IMAGE_PREVIEW: (f32, f32) = (248.0, 140.0);
-/// Width of a file attachment card.
-const FILE_CARD: f32 = 340.0;
 /// Space above a file of a message: under its text, or under the file
 /// before it.
 const FILE_GAP: f32 = 5.0;
@@ -76,14 +68,15 @@ pub(crate) fn listed(chat: &Chat) -> HashSet<MessageId> {
 }
 
 /// The messages. `menu` is what the menu of a message hangs from: the
-/// message whose menu is open takes it. A message that is not among
+/// message whose menu is open takes it. `origin` is the same for a picture
+/// ([`ShellModel::picture_origin`]). A message that is not among
 /// `opened_with`, the ones the chat was first drawn with, comes in with a
 /// motion.
 pub(crate) fn message_list(
     tokens: &Tokens,
     model: &ShellModel,
     chat: &Chat,
-    (scroll, menu): (&ScrollState, &ElementRef),
+    (scroll, menu, origin): (&ScrollState, &ElementRef, &Origin),
     opened_with: &HashSet<MessageId>,
     reacting: Option<MessageId>,
 ) -> Column {
@@ -117,7 +110,7 @@ pub(crate) fn message_list(
                     tokens,
                     model,
                     entry,
-                    anchor,
+                    (anchor, origin),
                     (lit, came),
                     (line, newest == Some(entry.id)),
                 );
@@ -233,7 +226,7 @@ fn message(
     tokens: &Tokens,
     model: &ShellModel,
     entry: &Message,
-    anchor: Option<&ElementRef>,
+    (anchor, origin): (Option<&ElementRef>, &Origin),
     (lit, came): (bool, bool),
     (line, newest): (usize, bool),
 ) -> Row {
@@ -276,39 +269,8 @@ fn message(
     }
     for (place, attachment) in entry.attachments.iter().enumerate() {
         let gap = if worded || place > 0 { FILE_GAP } else { 0.0 };
-        body = body.child(Row::new().padding_top(gap).child(match attachment {
-            Attachment::Image {
-                id,
-                name,
-                size,
-                picture,
-                download,
-            } => image_attachment(
-                tokens,
-                model,
-                *id,
-                (name, size),
-                picture.as_ref(),
-                *download,
-                next(),
-            ),
-            Attachment::File {
-                id,
-                name,
-                size,
-                download,
-                kind,
-                can_show,
-            } => Column::new().child(file_card(
-                tokens,
-                model,
-                *id,
-                (name, size),
-                *download,
-                (*kind, *can_show),
-                (can_show.then(&mut next), next()),
-            )),
-        }));
+        let file = attached(tokens, model, attachment, origin, &mut next);
+        body = body.child(Row::new().padding_top(gap).child(file));
     }
     if !entry.reactions.is_empty() {
         let mut reactions = Row::new().padding_top(5.0).spacing(6.0);
@@ -436,210 +398,6 @@ fn reply_reference(tokens: &Tokens, reply: &ReplyReference) -> Row {
             &reply.author,
         ))
         .child(excerpt(TextRole::Caption, tokens.text_muted, &reply.excerpt).flex(1.0))
-}
-
-/// A picture of a message: the picture in its frame, and under it what
-/// the file is. A press on either saves the file to this device, as the
-/// button of a file card does; while it is being saved a press stops that.
-fn image_attachment(
-    tokens: &Tokens,
-    model: &ShellModel,
-    id: u64,
-    (name, size): (&str, &str),
-    picture: Option<&Picture>,
-    download: Transfer,
-    (row, column): (usize, usize),
-) -> Column {
-    let (width, height) = IMAGE_PREVIEW;
-    let (detail, press) = match download {
-        Transfer::Idle => (size.to_owned(), Some(Command::DownloadAttachment(id))),
-        Transfer::Running(percent) => (
-            format!("{size} \u{b7} {}", msg::common_percent(percent)),
-            Some(Command::CancelDownload(id)),
-        ),
-        Transfer::Done => (format!("{size} \u{b7} {}", msg::chat_file_here()), None),
-        Transfer::Failed => (
-            format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
-            Some(Command::DownloadAttachment(id)),
-        ),
-    };
-    let frame = control(tokens)
-        .id(format!("attachment-{id}"))
-        .class("image-attachment")
-        .size(width, height)
-        .rounded(RADIUS_CONTROL)
-        .background(tokens.card.fill)
-        .border_inside(1.0, tokens.image_border)
-        .clip();
-    let frame = match &press {
-        Some(command) => frame
-            .on_click(model.command(command.clone()))
-            .cell(row, column),
-        // The file is here: nothing is left to press. The menu of the
-        // message still opens over it.
-        None => frame.focusable(false).cursor(CursorIcon::Default),
-    };
-    let called = if matches!(download, Transfer::Running(_)) {
-        msg::control_stop_download(name)
-    } else {
-        msg::control_download(name)
-    };
-    let frame = match download {
-        Transfer::Running(_) => frame.class("running"),
-        Transfer::Done => frame.class("done"),
-        Transfer::Failed => frame.class("failed"),
-        Transfer::Idle => frame,
-    };
-    let frame = match picture {
-        Some(picture) => frame.child(
-            pictured(picture)
-                .fit(PictureFit::Cover)
-                .size_px(width, height),
-        ),
-        None => frame,
-    }
-    // Its name stands under it; what a press does is not said anywhere.
-    .named_if(&called, press.is_some());
-    Column::new()
-        .spacing(6.0)
-        .child(frame)
-        .child(picture_caption(PictureCaption {
-            id,
-            name: name.to_owned(),
-            detail,
-            width,
-        }))
-}
-
-/// The sign of a file, by what the file is. The message list and the
-/// composer draw the same sign for the same file: what a file is, is said
-/// in one place ([`FileKind::of`]), and which sign that gets, here.
-pub(crate) const fn file_icon(kind: FileKind) -> Icon {
-    match kind {
-        FileKind::Image => Icon::Image,
-        FileKind::Audio => Icon::FileAudio,
-        FileKind::Video => Icon::FileVideo,
-        FileKind::Code => Icon::FileCode,
-        FileKind::Archive => Icon::FileArchive,
-        FileKind::Text => Icon::FileText,
-        FileKind::Other => Icon::File,
-    }
-}
-
-/// A file of a message: what it is, and the button that saves it to this
-/// device, which shows how far that got. An image that is not shown by
-/// itself (`can_show`) has "Show image" beside its size: a press fetches
-/// that one picture and draws it in the place of the card.
-fn file_card(
-    tokens: &Tokens,
-    model: &ShellModel,
-    id: u64,
-    (name, size): (&str, &str),
-    download: Transfer,
-    (kind, can_show): (FileKind, bool),
-    (show, save): (Option<(usize, usize)>, (usize, usize)),
-) -> Row {
-    let button = |glyph: Icon, color| {
-        icon_button(
-            tokens,
-            glyph,
-            18.0,
-            color,
-            (32.0, 32.0),
-            RADIUS_CHIP,
-            tokens.tile.fill,
-        )
-        .id(format!("attachment-{id}-download"))
-        .cell(save.0, save.1)
-    };
-    let (detail, action): (String, Element) = match download {
-        Transfer::Idle => (
-            size.to_owned(),
-            button(Icon::Download, tokens.text_secondary)
-                .on_click(model.command(Command::DownloadAttachment(id)))
-                .named(&msg::control_download(name)),
-        ),
-        // A press stops it.
-        Transfer::Running(percent) => (
-            format!("{size} \u{b7} {}", msg::common_percent(percent)),
-            button(Icon::Close, tokens.text_secondary)
-                .class("running")
-                .on_click(model.command(Command::CancelDownload(id)))
-                .named(&msg::control_stop_download(name)),
-        ),
-        // Only a sign that it is here; the line says so too.
-        Transfer::Done => (
-            format!("{size} \u{b7} {}", msg::chat_file_here()),
-            button(Icon::Check, tokens.accent)
-                .class("done")
-                .focusable(false)
-                .cursor(CursorIcon::Default)
-                .into(),
-        ),
-        Transfer::Failed => (
-            format!("{size} \u{b7} {}", msg::chat_file_not_saved()),
-            button(Icon::Retry, tokens.danger_icon)
-                .class("failed")
-                .on_click(model.command(Command::DownloadAttachment(id)))
-                .named(&msg::control_download(name)),
-        ),
-    };
-    let mut about = Row::new()
-        .spacing(8.0)
-        .align_items(Alignment::Center)
-        .child(
-            text(TextRole::Caption, tokens.text_muted, &detail)
-                .id(format!("attachment-{id}-detail")),
-        );
-    if let Some((row, column)) = show.filter(|_| can_show) {
-        about = about.child(
-            control(tokens)
-                .cell(row, column)
-                .on_click(model.command(Command::ShowImage(id)))
-                .child(
-                    text(
-                        TextRole::CaptionStrong,
-                        tokens.accent_text,
-                        msg::chat_show_image(),
-                    )
-                    .id(format!("attachment-{id}-show")),
-                ),
-        );
-    }
-    surfaced!(
-        Row::new()
-            .id(format!("attachment-{id}"))
-            .class("file-attachment")
-            .width(FILE_CARD)
-            .padding(8.0)
-            .spacing(10.0)
-            .align_items(Alignment::Center),
-        tokens.card
-    )
-    .child(
-        Row::new()
-            .id(format!("attachment-{id}-icon"))
-            .class(kind.slug())
-            .size(36.0, 36.0)
-            .align_items(Alignment::Center)
-            .justify(Justify::Center)
-            .rounded(RADIUS_CHIP)
-            .background(tokens.tile.fill)
-            .child(icon(file_icon(kind), 18.0, tokens.text)),
-    )
-    .child(
-        Column::new()
-            .flex(1.0)
-            .spacing(1.0)
-            .child(Row::new().width(FILL).child(file_name(
-                TextRole::Label,
-                tokens.text,
-                name,
-                format!("attachment-{id}-name"),
-            )))
-            .child(about),
-    )
-    .child(action)
 }
 
 /// A reaction: its emoji and how many reacted with it. The user's own is
@@ -804,24 +562,4 @@ pub(crate) fn typing_line(tokens: &Tokens, line: &str) -> Row {
         .padding_horizontal(22.0)
         .align_items(Alignment::Center)
         .child(text(TextRole::Caption, tokens.text_muted, line).id("chat-typing"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_gets_the_sign_of_what_it_is() {
-        // The chip of the composer and the card of a message both ask
-        // here: an image has the picture sign, never the one of code.
-        for name in ["shot.png", "photo.jpg", "dance.gif", "sticker.webp"] {
-            assert_eq!(file_icon(FileKind::of(name, "")), Icon::Image, "{name}");
-        }
-        assert_eq!(file_icon(FileKind::of("main.rs", "")), Icon::FileCode);
-        assert_eq!(file_icon(FileKind::of("pack.zip", "")), Icon::FileArchive);
-        assert_eq!(file_icon(FileKind::of("notes.txt", "")), Icon::FileText);
-        assert_eq!(file_icon(FileKind::of("voice.opus", "")), Icon::FileAudio);
-        assert_eq!(file_icon(FileKind::of("clip.mp4", "")), Icon::FileVideo);
-        assert_eq!(file_icon(FileKind::of("notes.bin", "")), Icon::File);
-    }
 }

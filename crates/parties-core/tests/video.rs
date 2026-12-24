@@ -27,7 +27,7 @@ use parties_core::{
 };
 use parties_encdec::{CodecSet, I420Frame};
 use parties_identity::JoinLink;
-use parties_perm::{LimitKind, Permissions};
+use parties_perm::{LimitKind, Permissions, RoleLimits};
 use parties_proto::v2::{self, ChannelKind};
 use parties_testkit::relay::{ImpairedRelay, LinkImpairment, Outage};
 use parties_video::source::synthetic::{read_index, render};
@@ -799,7 +799,7 @@ async fn the_roles_decide_who_shares_and_how_much() {
         Some(AppliedSettings {
             fps: 30,
             bitrate_bps: 1_500_000,
-            max_height: 1_440,
+            max_height: RoleLimits::EVERYONE_DEFAULT.max_video_height,
         }),
         "the settings within the default limits of a new server"
     );
@@ -1367,7 +1367,7 @@ async fn a_refused_share_lowers_its_rate(path: Path, [server, owner, member]: [u
     let clamp = AppliedSettings {
         fps: 30,
         bitrate_bps: 600_000,
-        max_height: 1_440,
+        max_height: RoleLimits::EVERYONE_DEFAULT.max_video_height,
     };
     assert_eq!(
         jonas
@@ -1698,7 +1698,7 @@ async fn frames_that_arrive_in_a_burst_lower_the_frame_rate_on_the_servers_word(
     let clamp = AppliedSettings {
         fps: 10,
         bitrate_bps: 1_500_000,
-        max_height: 1_440,
+        max_height: RoleLimits::EVERYONE_DEFAULT.max_video_height,
     };
     let applied = |seat: &Seat| {
         seat.handle

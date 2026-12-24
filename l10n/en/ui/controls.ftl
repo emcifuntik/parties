@@ -41,6 +41,11 @@ control-download = Download { $name }
 # $name (String) - the name of a file
 control-stop-download = Stop downloading { $name }
 
+# $name (String) - the name of the file of a picture in a message
+control-open-picture = Open { $name }
+control-previous-picture = Previous picture
+control-next-picture = Next picture
+
 # $name (String) - the name of a file that waits to be sent with a message
 control-remove-upload = Remove { $name }
 
@@ -59,8 +64,7 @@ control-refresh-sources = Look for windows and screens again
 
 ## Music
 
-control-quieter = Quieter
-control-louder = Louder
+control-music-volume = Volume of the music
 control-mute-music = Mute the music
 
 ## A stream
