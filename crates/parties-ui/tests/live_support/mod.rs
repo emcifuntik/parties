@@ -30,12 +30,15 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod bulk;
 pub mod client;
 pub mod query;
 pub mod real;
 pub mod room;
 pub mod sound;
 pub mod video;
+
+pub use bulk::BulkStream;
 
 use core::future::Future;
 use core::net::SocketAddr;
@@ -46,7 +49,6 @@ use parties_core::{EngineConfig, ReconnectPolicy};
 use parties_identity::handshake::PasswordKey;
 use parties_identity::{Host, JoinLink, PhraseV2, PublicKey, SigningKey};
 use parties_proto::codes::CloseCode;
-use parties_proto::frame::FrameCodec;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::authenticate::JoinCredential;
 use parties_proto::v2::{
@@ -57,8 +59,8 @@ use parties_proto::v2::{
 use parties_store::PartyAddress;
 use parties_transport::handshake::server::{Admission, AdmissionRequest, ServerInfo};
 use parties_transport::{
-    ClientConfig, Connection, FrameReader, FrameWriter, ReadyFrames, Refusal, ServerConfig,
-    ServerEndpoint, ServerIdentity,
+    ClientConfig, Connection, FrameReader, FrameWriter, ReadyFrames, RecvStream, Refusal,
+    SendStream, ServerConfig, ServerEndpoint, ServerIdentity,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -478,22 +480,19 @@ impl Peer {
     /// The next bulk stream the client opens, whatever it asks for, with
     /// its request read.
     pub async fn any_bulk(&mut self) -> BulkStream {
+        let (stream_type, send, recv) = self.any_stream().await;
+        assert_eq!(stream_type, StreamType::Bulk);
+        BulkStream::read(send, recv).await
+    }
+
+    /// The next stream the client opens, of whatever type.
+    pub async fn any_stream(&self) -> (StreamType, SendStream, RecvStream) {
         let incoming = soon(self.connection.accept_stream())
             .await
             .expect("the connection is good");
-        let (stream_type, send, recv) = soon(incoming.accept())
+        soon(incoming.accept())
             .await
-            .expect("the stream has a type");
-        assert_eq!(stream_type, StreamType::Bulk);
-        let mut reader = FrameReader::<ClientFrame>::new(recv, FrameCodec::BULK);
-        let request = soon(reader.next())
-            .await
-            .expect("the bulk stream is good")
-            .expect("the client sends its request");
-        BulkStream {
-            request,
-            writer: FrameWriter::new(send, FrameCodec::BULK),
-        }
+            .expect("the stream has a type")
     }
 
     /// The next bulk stream the client opens that a test's script is
@@ -538,48 +537,6 @@ impl Peer {
     /// Waits until the client has closed the connection, and says how.
     pub async fn closed(&self) -> parties_transport::ConnectionLost {
         soon(self.connection.closed()).await
-    }
-}
-
-/// A bulk stream on the server, after its request.
-pub struct BulkStream {
-    pub request: ClientFrame,
-    writer: FrameWriter<Response>,
-}
-
-impl BulkStream {
-    /// Writes frames of the result.
-    pub async fn send(&mut self, frames: &[Response]) {
-        for frame in frames {
-            soon(self.writer.send(frame))
-                .await
-                .expect("the bulk stream takes a frame");
-        }
-    }
-
-    /// Answers a fetch of history with a page: `messages`, oldest first,
-    /// which reach the newest message of the channel, and `reached_start`
-    /// when nothing is older.
-    pub async fn history(mut self, messages: Vec<v2::Message>, reached_start: bool) {
-        let page = Response {
-            request_id: self.request.request_id,
-            status: None,
-            payload: Some(response::Payload::FetchHistory(v2::HistoryPage {
-                messages,
-                reached_start,
-                reached_end: true,
-            })),
-        };
-        self.send(&[page]).await;
-        self.finish();
-    }
-
-    /// Ends the result.
-    pub fn finish(mut self) {
-        self.writer
-            .stream_mut()
-            .finish()
-            .expect("the bulk stream ends once");
     }
 }
 
