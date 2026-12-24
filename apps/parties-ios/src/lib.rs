@@ -9,7 +9,9 @@
 //! | [`files`] | The files of the phone, for the feed of the window |
 //! | [`hosting`] | What the window tells the client |
 //! | [`l10n`] | What this client alone says in its window |
+//! | [`notices`] | The notifications of a party as iOS is asked for them |
 //! | [`paste`] | A text of the clipboard as the system hands it over |
+//! | [`permission`] | When the user is asked whether the client may show them |
 //! | [`photos`] | What becomes of a photo before it is sent |
 //! | [`question`] | How the sheets of a question end in one answer |
 //! | [`temporary`] | The files that are only there to be sent |
@@ -26,7 +28,9 @@ pub mod hosting;
 #[cfg(target_os = "ios")]
 pub mod ios;
 pub mod l10n;
+pub mod notices;
 pub mod paste;
+pub mod permission;
 pub mod photos;
 pub mod question;
 pub mod temporary;

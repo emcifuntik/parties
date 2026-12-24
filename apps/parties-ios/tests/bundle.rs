@@ -58,6 +58,22 @@ fn the_user_finds_what_they_saved_and_is_asked_for_no_photos() {
     }
 }
 
+/// The notifications are made on the phone: iOS wants nothing said about them
+/// here. What a server sends would take both.
+#[test]
+fn nothing_is_sent_to_the_phone_for_a_notification() {
+    let info = read(here("res/Info.plist"));
+    assert_eq!(
+        value(&info, "UIBackgroundModes")
+            .matches("<string>")
+            .count(),
+        1
+    );
+    for file in ["build.rs", "bundle.sh"] {
+        assert!(!read(here(file)).contains("aps-environment"), "{file}");
+    }
+}
+
 #[test]
 fn the_launch_screen_has_the_colour_the_window_begins_with() {
     let colour = read(here(

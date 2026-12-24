@@ -26,8 +26,6 @@ use std::time::Duration;
 use parties_audio::device::ios::{Front, IosBackend};
 use parties_core::audio::AudioHost;
 use parties_core::video::VideoHost;
-use parties_phone::call::CallNotice;
-use parties_phone::call_watch::CallDisplay;
 use parties_phone::client::{Application, Client, Displays, Services, StartError};
 use parties_phone::links::Links;
 use parties_phone::zone::Zone;
@@ -37,7 +35,9 @@ use parties_ui::window::{self, Form, StartOptions};
 
 use self::curtain::Curtain;
 use self::directory::DirectoryError;
+use self::first_room::FirstRoom;
 use self::image_io::ImageIo;
+use self::notice_center::PhoneNotices;
 use self::notifications::{Notice, on_notice};
 use self::pasteboard::Pasteboard;
 use self::pickers::PhonePickers;
@@ -49,8 +49,10 @@ use crate::l10n::start_failed;
 
 mod curtain;
 mod directory;
+mod first_room;
 mod image_io;
 mod logging;
+mod notice_center;
 mod notifications;
 mod pasteboard;
 mod pickers;
@@ -83,15 +85,6 @@ enum Problem {
     Start(#[from] StartError),
 }
 
-/// The voice room is shown nowhere outside of the window yet: that is
-/// CallKit's (`docs/architecture/18-ios-client.md` section 4, step 8). The
-/// client has to have a display for it, and this one does nothing.
-struct NoCallDisplay;
-
-impl CallDisplay for NoCallDisplay {
-    fn show(&self, _notice: Option<&CallNotice>) {}
-}
-
 /// Starts the client and opens its window. On the main thread, and it never
 /// returns.
 pub fn run() {
@@ -109,14 +102,19 @@ fn start() -> Result<(ShellModel, StartOptions), Problem> {
     let data = directory::open()?;
     let keystore = Arc::new(OsKeystore::open(KEYSTORE_SERVICE)?);
     let front = Front::default();
+    let first_room = FirstRoom::awaited();
     let sound = {
-        let front = front.clone();
-        Arc::new(move || AudioHost::devices(IosBackend::new(front.clone())))
+        let (front, first_room) = (front.clone(), Arc::clone(&first_room));
+        Arc::new(move || {
+            let first_room = Arc::clone(&first_room);
+            let answered = Arc::new(move || first_room.microphone_answered());
+            AudioHost::devices(IosBackend::new(front.clone(), answered))
+        })
     };
     let displays = Displays {
-        call: Arc::new(NoCallDisplay),
+        call: first_room,
         screen: Some(Arc::new(PhoneScreen)),
-        notices: None,
+        notices: Some(Arc::new(PhoneNotices::default())),
         secrets: Some(Curtain::hung()),
     };
     let links = Arc::new(Links::default());
@@ -160,6 +158,8 @@ fn start() -> Result<(ShellModel, StartOptions), Problem> {
         comes_back: Box::new(move || zone::changed(&zone)),
         in_front: Box::new(move || front.came()),
     };
+    // Before `UIApplicationMain`, and so before the launch is over.
+    notice_center::answer_for(client.attention());
     let model = client.model();
     *CLIENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(client);
     on_notice(Notice::WillTerminate, |_| end());

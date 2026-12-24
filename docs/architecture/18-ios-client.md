@@ -150,6 +150,26 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   (`downloads.rs` of `parties-phone`). The application Files shows that folder as "On My iPhone / Parties", because of two keys in
   the `Info.plist`, and the window says so once in a run. The user may open, move and delete there what they like, and also sees
   the `.part` of a file that is on its way. The folder goes into the backups of the phone, and goes with the application.
+- **Notifications** tell of a mention, of somebody who joins the user's room and of a stream that begins in it, while the user is not at the
+  window: by the rules of `notices.rs` in `parties-phone`, which Android has too. They are made on the phone (`ios/notice_center.rs`), so they
+  come only while the process runs, and take no entitlement, no key in the `Info.plist` and no entry in the privacy manifest. What each
+  becomes is `notices.rs`, tested on every system. **None of it has run on iOS.**
+  - One for each party and kind, which the next takes the place of, and a thread for each party. A mention lights the screen up and makes the
+    sound of the system; what happens in the room does neither (interruption level "passive"). Unlike on Android the user cannot turn the two
+    on and off apart in the settings of the system, only in ours.
+  - On a locked screen that hides previews stands what kind it is, and no name: each kind is a category of iOS with that text in place of the
+    body, and the title is hidden with it (read, `UNNotificationCategory.h`). Whether previews are hidden is the user's setting; with
+    "Always" the names stand on the locked screen. iOS is told of the categories before the first notification, and again when the language changed.
+  - In the text of a notification iOS reads "%%" as "%" and takes out what else looks like a place for an argument (read, the reference of
+    `body`), so a name with a "%" is written that way. The reference says nothing like that of a title, which is the name of the party.
+  - While the user is at the window nothing is shown, and all that lie there go when they come back. An application in front of which the control
+    centre lies is in the foreground for iOS, which then asks a delegate; it shows what the shared rule gives. The delegate is set before
+    `UIApplicationMain`, because by the header it has to be there before the launch is over. A tap opens the application and does nothing else.
+  - **iOS asks for the permission with the first voice room**, never at the start, and after the question for the microphone (`permission.rs`):
+    the user is in a room, has answered for the microphone, and the application is in front. The end of that question is known from the block iOS calls when
+    it is gone (read, `AVAudioApplication.h`), which `parties-audio` hands on; whether it was answered long ago is looked up when a room is
+    entered. So whoever never opens their microphone is not asked. iOS keeps the answer and asks nobody twice, and a refusal changes
+    nothing else. **Known gap:** after a refusal the page of the settings is still there, and does not say that nothing will come.
 - **The bundle.** `bundle.sh simulator|device PROGRAM FOLDER` checks for what the program was built, writes the version of
   the workspace into the `Info.plist`, puts the texts of the permissions beside it for each language
   (`l10n/<language>/ios-permissions.ftl`, [16](16-translation.md)), compiles the icon and the colour of the launch screen,
@@ -205,8 +225,7 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   - `clipboard`, `links`, `zone`: texts, `parties://` links on their way into the window, the time zone;
   - the texts of the notifications and of files, `l10n/en/phone.ftl` ([16](16-translation.md)).
 
-  Of these `parties-ios` leaves out `notices` until step 8: the window then offers no settings for
-  notifications. Its display for the call does nothing yet; it will be CallKit's.
+  Of these `parties-ios` has all. Its display for the call shows nothing yet, and only hears of the first room; it will be CallKit's.
 
 ## 3. What a phone cannot do as a computer does
 
@@ -232,7 +251,7 @@ Each ends in something to look at. A step starts when the one before was shown.
 | 5 | **The phone layout**, drawn in Mazok in `design/parties-phone.mazok`: three directions for the main screens (tabs as in November; one party with voice as a sheet; room and chat together), then every screen of the chosen one. **The owner chose the tabs; their screens are drawn** | The drawings | A look at the screens |
 | 6 | **The layout built**: parties, rooms, chat, voice, settings; built and tested on Windows as an emulated phone first | Pictures at three sizes, then the simulator | — |
 | 7 | **Watching**: decoding with VideoToolbox, one stream filling the screen, turned sideways, several at once | A stream from a computer on the phone, with frame rate and temperature after 30 minutes | — |
-| 8 | **Being a good application**: CallKit, files and photos in the chat, notifications in a voice room, links, copying a text. Files, photos, links and copying are written since 2026-12-24 and have not run | A checklist gone through on the phone | An answer about CallKit in China |
+| 8 | **Being a good application**: CallKit, files and photos in the chat, notifications in a voice room, links, copying a text. Files, photos, notifications, links and copying are written since 2026-12-24 and have not run | A checklist gone through on the phone | An answer about CallKit in China |
 | 9 | **The camera** | A picture on another client | Leave for the camera |
 | 10 | **TestFlight**: signing, archive, privacy manifest, the workflow on GitHub | A build in TestFlight | The entry in App Store Connect, the profile, the word for each upload |
 
@@ -279,6 +298,7 @@ Answers are in [12](12-decisions.md) as D-43.
 | Known gaps of the sound in rare states of the device, found in review and left open. A unit that calls nobody only while its input is on keeps the speakers silent too, though they alone would play. After a third unit that hangs, a microphone may stay off until the user joins again or chooses a device, if the media services start anew within a second. An input that falls silent while the output runs is not noticed, and the window says nothing. No test covers that a unit that worked for a while clears the count of those that stood still. That a refused microphone comes back at once after unlocking is tested without a phone only | Step 3 shows whether iOS ever does this, before anything is built for it |
 | The application was written from headers, Apple's reference and the source of lurq and winit. Assumed, and to be tried in the simulator first: the views over a secret are in the picture iOS takes; every window of the application is found through its scenes; the replaced answers of winit's controller are asked for again when the application says so; iOS reads the clipboard for us without holding the main thread; the notification of another time zone comes after a journey; Apple's rule about backups holds for all that is in the folder; the assembly of the AV1 decoder runs on every iPhone with iOS 26; 1 MB of stack is enough for the window on the main thread | A first start of `parties-ios`, with a list of these |
 | Files and photos were written from the same. Assumed, and to be tried in the simulator first: a button of the menu calls its block when the menu is gone, so that the picker can be shown then; the menu looks right where it hangs, above the middle of the lower edge; every way to swipe a picker down is told by one of its two delegates; the picker of files goes by itself after a choice; iOS frees a menu or picker that is gone, also one that goes with its window and one that UIKit refused to show, and what is tied to it; a sheet names who shows it as soon as the call that shows it is back, and what is set after that call still counts for where the menu hangs and for a swipe; iOS puts copies from Files into `tmp/app.parties.client-Inbox`; the library hands over a type that is asked for by the name of its family ("public.image"); ImageIO says of real photos of an iPhone what its headers say, and the copy without a place has none; a JPEG of 12.5 million pixels is below 8 MB for nearly all photos; a photo of 100 million pixels can be decoded in the memory iOS gives | The same list, with photos in HEIC, JPEG and PNG that have a place, a live photo, a video, a photo that is in iCloud alone, each sheet cancelled and swiped down, a tap beside the menu, and "Attach" once more after each of them |
+| Notifications were written from the same. Assumed, and to be tried in the simulator first: the delegate may be set, and the notifications of an earlier process taken away, before `UIApplicationMain`; iOS calls the block of the question for the microphone also when the application is in the background by then; a question of iOS takes the input from the application and gives it back; a notification that arrives as the user comes to the window goes to the delegate or is taken away with the others; one that is shown right after the others were taken away stays, though by its reference iOS takes them away on another thread; the categories are there when the first notification needs them; the sound of a mention is heard while the voice-processing unit runs, and does not disturb the call; a passive notification leaves a locked screen dark; a "%" in a title is shown as it is | The same list, with two parties, each kind, a locked screen with previews and without, the control centre over the window, a tap with the application open and closed, and each answer to both questions |
 | lurq links the camera of iOS, and App Store Connect may ask for a permission text for it although the client offers none (assumed) | Step 10 |
 | iOS kills an application that uses too much memory or processor time in the background | The window is to draw nothing while it is not seen; whether it does on iOS is measured in step 4 |
 | A screen reader cannot use the application | Known gap of lurq on iOS. Put upstream; it is not promised for version one |

@@ -56,13 +56,15 @@ parties-encdec = { path = "../../crates/parties-encdec", features = ["software-a
 parties-store = { path = "../../crates/parties-store" }
 # Where the logs go: the standard error of the program (MIT).
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-# Foundation, the runtime of Objective-C for UIKit, and the main queue, in the
-# versions the sound of the phone brings (Zlib OR Apache-2.0 OR MIT).
+# Foundation, the runtime of Objective-C for UIKit, the main queue, and the
+# notifications, in the versions the sound of the phone and the client for
+# macOS bring (Zlib OR Apache-2.0 OR MIT).
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL", "objc2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSFileManager", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSRange", "NSSet", "NSString", "NSTimeZone", "NSURL", "NSValue", "block2"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [dev-dependencies]
 # The directory of a test for the data of the client.
