@@ -52,7 +52,7 @@ pub(crate) const BODY: f32 = PICTURE
 /// party would not take it.
 pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack {
     let unsaved = admin.profile_change().map(|change| match change {
-        Ok(change) => Unsaved::Change(change.summary().to_owned()),
+        Ok(change) => Unsaved::change(change.summary().to_owned(), admin.profile_saving),
         Err(problem) => Unsaved::Problem(problem.text()),
     });
     unsaved_bar(

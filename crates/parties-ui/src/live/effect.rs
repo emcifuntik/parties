@@ -19,7 +19,7 @@ use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop};
 mod answer;
 mod chat;
 
-pub use self::answer::{Answer, Then};
+pub use self::answer::{Answer, SettingsSave, Then};
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
 
 /// Something outside the view state that a command asks for.

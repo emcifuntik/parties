@@ -4,21 +4,24 @@ use parties_proto::v2;
 
 use super::super::ask;
 use super::set_draft;
-use crate::live::effect::{Effect, PartyRequest, Then};
+use crate::live::effect::{Effect, PartyRequest, SettingsSave, Then};
 use crate::live::project::{role_draft, role_list, wire_color};
 use crate::live::source::{PartyData, SessionSource};
-use crate::live::view::{Saving, ViewState};
-use crate::model::{RoleId, RoleKind};
+use crate::live::view::ViewState;
+use crate::model::RoleKind;
 use crate::msg;
 
-/// Saves the role editor: the name field and every change. While a save of
-/// the role is under way there is no second one.
+/// Saves the role editor: the name field and every change. While a save of a
+/// role is under way there is no second one, of this role or another.
 pub(super) fn save_role(
     view: &mut ViewState,
     data: &PartyData,
     party: u64,
     session: &SessionSource,
 ) -> Vec<Effect> {
+    if view.admin.saves.of_a_role(party) {
+        return Vec::new();
+    }
     let list = role_list(data);
     let mut role = role_draft(&list, view);
     let Some(saved) = list.iter().find(|entry| entry.id == role.id) else {
@@ -27,10 +30,6 @@ pub(super) fn save_role(
     let Some(row) = data.roles.get(role.id.0) else {
         return Vec::new();
     };
-    let under_way = |(id, saving): (RoleId, Saving)| id == role.id && !saving.is_over(row.revision);
-    if view.admin.role_saving.is_some_and(under_way) {
-        return Vec::new();
-    }
     role.name = role.name.trim().to_owned();
     if role.name.is_empty() || role.kind != RoleKind::Custom {
         role.name.clone_from(&saved.name);
@@ -51,7 +50,7 @@ pub(super) fn save_role(
         && update.permissions.is_none()
         && update.hoisted.is_none()
         && update.mentionable.is_none();
-    let id = role.id;
+    let save = SettingsSave::Role(role.id);
     let failed = msg::failed_save_role(&saved.name);
     // The draft stays as edited: it reads as saved once the party says the
     // role is what the draft is.
@@ -59,12 +58,12 @@ pub(super) fn save_role(
     if unchanged {
         return Vec::new();
     }
-    view.admin.role_saving = Some((id, Saving::new(row.revision)));
+    view.admin.saves.begin(party, save);
     vec![ask(
         party,
         session,
         PartyRequest::UpdateRole(update),
         failed,
-        Then::RoleSaved(id),
+        Then::Saved(save),
     )]
 }

@@ -226,7 +226,7 @@ party-description-placeholder = What this party is for
 party-profile = Profile
 party-name = Party name
 party-description = Description
-party-description-hint = People see this before they join.
+party-description-hint = Only people who can open this page see this.
 
 # Who may join the party and how. A heading.
 party-access = Access

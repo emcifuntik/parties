@@ -30,8 +30,21 @@ const IDLE: f32 = 0.45;
 /// What the page holds that is not saved, in one line.
 pub(crate) enum Unsaved {
     Change(String),
+    /// A change while a save is under way: it cannot be saved until then.
+    Saving(String),
     /// Something that would not be taken, and why: it cannot be saved.
     Problem(String),
+}
+
+impl Unsaved {
+    /// The change `line` tells of, while a save is under way or not.
+    pub(crate) fn change(line: String, saving: bool) -> Self {
+        if saving {
+            Self::Saving(line)
+        } else {
+            Self::Change(line)
+        }
+    }
 }
 
 /// The bar of the page whose elements have ids that start with `page`.
@@ -94,6 +107,9 @@ pub(crate) fn unsaved_bar(
                     line,
                     save_button("").on_click(model.admin(save)),
                 ),
+                Unsaved::Saving(line) => {
+                    (tokens.text_secondary, line, at_rest(save_button("-idle")))
+                }
                 Unsaved::Problem(line) => {
                     (tokens.danger_label, line, at_rest(save_button("-idle")))
                 }

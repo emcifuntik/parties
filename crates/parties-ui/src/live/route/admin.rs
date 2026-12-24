@@ -9,7 +9,7 @@ use super::super::project::{
 };
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::ViewState;
+use super::super::view::{ProfileDraft, ViewState};
 use super::{ask, confirm, copy, front, picks, profile};
 use crate::commands::AdminCommand;
 use crate::model::{
@@ -339,7 +339,7 @@ pub(super) fn route(
     match command {
         AdminCommand::CommitPartyProfile => profile::commit(view, data, party, session),
         AdminCommand::ResetPartyProfile => {
-            view.admin.profile.reset();
+            view.admin.profile = ProfileDraft::default();
             Vec::new()
         }
         // The shell chooses the file; the dialog that adjusts it opens once

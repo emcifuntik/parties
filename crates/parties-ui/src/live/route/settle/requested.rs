@@ -7,7 +7,7 @@ use super::{edited_role, first_page, new_code};
 use crate::live::effect::{Answer, Effect, PageKind, Then};
 use crate::live::source::Sources;
 use crate::live::text;
-use crate::live::view::{Saving, ViewState};
+use crate::live::view::ViewState;
 use crate::model::{AdminChannel, ChannelId, Prompt, RoomId};
 
 /// The request is over: the party answered it, or it was not done, which
@@ -21,8 +21,11 @@ pub(super) fn requested(
     result: Result<Answer, RequestError>,
     now_ms: i64,
 ) -> Vec<Effect> {
-    if view.front == Some(party) {
-        save_ended(view, &then, result.is_ok());
+    if let Then::Saved(save) = then {
+        match result {
+            Ok(Answer::Saved(revision)) => view.admin.saves.taken(party, save, revision),
+            _ => view.admin.saves.failed(party, save),
+        }
     }
     match result {
         Ok(answer) => answered(view, sources, party, then, answer, now_ms),
@@ -42,24 +45,6 @@ pub(super) fn requested(
             view.failed(text::refused(failed, &error), now_ms);
             Vec::new()
         }
-    }
-}
-
-/// A save of the settings of the party in front has ended.
-fn save_ended(view: &mut ViewState, then: &Then, taken: bool) {
-    let admin = &mut view.admin;
-    match then {
-        Then::ProfileSaved if taken => admin.profile.saving.iter_mut().for_each(Saving::taken),
-        Then::ProfileSaved => admin.profile.saving = None,
-        Then::RoleSaved(role) => {
-            let ended = admin.role_saving.as_mut().filter(|(id, _)| id == role);
-            match ended {
-                Some((_, saving)) if taken => saving.taken(),
-                Some(_) => admin.role_saving = None,
-                None => {}
-            }
-        }
-        _ => {}
     }
 }
 

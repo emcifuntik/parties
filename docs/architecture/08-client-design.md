@@ -2077,9 +2077,13 @@ have up to 32 lines: while it would refuse a text, the bar says why and
 "Save changes" is off; nothing is cut and nothing put back. What was typed
 stays on another page, during a save, after a refusal and when somebody else
 changes the party; a field that was not touched follows the party. One save
-of the profile, or of a role, is under way at a time (`live::view::Saving`):
-until the party has answered and what it changed is here, or the save has
-failed, a second one is not sent, and no text is taken for saved. lurq's own slider and text input serve
+of the profile and one of a role may be under way in a party
+(`live::view::Saves`): until the window has the revision the party answered
+with, or the save has failed or found no place in the queue, a second one is
+not sent, "Save changes" is drawn at rest and takes no press, as for a text
+the party would refuse, and no text is taken for saved. The description is
+drawn on this page and nowhere else, and the line under its field says that
+only people who can open the page see it. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed
 from rows and rectangles. The button in the header of a party opens its menu (a join
 code shown once, the settings, the address, and for a member the way out),

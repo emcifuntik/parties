@@ -40,6 +40,8 @@ pub(super) fn no_admin(view: &ViewState) -> PartyAdmin {
         name: String::new(),
         description: String::new(),
         saved_profile: PartyProfile::default(),
+        profile_saving: false,
+        role_saving: false,
         address: String::new(),
         fingerprint: String::new(),
         join_policy: JoinPolicy::Open,

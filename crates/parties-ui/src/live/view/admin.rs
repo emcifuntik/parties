@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{PartyPages, ProfileDraft, Saving};
+use super::{PartyPages, ProfileDraft, Saves};
 use crate::model::{
     AdminChannel, AuditFilter, CodeFilter, MemberFilter, NewJoinCode, Role, RoleId,
 };
@@ -20,8 +20,6 @@ pub struct AdminView {
     /// What the user typed into the name field of the role editor since
     /// the draft was last made: the name of the draft once there is one.
     pub role_name_typed: Option<String>,
-    /// The save of a role that is under way, and the role.
-    pub role_saving: Option<(RoleId, Saving)>,
     pub member_filter: MemberFilter,
     pub role_filter: Option<RoleId>,
     /// The member whose menu is open on the Members page.
@@ -42,6 +40,7 @@ pub struct AdminView {
     pub effective_member: Option<u64>,
     /// The rows the bulk requests brought, by party.
     pub pages: BTreeMap<u64, PartyPages>,
+    pub saves: Saves,
 }
 
 impl Default for AdminView {
@@ -53,7 +52,6 @@ impl Default for AdminView {
             channel_topic: String::new(),
             role_draft: None,
             role_name_typed: None,
-            role_saving: None,
             member_filter: MemberFilter::All,
             role_filter: None,
             member_menu: None,
@@ -65,6 +63,7 @@ impl Default for AdminView {
             extra_overrides: Vec::new(),
             effective_member: None,
             pages: BTreeMap::new(),
+            saves: Saves::default(),
         }
     }
 }
