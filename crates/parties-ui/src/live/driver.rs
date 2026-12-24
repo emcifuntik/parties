@@ -132,7 +132,7 @@ use std::time::{Duration, Instant};
 
 use parties_core::{
     CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
-    EncoderSurvey, Engine, MessageKey, NamedKey, NewMessage, NewUpload, PictureHash, PictureLookup,
+    EncoderSurvey, Engine, MessageKey, NamedKey, NewMessage, PictureHash, PictureLookup,
     PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle, SessionId,
     SessionState, ShareKind as VideoKind, TransferId, TrustPrompt, Update, VideoDiagnostics,
     VideoError, VideoFrames,
@@ -143,7 +143,7 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
 use parties_transport::Refusal;
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use super::authenticator::{
@@ -157,7 +157,7 @@ use super::effect::{
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
     LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES,
-    MAX_UPLOAD_PICTURES, MEMBER_PAGE, PICTURE_ASK_INTERVAL, TYPING_NOTICE_INTERVAL,
+    MEMBER_PAGE, PICTURE_ASK_INTERVAL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::pictures::{FullNews, WantedFull, WantedPreview};
@@ -181,11 +181,12 @@ use super::video::{FreezeBook, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
-use crate::model::{FileKind, KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
+use crate::model::{KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
 use crate::view_model::{FullPixels, ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
 
+mod attach;
 mod full_picture;
 mod pictures;
 mod previews;
@@ -196,8 +197,8 @@ mod updates;
 
 pub(super) use self::full_picture::keep_viewer;
 pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
+use self::previews::PreviewBook;
 pub(super) use self::previews::keep_previews;
-use self::previews::{PreviewBook, upload_picture};
 pub(super) use self::run::{EffectQueues, Places, effect_queues, run_effects};
 pub use self::thumbnails::ThumbnailCounters;
 use self::thumbnails::WantedThumbnail;
@@ -492,12 +493,11 @@ pub(super) struct Shared {
     /// of.
     preview_arrived: Notify,
     /// The small copies of the images attached to the message being
-    /// written, for their chips: at most [`MAX_UPLOAD_PICTURES`], each
+    /// written, for their chips: at most `MAX_UPLOAD_PICTURES`, each
     /// gone with its upload.
     upload_pictures: Mutex<UploadPictures>,
-    /// One place: taken while one of those copies is made, so that one
-    /// file is decoded at a time, however many were attached.
-    upload_decoding: Semaphore,
+    /// What bounds the attaching, and what is still wanted of it.
+    attaching: attach::Attaching,
     /// The stream the window shows full size: the one that is to be
     /// watched in the engine, and whether its pictures are wanted. The
     /// latest wish wins.
@@ -649,7 +649,7 @@ impl Shared {
             full_picture: Mutex::new(None),
             preview_arrived: Notify::new(),
             upload_pictures: Mutex::default(),
-            upload_decoding: Semaphore::new(1),
+            attaching: attach::Attaching::default(),
             stream_wanted: watch::Sender::new(None),
             stream_asked: watch::Sender::new(Asked::default()),
             camera_wanted: watch::Sender::new(None),
@@ -792,7 +792,16 @@ impl Shared {
         let place = (core.view.view, core.view.settings_page);
         let asked = match input {
             Input::Command(command) => route(&mut core.view, &core.sources, command, now_ms),
-            Input::Outcome(outcome) => settle(&mut core.view, &core.sources, outcome, now_ms),
+            Input::Outcome(outcome) => {
+                // What was attached is shown as an upload from the turn on
+                // that ends its row.
+                let mut asked = Vec::new();
+                if outcome.has_attached() {
+                    asked = self.take_sessions(core, now_ms);
+                }
+                asked.extend(settle(&mut core.view, &core.sources, outcome, now_ms));
+                asked
+            }
             Input::Sessions => self.take_sessions(core, now_ms),
             Input::Rows {
                 seq,
@@ -913,6 +922,7 @@ impl Shared {
             *open = wanted;
             changed
         });
+        self.attaching.keep(&core.view.attaching);
         // The images of the chat on show whose pictures the window draws:
         // the engine fetches a file when it is asked for, so only these
         // are.
@@ -1041,10 +1051,12 @@ impl Shared {
                 // The engine was not told whether somebody looks at the
                 // saved parties: the next turn tells it. It must not go on
                 // asking them because a queue was full.
-                let mut unsent = core::iter::once(*refused).chain(effects);
-                if unsent.any(|effect| matches!(effect, Effect::WatchParties(_))) {
+                let unsent = core::iter::once(*refused).chain(effects);
+                let unsent: Vec<Effect> = unsent.collect();
+                if (unsent.iter()).any(|effect| matches!(effect, Effect::WatchParties(_))) {
                     core.watching = !core.watching;
                 }
+                core.view.attaching.not_asked(&unsent);
                 // The queue is full, or the driver has stopped: the rest of
                 // what the turn asked for is not done, and the window says
                 // so.
@@ -1177,45 +1189,6 @@ impl Shared {
         });
         let voice = [state.microphone, state.on_the_way];
         Some((sessions, voice.map(|id| Some(SessionKey(id?.get())))))
-    }
-
-    /// Makes the small copies of the images that were just attached, for
-    /// their chips in the composer: `attached` names each upload and the
-    /// file it reads. A copy is made from the file on this device
-    /// ([`upload_picture`]), off the threads of the runtime, one file at a
-    /// time; a turn then shows it. A file that is no picture the window
-    /// shows keeps the sign of its kind, and so does one beyond the copies
-    /// the window holds. Nothing is asked of the party.
-    fn picture_uploads(self: &Arc<Self>, session: SessionKey, attached: Vec<(u64, PathBuf)>) {
-        if attached.is_empty() {
-            return;
-        }
-        let shared = Arc::clone(self);
-        tokio::spawn(async move {
-            // The place is given back when the task ends.
-            let _place = shared.upload_decoding.acquire().await;
-            for (upload, path) in attached {
-                if *shared.stopped().borrow() {
-                    break;
-                }
-                let made = tokio::task::spawn_blocking(move || upload_picture(&path))
-                    .await
-                    .ok()
-                    .flatten();
-                let Some(picture) = made else {
-                    continue;
-                };
-                {
-                    let mut held = lock(&shared.upload_pictures);
-                    if held.len() >= MAX_UPLOAD_PICTURES {
-                        break;
-                    }
-                    Arc::make_mut(&mut held).insert((session, upload), picture);
-                }
-                // A turn reads the copies and shows what is new.
-                shared.changed.notify_one();
-            }
-        });
     }
 
     /// A session published new statistics of its video: the freezes of the
@@ -1581,7 +1554,7 @@ impl Shared {
                     draft,
                     error: gone,
                 }),
-                _ => None,
+                call => call.row().and_then(|row| done(attach::session_gone(row))),
             };
         };
         // The engine's key of a row, from the number the window knows it
@@ -1725,30 +1698,10 @@ impl Shared {
                     .map(|found| found.messages);
                 done(ChatDone::Found { query, result })
             }
-            ChatCall::Attach { room } => {
-                // No path is made here: every one is the user's choice.
-                let paths = self.ask_files(FileRequest::Attach).await?;
-                let mut refusal = None;
-                // The uploads whose file is called an image: each gets a
-                // small copy for its chip. What a file is, is read from
-                // its bytes when the copy is made.
-                let mut pictured = Vec::new();
-                for path in paths.into_iter().take(room) {
-                    let upload = NewUpload::file(path.clone());
-                    let image = FileKind::of(&upload.name, "") == FileKind::Image;
-                    match session.upload(channel, upload).await {
-                        Ok(id) if image => pictured.push((id.get(), path)),
-                        Ok(_) => {}
-                        Err(error) => refusal = Some(error),
-                    }
-                }
-                self.picture_uploads(chat.session, pictured);
-                refusal.and_then(|error| {
-                    done(ChatDone::FileRefused {
-                        upload: true,
-                        error,
-                    })
-                })
+            call @ (ChatCall::Attach
+            | ChatCall::AttachFiles { .. }
+            | ChatCall::AttachPicture { .. }) => {
+                self.attach(&session, chat, call).await.and_then(done)
             }
             ChatCall::CancelTransfer(number) => {
                 if let Some(id) = transfer_of(number) {
@@ -1771,12 +1724,7 @@ impl Shared {
                     .download(&attachment, path)
                     .await
                     .err()
-                    .and_then(|error| {
-                        done(ChatDone::FileRefused {
-                            upload: false,
-                            error,
-                        })
-                    })
+                    .and_then(|error| done(ChatDone::NotSaved(error)))
             }
         }
     }

@@ -479,8 +479,8 @@ pub use request::{BulkRequest, Request};
 pub use resolve::Resolver;
 pub use session::{ChangeStream, SessionHandle, SessionReader, Update};
 pub use state::{
-    Change, ChangeBatch, ConnectionState, DisconnectReason, Removal, RemovalKind, Row,
-    SessionState, Table, VoiceDiagnostics, VoiceIntent,
+    Change, ChangeBatch, ConnectionState, DisconnectReason, FormerNames, MAX_FORMER_NAMES, Removal,
+    RemovalKind, Row, SessionState, Table, VoiceDiagnostics, VoiceIntent,
 };
 pub use transfer::inline::InlineLookup;
 pub use transfer::{

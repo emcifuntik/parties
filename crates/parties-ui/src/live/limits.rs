@@ -41,6 +41,11 @@
 //! | [`MAX_KEPT_DRAFTS`] | What was being written is kept for this many chats that were left; one more drops the one left longest ago |
 //! | [`MAX_REVEALED_IMAGES`] | With "Show images in chat" off, the images the user asked to see are remembered up to this many; one more makes the one asked for longest ago a file card again |
 //! | [`MAX_UPLOAD_PICTURES`] | The images attached to the message being written have a small copy in their chip up to this many; one more keeps the sign of an image |
+//! | [`MAX_ATTACHED_PATHS`] | Of the files that were chosen or pasted at once no more than this are looked at; a message takes ten |
+//! | [`MAX_PASTED_PICTURE_SIDE`](crate::model::MAX_PASTED_PICTURE_SIDE), [`MAX_PASTED_PICTURE_BYTES`](crate::model::MAX_PASTED_PICTURE_BYTES) | A pasted picture beyond these is not copied from the clipboard's and not encoded: a notice says that it is too large |
+//! | [`MAX_PICTURES_PASTING`] | One more pasted picture, while so many are being made files, is refused as one upload too many |
+//! | [`MAX_PATH_LOOKUPS`] | One more paste of files, while the disk has not answered about so many, is refused as one upload too many |
+//! | [`Chat::MAX_UPLOADS`](crate::model::Chat::MAX_UPLOADS) | What is being attached and is no upload yet takes the places of a message as well: beyond ten a paste is refused |
 //! | [`MAX_FAKE_CREDENTIALS`] | The authenticator of the tests ([`FakeAuthenticator`](super::authenticator::FakeAuthenticator)) answers that it is full, as a security key with every slot taken does |
 //! | [`MAX_LINK_LINES`] | "Passkey added" lists no more parties than this; the rest are linked without a line |
 //!
@@ -288,6 +293,20 @@ pub const MAX_KEPT_DRAFTS: usize = 64;
 /// the window holds: more than one message takes files. A copy is at most
 /// [`MAX_PREVIEW_PICTURE_BYTES`] and leaves with its upload.
 pub const MAX_UPLOAD_PICTURES: usize = 16;
+
+/// How many of the paths that were chosen or pasted at once are looked at
+/// for files to attach. A message takes ten; the rest is room for folders
+/// among them, which are left out.
+pub const MAX_ATTACHED_PATHS: usize = 256;
+
+/// How many pasted pictures are made files at once. Each may hold as much
+/// memory as its pixels and its file take.
+pub const MAX_PICTURES_PASTING: usize = 3;
+
+/// How many times at once the disk is asked about the paths of a paste. The
+/// answer takes no time, unless a disk is asleep or a share cannot be
+/// reached; the question goes on then after the user gave the paste up.
+pub const MAX_PATH_LOOKUPS: usize = 8;
 
 /// How long the address field of the join dialog has to be left alone
 /// before the party it names is asked how it is: longer than the pause

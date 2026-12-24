@@ -23,6 +23,7 @@
 //! The pictures of images are in [`images`].
 
 mod images;
+mod permissions;
 mod transfers;
 mod viewer;
 
@@ -34,6 +35,8 @@ use self::images::{DrawnImages, attachment_row};
 pub(in crate::live) use self::images::{
     ImagePolicy, delivered_file, is_picture, picture_beside, preview_candidate, preview_files,
 };
+use self::permissions::timed_out;
+pub(in crate::live) use self::permissions::{chat_permissions, why_not_attach};
 pub(in crate::live) use self::transfers::{download_of, uploads};
 use super::super::effect::Draft;
 use super::super::source::{ChatData, PartyData, Sources};
@@ -95,29 +98,11 @@ pub(in crate::live) fn selected_channel(
         })
 }
 
-/// The user's effective permissions in a channel: the server's values
-/// where it sent them, else resolved here from the roles and overrides the
-/// session mirrors. A preview: the server's gate is the rule.
-pub(in crate::live) fn chat_permissions(
-    data: &PartyData,
-    channel: u64,
-    now_ms: i64,
-) -> Permissions {
-    data.sent_permissions(channel).unwrap_or_else(|| {
-        resolve(
-            data,
-            data.own(),
-            data.channels.get(channel).map(|row| &**row),
-            now_ms,
-        )
-    })
-}
-
-/// The name a message shows for its author. An author the party no longer
-/// has, and one the session does not mirror, has no name to show.
+/// The name a message shows for whoever it names. Without one they are gone,
+/// unless the session mirrors only a part of the members.
 pub(in crate::live) fn author_name(data: &PartyData, user_id: u64) -> String {
     match data.member_name(user_id) {
-        "" if user_id == 0 => msg::chat_former_member().to_owned(),
+        "" if user_id == 0 || !data.members_partial => msg::chat_former_member().to_owned(),
         "" => msg::chat_unknown_member().to_owned(),
         name => name.to_owned(),
     }
@@ -410,10 +395,7 @@ pub(in crate::live) fn why_not_sent(
     let slow_mode = data
         .channel(channel_id, ChannelKind::Text)
         .is_some_and(|channel| channel.slow_mode_seconds != 0);
-    let timed_out = data.member(data.user_id).is_some_and(|me| {
-        me.timeout_until_ms != 0 && u64::try_from(now_ms).unwrap_or(0) < me.timeout_until_ms
-    });
-    text::not_sent_text(error, slow_mode, timed_out)
+    text::not_sent_text(error, slow_mode, timed_out(data, now_ms))
 }
 
 /// One message of the window as the panel draws it. `images` are the
@@ -568,7 +550,7 @@ impl PartyView<'_> {
             // own permission besides, which the party checks.
             chat.can_moderate = chat_permissions(data, channel.id, self.now_ms)
                 .contains(Permissions::MANAGE_MESSAGES);
-            chat.uploads = uploads(data, window);
+            chat.uploads = uploads(data, window, &view.attaching);
             chat.menu = view
                 .message_menu
                 .filter(|key| window.message(*key).is_some())

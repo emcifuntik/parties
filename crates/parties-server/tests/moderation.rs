@@ -282,8 +282,8 @@ fn a_kicked_member_is_removed_and_may_come_back_as_someone_new() {
     let read = s.h.history(s.owner, s.general).pop().expect("her message");
     assert_eq!(
         (read.id, read.text.as_str(), read.author_id),
-        (message.id, "I was here", 0),
-        "a message of someone who is no longer a member has no author"
+        (message.id, "I was here", s.ada.user.0),
+        "a message goes on naming its author after they are gone"
     );
 
     let entry = newest(&s.h);

@@ -36,7 +36,6 @@ use lurq::{
         app_state::WindowOptions,
         component::Component,
         ctx::{Ctx, Timeout},
-        menu::{ApplicationMenu, MenuBar},
         wgpu_render::WgpuRenderEngine,
         window::{AppEvent, WindowHandle},
         winit_shell::WinitWindow,
@@ -56,6 +55,7 @@ pub use crate::components::pop_out::{HoldShape, NativeWindow};
 
 use self::card::CardOfReports;
 use self::gpu_memory::GpuMemoryProbe;
+use self::menu::name_the_menu;
 use crate::{
     PopOut, Shell, ShellModel,
     components::pop_out::{self, PopOutProps, native},
@@ -68,6 +68,7 @@ use crate::{
 mod card;
 mod glyph_sheet;
 mod gpu_memory;
+mod menu;
 mod renderer;
 
 /// A lurq app with the Parties fonts and typography roles installed.
@@ -503,26 +504,6 @@ impl Component for Hosted {
         );
         ctx.mount::<Shell>(props.model)
     }
-}
-
-/// Gives the application its name in the menu bar of macOS, and "Quit"
-/// there its meaning: the application ends, where a close of its window may
-/// only hide it. No other system draws this menu.
-fn name_the_menu(app: &App, host: Host) {
-    let menu = ApplicationMenu {
-        name: l10n::APP.into(),
-        ..ApplicationMenu::default()
-    };
-    let quit = menu.quit.id.clone();
-    app.set_menu_bar(MenuBar {
-        application: menu,
-        menus: Vec::new(),
-    });
-    app.menu_controller().on_activate(move |item| {
-        if *item == *quit {
-            host.close();
-        }
-    });
 }
 
 /// Opens the main window on `model` as a host wants it, and runs until it

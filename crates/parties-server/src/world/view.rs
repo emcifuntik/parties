@@ -412,14 +412,6 @@ impl World {
         }
     }
 
-    /// The author of a message as the wire names them: 0 for a message of
-    /// the server and for one whose author is no longer a member.
-    fn wire_author(&self, author: Option<UserId>) -> u64 {
-        author
-            .filter(|author| self.d.members.contains_key(author))
-            .map_or(0, |author| author.0)
-    }
-
     /// A chat message on the wire. Private: a message leaves this module
     /// only through a function that has checked the receiver's view.
     /// `history` is whether the receiver may read the channel's history:
@@ -429,12 +421,12 @@ impl World {
         v2::Message {
             id: message.id.0,
             channel_id: message.channel.0,
-            author_id: self.wire_author(message.author),
+            author_id: message.author.map_or(0, |author| author.0),
             text: message.text.clone(),
             reply_to: message.reply_to.as_ref().filter(|_| history).map(|reply| {
                 v2::ReplyReference {
                     message_id: reply.message.0,
-                    author_id: self.wire_author(reply.author),
+                    author_id: reply.author.map_or(0, |author| author.0),
                     excerpt: reply.excerpt.clone(),
                     deleted: reply.deleted,
                     has_attachments: reply.has_attachments,
@@ -683,18 +675,21 @@ impl World {
         let Some(code) = self.d.join_codes.get(&code) else {
             return;
         };
-        let body = Body::JoinCodeChanged(v2::JoinCodeChanged {
-            join_code: Some(self.wire_join_code(code)),
-        });
+        let creator = code.creator;
+        let code = self.wire_join_code(code);
         let recipients = self
             .sessions
             .iter()
             .filter(|(_, session)| {
-                session.user == code.creator
+                session.user == creator
                     || session.view.server.contains(Permissions::MANAGE_JOIN_CODES)
             })
             .map(|(id, _)| *id)
             .collect();
+        let body = Body::JoinCodeChanged(v2::JoinCodeChanged {
+            former_members: self.former_in_code(&code),
+            join_code: Some(code),
+        });
         self.outbox.push(body, recipients);
     }
 
@@ -933,8 +928,12 @@ impl World {
                         .is_some_and(|session| session.view.reads_history(message.channel))
             });
         for (recipients, history) in [(readers, true), (others, false)] {
+            let message = self.wire_message(message, history);
+            let former_members = self.former_in_messages(core::slice::from_ref(&message));
+            let message = Some(message);
             let body = Body::MessageCreated(v2::MessageCreated {
-                message: Some(self.wire_message(message, history)),
+                message,
+                former_members,
             });
             self.outbox.push(body, recipients);
         }

@@ -27,6 +27,8 @@ use crate::model::{
 };
 use crate::theme::LightId;
 
+mod removal;
+
 /// The window on the party with the id 1.
 fn on_party() -> ViewState {
     let mut view = ViewState::new(true, "Mila");
@@ -1313,45 +1315,6 @@ fn every_card_of_home_can_be_removed_from_this_device_alone() {
 }
 
 #[test]
-fn kicking_and_banning_ask_first_and_never_about_oneself() {
-    let sources = one_party();
-    let mut view = on_party();
-    view.admin.member_menu = Some(JONAS);
-    view.profile_card = Some(JONAS);
-
-    admin(&mut view, &sources, AdminCommand::KickMember(UserId(JONAS)));
-    assert_eq!(view.admin.member_menu, None);
-    assert_eq!(
-        view.profile_card, None,
-        "the question takes the place of the card"
-    );
-    match &view.prompt {
-        Some(Prompt::Confirm(confirm)) => {
-            assert_eq!(confirm.title, "Kick Jonas?");
-            assert_eq!(confirm.action, ConfirmAction::Kick(UserId(JONAS)));
-        }
-        other => panic!("a question was expected, not {other:?}"),
-    }
-    let effects = go(&mut view, &sources, Command::AcceptPrompt);
-    let ask = request(&effects);
-    assert_eq!(
-        ask.request,
-        PartyRequest::KickMember(v2::KickMember { user_id: JONAS })
-    );
-    assert_eq!(ask.failed, "Could not kick Jonas.");
-
-    admin(&mut view, &sources, AdminCommand::BanMember(UserId(JONAS)));
-    let effects = go(&mut view, &sources, Command::AcceptPrompt);
-    let ask = request(&effects);
-    assert!(matches!(&ask.request, PartyRequest::BanMember(ban) if ban.user_id == JONAS));
-    assert_eq!(ask.then, Then::Refetch(PageKind::Bans));
-
-    admin(&mut view, &sources, AdminCommand::KickMember(UserId(ME)));
-    admin(&mut view, &sources, AdminCommand::BanMember(UserId(ME)));
-    assert_eq!(view.prompt, None);
-}
-
-#[test]
 fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     let sources = with_roles();
     let mut view = on_party();
@@ -2258,17 +2221,15 @@ fn a_join_code_is_revoked_by_the_identifier_its_handle_stands_for() {
             party: 1,
             kind: PageKind::JoinCodes,
             result: Ok(Rows::JoinCodes(v2::JoinCodePage {
-                join_codes: vec![
-                    v2::JoinCode {
-                        id: 5,
+                join_codes: [5, big]
+                    .into_iter()
+                    .map(|id| v2::JoinCode {
+                        id,
                         ..v2::JoinCode::default()
-                    },
-                    v2::JoinCode {
-                        id: big,
-                        ..v2::JoinCode::default()
-                    },
-                ],
+                    })
+                    .collect(),
                 reached_end: true,
+                former_members: Vec::new(),
             })),
         },
         NOW,
@@ -2367,6 +2328,7 @@ fn the_audit_log_grows_towards_the_past() {
             page: v2::AuditPage {
                 entries: ids.iter().map(|id| entry(*id)).collect(),
                 reached_end,
+                former_members: Vec::new(),
             },
         }),
     };
@@ -2432,6 +2394,7 @@ fn a_ban_is_lifted_by_its_identifier() {
                     ..v2::Ban::default()
                 }],
                 reached_end: true,
+                former_members: Vec::new(),
             })),
         },
         NOW,

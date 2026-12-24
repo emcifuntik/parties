@@ -22,6 +22,7 @@ mod music;
 mod notice;
 mod onboarding;
 mod party_admin;
+mod paste;
 pub mod permission_copy;
 mod picker;
 mod picture;
@@ -78,6 +79,7 @@ pub use self::{
         MemberRow, NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage,
         PartyStats, Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles,
     },
+    paste::{MAX_PASTED_PICTURE_BYTES, MAX_PASTED_PICTURE_SIDE, Pasted, PastedPicture},
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
     picture_crop::{CropRegion, PictureCrop},

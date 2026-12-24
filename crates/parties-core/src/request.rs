@@ -407,7 +407,8 @@ mod tests {
         };
         assert_eq!(
             <v2::SendMessage as Request>::result(Some(Payload::SendMessage(v2::MessageResult {
-                message: Some(message.clone())
+                message: Some(message.clone()),
+                former_members: Vec::new(),
             }))),
             Ok(message)
         );

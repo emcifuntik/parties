@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parties_core::video::Codec;
 use parties_core::{
-    AppliedSettings, ChatMessage, ConnectionState, Delivery, MessageKey, Share,
+    AppliedSettings, ChatMessage, ConnectionState, Delivery, FormerNames, MessageKey, Share,
     ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, SyntheticPattern, Table,
     TransferKind, TransferStatus, VideoStream, VoiceIntent, WatchState,
 };
@@ -268,7 +268,8 @@ pub fn party_data(name: &str) -> PartyData {
                 Permissions::VIEW_CHANNEL
                     | Permissions::CONNECT
                     | Permissions::SPEAK
-                    | Permissions::SEND_MESSAGES,
+                    | Permissions::SEND_MESSAGES
+                    | Permissions::ATTACH_FILES,
             )],
             |role| role.id,
         ),
@@ -284,6 +285,7 @@ pub fn party_data(name: &str) -> PartyData {
         }),
         members_partial: false,
         member_count: 2,
+        former: FormerNames::default(),
         voice_states: Table::default(),
         tracks: Table::default(),
         streams: Table::default(),
@@ -294,7 +296,8 @@ pub fn party_data(name: &str) -> PartyData {
         server_permissions: Permissions::VIEW_CHANNEL
             | Permissions::CONNECT
             | Permissions::SPEAK
-            | Permissions::SEND_MESSAGES,
+            | Permissions::SEND_MESSAGES
+            | Permissions::ATTACH_FILES,
         channel_permissions: Arc::new(BTreeMap::new()),
         video_limits: parties_perm::RoleLimits::EVERYONE_DEFAULT,
         voice: VoiceIntent::default(),

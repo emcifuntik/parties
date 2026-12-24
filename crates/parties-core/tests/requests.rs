@@ -283,6 +283,7 @@ async fn a_bulk_request_collects_its_page_from_several_frames() {
     let page = JoinCodePage {
         join_codes: join_codes(40),
         reached_end: true,
+        former_members: Vec::new(),
     };
 
     let (answer, ()) = tokio::join!(
@@ -357,6 +358,7 @@ async fn a_bulk_request_can_be_refused_or_malformed() {
             let page = JoinCodePage {
                 join_codes: join_codes(4),
                 reached_end: false,
+                former_members: Vec::new(),
             };
             let frames = bulk::split(stream.request.request_id, Payload::ListJoinCodes(page))
                 .expect("the page splits");

@@ -371,7 +371,7 @@ Every text channel has a chat, and so has every voice channel.
 | Part of a message | Rule |
 |---|---|
 | Id | Time-sortable: it says when the message was sent, and the messages of a channel sort by id |
-| Author | A member; none for a message the server wrote and for one whose author is no longer a member |
+| Author | The id of the member who wrote it; none for a message the server wrote. The id stays when the author is no longer a member ("Former members" below) |
 | Text | Kept as sent (section 9, "Text"). A message has text that is more than white space, or an attachment |
 | Reply | The id of the message answered, in the same channel. The server adds a copy of what the line above a reply shows: author, the first 100 characters, whether it has attachments, whether it was deleted since. That is a piece of the channel's history: to answer a message needs `ReadMessageHistory`, and whoever lacks it gets the message without the reference |
 | Attachments | At most 10, each uploaded first (section 7): name, size, media type as the server found it, SHA-512, and the pixel size the uploader stated as a layout hint |
@@ -387,6 +387,31 @@ among the pins. A reply to it keeps a reference that says "deleted".
 changed (the new text and mentions, or the pin), `ReactionChanged` names the
 emoji, the member and the new count, so that each event is the same bytes for
 every recipient.
+
+**Former members.** An account goes when its membership ends (a kick, a ban,
+`LeaveServer`), and what it left behind goes on naming it by its id. The
+server keeps the name the party last saw: the nickname, or the display name
+without one. It travels beside the ids, in a field `former_members` of id and
+name:
+
+- of the pages of `FetchHistory`, `SearchMessages`, `FetchPins`, `ListBans`,
+  `ListJoinCodes` and `FetchAuditLog`;
+- of the events `MessageCreated`, `MessageUpdated` (in the edit) and
+  `JoinCodeChanged`;
+- of the results of `SendMessage` and `EditMessage`.
+
+A page or an event names only people whose ids are in it, each once and never
+somebody who is a member now. Whom the quote above a reply mentions belongs to
+them, although only the quoted text has the id. A page has at most 512 names,
+an event or a result at most 128. There is no request that lists former
+members. An id without a name is one the server has none for, because the person was gone before servers kept
+names (decision D-49) or because of the bound in
+[06](06-server-design.md) section 7.1. Whoever comes back is a new member with
+a new id, and what they wrote before keeps the old name. An edit keeps the
+mention of a former member that was in the message and cannot add one.
+
+A client checks a name as the server checks that of a member (section 9,
+"Text") and takes no other. For an id it looks in the member directory first.
 
 **Unread markers.** `Ready` carries, for every channel sent that has a message
 or a marker, the newest message, the newest message the member acknowledged,
@@ -617,7 +642,7 @@ other request on a bulk stream, gets the status `INVALID`.
 | Frame of the server | Meaning |
 |---|---|
 | Status other than OK | The request is refused or failed. The frame has no page, nothing follows it, and what came before it is discarded |
-| Otherwise | A part of the request's page: the result in `Response` with the number of the request. The receiver appends the repeated field of the page in the order received; every other field of the page is sent in one frame only, as in `Ready` |
+| Otherwise | A part of the request's page: the result in `Response` with the number of the request. The receiver appends the repeated fields of the page in the order received (the names of former members, section 5.6, follow the entries); every other field of the page is sent in one frame only, as in `Ready` |
 | End of the stream | The end of the result. A stream that is reset has no result, whatever arrived |
 
 A request with a `limit` gets at most that many entries; 0 asks for the
@@ -761,6 +786,7 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Playout queue per video track | 64 frames; a frame is delayed at most 300 ms, from 3 s of transit history |
 | Message | 10 attachments, 20 different reaction emoji, 50 mentioned members and roles; 50 pins per channel |
 | Bulk pages (default / maximum) | History 50 / 100, search 25 / 50, members 100 / 200, bans 50 / 100, join codes 50 / 100, audit log 50 / 100; 100 members by id; 16 pictures |
+| Names of former members | 512 in a page, 128 in an event or a result on the control stream. A client drops what a page has beyond that |
 | Search | 16 words, counted as the index counts them: a repeated word once, `a-b` as two, `a-a-a` as three. More is refused as invalid. A search runs for at most 1 s: then it is answered with what it found and `reached_end = false`, or with `LIMIT_EXCEEDED` when that is nothing |
 | Preview of a video track | A PNG of at most 640 by 360 pixels and 384 KiB; sent every 60 s, accepted at most every 20 s per track |
 | Audit entry | 16 changed values of at most 256 characters each |

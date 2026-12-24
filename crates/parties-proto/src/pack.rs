@@ -58,6 +58,16 @@ impl<P: Message + Default> Packer<P> {
         entry: T,
         field: impl FnOnce(&mut P) -> &mut Vec<T>,
     ) -> Result<(), PartTooLarge> {
+        self.push_with(entry, |part, entry| field(part).push(entry))
+    }
+
+    /// As [`Packer::push`], where `put` puts the entry into the repeated
+    /// field of the part.
+    pub(crate) fn push_with<T: Message>(
+        &mut self,
+        entry: T,
+        put: impl FnOnce(&mut P, T),
+    ) -> Result<(), PartTooLarge> {
         let len = entry.encoded_len();
         let cost = entry_cost(len);
         if cost > self.budget {
@@ -67,7 +77,7 @@ impl<P: Message + Default> Packer<P> {
             self.full.push(core::mem::take(&mut self.current));
             self.used = 0;
         }
-        field(&mut self.current).push(entry);
+        put(&mut self.current, entry);
         self.used += cost;
         Ok(())
     }

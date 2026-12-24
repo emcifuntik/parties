@@ -315,6 +315,7 @@ impl SessionTask {
         let result = match refused {
             Some(error) => Err(error),
             None => {
+                self.state.learn_from_response(&response, &mut self.batch);
                 let flags = self.apply_effect(effect, &entry.job);
                 if let Some(flags) = flags {
                     self.send(live, flags, String::new(), Answer::Quiet);
@@ -344,6 +345,13 @@ impl SessionTask {
             }
         } else {
             live.wire.lanes.passed(entry.job.class(), now);
+        }
+        if let Ok(response) = &result {
+            self.state.learn_from_response(response, &mut self.batch);
+        }
+        if matches!(entry.job.answer, Answer::Caller(_)) {
+            // A caller that reads the state next finds the names there.
+            self.publish();
         }
         self.finish(entry.job, result);
     }

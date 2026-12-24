@@ -36,6 +36,15 @@
 //! is attached, in another channel, when a dialog closes. Never while a
 //! dialog is open: the keyboard is the dialog's then.
 //!
+//! # Pasting
+//!
+//! A paste into the field is asked first what it is ([`Pasted::of`]): files
+//! and a picture are attached, as the paperclip attaches what is chosen
+//! ([`Command::AttachPasted`]), and a text goes where the caret is, which is
+//! the toolkit's. A paste while the chat is in view and no field has the
+//! keyboard comes here too: the root of the window sends the keyboard here
+//! first.
+//!
 //! The text field is the view model's ([`ShellModel::composer_input`]),
 //! so that the emoji picker can put an emoji where the caret is.
 
@@ -45,36 +54,36 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{KeyboardEvent, MouseEvent, TextInputEvent},
+        events::{KeyboardEvent, MouseEvent, PasteEvent, TextInputEvent},
     },
     components::{Button, Column, Row, Spacer, Stack, TextInputController, TextOverflow},
     layout::{Alignment, layout_kind::Justify},
     node::{Element, padding::Padding},
-    ui::PictureFit,
 };
 
 use super::{
-    attachments::file_icon,
     avatar::{AvatarLook, avatar},
     control::{Named, Said, control, filled},
-    file_name::file_name,
     icon::{Icon, icon},
     icon_button,
-    picture::picture as pictured,
     surface::{FILL, glass, surfaced},
     tokens,
 };
 use crate::{
     commands::Command,
-    model::{MentionPicker, MentionQuery, MentionRow, Transfer, Upload},
+    model::{MentionPicker, MentionQuery, MentionRow, Pasted, Transfer},
     msg,
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
-        typography::{excerpt, figures, fixed, text, text_area},
+        typography::{excerpt, text, text_area},
     },
     view_model::{ComposerMode, ShellModel},
 };
+
+mod uploads;
+
+use self::uploads::UploadRows;
 
 /// Height of the composer field while its text is one line.
 const FIELD: f32 = 48.0;
@@ -84,16 +93,8 @@ const MAX_LINES: usize = 6;
 const BUTTON: f32 = 32.0;
 /// The bar above the field that says what the composer answers or edits.
 const MODE_BAR: f32 = 30.0;
-/// A file attached to the message being written, and the space under the
-/// row of them.
-const UPLOAD: f32 = 32.0;
+/// The space under the chips of the attached files.
 const UPLOAD_GAP: f32 = 8.0;
-/// The side of the picture of an attached image, which stands in the place
-/// of the sign of a file, and the rounding of its corners.
-const UPLOAD_PICTURE: f32 = 22.0;
-const UPLOAD_PICTURE_RADIUS: f32 = 5.0;
-/// The widest the chip of a file gets; a longer name is cut in its middle.
-const UPLOAD_WIDEST: f32 = 320.0;
 /// The space around the composer: above it, at its sides, under it.
 const MARGIN: (f32, f32, f32) = (2.0, 16.0, 16.0);
 /// The mention list: its width, a row, the space around its rows, and how
@@ -110,6 +111,8 @@ pub(crate) struct Composer {
     /// How often the keyboard had been sent to the composer when it last
     /// took it; `u64::MAX` before its first render, which takes it.
     focus_seen: AtomicU64,
+    /// The chips of the attached files.
+    upload_rows: UploadRows,
 }
 
 /// Tells the owner of the state which mention is being written at `caret`
@@ -174,6 +177,18 @@ fn pick_mention(model: &ShellModel, input: &TextInputController, place: Option<u
     let _ = input.select(caret, caret);
 }
 
+/// Attaches what `event` pastes when that is files or a picture. A text is
+/// left to the field.
+fn attach_pasted(model: &ShellModel, event: &PasteEvent) {
+    let picture = event
+        .image()
+        .map(|image| (image.width(), image.height(), image.rgba()));
+    if let Some(pasted) = Pasted::of(event.text(), picture, event.files()) {
+        event.prevent_default();
+        model.dispatch(Command::AttachPasted(pasted));
+    }
+}
+
 impl Component for Composer {
     type Props = ShellModel;
 
@@ -181,6 +196,7 @@ impl Component for Composer {
         Self {
             input: ctx.props::<ShellModel>().composer_input(),
             focus_seen: AtomicU64::new(u64::MAX),
+            upload_rows: UploadRows::new(),
         }
     }
 
@@ -212,12 +228,12 @@ impl Component for Composer {
         let mention = model.mention().filter(|picker| !picker.rows.is_empty());
         let can_send = uploads.iter().all(|upload| upload.state == Transfer::Done);
         let attach = model.clone();
-        let files = model.clone();
         let keys = model.clone();
         let edited = model.clone();
         let released = model.clone();
         let pressed = model.clone();
         let left = model.clone();
+        let pasted = model.clone();
         let (key_input, edit_input, release_input, press_input) = (
             self.input.clone(),
             self.input.clone(),
@@ -259,6 +275,7 @@ impl Component for Composer {
         .on_key_up(move |_: KeyboardEvent| follow_caret(&released, &release_input))
         // A press in the text puts the caret somewhere else.
         .on_click(move |_: MouseEvent| follow_caret(&pressed, &press_input))
+        .on_paste(move |event: PasteEvent| attach_pasted(&pasted, &event))
         // The keyboard went elsewhere: the keys are no longer the list's.
         .on_blur(move || {
             if left.mention_now().is_some() {
@@ -364,21 +381,14 @@ impl Component for Composer {
                 .left(side),
         );
         // The files of the message stand between the bar and the field.
+        let chips = self.upload_rows.draw(&tokens, &model, &uploads);
         let field: Element = if uploads.is_empty() {
             field.into()
         } else {
-            let mut row = Row::new()
-                .id("composer-uploads")
-                .width(FILL)
-                .height(UPLOAD)
-                .spacing(8.0);
-            for upload in &uploads {
-                row = row.child(upload_chip(&tokens, &files, upload));
-            }
             Column::new()
                 .width(FILL)
                 .spacing(UPLOAD_GAP)
-                .child(row)
+                .child(chips)
                 .child(field)
                 .into()
         };
@@ -541,82 +551,4 @@ fn mention_row(
                 .flex(1.0),
         );
     if chosen { entry.class("chosen") } else { entry }
-}
-
-/// What stands at the start of the chip of an attached file: the small
-/// copy of an image once there is one, and until then, and for every other
-/// file, the sign of what the file is: the one the message list draws for
-/// it too.
-fn upload_sign(tokens: &Tokens, upload: &Upload) -> Row {
-    let sign = Row::new()
-        .id(format!("upload-{}-icon", upload.id))
-        .class(upload.kind.slug())
-        .align_items(Alignment::Center)
-        .justify(Justify::Center);
-    match &upload.picture {
-        Some(picture) => sign
-            .class("picture")
-            .size(UPLOAD_PICTURE, UPLOAD_PICTURE)
-            .rounded(UPLOAD_PICTURE_RADIUS)
-            .clip()
-            .child(
-                pictured(picture)
-                    .fit(PictureFit::Cover)
-                    .size_px(UPLOAD_PICTURE, UPLOAD_PICTURE),
-            ),
-        None => sign.child(icon(file_icon(upload.kind), 14.0, tokens.text_secondary)),
-    }
-}
-
-/// A file attached to the message being written: what it is, its name, how
-/// far the party has it, and the cross that takes it off.
-fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
-    let detail = match upload.state {
-        Transfer::Idle | Transfer::Done => upload.size.clone(),
-        Transfer::Running(percent) => msg::common_percent(percent),
-        Transfer::Failed => msg::chat_file_not_sent().to_owned(),
-    };
-    let detail_color = if upload.state == Transfer::Failed {
-        tokens.danger_label
-    } else {
-        tokens.text_muted
-    };
-    let part = |name: &str| format!("upload-{}-{name}", upload.id);
-    let chip = surfaced!(
-        Row::new()
-            .id(format!("upload-{}", upload.id))
-            .height(UPLOAD)
-            .max_width(UPLOAD_WIDEST)
-            .padding_custom(Padding::new().left(10.0).right(5.0))
-            .spacing(8.0)
-            .align_items(Alignment::Center),
-        tokens.chip
-    )
-    .child(upload_sign(tokens, upload))
-    .child(file_name(
-        TextRole::Label,
-        tokens.text,
-        &upload.name,
-        part("name"),
-    ))
-    .child(figures(fixed(TextRole::Caption, detail_color, &detail)).id(part("detail")))
-    .child(
-        icon_button(
-            tokens,
-            Icon::Close,
-            11.0,
-            tokens.text_muted,
-            (22.0, 22.0),
-            6.0,
-            tokens.tile.fill,
-        )
-        .id(part("remove"))
-        .on_click(model.command(Command::RemoveUpload(upload.id)))
-        .named(&msg::control_remove_upload(&upload.name)),
-    );
-    match upload.state {
-        Transfer::Running(_) => chip.class("running"),
-        Transfer::Failed => chip.class("failed"),
-        Transfer::Idle | Transfer::Done => chip,
-    }
 }

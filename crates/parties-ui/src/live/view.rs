@@ -13,6 +13,7 @@
 //! [`CameraPick::targets`]): the engine lists what can be shared when it is
 //! asked, and keeps no list.
 
+mod attaching;
 mod chat;
 mod handles;
 mod music;
@@ -23,7 +24,8 @@ use parties_core::{Camera, ChatMessage, PictureHash, ShareKind as VideoKind, Sha
 use parties_proto::v2;
 use parties_store::settings as stored;
 
-pub use self::chat::KeptDraft;
+pub use self::attaching::{Attaching, AttachingRows};
+pub use self::chat::{Drawer, KeptDraft};
 pub use self::handles::Handles;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
@@ -37,15 +39,6 @@ use crate::model::{
 };
 
 pub use self::music::{MusicPick, MusicTarget};
-
-/// The lists that hang from the header of a chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Drawer {
-    /// The pinned messages.
-    Pinned,
-    /// The search.
-    Search,
-}
 
 /// What the window remembers of the chat it shows, for as long as it
 /// shows that chat.
@@ -385,6 +378,9 @@ pub struct ViewState {
     /// [`MAX_PICKED_MENTIONS`](super::limits::MAX_PICKED_MENTIONS). The
     /// text shows a name; what goes out names a member.
     pub picked: Vec<Picked>,
+    /// What was pasted or chosen for the message being written and is no
+    /// upload yet.
+    pub attaching: AttachingRows,
     /// The pinned messages of the chat, newest first, as the party listed
     /// them when the list was opened; `None` until it answered.
     pub chat_pins: Option<Vec<ChatMessage>>,
@@ -636,6 +632,7 @@ impl ViewState {
             highlighted: None,
             mention: None,
             picked: Vec::new(),
+            attaching: AttachingRows::default(),
             chat_pins: None,
             chat_found: None,
             chat_seen: None,

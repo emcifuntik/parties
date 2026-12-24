@@ -28,11 +28,18 @@ pub struct Migration {
 }
 
 /// Every migration, in the order they are applied.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "members, roles, channels, join codes, bans, audit log, settings, pictures, chat",
-    sql: MIGRATION_1,
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "members, roles, channels, join codes, bans, audit log, settings, pictures, chat",
+        sql: MIGRATION_1,
+    },
+    Migration {
+        version: 2,
+        name: "the names of former members",
+        sql: MIGRATION_2,
+    },
+];
 
 /// The schema version this build reads and writes.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS[MIGRATIONS.len() - 1].version;
@@ -301,6 +308,21 @@ CREATE TABLE read_states (
     last_read_id INTEGER NOT NULL,
     PRIMARY KEY (user_id, channel_id)
 ) WITHOUT ROWID;
+";
+
+/// The names of people whose membership ended from now on. Nothing is filled
+/// in for those who were gone before (decision D-49).
+const MIGRATION_2: &str = r"
+-- Who left or was removed: the id their messages and audit entries go on
+-- naming, and the name the party last saw. Nothing else of them is kept
+-- (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
+CREATE TABLE former_members (
+    id      INTEGER PRIMARY KEY,   -- the id the member had; it is given to nobody else
+    name    TEXT    NOT NULL,      -- the nickname, or the display name without one
+    left_at INTEGER NOT NULL
+);
+
+CREATE INDEX former_members_by_end ON former_members(left_at, id);
 ";
 
 #[cfg(test)]

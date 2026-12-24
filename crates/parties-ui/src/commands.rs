@@ -12,9 +12,9 @@ use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
         HotkeyAction, InputMode, KeyChord, KeyHome, ListField, MemberFilter, MentionQuery,
-        MessageId, OverrideState, PartyId, PartySettingsPage, PictureStep, Presence, RestoreMethod,
-        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId,
-        View,
+        MessageId, OverrideState, PartyId, PartySettingsPage, Pasted, PictureStep, Presence,
+        RestoreMethod, RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource,
+        UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -68,6 +68,9 @@ pub enum Command {
     JumpToMessage(MessageId),
     /// Choose a file to attach to the message being written.
     AttachFile,
+    /// Attach what was pasted to the message being written: files, or a
+    /// picture that is no file yet.
+    AttachPasted(Pasted),
     /// Take a file off the message being written, by its id.
     RemoveUpload(u64),
     /// Save a file of a message to this device, or ask for it again

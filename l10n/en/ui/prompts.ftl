@@ -77,7 +77,7 @@ nickname-hint-own = Only this party sees it. Empty uses your display name.
 confirm-leave-title = Leave { $party }?
 
 # $party (String) - the name of a party
-confirm-leave-body = { $party } ends your membership: your roles go, and you need a new join code to come back. Your messages stay.
+confirm-leave-body = { $party } ends your membership: your roles go, and you need a join code to return. Your messages and name stay.
 
 confirm-leave = Leave
 

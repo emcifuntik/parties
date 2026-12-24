@@ -15,6 +15,9 @@
 // - The end of the result is the end of the stream. A stream that is reset
 //   has no result, whatever frames arrived.
 //
+// Next to its entries a page may carry `former_members`: the names of
+// people its entries name who are no longer members (state.proto).
+//
 // A page never holds more entries than the request allows: the `limit`
 // asked, or the default and the maximum of the request (section 9). A limit
 // of 0 asks for the default; a limit above the maximum reads as the maximum.
@@ -60,6 +63,8 @@ message HistoryPage {
   bool reached_start = 2;
   // The channel has no message newer than the last one of the page.
   bool reached_end = 3;
+  // The names of those its messages name who are no longer members.
+  repeated FormerMember former_members = 4;
 }
 
 // Searches the messages the member may read: the channels where they have
@@ -86,6 +91,8 @@ message SearchPage {
   repeated Message messages = 1;
   // No older message matches.
   bool reached_end = 2;
+  // The names of those its messages name who are no longer members.
+  repeated FormerMember former_members = 3;
 }
 
 // Lists the pinned messages of a channel. Needs `ViewChannel` and
@@ -97,6 +104,8 @@ message FetchPins {
 // The pinned messages of a channel, newest first: all of them, at most 50.
 message PinsPage {
   repeated Message messages = 1;
+  // The names of those its messages name who are no longer members.
+  repeated FormerMember former_members = 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +153,8 @@ message BanPage {
   repeated Ban bans = 1;
   // There is no older ban.
   bool reached_end = 2;
+  // The names of those its bans name who are no longer members.
+  repeated FormerMember former_members = 3;
 }
 
 // Lists join codes: the member's own, or with `ManageJoinCodes` everyone's
@@ -165,6 +176,8 @@ message JoinCodePage {
   repeated JoinCode join_codes = 1;
   // There is no older code.
   bool reached_end = 2;
+  // The names of those its join codes name who are no longer members.
+  repeated FormerMember former_members = 3;
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +324,8 @@ message AuditPage {
   repeated AuditEntry entries = 1;
   // There is no further entry in the direction of the listing.
   bool reached_end = 2;
+  // The names of those its entries name who are no longer members.
+  repeated FormerMember former_members = 3;
 }
 
 // ---------------------------------------------------------------------------

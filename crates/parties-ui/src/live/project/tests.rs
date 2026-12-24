@@ -11,6 +11,8 @@ use parties_core::{
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, TrackKind, overwrite::Target};
 
+mod names;
+
 use super::super::testing::{
     EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, data, member, one_party,
     party_data, role, sources, stream, streams, table, voice_state,
@@ -18,9 +20,9 @@ use super::super::testing::{
 use super::super::view::ViewState;
 use super::*;
 use crate::model::{
-    Access, AdminChannel, AppSwitch, AuditActor, AuditCategory, AuditPart, CodeStatus, CodecChoice,
-    MemberActions, MemberFilter, OverrideState, PartySettingsPage, RoleColor, RoleId, RoleKind,
-    RoomActivity, RoomId, SettingsPage, StreamSource, ToastKind, UserId,
+    Access, AdminChannel, AppSwitch, CodeStatus, CodecChoice, MemberActions, MemberFilter,
+    OverrideState, PartySettingsPage, RoleColor, RoleId, RoleKind, RoomActivity, RoomId,
+    SettingsPage, StreamSource, ToastKind, UserId,
 };
 
 /// The window on the party with the id 1.
@@ -1171,65 +1173,6 @@ fn join_codes_and_bans_are_known_by_handles() {
     assert_eq!(
         view.admin.pages[&1].handles.id(admin.bans[0].id),
         Some(big + 1)
-    );
-}
-
-#[test]
-fn an_audit_entry_reads_as_a_sentence() {
-    let sources = with_roles();
-    let mut view = on_party();
-    let pages = view.admin.pages.entry(1).or_default();
-    pages.audit = vec![
-        v2::AuditEntry {
-            id: 900,
-            actor_id: JONAS,
-            action: v2::AuditAction::MemberKicked as i32,
-            target: Some(v2::AuditTarget {
-                kind: v2::AuditTargetKind::Member as i32,
-                id: 55,
-                name: "Maks".to_owned(),
-            }),
-            reason: "spam".to_owned(),
-            ..v2::AuditEntry::default()
-        },
-        v2::AuditEntry {
-            id: 800,
-            actor_id: 0,
-            action: v2::AuditAction::MemberTimeoutEnded as i32,
-            ..v2::AuditEntry::default()
-        },
-        v2::AuditEntry {
-            id: 700,
-            actor_id: 4040,
-            action: 9999,
-            ..v2::AuditEntry::default()
-        },
-    ];
-    pages.audit_has_older = true;
-
-    let audit = project(&sources, &view, NOW).party_admin.audit;
-    assert!(audit.has_older);
-    assert_eq!(audit.entries[0].actor.name(), "Jonas");
-    assert_eq!(
-        audit.entries[0].action,
-        [
-            AuditPart::Text("kicked Maks".to_owned()),
-            AuditPart::Text(": spam".to_owned())
-        ]
-    );
-    assert_eq!(audit.entries[0].category, AuditCategory::Members);
-    assert_eq!(audit.entries[1].actor, AuditActor::Server);
-    assert_eq!(
-        audit.entries[1].action,
-        [AuditPart::Text("ended the timeout of a member".to_owned())]
-    );
-    // An action and an actor this version does not know still read.
-    assert_eq!(audit.entries[2].actor.name(), "A former member");
-    assert_eq!(
-        audit.entries[2].action,
-        [AuditPart::Text(
-            "did something this version does not know".to_owned()
-        )]
     );
 }
 

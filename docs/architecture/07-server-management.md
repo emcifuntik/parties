@@ -157,12 +157,17 @@ overwrite editing are included; nothing is desktop-only by design.
 | `id`, `created_at` | Time-sortable id |
 | `actor` | User id, or `system` for automatic actions such as timeout expiry |
 | `action` | Enumerated: role created, overwrite changed, member banned, setting changed, and so on |
-| `target` | Kind and id |
+| `target` | Kind, id, and the name the target had at that moment: of a member the nickname, or the display name without one |
 | `changes` | List of `{field, before, after}`; secrets are recorded as "changed", never by value. An action of a local session (section 7.1) has `{origin, "", local}` as its first change: the entry names the member the session signed in as, and this tells it apart from what that member does otherwise. It is a change and not a field of its own because the wire entry has none for it |
 | `reason` | Optional |
 
 The log is append-only through the API: no request edits or deletes entries.
 Retention is a server setting with a floor of 30 days.
+
+An entry names its actor by id. When the actor, or the member the entry is
+about, is no longer a member, their last name comes with the page
+([03](03-protocol-v2.md) section 5.6), so an entry goes on saying who did it.
+The tables of `partiesctl` show it too; its JSON has ids only.
 
 ## 7. `partiesctl`
 

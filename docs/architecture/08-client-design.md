@@ -131,9 +131,21 @@ somebody looks. What the documents left open and the crate settles:
   marker and permissions out of the mirror with it, and a member who leaves
   takes their voice states and tracks. A member is never told what happens
   in a channel it cannot view, so nothing else would remove those rows.
+  The member's name stays ("Former members" below).
   [03](03-protocol-v2.md) does not say how a client learns that it may no
   longer view a channel; the mirror is ready for `ChannelDeleted` to be
   that.
+- **Former members.** A session keeps the names of people who are no longer
+  members (`SessionState::former`): what the server sends beside messages,
+  join codes, bans and audit entries ([03](03-protocol-v2.md) section 5.6),
+  and the name of a member who leaves while it is connected, or who is
+  missing from the complete directory of the next snapshot. It takes only a
+  name a member can have, and holds 4,096 (`MAX_FORMER_NAMES`); beyond that
+  the one not named for the longest time is forgotten. They live as long as
+  the session and are not written to disk. The window turns an id into a name
+  in one place (`PartyData::member_name`): the directory first, then these.
+  Where neither has one it says "Former member", or "Unknown member" while
+  the session mirrors only a part of a large directory.
 - **One voice room at a time.** "One session at a time owning the
   microphone" is taken to its end: the user is in one voice room across all
   servers, and the session whose room that is sends the microphone and plays
@@ -2093,8 +2105,9 @@ its dot. A line under the
 messages says who is typing, a row above the first message loads the
 older ones, and a message the party did not take says why ("Not sent. You
 are writing too fast. You can write again in 4 s.", a timeout, a missing
-right, a text the party does not accept) and offers to send it again. The paperclip attaches files to the message being written
-(up to ten, as the protocol allows): each stands above the field with how
+right, a text the party does not accept) and offers to send it again. The
+paperclip and Ctrl+V (Cmd+V on macOS) attach files to the message being
+written (up to ten, as the protocol allows; pasting is in section 6.4): each stands above the field with how
 far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
 saves it to this device, shows how far that got, stops it, and asks again
@@ -2391,6 +2404,65 @@ has four parts, three of them pure:
 - **Typing** costs no turn: an effect of the toolkit reads the composer's
   text and wakes the task that keeps the chat open, at most every three
   seconds.
+- **Pasting into the chat** (`model::paste`). The clipboard often holds one
+  thing in several forms, and one rule says what a paste is. Files that were
+  copied in a file manager are attached, whatever lies beside them. A picture
+  is attached when there is no text with it, or when the text only says
+  where the picture is: the address of an image, or the markup of one, as a
+  browser puts beside a picture it copied. An address is that of an image when
+  its path, without the query and the fragment, ends in the name of one
+  (`.png`, `.jpg` and the others `FileKind` knows), or when it is the image
+  itself (`data:image/`). Everything else is text and goes where the caret is:
+  a copy out of a document or a table has a picture of itself beside its text,
+  and the text is what was meant, also when it is the one link of a cell. The
+  toolkit does not say what HTML the clipboard holds, so the markup is looked
+  for in the text.
+  A paste into the composer attaches, and so does one while the chat is in
+  view and no text field has the keyboard, which gives it to the composer.
+  Another field keeps its paste, and under a dialog, the viewer, a menu or
+  the emoji picker nothing is pasted into the chat.
+  What is attached goes the way of the paperclip: the same uploads, chips,
+  bounds and notices, and nothing is sent before Enter. Of what was chosen
+  or pasted the files that fit are attached, and each reason why others were
+  not is said once: a folder, more than ten, a file the party does not take.
+  From the paste, or the choice in the dialog, until it is an upload, the
+  window holds a row for it (`ViewState::attaching`): a chip like that of an
+  upload, which can be taken off, and which holds the message back, so that
+  Enter right after a paste does not send the text without it. The row ends
+  when the driver says what became of it, which it does on every way out;
+  when its chip is taken off; when the connection is lost; and when the window
+  leaves the chat or the party. What lost its row is not attached any more,
+  and unless the user took it off, a notice says so.
+  A path is another program's choice, and only files are read. A folder, a
+  socket, a FIFO and a device are refused by what the disk says they are; on
+  Windows a path into the devices (`\\.\COM1`, `NUL`, `\\?\pipe\…`,
+  `\\server\pipe\…`) is refused before anything is asked, for a pipe says
+  there that it is a file and a read of it never ends. A path that is not there
+  or not to be read by the user is left to the upload, which says which. One
+  the disk can say nothing about, as on a share that dropped out, is refused
+  as a file that could not be read.
+  Who may not attach files in the channel is told so before anything is
+  asked for or encoded, by a preview of the rights; what the party refuses
+  all the same is said as for the paperclip.
+  A picture that is no file becomes a PNG named by when it was pasted
+  (`Screenshot 2026-12-23 at 23.41.07.png`). It is made off the thread of
+  the window and uploaded out of memory: no temporary file is written, so
+  none can stay behind. The pixels are another program's: at most 16384 a
+  side and 128 MiB together (`MAX_PASTED_PICTURE_SIDE`,
+  `MAX_PASTED_PICTURE_BYTES`), and at most three pictures are made files at
+  once (`MAX_PICTURES_PASTING`); one more is refused. The toolkit has
+  read the picture into memory, on the thread of the window, before these
+  bounds are asked: it offers no size to look at first.
+  The clipboard is read by the toolkit alone. On Windows a picture is the
+  "PNG" another program put there, or else the bitmap (`CF_DIBV5`), and files
+  are `CF_HDROP`; on macOS a picture is read as TIFF only, and files as their
+  addresses; on Linux a picture is `image/png`, read through X11, which under
+  Wayland is XWayland. Read in the code of the toolkit; not tried with the
+  real clipboard of any of them.
+  On macOS the "Paste" of the menu bar pastes into what has the keyboard, and
+  a key that stands beside a menu entry never reaches the window. The entry
+  therefore has no key beside it (`window/menu.rs`), and Cmd+V comes to the
+  window as a key. Not tried on a Mac.
 - **Files and dialogs.** The paths of files to attach, of the picture to
   choose and of where to save a download come from a hook the shell gives,
   called on a thread that may block; without it those commands do nothing.
@@ -2473,8 +2545,11 @@ has four parts, three of them pure:
   under the name. A pointer that rests on
   a name that was cut for half a second is told all of it in a tooltip
   (`components/file_name.rs`).
-  Open, read in the same components and not put right: the row of
-  chips in the composer neither wraps nor scrolls; a picture smaller
+  The chips go on in rows, and beyond three rows they scroll inside the
+  composer: ten files leave the messages room in the smallest window. A file
+  that comes to them is scrolled into view. The crosses are one stop of Tab;
+  the arrows go from one to the next.
+  Open, read in the same components and not put right: a picture smaller
   than its frame is stretched to fill it; "Copy text" on a message
   without text copies nothing and says it did; the send button looks
   inert while a file uploads and still sends; an answer to a deleted
@@ -3566,6 +3641,7 @@ stop without a name.
 | A dialog | Enter | Its default button, unless a button has the keyboard. A question about what cannot be undone has no default, and starts on the button that leaves |
 | The composer | Enter, Shift+Enter | Sends; a new line |
 | | Up, Down, Enter, Tab, Escape | In the list of mentions: choose, take, close |
+| The chat, unless another field has the keyboard | Ctrl+V (Cmd+V) | Pastes into the composer: files and a picture are attached |
 | The viewer of a picture | Left, Right | To the picture before or after it in the message |
 | The search of the emoji | Down | Into the emoji |
 | Your own name in a room | Enter, F2 | Renames you in this party |

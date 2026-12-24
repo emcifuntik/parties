@@ -24,6 +24,7 @@
 //! tells it whether one is due.
 
 mod chat;
+mod former;
 mod schema;
 mod search;
 
@@ -473,6 +474,7 @@ impl Storage {
         let mut largest = 0u64;
         for table in [
             "users",
+            "former_members",
             "roles",
             "channels",
             "join_codes",
@@ -1547,23 +1549,6 @@ impl Tx<'_> {
                 stored_opt_time(key.last_used_at),
             ])?;
         }
-        Ok(())
-    }
-
-    /// Deletes a member: the account with its keys, roles and unread
-    /// markers, the overwrites that name the member, and the uploads of
-    /// theirs that no message names. Their messages stay.
-    pub(crate) fn delete_member(&self, user: UserId) -> Result<(), StorageError> {
-        let id = stored(user.0);
-        self.tx.execute(
-            "DELETE FROM overwrites WHERE target_kind = ?1 AND target_id = ?2",
-            params![TARGET_MEMBER, id],
-        )?;
-        self.tx.execute(
-            "DELETE FROM attachments WHERE uploader_id = ?1 AND message_id IS NULL",
-            [id],
-        )?;
-        self.tx.execute("DELETE FROM users WHERE id = ?1", [id])?;
         Ok(())
     }
 
