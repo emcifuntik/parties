@@ -95,6 +95,10 @@ voice-in-room-of-party = In { $room } · { $party }
 # $room (String) - the voice room the user is in
 voice-in-room = In { $room }
 
+# In place of the two above: the user is in a voice room, and for a reason
+# that is not theirs the others do not hear them. The app is trying to mend it.
+voice-unheard = Nobody hears you yet
+
 voice-held-both = A moderator muted and deafened you.
 voice-held-mute = A moderator muted you.
 voice-held-deafen = A moderator deafened you.

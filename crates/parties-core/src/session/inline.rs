@@ -19,8 +19,9 @@ use parties_proto::bytes::Bytes;
 use parties_proto::limits::MAX_FILE_STREAMS;
 use tokio::time::Instant;
 
-use super::task::{Live, SessionTask};
+use super::task::SessionTask;
 use super::transfers::WorkerOutput;
+use super::wire::Live;
 use crate::limits::{INLINE_RETRY_AFTER, MAX_ACTIVE_INLINE_FETCHES, MAX_WANTED_INLINE};
 use crate::pictures::PictureHash;
 use crate::state::Change;

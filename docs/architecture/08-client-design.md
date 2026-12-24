@@ -115,8 +115,14 @@ somebody looks. What the documents left open and the crate settles:
   said (so a member who was moved comes back to where they were moved to,
   and one who was disconnected from voice does not come back to it), and the
   mute and deafen flags, which are the user's and are kept while the session
-  is in no voice channel. What the user shared and watched is not restored:
-  see "Nothing of video outlives its room or its connection" below.
+  is in no voice channel. A press the connection did not outlive, or one made
+  while reconnecting, counts here too: after "Leave" the session joins
+  nothing, also when the server had not answered it in time, and after a
+  press for a room it joins that one. The exception is a
+  user who is in a room of another server: a server that is away does not
+  take them out of it, and the press fails. What the user shared and watched
+  is not restored: see "Nothing of video outlives its room or its connection"
+  below.
 - **The member's own permissions** are the server's values. For a channel
   the server has sent none for yet (one that was just created), and for
   previews, the client resolves them with `parties-perm` from the roles and
@@ -137,12 +143,80 @@ somebody looks. What the documents left open and the crate settles:
   the voice is on hold in both directions.
 - **The microphone's track** is asked for by the session itself
   (`PublishTrack`) once the server lists it in a room, and again after a
-  reconnect or when the server ends the track. A session the server gives
-  no track listens.
+  reconnect or when the server ends the track. A member who may not speak
+  there listens, and is asked for again once they may. After any other
+  failure it is asked for again, after 0.5 s and then twice as long each
+  time up to 10 s, for as long as the session is in the room. A session with
+  the microphone that has been in a room without its track for 2 s says so
+  (`VoiceIntent::unheard`), and the window says it in the voice block: a
+  member who looks unmuted and whom nobody hears is never left to find out
+  from the others.
+- **Requests the server puts off.** Every request waits in the lane of its
+  rate class ([03](03-protocol-v2.md) section 9), of which at most eight are
+  unanswered. One that is answered `RATE_LIMITED` was not carried out: it
+  goes back to its place in the lane and is sent again when the server said,
+  for as long as somebody wants it (a track for the room the session has left
+  meanwhile is not). From then on the lane sends no faster than the server
+  said until it has been quiet, so what is sent again does not add up to the
+  refusals a server closes a connection for. Requests that act on the same
+  thing (the voice room, the flags, a track, the messages of a channel) keep
+  their order. Who waits for an answer is told `RATE_LIMITED` only when the
+  time of the request is over; the session's own requests wait on. A typing
+  notice is dropped instead, which its caller hears as `RATE_LIMITED` too. A
+  message of a member whom slow mode binds in its channel fails with the time
+  to wait: the wait is taken for the channel's. The server answers a chat
+  send over the connection's rate the same way, so for such a member that one
+  fails as well; for whoever may ignore slow mode it waits its turn.
+- **From room to room.** The engine decides, for all servers together: it
+  numbers every press for a room and every "Leave" as it is made, and the
+  last one counts, whichever session it was for and in whatever order the
+  servers answer. A later press withdraws the joins that wait elsewhere, a
+  room that lets the user in after a later press is left again and gets
+  neither the microphone nor the sound, and "Leave" ends every room and
+  every way into one. From the press on, nothing of the microphone, of what
+  the user shares or of its sound is sent to the room they are leaving. It
+  is sent again once they are in the last room they asked for, or stay where
+  they are because that room refused them or did not answer in the time of
+  the request.
+
+  Each session keeps what the user wants (`session/wish.rs`) until its
+  server has them there or refuses it. A request for it that is given up,
+  put off, replaced by a newer one or lost with its connection changes
+  nothing about that:
+
+  | What happened | Then |
+  |---|---|
+  | "Leave" is not answered in the time of a request, or the session leaves by itself for a room elsewhere and is refused | It is asked for again after 0.5 s, then after twice as long each time, five times in all. Nothing is sent to the room meanwhile or afterwards, and the session does not come back to it |
+  | "Leave", pressed in the room, is refused | The user is still in the room and heard there, and is told so |
+  | "Leave" gave its place to another room, which refuses | The user is in no room |
+  | A join was not answered in time | They are where they were. The server may still carry it out, so a "Leave" pressed next is sent although the session is in no room |
+
+  In one session one join or leave is under way at a time, and of the
+  ones asked for meanwhile only the last is sent. The callers of the others
+  hear what became of it. The one that waits goes before everything else in
+  its lane. A press that leads to where the session is (back to the room it is
+  still in, or "Leave" before the first join was sent) takes back what waits
+  and asks the server for nothing; with a join or a leave under way it is sent
+  after that one. The window therefore passes on every press and does not
+  judge it by where the mirror still shows the user. The microphone's track
+  is asked for once the session is in the last room. A join tells the mute
+  and deafen flags of the moment it is sent.
+
+  Whose voice the devices carry is decided in one place (`audio/service/route.rs`).
+  A session says its route in every round, and it counts only while that
+  session has the microphone: one that is late does not take the route from
+  the session the user is on now, and one that got the microphone back before
+  it noticed the loss is heard again.
+- **A press about the user's own voice waits for nothing else.** Mute, deafen,
+  "Leave" and joining a room have a queue and places of their own in the
+  window's runner, apart from the 16 effects under way at once, and 16 places
+  in the session beyond the 64 requests that may be unanswered or waiting.
 - **Mute and deafen** take effect before the server answers. When the
   server refuses the change, or the request could not be sent, the flag goes
   back to what it was; a connection that is lost meanwhile keeps it, and the
-  next join carries it. A deafened user does not send, as in 1.x. Server
+  next join carries it. The two are the user's own and not a server's: pressed
+  on any session, they hold in the room the user is in and in the one they
+  are on the way to. A deafened user does not send, as in 1.x. Server
   mute and server deafen are read from the member's own record and close
   the same two paths, whatever the user set.
 - **The devices are open only in a voice room**, as in 1.x, or while the
@@ -180,8 +254,8 @@ somebody looks. What the documents left open and the crate settles:
   be the one, so there is never a second row. A message whose answer did
   not come in 30 s, or that the server refused, stays as a failed row to
   retry or discard. Text is checked with the server's rules before it is
-  sent. After a `RATE_LIMITED` answer nothing more is sent in that channel
-  until the time the server named has passed.
+  sent. When the slow mode of a channel refuses a message, nothing more is
+  sent in that channel until the time the server named has passed.
 - **After a reconnect** each open window that follows its chat fetches the
   newest page, 100 messages. When the page reaches back to the newest
   message the window held, the gap is closed: new messages are added, and
@@ -207,7 +281,10 @@ somebody looks. What the documents left open and the crate settles:
   item; [13](13-profiles-access-and-hardware-keys.md) section 3.3). A
   fetched picture is taken only when it has its hash, is the
   format it claims and states no more than 256 by 256 pixels; the engine
-  reads headers and decodes nothing.
+  reads headers and decodes nothing. One the server does not have, or that
+  does not pass, is asked for again after a minute; a request that failed
+  on the way says nothing about its pictures, and they are asked for again
+  after 5 s. A picture the engine holds stays whatever becomes of a request.
 - **An attachment that is shown in place** (the picture of an image in a
   message) is fetched into memory on a download stream, with the checks of
   a download: the announced size and hash are those of the record, not one
@@ -3137,6 +3214,17 @@ never draws a frame for ends with an error after 45 seconds.
    view around it leaves, too. The rule for components: an exit that
    changes a size begins with a fade that is longer than the way out of a
    view (140 ms) and changes the size after it.
+5. *What leaves keeps the nodes of the components in it.* A component that
+   an element declares and that has not changed is not rendered again: lurq
+   (0.85) moves its live nodes from the old tree into the new one. When
+   they are in a row that leaves by its animation, the row has taken them
+   before, and the new place keeps an empty node for good. Components
+   without a key are told apart by their order, so the row of a member who
+   goes to another voice room gave its picture's component to the new row:
+   the picture was gone there until the window was opened anew. The
+   pictures of the window are therefore never taken for unchanged
+   (`components/picture.rs`): they are rendered with what they are in, and
+   their pixels come from the cache of decoded images.
 
 **The window opens complete.** A keyframe animation plays from the moment
 its element is mounted, and at the start everything is mounted at once:

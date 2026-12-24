@@ -24,8 +24,8 @@
 //!
 //! | What | Bound |
 //! |---|---|
-//! | Effects from a turn to the driver | [`EFFECT_QUEUE_CAPACITY`](super::limits::EFFECT_QUEUE_CAPACITY); a turn that cannot queue says "Too much is going on" |
-//! | Effects running at once | [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT); the next waits in the queue |
+//! | Effects from a turn to the driver | [`EFFECT_QUEUE_CAPACITY`](super::limits::EFFECT_QUEUE_CAPACITY), and as many of the user's voice ([`run`]); a turn that cannot queue says "Too much is going on" |
+//! | Effects running at once | [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT), and [`MAX_VOICE_EFFECTS_IN_FLIGHT`](super::limits::MAX_VOICE_EFFECTS_IN_FLIGHT) of the voice; the next waits in its queue |
 //! | Watchers of sessions | One per session of the engine, which holds at most `parties_core::limits::MAX_SESSIONS` |
 //! | Commands sent from inside a turn | [`MAX_DEFERRED_COMMANDS`] |
 //! | The chat that is open | One: the newest wish wins, an older one is never queued |
@@ -143,7 +143,7 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
 use parties_transport::Refusal;
-use tokio::sync::{Notify, Semaphore, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinHandle;
 
 use super::authenticator::{
@@ -188,11 +188,13 @@ use crate::{l10n, msg};
 use lurq::images::ImageData;
 
 mod pictures;
+mod run;
 mod surfaces;
 mod thumbnails;
 mod updates;
 
 pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
+pub(super) use self::run::{EffectQueues, Places, effect_queues, run_effects};
 pub use self::thumbnails::ThumbnailCounters;
 use self::thumbnails::WantedThumbnail;
 pub(super) use self::thumbnails::keep_thumbnails;
@@ -518,7 +520,7 @@ pub(super) struct Shared {
     platform: Arc<dyn PlatformServices>,
     options: LiveOptions,
     core: Mutex<Core>,
-    effects: mpsc::Sender<Effect>,
+    effects: EffectQueues,
     /// The engine or a session has a new state.
     changed: Notify,
     /// The notices changed: the timer looks again at when the next leaves.
@@ -691,7 +693,7 @@ impl Shared {
         view: ViewState,
         sources: Sources,
         seen: Owned,
-        effects: mpsc::Sender<Effect>,
+        effects: EffectQueues,
     ) -> Self {
         Self {
             engine: Mutex::new(Some(Arc::new(engine))),
@@ -1113,7 +1115,7 @@ impl Shared {
                 // The engine was not told whether somebody looks at the
                 // saved parties: the next turn tells it. It must not go on
                 // asking them because a queue was full.
-                let mut unsent = core::iter::once(refused.into_inner()).chain(effects);
+                let mut unsent = core::iter::once(*refused).chain(effects);
                 if unsent.any(|effect| matches!(effect, Effect::WatchParties(_))) {
                     core.watching = !core.watching;
                 }
@@ -1168,10 +1170,10 @@ impl Shared {
     /// Reads the sessions of the engine into the sources of a turn, and
     /// says what their change asks for.
     fn take_sessions(&self, core: &mut Core, now_ms: i64) -> Vec<Effect> {
-        let Some((sessions, microphone)) = self.read_sessions() else {
+        let Some((sessions, voice)) = self.read_sessions() else {
             return Vec::new();
         };
-        core.sources.microphone = microphone;
+        [core.sources.microphone, core.sources.on_the_way] = voice;
         let before = core::mem::replace(&mut core.sources.sessions, sessions);
         let effects = sessions_changed(&mut core.view, &before, &core.sources, now_ms);
         chat_changed(&mut core.view, &before, &core.sources, now_ms);
@@ -1186,9 +1188,9 @@ impl Shared {
     }
 
     /// The sessions of the engine with their state, as they are now, and
-    /// the one that has the microphone. Nothing here waits: the engine
-    /// hands out what it holds.
-    fn read_sessions(&self) -> Option<(Vec<SessionSource>, Option<SessionKey>)> {
+    /// the one that has the microphone and the one the user is on the way
+    /// to. Nothing here waits: the engine hands out what it holds.
+    fn read_sessions(&self) -> Option<(Vec<SessionSource>, [Option<SessionKey>; 2])> {
         let engine = self.engine()?;
         let state = engine.state().engine();
         let now = self.started.elapsed();
@@ -1247,8 +1249,8 @@ impl Shared {
         let sessions = sessions_of(&state, (&pictures, &previews), &uploads, |summary| {
             read.get(&summary.id.get()).map(|(_, read)| read.clone())
         });
-        let microphone = state.microphone.map(|id| SessionKey(id.get()));
-        Some((sessions, microphone))
+        let voice = [state.microphone, state.on_the_way];
+        Some((sessions, voice.map(|id| Some(SessionKey(id?.get())))))
     }
 
     /// Makes the small copies of the images that were just attached, for
@@ -2930,23 +2932,19 @@ impl Shared {
                 // The session takes the microphone by itself once the server
                 // has confirmed the join.
                 let codecs = engine.video().decode_codecs();
-                match engine.session(id)?.join_voice(channel, &codecs).await {
-                    Ok(()) => None,
-                    Err(error) => Some(Outcome::VoiceRefused {
-                        failed: msg::failed_join_room().to_owned(),
-                        error,
-                    }),
-                }
+                let result = engine.session(id)?.join_voice(channel, &codecs).await;
+                result.err().map(|error| Outcome::VoiceRefused {
+                    failed: msg::failed_join_room().to_owned(),
+                    error,
+                })
             }
             Effect::LeaveVoice { session, .. } => {
                 let id = Self::session_id(&engine, session)?;
-                match engine.session(id)?.leave_voice().await {
-                    Ok(()) => None,
-                    Err(error) => Some(Outcome::VoiceRefused {
-                        failed: msg::failed_leave_room().to_owned(),
-                        error,
-                    }),
-                }
+                let result = engine.session(id)?.leave_voice().await;
+                result.err().map(|error| Outcome::VoiceRefused {
+                    failed: msg::failed_leave_room().to_owned(),
+                    error,
+                })
             }
             Effect::SetMuted { session, muted, .. } => {
                 let id = Self::session_id(&engine, session)?;
@@ -3485,76 +3483,6 @@ impl Shared {
     /// and applies the state.
     pub(super) fn flush(self: &Arc<Self>, model: &ShellModel) {
         self.turn(model, Input::Refresh, Apply::FromAnotherThread);
-    }
-}
-
-/// One effect that is owed: it stops being owed when this is dropped,
-/// which is when the effect has run to its end or was given up.
-struct Owed(Arc<Shared>);
-
-impl Drop for Owed {
-    fn drop(&mut self) {
-        self.0.effects_owed.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// Runs the effects, at most
-/// [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT) at once.
-pub(super) async fn run_effects(
-    shared: Arc<Shared>,
-    model: ShellModel,
-    mut effects: mpsc::Receiver<Effect>,
-    permits: Arc<Semaphore>,
-) {
-    let mut stopped = shared.stopped();
-    loop {
-        if *stopped.borrow() {
-            return;
-        }
-        let effect = tokio::select! {
-            _ = stopped.changed() => return,
-            effect = effects.recv() => match effect {
-                Some(effect) => effect,
-                None => return,
-            },
-        };
-        // Owed until it has run to its end, or is given up with the
-        // driver.
-        let owed = Owed(Arc::clone(&shared));
-        let permit = tokio::select! {
-            _ = stopped.changed() => return,
-            permit = Arc::clone(&permits).acquire_owned() => match permit {
-                Ok(permit) => permit,
-                Err(_) => return,
-            },
-        };
-        // What the window writes to the client database, and what it sets
-        // of the engine's audio, is done in the order it was asked for:
-        // each is the whole of what it sets, so the last one asked for
-        // must be the last one made. Both are short; the queue waits.
-        if effect.in_order() {
-            let sets_audio = effect.sets_audio();
-            if let Some(outcome) = shared.run(&model, effect).await {
-                shared.background(&model, Input::Outcome(outcome));
-            }
-            // The engine has what the last queued effect set: the window
-            // takes the engine's word for its audio again.
-            if sets_audio && shared.audio_asked.fetch_sub(1, Ordering::AcqRel) == 1 {
-                shared.background(&model, Input::Audio);
-            }
-            drop(permit);
-            drop(owed);
-            continue;
-        }
-        let shared = Arc::clone(&shared);
-        let model = model.clone();
-        tokio::spawn(async move {
-            if let Some(outcome) = shared.run(&model, effect).await {
-                shared.background(&model, Input::Outcome(outcome));
-            }
-            drop(permit);
-            drop(owed);
-        });
     }
 }
 

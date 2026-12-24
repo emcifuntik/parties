@@ -750,13 +750,12 @@ use std::sync::Arc;
 use lurq::core::effect::Effect as Watch;
 use parties_core::{Engine, PlatformServices};
 use parties_store::{Store, StoreError};
-use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
-use self::driver::Shared;
 pub use self::driver::ThumbnailCounters;
+use self::driver::{Places, Shared};
 pub use self::effect::{Effect, Outcome};
-use self::limits::{EFFECT_QUEUE_CAPACITY, MAX_EFFECTS_IN_FLIGHT, STOP_POLL};
+use self::limits::STOP_POLL;
 pub use self::project::project;
 pub use self::route::{route, settle};
 pub use self::source::{
@@ -915,7 +914,7 @@ impl std::error::Error for LiveError {
 pub struct LiveCore {
     shared: Arc<Shared>,
     model: ShellModel,
-    permits: Arc<Semaphore>,
+    places: Places,
     tasks: Vec<JoinHandle<()>>,
     /// Watches the text of the composer for as long as the core lives.
     _typing: Watch,
@@ -980,9 +979,9 @@ impl LiveCore {
             client,
             sessions: Vec::new(),
             microphone: None,
+            on_the_way: None,
             audio,
-            // Nothing was asked yet: the first turn tells the engine
-            // whether Home is on show.
+            // Nothing was asked yet: the first turn does, for Home.
             reach: std::collections::BTreeMap::new(),
             kept: engine.picture_cache().usage(),
             diagnostics: Arc::default(),
@@ -992,7 +991,7 @@ impl LiveCore {
             encoders: None,
         };
         let first = project(&sources, &view, platform.now().unix_millis());
-        let (effects, queue) = mpsc::channel(EFFECT_QUEUE_CAPACITY);
+        let (effects, queues) = driver::effect_queues();
         let shared = Arc::new(Shared::new(
             engine,
             platform,
@@ -1006,13 +1005,13 @@ impl LiveCore {
             let shared = Arc::clone(&shared);
             Arc::new(move |model: &ShellModel, command| shared.command(model, command))
         });
-        let permits = Arc::new(Semaphore::new(MAX_EFFECTS_IN_FLIGHT));
+        let places = Places::new();
         let tasks = vec![
             tokio::spawn(driver::run_effects(
                 Arc::clone(&shared),
                 model.clone(),
-                queue,
-                Arc::clone(&permits),
+                queues,
+                places.clone(),
             )),
             tokio::spawn(driver::follow(Arc::clone(&shared), model.clone())),
             tokio::spawn(driver::follow_audio(Arc::clone(&shared), model.clone())),
@@ -1055,7 +1054,7 @@ impl LiveCore {
         Ok(Self {
             shared,
             model,
-            permits,
+            places,
             tasks,
             _typing: typing,
             _address: address,
@@ -1178,11 +1177,10 @@ impl LiveCore {
         // A slider writes its value without a command: the last value is
         // taken now.
         self.shared.flush(&self.model);
-        let all = u32::try_from(MAX_EFFECTS_IN_FLIGHT).unwrap_or(u32::MAX);
         loop {
-            // Nothing new starts while all permits are held; the queue is
+            // Nothing new starts while all places are held; the queues are
             // empty when nothing waits to start either.
-            let held = self.permits.acquire_many(all).await;
+            let held = self.places.all().await;
             if self.shared.nothing_owed() {
                 let engine = self.shared.stop();
                 drop(held);

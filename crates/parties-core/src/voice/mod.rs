@@ -13,11 +13,14 @@
 //! | [`speaking`] | Who is speaking, with hysteresis and a bounded rate of change |
 //! | [`receive`] | What became of a received voice datagram: the rate cap per track, loss and order from sequence numbers |
 //! | [`queue`] | When a datagram left the transport's send queue, from the free space the transport reports |
+//! | [`publish`] | When the microphone's track is asked for, and when its absence is said |
 //! | [`departure`] | Why the session left its voice room, and why a share ended with it, from its own requests and the order of the server's events |
 
 pub(crate) mod departure;
 pub(crate) mod gating;
 pub(crate) mod microphone;
+pub(crate) mod publish;
 pub(crate) mod queue;
 pub(crate) mod receive;
+pub(crate) mod sink;
 pub(crate) mod speaking;

@@ -12,6 +12,8 @@
 //! next) reports late, and its report is recognised by its number and
 //! dropped.
 
+mod attempt;
+
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,7 +27,8 @@ use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
 
 use super::inline::file_streams;
-use super::task::{Answer, Live, SessionTask};
+use super::task::SessionTask;
+use super::wire::{Answer, Live};
 use crate::error::RequestError;
 use crate::limits::{
     MAX_ACTIVE_DOWNLOADS, MAX_ACTIVE_UPLOADS, MAX_FINISHED_DOWNLOADS, MAX_QUEUED_DOWNLOADS,
@@ -856,20 +859,6 @@ impl SessionTask {
                 }
             }
         }
-    }
-
-    /// The entry a report is about, when the report is of the step that
-    /// is under way. A transfer that was cancelled meanwhile goes now.
-    fn transfer_current(&mut self, id: TransferId, attempt: u64) -> Option<&mut Entry> {
-        let entry = self.transfers.rows.get(&id)?;
-        if entry.attempt != attempt {
-            return None;
-        }
-        if entry.removing {
-            self.transfer_drop(id);
-            return None;
-        }
-        self.transfers.rows.get_mut(&id)
     }
 
     /// The server answered `BeginUpload`.

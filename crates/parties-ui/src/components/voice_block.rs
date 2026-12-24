@@ -266,7 +266,7 @@ fn call_controls(tokens: &Tokens, model: &ShellModel, me: &SelfState) -> Row {
             tokens.danger_label,
             msg::voice_leave(),
         ));
-    let leave = if me.room.is_some() {
+    let leave = if me.can_leave() {
         leave.on_click(model.command(Command::LeaveRoom))
     } else {
         leave.opacity(INERT).off()

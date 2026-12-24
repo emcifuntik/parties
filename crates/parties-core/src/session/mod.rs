@@ -31,25 +31,32 @@
 //! state follows at once, and the error is a [`ChatError`].
 
 pub(crate) mod chat;
+mod flags;
 pub(crate) mod inline;
+mod lanes;
 pub(crate) mod link;
 pub(crate) mod media;
 pub(crate) mod pictures;
+mod requests;
+mod rooms;
 pub(crate) mod task;
 pub(crate) mod transfers;
 pub(crate) mod video;
+pub(crate) mod wire;
+mod wish;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use parties_identity::handshake::Exporter;
 use parties_proto::text;
-use parties_proto::v2::{self, Response, VideoCodec, client_frame::Body};
+use parties_proto::v2::{self, Response, client_frame::Body};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::chat::{ChatCommand, ChatReply};
 use self::pictures::{OwnPicture, PictureReply};
+use self::rooms::{Destination, Pressed};
 use self::transfers::TransferCommand;
 use self::video::VideoCommand;
 use crate::chat::validate::{self, Reader};
@@ -58,7 +65,7 @@ use crate::chat::{
     SearchResults,
 };
 use crate::diagnostics::SessionDiagnostics;
-use crate::engine::SessionId;
+use crate::engine::{SessionId, Shared};
 use crate::error::RequestError;
 use crate::pictures::{PictureHash, PictureLookup, PictureStore};
 use crate::request::{BulkRequest, Request};
@@ -81,6 +88,13 @@ pub(crate) enum Command {
     },
     /// Run a request on a bulk stream of its own.
     Bulk { body: Body, reply: Reply<Response> },
+    /// Go to a voice room, or out of the one the user is in.
+    ChangeRoom {
+        to: Destination,
+        pressed: Pressed,
+        decode_codecs: Vec<i32>,
+        reply: Reply<Response>,
+    },
     /// Change the user's mute and deafen flags, and tell the server when
     /// the session is in a voice channel.
     VoiceFlags {
@@ -88,9 +102,6 @@ pub(crate) enum Command {
         deafened: Option<bool>,
         reply: Reply<()>,
     },
-    /// Leave the voice channel: the microphone went to a session on
-    /// another server, and the user is in one voice room at a time.
-    YieldVoice,
     /// Connect again now: skip the wait of a reconnect, or leave
     /// `Disconnected`.
     Reconnect,
@@ -155,6 +166,9 @@ pub struct SessionHandle {
     /// The picture cache of the engine.
     pictures: Arc<PictureStore>,
     binding: ChannelBinding,
+    /// Where the presses about the voice room are counted. The engine holds
+    /// its handles, so a handle does not hold the engine.
+    shared: Weak<Shared>,
 }
 
 impl Clone for SessionHandle {
@@ -165,6 +179,7 @@ impl Clone for SessionHandle {
             reader: self.reader.clone(),
             pictures: Arc::clone(&self.pictures),
             binding: self.binding.clone(),
+            shared: Weak::clone(&self.shared),
         }
     }
 }
@@ -178,19 +193,20 @@ impl core::fmt::Debug for SessionHandle {
 }
 
 impl SessionHandle {
-    pub(crate) const fn new(
+    pub(crate) fn new(
         id: SessionId,
         commands: mpsc::Sender<Command>,
         reader: SessionReader,
-        pictures: Arc<PictureStore>,
+        shared: &Arc<Shared>,
         binding: ChannelBinding,
     ) -> Self {
         Self {
             id,
             commands,
             reader,
-            pictures,
+            pictures: shared.pictures(),
             binding,
+            shared: Arc::downgrade(shared),
         }
     }
 
@@ -297,84 +313,6 @@ impl SessionHandle {
     /// has ended.
     pub(crate) async fn video(&self, command: VideoCommand) -> bool {
         self.commands.send(Command::Video(command)).await.is_ok()
-    }
-
-    /// Joins a voice channel, leaving the current one, with the user's
-    /// mute and deafen flags as they are
-    /// ([`SessionState::voice`](crate::SessionState::voice)).
-    /// `decode_codecs` are the video codecs this client can decode; the
-    /// session remembers them for the rejoin after a reconnect.
-    ///
-    /// Once the server has confirmed the join the session has the
-    /// microphone
-    /// ([`EngineState::microphone`](crate::EngineState::microphone)): it
-    /// asks the server for the microphone's track by itself, sends the
-    /// microphone and plays the room. A session on another server that was
-    /// in a voice room leaves it.
-    ///
-    /// # Errors
-    ///
-    /// As [`SessionHandle::request`].
-    pub async fn join_voice(
-        &self,
-        channel_id: u64,
-        decode_codecs: &[VideoCodec],
-    ) -> Result<(), RequestError> {
-        let voice = self.state().voice.clone();
-        self.request(v2::JoinVoice {
-            channel_id,
-            decode_codecs: decode_codecs.iter().map(|codec| *codec as i32).collect(),
-            self_muted: voice.muted,
-            self_deafened: voice.deafened,
-        })
-        .await
-    }
-
-    /// Leaves the voice channel.
-    ///
-    /// # Errors
-    ///
-    /// As [`SessionHandle::request`].
-    pub async fn leave_voice(&self) -> Result<(), RequestError> {
-        self.request(v2::LeaveVoice {}).await
-    }
-
-    /// Mutes or unmutes the user. The flag is the user's: it is kept
-    /// while the session is in no voice channel and across reconnects, and
-    /// the server is told whenever the session is in one.
-    ///
-    /// The flag takes effect at once: the microphone stops, or starts,
-    /// before the server has answered.
-    ///
-    /// # Errors
-    ///
-    /// As [`SessionHandle::request`], when the server was told. When it
-    /// refused, or the request could not be sent, the flag is back to
-    /// what it was: the user and the server agree again. A connection
-    /// that is lost before the answer leaves the flag set; the rejoin
-    /// carries it.
-    pub async fn set_muted(&self, muted: bool) -> Result<(), RequestError> {
-        self.ask(|reply| Command::VoiceFlags {
-            muted: Some(muted),
-            deafened: None,
-            reply,
-        })
-        .await
-    }
-
-    /// Deafens or undeafens the user; see [`SessionHandle::set_muted`]. A
-    /// deafened user hears nothing and sends nothing.
-    ///
-    /// # Errors
-    ///
-    /// As [`SessionHandle::set_muted`].
-    pub async fn set_deafened(&self, deafened: bool) -> Result<(), RequestError> {
-        self.ask(|reply| Command::VoiceFlags {
-            muted: None,
-            deafened: Some(deafened),
-            reply,
-        })
-        .await
     }
 
     // -----------------------------------------------------------------
@@ -791,37 +729,6 @@ impl SessionHandle {
     // Pictures
     // -----------------------------------------------------------------
 
-    /// The profile picture of a member: the bytes when the engine holds
-    /// them, otherwise "not yet", and then a fetch is under way and
-    /// [`Change::Picture`](crate::Change::Picture) says when to ask again.
-    /// Never waits.
-    #[must_use]
-    pub fn picture_of(&self, user_id: u64) -> PictureLookup {
-        let state = self.state();
-        let hash = state
-            .member(user_id)
-            .and_then(|member| PictureHash::from_slice(&member.picture_sha512));
-        hash.map_or(PictureLookup::None, |hash| self.picture(hash))
-    }
-
-    /// The profile picture with this hash; see
-    /// [`SessionHandle::picture_of`]. The hash is one a member record of
-    /// this session's server carries: the server is asked for it.
-    #[must_use]
-    pub fn picture(&self, hash: PictureHash) -> PictureLookup {
-        let now = Instant::now();
-        let held = self.pictures.with(|cache| match cache.get(&hash) {
-            Some(picture) => Some(PictureLookup::Ready(picture)),
-            None if cache.is_missing(&hash, now) => Some(PictureLookup::Unavailable),
-            None => None,
-        });
-        held.unwrap_or_else(|| {
-            // A queue that is full asks again with the next lookup.
-            let _ = self.commands.try_send(Command::FetchPicture(hash));
-            PictureLookup::Pending
-        })
-    }
-
     /// An attachment as bytes in memory, to be shown where its message
     /// is: the file when the engine holds it, otherwise "not yet", and then
     /// a fetch is queued and [`Change::Inline`](crate::Change::Inline)
@@ -974,14 +881,6 @@ impl SessionHandle {
     /// Asks the session to connect again now.
     pub(crate) async fn reconnect(&self) -> bool {
         self.commands.send(Command::Reconnect).await.is_ok()
-    }
-
-    /// Tells the session to leave its voice channel: the microphone went
-    /// to another session.
-    pub(crate) async fn yield_voice(&self) {
-        // An error means the session has ended, which leaves the channel
-        // too.
-        let _ = self.commands.send(Command::YieldVoice).await;
     }
 
     /// Disconnects and ends the session; returns once it is gone.

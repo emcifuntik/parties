@@ -6,11 +6,10 @@ mod support;
 
 use core::time::Duration;
 
-use parties_core::limits::{MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS};
+use parties_core::limits::{MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_UNANSWERED_PER_CLASS};
 use parties_core::{Change, RequestError, Row, SessionId};
 use parties_perm::{Permissions, Rule};
 use parties_proto::bulk;
-use parties_proto::limits::RateClass;
 use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::event;
 use parties_proto::v2::response::Payload;
@@ -91,6 +90,8 @@ async fn a_request_returns_its_typed_result() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_class_of_error_is_typed() {
+    // `RATE_LIMITED` is not among them: what the session does with it is in
+    // `rates.rs`.
     let (_server, client, session, mut peer) = connected().await;
     let why = || "why".to_owned();
     let cases = [
@@ -105,13 +106,6 @@ async fn every_class_of_error_is_typed() {
         (
             StatusCode::NotFound,
             RequestError::NotFound { message: why() },
-        ),
-        (
-            StatusCode::RateLimited,
-            RequestError::RateLimited {
-                retry_after: Duration::from_millis(1500),
-                class: RateClass::Admin,
-            },
         ),
         (
             StatusCode::Invalid,
@@ -221,33 +215,45 @@ async fn more_requests_than_may_be_in_flight_are_refused_at_once() {
     let (_server, client, session, mut peer) = connected().await;
     let handle = client.engine.session(session).expect("the session");
 
-    // As many requests as may wait for an answer, none answered yet.
+    // As many requests as may wait for an answer, none answered yet. They
+    // act on different members, so none waits for another.
     let mut waiting = Vec::new();
-    for _ in 0..MAX_IN_FLIGHT_REQUESTS {
+    for user_id in 0..MAX_IN_FLIGHT_REQUESTS as u64 {
         let handle = handle.clone();
         waiting.push(tokio::spawn(async move {
-            handle.request(v2::SetPresence::default()).await
+            handle.request(v2::KickMember { user_id }).await
         }));
     }
+    // The server gets no more of them than it reads of one session at once.
     let mut ids = Vec::new();
-    for _ in 0..MAX_IN_FLIGHT_REQUESTS {
+    for _ in 0..MAX_UNANSWERED_PER_CLASS {
         ids.push(peer.request().await.request_id);
     }
-    let mut distinct = ids.clone();
-    distinct.sort_unstable();
-    distinct.dedup();
-    assert_eq!(distinct.len(), MAX_IN_FLIGHT_REQUESTS);
+    let more = tokio::time::timeout(Duration::from_millis(100), peer.request());
+    assert!(more.await.is_err(), "the others wait for an answer");
 
-    // One more is refused without being sent.
+    // One more is refused without being sent. (A mute, or "Leave", has room
+    // of its own: `rates/rooms.rs`.)
+    let one_more = v2::KickMember {
+        user_id: MAX_IN_FLIGHT_REQUESTS as u64,
+    };
     assert_eq!(
-        soon(handle.request(v2::LeaveVoice {})).await,
+        soon(handle.request(one_more)).await,
         Err(RequestError::Busy)
     );
 
-    // Once the answers arrive there is room again.
-    for id in ids {
-        peer.ok(id, None).await;
+    // Once the answers arrive the others follow, and there is room again.
+    for id in &ids {
+        peer.ok(*id, None).await;
     }
+    while ids.len() < MAX_IN_FLIGHT_REQUESTS {
+        let id = peer.request().await.request_id;
+        peer.ok(id, None).await;
+        ids.push(id);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), MAX_IN_FLIGHT_REQUESTS, "each has its own id");
     for request in waiting {
         assert_eq!(soon(request).await.expect("the request ran"), Ok(()));
     }
@@ -471,11 +477,11 @@ async fn the_voice_helpers_carry_the_users_flags() {
             })
             .await;
         assert_eq!((flags.self_muted, flags.self_deafened), (None, Some(true)));
-        peer.refuse(id, StatusCode::RateLimited).await;
+        peer.refuse(id, StatusCode::Internal).await;
     });
     // The server refused: the flag was set at once, and is put back so
     // that the user and the server agree.
-    assert!(matches!(answer, Err(RequestError::RateLimited { .. })));
+    assert!(matches!(answer, Err(RequestError::Internal { .. })));
     assert_eq!(next_changes(&mut changes).await, [Change::Voice]);
     assert_eq!(next_changes(&mut changes).await, [Change::Voice]);
     assert!(!reader.snapshot().voice.deafened);

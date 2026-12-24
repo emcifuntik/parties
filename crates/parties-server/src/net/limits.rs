@@ -44,6 +44,8 @@ use parties_proto::limits::{
     MAX_BULK_STREAMS, MAX_FILE_STREAMS, MAX_OUTBOX_BYTES, MAX_UNI_STREAMS,
 };
 
+use super::rate::RateBudgets;
+
 /// How many commands wait for the world at most.
 pub const WORLD_QUEUE: usize = 1024;
 
@@ -251,6 +253,8 @@ pub struct NetLimits {
     pub max_transfers_per_address: usize,
     /// See [`MIN_TRACK_PREVIEW_INTERVAL`].
     pub min_track_preview_interval: Duration,
+    /// The requests of a connection, per rate class.
+    pub rate_budgets: RateBudgets,
 }
 
 impl Default for NetLimits {
@@ -272,6 +276,7 @@ impl Default for NetLimits {
             max_transfers: MAX_TRANSFERS,
             max_transfers_per_address: MAX_TRANSFERS_PER_ADDRESS,
             min_track_preview_interval: MIN_TRACK_PREVIEW_INTERVAL,
+            rate_budgets: RateBudgets::default(),
         }
     }
 }
