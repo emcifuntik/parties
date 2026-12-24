@@ -1853,7 +1853,9 @@ order the room has them in the left panel; the strip has the people in the
 same order (`VoiceRoom::people_without` is the one home of it). Nobody
 moves because somebody speaks: the tile of who does is lit, and that is
 all. Both grids share their rows (`components::stage_grid`): a row is at
-most 285 px high, the grid stands in the middle of the stage in both
+most 285 px high, but for the row of the one screen or camera of a room,
+which has its whole share of the stage for the picture while the people
+beside it keep their height in its middle; the grid stands in the middle of the stage in both
 directions, a low row has a smaller picture of the person, and a room with
 more people than fit scrolls. The line under the name has a place of one
 height on all the tiles of a room, and what the hint how to rename oneself

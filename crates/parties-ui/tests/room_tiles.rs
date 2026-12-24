@@ -185,6 +185,48 @@ fn the_tiles_keep_their_shape_and_stand_in_the_middle_of_the_stage() {
     }
 }
 
+/// The picture of a stream may be as large as it can: the limit is for the
+/// people around it, who keep theirs and stand in the middle of its row.
+#[test]
+fn the_one_stream_of_a_room_has_its_whole_share_and_the_people_keep_their_shape() {
+    for size in [(1920, 1080), (1440, 900), WINDOWS[0], WINDOWS[2]] {
+        // ivan (4) shares his screen. Alone and with one more there is one
+        // row, with four more there are two.
+        for (others, rows) in [(0, 1), (1, 1), (4, 2)] {
+            let what = format!("a stream and {others} people, {size:?}");
+            let mut state = fixtures::glass_room(&Pictures::none());
+            let mut left = others;
+            state.voice_rooms[0].members.retain(|member| {
+                let stays = member.user == UserId(4) || left > 0;
+                left -= usize::from(stays && member.user != UserId(4));
+                stays
+            });
+            let mut shell = Harness::with(state);
+            shell.tree.resize(size.0, size.1);
+            shell.pass();
+
+            let panel = shell.bounds("room-panel");
+            let (width, height) = (panel.2 - 32.0, panel.3 - 84.0);
+            let column = (width - 2.0 * GAP) / 3.0;
+            let share = (height - GAP * (rows - 1) as f32) / rows as f32;
+            let stream = shell.bounds("stage-stream-4");
+            assert!(close(stream.2, 2.0 * column + GAP), "{what}: {stream:?}");
+            assert!(close(stream.3, share), "{what}: {stream:?}, not {share}");
+
+            let people = tiles(&mut shell, "stage-person-");
+            assert_eq!(people.len(), others, "{what}");
+            for (id, tile) in &people {
+                let wanted = share.min(TALLEST);
+                assert!(close(tile.3, wanted), "{what}: {id} is {tile:?}");
+            }
+            if let Some((id, beside)) = people.first() {
+                let off = beside.1 + beside.3 / 2.0 - stream.1 - stream.3 / 2.0;
+                assert!(off.abs() < 1.0, "{what}: {id} is {off} px off");
+            }
+        }
+    }
+}
+
 #[test]
 fn whatever_stands_on_a_tile_is_inside_it() {
     for (count, size) in [

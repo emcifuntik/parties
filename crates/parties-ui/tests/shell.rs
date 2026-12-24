@@ -1723,17 +1723,17 @@ fn the_voice_room_fills_the_middle_panel_with_tiles() {
     // No text channel is marked while the room is in view.
     assert!(!shell.has_class("channel-2", "selected-channel"));
 
-    // Three columns, 12 px apart, 16 px inside the panel; two equal rows of
-    // 285 px in the middle of its height.
-    let column = (832.0 - 24.0) / 3.0;
-    let (left, top, row) = (304.0, 205.0, 285.0);
+    // Three columns, 12 px apart, 16 px inside the panel; the row of the
+    // stream has half of its height, the people are 285 px high in theirs.
+    let (column, share) = ((832.0 - 24.0) / 3.0, (752.0 - 12.0) / 2.0);
+    let (left, top, row) = (304.0, 162.5, 285.0);
     // The stream comes first: it takes two columns and stands in for its
     // owner, who has no tile.
     let (x, y, width, height) = shell.bounds("stage-stream-4");
     assert!(
         all_close(
             &[x, y, width, height],
-            &[left, top, 2.0 * column + 12.0, row]
+            &[left, top, 2.0 * column + 12.0, share]
         ),
         "the stream tile is at {x}, {y}, {width} x {height}"
     );
@@ -1742,7 +1742,7 @@ fn the_voice_room_fills_the_middle_panel_with_tiles() {
     // The others stand after it, in the order of the room.
     for (place, user) in (2..).zip([1, 2, 3, 5]) {
         let at = |place: i32| left + (place % 3) as f32 * (column + 12.0);
-        let below = (place / 3) as f32 * (row + 12.0);
+        let below = [(share - row) / 2.0, share + 12.0][place as usize / 3];
         let (x, y, width, height) = shell.bounds(&format!("stage-person-{user}"));
         assert!(
             all_close(

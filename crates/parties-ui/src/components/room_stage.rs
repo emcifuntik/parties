@@ -31,7 +31,7 @@ use lurq::{
         Alignment,
         layout_kind::{Justify, ShrinkLimit},
     },
-    node::{Element, border::Border, color::Color, dimension::Dimension, padding::Padding},
+    node::{Element, border::Border, color::Color, padding::Padding},
 };
 
 use super::{
@@ -43,7 +43,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     person_tile::{LEAST_HEIGHT, person_id, person_tile},
-    stage_grid::{GAP, in_the_middle, row_height},
+    stage_grid::{in_the_middle, row_height, width_of, with_a_stream},
     stream_view::{stream_picture, stream_view},
     surface::{FILL, surfaced},
     tokens,
@@ -150,18 +150,6 @@ fn rows_for(tiles: &[Tile<'_>]) -> (usize, usize) {
     (rows, widest)
 }
 
-/// How wide the grid is that fills `columns` of the [`COLUMNS`] columns of a
-/// stage of `width`: few tiles are no wider than many, and stand in the
-/// middle.
-fn grid_width(columns: usize, width: f32) -> Dimension {
-    if columns >= COLUMNS {
-        return FILL;
-    }
-    let column = (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
-    let gaps = columns.saturating_sub(1) as f32 * GAP;
-    Dimension::Px((columns as f32 * column + gaps).max(0.0))
-}
-
 pub(crate) struct RoomStage {
     /// The tiles the room was first drawn with: the ones that come later
     /// (somebody joins, somebody starts to share) come in with a motion.
@@ -233,13 +221,16 @@ impl Component for RoomStage {
                     .opened_with(room.id, || tiles.iter().map(name).collect());
                 let (rows, columns) = rows_for(&tiles);
                 let row = row_height(rows, size.1, LEAST_HEIGHT);
+                let mut heights = vec![row; rows];
                 let mut grid = Grid::with_columns(columns.max(1))
                     .id("room-grid")
-                    .width(grid_width(columns, size.0));
+                    .align_items(Alignment::Center)
+                    .width(width_of(columns, COLUMNS, size.0));
                 for tile in &tiles {
                     let built = match tile {
                         Tile::Person(member) => {
                             person_tile(&tokens, &model, member, member.user == me.user, row)
+                                .height(row)
                         }
                         // Music has no picture to watch: its tile holds
                         // what can be done about its sound.
@@ -253,10 +244,14 @@ impl Component for RoomStage {
                                 owner.user == me.user,
                                 row,
                             )
+                            .height(row)
                             .column_span(STREAM_SPAN)
                         }
+                        // The first tile, and so in the first row.
                         Tile::Stream(stream, owner) => {
+                            heights = with_a_stream(rows, row, size.1);
                             stream_tile(&tokens, &model, &tile_id(room, stream), stream, owner)
+                                .height(heights[0])
                                 .column_span(STREAM_SPAN)
                         }
                     };
@@ -267,7 +262,7 @@ impl Component for RoomStage {
                         built.entering(tokens.motion, Enter::Tile)
                     });
                 }
-                in_the_middle(&tokens, grid, (rows, row), size.1)
+                in_the_middle(&tokens, grid, heights, size.1)
             }
         };
         // The diagnostics card of a share of the user lies over the stage
@@ -848,7 +843,7 @@ fn streams_grid(
             )
         });
     }
-    in_the_middle(tokens, grid, (rows, row), height)
+    in_the_middle(tokens, grid, vec![row; rows], height)
 }
 
 #[cfg(test)]
