@@ -149,9 +149,9 @@
 //!   fails ([`route::chat_changed`]), not with every projection.
 //! - **Read** means on show: the window is not told how far the list is
 //!   scrolled, and the panel follows the newest message, so a chat is read
-//!   up to its newest message while the window is on it, somebody looks at
-//!   the window ([`LiveCore::set_attended`]) and its window reaches the
-//!   newest message ([`route::in_view`]).
+//!   up to its newest message while the window is on it (not on a room, or
+//!   a phone's lists), somebody looks ([`LiveCore::set_attended`]) and its
+//!   window reaches the newest message ([`route::in_view`]).
 //! - **Back to the newest messages**, after paging far back or after a
 //!   jump to an old message: when the user sends, and when they press the
 //!   channel in the list again.

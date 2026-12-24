@@ -59,14 +59,15 @@ use super::{
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
-    message_list::file_icon,
+    mentions::{follow_caret, follow_mention, pick_mention},
+    message_facts::{file_icon, upload_detail},
     picture::picture as pictured,
     surface::{FILL, glass, surfaced},
     tokens,
 };
 use crate::{
     commands::Command,
-    model::{MentionPicker, MentionQuery, MentionRow, Transfer, Upload},
+    model::{MentionPicker, MentionRow, Transfer, Upload},
     msg,
     theme::{
         Animated, TextRole, Tokens,
@@ -110,68 +111,6 @@ pub(crate) struct Composer {
     /// How often the keyboard had been sent to the composer when it last
     /// took it; `u64::MAX` before its first render, which takes it.
     focus_seen: AtomicU64,
-}
-
-/// Tells the owner of the state which mention is being written at `caret`
-/// in `text`, when that is not what it holds already.
-fn follow_mention(model: &ShellModel, text: &str, caret: usize) {
-    let query = MentionQuery::at(text, caret);
-    let held = model.mention_now();
-    match (&query, &held) {
-        (None, None) => return,
-        (Some(query), Some(held)) => {
-            if *query == held.query {
-                return;
-            }
-            // What found nobody finds nobody when more is typed behind
-            // it, and a list that was closed stays closed for its
-            // mention: nothing to ask again.
-            if held.rows.is_empty()
-                && query.start == held.query.start
-                && query.text.starts_with(&held.query.text)
-            {
-                return;
-            }
-        }
-        _ => {}
-    }
-    model.dispatch(Command::SetMentionQuery(query));
-}
-
-/// Tells the owner of the state which mention is being written where the
-/// caret of `input` stands now: after a key was released, after a press in
-/// the text.
-fn follow_caret(model: &ShellModel, input: &TextInputController) {
-    // A field that is not on show, or in the middle of an input method's
-    // composition, says nothing about its caret.
-    let Ok(selection) = input.selection() else {
-        return;
-    };
-    let text = model.draft_signal().get_untracked();
-    // A selection is not a place a mention is written at.
-    let caret = if selection.anchor.is_some() {
-        usize::MAX
-    } else {
-        selection.caret
-    };
-    follow_mention(model, &text, caret);
-}
-
-/// Takes a row of the mention list, the chosen one or the one at `place`,
-/// and puts the caret behind the name.
-fn pick_mention(model: &ShellModel, input: &TextInputController, place: Option<usize>) {
-    let Some(picker) = model.mention_now() else {
-        return;
-    };
-    let Some(row) = picker.rows.get(place.unwrap_or(picker.selected)) else {
-        return;
-    };
-    let draft = model.draft_signal().get_untracked();
-    let (_, caret) = picker.query.complete(&draft, &row.name);
-    model.dispatch(Command::PickMention(place));
-    // The text is the new one by now. A field that is not on show, or in
-    // the middle of an input method's composition, keeps its caret.
-    let _ = input.select(caret, caret);
 }
 
 impl Component for Composer {
@@ -571,11 +510,7 @@ fn upload_sign(tokens: &Tokens, upload: &Upload) -> Row {
 /// A file attached to the message being written: what it is, its name, how
 /// far the party has it, and the cross that takes it off.
 fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
-    let detail = match upload.state {
-        Transfer::Idle | Transfer::Done => upload.size.clone(),
-        Transfer::Running(percent) => msg::common_percent(percent),
-        Transfer::Failed => msg::chat_file_not_sent().to_owned(),
-    };
+    let detail = upload_detail(upload);
     let detail_color = if upload.state == Transfer::Failed {
         tokens.danger_label
     } else {

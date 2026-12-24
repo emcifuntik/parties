@@ -82,7 +82,7 @@ impl Component for ChannelList {
         let party = model.party();
         let own_room = me.room_here().map(|room| room.id);
         // No channel is marked while the middle panel shows the voice room.
-        let selected = (model.center() == CenterView::Chat).then(|| model.selected_channel());
+        let selected = (model.center() != CenterView::Room).then(|| model.selected_channel());
 
         let manage = party.access.manage_channels;
         // The rooms, the channels and what stands beside them are one stop

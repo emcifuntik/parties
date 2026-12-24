@@ -6,11 +6,11 @@
 
 use std::collections::HashMap;
 
-use self::admin::AdminCore;
 use self::own_voice::{own_activity, set_muted, sync_own_activity};
+use self::{admin::AdminCore, middle::Middle};
 use super::{
-    FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, crop_of, hardware_key_wait,
-    music_menu, other_chat, passkey_links, sample_picture, share_picker,
+    FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, chat as chats, crop_of,
+    hardware_key_wait, music_menu, passkey_links, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
@@ -38,6 +38,7 @@ pub struct FixtureCore {
     /// The corner the small picture of a camera rests in, for every stream
     /// that has one: where the user last let it go.
     camera_corner: Corner,
+    middle: Middle,
     admin: AdminCore,
 }
 
@@ -55,6 +56,7 @@ impl FixtureCore {
             next_upload: 100,
             hidden_pictures: chat::HiddenPictures::new(),
             camera_corner: Corner::default(),
+            middle: Middle::default(),
             admin: AdminCore::default(),
         }
     }
@@ -79,22 +81,10 @@ impl FixtureCore {
                     state.center = CenterView::Room;
                 }
             }
-            Command::LeaveRoom | Command::GiveUpRoom => {
-                leave_room(state);
-                state.center = CenterView::Chat;
-                state.stream_view = None;
-            }
-            Command::ShowRoom => {
-                if state.me.room.is_none() {
-                    // Nothing to show.
-                } else if state.center == CenterView::Room {
-                    // Already on the room: back from the stream to its tiles.
-                    state.stream_view = None;
-                } else {
-                    state.center = CenterView::Room;
-                }
-            }
+            Command::LeaveRoom | Command::GiveUpRoom => leave_room(state),
+            Command::ShowRoom => self.middle.show_room(state),
             Command::ShowChat => state.center = CenterView::Chat,
+            Command::ShowLists => self.middle.show_lists(state),
             Command::WatchStream(owner, source) => {
                 watch_stream(state, owner, source, self.camera_corner);
             }
@@ -587,6 +577,7 @@ impl FixtureCore {
                 self.admin.refresh_card(state);
             }
         }
+        self.middle.follow(state);
         // The diagnostics follow what is open now: the card of the stream
         // with its button, the overlay with its switch.
         super::diagnostics::sync(state);
@@ -610,7 +601,7 @@ impl FixtureCore {
         let next = self
             .parked_chats
             .remove(&channel)
-            .unwrap_or_else(|| other_chat(&target));
+            .unwrap_or_else(|| chats::other(&target));
         let previous = std::mem::replace(&mut state.chat, next);
         self.parked_chats.insert(previous.channel, previous);
         // A draft belongs to the channel it was typed in; the fixture drops it.
@@ -962,6 +953,7 @@ fn join_room(state: &mut ShellState, room: RoomId) {
 fn leave_room(state: &mut ShellState) {
     remove_from_rooms(state);
     state.me.room = None;
+    state.stream_view = None;
     // Leaving a room ends whatever was being shared into it.
     state.me.streams = Streams::default();
     state.camera_menu = None;
@@ -1320,6 +1312,7 @@ fn toggle_reaction(state: &mut ShellState, message: MessageId, index: usize) {
 mod admin;
 pub(crate) mod chat;
 mod lists;
+mod middle;
 mod own_voice;
 #[cfg(test)]
 mod tests;

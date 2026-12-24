@@ -122,10 +122,29 @@ pub fn has_icon(phone: &mut Phone, id: &str, icon: Icon, color: Color) -> bool {
         .any(|quad| matches!(&quad.content, QuadContent::Svg { data } if data.id() == sign.id()))
 }
 
+/// Where the element `id` is painted and what is painted there or above. For
+/// what is in a sheet that is not where it is laid out, and what the sheet
+/// covers does not count.
+fn seen(phone: &mut Phone, id: &str) -> ((f32, f32, f32, f32), Vec<Quad>) {
+    let nodes = audit::nodes(&phone.window.tree);
+    let index = nodes.iter().position(|node| node.id.as_deref() == Some(id));
+    let mut quads = phone.window.tree.painted_quads();
+    if !index.is_some_and(|index| audit::is_in(&nodes, index, "sheet")) {
+        return (phone.bounds(id), quads);
+    }
+    let sheet = phone.in_sheet("sheet");
+    let ground = quads
+        .iter()
+        .position(|quad| (quad.x, quad.y, quad.width, quad.height) == sheet);
+    (
+        phone.in_sheet(id),
+        quads.split_off(ground.expect("a sheet")),
+    )
+}
+
 /// What is painted from a point in the element `id` on.
 pub fn painted_in(phone: &mut Phone, id: &str) -> Vec<Quad> {
-    let (x, y, width, height) = phone.bounds(id);
-    let mut quads = phone.window.tree.painted_quads();
+    let ((x, y, width, height), mut quads) = seen(phone, id);
     quads.retain(|quad| (x..x + width).contains(&quad.x) && (y..y + height).contains(&quad.y));
     quads
 }
@@ -158,8 +177,7 @@ pub fn fills(phone: &mut Phone, id: &str, size: (f32, f32)) -> Vec<Color> {
 /// Whether the element `id` is painted as `surface`, with corners of
 /// `radius`: its fill, and over what is in it its border.
 pub fn is_surface(phone: &mut Phone, id: &str, surface: Surface, radius: f32) -> bool {
-    let bounds = phone.bounds(id);
-    let mut quads = phone.window.tree.painted_quads();
+    let (bounds, mut quads) = seen(phone, id);
     quads.retain(|quad| {
         (quad.x, quad.y, quad.width, quad.height) == bounds
             && quad

@@ -17,14 +17,14 @@ fn party() -> ShellState {
 #[test]
 fn a_page_tells_the_state_what_it_shows() {
     let mut phone = Phone::new(party());
-    assert_eq!(phone.sent(), [], "the phone began in step");
+    assert_eq!(phone.window.model.center(), CenterView::Lists, "no chat");
     phone.press("phone-tab-room");
     assert_eq!(phone.sent(), [Command::ShowRoom]);
     phone.press("phone-open-members");
     phone.press("phone-back");
     assert_eq!(phone.sent(), [], "still the room");
     phone.press("phone-tab-chat");
-    assert_eq!(phone.sent(), [Command::ShowChat]);
+    assert_eq!(phone.sent(), [Command::ShowLists]);
     phone.press("phone-tab-you");
     assert_eq!(
         phone.sent(),
@@ -41,6 +41,30 @@ fn a_page_tells_the_state_what_it_shows() {
             Command::ShowRoom
         ]
     );
+}
+
+#[test]
+fn the_chat_is_in_the_middle_only_while_its_channel_is_in_front() {
+    let mut phone = Phone::new(party());
+    let channel = phone.window.model.selected_channel();
+    phone.sent();
+    phone.press("phone-tab-chat");
+    assert_eq!(phone.sent(), [], "a list as the page of the party is");
+    phone.press(&format!("phone-chat-{}", channel.0));
+    assert_eq!(phone.sent(), [Command::SelectChannel(channel)]);
+    assert_eq!(phone.window.model.center(), CenterView::Chat);
+    phone.press("phone-open-members");
+    assert_eq!(phone.sent(), [Command::ShowLists], "over the messages");
+    phone.press("phone-back");
+    assert_eq!(phone.sent(), [Command::ShowChat]);
+    // To the settings and back: the page is still open in its tab.
+    phone.press("phone-tab-you");
+    assert_eq!(phone.sent()[0], Command::ShowLists);
+    phone.press("phone-tab-chat");
+    let party = Command::ShowView(View::Party(NIGHT_SHIFT));
+    assert_eq!(phone.sent(), [party, Command::ShowChat]);
+    phone.press("phone-back");
+    assert_eq!(phone.sent(), [Command::ShowLists]);
 }
 
 #[test]

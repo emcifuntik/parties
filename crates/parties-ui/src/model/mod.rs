@@ -10,6 +10,7 @@ mod chat;
 mod cover;
 mod diagnostics;
 pub mod emoji;
+mod file_kind;
 mod home;
 mod hotkeys;
 mod inset;
@@ -18,6 +19,7 @@ mod layer;
 mod list;
 mod me;
 mod music;
+mod names;
 mod notice;
 mod onboarding;
 mod party_admin;
@@ -37,9 +39,9 @@ pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     camera::{CameraChoice, CameraMenu},
     chat::{
-        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind, MentionPicker,
-        MentionQuery, MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReplyDraft,
-        ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
+        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionQuery,
+        MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReplyDraft, ReplyReference,
+        SystemLine, SystemPart, Transfer, Upload,
     },
     cover::{PicturePart, cover},
     diagnostics::{
@@ -47,6 +49,7 @@ pub use self::{
         Reading, ReadingGroup, ShareCard, SpeakerRow, StreamCard, StreamLine, UNKNOWN,
     },
     emoji::{EmojiChoice, EmojiGroup, EmojiPicker, EmojiTarget},
+    file_kind::FileKind,
     home::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
         RoomPreview, TrustDialog, TrustKind,
@@ -61,6 +64,7 @@ pub use self::{
     list::{ListField, ListOption, OpenList},
     me::{RoomRef, SelfState, VoiceBlockMenu},
     music::{MusicChoice, MusicHeard, MusicMenu},
+    names::{mention_order, name_matches},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
         BackupPhrase, CheckedPhrase, CreateIdentity, KeyHome, Onboarding, PHRASE_WORDS,
@@ -314,6 +318,10 @@ pub enum CenterView {
     Chat,
     /// The voice room the user is in.
     Room,
+    /// Neither: only lists of the party are on show. A phone says so while
+    /// no page of a channel is in front, so that what arrives there is not
+    /// taken for read. The desktop has the chat beside its lists.
+    Lists,
 }
 
 #[derive(Clone, Debug, PartialEq)]

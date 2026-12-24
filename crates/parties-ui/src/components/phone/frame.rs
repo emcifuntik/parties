@@ -25,6 +25,9 @@ const OVER_KEYBOARD: f32 = 8.0;
 const INTO_BOTTOM: f32 = 4.0;
 /// A window lower than this is one turned sideways.
 const LOW: f32 = 480.0;
+/// In one lower than this a message being written leaves less room to the
+/// others, and so do the names of a mention.
+const TIGHT: f32 = 700.0;
 /// The most notices a low window draws at once.
 const NOTICES_LOW: usize = 1;
 
@@ -94,6 +97,22 @@ impl Frame {
     /// Height of the head of a page.
     pub(super) const fn head(&self) -> f32 {
         if self.low { 48.0 } else { 60.0 }
+    }
+
+    /// The lines a message being written grows to before it scrolls.
+    pub(super) const fn lines_to_write(&self) -> usize {
+        if self.low {
+            2
+        } else if self.height < TIGHT {
+            4
+        } else {
+            6
+        }
+    }
+
+    /// The most names of a mention seen at once.
+    pub(super) const fn names_seen(&self) -> usize {
+        if self.height < TIGHT { 2 } else { 4 }
     }
 
     /// The most notices drawn at once.

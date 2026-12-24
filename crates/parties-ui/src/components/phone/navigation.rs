@@ -18,6 +18,7 @@ use lurq::{
 };
 
 use super::{
+    chat::{OpenImage, ShownImage},
     own_room::{can_fill, is_filled},
     places::{self, Place, Shown, Tab},
     shows::Shows,
@@ -41,6 +42,10 @@ pub(super) struct Navigation {
     keyboard_away: Signal<u32>,
     /// What the state showed when it was looked at last.
     seen: Arc<Mutex<Option<Shown>>>,
+    /// The channel whose page was in the tab of the chat then.
+    channel: Arc<Mutex<Option<ChannelId>>>,
+    /// The image of a message that fills the phone.
+    image: Signal<Option<OpenImage>>,
 }
 
 impl Navigation {
@@ -62,6 +67,8 @@ impl Navigation {
             keyboard: Arc::default(),
             keyboard_away: Signal::new(0),
             seen: Arc::default(),
+            channel: Arc::default(),
+            image: Signal::new(None),
         };
         navigation.show(places::start(&navigation.shown()));
         navigation
@@ -141,6 +148,28 @@ impl Navigation {
         self.open(Place::Channel);
     }
 
+    /// The image that fills the phone, if one was asked to. A render that
+    /// asks follows it. Whether it is still there says
+    /// [`ShownImage::of`](super::chat::ShownImage::of).
+    pub(super) fn open_image(&self) -> Option<OpenImage> {
+        self.image.get()
+    }
+
+    /// Fills the phone with `image`.
+    pub(super) fn fill_with(&self, image: OpenImage) {
+        self.put_keyboard_away();
+        self.image.set(Some(image));
+    }
+
+    /// Goes back from the image to the page. Whether there was one.
+    pub(super) fn close_image(&self) -> bool {
+        let was_open = self.image.get_untracked().is_some();
+        if was_open {
+            self.image.set(None);
+        }
+        was_open
+    }
+
     /// A tap on a tab: another one comes to the front with its pages as
     /// they were, the chosen one goes to its root, and there to its top.
     /// Whether another tab came to the front.
@@ -167,6 +196,11 @@ impl Navigation {
         self.keyboard.store(up, Ordering::Relaxed);
     }
 
+    /// Whether it is.
+    pub(super) fn is_keyboard_up(&self) -> bool {
+        self.keyboard.load(Ordering::Relaxed)
+    }
+
     /// Goes up by one each time the keyboard is to go away.
     pub(super) fn keyboard_away(&self) -> Signal<u32> {
         self.keyboard_away.clone()
@@ -181,7 +215,7 @@ impl Navigation {
 
     /// Sends the keyboard of the device away. Whether it was up.
     pub(super) fn put_keyboard_away(&self) -> bool {
-        let up = self.keyboard.load(Ordering::Relaxed);
+        let up = self.is_keyboard_up();
         if up {
             self.keyboard_away.update(|times| *times += 1);
         }
@@ -198,19 +232,27 @@ impl Navigation {
         let (state, place) = (self.model.snapshot(), self.place());
         // A question comes over an open menu, which the state has as the
         // higher of the two.
-        let seen = Shows::of(&self.model)
-            .map(|shows| shows.top_layer())
-            .or_else(|| {
-                let mut layers = state.layers().into_iter();
-                layers.find(|layer| place.shows(*layer) && self.is_seen(*layer))
-            });
+        let sheet = Shows::of(&self.model).and_then(|shows| shows.top_layer());
+        // The image is over the page and under every sheet.
+        if sheet.is_none() && self.close_image() {
+            return true;
+        }
+        let seen = sheet.or_else(|| {
+            let mut layers = state.layers().into_iter();
+            layers.find(|layer| place.shows(*layer) && self.is_seen(*layer))
+        });
         seen.is_some_and(|layer| self.model.leave(&state, layer) != KeyOutcome::Nothing)
     }
 
     /// Whether `layer` is drawn on a page that shows it: a watched stream is
-    /// not once its party is lost, or who shared it has left.
+    /// not once its party is lost, or who shared it has left, and nothing of
+    /// a message being written is where the user may not write any more.
     fn is_seen(&self, layer: Layer) -> bool {
-        !matches!(layer, Layer::Stream | Layer::Fullscreen) || can_fill(&self.model)
+        match layer {
+            Layer::Stream | Layer::Fullscreen => can_fill(&self.model),
+            Layer::Mentions | Layer::Editing | Layer::Replying => self.model.chat().may_write,
+            _ => true,
+        }
     }
 
     fn leave_page(&self) -> bool {
@@ -249,22 +291,52 @@ impl Navigation {
         }
     }
 
+    /// Leaves the page of a channel that is no longer there: the state goes
+    /// on to another channel by itself, and the page would become the page
+    /// of that one under the finger of who writes. Whether it left.
+    fn follow_channel(&self) -> bool {
+        let (channels, selected) = (self.model.text_channels(), self.model.selected_channel());
+        let path = self.router(Tab::Chat).path().get();
+        let mut opened = self.channel.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_gone = |id| channels.iter().all(|channel| channel.id != id);
+        let has_left = opened.take().is_some_and(is_gone);
+        if has_left {
+            self.to_root(Tab::Chat);
+        } else if Place::at(Tab::Chat, &path) != Tab::Chat.root() {
+            *opened = Some(selected);
+        }
+        has_left
+    }
+
+    /// Lets go of an image that is no longer there: it would fill the phone
+    /// again once its page is in front.
+    fn follow_image(&self) {
+        if self.open_image().is_some() && ShownImage::of(self).is_none() {
+            self.close_image();
+        }
+    }
+
     /// Follows the state where it moved without the phone. Called by every
     /// render that hears of a change of [`Self::shown`].
     pub(super) fn follow(&self) {
+        let has_left_channel = self.follow_channel();
         let shown = self.shown();
         let before = {
             let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
             seen.replace(shown)
         };
         // A change of the middle or of the page of the settings alone is not
-        // followed. It is what the phone asked for, or the state's own: who
-        // leaves a room gets the chat in the middle at once. The page in
-        // front says it again with the next step ([`Self::press`]).
+        // followed. It is what the phone asked for, or the state's own, and
+        // the page in front says it again with the next step
+        // ([`Self::press`]).
         let same = before.is_some_and(|before| {
             (before.view, before.party, before.room_of) == (shown.view, shown.party, shown.room_of)
         });
         if same {
+            if has_left_channel {
+                self.tell(shown.party);
+            }
+            self.follow_image();
             return;
         }
         let party = before.and_then(|before| before.party);
@@ -282,6 +354,7 @@ impl Navigation {
             self.router(Tab::Parties).push(Place::Party.path());
         }
         self.tell(shown.party);
+        self.follow_image();
     }
 
     /// The pages over the roots were of the party that was in front.

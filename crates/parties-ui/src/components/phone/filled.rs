@@ -2,20 +2,15 @@
 //! fingers bring closer, and over it for a while who shares it, who speaks,
 //! and what the user needs of the controls.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
 use lurq::{
     app::{
         component::Component,
-        ctx::{Ctx, Timeout},
-        events::{KeyboardEvent, MouseEvent, SwipeDirection, SwipeEvent},
+        ctx::Ctx,
+        events::{SwipeDirection, SwipeEvent},
         window::Haptic,
     },
     components::{Button, Column, Row, Stack, ZoomScroll, ZoomScrollProps},
-    core::{ElementRef, Signal},
+    core::Signal,
     layout::{Alignment, layout_kind::Justify},
     node::Element,
 };
@@ -25,8 +20,9 @@ use super::{
     camera_inset::{CameraInset, CameraInsetProps},
     controls::Switched,
     frame::{Frame, GAP, TARGET},
-    over_picture::{chip, over_button, part, sign_of},
+    over_picture::{CLOSEST, Edges, chip, fitted, over_button, part, sign_of},
     own_room::{OwnRoom, Watched, key_of},
+    parts::Parts,
     speaker::{Speaker, speaker},
     stage::{SHAPE, watched_picture},
     voice_strip::felt,
@@ -36,29 +32,19 @@ use crate::{
     components::{
         control::{Named, Said},
         icon::{Icon, icon},
-        stream_view::FULLSCREEN_BAR_LINGER,
         surface::FILL,
         tokens,
     },
     model::{InsetMargins, SelfState},
     msg,
-    theme::{Animated, Enter, Exit, TextRole, Tokens, typography::text},
+    theme::{Animated, TextRole, Tokens, typography::text},
     view_model::ShellModel,
 };
 
-/// The parts keep this to the sides, beside what the device covers there.
-const SIDE: f32 = 12.0;
-/// The least they keep to the upper and the lower edge, and what they keep to
-/// what the device covers there.
-const TOP: f32 = 16.0;
-const BOTTOM: f32 = 24.0;
-const BESIDE_COVERED: f32 = 8.0;
 /// The sign before the name of who shares.
 const SIGN: f32 = 18.0;
 /// How much of the width the camera of the one who shares takes.
 const CAMERA_SHARE: f32 = 0.22;
-/// How close two fingers bring the picture.
-const CLOSEST: f32 = 4.0;
 
 /// The watched stream over the whole window. The caller mounts it while there
 /// is one.
@@ -89,56 +75,23 @@ impl Component for PhoneStream {
     }
 }
 
-/// Where the parts stand, all of them this high: [`TARGET`].
-#[derive(Clone, Copy)]
-struct Edges {
-    side: f32,
-    top: f32,
-    bottom: f32,
-}
-
-impl Edges {
-    fn of(frame: &Frame) -> Self {
-        Self {
-            side: SIDE + frame.left.max(frame.right),
-            top: TOP.max(frame.covered_top + BESIDE_COVERED),
-            bottom: BOTTOM.max(frame.bottom + BESIDE_COVERED),
-        }
-    }
-}
-
 /// One stream over the whole window.
 struct Filled {
-    /// Whether the parts over the picture are shown.
-    parts: Signal<bool>,
-    /// Takes them away again.
-    hide: Timeout,
+    /// What lies over the picture.
+    parts: Parts,
     /// How close the picture is.
     zoom: Signal<f32>,
     speaker: Speaker,
-    /// Tab brought the parts, and the render that draws them gives the first
-    /// of them the keyboard.
-    enters: Arc<AtomicBool>,
-    first: ElementRef,
 }
 
 impl Component for Filled {
     type Props = ShellModel;
 
     fn create(ctx: &mut Ctx) -> Self {
-        let parts = ctx.signal(true);
-        let hide = ctx.create_timeout(FULLSCREEN_BAR_LINGER, {
-            let parts = parts.clone();
-            move || parts.set(false)
-        });
-        hide.start();
         Self {
-            parts,
-            hide,
+            parts: Parts::new(ctx),
             zoom: ctx.signal(1.0),
             speaker: Speaker::new(ctx),
-            enters: Arc::default(),
-            first: ElementRef::new(),
         }
     }
 
@@ -148,7 +101,9 @@ impl Component for Filled {
         let model = ctx.props::<ShellModel>().clone();
         let window = (frame.width, frame.height);
         let edges = Edges::of(&frame);
-        let mut all = self.heard(Stack::new().size(FILL, FILL).keeps_leaving());
+        let mut all = self
+            .parts
+            .heard(Stack::new().size(FILL, FILL).keeps_leaving());
         let own = OwnRoom::of(&model);
         let Some(watched) = own.as_ref().and_then(OwnRoom::watched) else {
             return all;
@@ -173,14 +128,11 @@ impl Component for Filled {
             let inset = Element::component::<CameraInset>(props);
             all = all.child(part("camera", (0.0, 0.0), window, inset));
         }
-        let shown = self.parts.get();
+        let shown = self.parts.are_shown(ctx);
         let right = frame.width - edges.side - TARGET;
         let low = frame.height - edges.bottom - TARGET;
         let mic = right - GAP - TARGET;
         let target = (TARGET, TARGET);
-        if shown && self.enters.swap(false, Ordering::Relaxed) {
-            ctx.focus_handle().focus_visible(&self.first);
-        }
         if shown {
             let shrink = over_button(&tokens, tokens.text, Icon::FullscreenExit)
                 .id("phone-stream-shrink")
@@ -190,10 +142,12 @@ impl Component for Filled {
             let owner = owner_line(&tokens, &model, &watched, hidden);
             let room = (right - edges.side - GAP, TARGET);
             let at = (edges.side, edges.top);
-            let shrink = self.over(&tokens, "shrink", (right, edges.top), target, shrink);
+            let shrink = self
+                .parts
+                .over(&tokens, "shrink", (right, edges.top), target, shrink);
             all = all
-                .child(shrink.ref_element(self.first.clone()))
-                .child(self.over(&tokens, "owner", at, room, owner));
+                .child(shrink.ref_element(self.parts.first()))
+                .child(self.parts.over(&tokens, "owner", at, room, owner));
         }
         // Heard of also while it is not shown, so that a name from before
         // does not come back with the parts.
@@ -201,65 +155,29 @@ impl Component for Filled {
         if let Some(person) = speaks.filter(|_| shown) {
             let room = (mic - GAP - edges.side, TARGET);
             let name = speaker(&tokens, person);
-            all = all.child(self.over(&tokens, "speaker", (edges.side, low), room, name));
+            all = all.child(
+                self.parts
+                    .over(&tokens, "speaker", (edges.side, low), room, name),
+            );
         }
         let me = model.me();
         // Nobody should talk to a room that does not hear them.
         if shown || !Switched::Mic.is_on(&me) {
             let button = switch(ctx, &tokens, &model, &me, Switched::Mic);
-            all = all.child(self.over(&tokens, "mic", (mic, low), target, button));
+            all = all.child(self.parts.over(&tokens, "mic", (mic, low), target, button));
         }
         if shown {
             let button = switch(ctx, &tokens, &model, &me, Switched::Sound);
-            all = all.child(self.over(&tokens, "sound", (right, low), target, button));
+            all = all.child(
+                self.parts
+                    .over(&tokens, "sound", (right, low), target, button),
+            );
         }
         all
     }
 }
 
 impl Filled {
-    /// `all` with what the keyboard does to the parts: Tab brings them where
-    /// they are gone, and they stay while it is in one of them.
-    fn heard(&self, all: Stack) -> Stack {
-        let (parts, enters) = (self.parts.clone(), Arc::clone(&self.enters));
-        let (stay, hide) = (self.hide.clone(), self.hide.clone());
-        all.on_key_down(move |event: KeyboardEvent| {
-            if event.key == "Tab" && !parts.get_untracked() {
-                event.prevent_default();
-                enters.store(true, Ordering::Relaxed);
-                parts.set(true);
-            }
-        })
-        .on_focus(move || stay.cancel())
-        .on_blur(move || hide.restart())
-    }
-
-    /// `content` as the part `key` in its place, as it comes over the picture
-    /// and goes. A press on it keeps all of them for as long again.
-    fn over(
-        &self,
-        tokens: &Tokens,
-        key: &str,
-        at: (f32, f32),
-        size: (f32, f32),
-        content: impl Into<Element>,
-    ) -> Stack {
-        let (hide, parts) = (self.hide.clone(), self.parts.clone());
-        // No wider than what is in it: beside that the picture is pressed.
-        let content = Row::new()
-            .max_width(FILL)
-            .height(FILL)
-            .on_mouse_down(move |_: MouseEvent| {
-                if parts.get_untracked() {
-                    hide.restart();
-                }
-            })
-            .child(content);
-        part(key, at, size, content)
-            .entering(tokens.motion, Enter::Fade)
-            .leaving(tokens.motion, Exit::Linger)
-    }
-
     /// The picture, which a tap clears of what lies over it, or covers again.
     fn picture(
         &self,
@@ -291,20 +209,11 @@ impl Filled {
                 .child(Stack::new().size(width, height).child(still))
                 .into()
         };
-        let (parts, hide) = (self.parts.clone(), self.hide.clone());
         let (zoom, shrink) = (self.zoom.clone(), model.clone());
         watched_picture(tokens, model, watched, closer, before)
             .key("picture")
             .id("phone-stream-picture")
-            .on_click(move |_: MouseEvent| {
-                let show = !parts.get_untracked();
-                parts.set(show);
-                if show {
-                    hide.restart();
-                } else {
-                    hide.cancel();
-                }
-            })
+            .on_click(self.parts.toggle())
             .on_swipe(move |event: SwipeEvent| {
                 // A finger moves a picture that is larger.
                 let whole = zoom.get_untracked() <= 1.0;
@@ -313,15 +222,6 @@ impl Filled {
                 }
             })
     }
-}
-
-/// The largest size in the proportions of `picture` that fits into `window`.
-fn fitted(picture: (f32, f32), window: (f32, f32)) -> (f32, f32) {
-    if picture.0 <= 0.0 || picture.1 <= 0.0 {
-        return window;
-    }
-    let scale = (window.0 / picture.0).min(window.1 / picture.1);
-    (picture.0 * scale, picture.1 * scale)
 }
 
 /// Who shares, and beside it the button that brings the camera back once it

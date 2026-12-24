@@ -40,11 +40,11 @@ use super::source::{PartyData, SessionSource, Sources};
 use super::text;
 use super::view::ViewState;
 use crate::model::{
-    Access, AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard,
-    InputMode, KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon,
-    PartyId, PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting,
-    RoomPreview, RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UserId,
-    VideoSettings, View, VoiceSettings,
+    Access, AppSettings, AppSwitch, Avatar, ChannelId, Chat, Home, IdentityCard, InputMode,
+    KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId,
+    PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview,
+    RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UserId, VideoSettings,
+    View, VoiceSettings,
 };
 use crate::theme::LightId;
 use crate::{l10n, msg};
@@ -122,10 +122,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
                 .and_then(PartyView::selected_channel)
                 .unwrap_or(0),
         ),
-        center: match (&party, view.center) {
-            (Some(party), CenterView::Room) if party.own_room().is_some() => CenterView::Room,
-            _ => CenterView::Chat,
-        },
+        center: view.middle(party.as_ref().and_then(PartyView::own_room).is_some()),
         // The stream on show is one of the room the user is in.
         stream_view: voice.as_ref().and_then(PartyView::stream_view),
         chat: party.as_ref().map_or_else(no_chat, PartyView::chat),

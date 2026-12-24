@@ -7,7 +7,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lurq::{
-    app::{component::Component, ctx::Ctx, events::HistoryEvent},
+    app::{
+        component::Component,
+        ctx::Ctx,
+        events::{HistoryEvent, MouseEvent},
+        window::{Haptic, WindowHandle},
+    },
     components::{Column, NavigationItem, Row, Stack, StackMotion, StackOutlet, StackOutletProps},
     layout::Alignment,
     node::Element,
@@ -15,7 +20,8 @@ use lurq::{
 };
 
 use super::{
-    buttons::icon_target,
+    buttons::{able, goes_on, icon_target},
+    chat::{Channel, Channels},
     connection_lost::{self, lost_at, lost_in_front},
     frame::{Frame, MARGIN},
     navigation::Navigation,
@@ -26,6 +32,7 @@ use super::{
     party_menu,
     places::{Place, Tab},
     room::Room,
+    voice_strip::{is_lost, mic_button},
 };
 use crate::{
     commands::Command,
@@ -122,6 +129,9 @@ struct Head {
     members: Option<Place>,
     /// The menu of the party is opened from here.
     has_menu: bool,
+    /// The user is in a voice room and writes: the line says which, and the
+    /// microphone is here.
+    has_mic: bool,
 }
 
 impl Head {
@@ -133,6 +143,7 @@ impl Head {
             line: None,
             members: None,
             has_menu: false,
+            has_mic: false,
         }
     }
 
@@ -161,7 +172,9 @@ impl Head {
                     ..Self::page(&party.name).line(online(&party))
                 }
             }
-            Place::PartyMembers | Place::RoomMembers => Self::page(msg::control_members()),
+            Place::PartyMembers | Place::RoomMembers | Place::ChannelMembers => {
+                Self::page(msg::control_members())
+            }
             Place::Room => {
                 let me = model.me();
                 let room = me.room_here();
@@ -172,9 +185,23 @@ impl Head {
                 }
             }
             Place::Channels => Self::page(msg::control_chat()).line(model.party().name),
-            Place::Channel => Self::page(&model.chat().name).line(model.party().name),
+            Place::Channel => Self {
+                members: Some(Place::ChannelMembers),
+                ..Self::page(&model.chat().name).line(model.party().name)
+            },
             Place::Settings(page) => Self::page(page.label()),
         }
+    }
+
+    /// The same while a message is written: who is in a voice room is told
+    /// where they are heard, and can stop that without the strip, whose
+    /// place the keyboard has.
+    fn while_writing(mut self, model: &ShellModel) -> Self {
+        if let Some(room) = model.me().room {
+            self.line = Some(msg::phone_in_voice(&room.name));
+            (self.members, self.has_mic) = (None, true);
+        }
+        self
     }
 }
 
@@ -213,23 +240,32 @@ impl Component for Page {
         let Some(navigation) = ctx.use_context::<Navigation>() else {
             return Element::new();
         };
-        let head = Head::of(place, navigation.model());
+        let is_writing = place == Place::Channel && frame.keyboard_up;
+        let mut head = Head::of(place, navigation.model());
+        if is_writing {
+            head = head.while_writing(navigation.model());
+        }
         let lost = lost_at(place, &navigation);
         let content = content(ctx, &tokens, &frame, &navigation, place);
         // The toolkit takes a finger from the edge only on a page that said
         // what it is.
         ctx.navigation_item(NavigationItem::new(head.title.clone()));
-        let column = Column::new()
+        let mut column = Column::new()
             .id(page_id(place))
             .size(FILL, FILL)
             .padding_top(frame.top)
             .padding_left(frame.left)
             .padding_right(frame.right)
-            .padding_bottom(frame.under_page())
-            .child(head_row(&tokens, &frame, &navigation, place, head))
-            .child(
-                connection_lost::under(&tokens, &frame, lost.as_ref(), content).id("phone-content"),
-            );
+            .padding_bottom(frame.under_page());
+        // Beside a keyboard a low window has no room for more than the
+        // messages. What is under the head stays the same without it.
+        if !(is_writing && frame.low) {
+            let window = ctx.window();
+            let head = head_row(&tokens, &frame, &window, &navigation, (place, head));
+            column = column.child(head.key("head"));
+        }
+        let content = connection_lost::under(&tokens, &frame, lost.as_ref(), place, content);
+        let column = column.child(content.key("content").id("phone-content"));
         let page = Stack::new()
             .size(FILL, FILL)
             // A page that was left is opened anew, not found again: the
@@ -278,6 +314,11 @@ fn content(
         Place::Room if model.me().room_here().is_some() => ctx.mount::<Room>(navigation.clone()),
         // Who comes back to a room by themselves need not look for one.
         Place::Room if !comes_back(model) => ctx.mount::<NoRoom>(navigation.clone()),
+        Place::Channels => ctx.mount::<Channels>(navigation.clone()),
+        Place::Channel => {
+            let channel = model.chat().channel.0.to_string();
+            ctx.mount_keyed::<Channel>(&channel, navigation.clone())
+        }
         _ => Element::new(),
     }
 }
@@ -292,7 +333,7 @@ const fn page_id(place: Place) -> &'static str {
     match place {
         Place::YourParties => "phone-parties",
         Place::Party => "phone-party",
-        Place::PartyMembers | Place::RoomMembers => "phone-members",
+        Place::PartyMembers | Place::RoomMembers | Place::ChannelMembers => "phone-members",
         Place::Room => "phone-room",
         Place::Channels => "phone-channels",
         Place::Channel => "phone-chat",
@@ -304,16 +345,21 @@ const fn page_id(place: Place) -> &'static str {
 fn head_row(
     tokens: &Tokens,
     frame: &Frame,
+    window: &WindowHandle,
     navigation: &Navigation,
-    place: Place,
-    head: Head,
+    (place, head): (Place, Head),
 ) -> Row {
     let plain = (tokens.control, tokens.text);
     let mut words = Column::new()
         .flex(1.0)
         .child(text(head.role, tokens.text, &head.title).id("phone-title"));
     if let Some(line) = &head.line {
-        words = words.child(text(TextRole::Caption, tokens.text_muted, line).id("phone-line"));
+        let color = if head.has_mic {
+            tokens.accent
+        } else {
+            tokens.text_muted
+        };
+        words = words.child(text(TextRole::Caption, color, line).id("phone-line"));
     }
     let mut row = Row::new()
         .id("phone-head")
@@ -348,6 +394,9 @@ fn head_row(
             }));
         row = row.child(button.named(msg::control_members()));
     }
+    if head.has_mic {
+        row = row.child(mic(tokens, window, navigation.model()));
+    }
     if head.has_menu {
         let button = icon_target(tokens, plain, Icon::More)
             .id("phone-party-more")
@@ -355,4 +404,18 @@ fn head_row(
         row = row.child(button.named(msg::control_party_menu()));
     }
     row
+}
+
+/// The microphone in the head while a message is written: the button of the
+/// strip, which leaves the keyboard where it is.
+fn mic(tokens: &Tokens, window: &WindowHandle, model: &ShellModel) -> Element {
+    let me = model.me();
+    let can_toggle = !me.server_muted && !is_lost(model, &me);
+    let (toggle, window) = (goes_on(model, Command::ToggleMute), window.clone());
+    let button = mic_button(tokens, &me).id("phone-head-mic");
+    let button = able(button, can_toggle, move |event: MouseEvent| {
+        window.haptic(Haptic::Selection);
+        toggle(event);
+    });
+    button.named(msg::voice_mic())
 }

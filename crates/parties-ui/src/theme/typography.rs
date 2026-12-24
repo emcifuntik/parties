@@ -28,6 +28,7 @@ use lurq::{
     core::Signal,
     layout::text_style::{FontWeight, GenericFamily, TextStyle},
     node::color::Color,
+    ui::current_theme,
 };
 
 /// Family alias of titles.
@@ -229,7 +230,7 @@ impl TextRole {
         self.spec().size
     }
 
-    /// The text style of the role. Text inputs take a style, not a role name.
+    /// The text style of the role in the table of the desktop.
     pub fn style(self) -> TextStyle {
         self.style_in(TypeScale::Desktop)
     }
@@ -341,6 +342,21 @@ pub fn paragraph(role: TextRole, color: Color, content: &str) -> Text {
         .transition(motion::tint())
 }
 
+/// What a text input draws in: the style of `role` in `ink`. An input takes a
+/// whole style and not the name of a role, so the role is looked up here, in
+/// the theme of what is being rendered: a field has the size of the texts
+/// around it, on every scale. Outside a render there is no application whose
+/// scale it could be, and the desktop's table is used.
+fn input_style(role: TextRole, ink: Color) -> TextStyle {
+    let installed = current_theme()
+        .typography()
+        .try_get(role.typography_style());
+    TextStyle {
+        color: ink,
+        ..installed.unwrap_or_else(|| role.style())
+    }
+}
+
 /// A single-line text input whose text and placeholder use `role`.
 pub fn text_input(
     role: TextRole,
@@ -348,12 +364,8 @@ pub fn text_input(
     placeholder: Color,
     value: Signal<String>,
 ) -> TextInput {
-    let mut style = role.style();
-    style.color = color;
-    let mut placeholder_style = role.style();
-    placeholder_style.color = placeholder;
-    TextInput::styled(value, style)
-        .placeholder_style(placeholder_style)
+    TextInput::styled(value, input_style(role, color))
+        .placeholder_style(input_style(role, placeholder))
         .tab_index(0)
         .single_line()
 }
@@ -366,12 +378,8 @@ pub fn text_area(
     placeholder: Color,
     value: Signal<String>,
 ) -> TextInput {
-    let mut style = role.style();
-    style.color = color;
-    let mut placeholder_style = role.style();
-    placeholder_style.color = placeholder;
-    TextInput::styled(value, style)
-        .placeholder_style(placeholder_style)
+    TextInput::styled(value, input_style(role, color))
+        .placeholder_style(input_style(role, placeholder))
         .tab_index(0)
         .multiline()
 }

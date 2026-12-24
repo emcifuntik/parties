@@ -7,7 +7,7 @@ Brief: the tab Chat: the list of channels, a channel with its messages, writing 
 a message offers, files.
 
 Built on `phone-frame.md`: page, head, bottom, tokens, sizes of text, states of buttons, sheets, back and the table of
-places hold here. "**Not drawn**" marks what this spec adds.
+places hold here. "**Not drawn**" marks what this spec adds, "**As built**" where the code had to differ and why.
 
 ## Structure
 
@@ -43,8 +43,9 @@ phone-bottom                strip (in a voice room) and tabs; both away while th
 - the text, `Body` `text_body`, wraps; mentions and links as the desktop's message draws them;
 - images, files, reactions, the line of a failure.
 
-Messages of one author that follow each other within the desktop's rule are drawn as the desktop does it; the model already
-says which. The gap between messages is 18.
+Messages of one author that follow each other within the desktop's rule are drawn as the desktop does it. The gap between messages
+is 18. **As built**: the desktop has no such rule and the model says nothing of the kind, so every message has its picture and
+its name on both. Mentions and links are part of the text in the model: they are read and not tapped.
 
 | Other rows | Look |
 |---|---|
@@ -58,7 +59,8 @@ one line. A tap goes to that message.
 
 **An image**: at most the width of the text column and 240 high, its own shape, `RADIUS_CONTROL`, on `well`. Without a picture yet
 the frame stands empty in 248 x 140 (at 360 wide: the column's width), and does not change size when the picture comes, as
-on the desktop. With images off (`can_show`) it is a file card with "Show image".
+on the desktop. With images off (`can_show`) it is a file card with "Show image". **As built**: the frame is 248 x 140 with a
+picture too, which is shown whole in it: a frame of the picture's own shape would change its size when the picture comes.
 
 **A file**: Row, fill x 56, `card`, `RADIUS_CONTROL`, padding 0 0 0 12, spacing 12: sign of the kind 20 `text_secondary`; name
 `Control` `text`, one line, and size `Caption` `text_muted`; a button 44 x 44: `Download`, a ring with the percent and
@@ -103,9 +105,9 @@ Opens on a long press, detent Content (`phone-frame.md`, Sheets):
 
 | Row | When |
 |---|---|
-| `Reply` "Reply" | always |
+| `Reply` "Reply" | `may_write` |
 | `Copy` "Copy text" | once the platform can copy (see Open questions), and the message has text |
-| `Edit` "Edit" | `mine` |
+| `Edit` "Edit" | `mine` and `may_write` |
 | `Pin` "Pin" / "Unpin" | `can_moderate` |
 | `Download` "Download" for each file | has files (the button on the card does the same) |
 | `Trash` "Delete message" in `danger_label` | `mine` or `can_moderate`; last |
@@ -146,6 +148,7 @@ All from `phone-frame.md`, and:
 | No party in front | `phone-no-party` (`phone-frame.md`) |
 | Party without text channels | `phone-no-channels` in place of the panel |
 | Channel, no message yet | once the state tells it from loading: at the bottom, over the composer, centred: `phone-chat-empty` `Heading`, `phone-chat-empty-hint` `Body` `text_muted` |
+| Channel, no message listed but `has_older` | only "Load older messages", at the bottom, over the composer: that nobody wrote would be untrue |
 | One message | at the bottom, over the composer; the room over it stays empty |
 | Very many | the list is virtualized; older ones come in pages by the button |
 | Loading | see below |
@@ -153,22 +156,31 @@ All from `phone-frame.md`, and:
 | Connection lost | the panel of A12 over the messages; they stay readable and scroll; the composer is 0.4 and deaf, the text in it stays |
 | No right to write | see below |
 
-**Loading**: `ShellState` does not say that a chat is still coming: `Chat.items` is empty while it loads and when it is empty. Until it
-does (Open questions) a channel without items shows an empty panel with the composer, as the desktop does, and
-`phone-chat-empty` is not shown: it could be untrue. With the field: while it loads, `phone-chat-loading` `Body`
-`text_muted` in the middle, only after 600 ms; then the messages, or the empty text.
+**Loading**: `Chat.loading` says that the first messages are still coming: `Chat.items` is empty then and when nobody wrote. While it
+loads, `phone-chat-loading` `Body` `text_muted` in the middle, only after 600 ms; then the messages, or the empty text. A first
+page that did not come leaves it loading: `phone-chat-empty` could be untrue.
 
-**No right to write**: `ShellState` does not say it either. The party refuses the message, and the message stays as "not sent" with
-the sentence `chat-error-channel` ("You are not allowed to write in this channel."), `chat-error-timeout` or
-`chat-error-slow-mode`. So nothing is lost and nothing is claimed. With a field in the state (Open questions) the composer
-gives its place to one line in the same box: `Lock` 18, `phone-may-not-write` `Detail` `text_muted`.
+**No right to write**: `Chat.may_write` says it, as far as the client knows. The composer gives its place to one sentence in the same
+box, higher where it takes two lines: `Lock` 18, `phone-may-not-write` `Detail` `text_muted`. A draft stays for when the right
+is back. What the client does not know, a timeout or the slow mode, the party answers: the message stays as "not sent" with
+`chat-error-channel`, `chat-error-timeout` or `chat-error-slow-mode`.
 
 ## Behaviour
 
 **Opening.** A tap on a channel pushes its page (`phone-frame.md`, Pages). A chat opens at its newest message. While the
 user is at the end, new messages keep it at the end; further up the list stands still, and a round button
 44 x 44 (`overlay_panel`, `ArrowDown` 20, a dot `accent` once something new came) stands 8 over the composer at the right
-(**not drawn**). It leads to the end.
+(**not drawn**). It leads to the end. In an older part of the chat (`Chat.has_newer`: an answer led far up, or so many older ones
+came that the newest were let go) it stands there wherever the list is, also at its end: what comes does not show in that part.
+
+What is new is what comes after the last line the party had listed. An own message on its way or not sent stays last without
+hiding that, and the answer of the party to one is not new. A line that somebody joined sets no news dot, and does not stop
+the list from staying at its end: a list at its end stays there with such a line too.
+
+Further up, what is in view keeps its place in every frame while rows over it come and go: older messages, a deleted one, a
+day, the oldest that a full chat lets go for a new one. The first row in view that is still there is the one that stays.
+
+**Read** is what arrives while this page is in front, and only then (`phone-frame.md`, "Tab and view stay in step").
 
 **Back** leads to the list of channels, always: also when the channel was opened from the party's page. It is a page of
 the tab Chat, and Parties still shows the party when the user goes there.
@@ -222,6 +234,10 @@ one button. Up to 10 files wait over the composer; the message goes once all of 
 grows to 4 lines there. 390 x 844 and 430 x 932 as drawn, texts wrap later. Sideways with the keyboard up: 2 lines of the
 composer and what is left of the messages. What gives way first: the messages; then the lines over the composer (typing,
 then uploads, which scrolls); the composer never.
+
+**As built**: the lines over the composer come by `Enter::Fade` and go at once, without `Exit::Fade`. The keyboard goes by a scroll of
+the messages in either direction. The Members of a channel are a page of the tab Chat of their own, so that back leads to the
+channel and not to the tab Parties. The keyboard's focus goes through the messages in the order they stand in, with the arrows.
 
 ## Commands
 
@@ -280,8 +296,8 @@ with links opens the sheet and not the link.
 
 ## Open questions
 
-1. **Loading** and **no right to write** are not in `ShellState`. The engine knows both (`window.loading`; the permissions of the
-   channel). Proposed: `Chat.loading: bool` and `Chat.may_write: bool`, which the desktop could use as well.
+1. **Loading** and **no right to write** are in the state since this was built (`Chat::loading`, `Chat::may_write`); the desktop does not
+   use them yet.
 2. **Copying a text**: `docs/architecture/18-ios-client.md` expects `CopyMessage` to fail on a phone until step 8. Until it works the row
    "Copy text" is not drawn.
 3. **Search and pinned messages** have commands (`ToggleSearch`, `TogglePinned`) and no place in the drawing. Version one leaves them

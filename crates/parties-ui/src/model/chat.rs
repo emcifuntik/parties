@@ -1,6 +1,6 @@
 //! The chat panel's data: messages, attachments, reactions, system lines.
 
-use super::{Avatar, ChannelId, MessageId, Picture, RoleId, UserId};
+use super::{Avatar, ChannelId, FileKind, MessageId, Picture, RoleId, UserId};
 use crate::msg;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -9,8 +9,17 @@ pub struct Chat {
     pub name: String,
     pub topic: String,
     pub items: Vec<ChatItem>,
+    /// The first messages are on their way, and [`items`](Self::items) says
+    /// nothing yet: without this it would read as a channel nobody wrote in.
+    pub loading: bool,
+    /// The user may write here, as far as this device knows: the party
+    /// decides when the message arrives.
+    pub may_write: bool,
     /// There are messages before the first one listed.
     pub has_older: bool,
+    /// There are messages after the last one the party has listed here: this
+    /// is an older part of the chat, and what comes is not added to it.
+    pub has_newer: bool,
     /// The message the composer answers, if any.
     pub replying: Option<ReplyDraft>,
     /// The message the composer edits, if any. Its text is the draft.
@@ -39,7 +48,10 @@ impl Chat {
             name: name.to_owned(),
             topic: topic.to_owned(),
             items,
+            loading: false,
+            may_write: true,
             has_older: false,
+            has_newer: false,
             replying: None,
             editing: None,
             typing: Vec::new(),
@@ -191,6 +203,8 @@ impl From<Message> for ChatItem {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub id: MessageId,
+    /// Who wrote it, whatever name they go by now.
+    pub author_id: UserId,
     pub author: String,
     pub avatar: Avatar,
     pub time: String,
@@ -217,6 +231,8 @@ pub struct Message {
 /// The message a reply answers, shown as one line above it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReplyReference {
+    /// The message it answers. `None` once that one was deleted.
+    pub message: Option<MessageId>,
     pub author: String,
     pub avatar: Avatar,
     pub excerpt: String,
@@ -251,96 +267,6 @@ pub enum Attachment {
         /// themselves then.
         can_show: bool,
     },
-}
-
-/// What a file is, as far as the sign beside its name tells kinds apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FileKind {
-    Image,
-    Audio,
-    Video,
-    /// Source code, and the formats programs are configured in.
-    Code,
-    /// Several files packed into one.
-    Archive,
-    /// Something to read: plain text, a document.
-    Text,
-    /// Anything else.
-    Other,
-}
-
-impl FileKind {
-    /// What a file is, from its name and from what it is taken for
-    /// (`type/subtype`; empty when nobody said).
-    ///
-    /// A type that names pictures, sound or video decides. Any other type
-    /// says that the file is none of those, whatever its name ends in: a
-    /// text file called `holiday.png` is no picture. Among the rest, and
-    /// for a file of no known type, the ending of the name decides.
-    ///
-    /// The message list and the composer draw the sign of a file by this
-    /// one rule. Both texts are words of somebody else: the kind chooses a
-    /// sign and nothing more.
-    pub fn of(name: &str, media_type: &str) -> Self {
-        let family = media_type.split('/').next().unwrap_or_default();
-        match family {
-            "image" => return Self::Image,
-            "audio" => return Self::Audio,
-            "video" => return Self::Video,
-            _ => {}
-        }
-        let typed = !media_type.is_empty() && media_type != "application/octet-stream";
-        let named = name
-            .rsplit_once('.')
-            .map(|(_, ending)| ending.to_ascii_lowercase())
-            .map_or(Self::Other, |ending| Self::of_ending(&ending));
-        match named {
-            Self::Image | Self::Audio | Self::Video if typed => {}
-            Self::Other => {}
-            kind => return kind,
-        }
-        match media_type {
-            "application/pdf" | "application/rtf" => Self::Text,
-            "application/zip"
-            | "application/gzip"
-            | "application/x-tar"
-            | "application/x-7z-compressed"
-            | "application/vnd.rar" => Self::Archive,
-            "application/json" | "application/xml" => Self::Code,
-            _ if family == "text" => Self::Text,
-            _ => Self::Other,
-        }
-    }
-
-    /// What a name that ends in `ending` (in lower case, without the dot)
-    /// says the file is.
-    fn of_ending(ending: &str) -> Self {
-        match ending {
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "avif" | "heic" | "tif"
-            | "tiff" | "ico" => Self::Image,
-            "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" => Self::Audio,
-            "mp4" | "mkv" | "webm" | "mov" | "avi" => Self::Video,
-            "rs" | "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "go" | "java" | "kt" | "swift"
-            | "py" | "rb" | "php" | "lua" | "js" | "jsx" | "ts" | "tsx" | "html" | "css"
-            | "sql" | "sh" | "ps1" | "bat" | "json" | "toml" | "yaml" | "yml" | "xml" => Self::Code,
-            "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" => Self::Archive,
-            "txt" | "md" | "log" | "csv" | "pdf" | "rtf" | "doc" | "docx" | "odt" => Self::Text,
-            _ => Self::Other,
-        }
-    }
-
-    /// A short name for element classes: "image".
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Image => "image",
-            Self::Audio => "audio",
-            Self::Video => "video",
-            Self::Code => "code",
-            Self::Archive => "archive",
-            Self::Text => "text",
-            Self::Other => "other",
-        }
-    }
 }
 
 /// How far a file got on its way to the party, or from it.
@@ -408,6 +334,9 @@ impl Reaction {
 /// from Sara".
 #[derive(Clone, Debug, PartialEq)]
 pub struct SystemLine {
+    /// The party numbers its lines and the messages in one row.
+    pub id: MessageId,
+    /// The sentence in pieces, which carry the spaces between them.
     pub parts: Vec<SystemPart>,
     pub time: String,
 }
@@ -417,17 +346,6 @@ pub enum SystemPart {
     /// A name, drawn stronger.
     Name(String),
     Text(String),
-}
-
-/// Whether `name` is found by what was typed into a search for people:
-/// the name holds the text, whatever the case of either. Letters with a
-/// mark are not folded: "e" does not find "é". `typed` is in lower case
-/// already ([`str::to_lowercase`]); an empty text finds everybody.
-///
-/// The member list and the mention picker of the composer search with the
-/// same rule.
-pub fn name_matches(name: &str, typed: &str) -> bool {
-    typed.is_empty() || name.to_lowercase().contains(typed)
 }
 
 /// The mention the composer is writing: an `@` and what follows it up to
@@ -581,14 +499,6 @@ impl MentionPicker {
     }
 }
 
-/// Puts the best matches of a mention first: names that start with what
-/// was typed before names that only hold it, then by name. `typed` is in
-/// lower case.
-pub fn mention_order(name: &str, typed: &str) -> (bool, String) {
-    let lower = name.to_lowercase();
-    (!lower.starts_with(typed), lower)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,17 +568,6 @@ mod tests {
     }
 
     #[test]
-    fn names_are_found_whatever_their_case() {
-        assert!(name_matches("Sara", ""));
-        assert!(name_matches("Sara", "sa"));
-        assert!(name_matches("SARA", "ar"));
-        assert!(!name_matches("Sara", "sb"));
-        // A mark on a letter is part of the letter.
-        assert!(name_matches("Zoé", "zoé"));
-        assert!(!name_matches("Zoé", "zoe"));
-    }
-
-    #[test]
     fn the_choice_goes_round() {
         let row = |name: &str| MentionRow {
             target: MentionTarget::Everyone,
@@ -692,85 +591,5 @@ mod tests {
         picker.rows.clear();
         assert_eq!(picker.stepped(1), 0);
         assert_eq!(picker.chosen(), None);
-    }
-
-    #[test]
-    fn a_file_is_what_its_name_ends_in_when_nobody_said_what_it_is() {
-        for (name, kind) in [
-            ("shot.png", FileKind::Image),
-            ("photo.jpg", FileKind::Image),
-            ("PHOTO.JPEG", FileKind::Image),
-            ("dance.gif", FileKind::Image),
-            ("sticker.webp", FileKind::Image),
-            ("main.rs", FileKind::Code),
-            ("capture-1440p60-av1.json", FileKind::Code),
-            ("pack.zip", FileKind::Archive),
-            ("logs.tar.gz", FileKind::Archive),
-            ("notes.txt", FileKind::Text),
-            ("callouts-dust.pdf", FileKind::Text),
-            ("voice.opus", FileKind::Audio),
-            ("clip-0412.mp4", FileKind::Video),
-            // No ending, one nobody knows, and a dot that ends the name.
-            ("Makefile", FileKind::Other),
-            ("notes.bin", FileKind::Other),
-            ("png", FileKind::Other),
-            ("trailing.", FileKind::Other),
-            ("", FileKind::Other),
-        ] {
-            assert_eq!(FileKind::of(name, ""), kind, "{name}");
-            // A type that says nothing says nothing.
-            assert_eq!(
-                FileKind::of(name, "application/octet-stream"),
-                kind,
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn what_a_file_is_taken_for_comes_before_its_name() {
-        // A picture, sound and video are what the type says they are.
-        assert_eq!(FileKind::of("IMG_1234", "image/jpeg"), FileKind::Image);
-        assert_eq!(FileKind::of("notes.txt", "image/png"), FileKind::Image);
-        assert_eq!(FileKind::of("memo", "audio/ogg"), FileKind::Audio);
-        assert_eq!(FileKind::of("memo.zip", "video/mp4"), FileKind::Video);
-        // A file of another type is none of those, whatever it is called.
-        assert_eq!(FileKind::of("holiday.png", "text/plain"), FileKind::Text);
-        assert_eq!(
-            FileKind::of("holiday.png", "application/zip"),
-            FileKind::Archive
-        );
-        assert_eq!(
-            FileKind::of("song.mp3", "application/x-unknown"),
-            FileKind::Other
-        );
-        // Among the rest the name still tells more than the type does.
-        assert_eq!(FileKind::of("main.rs", "text/plain"), FileKind::Code);
-        assert_eq!(FileKind::of("pack.zip", "text/plain"), FileKind::Archive);
-        assert_eq!(FileKind::of("readme", "text/markdown"), FileKind::Text);
-        assert_eq!(FileKind::of("paper", "application/pdf"), FileKind::Text);
-        assert_eq!(FileKind::of("data", "application/json"), FileKind::Code);
-        // Each kind has a class of its own.
-        let mut slugs: Vec<_> = [
-            FileKind::Image,
-            FileKind::Audio,
-            FileKind::Video,
-            FileKind::Code,
-            FileKind::Archive,
-            FileKind::Text,
-            FileKind::Other,
-        ]
-        .map(FileKind::slug)
-        .to_vec();
-        slugs.sort_unstable();
-        slugs.dedup();
-        assert_eq!(slugs.len(), 7);
-    }
-
-    #[test]
-    fn a_name_that_starts_with_the_text_comes_first() {
-        let mut names = vec!["Lisa", "Sara", "sam", "Isak"];
-        names.sort_by_key(|name| mention_order(name, "sa"));
-        assert_eq!(names, ["sam", "Sara", "Isak", "Lisa"]);
     }
 }

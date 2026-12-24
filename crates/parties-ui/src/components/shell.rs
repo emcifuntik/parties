@@ -233,7 +233,9 @@ fn party_view(ctx: &mut Ctx, tokens: &Tokens, model: &ShellModel) -> Row {
     // glass stays; what is on it comes in over what was.
     let motion = tokens.motion;
     let (id, key, content): (&str, &str, Element) = match model.center() {
-        CenterView::Chat => ("chat-panel", "chat", ctx.mount::<ChatPanel>(model.clone())),
+        CenterView::Chat | CenterView::Lists => {
+            ("chat-panel", "chat", ctx.mount::<ChatPanel>(model.clone()))
+        }
         CenterView::Room => ("room-panel", "room", ctx.mount::<RoomStage>(model.clone())),
     };
     // One glass under both, and the name on what changes: an element

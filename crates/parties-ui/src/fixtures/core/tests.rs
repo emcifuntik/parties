@@ -43,6 +43,21 @@ fn selecting_a_channel_swaps_the_chat_and_clears_unread() {
 }
 
 #[test]
+fn a_room_that_is_left_gives_way_to_what_the_window_shows_besides() {
+    let (mut core, mut state) = fixture();
+    let room = state.me.room.as_ref().expect("the user is in a room").id;
+    core.handle(&mut state, Command::ShowRoom);
+    core.handle(&mut state, Command::LeaveRoom);
+    assert_eq!(state.center, CenterView::Chat);
+    // A phone, which has no chat beside its lists.
+    core.handle(&mut state, Command::ShowLists);
+    core.handle(&mut state, Command::JoinRoom(room));
+    assert_eq!(state.center, CenterView::Room);
+    core.handle(&mut state, Command::LeaveRoom);
+    assert_eq!(state.center, CenterView::Lists);
+}
+
+#[test]
 fn the_two_menus_are_never_open_together() {
     let (mut core, mut state) = fixture();
     core.handle(&mut state, Command::ToggleStreamMenu);

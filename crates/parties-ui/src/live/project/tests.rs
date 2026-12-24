@@ -18,9 +18,9 @@ use super::super::testing::{
 use super::super::view::ViewState;
 use super::*;
 use crate::model::{
-    Access, AdminChannel, AuditActor, AuditCategory, AuditPart, CodeStatus, CodecChoice,
-    MemberActions, MemberFilter, OverrideState, PartySettingsPage, RoleColor, RoleId, RoleKind,
-    RoomActivity, RoomId, SettingsPage, StreamSource, ToastKind, UserId,
+    Access, AdminChannel, AuditActor, AuditCategory, AuditPart, CenterView, CodeStatus,
+    CodecChoice, MemberActions, MemberFilter, OverrideState, PartySettingsPage, RoleColor, RoleId,
+    RoleKind, RoomActivity, RoomId, SettingsPage, StreamSource, ToastKind, UserId,
 };
 
 /// The window on the party with the id 1.

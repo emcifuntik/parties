@@ -104,7 +104,9 @@ impl Node {
     }
 
     fn is_scroll(&self) -> bool {
-        self.tag.starts_with("Scroll")
+        // What scrolls in the toolkit's list of rows built as they come into
+        // view has the name of the component that builds them.
+        self.tag.starts_with("Scroll") || self.tag == "VirtualizedMountList"
     }
 
     fn label(&self) -> String {

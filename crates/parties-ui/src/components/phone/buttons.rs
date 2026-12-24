@@ -10,6 +10,7 @@ use lurq::{
 
 use super::frame::{GAP, ICON, MARGIN, TARGET};
 use crate::{
+    commands::Command,
     components::{
         control::{INERT, Off, control},
         icon::{Icon, icon},
@@ -17,6 +18,7 @@ use crate::{
         surface::{FILL, surfaced},
     },
     theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CONTROL, typography::text},
+    view_model::ShellModel,
 };
 
 /// Height of a wide button.
@@ -73,6 +75,20 @@ pub(super) fn wide_button(
         button = button.child(icon(glyph, ICON, color));
     }
     button.child(text(TextRole::LabelStrong, color, label))
+}
+
+/// [`ShellModel::command`] of a control that is pressed while a message is
+/// written: the keyboard stays.
+pub(super) fn goes_on(
+    model: &ShellModel,
+    command: Command,
+) -> impl Fn(MouseEvent) + Send + Sync + 'static {
+    let model = model.clone();
+    move |event: MouseEvent| {
+        event.stop_propagation();
+        model.pressed(&event);
+        model.dispatch(command.clone());
+    }
 }
 
 /// `button` as it is while it can do nothing, or with what a press does.

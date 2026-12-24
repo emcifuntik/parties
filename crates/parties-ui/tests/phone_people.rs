@@ -417,6 +417,10 @@ fn the_microphone_and_the_sound_say_whether_they_are_on() {
     assert_eq!(phone.sent(), [Command::ToggleMute, Command::ToggleDeafen]);
     looks(&mut phone, "phone-sound", Icon::SpeakerOff, off);
 
+    // The user comes from the lists, as every phone does: it begins there.
+    phone.press("phone-tab-chat");
+    phone.press("phone-tab-room");
+    assert_eq!(phone.sent(), [Command::ShowLists, Command::ShowRoom]);
     phone.press("phone-leave");
     assert_eq!(phone.sent(), [Command::LeaveRoom]);
     assert!(phone.exists("phone-no-room") && !phone.exists("phone-controls"));

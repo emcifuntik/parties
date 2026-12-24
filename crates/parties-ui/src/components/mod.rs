@@ -23,7 +23,9 @@
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
 //!   [`file_name`]: the name of a file where it is too long for its place.
-//!   [`picture_caption`]: the line under a picture.
+//!   [`picture_caption`]: the line under a picture. `message_facts` and
+//!   `mentions`: what a message says of itself and how a mention is
+//!   written, for the desktop and the phone.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`stream_view`]: the same panel while a
 //!   stream is watched. [`stream_picture`]: the picture of a stream, live
@@ -75,6 +77,8 @@ pub mod join_dialog;
 pub mod key_dialog;
 pub mod list_popup;
 pub mod member_list;
+pub(crate) mod mentions;
+pub(crate) mod message_facts;
 pub mod message_list;
 pub mod music_menu;
 pub mod notices;

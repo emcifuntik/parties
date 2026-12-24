@@ -13,7 +13,7 @@ use crate::{
     },
     theme::{
         Surface, TextRole, Tokens,
-        typography::{TypeScale, text},
+        typography::{text, text_input},
     },
 };
 
@@ -30,19 +30,10 @@ pub(super) fn input(
     value: Signal<String>,
     (label, placeholder): (&str, &str),
 ) -> TextInput {
-    // An input takes a whole style and not the name of a role, so the scale
-    // has to be said here.
-    let mut style = TextRole::Body.style_in(TypeScale::Phone);
-    let mut empty = style.clone();
-    style.color = tokens.text;
-    empty.color = tokens.text_muted;
-    TextInput::styled(value, style)
-        .placeholder_style(empty)
+    text_input(TextRole::Body, tokens.text, tokens.text_muted, value)
         .placeholder(placeholder)
         .caret_color(tokens.accent)
         .selection_color(tokens.accent_line)
-        .tab_index(0)
-        .single_line()
         .called(label)
         // A finger finds it anywhere in its box.
         .padding_vertical(OVER_TEXT)

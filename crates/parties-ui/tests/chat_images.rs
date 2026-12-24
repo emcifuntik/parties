@@ -60,6 +60,7 @@ fn a_message_that_is_only_its_files_has_no_row_for_a_text() {
         ..template.clone()
     };
     let answered = Some(ReplyReference {
+        message: Some(MessageId(40)),
         author: "Sara".to_owned(),
         avatar: template.avatar.clone(),
         excerpt: "Earlier.".to_owned(),

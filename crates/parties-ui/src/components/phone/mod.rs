@@ -11,13 +11,15 @@
 //! - [`pages`]: the heads of the pages and the stacks they lie in.
 //! - [`parties`], [`party`], [`room`], [`no_room`]: what the pages show, and
 //!   [`connection_lost`], which stands over those of a lost party.
+//! - [`chat`]: the channels, a channel with its messages and what is written
+//!   into it, and an image of a message that has the phone for itself.
 //! - [`stage`], [`tiles`]: the streams and the people of the room, which
 //!   [`own_room`] finds in the state, and [`controls`], which stand under
 //!   them in the place of the strip.
 //! - [`filled`], [`speaker`]: a stream that has the phone for itself.
 //!   [`turning`] says when a phone that is turned gives it that.
 //!   [`over_picture`], [`camera_inset`]: what lies on a picture, there and on
-//!   the stage.
+//!   the stage. [`parts`]: that it goes by itself, over a stream and an image.
 //! - [`panel`], [`rows`], [`long_list`]: what that is made from.
 //! - [`tabs`], [`voice_strip`]: the two bars at the lower edge.
 //! - [`sheets`], [`notices`]: what lies over the pages. [`shows`] says what
@@ -31,6 +33,7 @@
 
 mod buttons;
 mod camera_inset;
+mod chat;
 mod connection_lost;
 mod controls;
 mod field;
@@ -46,6 +49,7 @@ mod own_room;
 mod pages;
 mod panel;
 mod parties;
+mod parts;
 mod party;
 mod party_menu;
 mod places;
@@ -78,6 +82,7 @@ use lurq::{
 };
 
 use self::{
+    chat::{FilledImage, ShownImage},
     controls::{Controls, held_line},
     filled::PhoneStream,
     frame::{BAR_HEIGHT, Frame, GAP, MARGIN},
@@ -111,15 +116,15 @@ pub struct PhoneShell {
 struct Ways(Mutex<Option<(&'static str, Enter)>>);
 
 impl Ways {
-    /// How `view` comes in over what was there before it: a stream that fills
-    /// the phone, or goes back to its room, fades where it is. The answer is
+    /// How `view` comes in over what was there before it: a stream or an image
+    /// that fills the phone, or goes back to its page, fades where it is. The answer is
     /// the same until another view is there.
     fn enter(&self, view: &'static str) -> Enter {
         let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let enter = match *last {
             Some((before, enter)) if before == view => enter,
-            Some((STREAM, _)) => Enter::Fade,
-            _ if view == STREAM => Enter::Fade,
+            Some((STREAM | IMAGE, _)) => Enter::Fade,
+            _ if view == STREAM || view == IMAGE => Enter::Fade,
             _ => Enter::View,
         };
         *last = Some((view, enter));
@@ -127,8 +132,9 @@ impl Ways {
     }
 }
 
-/// The key of the view that is a stream alone.
+/// The keys of the views that are a stream or an image alone.
 const STREAM: &str = "stream";
+const IMAGE: &str = "image";
 
 impl Component for PhoneShell {
     type Props = ShellModel;
@@ -152,20 +158,25 @@ impl Component for PhoneShell {
         // First, so that what it moves is drawn in the same pass.
         let steps = ctx.mount::<InStep>(navigation.clone());
 
-        // The first run and a stream on the whole screen have no tabs and no
-        // strip: they take the place of all of it. Behind a stream the pages
-        // are kept as they are, each with its scroll, and are not drawn.
+        // The first run and a stream or an image on the whole screen have no
+        // tabs and no strip: they take the place of all of it. Behind a
+        // picture the pages are kept as they are, each with its scroll, and
+        // are not drawn.
         let (first_run, fills) = (model.onboarding_shown(), is_filled(&model));
+        let has_image = !fills && ShownImage::of(navigation).is_some();
         let pages = if first_run {
             Element::new()
         } else {
-            ctx.mount_keyed_offstage::<Pages>("pages", navigation.clone(), !fills)
+            ctx.mount_keyed_offstage::<Pages>("pages", navigation.clone(), !fills && !has_image)
         };
         let (key, id, view): (&'static str, &str, Element) = if first_run {
             ("first-run", "phone-onboarding", whole_window())
         } else if fills {
             let stream = ctx.mount::<PhoneStream>(model.clone());
             (STREAM, "phone-stream", stream)
+        } else if has_image {
+            let image = ctx.mount::<FilledImage>(navigation.clone());
+            (IMAGE, "phone-image", image)
         } else {
             ("frame", "phone-frame", pages)
         };

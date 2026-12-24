@@ -46,12 +46,14 @@ pub(super) fn lost_in_front(model: &ShellModel) -> Option<Reconnecting> {
     lost.is_of(party).then_some(lost)
 }
 
-/// `page` as it is, or, while its party is `lost`, dim and deaf under the
-/// panel that says so.
+/// `page`, which is the content of `place`, as it is, or, while its party is
+/// `lost`, dim and deaf under the panel that says so. The messages of a
+/// channel can still be read: that page itself says what of it is deaf.
 pub(super) fn under(
     tokens: &Tokens,
     frame: &Frame,
     lost: Option<&Reconnecting>,
+    place: Place,
     page: Element,
 ) -> Column {
     let mut content = Column::new().width(FILL).flex(1.0);
@@ -65,7 +67,7 @@ pub(super) fn under(
         .flex(1.0)
         .follows_state()
         .child(page);
-    content.child(if lost.is_some() {
+    content.child(if lost.is_some() && place != Place::Channel {
         page.class("dim").opacity(UNDER).inert(true)
     } else {
         page.opacity(1.0)

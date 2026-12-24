@@ -4,19 +4,26 @@
 //! Which page is in front is the phone's own view state. But existing rules
 //! ask the state what is shown: `switcher.view` and `center` decide which
 //! stream is fetched, which pictures are loaded, when the level of the
-//! microphone is measured and which layers there are. So every place has a
-//! view, and here is the only place that says which:
+//! microphone is measured, which layers there are and whether what arrives
+//! in a chat has been read. So every place has a view, and here is the only
+//! place that says which:
 //!
 //! | The phone shows | `switcher.view` | `center` |
 //! |---|---|---|
-//! | Your parties | `Home` | |
-//! | a party, its members | `Party(id)` | `Chat` |
-//! | the room, its members | `Party(id)` | `Room` |
-//! | the channels, a channel | `Party(id)` | `Chat` |
-//! | the user, a page of settings | `Settings`, with `settings_page` | |
+//! | Your parties | `Home` | `Lists` |
+//! | a party, its members | `Party(id)` | `Lists` |
+//! | the room, its members | `Party(id)` | `Room`; `Lists` while the user is in none of the party |
+//! | the channels, the members from a channel | `Party(id)` | `Lists` |
+//! | a channel | `Party(id)` | `Chat` |
+//! | the user, a page of settings | `Settings`, with `settings_page` | `Lists` |
 //!
 //! `id` is the party in front. Without one there is nothing to show of a
-//! party, and the view is `Home`. [`commands`] reads the table from the left,
+//! party, and the view is `Home` with `Lists`.
+//!
+//! The chat is in the middle only while the page of the channel is in
+//! front: on a list its messages stay unread. So that no step passes through
+//! a view in which the chat is on show, `Lists` is said before the view
+//! changes, and the room or the chat after it. [`commands`] reads the table from the left,
 //! [`follow`] and [`start`] from the right. No page sends these commands on
 //! its own.
 
@@ -74,6 +81,8 @@ pub(super) enum Place {
     Channels,
     /// The one that is selected, with its messages.
     Channel,
+    /// The members of the party, opened from the channel.
+    ChannelMembers,
     /// The user, and the way to the settings.
     You,
     Settings(SettingsPage),
@@ -90,6 +99,7 @@ impl Place {
             Self::RoomMembers,
             Self::Channels,
             Self::Channel,
+            Self::ChannelMembers,
             Self::You,
         ]
         .into_iter()
@@ -100,7 +110,7 @@ impl Place {
         match self {
             Self::YourParties | Self::Party | Self::PartyMembers => Tab::Parties,
             Self::Room | Self::RoomMembers => Tab::Room,
-            Self::Channels | Self::Channel => Tab::Chat,
+            Self::Channels | Self::Channel | Self::ChannelMembers => Tab::Chat,
             Self::You | Self::Settings(_) => Tab::You,
         }
     }
@@ -114,7 +124,7 @@ impl Place {
         match self {
             Self::YourParties | Self::Room | Self::Channels | Self::You => "/",
             Self::Party => "/party",
-            Self::PartyMembers | Self::RoomMembers => "/members",
+            Self::PartyMembers | Self::RoomMembers | Self::ChannelMembers => "/members",
             Self::Channel => "/channel",
             Self::Settings(SettingsPage::Profile) => "/profile",
             Self::Settings(SettingsPage::Keys) => "/keys",
@@ -162,12 +172,16 @@ impl Place {
         }
     }
 
-    /// The table: what is in the middle of the party. A list of rooms must
-    /// not keep a stream coming.
-    const fn center(self) -> CenterView {
-        match self.tab() {
-            Tab::Room => CenterView::Room,
-            Tab::Parties | Tab::Chat | Tab::You => CenterView::Chat,
+    /// The table: what is in the middle of `party`, which is in front, for a
+    /// user who is in a room of the party `room_of`. A list must neither keep
+    /// a stream coming nor have a chat read that nobody sees.
+    fn center(self, party: Option<PartyId>, room_of: Option<PartyId>) -> CenterView {
+        match self {
+            Self::Room | Self::RoomMembers if party.is_some() && party == room_of => {
+                CenterView::Room
+            }
+            Self::Channel if party.is_some() => CenterView::Chat,
+            _ => CenterView::Lists,
         }
     }
 
@@ -198,27 +212,21 @@ pub(super) struct Shown {
 /// What brings the state in step with `place`, with `party` in front:
 /// nothing where it is already.
 pub(super) fn commands(place: Place, party: Option<PartyId>, shown: &Shown) -> Vec<Command> {
-    let view = place.view(party);
+    let (view, center) = (place.view(party), place.center(party, shown.room_of));
     let mut commands = Vec::new();
+    let mut on_show = shown.center;
+    if on_show != CenterView::Lists && (shown.view != view || center == CenterView::Lists) {
+        commands.push(Command::ShowLists);
+        on_show = CenterView::Lists;
+    }
     if shown.view != view {
         commands.push(Command::ShowView(view));
     }
-    if let View::Party(id) = view {
-        // Another party comes to the front with its chat.
-        let center = if shown.party == party {
-            shown.center
-        } else {
-            CenterView::Chat
-        };
-        match place.center() {
-            // Sent while the room is shown it closes the watched stream;
-            // sent outside a room of the party it does nothing.
-            CenterView::Room if center != CenterView::Room && shown.room_of == Some(id) => {
-                commands.push(Command::ShowRoom);
-            }
-            CenterView::Chat if center != CenterView::Chat => commands.push(Command::ShowChat),
-            CenterView::Room | CenterView::Chat => {}
-        }
+    // The room sent while it is shown closes the watched stream.
+    match center {
+        CenterView::Room if on_show != center => commands.push(Command::ShowRoom),
+        CenterView::Chat if on_show != center => commands.push(Command::ShowChat),
+        _ => {}
     }
     if let Some(page) = place
         .settings_page()
@@ -263,7 +271,7 @@ pub(super) fn start(shown: &Shown) -> Place {
         (View::Home, _) => Place::YourParties,
         (View::Settings, _) => Place::You,
         (View::Party(_), CenterView::Room) => Place::Room,
-        (View::Party(_), CenterView::Chat) => Place::Party,
+        (View::Party(_), CenterView::Chat | CenterView::Lists) => Place::Party,
     }
 }
 

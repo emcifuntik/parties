@@ -79,8 +79,25 @@ fn back_leaves_one_layer_at_a_time() {
     state.chat.replying = None;
     navigation.model().apply(state);
     assert!(navigation.back());
-    assert_eq!(take(&sent), []);
+    assert_eq!(take(&sent), [Command::ShowLists]);
     assert_eq!(navigation.place(), Place::Channels);
+}
+
+#[test]
+fn a_channel_that_is_gone_takes_the_chat_from_the_middle() {
+    let mut state = party();
+    let (navigation, sent) = phone(state.clone());
+    let selected = state.selected_channel;
+    navigation.open_channel(selected);
+    navigation.follow();
+    take(&sent);
+    // The state goes on to another channel, whose messages nobody sees.
+    state.text_channels.retain(|channel| channel.id != selected);
+    state.selected_channel = state.text_channels[0].id;
+    navigation.model().apply(state);
+    navigation.follow();
+    assert_eq!(navigation.place(), Place::Channels);
+    assert_eq!(take(&sent), [Command::ShowLists]);
 }
 
 #[test]
@@ -105,7 +122,8 @@ fn back_passes_over_the_layers_of_a_page_that_is_not_in_front() {
     navigation.open(Place::PartyMembers);
     take(&sent);
     assert!(navigation.back());
-    assert_eq!(take(&sent), []);
+    // Only what the page says, as nobody answered the page before it.
+    assert_eq!(take(&sent), [Command::ShowLists]);
     assert_eq!(navigation.place(), Place::Party);
 }
 

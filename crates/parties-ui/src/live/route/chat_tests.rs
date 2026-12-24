@@ -205,7 +205,7 @@ fn the_window_of_a_chat_is_the_rows_of_the_panel() {
         .map(|item| match item {
             ChatItem::DayDivider(day) => format!("day {day}"),
             ChatItem::Message(message) => format!("message {}", message.id.0),
-            ChatItem::System(_) => "system".to_owned(),
+            ChatItem::System(line) => format!("system {}", line.id.0),
             ChatItem::NewMessages => "new".to_owned(),
         })
         .collect();
@@ -218,7 +218,7 @@ fn the_window_of_a_chat_is_the_rows_of_the_panel() {
             "message 2",
             "message 3",
             "message 4",
-            "system",
+            "system 5",
             "message 7",
             "message 8"
         ]

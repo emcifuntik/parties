@@ -16,6 +16,7 @@ mod away;
 mod chat;
 mod devices;
 mod lookup;
+mod middle;
 mod mute;
 mod picks;
 mod settle;
@@ -1304,7 +1305,7 @@ pub fn route(
             // front's, and go only when that is the room that is left.
             let voice = voice(view, sources);
             if voice.map(|(party, _)| party) == view.front {
-                view.center = CenterView::Chat;
+                view.leave_room_view();
                 view.stream = None;
             }
             view.share = None;
@@ -1323,22 +1324,15 @@ pub fn route(
             }
         }
         Command::ShowRoom => {
-            if front(view, sources).is_some_and(|(_, session)| session.data.own_room().is_some()) {
-                if view.center == CenterView::Room {
-                    // Already on the room: back from the stream to its
-                    // tiles. The stream is not watched any more, unless it
-                    // is in a window of its own: that one stays.
-                    if view.stream.is_some_and(|shown| !shown.popped_out) {
-                        view.stream = None;
-                    }
-                } else {
-                    view.center = CenterView::Room;
-                }
-            }
+            middle::show_room(view, sources);
             Vec::new()
         }
         Command::ShowChat => {
             view.center = CenterView::Chat;
+            Vec::new()
+        }
+        Command::ShowLists => {
+            view.show_lists();
             Vec::new()
         }
         Command::ToggleMute => mute::toggle(view, sources),
@@ -1990,6 +1984,8 @@ mod kept_tests;
 mod key_tests;
 #[cfg(test)]
 mod lookup_tests;
+#[cfg(test)]
+mod middle_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

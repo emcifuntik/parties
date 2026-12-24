@@ -470,14 +470,6 @@ fn end_camera_drag(signals: &Signals, view: Option<&StreamView>) {
     }
 }
 
-/// Writes `value` to `signal` only when it differs, so an unchanged slice
-/// re-renders nothing.
-fn set_if_changed<T: Clone + PartialEq + Send + Sync + 'static>(signal: &Signal<T>, value: T) {
-    if signal.with_untracked(|current| *current != value) {
-        signal.set(value);
-    }
-}
-
 impl ShellModel {
     /// A model that answers commands itself, with the in-memory
     /// [`FixtureCore`]. For tests, screenshots and the example.
@@ -2318,11 +2310,13 @@ impl ShellModel {
     }
 }
 
+mod changed;
 mod platform;
 mod share_pictures;
 mod stream_surfaces;
 mod updates;
 
+pub(crate) use self::changed::set_if_changed;
 pub use self::{share_pictures::ShareThumbnail, stream_surfaces::StreamSurface};
 
 #[cfg(test)]

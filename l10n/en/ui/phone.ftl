@@ -44,6 +44,22 @@ phone-connection-lost = Connection lost
 phone-coming-back-to = Trying again. You come back to { $room } by yourself.
 phone-coming-back = Trying again. There is nothing you have to do.
 
+# The page of a channel. In the empty field a message is written into.
+# $channel (String) - the name of the channel
+phone-write-in = Message { $channel }
+# Under the name of the channel while a message is written, for who talks in a
+# voice room meanwhile. Tight: about 30 letters.
+# $room (String) - the name of the voice room
+phone-in-voice = In voice: { $room }
+phone-chat-loading = The messages are on their way.
+# A channel nobody wrote in yet.
+phone-chat-empty = Nothing here yet
+phone-chat-empty-hint = Write the first message.
+# The name of the round button over the messages.
+phone-to-newest = To the newest message
+# In place of the field a message is written into.
+phone-may-not-write = You may read this channel, but not write in it.
+
 # Under "New join code".
 # $party (String) - the name of the party
 phone-code-hint = One new person can join { $party } with it, once.

@@ -93,7 +93,7 @@ Drawn when `me.room` is some, except over its controls (above). Picture and word
 |---|---|---|
 | Parties | Your parties (A0) | Party (A1), then Members (A6); Join (A4), Check the key (A5, A13) |
 | Room | Room (A2), or No room yet (A9), or Connection lost (A12) | Members (A6) |
-| Chat | the list of channels | the channel (A3) |
+| Chat | the list of channels | the channel (A3), then Members (A6) |
 | You | You (A8) | Name and picture, Voice and audio (A15), Keys (A14), the other settings pages |
 
 Join and Check the key take the whole window: no tabs and no strip (a voice room goes on; its strip is back with the page
@@ -274,17 +274,23 @@ Touch has no hover. Every press target is at least 44 x 44; where the drawn part
 each page, whether the keyboard is up. Everything else is `ShellState`.
 
 **Tab and view stay in step.** Existing rules ask what the window shows: `switcher.view` and `center` decide which
-stream is fetched, which pictures are loaded, when the level of the microphone is measured, and what `layers()` lists.
-So one module (`phone/places.rs`) owns the table below, and no page sends these commands on its own:
+stream is fetched, which pictures are loaded, when the level of the microphone is measured, whether what arrives in a chat
+has been read, and what `layers()` lists. So one module (`phone/places.rs`) owns the table below, and no page sends these
+commands on its own:
 
 | The phone shows | `switcher.view` | `center` |
 |---|---|---|
-| Your parties | `Home` | — |
-| Party, Members from it | `Party(id)` | `Chat` (a party's list must not keep a stream coming) |
-| Room and its pages | `Party(id)` | `Room` |
-| Chat and its pages | `Party(id)` | `Chat` |
-| You and its pages | `Settings`, with `settings_page` | — |
+| Your parties | `Home` | `Lists` |
+| Party, Members from it | `Party(id)` | `Lists` (a party's list must not keep a stream coming) |
+| Room and its pages | `Party(id)` | `Room`; `Lists` while the user is in no room of the party |
+| Channels, Members from a channel | `Party(id)` | `Lists` |
+| A channel | `Party(id)` | `Chat` |
+| You and its pages | `Settings`, with `settings_page` | `Lists` |
 
+- `center` is `Chat` only while the page of the channel is in front. On every other page what arrives in the selected
+  channel stays unread, and its pictures are not fetched. `ShowLists` says so; the desktop never sends it. It is sent before
+  `ShowView`, and `ShowRoom` or `ShowChat` after it, so that no step passes through a view with the chat in it. Who leaves a
+  room, or gets another party to the front, gets the lists and not the chat.
 - `id` is `switcher.connected`, the party in front. `ShowRoom` is sent only when `center` is not `Room` yet: sent twice it
   closes the watched stream.
 - It works the other way too: when `switcher.view` becomes `Party(id)` without a change of tab (a party that was tapped
@@ -293,8 +299,7 @@ So one module (`phone/places.rs`) owns the table below, and no page sends these 
   tab. Only when the phone asked for it, to open the voice room the user is in, it stays on Room.
 - With no party in front, Room and Chat say that none is open. The first party that connects while one of them is shown
   fills that page: the tab stays, and Parties then has the page of that party over its root.
-- Every tap on a tab says the table again: the state may have moved by itself (who leaves a room gets the chat in the
-  middle at once), and in step nothing is sent.
+- Every tap on a tab says the table again: the state may have moved by itself, and in step nothing is sent.
 
 **A tap on a tab**: another tab is shown with its pages as they were. The chosen tab again: back to its root page; on its
 root page: scroll to the top.
