@@ -51,6 +51,11 @@ notify-mentioned-two = You were mentioned in { $first } and { $second }
 # $count (Number) - how many channels besides, 2 or more
 notify-mentioned-more = You were mentioned in { $channel } and { $count } other channels
 
+# The user's own stream lags for its viewers, because something else on
+# this computer leaves too little for it. What is shared is not always a
+# game.
+notify-share-behind = Your computer can't keep up, so your stream lags. In a game, lower the graphics or limit the frame rate.
+
 # In place of a name that is not known, in the messages above.
 notify-someone = Someone
 # In place of the name of a text channel that is not known.

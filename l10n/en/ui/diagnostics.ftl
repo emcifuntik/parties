@@ -370,6 +370,7 @@ share-limit-roles-height = Your roles allow { $allowed }p; what you share is { $
 
 share-no-limit = no limit
 share-limit-on-hold = On hold: the server refused its frames
+share-limit-behind = This computer: it is too busy, and pictures wait too long before they are sent
 share-limit-still = What you share stands still: there is nothing new to send
 share-limit-no-encoder = The encoder: none could be made on this device
 
@@ -398,6 +399,14 @@ share-limit-none = Nothing holds this share back
 stream-starting = Starting
 
 # Under the user's own stream, while it is sent with less than was asked.
+# Something else on this computer, often a game, leaves too little of its
+# graphics card or processor for the stream.
+share-note-behind = Your computer can't keep up: viewers see this lag
+
+# The same as a short notice, when it begins: three lines of 44 characters
+# at most. What is shared is not always a game.
+share-behind = Your computer can't keep up, so your stream lags. In a game, lower the graphics or limit the frame rate.
+
 # $bitrate (String) - "8.0 Mbps"
 # $fps (Number) - pictures a second
 share-note-both = Sent at up to { $bitrate } and { $fps } fps: the server refused more

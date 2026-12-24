@@ -811,6 +811,64 @@ for 100 ms and a keyframe is owed (a viewer came, a frame was lost, a hold
 ended) or the pacer had dropped it: viewers are left with the last picture
 captured. One request gives one frame.
 
+**A computer that does not keep up.** A game that takes the whole graphics
+card leaves too little for the capture, the scaler and the encoder. The
+viewers of one such share saw 7 to 20 of its 60 frames a second, up to
+8.5 s late, for 10 to 60 seconds at a time; nothing was lost on the way,
+and between the bursts an encode took under 5 ms. The one who shares sees
+nothing of it, so the client says it.
+
+The pipeline measures the time from the capture of a frame to its hand-over
+to the transport (`parties_video::handover`: the mean and the longest of
+the last second, and how many frames took over 2 s). The network is not in
+it: the transport takes a frame without waiting, and a frame the controller
+does not admit is never encoded. Neither is what a frame inside the encoder
+waits for the source. An encoder may hold frames and give each only with a
+later one, and by their code AMF and Media Foundation do so after a hitch:
+the access units that came late, several at once, are in a queue of 8
+(`parties_encdec::limits::MAX_QUEUED_OUTPUTS`), and each call puts one in
+and takes one out until the encoder is made anew. A frame then comes out
+with the seventh after it (AMF), or with the eighth, because Media
+Foundation's encoder does not wait for the frame it was just given. At 15
+frames a second that is half a second on an idle computer, and in front of
+a window that stands still it is until the window moves again. So the time
+the encode thread had nothing to do is left out of the time of a frame
+inside, up to the eighth frame after it and whenever the source gave
+nothing for more than 100 ms; with it go the encodes in between that were
+done before the next frame came. These count: the frame's own encode and
+the one it comes out with, an encode the next frame had to wait for, and
+what a frame waited until the last call that gave nothing, because no frame
+was ready then: that is an encoder slower than its source. A frame that is
+kept while more than eight follow is late, also from an encoder that
+answers every call at once. (The queue itself still delays the picture of
+such a share by up to seven or eight frames; that is not taken care of
+here.) One thing cannot be told apart: on AMF, with a source of about 12 to
+20 frames a second in a share set to 60, a lag of a few frame intervals
+that stays steady looks the same as an idle encoder with such a backlog.
+
+`parties_core::video::falling_behind` decides, from those times and the
+frames dropped by reason, a second at a time:
+
+| | Value | Why |
+|---|---|---|
+| A second is behind | 20 % of the frames the pacer let through were superseded, or they took over 100 ms on average, or frames went into the encoder and none came out | A healthy share loses next to none, and its encode takes a few milliseconds. Under 20 frames a second the limit is two frame intervals: the pacer may hold a frame for one of them |
+| It is not judged | For a camera; while admission holds frames back, frames are not delivered, or the controller is under its ceiling; while the server refuses frames; without an encoder and 3 s from each new one; under 10 frames a second from the source where more than twice as many were asked for; for 3 s after the computer slept, when frames from before come out | Something else explains it, or there is nothing to be late |
+| The share falls behind | 5 of the last 8 seconds, or one frame that took over 2 s | A hitch is not told; such a frame is one long hitch for viewers |
+| It is over | 10 seconds in a row that were not behind | Bursts come one after the other |
+| The user is told | Once in 10 minutes for each share | It comes and goes for as long as the game runs |
+
+The thread that encodes publishes the statistics, so an encoder whose call
+does not return leaves the last ones standing. (Media Foundation's returns
+without a frame after a frame interval; the statistics go on then, and say
+that nothing came out.) Statistics that come late count for all the seconds
+they cover. While none come nothing is forgiven, and after 5 s of it, when
+the source moved and nothing else held the share before, the share has
+fallen behind. The state is in the row of the share (`Share::keeping_up`);
+where it is told is in section 6.4 (the line under the stream, the card, the
+notice) and in section 7 (the notification). The share is not lowered by
+itself. A card so busy that the source gives almost no pictures is not told
+from a window that stands still.
+
 **Stream audio.** The sound of a shared screen or window is a second track
 of the share (`ScreenAudio`, linked to the screen's; [03](03-protocol-v2.md)
 section 6.2). The platform's capture hands interleaved stereo at 48 kHz to
@@ -1464,9 +1522,14 @@ settings change, one for every encoder made (backend, codec, size, captured
 size, where it is scaled, bitrate) and for every step of the encoder's
 bitrate (from, to, ceiling, queue, acknowledged), and every ten seconds a
 line "share" with the frames at each stage (delivered, paced, submitted,
-encoded, sent, dropped), the rates, the five bitrates and the rhythm of
-the source (the table above); and per watched
-stream a line "watched stream" every ten seconds beside the decoder's own.
+encoded, sent, dropped, and of those the ones superseded, held back by
+admission and refused), the rates, the five bitrates, the rhythm of the
+source (the table above), and the time from capture to hand-over less the
+wait for the source (`handover_ms` over the ten seconds, `handover_ms_max`
+of the last one, `handover_stalls`: the frames of over 2 s since the start)
+with whether the share is `behind`. A line of its own says when a share
+falls behind and when it keeps up again (section 5.1). Per watched stream a
+line "watched stream" comes every ten seconds beside the decoder's own.
 A height that is no limit is written `none`.
 
 ### 5.3 Codec choice
@@ -3071,7 +3134,14 @@ has four parts, three of them pure:
   Or the picture is higher than the roles allow and is scaled down
   before it is sent (section 5.2.1): "Sent at 1080p: the limit of your
   roles"; the engine says so from the size that was captured and the
-  size that is encoded (`Share::height_held_by_roles`). A camera is
+  size that is encoded (`Share::height_held_by_roles`). Before all of
+  them comes a computer that does not keep up (section 5.1): "Your
+  computer can't keep up: viewers see this lag", for as long as it lasts.
+  A stream that lags is worse for viewers than a smaller one, only the
+  user can end it, and it passes, which leaves the line to the others
+  again. When it begins, a notice in the window says what helps: "Your
+  computer can't keep up, so your stream lags. In a game, lower the
+  graphics or limit the frame rate.". A camera is
   asked for a format under the roles' height in the first place, so
   nothing is scaled and nothing is said for it. A sample of the
   statistics that changes what the line is made from starts a turn
@@ -3089,6 +3159,7 @@ has four parts, three of them pure:
   | What holds | When | The line |
   |---|---|---|
   | The server, now | Its frames are refused and the share waits | "On hold: the server refused its frames" |
+  | The computer | The share has fallen behind (section 5.1): judged over seconds, so it is said through a second that was good, and before the source, which a busy card slows too | "This computer: it is too busy, and pictures wait too long before they are sent" |
   | The source stands | A screen or a window moved for under a tenth of the last second | "What you share stands still: there is nothing new to send" |
   | The source moves part of the time | Under nine tenths of the frame rate goes on, and while the screen or the window moved the share had its rate | "What you share stood still for 30 % of the last second: 60 fps while it moves" |
   | The source is slow | It delivers under nine tenths of the frame rate | "The source: what you share changes only 30 times a second; you asked for 60 fps"; for a camera, which gives pictures all the time and has the yellow dot for it, "The source: your camera gives only 30 pictures a second; you asked for 60 fps" |
@@ -3821,7 +3892,9 @@ implementations. What the table leaves open and the shell settles:
   that is open only while a cue sounds, until the engine's audio plays
   them. A notification is shown for someone joining the user's room, for
   a stream going live and for a message that mentions the user, when its
-  switch is on and the window is not in front. A mention is read from the
+  switch is on and the window is not in front. One for the user's own
+  share that falls behind (section 5.1) has no switch of its own: it is
+  shown while any of the three is on, and has no cue. A mention is read from the
   unread markers of the engine: a channel whose count of unread mentions
   rose while the session stayed signed in. The notification names the
   channel and not the author, which the marker does not say; it has no
