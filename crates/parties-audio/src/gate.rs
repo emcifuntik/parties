@@ -1,8 +1,10 @@
-//! The gate: voice activity by level, with a sensitivity and a hold.
+//! The gate: voice activity by level and by the verdict of the noise
+//! suppressor, with a sensitivity and a hold.
 //!
 //! The gate looks at one 10 ms block after noise suppression. A block at or
-//! above the threshold opens the gate and arms the hold; a quieter block
-//! keeps the gate open while the hold lasts, 30 blocks or 300 ms; after
+//! above the threshold that is speech opens the gate and arms the hold; while
+//! the suppressor gives no verdict every such block counts as speech. Any other
+//! block keeps the gate open while the hold lasts, 30 blocks or 300 ms; after
 //! that the gate is closed until a block reaches the threshold again.
 //!
 //! The threshold is a position on the input meter
@@ -11,11 +13,12 @@
 
 use crate::constants::perceptual_to_rms;
 
-/// How many 10 ms blocks the gate stays open after the level fell below the
-/// threshold: 300 ms.
+/// How many 10 ms blocks the gate stays open after the last loud block
+/// of speech: 300 ms.
 pub const VAD_HOLD_FRAMES: u32 = 30;
 
-/// The threshold of a new client, as a meter position: -34.2 dB.
+/// The threshold of a new gate, as a meter position: -34.2 dB. A client sets
+/// the one of its settings (`parties_store`), -54 dB when nobody changed it.
 pub const DEFAULT_VAD_THRESHOLD: f32 = 0.43;
 
 /// What the gate decided for one block.
@@ -90,15 +93,22 @@ impl VoiceGate {
         self.threshold
     }
 
-    /// Decides for a block with this root mean square.
-    pub fn decide(&mut self, rms: f32) -> GateDecision {
+    /// Whether a block with this root mean square reaches the threshold.
+    #[must_use]
+    pub fn is_loud(&self, rms: f32) -> bool {
+        rms >= perceptual_to_rms(self.threshold)
+    }
+
+    /// Decides for a block with this root mean square. `speech` is what the
+    /// noise suppressor said of it, or `None` when it said nothing: the
+    /// level alone decides then.
+    pub fn decide(&mut self, rms: f32, speech: Option<bool>) -> GateDecision {
         if !self.enabled {
             return GateDecision::Open {
                 hold_expired: false,
             };
         }
-        let threshold = perceptual_to_rms(self.threshold);
-        if rms >= threshold {
+        if self.is_loud(rms) && speech.unwrap_or(true) {
             self.hold_frames = VAD_HOLD_FRAMES;
             GateDecision::Open {
                 hold_expired: false,
@@ -138,48 +148,63 @@ mod tests {
     fn a_quiet_microphone_never_opens_the_gate() {
         let mut gate = VoiceGate::new();
         for _ in 0..100 {
-            assert_eq!(gate.decide(QUIET), GateDecision::Closed);
+            assert_eq!(gate.decide(QUIET, None), GateDecision::Closed);
         }
     }
 
     #[test]
     fn the_gate_holds_for_thirty_blocks_after_the_last_loud_one() {
         let mut gate = VoiceGate::new();
-        assert!(gate.decide(LOUD).is_open());
+        assert!(gate.decide(LOUD, None).is_open());
         for block in 1..=VAD_HOLD_FRAMES {
             assert_eq!(
-                gate.decide(QUIET),
+                gate.decide(QUIET, None),
                 GateDecision::Open {
                     hold_expired: block == VAD_HOLD_FRAMES
                 },
                 "block {block} of the hold"
             );
         }
-        assert_eq!(gate.decide(QUIET), GateDecision::Closed);
-        assert_eq!(gate.decide(QUIET), GateDecision::Closed);
+        assert_eq!(gate.decide(QUIET, None), GateDecision::Closed);
+        assert_eq!(gate.decide(QUIET, None), GateDecision::Closed);
     }
 
     #[test]
     fn a_loud_block_rearms_the_hold() {
         let mut gate = VoiceGate::new();
-        gate.decide(LOUD);
+        gate.decide(LOUD, None);
         for _ in 0..VAD_HOLD_FRAMES - 1 {
-            assert!(gate.decide(QUIET).is_open());
+            assert!(gate.decide(QUIET, None).is_open());
         }
-        assert!(gate.decide(LOUD).is_open());
+        assert!(gate.decide(LOUD, None).is_open());
         for _ in 0..VAD_HOLD_FRAMES {
-            assert!(gate.decide(QUIET).is_open());
+            assert!(gate.decide(QUIET, None).is_open());
         }
-        assert_eq!(gate.decide(QUIET), GateDecision::Closed);
+        assert_eq!(gate.decide(QUIET, None), GateDecision::Closed);
     }
 
     #[test]
     fn a_block_exactly_at_the_threshold_opens_the_gate() {
         let mut gate = VoiceGate::new();
         let threshold = perceptual_to_rms(gate.threshold());
-        assert!(gate.decide(threshold).is_open());
+        assert!(gate.decide(threshold, None).is_open());
         let mut gate = VoiceGate::new();
-        assert_eq!(gate.decide(threshold * 0.999), GateDecision::Closed);
+        assert_eq!(gate.decide(threshold * 0.999, None), GateDecision::Closed);
+    }
+
+    #[test]
+    fn a_loud_block_that_is_not_speech_does_not_open_the_gate_or_hold_it() {
+        let mut gate = VoiceGate::new();
+        for _ in 0..100 {
+            assert_eq!(gate.decide(LOUD, Some(false)), GateDecision::Closed);
+        }
+        assert!(gate.decide(LOUD, Some(true)).is_open());
+        for _ in 0..VAD_HOLD_FRAMES {
+            assert!(gate.decide(LOUD, Some(false)).is_open());
+        }
+        assert_eq!(gate.decide(LOUD, Some(false)), GateDecision::Closed);
+        // Speech below the threshold is not enough either.
+        assert_eq!(gate.decide(QUIET, Some(true)), GateDecision::Closed);
     }
 
     #[test]
@@ -188,7 +213,7 @@ mod tests {
         gate.set_enabled(false);
         for _ in 0..100 {
             assert_eq!(
-                gate.decide(0.0),
+                gate.decide(0.0, None),
                 GateDecision::Open {
                     hold_expired: false
                 }
@@ -200,21 +225,21 @@ mod tests {
     fn a_threshold_of_zero_is_always_open_and_bad_values_are_refused() {
         let mut gate = VoiceGate::new();
         gate.set_threshold(0.0);
-        assert!(gate.decide(0.0).is_open());
+        assert!(gate.decide(0.0, None).is_open());
         gate.set_threshold(f32::NAN);
         assert_eq!(gate.threshold(), 0.0);
         gate.set_threshold(7.0);
         assert_eq!(gate.threshold(), 1.0);
         // A level that is not a number never opens the gate.
         gate.reset();
-        assert_eq!(gate.decide(f32::NAN), GateDecision::Closed);
+        assert_eq!(gate.decide(f32::NAN, None), GateDecision::Closed);
     }
 
     #[test]
     fn reset_drops_the_hold() {
         let mut gate = VoiceGate::new();
-        gate.decide(LOUD);
+        gate.decide(LOUD, None);
         gate.reset();
-        assert_eq!(gate.decide(QUIET), GateDecision::Closed);
+        assert_eq!(gate.decide(QUIET, None), GateDecision::Closed);
     }
 }
