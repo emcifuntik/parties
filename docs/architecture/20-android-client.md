@@ -3,7 +3,7 @@
 > Status: plan, 2026-12-23. The owner asked for the client (D-45); everything else here is proposed.
 > **Steps 1 to 3 are done, in an emulator** ([spike 003](../spikes/003-lurq-on-android.md),
 > [spike 010](../spikes/010-android-connection.md)). No phone was tried. The client is `apps/parties-android`. It joined a party and
-> chatted in the layout of the desktop; since step 6 it has the phone layout, whose first run, joining and chat are still empty pages.
+> chatted in the layout of the desktop; since step 6 it has the phone layout, whose first run and joining are still empty pages.
 > **Step 4, voice, works in the emulator** ([spike 011](../spikes/011-android-voice.md)) and is not done: the echo,
 > the earpiece and headsets need a phone. **Step 5, voice in the background, works in the emulator**
 > ([spike 012](../spikes/012-android-voice-in-the-background.md)); an hour of it needs a phone.
@@ -173,8 +173,13 @@ Tested on Windows without a window (`crates/parties-ui/tests/phone_window.rs`) a
   at it* is the focus and not `onResume`: beside another application both are resumed, and the window stays so under the
   notifications pulled down over it; a question for a permission takes the focus too. Without the focus no message is marked as read.
 - **The size of text chosen in the system is not followed yet** (run): the shared layout has one size for each role.
-- **What the phone cannot do is not offered.** The layout has no control for the camera, for sharing the screen or for choosing a file. It
-  shows what is only of use once copied, a join code and the address of a party, where `copies_texts` says so, and here it says no.
+- **What the phone cannot do is not offered**, with one exception. The layout has no control for the camera or for sharing the screen. It
+  shows what is only of use once copied, a join code, the address of a party and "Copy text" of a message, where `copies_texts` says so, and
+  here it says no. The exception is the paper clip of the chat: it is shown and does nothing until files can be chosen (step 8).
+- **The chat with the software keyboard** (run in the emulator of Android 16, 2026-12-24): the field stands above the keyboard, with tabs and
+  strip away, upright and turned; the last message stays in view; Return makes a line; a drag over the messages and Back put the keyboard
+  away and keep the draft. Whoever reads further up stays there when messages arrive. Read, written, answered and reacted to; **not
+  tried: images and two fingers on them, editing and deleting, a chat of thousands of messages, a phone.**
 
 ### Voice
 
@@ -316,7 +321,7 @@ Each ends in something to look at, and a step starts when the one before was sho
 | 3 | **Done 2026-12-23 in the emulator, not on a phone. A connection.** Keystore, data directory, engine; joins a party on a test server, signs in again after both sides were killed | The server's log; [spike 010](../spikes/010-android-connection.md) | — |
 | 4 | **Works in the emulator, 2026-12-23; not done before a phone was tried. Voice** on AAudio with the system's echo cancellation, loudspeaker, earpiece and headset | Two people hear each other; the echo is judged by ear | A phone |
 | 5 | **Works in the emulator, 2026-12-23; not done before an hour on a phone. Voice in the background**: the service, a locked screen, a phone call in between, Wi-Fi to mobile data, the window closed and opened again | An hour without a drop, from the log | Time with the phone |
-| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before chat, the first run and "You" are there and the keyboard was tried. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
+| 6 | **Works in the emulator, 2026-12-23, for the pages that are built; not done before the first run and "You" are there. The phone layout** of the iOS work on Android: back, insets, sizes (section 4) | Pictures at three sizes | — |
 | 7 | **Works in the emulator with pictures through memory, 2026-12-24; not done before half an hour on a phone. Watching** with MediaCodec, first through memory, then without a copy | A stream from a computer, with frame rate and temperature after 30 minutes | A phone |
 | 8 | **Being a good application**: files and photos, clipboard, links, notifications in a call | A checklist gone through on the phone | — |
 | 9 | **A package for people**: signing, the workflow, the way of updates | An APK that a stranger can install | The answers of section 8, the signing key |
