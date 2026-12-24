@@ -3,7 +3,8 @@
 The plan for Phase 6 of [10](10-migration-plan.md): what is there, what is missing, and steps that can each be shown.
 Written on 2026-12-23 from the code and from documentation. Later that day the engine was built for iOS and a first
 window ran in the simulator ([spike 007](../spikes/007-ios-first-window.md)), and then the engine with a connection to
-a server ([spike 008](../spikes/008-ios-connection.md)); nothing ran on an iPhone yet. "Seen" is
+a server ([spike 008](../spikes/008-ios-connection.md)). The application itself, `apps/parties-ios`, is written since
+2026-12-24 and builds; **it has not been started anywhere**, and nothing ran on an iPhone yet. "Seen" is
 from our code or from the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "tried" is
 from the spikes, "assumed" is none of them.
 
@@ -23,7 +24,7 @@ does is a `Command`.
 | `parties-audio` | A backend of our own on the voice-processing unit, with the audio session (`device::ios`, since 2026-12-24; section 2). `cpal` is not used: its iOS host is on the RemoteIO unit, without echo cancellation, and leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are those of macOS. Builds for the simulator and for the device; its rules are tested on computers with a unit and a session that are not real. **Nothing of it has run on iOS** |
 | `parties-store` | SQLite is bundled. The keystore is the Keychain, through the store `protected` of the crate we use on macOS: the only one for iOS, and it needs a signed application (read, its documentation). An entry is written with the access "after first unlock, this device only" (seen), because with the default a reconnect behind a locked screen may not sign in (assumed). A probe kept the identity this way in the simulator (tried); the keystore of `parties-store` itself has not run on iOS yet |
 | `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen). Builds for the simulator, and its text is drawn (tried) |
-| `parties-desktop` | The composition (engine, database, feed of the window) is in the desktop application and cannot be used by a phone (seen). The rules for cues, notifications and links from outside are in `parties-shell` since 2026-12-24, for every client, and the composition of a phone is in `parties-phone` (section 2); nothing of either ran on iOS yet |
+| `parties-desktop` | The composition (engine, database, feed of the window) is in the desktop application and cannot be used by a phone (seen). The rules for cues, notifications and links from outside are in `parties-shell` since 2026-12-24, for every client, and the composition of a phone is in `parties-phone` (section 2), which `parties-ios` uses; nothing of either ran on iOS yet |
 | C code | libopus through CMake, SQLite, OpenH264, `ring`. All of it builds with Xcode's SDK (tried) |
 
 ### lurq 0.85.0
@@ -36,9 +37,9 @@ does is a `Command`.
 | Sheets, tabs, stacked pages, swiped rows, pull to refresh | Components of lurq |
 | Files and photos | The system's document picker and photo picker |
 | A phone on a desktop | `App::emulate` gives a window the size and safe area of a phone, and the mouse as fingers: the phone layout can be built and tested on Windows |
-| Copying a text | `copy_to_clipboard` goes through `arboard`, which has no iOS and takes it for a Linux with X11. It is expected to compile and to fail when used. Copy and paste inside text inputs use the system's own pasteboard |
+| Copying a text | `copy_to_clipboard` goes through `arboard`, which has no iOS and takes it for a Linux with X11. It is expected to compile and to fail when used. Copy and paste inside text inputs use the system's own pasteboard, and so does our clipboard (section 2) |
 | Screen readers | Nothing for VoiceOver was found. The macOS part names `NSAccessibility`, the iOS part does not |
-| Building | The renderer's texture is not `Send`, which stopped the build on macOS; the same line is under `target_os = "ios"`. `packaging/macos/patch-lurq.sh` mends both. `wgpu-hal` 31.0.1 ends the program in the simulator unless one line of it is changed (tried) |
+| Building | The renderer's texture is not `Send`, which stopped the build on macOS; the same line is under `target_os = "ios"`. `packaging/macos/patch-lurq.sh` mends both. `wgpu-hal` 31.0.1 ends the program in the simulator unless one line of it is changed (tried); `packaging/macos/patch-wgpu-hal.sh` changes it, for the simulator alone |
 | Systems | Its README supports "the latest release" of iOS only |
 
 ### The Mac
@@ -55,18 +56,64 @@ reading for the check of the debug symbols, nothing else is taken over.
 
 ```text
 apps/parties-ios/
-  src/            the static library: the C entry, the services of iOS
-  host/           the Xcode project: main.swift, Info.plist, assets, the bridge to CallKit
+  src/            the program: its rules, which every system builds and tests
+  src/ios/        what calls the system, and the start and the end; for iOS alone
+  res/            Info.plist, the privacy manifest, the icon and the colour of the launch screen
+  bundle.sh       puts a built program and these together into Parties.app
 crates/parties-audio/src/device/ios/    a backend on the voice-processing unit, with the audio session
 crates/parties-ui/src/components/phone/    the phone layout, for both phones
 ```
 
-- **The host is thin, and it does not own the application's life cycle.** lurq starts UIKit itself, so `main.swift`
-  hands the library its callbacks and calls one function that does not return. [02](02-target-architecture.md)
-  section 8 says so too, since the first trial showed that this works.
+- **No Swift and no Xcode project.** lurq starts UIKit from a plain Rust `main`, as the first trial showed, and owns the
+  life cycle: a program in another language would have nothing to do. The bundle is a folder with a few files, made by a
+  script as on macOS. `parties-ios` is a member of the main workspace, because it uses the same lurq; on another system
+  its program says that it is for iOS and ends.
+- **The oldest iOS is 26, and the application is for iPhones alone.** It turns with the phone, but not upside down: on its
+  side a watched stream fills it, which is the layout's doing (`components/phone/turning.rs`), as on Android.
+- **The start**: the data directory, the keychain, the client of `parties-phone`, the window. Where one of them fails the
+  window says one sentence (`run_message` of `parties-ui`), and the log says which.
+- **The data** is in `Library/Application Support/Parties` and is kept out of the backups of the phone. The keys are in the
+  keychain for this device only, so a backup restored on another phone would bring a database that names keys which are
+  not there. Android does the same.
+- **Who looks**: the window is seen from "foreground" to "background" and attended only while "active". lurq tells these,
+  and `StartOptions::on_app_state` hands them on, for every system that has them.
+- **The end.** `UIApplicationMain` never returns, so nothing can come after the window. If iOS ends the application while it
+  runs, it says so (`UIApplicationWillTerminateNotification`) and gives about five seconds (read, Apple's reference of
+  `applicationWillTerminate`): the client leaves the room and closes its sessions and the database within three, on the
+  main thread, for the process ends when that returns. An application that was suspended is ended without a word. Then the
+  server gives up the session after thirty seconds of silence, and the database is whole, because SQLite's log is written
+  so that it is at every moment. That the notification comes to an application with scenes, and that nothing of the stop
+  needs the main thread, is assumed.
+- **A secret in the window.** iOS takes a picture of an application that leaves the screen, for the list of the
+  applications. While a recovery phrase or a join code is shown, a view in the dark colour of the window lies over it
+  from "inactive" until "active". It hears of that from UIKit itself and not from lurq, which tells it a turn of the loop
+  later. **iOS lets no application forbid a screenshot or a recording of the screen**, so on an iPhone, unlike on Android,
+  the user can take a picture of their phrase, and so can a program that mirrors the screen.
+- **The keyboard and a secret.** The fields of the recovery phrase and of the join code ask for the keyboards for addresses
+  (`KeyboardKind::Email`, `Url`) and name no content. For these lurq turns off capitals, corrections and the check of
+  spelling (seen, `ios_text.rs`). It has nothing to forbid a keyboard of another maker, which may learn what is typed, and
+  iOS allows that only to an application with a delegate of its own; only a field that hides its text keeps them out.
+- **The clipboard** is the general pasteboard of iOS, read when the user pastes in our own menus and pages. The menu iOS
+  shows over a text field, and Cmd+C and Cmd+V, are lurq's text view, which uses the same pasteboard without asking us:
+  the two agree in what they hold. They differ in the length of a paste, which only ours cuts at 32,768 characters.
+- **The screen** stays lit while a stream is watched. While one fills the phone, the status bar and the bar at the bottom
+  go. Neither winit nor lurq hands that on, so the application replaces the two answers of winit's view controller, in the
+  way lurq replaces its answer about the ways the phone may be turned.
+- **The log** goes to the standard error of the program. iOS keeps that for nobody: it is read from a Mac that started the
+  application (`xcrun simctl launch --console`, `xcrun devicectl device process launch --console`).
+- **The bundle.** `bundle.sh simulator|device PROGRAM FOLDER` checks for what the program was built, writes the version of
+  the workspace into the `Info.plist`, puts the texts of the permissions beside it for each language
+  (`l10n/<language>/ios-permissions.ftl`, [16](16-translation.md)), compiles the icon and the colour of the launch screen,
+  and checks what came out. It signs with no identity. The simulator reads the entitlements from a section of the program
+  ([spike 008](../spikes/008-ios-connection.md)), which the build puts there for the simulator alone. The identifier is
+  `app.parties.client`, as Android's, and stands in `res/Info.plist` and nowhere else. The privacy manifest gives
+  Apple's reasons for two kinds of calls the program links: times of files, and the clock that runs since the start of
+  the phone. SQLite also asks for the kind of a file system, which Apple counts as a question about free space; none of
+  its reasons for that is true for us, so none is given, and App Store Connect may object (step 10).
 - **The audio session belongs to `parties-audio`**, behind the seam `CallAudio` that Android has too: category, mode,
-  routes, interruptions, a restart of the media services. The application makes an `IosBackend` and is told nothing.
-  It is asked in this order: the permission (only for a microphone), the category, the activation, the route, the
+  routes, interruptions, a restart of the media services. The application makes an `IosBackend` and is told nothing;
+  it only says when it comes to the front (`Front`), so that a microphone which was refused behind a locked screen is
+  tried within a second and not after its thirty. The session is asked in this order: the permission (only for a microphone), the category, the activation, the route, the
   unit. CallKit activates the session itself; that is not built, and the backend will have to leave it to CallKit then.
 - **One unit for both directions.** The seam `AudioBackend` opens capture and playback apart; the voice-processing unit
   is one unit with both. The backend shares it between the two streams. Its input is on only while a microphone is
@@ -77,9 +124,9 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   for the sound every ten seconds, and a unit that calls nobody for three seconds is given up whatever it says.
 - **A try must not harm what works**, nor go on for ever without a word (`device::ios::patience`). A microphone that is
   refused while the speakers run would stop them twice for each try, so it is tried again after thirty seconds, or when
-  an interruption ends or the devices change. The window says meanwhile that the microphone is off, until it is back.
-  After three units in a row that call nobody the next one waits thirty seconds too, and the window says that the
-  sound is paused.
+  an interruption ends, the devices change or the application comes to the front. The window says meanwhile that the
+  microphone is off, until it is back. After three units in a row that call nobody the next one waits thirty seconds too,
+  and the window says that the sound is paused.
 - **What hangs is left behind**: the thread of the devices waits a quarter of a second for a callback, and then never
   touches that unit again. The next stream makes a new one, and the log counts those that were left. After three the
   backend makes no other and lists no devices, which the window says, until the media services start anew.
@@ -92,7 +139,7 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
 - **What the phones share.** The layout knows neither iOS nor Android: it asks for the safe area, for "back", and for
   what the platform can do. What every client needs, a desktop too, is in `parties-shell`: when a change in a party is a
   notification, links from outside, and names of files. What only a phone needs is in `parties-phone`
-  ([02](02-target-architecture.md) section 3), which `parties-android` uses and `parties-ios` is to use. **Nothing of it
+  ([02](02-target-architecture.md) section 3), which `parties-android` and `parties-ios` use. **Nothing of it
   has run on iOS.** It has:
   - `client`: the engine, the client database and the window's feed put together, started and stopped. The application
     hands in its version, how long the client may take to stop, the keystore, the sound and the video;
@@ -104,6 +151,9 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
     ends. How a file is chosen is each application's own: Android's rules for it are in `parties-android`;
   - `clipboard`, `links`, `zone`: texts, `parties://` links on their way into the window, the time zone;
   - the texts of the notifications, `l10n/en/phone.ftl` ([16](16-translation.md)).
+
+  Of these `parties-ios` leaves out `notices` and `files` until step 8: the window then offers no settings for
+  notifications. Its display for the call does nothing yet; it will be CallKit's.
 
 ## 3. What a phone cannot do as a computer does
 
@@ -122,7 +172,7 @@ Each ends in something to look at. A step starts when the one before was shown.
 
 | # | Step | Shown by | Needs from the owner |
 |---|---|---|---|
-| 1 | **First window.** The library, the Xcode project, a lurq window with our theme and fixtures | A picture from the simulator, taken without its window; a report in `docs/spikes/` | Rust's iOS targets on the Mac, and leave to start a simulator. **Shown on 2026-12-23 with a probe; the library and the Xcode project are still to come** |
+| 1 | **First window.** The program and its bundle, a lurq window with our theme and fixtures | A picture from the simulator, taken without its window; a report in `docs/spikes/` | Rust's iOS targets on the Mac, and leave to start a simulator. **Shown on 2026-12-23 with a probe; the program and its bundle are written since 2026-12-24, and not started** |
 | 2 | **A connection.** Keychain, data directory, engine; joins a party on a test server and lists its rooms | A picture, and the log of the server | Leave for a simulator and a test server. **Shown on 2026-12-23 with a probe; the Keychain is in `parties-store` since then, and has not run there yet** |
 | 3 | **Voice.** The voice-processing unit; first in the simulator with silent devices, then on an iPhone. The backend is written since 2026-12-24 and has not run | Two people hear each other; echo over the loudspeaker is judged by ear | An iPhone, the identifier and the profile; leave for the microphone |
 | 4 | **Voice in the background.** Locked screen, a phone call in between, headphones in and out, Wi-Fi to mobile data | An hour without a drop, from the log | Time with the phone |
@@ -160,6 +210,7 @@ From the review guidelines, read on 2026-12-23:
 | 5 | Messages while the application is closed | Not in version one: it takes a relay run by the project, for Android too |
 | 6 | Reporting and blocking | Start early, for all clients at once |
 | 7 | Where the phone screens are drawn, and which direction | Answered on 2026-12-23: in Mazok; tabs |
+| 8 | The identifier of the application. 1.x had another one on iOS (`com.parties.ios`), so for iOS and the App Store 2.0 is a new application and no update of it. To be settled before step 10 | `app.parties.client`, as on Android: 2.0 starts anew |
 
 Answers are in [12](12-decisions.md) as D-43.
 
@@ -172,6 +223,7 @@ Answers are in [12](12-decisions.md) as D-43.
 | The backend for the sound was written from Apple's headers and guides. Assumed, and to be tried in step 3: the unit plays with its input off and does not make iOS ask; the order of the loudspeaker, the preferred microphone and the category moves the sound between loudspeaker, earpiece and headset; the notification of an interruption, deprecated in iOS 27, still comes; asking for the sound during a telephone call is refused and disturbs nothing; the list of the inputs stays the same when only the route changes, and a device that goes is missing there by the poll after its notification; a car lists its microphone among the inputs; three seconds are enough for a unit to call for the first time; a new unit works beside one that hangs (`kAudioUnitErr_MultipleVoiceProcessors` says that some platforms refuse it); how long the gap is when a microphone opens | Step 3 with a list of these, on a real phone |
 | When both directions keep failing and no interruption is told, the call is given up a second after the last try and begun again by the next (`CALL_LINGER` in `call/live.rs`). Each begin and end may stop and start the music of another application (assumed) | Step 3: music plays in another application while the sound of the client is refused, for example behind a locked screen; judged by ear and from the log |
 | By the header a program may activate its session in the background only as the one that is now playing (`AVAudioSessionErrorCodeCannotInterruptOthers`). So after a telephone call behind a locked screen the sound may not come back until the user opens the application: the client tries once a second and is refused (assumed, from the header) | Step 4, with a telephone call behind a locked screen; with CallKit iOS activates the session |
-| Known gaps of the sound in rare states of the device, found in review and left open. A unit that calls nobody only while its input is on keeps the speakers silent too, though they alone would play. After a third unit that hangs, a microphone may stay off until the user joins again or chooses a device, if the media services start anew within a second. An input that falls silent while the output runs is not noticed, and the window says nothing. No test covers that a unit that worked for a while clears the count of those that stood still. After unlocking, a refused microphone may take 30 seconds to come back | Step 3 shows whether iOS ever does this, before anything is built for it; the application tells the backend when it comes to the front |
+| Known gaps of the sound in rare states of the device, found in review and left open. A unit that calls nobody only while its input is on keeps the speakers silent too, though they alone would play. After a third unit that hangs, a microphone may stay off until the user joins again or chooses a device, if the media services start anew within a second. An input that falls silent while the output runs is not noticed, and the window says nothing. No test covers that a unit that worked for a while clears the count of those that stood still. That a refused microphone comes back at once after unlocking is tested without a phone only | Step 3 shows whether iOS ever does this, before anything is built for it |
+| The application was written from headers, Apple's reference and the source of lurq and winit. Assumed, and to be tried in the simulator first: the views over a secret are in the picture iOS takes; every window of the application is found through its scenes; the replaced answers of winit's controller are asked for again when the application says so; iOS reads the clipboard for us without holding the main thread; the notification of another time zone comes after a journey; Apple's rule about backups holds for all that is in the folder; the assembly of the AV1 decoder runs on every iPhone with iOS 26; 1 MB of stack is enough for the window on the main thread | A first start of `parties-ios`, with a list of these |
 | iOS kills an application that uses too much memory or processor time in the background | The window is to draw nothing while it is not seen; whether it does on iOS is measured in step 4 |
 | A screen reader cannot use the application | Known gap of lurq on iOS. Put upstream; it is not promised for version one |

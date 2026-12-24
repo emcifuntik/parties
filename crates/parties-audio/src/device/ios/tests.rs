@@ -29,17 +29,25 @@ impl AudioBackend for PhoneBackend<Phone, Phone> {
 struct Client {
     devices: DeviceManager<PhoneBackend<Phone, Phone>>,
     phone: Phone,
+    /// Where the application says that it came to the front.
+    front: Front,
 }
 
 impl Client {
     fn new() -> Self {
         let phone = Phone::new();
+        let front = Front::default();
+        phone.world().log = SharedLog::new(front.clone());
         phone.world().needs_session = true;
         let log = phone.world().log.clone();
         let backend = PhoneBackend::new(phone.clone(), log, phone.clone());
         let mut devices = DeviceManager::new(backend);
         devices.start().expect("nothing is open yet");
-        Self { devices, phone }
+        Self {
+            devices,
+            phone,
+            front,
+        }
     }
 
     /// A client in a room: it listens and talks.
@@ -511,6 +519,19 @@ fn a_microphone_that_was_allowed_again_does_not_wait() {
     assert_eq!(client.talk(), Err(DeviceError::NotAllowed));
     client.phone.world().access = None;
     assert_eq!(client.talk(), Ok(()));
+}
+
+#[test]
+fn a_microphone_refused_behind_a_locked_screen_is_tried_as_the_application_comes_to_the_front() {
+    let mut client = Client::new();
+    assert_eq!(client.listen(&DeviceChoice::Default), Ok(()));
+    client.phone.world().refuses_input = Some(DeviceError::Interrupted);
+    assert!(client.talk().is_err());
+    client.phone.world().refuses_input = None;
+    assert!(client.talk().is_err(), "the refusal stands for its time");
+    client.front.came();
+    assert_eq!(client.talk(), Ok(()));
+    assert_eq!(client.poll(), []);
 }
 
 #[test]

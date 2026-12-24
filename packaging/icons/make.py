@@ -4,6 +4,8 @@ Make the icons of the client from the mark of the title bar:
 
     apps/parties-setup/res/parties.ico       Windows, 16 to 256 pixels
     apps/parties-release/res/AppIcon.icns    macOS, 16 to 1024 pixels
+    apps/parties-ios/res/Assets.xcassets/AppIcon.appiconset/icon.png
+                                             iOS, 1024 pixels
     apps/parties-desktop/res/tray/*.rgba     the tray of Windows and the menu bar of macOS
 
 Requirements:
@@ -26,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 ICO = ROOT / "apps/parties-setup/res/parties.ico"
 ICNS = ROOT / "apps/parties-release/res/AppIcon.icns"
+IOS = ROOT / "apps/parties-ios/res/Assets.xcassets/AppIcon.appiconset/icon.png"
 TRAY = ROOT / "apps/parties-desktop/res/tray"
 
 # `Tokens::accent` and `Tokens::on_accent` of the light Night.
@@ -64,6 +67,10 @@ ICNS_ARGB = ((b"ic04", 16), (b"ic05", 32))
 # small sides are rounded down to whole pixels, so that the edges stay sharp.
 MAC_MARGIN = 100 / 1024
 
+
+# iOS takes one picture, scales it, and rounds its corners by itself: it is
+# filled to the edges and has no opacity.
+IOS_SIDE = 1024
 
 # An icon in the tray of Windows at 100, 125, 150, 175, 200, 225, 250 and 300 %.
 TRAY_SIDES = (16, 20, 24, 28, 32, 36, 40, 48)
@@ -203,6 +210,12 @@ def icns():
     return entry(b"icns", body)
 
 
+def ios():
+    square = f'<rect width="{IOS_SIDE}" height="{IOS_SIDE}" fill="{ACCENT}"/>'
+    mark = f'<g fill="{ON_ACCENT}">{whole_mark(IOS_SIDE, 0.66)}</g>'
+    return png(rendered(IOS_SIDE, square + mark).convert("RGB"))
+
+
 def tray():
     """The pictures of the tray as rows of RGBA, which need no decoder."""
     pictures = {str(side): picture(side, own=TRAY_DRAWINGS.get(side)) for side in TRAY_SIDES}
@@ -216,6 +229,7 @@ def tray():
 if __name__ == "__main__":
     ICO.write_bytes(ico())
     ICNS.write_bytes(icns())
+    IOS.write_bytes(ios())
     TRAY.mkdir(parents=True, exist_ok=True)
     for name, image in tray().items():
         (TRAY / f"{name}.rgba").write_bytes(image.tobytes())

@@ -39,7 +39,7 @@ use lurq::{
         component::Component,
         ctx::{Ctx, Timeout},
         wgpu_render::WgpuRenderEngine,
-        window::{AppEvent, WindowHandle},
+        window::WindowHandle,
         winit_shell::WinitWindow,
     },
     core::{Locale, effect::Effect},
@@ -47,18 +47,20 @@ use lurq::{
 };
 
 pub use self::{
+    app_events::{AppState, OnAppState, OnLink},
     clipboard::Clipboard,
     edit::{EditCommand, shortcut},
     form::{Form, app, frameless},
     gpu_memory::{
         GPU_MEMORY_INTERVAL, GpuAllocations, GpuMemory, MAX_GPU_MEMORY_KINDS, OnGpuMemory,
     },
+    message::run_message,
 };
 pub use crate::components::pop_out::{HoldShape, NativeWindow};
 #[cfg(target_os = "android")]
 pub use lurq::app::winit_shell::AndroidApp;
 
-use self::gpu_memory::GpuMemoryProbe;
+use self::{app_events::AppListener, gpu_memory::GpuMemoryProbe};
 use crate::{
     PopOut, Shell, ShellModel,
     components::pop_out::{self, PopOutProps, native},
@@ -68,11 +70,13 @@ use crate::{
     theme::metrics::{WINDOW_HEIGHT, WINDOW_WIDTH},
 };
 
+mod app_events;
 mod clipboard;
 mod edit;
 mod form;
 mod gpu_memory;
 mod menu;
+mod message;
 
 /// An empty tree that renders with wgpu (Direct3D 12 on Windows).
 pub fn tree() -> Tree {
@@ -230,9 +234,6 @@ pub type OnClose = Arc<dyn Fn() -> bool + Send + Sync>;
 /// Told that the user went back from the first page.
 pub type OnBack = Arc<dyn Fn() + Send + Sync>;
 
-/// Given a link the system opens the application with.
-pub type OnLink = Arc<dyn Fn(String) + Send + Sync>;
-
 /// What a host (the platform shell) gives the main window when it starts
 /// it. The default is what [`run`] does.
 #[derive(Default)]
@@ -265,6 +266,9 @@ pub struct StartOptions {
     /// application and not an argument of a new process. The link that
     /// started the application comes this way too.
     pub on_link: Option<OnLink>,
+    /// Told on the window's thread that the application comes to the front
+    /// or leaves it, on the systems that say so: those of phones.
+    pub on_app_state: Option<OnAppState>,
     /// Called once on the window's thread, before the window opens, with
     /// what the host needs of it.
     pub on_start: Option<Box<dyn FnOnce(Host)>>,
@@ -411,7 +415,7 @@ struct HostedProps {
     on_back: Option<OnBack>,
     on_wake: Option<OnWake>,
     on_close: Option<OnClose>,
-    on_link: Option<OnLink>,
+    app_listener: AppListener,
     /// Whether the window starts hidden.
     hidden: bool,
     hold_shape: Option<HoldShape>,
@@ -462,13 +466,7 @@ impl Component for Hosted {
                 // A request that is dropped keeps the window open.
             });
         }
-        if let Some(on_link) = props.on_link {
-            window.on_app_event(move |event| {
-                if let AppEvent::OpenUrl(link) = event {
-                    on_link(link.clone());
-                }
-            });
-        }
+        props.app_listener.listen(&window);
         let wake: OnWake = {
             let timer = timer.clone();
             Arc::new(move || timer.start())
@@ -541,7 +539,10 @@ pub fn mounted(model: &ShellModel, options: &StartOptions) -> (App, Tree, Option
             on_back: options.on_back.clone(),
             on_wake: options.on_wake.clone(),
             on_close: options.on_close.clone(),
-            on_link: options.on_link.clone(),
+            app_listener: AppListener {
+                on_link: options.on_link.clone(),
+                on_state: options.on_app_state.clone(),
+            },
             hidden: options.hidden,
             hold_shape: options.hold_shape.clone(),
             host: Arc::clone(&slot),

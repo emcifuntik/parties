@@ -65,6 +65,8 @@ mod seam;
 mod session;
 mod shared;
 
+pub use events::Front;
+
 #[cfg(target_os = "ios")]
 mod av_session;
 #[cfg(target_os = "ios")]
@@ -247,20 +249,14 @@ impl core::fmt::Debug for IosBackend {
 impl IosBackend {
     /// The sound of the phone. One is enough for a program, which has one
     /// audio session. Nothing is asked of the system yet, except to tell
-    /// what happens to the session.
+    /// what happens to the session. The application says at `front` when it
+    /// comes there.
     #[must_use]
-    pub fn new() -> Self {
-        let log = SharedLog::default();
+    pub fn new(front: Front) -> Self {
+        let log = SharedLog::new(front);
         let system = av_session::AvSession::new(log.clone());
         let maker = unit::UnitFactory::new(log.clone());
         Self(PhoneBackend::new(system, log, maker))
-    }
-}
-
-#[cfg(target_os = "ios")]
-impl Default for IosBackend {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

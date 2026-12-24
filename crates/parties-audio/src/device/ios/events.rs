@@ -28,8 +28,15 @@
 //! When the process that does the sound of the phone dies, everything made
 //! with it is dead, and the session has forgotten its category. That is an
 //! interruption until the services are back.
+//!
+//! # The application
+//!
+//! That it came to the front is no notification of the session. The
+//! application says it ([`Front`]), and it counts as a change around the
+//! client: behind a locked screen the system refuses what it allows in front.
 
 use core::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -84,6 +91,22 @@ impl Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Asked(u64);
 
+/// Where the application says that it came to the front. What was refused
+/// before is tried again then and not when its wait is over.
+#[derive(Clone, Debug, Default)]
+pub struct Front(Arc<AtomicU64>);
+
+impl Front {
+    /// The application is in front from now on. Never waits.
+    pub fn came(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn times(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// What is known of the session.
 #[derive(Debug, Default)]
 pub(super) struct SessionLog {
@@ -101,6 +124,8 @@ pub(super) struct SessionLog {
     ends: u64,
     /// See [`SessionLog::resets`].
     resets: u64,
+    /// See [`SessionLog::changes`].
+    front: Front,
     /// Where the sound goes.
     pub(super) route: Route,
 }
@@ -110,6 +135,14 @@ pub(super) struct SessionLog {
 pub(super) struct SharedLog(Arc<Mutex<SessionLog>>);
 
 impl SharedLog {
+    /// The log of a program that says at `front` when it comes there.
+    pub(super) fn new(front: Front) -> Self {
+        Self(Arc::new(Mutex::new(SessionLog {
+            front,
+            ..SessionLog::default()
+        })))
+    }
+
     /// The log, for a moment. Nothing is asked of the system meanwhile.
     pub(super) fn lock(&self) -> MutexGuard<'_, SessionLog> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -169,9 +202,10 @@ impl SessionLog {
         self.resets
     }
 
-    /// How often an interruption or the media services began or ended.
-    pub(super) const fn changes(&self) -> u64 {
-        self.losses + self.ends
+    /// How often an interruption or the media services began or ended, or
+    /// the application came to the front.
+    pub(super) fn changes(&self) -> u64 {
+        self.losses + self.ends + self.front.times()
     }
 
     /// What the call is told. The system does not say here whether the

@@ -78,7 +78,7 @@ jobs:
           # Windows and Linux. Linux therefore skips the client and what
           # drives it; the fuzz targets of the server have their own step.
           - os: ubuntu-latest
-            packages: --workspace --exclude parties-ui --exclude parties-shell --exclude parties-phone --exclude parties-desktop --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
+            packages: --workspace --exclude parties-ui --exclude parties-shell --exclude parties-phone --exclude parties-desktop --exclude parties-ios --exclude parties-e2e --exclude parties-setup --exclude parties-fuzz
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:

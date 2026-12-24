@@ -7,6 +7,8 @@ packaging/server/** text eol=lf
 apps/parties-release/licences/*.txt text eol=lf
 # Run on a Mac
 packaging/macos/** text eol=lf
+apps/parties-ios/bundle.sh text eol=lf
+*.xcprivacy    text eol=lf
 # Plain pixels, for the tray
 *.rgba binary
 # The fonts of the client, and their licence texts, which are read into the notices

@@ -3799,6 +3799,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-ios"
+version = "0.0.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "parties-audio",
+ "parties-core",
+ "parties-encdec",
+ "parties-l10n",
+ "parties-l10n-build",
+ "parties-phone",
+ "parties-store",
+ "parties-ui",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "parties-l10n"
 version = "0.0.0"
 dependencies = [

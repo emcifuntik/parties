@@ -74,7 +74,7 @@ are people for it.
 | **lurq groundwork** | Prototype the gaps listed in [08](08-client-design.md) section 6.1: external-texture import on a shared device, and the iOS shell |
 | **Codec wrappers** | `parties-nvcodec` and `parties-amf` started: bindings, loaders, first encode and decode sessions |
 | **GPU interop spike** | Zero-copy import of decoder output into `wgpu` on DX12 and Metal |
-| **iOS audio spike** | Rust static library in an Xcode host: voice-processing I/O, Opus loopback, background audio |
+| **iOS audio spike** | A Rust program in a bundle: voice-processing I/O, Opus loopback, background audio |
 | **Passkey spike** | Create a passkey with the PRF extension on Windows, macOS and iOS, unlock it on a second device and over the cross-device route, and compare the derived fingerprints ([13](13-profiles-access-and-hardware-keys.md) section 7.7) |
 
 Exit: decisions D-02 and D-16 are made with evidence; lurq shows a decoder
@@ -155,7 +155,7 @@ gap; every action appears in the audit log.
 
 ### Phase 6 — iOS (L)
 
-Scope: the Xcode host, audio session, voice processing and CallKit, the
+Scope: the application, audio session, voice processing and CallKit, the
 mobile layout, video receive with the grid, camera publishing, chat and
 attachments, local notifications, the TestFlight pipeline.
 
@@ -192,7 +192,7 @@ Exit: the launch checklist in section 8.
 | `client/settings` | `parties-store` | 2 | Rewrite; nothing imported |
 | Models, `document_router`, `rml_binding`, `client/ui/*` | `parties-ui` (lurq) | 2–5 | Re-author to the redesign in `design.pen` |
 | `client/src/windows/*`, `macos/*` | `parties-video`, `parties-desktop` | 2–3 | Rewrite on OS bindings |
-| `client/src/ios/*` | `parties-ios` | 6 | Rewrite; Swift host |
+| `client/src/ios/*` | `parties-ios` | 6 | Rewrite; no Swift |
 | DX12 and Metal renderers, `video_element` | lurq renderers with texture import, `parties-ui` | 3 | Replace |
 | `encdec/*` | `parties-nvcodec`, `parties-amf`, `parties-encdec` | 0–3 | Wrappers first, then a faithful port with its tests |
 | `designer/` | Fixtures, lurq screenshots, DevTools and MCP server | 2 | Replace |

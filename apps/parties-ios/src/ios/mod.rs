@@ -1,0 +1,159 @@
+//! The application: from the start to the end that iOS gives it.
+//!
+//! lurq starts UIKit from a plain `main`, and `UIApplicationMain` never
+//! returns. So nothing can come after the window, and the running client is
+//! kept in [`CLIENT`] for whoever ends it.
+//!
+//! # The end
+//!
+//! iOS ends an application in one of two ways.
+//!
+//! - It runs, because the user is in a voice room or looks at the window, and
+//!   is closed from the list of the applications: UIKit says so before
+//!   (`UIApplicationWillTerminateNotification`), on the main thread, and the
+//!   process is gone when that returns or about five seconds later. The
+//!   client is stopped there ([`end`]), which leaves the voice room and closes
+//!   the sessions and the database, within [`APPLICATION`]'s times.
+//! - It is suspended, soon after it left the screen without a voice room.
+//!   Nothing of it runs then, and iOS ends it without a word when it needs the
+//!   memory. The server gives up the session after thirty seconds of silence,
+//!   and the database is in a state SQLite reads as whole at every moment:
+//!   what was not written yet is a write that did not happen.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use parties_audio::device::ios::{Front, IosBackend};
+use parties_core::audio::AudioHost;
+use parties_core::video::VideoHost;
+use parties_phone::call::CallNotice;
+use parties_phone::call_watch::CallDisplay;
+use parties_phone::client::{Application, Client, Displays, Services, StartError};
+use parties_phone::links::Links;
+use parties_phone::zone::Zone;
+use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
+use parties_ui::ShellModel;
+use parties_ui::window::{self, Form, StartOptions};
+
+use self::curtain::Curtain;
+use self::directory::DirectoryError;
+use self::notifications::{Notice, on_notice};
+use self::pasteboard::Pasteboard;
+use self::screen::PhoneScreen;
+use self::zone::PhoneZone;
+use crate::hosting::{Hearing, options};
+use crate::l10n::start_failed;
+
+mod curtain;
+mod directory;
+mod logging;
+mod notifications;
+mod pasteboard;
+mod screen;
+mod uikit;
+mod zone;
+
+/// This application. The main thread waits for the stop of the client while
+/// iOS waits for the main thread, about five seconds.
+const APPLICATION: Application = Application {
+    version: env!("CARGO_PKG_VERSION"),
+    stop: Duration::from_millis(2_500),
+    runtime_shutdown: Duration::from_millis(500),
+};
+
+/// The client that runs, until [`end`] takes it.
+static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+
+/// Why there is no client.
+#[derive(Debug, thiserror::Error)]
+enum Problem {
+    /// There is no directory for the data of the application.
+    #[error(transparent)]
+    Directory(#[from] DirectoryError),
+    /// The keychain could not be opened.
+    #[error("the keychain could not be opened: {0}")]
+    Keystore(#[from] KeystoreError),
+    /// The client did not start.
+    #[error(transparent)]
+    Start(#[from] StartError),
+}
+
+/// The voice room is shown nowhere outside of the window yet: that is
+/// CallKit's (`docs/architecture/18-ios-client.md` section 4, step 8). The
+/// client has to have a display for it, and this one does nothing.
+struct NoCallDisplay;
+
+impl CallDisplay for NoCallDisplay {
+    fn show(&self, _notice: Option<&CallNotice>) {}
+}
+
+/// Starts the client and opens its window. On the main thread, and it never
+/// returns.
+pub fn run() {
+    logging::init();
+    match start() {
+        Ok((model, options)) => window::run_with(model, options),
+        Err(error) => {
+            tracing::error!(%error, "the client could not start");
+            window::run_message(Form::Phone, start_failed());
+        }
+    }
+}
+
+fn start() -> Result<(ShellModel, StartOptions), Problem> {
+    let data = directory::open()?;
+    let keystore = Arc::new(OsKeystore::open(KEYSTORE_SERVICE)?);
+    let front = Front::default();
+    let sound = {
+        let front = front.clone();
+        Arc::new(move || AudioHost::devices(IosBackend::new(front.clone())))
+    };
+    let displays = Displays {
+        call: Arc::new(NoCallDisplay),
+        screen: Some(Arc::new(PhoneScreen)),
+        notices: None,
+        secrets: Some(Curtain::hung()),
+    };
+    let links = Arc::new(Links::default());
+    let zone = Arc::new(Zone::new(Arc::new(PhoneZone)));
+    let services = Services {
+        clipboard: Some(Arc::new(Pasteboard)),
+        files: None,
+        links: Arc::clone(&links),
+        zone: Some(Arc::clone(&zone)),
+    };
+    let client = Client::start(
+        APPLICATION,
+        &data,
+        keystore,
+        sound,
+        // The decoders of the phone first, and nothing to film or share yet.
+        VideoHost::patterns(),
+        displays,
+        services,
+    )?;
+    on_notice(Notice::TimeZoneChanged, {
+        let zone = Arc::clone(&zone);
+        move |_| zone::changed(&zone)
+    });
+    let hearing = Hearing {
+        links,
+        opens_links: Arc::new(client.opens_links()),
+        attention: client.attention(),
+        // A suspended application hears of a journey when it wakes, or not.
+        comes_back: Box::new(move || zone::changed(&zone)),
+        in_front: Box::new(move || front.came()),
+    };
+    let model = client.model();
+    *CLIENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(client);
+    on_notice(Notice::WillTerminate, |_| end());
+    Ok((model, options(hearing, Arc::new(Pasteboard))))
+}
+
+/// Stops the client, once. See the module documentation.
+fn end() {
+    let client = CLIENT.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(client) = client {
+        client.stop();
+    }
+}
