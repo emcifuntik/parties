@@ -23,6 +23,8 @@ pub enum Icon {
     Minus,
     ArrowClockwise,
     CaretDown,
+    CaretLeft,
+    CaretRight,
     CaretUp,
     // Window buttons.
     Minimise,
@@ -144,6 +146,8 @@ impl Icon {
             Self::Minus => regular::MINUS,
             Self::ArrowClockwise => regular::ARROW_CLOCKWISE,
             Self::CaretDown => regular::CARET_DOWN,
+            Self::CaretLeft => regular::CARET_LEFT,
+            Self::CaretRight => regular::CARET_RIGHT,
             Self::CaretUp => regular::CARET_UP,
             Self::Minimise => regular::MINUS,
             Self::Maximise => regular::SQUARE,

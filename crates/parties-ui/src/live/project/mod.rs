@@ -24,9 +24,9 @@ pub(in crate::live) use self::admin::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
 };
 pub(in crate::live) use self::chat::{
-    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, mention_rows,
-    preview_candidate, preview_files, reply_draft, selected_channel, shown_reactions, shown_text,
-    why_not_sent,
+    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, delivered_file, download_of,
+    is_picture, mention_rows, picture_beside, preview_candidate, preview_files, reply_draft,
+    selected_channel, shown_reactions, shown_text, why_not_sent,
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{

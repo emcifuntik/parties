@@ -650,7 +650,7 @@ pub(crate) struct WantedInline {
     pub sha512: Hash,
 }
 
-/// Fetches an attachment into memory, whole.
+/// Fetches an attachment into memory, whole; `received` counts its bytes.
 ///
 /// The checks are those of a download to a path: the server must announce
 /// the size and the hash of the attachment record, send exactly that many
@@ -659,11 +659,11 @@ pub(crate) struct WantedInline {
 pub(crate) async fn fetch_inline(
     connection: Connection,
     wanted: WantedInline,
+    received: &AtomicU64,
 ) -> Result<Bytes, StreamFailure> {
     let len = usize::try_from(wanted.size).map_err(|_| TransferError::Malformed)?;
     let mut held = Vec::with_capacity(len);
     let mut hasher = Sha512::new();
-    let progress = AtomicU64::new(0);
     let target = Wanted {
         attachment_id: wanted.attachment_id,
         size: wanted.size,
@@ -677,7 +677,7 @@ pub(crate) async fn fetch_inline(
         0,
         Sink::Memory(&mut held),
         &mut hasher,
-        &progress,
+        received,
     )
     .await?;
     let hash: Hash = hasher.finalize().into();

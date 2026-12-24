@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use std::sync::Arc;
 
-use parties_proto::v2::{self, client_frame::Body};
+use parties_proto::v2;
 
 use crate::beyond::{idle_text, publisher, watch_idle, witness};
 use crate::client::{Client, Sent, Video};
@@ -34,22 +34,6 @@ pub async fn run(
     let mut party = Party::new(options, 1).await?;
     let viewer = witness(&party, 1).await?;
     let (client, track) = publisher(&party, 2, v2::TrackKind::Screen).await?;
-    // More than a member may send without a role.
-    let role = client
-        .ready
-        .roles
-        .iter()
-        .find(|role| role.name == "Streamer")
-        .ok_or("no role Streamer")?
-        .id;
-    let user_id = client.ready.me.as_ref().ok_or("no member")?.user_id;
-    party
-        .owner
-        .ok(Body::AssignRole(v2::AssignRole {
-            user_id,
-            role_id: role,
-        }))
-        .await?;
     viewer.subscribe(track).await?;
     party.site.window.open();
     let sent = Sent::new(&party.site.window);

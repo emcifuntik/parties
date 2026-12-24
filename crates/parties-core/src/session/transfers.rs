@@ -968,14 +968,11 @@ impl SessionTask {
     /// drafts go with it, and a download that did not end says so.
     pub(super) fn transfers_shutdown(&mut self) {
         self.transfers.workers.abort_all();
+        self.inline_shutdown();
         self.transfers.connected = false;
         let ids: Vec<TransferId> = self.transfers.rows.keys().copied().collect();
         for id in ids {
-            let over = self
-                .transfers
-                .rows
-                .get(&id)
-                .is_none_or(|entry| entry.is_over());
+            let over = self.transfers.rows.get(&id).is_none_or(Entry::is_over);
             if !over {
                 self.transfer_fail(id, TransferError::Disconnected);
             }

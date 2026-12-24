@@ -586,8 +586,8 @@ impl Media {
                 }
             }
             while let Some(packet) = queue.pop() {
-                if !sending {
-                    // Encoded just before a gate closed.
+                if !sending || packet.outlet() != audio.outlet() {
+                    // Encoded just before a gate closed, or for another room.
                     self.stats.withheld = self.stats.withheld.saturating_add(1);
                     continue;
                 }
@@ -716,7 +716,7 @@ impl Media {
 
 #[cfg(test)]
 mod tests {
-    use core::cell::{Cell, RefCell};
+    mod sink;
 
     use parties_audio::ring::{QueueConsumer, QueueProducer};
     use parties_identity::{Host, SigningKey};
@@ -726,6 +726,7 @@ mod tests {
     use parties_store::PartyAddress;
     use parties_store::settings::VoiceSettings;
 
+    use self::sink::Sink;
     use super::*;
     use crate::audio::{AudioHost, InputMode};
     use crate::voice::queue::DATAGRAM_QUEUE_OVERHEAD;
@@ -806,34 +807,6 @@ mod tests {
         )
     }
 
-    /// A connection that takes everything and drains at once.
-    #[derive(Default)]
-    struct Sink {
-        taken: RefCell<Vec<(AudioHeader, Vec<u8>)>>,
-        count: Cell<u64>,
-        refuses: Cell<bool>,
-        /// Count only: for the test that allows no allocation.
-        counting: bool,
-    }
-
-    impl DatagramSink for Sink {
-        fn free_space(&self) -> usize {
-            // An empty queue, as the transport reports it.
-            SEND_BUFFER - DATAGRAM_QUEUE_OVERHEAD
-        }
-
-        fn send(&self, header: &AudioHeader, payload: &[u8]) -> bool {
-            if self.refuses.get() {
-                return false;
-            }
-            self.count.set(self.count.get() + 1);
-            if !self.counting {
-                self.taken.borrow_mut().push((*header, payload.to_vec()));
-            }
-            true
-        }
-    }
-
     fn sync(media: &mut Media, state: &SessionState, audio: &AudioService, owner: bool) {
         let watched = (0, core::iter::empty());
         media.sync(state, audio, || owner, true, true, watched);
@@ -877,6 +850,12 @@ mod tests {
         fn sync(&mut self) -> bool {
             sync(&mut self.media, &self.state, &self.audio, true);
             self.media.wants_track()
+        }
+
+        /// The audio worker queues a packet for whom the user speaks to now.
+        fn encode(&mut self, n: u32) {
+            let packet = encoded(n).made_for(self.audio.outlet());
+            self.encoded.push(packet).expect("room");
         }
 
         fn stats(&mut self) -> VoiceDiagnostics {
@@ -937,7 +916,7 @@ mod tests {
         let mut fixture = Fixture::new();
         let sink = Sink::default();
         for n in 0..3 {
-            fixture.encoded.push(encoded(n)).expect("room");
+            fixture.encode(n);
         }
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
         {
@@ -960,10 +939,10 @@ mod tests {
         // A datagram the transport does not take keeps its number: for the
         // receiver it is lost, and a gap says so.
         sink.refuses.set(true);
-        fixture.encoded.push(encoded(3)).expect("room");
+        fixture.encode(3);
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
         sink.refuses.set(false);
-        fixture.encoded.push(encoded(4)).expect("room");
+        fixture.encode(4);
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
         assert_eq!(
             sink.taken.borrow().last().map(|(header, _)| header.seq),
@@ -982,7 +961,7 @@ mod tests {
         let given = track(31, MY_SESSION, ME, LOBBY);
         fixture.media.published(attempt, Ok(&given), true);
         fixture.sync();
-        fixture.encoded.push(encoded(5)).expect("room");
+        fixture.encode(5);
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
         let taken = sink.taken.borrow();
         let (header, _) = taken.last().expect("a datagram");
@@ -995,7 +974,7 @@ mod tests {
         let sink = Sink::default();
         // Twelve packets wait: 240 ms. Five are worth sending.
         for n in 0..12 {
-            fixture.encoded.push(encoded(n)).expect("room");
+            fixture.encode(n);
         }
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
         let stats = fixture.stats();
@@ -1009,6 +988,24 @@ mod tests {
         assert_eq!(numbers, [0, 1, 2, 3, 4]);
     }
 
+    /// The gate closes and opens again before the worker or this task did
+    /// anything: what was encoded before is not for whom it opens to.
+    #[test]
+    fn nothing_from_before_a_gate_closed_leaves_after_it_opened() {
+        let mut fixture = Fixture::new();
+        let sink = Sink::default();
+        fixture.encode(0);
+        fixture.state.voice.muted = true;
+        fixture.sync();
+        fixture.state.voice.muted = false;
+        fixture.sync();
+        fixture.encode(1);
+        fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
+        let taken = sink.taken.take();
+        assert_eq!((taken.len(), taken[0].0.timestamp), (1, 960));
+        assert_eq!(fixture.stats().withheld, 1);
+    }
+
     #[test]
     fn nothing_leaves_while_a_gate_is_closed() {
         let mut fixture = Fixture::new();
@@ -1016,8 +1013,8 @@ mod tests {
         let mut withheld = 0;
         let mut closed = |fixture: &mut Fixture, why: &str| {
             fixture.sync();
-            fixture.encoded.push(encoded(0)).expect("room");
-            fixture.encoded.push(encoded(1)).expect("room");
+            fixture.encode(0);
+            fixture.encode(1);
             fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
             withheld += 2;
             assert_eq!(sink.count.get(), 0, "{why}");
@@ -1047,7 +1044,7 @@ mod tests {
         // Every gate is open again: the next packet leaves, with the
         // first number. Nothing that was withheld used one.
         fixture.sync();
-        fixture.encoded.push(encoded(2)).expect("room");
+        fixture.encode(2);
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
         assert_eq!(sink.taken.borrow()[0].0.seq, 0);
         assert_eq!(sink.count.get(), 1);
@@ -1278,11 +1275,12 @@ mod tests {
         let incoming: Vec<Vec<u8>> = (0..=PACKETS)
             .map(|seq| datagram(ALICE_TRACK, seq, 20, 80))
             .collect();
+        let outlet = fixture.audio.outlet();
         // The first packet each way makes the speaking rows and the room
         // for their changes.
         let _ = fixture.media.received(&incoming[0], &fixture.audio);
         fixture.received.pop();
-        fixture.encoded.push(encoded(0)).expect("room");
+        fixture.encode(0);
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
         assert_eq!(fixture.spoken().len(), 2);
 
@@ -1299,7 +1297,7 @@ mod tests {
                     .received(&incoming[usize::from(n)], &fixture.audio);
                 let played = fixture.received.pop();
                 assert!(played.is_some());
-                let queued = fixture.encoded.push(encoded(u32::from(n)));
+                let queued = fixture.encoded.push(encoded(u32::from(n)).made_for(outlet));
                 assert!(queued.is_ok());
                 fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
                 fixture.media.tick();

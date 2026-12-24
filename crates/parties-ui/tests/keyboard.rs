@@ -13,8 +13,8 @@ use std::{
 
 use common::{
     Harness,
-    audit::{Node, is_in, name, nodes},
-    screens::{Screen, screens, state_of},
+    audit::{Node, is_in, name, nodes, takes_a_value},
+    screens::{LAYERS, Screen, screens, state_of},
     tree_for,
 };
 use lurq::{
@@ -36,22 +36,6 @@ use parties_ui::{
 /// the pointer: as wide as the design, and the narrowest one, which lays
 /// some views out another way.
 const WINDOWS: [(u32, u32); 2] = [(1440, 1700), (960, 1700)];
-
-/// The ids of what keeps the keyboard while it is open, the topmost first: a
-/// press beside it, or Escape, closes it, and nothing else is in reach.
-const LAYERS: [&str; 11] = [
-    "list-popup",
-    "message-menu",
-    "member-menu",
-    "stream-menu",
-    "presence-menu",
-    "party-menu-list",
-    "channel-menu",
-    "home-party-menu",
-    "emoji-picker",
-    "dialog-layer",
-    "profile-card",
-];
 
 /// The layer of [`LAYERS`] that is on top.
 fn on_top(nodes: &[Node]) -> Option<&'static str> {
@@ -148,7 +132,7 @@ impl<'a> Listener<'a> {
                 // itself, which the test asks of it.
                 (inside
                     && !node.dropped
-                    && !matches!(node.tag.as_str(), "Slider" | "TextInput")
+                    && !takes_a_value(&seen, index)
                     && !clicked.contains(&(x.to_bits(), y.to_bits()))
                     && self.layer.is_none_or(|layer| is_in(&seen, index, layer)))
                 .then(|| ((x, y), name(&seen, index)))

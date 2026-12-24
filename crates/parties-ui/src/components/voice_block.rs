@@ -33,7 +33,11 @@ use crate::{
     commands::Command,
     model::{SelfState, StreamSource},
     msg,
-    theme::{Animated, Surface, TextRole, Tokens, tokens::RADIUS_CHIP, typography::text},
+    theme::{
+        Animated, Surface, TextRole, Tokens,
+        tokens::RADIUS_CHIP,
+        typography::{figures, fixed, text},
+    },
     view_model::ShellModel,
 };
 
@@ -45,6 +49,20 @@ const PADDING: f32 = 10.0;
 const MENU_GAP: f32 = 6.0;
 /// Opacity of a control that has nothing to act on (no room joined).
 const INERT: f32 = 0.4;
+
+/// The figures the place of the latency holds: what a line has short of
+/// that many moves nothing beside it.
+const LATENCY_FIGURES: usize = 3;
+/// A space as wide as a figure where the figures are all of one width.
+const FIGURE_SPACE: &str = "\u{2007}";
+
+/// "24 ms", as wide as "124 ms": the name gives way to it, and the mark
+/// beside it stays where it is.
+fn latency_text(milliseconds: u32) -> String {
+    let figures = milliseconds.to_string().len();
+    let short = LATENCY_FIGURES.saturating_sub(figures);
+    FIGURE_SPACE.repeat(short) + &msg::common_milliseconds(milliseconds)
+}
 
 pub(crate) struct VoiceBlock {
     /// The profile line: trigger and anchor of the presence menu.
@@ -158,12 +176,15 @@ impl VoiceBlock {
                 Row::new()
                     .spacing(6.0)
                     .align_items(Alignment::Center)
-                    .child(icon(Icon::Signal, 16.0, tokens.online))
-                    .child(text(
-                        TextRole::Control,
-                        tokens.text_secondary,
-                        &msg::common_milliseconds(latency),
-                    )),
+                    .child(icon(Icon::Signal, 16.0, tokens.online).id("voice-latency-mark"))
+                    .child(
+                        figures(fixed(
+                            TextRole::Control,
+                            tokens.text_secondary,
+                            &latency_text(latency),
+                        ))
+                        .id("voice-latency"),
+                    ),
             );
         }
         line

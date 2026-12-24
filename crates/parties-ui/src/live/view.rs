@@ -13,6 +13,7 @@
 //! [`CameraPick::targets`]): the engine lists what can be shared when it is
 //! asked, and keeps no list.
 
+mod chat;
 mod music;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,8 +22,10 @@ use parties_core::{Camera, ChatMessage, PictureHash, ShareKind as VideoKind, Sha
 use parties_proto::v2;
 use parties_store::settings as stored;
 
+pub use self::chat::KeptDraft;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
+use super::pictures::PicturesView;
 use super::updates::UpdatesView;
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, ChatDrawer, CodeFilter, Corner, Hotkeys, JoinDialog,
@@ -365,6 +368,8 @@ pub struct ViewState {
     pub chat_search: String,
     /// The message whose menu is open, by the number of its key.
     pub message_menu: Option<u64>,
+    /// The picture that is looked at, and the one whose menu is open.
+    pub pictures: PicturesView,
     /// The message the composer answers.
     pub replying: Option<ReplyDraft>,
     /// The message the composer edits, by its id. Its text is the draft.
@@ -441,15 +446,6 @@ pub struct MentionAsk {
 }
 
 /// A mention that was taken from the list: the text it reads in the
-/// What the composer held in a chat that was left: its text, the message
-/// it answered, and the mentions taken for the text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptDraft {
-    pub text: String,
-    pub replying: Option<ReplyDraft>,
-    pub picked: Vec<Picked>,
-}
-
 /// composer, and who it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picked {
@@ -663,6 +659,7 @@ impl ViewState {
             chat_drawer: None,
             chat_search: String::new(),
             message_menu: None,
+            pictures: PicturesView::default(),
             replying: None,
             editing: None,
             highlighted: None,
@@ -735,56 +732,7 @@ impl ViewState {
         self.home_menu = None;
         self.profile_card = None;
         self.message_menu = None;
-    }
-
-    /// What is about one chat is put away: the window turns to another
-    /// channel, or to none. A draft belongs to the channel it was typed
-    /// in, and so does what hangs from the header of its chat: the draft,
-    /// the answer and the mentions are kept for that chat (`kept_drafts`),
-    /// what hangs from the header is not. A message being edited is no
-    /// draft: its text is not kept.
-    pub fn leave_chat(&mut self) {
-        if let Some(seen) = self.chat_seen.take() {
-            self.kept_drafts.retain(|(chat, _)| *chat != seen.chat);
-            let kept = KeptDraft {
-                text: if self.editing.is_some() {
-                    String::new()
-                } else {
-                    core::mem::take(&mut self.draft)
-                },
-                replying: self.replying.take(),
-                picked: core::mem::take(&mut self.picked),
-            };
-            if !kept.text.is_empty() || kept.replying.is_some() {
-                if self.kept_drafts.len() == MAX_KEPT_DRAFTS {
-                    self.kept_drafts.remove(0);
-                }
-                self.kept_drafts.push((seen.chat, kept));
-            }
-        }
-        self.draft.clear();
-        self.chat_drawer = None;
-        self.chat_search.clear();
-        self.message_menu = None;
-        self.replying = None;
-        self.editing = None;
-        self.highlighted = None;
-        self.mention = None;
-        self.picked.clear();
-        self.chat_pins = None;
-        self.chat_found = None;
-    }
-
-    /// A chat comes on show: its composer holds what was being written in
-    /// it when it was left.
-    pub fn enter_chat(&mut self, chat: ChatKey) {
-        let Some(place) = self.kept_drafts.iter().position(|(kept, _)| *kept == chat) else {
-            return;
-        };
-        let (_, kept) = self.kept_drafts.remove(place);
-        self.draft = kept.text;
-        self.replying = kept.replying;
-        self.picked = kept.picked;
+        self.pictures.menu = None;
     }
 
     /// The pages of the party in front.
@@ -890,6 +838,9 @@ impl ViewState {
         if seen.message_menu_open && !now.message_menu_open {
             self.message_menu = None;
         }
+        if seen.picture_menu_open && !now.picture_menu_open {
+            self.pictures.menu = None;
+        }
         if now.chat_search != seen.chat_search
             && let Some(text) = &now.chat_search
         {
@@ -971,6 +922,7 @@ pub struct Owned {
     pub member_menu_open: bool,
     pub list_open: bool,
     pub message_menu_open: bool,
+    pub picture_menu_open: bool,
     /// The text of the search field of the chat, while the search is open.
     pub chat_search: Option<String>,
     /// The zoom and the middle of the picture being adjusted.
@@ -1016,6 +968,7 @@ impl Owned {
             member_menu_open: state.party_admin.members.menu.is_some(),
             list_open: state.open_list.is_some(),
             message_menu_open: state.chat.menu.is_some(),
+            picture_menu_open: state.chat.picture_menu.is_some(),
             chat_search: match &state.chat.drawer {
                 Some(ChatDrawer::Search(search)) => Some(search.query.clone()),
                 _ => None,

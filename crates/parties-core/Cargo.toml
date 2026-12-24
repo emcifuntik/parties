@@ -13,6 +13,9 @@ workspace = true
 [features]
 # Opens internals to the harnesses of `parties-fuzz`; never in a product.
 fuzzing = []
+# The network of the noise suppression, some 36 MB: only the clients turn it
+# on (docs/architecture/12-decisions.md, decision D-47).
+denoise = ["parties-audio/denoise"]
 
 [dependencies]
 # The wire schema: messages, the request table, limits, close codes.
@@ -67,6 +70,8 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+# With the network of the noise suppression, as in the clients.
+parties-audio = { path = "../parties-audio", features = ["denoise"] }
 # The tests run a scripted server and the engine in one process, on several
 # worker threads so that the two ends really run concurrently. The paused
 # clock (`test-util`) times the stagger of a name's addresses exactly.

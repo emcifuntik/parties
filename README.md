@@ -19,7 +19,7 @@ Parties is a small, fast application for hanging out: you see who sits in which 
 account with us, no e-mail and no phone number. Somebody you know runs the server, and you join with a code.
 
 - **Voice** with noise suppression, echo cancellation and a volume for every friend.
-- **Screen sharing** of a screen, a window or a game in up to 1440 lines at 60 frames, with its sound. The encoder of your
+- **Screen sharing** of a screen, a window or a game in up to 4K at 60 frames, with its sound. The encoder of your
   graphics card does the work (AV1, H.265 or H.264), and the server passes the picture on as it is.
 - **Chat** with files, replies, reactions, pins and search.
 - **Roles and permissions** for the party and for each channel, join codes, bans and an audit log, all managed in the

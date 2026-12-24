@@ -61,8 +61,12 @@
 //!
 //! # Allocation
 //!
-//! A step does not allocate, except in four cases that are not steady
-//! state: the first packet of a track creates its decoder and buffers
+//! A step does not allocate, except for the network of the noise suppression
+//! while it works ([`crate::denoise`]), and in five cases that are not
+//! steady state: the first block of the microphone with noise suppression
+//! on starts the thread that builds the network, and so does each further
+//! try of one that was too slow or broke; the first packet of a track creates
+//! its decoder and buffers
 //! (the first packet of a microphone test is one, [`Command::SetLoopback`]);
 //! taking a new device stream builds a sample-rate converter when the
 //! device does not run at 48 kHz; dropping a replaced stream end frees
@@ -70,8 +74,12 @@
 //! on, builds it anew when a device stream is replaced, and frees it when
 //! it is turned off.
 
+mod microphone;
+mod outlet;
+mod shared;
+
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -89,6 +97,9 @@ use crate::resample::Resampler;
 use crate::ring::{AudioPacket, QueueConsumer, QueueProducer, queue};
 use crate::sounds::{Cue, SoundBank};
 use crate::stream_clock::StreamClocks;
+
+pub use self::outlet::Outlet;
+pub use self::shared::WorkerShared;
 
 /// How long the worker thread sleeps between steps, in milliseconds.
 pub const WORKER_TICK_MS: u64 = 2;
@@ -277,79 +288,6 @@ pub enum WorkerEvent {
     },
 }
 
-/// What the worker publishes for anyone to read: only atomics.
-#[derive(Debug, Default)]
-pub struct WorkerShared {
-    input_level: AtomicU32,
-    transmitting: AtomicBool,
-    echo_active: AtomicBool,
-    steps: AtomicU64,
-    capture_blocks: AtomicU64,
-    playback_blocks: AtomicU64,
-    packets_sent: AtomicU64,
-    test_sound: AtomicBool,
-}
-
-impl WorkerShared {
-    /// The level of the microphone after suppression and automatic gain:
-    /// the root mean square of the last 10 ms block. For the meter of the
-    /// settings page; see
-    /// [`InputLevel`](crate::level::InputLevel).
-    #[must_use]
-    pub fn input_level(&self) -> crate::level::InputLevel {
-        crate::level::InputLevel {
-            rms: f32::from_bits(self.input_level.load(Ordering::Relaxed)),
-        }
-    }
-
-    /// Whether the microphone is being sent.
-    #[must_use]
-    pub fn transmitting(&self) -> bool {
-        self.transmitting.load(Ordering::Relaxed)
-    }
-
-    /// Whether an echo canceller runs: echo cancellation is on and there
-    /// is a canceller to do it. `false` with the switch on means that the
-    /// crate was built without one.
-    #[must_use]
-    pub fn echo_active(&self) -> bool {
-        self.echo_active.load(Ordering::Relaxed)
-    }
-
-    /// Steps the worker has made.
-    #[must_use]
-    pub fn steps(&self) -> u64 {
-        self.steps.load(Ordering::Relaxed)
-    }
-
-    /// 10 ms blocks of the microphone processed.
-    #[must_use]
-    pub fn capture_blocks(&self) -> u64 {
-        self.capture_blocks.load(Ordering::Relaxed)
-    }
-
-    /// 10 ms blocks rendered for the speakers.
-    #[must_use]
-    pub fn playback_blocks(&self) -> u64 {
-        self.playback_blocks.load(Ordering::Relaxed)
-    }
-
-    /// Packets handed to the network queue.
-    #[must_use]
-    pub fn packets_sent(&self) -> u64 {
-        self.packets_sent.load(Ordering::Relaxed)
-    }
-
-    /// Whether the test sound plays ([`Command::PlayTestSound`]): from the
-    /// step that took the command to the step that rendered its last
-    /// sample. Without a playback stream nothing renders, and it stays
-    /// set.
-    #[must_use]
-    pub fn test_sound_playing(&self) -> bool {
-        self.test_sound.load(Ordering::Relaxed)
-    }
-}
-
 /// How a worker is set up.
 pub struct WorkerConfig {
     /// The track the microphone is sent on.
@@ -369,6 +307,9 @@ pub struct WorkerConfig {
     /// somebody looks at them ([`crate::diagnostics`]). A client that
     /// shows them gives one table to every worker it makes and reads it.
     pub diagnostics: Arc<AudioDiagnostics>,
+    /// Where the client says that what the microphone captures goes
+    /// somewhere else from now on, or nowhere.
+    pub outlet: Arc<Outlet>,
     /// Called after a step that queued packets for the network, so that
     /// the network task can wait instead of polling. It runs on the
     /// worker: it must not block.
@@ -389,6 +330,7 @@ impl WorkerConfig {
             echo: default_factory(),
             stream_clocks: Arc::default(),
             diagnostics: Arc::default(),
+            outlet: Arc::default(),
             wake: None,
         }
     }
@@ -437,6 +379,9 @@ pub struct WorkerCore {
     /// When the counters were last copied for a diagnostics view; `None`
     /// before the first time, and after nobody looked.
     diagnosed_at_us: Option<i64>,
+    outlet: Arc<Outlet>,
+    /// The number of the outlet the sound held now is for.
+    sound_for: u32,
     wake: Option<Box<dyn Fn() + Send>>,
     input: Option<CaptureInput>,
     output: Option<PlaybackOutput>,
@@ -492,6 +437,8 @@ impl WorkerCore {
             stream_clocks: config.stream_clocks,
             diagnostics: config.diagnostics,
             diagnosed_at_us: None,
+            sound_for: config.outlet.number(),
+            outlet: config.outlet,
             wake: config.wake,
             input: None,
             output: None,
@@ -612,37 +559,7 @@ impl WorkerCore {
 
     fn apply(&mut self, command: Command) {
         match command {
-            Command::SetCapture(end) => {
-                self.block_len = 0;
-                self.input = None;
-                // Without a microphone the far end is not looked at.
-                self.echo.set_capturing(false);
-                if let Some(end) = end {
-                    let resampler = if end.sample_rate == SAMPLE_RATE {
-                        None
-                    } else {
-                        match Resampler::new(end.sample_rate, SAMPLE_RATE, 1) {
-                            Some(resampler) => Some(resampler),
-                            None => {
-                                self.emit(WorkerEvent::StreamRefused {
-                                    direction: Direction::Capture,
-                                    sample_rate: end.sample_rate,
-                                });
-                                return;
-                            }
-                        }
-                    };
-                    let overflow_seen = end.samples.stats().overflow();
-                    self.input = Some(CaptureInput {
-                        end,
-                        resampler,
-                        overflow_seen,
-                    });
-                    // Another microphone, another room: the canceller
-                    // starts over.
-                    self.echo.set_capturing(true);
-                }
-            }
+            Command::SetCapture(end) => self.set_capture(end),
             Command::SetPlayback(end) => {
                 self.echo.reset();
                 self.output = None;
@@ -758,112 +675,6 @@ impl WorkerCore {
                 self.playback.stop_test_sound();
                 self.shared.test_sound.store(false, Ordering::Relaxed);
             }
-        }
-    }
-
-    /// Runs one full block of the microphone through the capture chain.
-    /// Returns whether a packet went to the network queue.
-    fn process_block(&mut self) -> bool {
-        let outcome = self
-            .capture
-            .process(&mut self.block, self.capture_clock, &mut self.echo);
-        self.capture_clock = self.capture_clock.wrapping_add(FRAME_SIZE as u32);
-        self.shared
-            .input_level
-            .store(outcome.level.rms.to_bits(), Ordering::Relaxed);
-        self.shared
-            .transmitting
-            .store(outcome.transmitting, Ordering::Relaxed);
-        self.shared.capture_blocks.fetch_add(1, Ordering::Relaxed);
-        let transmitting = outcome.transmitting;
-        let mut sent = false;
-        if let Some(packet) = outcome.packet {
-            // The microphone test: the user hears the packet a room gets.
-            if self.loopback {
-                self.playback.push_monitor(&packet.header, packet.payload);
-            }
-            // A full queue drops the packet; the queue counts it.
-            if let Some(queued) = AudioPacket::new(packet.header, packet.payload)
-                && self.outgoing.push(queued).is_ok()
-            {
-                self.shared.packets_sent.fetch_add(1, Ordering::Relaxed);
-                sent = true;
-            }
-        }
-        if transmitting != self.was_transmitting {
-            self.was_transmitting = transmitting;
-            self.emit(WorkerEvent::Transmitting(transmitting));
-        }
-        sent
-    }
-
-    /// Feeds samples at 48 kHz into the block being filled. Returns
-    /// whether a packet was sent.
-    fn feed(&mut self, mut samples: &[f32], blocks_left: &mut usize) -> bool {
-        let mut sent = false;
-        while !samples.is_empty() {
-            let count = samples.len().min(FRAME_SIZE - self.block_len);
-            self.block[self.block_len..self.block_len + count].copy_from_slice(&samples[..count]);
-            self.block_len += count;
-            samples = &samples[count..];
-            if self.block_len == FRAME_SIZE {
-                self.block_len = 0;
-                sent |= self.process_block();
-                *blocks_left = blocks_left.saturating_sub(1);
-            }
-        }
-        sent
-    }
-
-    fn step_capture(&mut self) {
-        let Some(mut input) = self.input.take() else {
-            return;
-        };
-        // What a full ring dropped is newer than what the ring holds now:
-        // it is accounted for after the ring has been read.
-        let overflow = input.end.samples.stats().overflow();
-        let dropped = overflow.wrapping_sub(input.overflow_seen);
-        input.overflow_seen = overflow;
-
-        let mut sent = false;
-        let mut blocks_left = MAX_CAPTURE_BLOCKS_PER_STEP;
-        while blocks_left > 0 {
-            let mut read = [0.0_f32; CAPTURE_READ];
-            let count = input.end.samples.read(&mut read);
-            if count == 0 {
-                break;
-            }
-            match &mut input.resampler {
-                None => sent |= self.feed(&read[..count], &mut blocks_left),
-                Some(resampler) => {
-                    let mut rest = &read[..count];
-                    loop {
-                        let mut converted = core::mem::take(&mut self.converted_scratch);
-                        let (consumed, produced) = resampler.process(rest, &mut converted);
-                        sent |= self.feed(&converted[..produced], &mut blocks_left);
-                        self.converted_scratch = converted;
-                        rest = &rest[consumed..];
-                        if rest.is_empty() && produced == 0 {
-                            break;
-                        }
-                        if consumed == 0 && produced == 0 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        // Samples a full ring dropped still passed in time.
-        if dropped > 0 {
-            let at_48k = dropped.saturating_mul(u64::from(SAMPLE_RATE))
-                / u64::from(input.end.sample_rate.max(1));
-            self.capture_clock = self.capture_clock.wrapping_add(at_48k as u32);
-            self.diagnostics.note_capture_overrun(at_48k);
-        }
-        self.input = Some(input);
-
-        if sent && let Some(wake) = &self.wake {
-            wake();
         }
     }
 

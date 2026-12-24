@@ -27,19 +27,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parties_audio::device::{DeviceChoice, DeviceId, DeviceList, Direction};
 use parties_audio::diagnostics::AudioDiagnostics;
-use parties_audio::playback::MixKind;
-use parties_audio::ring::{AudioPacket, QueueConsumer, QueueProducer};
+use parties_audio::ring::{AudioPacket, QueueConsumer};
 use parties_audio::stream_clock::StreamClocks;
 use parties_audio::worker::IncomingPacket;
 use parties_proto::ids::TrackId;
 use parties_store::settings::VoiceSettings;
 use parties_video::SoundReading;
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 
 use super::host::AudioHostFactory;
+use super::io::{Destination, Io};
 use super::{
     AudioError, AudioFault, AudioLevels, AudioSettings, AudioState, DeviceState, InputMode,
-    PlayedSource, Playout, UserAudio,
+    UserAudio,
 };
 use crate::engine::SessionId;
 use crate::limits::{MAX_STREAM_AUDIO_ENTRIES, MAX_USER_AUDIO_ENTRIES};
@@ -140,73 +140,10 @@ impl Wanted {
         matches!(self.settings.input_mode, InputMode::VoiceActivity) || self.talking
     }
 
-    /// Whether what the microphone captures may leave as datagrams.
-    pub(super) fn may_send(&self) -> bool {
-        self.route.as_ref().is_some_and(|route| route.send) && self.talk_gate()
-    }
-}
-
-/// The network's ends of the worker's packet queues, and what goes with
-/// them.
-pub(crate) struct Io {
-    /// Received packets, to the worker. `None` until the worker exists.
-    incoming: Mutex<Option<QueueProducer<IncomingPacket>>>,
-    /// Encoded packets, from the worker.
-    outgoing: Mutex<Option<QueueConsumer<AudioPacket>>>,
-    /// Told by the worker after a step that queued packets.
-    pub(super) ready: Arc<Notify>,
-    /// [`Wanted::may_send`], for the session that drains the queue.
-    may_send: AtomicBool,
-    /// Counts the changes of the members' volumes and mutes.
-    users_generation: AtomicU64,
-    /// Encoded packets taken off the queue while nobody could send them.
-    unsent: AtomicU64,
-}
-
-impl Io {
-    fn new() -> Self {
-        Self {
-            incoming: Mutex::new(None),
-            outgoing: Mutex::new(None),
-            ready: Arc::new(Notify::new()),
-            may_send: AtomicBool::new(false),
-            users_generation: AtomicU64::new(0),
-            unsent: AtomicU64::new(0),
-        }
-    }
-
-    /// [`Wanted::may_send`] as last computed.
-    pub(super) fn may_send(&self) -> bool {
-        self.may_send.load(Ordering::Relaxed)
-    }
-
-    /// A number that changes whenever a member's volume or mute does.
-    pub(super) fn users_generation(&self) -> u64 {
-        self.users_generation.load(Ordering::Relaxed)
-    }
-
-    /// Replaces the queue ends: a worker was made.
-    pub(super) fn install(
-        &self,
-        incoming: Option<QueueProducer<IncomingPacket>>,
-        outgoing: Option<QueueConsumer<AudioPacket>>,
-    ) {
-        *lock(&self.incoming) = incoming;
-        *lock(&self.outgoing) = outgoing;
-    }
-
-    /// Takes every encoded packet off the queue and drops it: there is
-    /// nobody to send it, and it must not leave later as stale audio.
-    pub(super) fn discard_outgoing(&self) {
-        if let Some(outgoing) = lock(&self.outgoing).as_mut() {
-            let mut dropped = 0;
-            while outgoing.pop().is_some() {
-                dropped += 1;
-            }
-            if dropped > 0 {
-                self.unsent.fetch_add(dropped, Ordering::Relaxed);
-            }
-        }
+    /// Whom what the microphone captures may be sent to.
+    pub(super) fn destination(&self) -> Option<Destination> {
+        let route = self.route.as_ref().filter(|route| route.send)?;
+        self.talk_gate().then_some((route.session, route.track))
     }
 }
 
@@ -291,7 +228,7 @@ enum ThreadSlot {
 
 /// The audio service of an engine.
 pub(crate) struct AudioService {
-    inner: Arc<Inner>,
+    pub(super) inner: Arc<Inner>,
 }
 
 /// What the service, its callers and its thread share.
@@ -394,37 +331,6 @@ impl AudioService {
         self.inner.diagnostics.set_wanted(wanted);
     }
 
-    /// What the jitter buffers of the playback chain did, as the audio
-    /// worker last copied it, with the member each track belongs to.
-    pub(crate) fn playout(&self) -> Playout {
-        let table = &self.inner.diagnostics;
-        let route = lock(&self.inner.wanted).route.clone();
-        let sources = table
-            .sources()
-            .into_iter()
-            .map(|stats| {
-                let users = route.as_ref().map(|route| match stats.kind {
-                    MixKind::Voice => &route.tracks,
-                    MixKind::Stream => &route.streams,
-                    MixKind::Aux => &route.music,
-                });
-                PlayedSource {
-                    track_id: stats.track.0,
-                    user_id: users.and_then(|users| users.get(&stats.track.0).copied()),
-                    stream: stats.kind == MixKind::Stream,
-                    stats,
-                }
-            })
-            .collect();
-        Playout {
-            session: route.as_ref().map(|route| route.session),
-            sources,
-            unlisted: table.unlisted(),
-            copies: table.published(),
-            dropouts: table.dropouts(),
-        }
-    }
-
     /// Which moment of each watched stream is heard: for the receive
     /// pipelines of the video.
     pub(crate) fn stream_sound(&self) -> Arc<StreamSound> {
@@ -488,10 +394,7 @@ impl AudioService {
         let result = {
             let mut wanted = lock(&self.inner.wanted);
             let result = change(&mut wanted);
-            self.inner
-                .io
-                .may_send
-                .store(wanted.may_send(), Ordering::Relaxed);
+            self.inner.io.send_to(wanted.destination());
             // Published under the lock, so that two changes are published
             // in the order they were made.
             self.inner.update_state(|state| publish(&wanted, state));
@@ -784,6 +687,12 @@ impl AudioService {
         self.inner.io.may_send()
     }
 
+    /// The number of the microphone's way out: only packets made for it may
+    /// be sent.
+    pub(crate) fn outlet(&self) -> u32 {
+        self.inner.io.outlet.number()
+    }
+
     /// A number that changes whenever a member's volume or mute does.
     pub(crate) fn users_generation(&self) -> u64 {
         self.inner.io.users_generation()
@@ -832,7 +741,10 @@ impl AudioService {
     #[cfg(test)]
     pub(crate) fn test_queues(
         &self,
-    ) -> (QueueConsumer<IncomingPacket>, QueueProducer<AudioPacket>) {
+    ) -> (
+        QueueConsumer<IncomingPacket>,
+        parties_audio::ring::QueueProducer<AudioPacket>,
+    ) {
         self.shutdown();
         let (incoming, received) =
             parties_audio::ring::queue(parties_audio::worker::INCOMING_QUEUE_PACKETS);
@@ -895,18 +807,21 @@ mod tests {
             music: Arc::default(),
         };
         let mut wanted = Wanted::default();
-        assert!(!wanted.may_send(), "no session has a voice");
+        assert!(wanted.destination().is_none(), "no session has a voice");
         wanted.route = Some(route.clone());
-        assert!(wanted.may_send(), "voice activity: the worker gates");
+        assert!(
+            wanted.destination().is_some(),
+            "voice activity: the worker gates"
+        );
         wanted.settings.input_mode = InputMode::PushToTalk;
-        assert!(!wanted.may_send(), "the key is up");
+        assert!(wanted.destination().is_none(), "the key is up");
         wanted.talking = true;
-        assert!(wanted.may_send());
+        assert!(wanted.destination().is_some());
         wanted.route = Some(Route {
             send: false,
             ..route
         });
-        assert!(!wanted.may_send(), "the session is muted");
+        assert!(wanted.destination().is_none(), "the session is muted");
     }
 
     #[test]

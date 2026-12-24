@@ -83,6 +83,8 @@ const OBJC2: &str = "Copyright 2026 Mads Marquart";
 /// The older versions of these name another author first.
 const OBJC2_CORE: &str = "Copyright Steven Sheldon\nCopyright 2026 Mads Marquart";
 
+const TRACT: &str = "Copyright Mathieu Poumeyrol and Louis Chouraki";
+
 /// The crates without a licence text. Looked up on 2026-12-22.
 pub const WITHOUT_TEXT: &[WithoutText] = &[
     // Its COPYING has the notice, and only names the licences.
@@ -131,6 +133,12 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
     without("lyon_path", Standard::Mit, LYON),
     without("lyon_tessellation", Standard::Mit, LYON),
     without("malloc_buf", Standard::Mit, "Copyright Steven Sheldon"),
+    // The licence file is in the repository of `nom`.
+    without(
+        "nom-language",
+        Standard::Mit,
+        "Copyright (c) 2014-2019 Geoffroy Couprie",
+    ),
     without("objc-sys", Standard::Mit, OBJC2),
     without("objc2", Standard::Mit, OBJC2_CORE),
     without("objc2-app-kit", Standard::Mit, OBJC2),
@@ -172,6 +180,9 @@ pub const WITHOUT_TEXT: &[WithoutText] = &[
     // The licence file of the repository is the bare text: the author the
     // crate names.
     without("spirv", Standard::Apache2, "Copyright Lei Zhang"),
+    // Its sisters have the bare text too: the authors these crates name.
+    without("tract-extra", Standard::Mit, TRACT),
+    without("tract-transformers", Standard::Mit, TRACT),
 ];
 
 /// Files that look like the licence of something in a program and are not:
@@ -332,6 +343,15 @@ pub const WORKS: &[Work] = &[
         text: WorkText::Files(&["COPYING"]),
         url: "https://gitlab.xiph.org/xiph/rnnoise",
         purl: None,
+    },
+    Work {
+        inside: "parties-audio",
+        name: "DeepFilterNet3 (the model, and its signal processing written anew)",
+        version: None,
+        licence: "MIT",
+        text: WorkText::Files(&["model/deepfilternet3/LICENSE-MIT"]),
+        url: "https://github.com/Rikorose/DeepFilterNet",
+        purl: Some("pkg:github/rikorose/deepfilternet"),
     },
     Work {
         inside: "sonora-common-audio",

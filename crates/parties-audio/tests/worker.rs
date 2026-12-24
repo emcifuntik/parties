@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use common::{Packet, encode_all, energy, make_reference};
 use parties_audio::constants::{FRAME_SIZE, OPUS_FRAME_SIZE};
+use parties_audio::denoise::DELAY;
 use parties_audio::device::manager::{DeviceManager, Switch};
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_audio::device::{DeviceChoice, Direction};
@@ -36,14 +37,8 @@ fn connect(
     };
     manager.start().expect("the streams start");
     let (core, mut handles) = WorkerCore::new(config).expect("the worker");
-    handles
-        .commands
-        .push(Command::SetCapture(Some(capture)))
-        .expect("room for a command");
-    handles
-        .commands
-        .push(Command::SetPlayback(Some(playback)))
-        .expect("room for a command");
+    tell(&mut handles, Command::SetCapture(Some(capture)));
+    tell(&mut handles, Command::SetPlayback(Some(playback)));
     (core, handles, manager)
 }
 
@@ -70,6 +65,10 @@ fn run_for(
             sent.push(packet);
         }
     }
+}
+
+fn tell(handles: &mut WorkerHandles, command: Command) {
+    handles.commands.push(command).expect("room for a command");
 }
 
 fn speech(frames: usize) -> Vec<f32> {
@@ -101,6 +100,8 @@ fn drain_events(handles: &mut WorkerHandles) -> Vec<WorkerEvent> {
 fn the_microphone_becomes_packets() {
     let backend = VirtualBackend::null();
     let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
+    // This speech is a computed one, for a gate that goes by level.
+    tell(&mut handles, Command::SetDenoise(false));
     backend.feed_capture(&speech(100));
     let mut now_us = 0;
     let mut sent: Vec<AudioPacket> = Vec::new();
@@ -298,10 +299,7 @@ fn commands_reach_the_chains() {
             threshold: 0.4,
         })
         .expect("room");
-    handles
-        .commands
-        .push(Command::SetDenoise(false))
-        .expect("room");
+    tell(&mut handles, Command::SetDenoise(false));
     run_for(
         &backend,
         &mut core,
@@ -527,13 +525,9 @@ fn a_rate_the_converter_cannot_take_is_refused() {
 fn what_a_full_capture_ring_dropped_still_counts_as_time() {
     let backend = VirtualBackend::null();
     let (mut core, mut handles, _manager) = connect(&backend, WorkerConfig::new(MIC));
-    handles
-        .commands
-        .push(Command::SetVoiceActivation {
-            enabled: false,
-            threshold: 0.4,
-        })
-        .expect("room");
+    let (enabled, threshold) = (false, 0.4);
+    let push_to_talk = Command::SetVoiceActivation { enabled, threshold };
+    tell(&mut handles, push_to_talk);
     core.step(0);
     // The worker stalls for 300 ms: the ring holds 100 ms, 200 ms are
     // dropped.
@@ -554,11 +548,13 @@ fn what_a_full_capture_ring_dropped_still_counts_as_time() {
     assert_eq!(packets.len(), 10);
     // The 100 ms the ring kept are stamped as captured; what follows is
     // stamped 200 ms later, the time of the 9600 samples that were
-    // dropped.
-    assert_eq!(packets[0].header.timestamp, 0);
-    assert_eq!(packets[4].header.timestamp, 4 * 960);
-    assert_eq!(packets[5].header.timestamp, 4_800 + 9_600);
-    assert_eq!(packets[9].header.timestamp, 4_800 + 9_600 + 4 * 960);
+    // dropped. Noise suppression holds everything back by its delay, which the
+    // timestamps say.
+    let captured = |index: usize| packets[index].header.timestamp.wrapping_add(DELAY as u32);
+    assert_eq!(captured(0), 0);
+    assert_eq!(captured(4), 4 * 960);
+    assert_eq!(captured(5), 4_800 + 9_600);
+    assert_eq!(captured(9), 4_800 + 9_600 + 4 * 960);
 }
 
 #[test]
