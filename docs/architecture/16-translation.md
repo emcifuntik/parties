@@ -14,7 +14,8 @@ file:
 | `l10n/en/ui/*.ftl` | The window, a file per area: `chat.ftl`, `settings.ftl`, `errors.ftl` |
 | `l10n/en/shell.ftl` | What is outside of the window on every system: the notifications of what happens in a party |
 | `l10n/en/desktop.ftl` | The same on a desktop alone: the tray, the file dialogs |
-| `l10n/en/android.ftl` | The same on Android alone: the notification of a call |
+| `l10n/en/phone.ftl` | The same on a phone alone: the notification of a call, and what surrounds the others. The texts of the phone's window are in `l10n/en/ui/phone.ftl` |
+| `l10n/en/android.ftl` | What Android alone says of files, in its window |
 | `l10n/en/setup.ftl` | The dialogs of the Windows installer |
 
 A message is a name, which is never translated, and a text, which is:
@@ -80,8 +81,9 @@ a new role or of a key, stays in the language of that moment.
 | The same | Every build, as a warning | The messages the language lacks |
 | The Rust compiler | Every build | A message the program shows and nobody wrote, an argument too few or of the wrong kind; as a warning, a message nobody shows |
 | `cargo test -p parties-shell` | Tests | A language the window has and the notifications have not |
+| `cargo test -p parties-phone` | Tests | A language the window has and the notification of a call has not |
 | `cargo test -p parties-desktop` | Tests | A language the window has and the tray has not |
-| `cargo test --manifest-path apps/parties-android/Cargo.toml l10n` | Tests, by hand: GitHub does not run this workspace yet | A language the window has and the notification of a call has not |
+| `cargo test --manifest-path apps/parties-android/Cargo.toml l10n` | Tests, by hand: GitHub does not run this workspace yet | A language the window has and what Android says of files has not |
 
 No check reads what a translation says. Somebody who speaks the language
 has to look at the running client.
@@ -119,8 +121,8 @@ source and refuses a sentence written into it.
 
 - A text is a call: `msg::failed_kick(name)` for the message `failed-kick`.
   The functions are made by the build script, in the module `l10n::msg` of
-  `parties-ui`, `parties-shell`, `parties-desktop` and `parties-android`,
-  and `texts::msg` of `parties-setup`. A message without arguments is a `&'static str` and
+  `parties-ui`, `parties-shell`, `parties-phone`, `parties-desktop` and
+  `parties-android`, and `texts::msg` of `parties-setup`. A message without arguments is a `&'static str` and
   costs an index; one with arguments is a `String`, formatted when it is
   asked for, about a microsecond.
 - Format where the model is made, not where a frame is drawn.

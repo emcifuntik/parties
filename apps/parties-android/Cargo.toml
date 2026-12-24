@@ -43,22 +43,19 @@ parties-core = { path = "../../crates/parties-core", features = ["denoise"] }
 # desktop client: a phone without a hardware decoder for AV1 has no other.
 # The compiler of the NDK builds them for a phone; the emulator's need `nasm`.
 parties-encdec = { path = "../../crates/parties-encdec", features = ["software-av1-asm"] }
-# The texts outside of the window (the notification of a call), and which
-# language is in use.
+# The texts about files, and which language is in use.
 parties-l10n = { path = "../../crates/parties-l10n" }
-# What the shells of all clients share: what is worth a notification, links
-# from outside, the names of files.
+# What the clients for phones share: the client put together, and what follows
+# it for the phone.
+parties-phone = { path = "../../crates/parties-phone" }
+# What the shells of all clients share: the names of files.
 parties-shell = { path = "../../crates/parties-shell" }
-# The client database and the keystore of the system.
+# The keystore of the system.
 parties-store = { path = "../../crates/parties-store" }
-# What the client says about itself in the handshake.
-parties-transport = { path = "../../crates/parties-transport" }
 # What the engine decodes with: the phone first, the processor after it.
 parties-video = { path = "../../crates/parties-video" }
-# The window, and `live`, which feeds it from the engine.
+# The window, and what its feed asks of files.
 parties-ui = { path = "../../crates/parties-ui" }
-# The runtime the engine and the driver run on (MIT).
-tokio = { version = "1.44", default-features = false, features = ["macros", "rt-multi-thread", "sync", "time"] }
 # Logs, which end in the log of the system (MIT).
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
@@ -75,14 +72,16 @@ jni = "0.22"
 parties-l10n-build = { path = "../../crates/parties-l10n-build" }
 
 [dev-dependencies]
-# The recovery phrase of an identity made for a test.
+# The join link of the server of a test.
 parties-identity = { path = "../../crates/parties-identity", default-features = false }
 # A directory per test for the data of the client.
 tempfile = "3"
-# A clock that a test moves (`test-util`), for what is put off.
-tokio = { version = "1.44", default-features = false, features = ["test-util"] }
+# The runtime the server of a test runs on (MIT).
+tokio = { version = "1.44", default-features = false, features = ["rt-multi-thread", "sync"] }
+# How the server of a test sends.
+parties-transport = { path = "../../crates/parties-transport" }
 
-# The test of a call runs the client against a real server in the same
+# The test of the files runs the client against a real server in the same
 # process. On Android the tests are only linted, and the server is not built
 # there.
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]

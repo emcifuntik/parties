@@ -1,8 +1,8 @@
 //! The time zone of the phone, for the dates and times in the window.
 //!
 //! The window asks for the moment a date is made of, for each date and with
-//! every turn of its feed. Java is asked once for the moments of a quarter of
-//! an hour: no zone changes its offset within one.
+//! every turn of its feed. The system is asked once for the moments of a
+//! quarter of an hour: no zone changes its offset within one.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

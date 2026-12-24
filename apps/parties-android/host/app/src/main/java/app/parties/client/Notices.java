@@ -18,7 +18,7 @@ import java.util.Set;
  * main thread. Without the permission the system shows none, and says nothing of it.
  */
 final class Notices {
-  /** The channels, by the numbers of {@code Channel} in {@code src/notices.rs}. */
+  /** The channels, by the numbers of {@code Channel} in {@code src/java_numbers.rs}. */
   private static final int MENTIONS = 1;
 
   /** How the tag of each begins, which tells them from the one of a call. */

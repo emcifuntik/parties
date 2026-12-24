@@ -1,0 +1,51 @@
+[package]
+name = "parties-phone"
+description = "What the clients for phones share: the engine, the client database and the window's feed put together, and what tells the phone of the call, the notifications, the screen and its secrets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The engine: sessions, the mirror of each server's state, voice.
+parties-core = { path = "../parties-core" }
+# The texts outside of the window (the notification of a call), and which
+# language is in use.
+parties-l10n = { path = "../parties-l10n" }
+# What the shells of all clients share: what is worth a notification, and
+# links from outside.
+parties-shell = { path = "../parties-shell" }
+# The client database, and the keystore as the engine asks for it.
+parties-store = { path = "../parties-store" }
+# What the client says about itself in the handshake.
+parties-transport = { path = "../parties-transport" }
+# `live`, which feeds the window from the engine. The window itself is the
+# application's to turn on.
+parties-ui = { path = "../parties-ui", default-features = false, features = ["live"] }
+# The runtime the engine and the driver run on (MIT).
+tokio = { version = "1.44", default-features = false, features = ["macros", "rt-multi-thread", "sync", "time"] }
+# Logs (MIT). Where they end is the application's to say.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+
+[build-dependencies]
+# Makes a function of each message in `l10n/`, and checks the files.
+parties-l10n-build = { path = "../parties-l10n-build" }
+
+[dev-dependencies]
+# The recovery phrase of an identity made for a test.
+parties-identity = { path = "../parties-identity", default-features = false }
+# A directory per test for the data of the client.
+tempfile = "3"
+# A clock that a test moves (`test-util`), for what is put off.
+tokio = { version = "1.44", default-features = false, features = ["test-util"] }
+
+# The tests run the client against a real server in the same process, which is
+# not built for Android.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+parties-server = { path = "../parties-server" }

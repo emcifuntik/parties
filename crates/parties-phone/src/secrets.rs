@@ -4,7 +4,7 @@
 //! The words of a recovery phrase are the user: no screenshot has them, no
 //! recording, and not the picture among the recent applications. A join code
 //! is made to be given away, by a screenshot too: it is only kept out of the
-//! recent applications, where Android can do that.
+//! recent applications, where the system can do that.
 //!
 //! The change that shows a phrase reaches the phone after the window, so the
 //! phone is told as soon as the key is made whose phrase comes next. The other

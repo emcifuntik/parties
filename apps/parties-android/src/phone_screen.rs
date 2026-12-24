@@ -2,10 +2,10 @@
 //! `MainActivity.setSecrecy`.
 
 use jni::{JValue, jni_sig, jni_str};
+use parties_phone::screen::{Screen, ScreenDisplay};
+use parties_phone::secrets::{Secrecy, SecretDisplay};
 
 use crate::java::{Activity, with_java};
-use crate::screen::{Screen, ScreenDisplay};
-use crate::secrets::{Secrecy, SecretDisplay};
 
 /// The window of the activity, and the bars of the system around it.
 pub struct PhoneScreen(pub Activity);

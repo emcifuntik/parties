@@ -2750,6 +2750,7 @@ dependencies = [
  "parties-identity",
  "parties-l10n",
  "parties-l10n-build",
+ "parties-phone",
  "parties-server",
  "parties-shell",
  "parties-store",
@@ -2885,6 +2886,22 @@ dependencies = [
 [[package]]
 name = "parties-perm"
 version = "0.0.0"
+
+[[package]]
+name = "parties-phone"
+version = "0.0.0"
+dependencies = [
+ "parties-core",
+ "parties-l10n",
+ "parties-l10n-build",
+ "parties-shell",
+ "parties-store",
+ "parties-transport",
+ "parties-ui",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "parties-proto"

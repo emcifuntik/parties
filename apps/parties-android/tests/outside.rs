@@ -1,135 +1,27 @@
-//! What reaches the client from outside its window and what it tells the phone
-//! back: links, files and the time zone, against a real server in this process.
+//! The files of the phone, on their way into a party and back, against a real
+//! server in this process.
 #![cfg(not(target_os = "android"))]
 
+#[path = "../../../crates/parties-phone/tests/common/chat.rs"]
+mod chat;
+#[path = "../../../crates/parties-phone/tests/common/mod.rs"]
 mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{STEP, create_identity, heedless, new_client, server, shows, signed_in, tempdir};
-use parties_android::call::CallNotice;
-use parties_android::call_watch::CallDisplay;
+use chat::{in_a_chat, messages, soon};
+use common::{server, shows, tempdir};
 use parties_android::choices::Choices;
-use parties_android::client::{Client, Services};
 use parties_android::copies::{NotCopied, Provider, RESERVE};
 use parties_android::downloads::Folder;
-use parties_android::files::{Access, FilesOfPhone, Wanted};
-use parties_android::links::Links;
-use parties_android::zone::{Zone, ZoneOfPhone};
+use parties_android::files::{Access, Files, FilesOfPhone, Wanted};
+use parties_phone::client::{Client, Services};
 use parties_ui::Command;
-use parties_ui::model::{Attachment, Chat, ChatItem, Message, Transfer};
-use parties_ui::window::Clipboard;
+use parties_ui::model::{Attachment, Chat, Transfer};
 use tokio::runtime::Runtime;
-
-/// What the call is told is of no interest here.
-struct AnyCall;
-
-impl CallDisplay for AnyCall {
-    fn show(&self, _notice: Option<&CallNotice>) {}
-}
-
-/// Waits until `look` finds something.
-#[track_caller]
-fn soon<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + STEP;
-    loop {
-        if let Some(found) = look() {
-            return found;
-        }
-        assert!(Instant::now() < deadline, "{what} never came");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-/// A link that started the application waits for the end of the first start,
-/// and then opens the dialog: on the thread of the window, which this test is.
-#[test]
-fn a_link_that_came_first_opens_the_dialog_after_the_first_start() {
-    const LINK: &str = "parties://127.0.0.1:1#h=AAAAAAAAAAAAAAAAAAAAAA";
-    let data = tempdir();
-    let links = Arc::new(Links::default());
-    links.arrived(LINK);
-    let services = Services {
-        links: Arc::clone(&links),
-        ..Services::default()
-    };
-    let client = new_client(data.path(), heedless(Arc::new(AnyCall)), services);
-    let (wakes, woken) = mpsc::channel();
-    links.window_opens(move || {
-        // The window is gone at the end of the test.
-        let _ = wakes.send(());
-    });
-    let opens = client.opens_links();
-    woken.recv_timeout(STEP).expect("the link is told at once");
-    opens();
-    let state = client.model().snapshot();
-    assert!(state.join.is_none() && state.onboarding.is_some());
-
-    create_identity(&client);
-    let dialog = soon("the dialog", || {
-        while woken.try_recv().is_ok() {
-            opens();
-        }
-        client.model().snapshot().join
-    });
-    assert_eq!(dialog.code, LINK);
-
-    // One that comes while the client runs takes its place.
-    let second = LINK.replace(":1#", ":2#");
-    links.arrived(&second);
-    let code = || client.model().join_code_dialog_signal().get();
-    soon("the second link", || {
-        while woken.try_recv().is_ok() {
-            opens();
-        }
-        (code() == second).then_some(())
-    });
-    client.stop();
-    // The window may be told once more after the client: nothing happens.
-    links.arrived(LINK);
-    opens();
-}
-
-/// The clipboard of a phone.
-#[derive(Default)]
-struct Copied(Mutex<Vec<String>>);
-
-impl Clipboard for Copied {
-    fn write(&self, text: &str) -> bool {
-        self.0.lock().expect("no test panics").push(text.to_owned());
-        true
-    }
-
-    fn read(&self) -> Option<String> {
-        panic!("nobody pastes");
-    }
-}
-
-#[test]
-fn what_is_copied_is_on_the_clipboard_of_the_phone() {
-    let data = tempdir();
-    let copied = Arc::new(Copied::default());
-    let services = Services {
-        clipboard: Some(copied.clone()),
-        ..Services::default()
-    };
-    let client = new_client(data.path(), heedless(Arc::new(AnyCall)), services);
-    assert!(client.model().copies_texts());
-    create_identity(&client);
-    client.model().dispatch(Command::CopyFingerprint);
-    let copied = soon("the fingerprint", || {
-        copied.0.lock().expect("no test panics").pop()
-    });
-    // The window shows the beginning of what is copied.
-    let shown = client.model().snapshot().home.identity.fingerprint;
-    assert!(!shown.is_empty() && copied.len() > shown.len());
-    assert!(copied.to_uppercase().starts_with(&shown), "{copied}");
-    client.stop();
-}
 
 /// A phone whose user chooses the files the test puts here, once it does.
 struct Phone {
@@ -182,21 +74,10 @@ fn with_files(place: &Path) -> (Arc<Phone>, Services) {
         copies: place.join("chosen"),
     };
     let services = Services {
-        files: Some(files),
+        files: Some(Arc::new(Files::new(files))),
         ..Services::default()
     };
     (phone, services)
-}
-
-/// A client with the first text channel of the party of `link` in front.
-fn in_a_chat(data: &Path, services: Services, link: &str) -> Client {
-    let client = signed_in(data, Arc::new(AnyCall), services, link);
-    let channel = client.model().snapshot().text_channels[0].id;
-    client.model().dispatch(Command::SelectChannel(channel));
-    shows(&client, "the chat", |state| {
-        state.chat.channel == channel && !state.chat.loading
-    });
-    client
 }
 
 fn question(phone: &Phone) -> i32 {
@@ -238,13 +119,6 @@ fn a_chosen_file_is_sent_and_comes_back_into_the_downloads() {
     shows(&client, "where it went", |state| !state.toasts.is_empty());
     client.stop();
     runtime.block_on(server.shutdown()).expect("it stops");
-}
-
-fn messages(chat: &Chat) -> impl Iterator<Item = &Message> {
-    chat.items.iter().filter_map(|item| match item {
-        ChatItem::Message(message) => Some(&**message),
-        _ => None,
-    })
 }
 
 /// The number of the file that is sent, and how far it is saved.
@@ -302,47 +176,6 @@ fn a_download_that_failed_goes_on_at_its_path_when_it_is_tried_again() {
     assert_eq!(names, ["minutes.txt"]);
     let saved = fs::read(folder.join("minutes.txt")).expect("the file");
     assert_eq!(saved, CONTENT);
-    client.stop();
-    runtime.block_on(server.shutdown()).expect("it stops");
-}
-
-/// A phone so many seconds ahead of UTC.
-struct Clock(AtomicI32);
-
-impl ZoneOfPhone for Clock {
-    fn offset_seconds(&self, _unix_ms: i64) -> Option<i32> {
-        Some(self.0.load(Ordering::Relaxed))
-    }
-}
-
-#[test]
-fn the_times_in_the_window_follow_the_zone_of_the_phone() {
-    let runtime = Runtime::new().expect("a runtime");
-    let (data, server_data, place) = (tempdir(), tempdir(), tempdir());
-    let (server, link) = server(&runtime, server_data.path(), 200);
-    let (phone, services) = with_files(place.path());
-    let clock = Arc::new(Clock(AtomicI32::new(0)));
-    let zone = Arc::new(Zone::new(clock.clone()));
-    let services = Services {
-        zone: Some(Arc::clone(&zone)),
-        ..services
-    };
-    let client = in_a_chat(data.path(), services, &link);
-    sends_a_file(&client, &phone);
-    // The minute of the day of the message.
-    let sent = || {
-        let state = client.model().snapshot();
-        let message = messages(&state.chat).next().expect("it is sent");
-        let (hour, minute) = message.time.split_once(':').expect("a time of day");
-        let number = |text: &str| text.parse::<i32>().expect("a number");
-        number(hour) * 60 + number(minute)
-    };
-    let in_utc = sent();
-    let ahead = 5 * 60 + 30;
-    clock.0.store(ahead * 60, Ordering::Relaxed);
-    zone.changed();
-    let wanted = (in_utc + ahead) % (24 * 60);
-    soon("the time in India", || (sent() == wanted).then_some(()));
     client.stop();
     runtime.block_on(server.shutdown()).expect("it stops");
 }

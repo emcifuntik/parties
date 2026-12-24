@@ -3,9 +3,10 @@
 
 use jni::errors::Error as JniError;
 use jni::{Env, JValue, jni_sig, jni_str};
+use parties_phone::notices::{Notice, NoticeDisplay};
 
 use crate::java::{Activity, with_java};
-use crate::notices::{Notice, NoticeDisplay};
+use crate::java_numbers::{of_channel, of_kind};
 
 /// The notifications of the phone.
 pub struct PhoneNotices(pub Activity);
@@ -50,8 +51,8 @@ impl PhoneNotices {
             ),
             &[
                 JValue::Object(&party),
-                JValue::Int(notice.kind as i32),
-                JValue::Int(notice.channel as i32),
+                JValue::Int(of_kind(notice.kind)),
+                JValue::Int(of_channel(notice.channel)),
                 JValue::Object(&channel_name),
                 JValue::Object(&title),
                 JValue::Object(&text),

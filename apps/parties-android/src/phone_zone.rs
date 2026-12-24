@@ -1,9 +1,9 @@
 //! The bridge to `Zone.java`: the time zone of the phone.
 
 use jni::{JValue, jni_sig, jni_str};
+use parties_phone::zone::ZoneOfPhone;
 
 use crate::java::{Activity, JavaError, Object, with_java};
-use crate::zone::ZoneOfPhone;
 
 /// The object of `Zone.java` that belongs to the activity.
 pub struct PhoneZone(Object);

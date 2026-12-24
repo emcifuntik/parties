@@ -1,36 +1,7 @@
-### What the Android client says that no other client does: the notification
-### of the voice room the user is in, what surrounds the other notifications,
-### and what becomes of files.
+### What the Android client says that no other client does: what becomes of
+### files. The notifications of every phone are in phone.ftl.
 ###
 ### How these files work: docs/architecture/16-translation.md.
-
-## The notification
-##
-## Its title is the name of the voice room, and its text the name of the
-## party.
-
-# The text in place of the party's name while the connection is lost.
-call-reconnecting = Reconnecting…
-# The buttons. They have little room.
-call-mute = Mute
-call-unmute = Unmute
-call-leave = Leave
-# In place of both names on a locked screen that hides what is private.
-call-hidden = In a voice room
-# The name of this kind of notification in the settings of Android.
-call-channel = Voice room
-
-## The other notifications
-##
-## What they say of a party is in shell.ftl.
-
-# The names of the two kinds in the settings of Android.
-notice-channel-mentions = Mentions
-notice-channel-room = In your voice room
-# In place of all names on a locked screen that hides what is private.
-notice-hidden-mention = Someone mentioned you
-notice-hidden-joined = Someone joined your voice room
-notice-hidden-stream = Someone went live in your voice room
 
 ## Files
 ##

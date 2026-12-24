@@ -3,13 +3,11 @@
 
 use jni::errors::Error as JniError;
 use jni::{Env, JValue, jni_sig, jni_str};
+use parties_phone::call::CallNotice;
+use parties_phone::call_watch::CallDisplay;
 
-use crate::call::CallNotice;
-use crate::call_watch::CallDisplay;
 use crate::java::{Activity, with_java};
-
-/// What `CallService.java` reads as no button.
-const NO_BUTTON: i32 = 0;
+use crate::java_numbers::{NO_BUTTON, of_order};
 
 /// The notification of the phone.
 pub struct CallNotification(pub Activity);
@@ -32,7 +30,7 @@ impl CallDisplay for CallNotification {
 impl CallNotification {
     fn tell(&self, env: &mut Env<'_>, notice: &CallNotice) -> Result<(), JniError> {
         let (order, label) = match &notice.microphone {
-            Some(button) => (button.order as i32, button.label.as_str()),
+            Some(button) => (of_order(button.order), button.label.as_str()),
             None => (NO_BUTTON, ""),
         };
         let title = env.new_string(&notice.title)?;

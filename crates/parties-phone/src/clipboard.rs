@@ -1,11 +1,9 @@
 //! The clipboard of the phone, for texts.
 //!
-//! Android shows the user that an application read the clipboard, so it is
-//! read when they paste and at no other time
-//! ([`Clipboard::read`]). What is on it may come from any application and is
-//! never logged.
-
-use parties_ui::window::Clipboard;
+//! A system may show the user that an application read the clipboard, as
+//! Android does, so it is read when they paste and at no other time
+//! ([`read`]). What is on it may come from any application and is never
+//! logged.
 
 /// The most characters of a paste. No field takes nearly as many; what is
 /// longer is cut.
@@ -20,21 +18,13 @@ pub trait ClipboardOfPhone: Send + Sync {
     fn take(&self, most: usize) -> Option<String>;
 }
 
-/// The clipboard of the phone as the window uses it.
-pub struct Texts<T>(pub T);
-
-impl<T: ClipboardOfPhone> Clipboard for Texts<T> {
-    fn write(&self, text: &str) -> bool {
-        self.0.put(text)
+/// The text on `clipboard` that the user pastes, if there is one.
+pub fn read(clipboard: &impl ClipboardOfPhone) -> Option<String> {
+    let mut text = clipboard.take(MAX_PASTED_CHARS)?;
+    if let Some((end, _)) = text.char_indices().nth(MAX_PASTED_CHARS) {
+        text.truncate(end);
     }
-
-    fn read(&self) -> Option<String> {
-        let mut text = self.0.take(MAX_PASTED_CHARS)?;
-        if let Some((end, _)) = text.char_indices().nth(MAX_PASTED_CHARS) {
-            text.truncate(end);
-        }
-        (!text.is_empty()).then_some(text)
-    }
+    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]
@@ -54,7 +44,7 @@ mod tests {
     }
 
     fn pasted(text: &str) -> Option<String> {
-        Texts(Holds(Some(text.to_owned()))).read()
+        read(&Holds(Some(text.to_owned())))
     }
 
     #[test]
@@ -63,7 +53,7 @@ mod tests {
             assert_eq!(pasted(text).as_deref(), Some(text));
         }
         assert_eq!(pasted(""), None);
-        assert_eq!(Texts(Holds(None)).read(), None);
+        assert_eq!(read(&Holds(None)), None);
     }
 
     #[test]

@@ -4001,6 +4001,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-phone"
+version = "0.0.0"
+dependencies = [
+ "parties-core",
+ "parties-identity",
+ "parties-l10n",
+ "parties-l10n-build",
+ "parties-server",
+ "parties-shell",
+ "parties-store",
+ "parties-transport",
+ "parties-ui",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "parties-proto"
 version = "0.0.0"
 dependencies = [

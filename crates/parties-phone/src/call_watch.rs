@@ -112,8 +112,8 @@ pub async fn follow(
         match place {
             Place::Room(room) => call = Some(room),
             Place::Nowhere => call = None,
-            // An end and a new start would take the call's service away and
-            // ask the system for another, which it may refuse.
+            // An end and a new start would take the call away from the system
+            // and ask for another. Android may refuse that one its service.
             Place::OnTheWay => {}
         }
         shown.update(call.as_ref());

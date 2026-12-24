@@ -4,7 +4,7 @@
 //! What is worth a notification, and when, is decided for every client in
 //! [`parties_shell::facts`]. Here is what a phone adds: one notification for
 //! each party and each kind, which the next takes the place of; two channels,
-//! which the user turns on and off in the settings of the system; what a
+//! which the user of an Android phone turns on and off in its settings; what a
 //! locked screen says; and that all of them go when the user is back.
 
 use std::ops::ControlFlow;
@@ -18,26 +18,25 @@ use tokio::sync::watch;
 use crate::l10n::msg;
 use crate::orders::Attention;
 
-/// What a notification is about. The numbers are those Android tells the
-/// notifications of one party apart by.
+/// What a notification is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Somebody mentioned the user.
-    Mention = 2,
+    Mention,
     /// Somebody came into the user's voice room.
-    Joined = 3,
+    Joined,
     /// Somebody in it shares a screen or a camera.
-    Stream = 4,
+    Stream,
 }
 
 /// The channel a notification belongs to: how loud it is, and what the
-/// settings of Android call it. The numbers are those of `Notices.java`.
+/// settings of the system call it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     /// Makes a sound, as the system does it.
-    Mentions = 1,
+    Mentions,
     /// Makes none.
-    Room = 2,
+    Room,
 }
 
 impl Kind {

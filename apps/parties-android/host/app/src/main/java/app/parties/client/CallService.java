@@ -35,7 +35,7 @@ import androidx.core.app.NotificationManagerCompat;
  * ignores when a newer start is on its way to it.
  */
 public final class CallService extends Service {
-  /** The numbers of {@code Order} in {@code src/orders.rs}; 0 is no button. */
+  /** The numbers of {@code Order} in {@code src/java_numbers.rs}; 0 is no button. */
   private static final int LEAVE = 3;
 
   private static final String LOG = "Parties";

@@ -3,16 +3,17 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
-use parties_android::call::CallNotice;
-use parties_android::call_watch::CallDisplay;
-use parties_android::client::{Client, Displays, Services, SoundOfPhone, StartError};
-use parties_android::notices::{Notice, NoticeDisplay};
-use parties_android::screen::{Screen, ScreenDisplay};
-use parties_android::secrets::{Secrecy, SecretDisplay};
 use parties_core::audio::AudioHost;
 use parties_core::video::VideoHost;
 use parties_identity::PhraseV2;
+use parties_phone::call::CallNotice;
+use parties_phone::call_watch::CallDisplay;
+use parties_phone::client::{Application, Client, Displays, Services, SoundOfPhone, StartError};
+use parties_phone::notices::{Notice, NoticeDisplay};
+use parties_phone::screen::{Screen, ScreenDisplay};
+use parties_phone::secrets::{Secrecy, SecretDisplay};
 use parties_store::{
     DATABASE_FILE_NAME, IdentitySecret, Keystore, MemoryKeystore, NewKey, Store, Timestamp,
 };
@@ -51,17 +52,31 @@ impl SecretDisplay for NoCall {
 }
 
 fn start(data: &Path, keystore: Arc<dyn Keystore>) -> Result<Client, StartError> {
+    let displays = Displays {
+        call: Arc::new(NoCall),
+        screen: Some(Arc::new(NoCall)),
+        notices: Some(Arc::new(NoCall)),
+        secrets: Some(Arc::new(NoCall)),
+    };
+    start_with(displays, data, keystore)
+}
+
+fn start_with(
+    displays: Displays,
+    data: &Path,
+    keystore: Arc<dyn Keystore>,
+) -> Result<Client, StartError> {
     Client::start(
+        Application {
+            version: "0.0.0",
+            stop: Duration::from_secs(2),
+            runtime_shutdown: Duration::from_millis(500),
+        },
         data,
         keystore,
         silent(),
         VideoHost::synthetic(),
-        Displays {
-            call: Arc::new(NoCall),
-            screen: Arc::new(NoCall),
-            notices: Arc::new(NoCall),
-            secrets: Arc::new(NoCall),
-        },
+        displays,
         Services::default(),
     )
 }
@@ -74,10 +89,25 @@ fn a_start_makes_the_database_in_the_directory_it_is_given() {
     // Nobody has an identity here yet: the window asks for one.
     assert!(client.model().snapshot().onboarding.is_some());
     // This start was given no clipboard and no files, and nothing offers one.
-    // Notifications every phone has.
+    // It was given a display for notifications.
     let model = client.model();
     assert!(!model.copies_texts() && !model.picks_files());
     assert!(model.notifies());
+    client.stop();
+}
+
+#[test]
+fn a_client_without_a_display_for_notices_offers_no_settings_for_them() {
+    let data = tempfile::tempdir().expect("a directory");
+    let displays = Displays {
+        call: Arc::new(NoCall),
+        screen: None,
+        notices: None,
+        secrets: None,
+    };
+    let client = start_with(displays, data.path(), Arc::new(MemoryKeystore::new()));
+    let client = client.expect("a start with the call alone");
+    assert!(!client.model().notifies());
     client.stop();
 }
 
