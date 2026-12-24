@@ -8,10 +8,8 @@ mod common;
 use common::{Harness, close};
 use parties_ui::{
     Command,
-    fixtures::{self, ATTACHMENT_SCOREBOARD, Pictures},
-    model::{
-        Attachment, ChatItem, MentionPicker, MentionQuery, MentionTarget, ShellState, Transfer,
-    },
+    fixtures::{self, Pictures},
+    model::{ChatItem, MentionPicker, MentionQuery, MentionTarget, ShellState},
 };
 
 /// Presses and releases a key, as a keyboard does.
@@ -334,38 +332,4 @@ fn a_message_that_names_the_user_is_marked_and_a_channel_counts_its_mentions() {
     shell.pass();
     assert_eq!(shell.text(&number), "99+");
     assert!(shell.bounds(&badge).2 > 18.0);
-}
-
-#[test]
-fn the_picture_of_an_image_saves_its_file_on_a_press() {
-    let mut shell = Harness::new();
-    let frame = format!("attachment-{ATTACHMENT_SCOREBOARD}");
-    let detail = format!("attachment-{ATTACHMENT_SCOREBOARD}-detail");
-    // The frame of the design: 248 by 140.
-    let bounds = shell.bounds(&frame);
-    assert_eq!((bounds.2, bounds.3), (248.0, 140.0));
-    assert_eq!(shell.text(&detail), "1.4 MB");
-    let saved = |shell: &Harness| {
-        state(shell)
-            .chat
-            .items
-            .iter()
-            .find_map(|item| match item {
-                ChatItem::Message(message) => {
-                    message.attachments.iter().find_map(|file| match file {
-                        Attachment::Image { id, download, .. } if *id == ATTACHMENT_SCOREBOARD => {
-                            Some(*download)
-                        }
-                        _ => None,
-                    })
-                }
-                _ => None,
-            })
-            .expect("the picture")
-    };
-    assert_eq!(saved(&shell), Transfer::Idle);
-    shell.click(&frame);
-    assert_eq!(saved(&shell), Transfer::Done);
-    assert_eq!(shell.text(&detail), "1.4 MB \u{b7} on this device");
-    assert!(shell.has_class(&frame, "done"));
 }

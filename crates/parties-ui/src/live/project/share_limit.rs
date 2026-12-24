@@ -496,8 +496,8 @@ mod tests {
 
     #[test]
     fn the_limit_of_the_roles_is_said_in_words() {
-        // Asked for 20 Mbit/s, a member's roles allow 12.
-        let limits = RoleLimits::EVERYONE_DEFAULT;
+        let limits =
+            RoleLimits::EVERYONE_DEFAULT.with(parties_perm::LimitKind::MaxVideoBitrate, 12_000);
         assert_eq!(
             line(&healthy(12_000_000), &limits),
             (
@@ -631,13 +631,13 @@ mod tests {
         assert_eq!(role_limits_words(&RoleLimits::UNLIMITED), "no limit");
         assert_eq!(
             role_limits_words(&RoleLimits::EVERYONE_DEFAULT),
-            "60 fps, 12.0 Mbps, 1440p"
+            "60 fps, 40.0 Mbps, 2160p"
         );
         let no_height = RoleLimits {
             max_video_height: u32::MAX,
             ..RoleLimits::EVERYONE_DEFAULT
         };
-        assert_eq!(role_limits_words(&no_height), "60 fps, 12.0 Mbps");
+        assert_eq!(role_limits_words(&no_height), "60 fps, 40.0 Mbps");
         assert_eq!(bitrate_words(640_400), "640 kbps");
         assert_eq!(bitrate_words(2_000_000), "2 Mbps");
         assert_eq!(bitrate_words(2_540_000), "2.5 Mbps");

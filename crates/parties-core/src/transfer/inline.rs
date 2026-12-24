@@ -12,6 +12,11 @@
 //!   has queued a fetch; when it ends the session publishes
 //!   [`Change::Inline`](crate::Change::Inline) with the hash, and the next
 //!   question is answered with the bytes.
+//!   Meanwhile
+//!   [`SessionHandle::inline_received`](crate::SessionHandle::inline_received)
+//!   says how much has arrived, for whoever shows that. What did not come
+//!   is asked for again after a while, or at once when the user says so
+//!   ([`SessionHandle::retry_inline_attachment`](crate::SessionHandle::retry_inline_attachment)).
 //! - **What is fetched.** Only an attachment of at most
 //!   [`MAX_INLINE_LEN`](crate::limits::MAX_INLINE_LEN) bytes: the whole
 //!   file is in memory while it arrives. Whether it is worth fetching (it
@@ -47,7 +52,8 @@
 //! on show.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_proto::bytes::Bytes;
 use tokio::time::Instant;
@@ -89,6 +95,10 @@ pub(crate) struct InlineCache {
     /// Hashes no file came for, and when to ask again.
     missing: BTreeMap<PictureHash, Instant>,
     max_missing: usize,
+    /// The bytes that have arrived of each file that is being fetched: at
+    /// most [`MAX_ACTIVE_INLINE_FETCHES`](crate::limits::MAX_ACTIVE_INLINE_FETCHES)
+    /// for each session.
+    fetching: BTreeMap<PictureHash, Arc<AtomicU64>>,
 }
 
 impl InlineCache {
@@ -101,6 +111,7 @@ impl InlineCache {
             max_rows: max_rows.max(1),
             missing: BTreeMap::new(),
             max_missing: max_missing.max(1),
+            fetching: BTreeMap::new(),
         }
     }
 
@@ -176,6 +187,27 @@ impl InlineCache {
             }
             None => false,
         }
+    }
+
+    /// Forgets that no file came for a hash.
+    pub(crate) fn forget_missing(&mut self, hash: &PictureHash) {
+        self.missing.remove(hash);
+    }
+
+    /// A fetch of the file began, and counts what arrives in `received`.
+    pub(crate) fn fetching(&mut self, hash: PictureHash, received: Arc<AtomicU64>) {
+        self.fetching.insert(hash, received);
+    }
+
+    /// The fetch of the file ended, however it did.
+    pub(crate) fn fetched(&mut self, hash: &PictureHash) {
+        self.fetching.remove(hash);
+    }
+
+    /// How many bytes of a file have arrived, while it is being fetched.
+    pub(crate) fn received(&self, hash: &PictureHash) -> Option<u64> {
+        let received = self.fetching.get(hash)?;
+        Some(received.load(Ordering::Relaxed))
     }
 
     /// How many files the cache holds.

@@ -12,7 +12,7 @@ use lurq::{
     node::Element,
 };
 
-use super::{file_name::file_name, icon::icon, message_list::file_icon, tokens};
+use super::{attachments::file_icon, file_name::file_name, icon::icon, tokens};
 use crate::{
     model::FileKind,
     theme::{TextRole, typography::fixed},

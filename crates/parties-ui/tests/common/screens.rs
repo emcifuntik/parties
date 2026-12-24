@@ -4,10 +4,10 @@ use lurq::app::{App, Tree};
 use parties_ui::{
     Command, Shell, ShellModel,
     commands::AdminCommand,
-    fixtures::{self, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
+    fixtures::{self, ATTACHMENT_SCOREBOARD, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
     model::{
-        AdminChannel, AppSwitch, ListField, PartySettingsPage, SettingsPage, ShellState, UserId,
-        VoiceBlockMenu,
+        AdminChannel, AppSwitch, FullPicture, ListField, PartySettingsPage, SettingsPage,
+        ShellState, UserId, VoiceBlockMenu,
     },
     theme::{
         self,
@@ -30,6 +30,24 @@ pub const SIZES: [(u32, u32); 9] = [
     (2160, 1350),
     (2560, 1440),
     (3840, 2160),
+];
+
+/// The ids of what keeps the keyboard while it is open, the topmost first: a
+/// press beside it, or Escape, closes it, and nothing else is in reach.
+pub const LAYERS: [&str; 13] = [
+    "list-popup",
+    "message-menu",
+    "picture-menu",
+    "member-menu",
+    "stream-menu",
+    "presence-menu",
+    "party-menu-list",
+    "channel-menu",
+    "home-party-menu",
+    "emoji-picker",
+    "dialog-layer",
+    "picture-viewer",
+    "profile-card",
 ];
 
 /// A screen: its name, the state it starts from and what is done to it.
@@ -71,6 +89,19 @@ fn long(mut screen: Screen) -> Screen {
 /// `state` with a menu of the voice block open.
 fn with_menu(mut state: ShellState, menu: VoiceBlockMenu) -> ShellState {
     state.open_menu = Some(menu);
+    state
+}
+
+/// `state` with the viewer on its picture, which came to `full`.
+fn viewing(state: ShellState, full: FullPicture) -> ShellState {
+    let model = ShellModel::new(state);
+    model.dispatch(Command::OpenPicture(ATTACHMENT_SCOREBOARD));
+    let mut state = model.snapshot();
+    if let Some(viewer) = &mut state.chat.viewer {
+        viewer.full = full;
+        // One of several, so that the arrows are there.
+        (viewer.place, viewer.count) = (2, 3);
+    }
     state
 }
 
@@ -175,6 +206,25 @@ pub fn screens() -> Vec<Screen> {
             party(),
             [Command::OpenMessageMenu(MESSAGE_SARA)],
         ),
+        opened(
+            "picture menu",
+            party(),
+            [Command::OpenPictureMenu(ATTACHMENT_SCOREBOARD)],
+        ),
+        screen("picture viewer", viewing(party(), FullPicture::Ready)),
+        screen(
+            "picture viewer, not loaded",
+            viewing(party(), FullPicture::Failed),
+        ),
+        screen(
+            "picture viewer, no picture",
+            viewing(party(), FullPicture::NotShown),
+        ),
+        opened(
+            "picture viewer, its menu",
+            viewing(party(), FullPicture::Ready),
+            [Command::OpenPictureMenu(ATTACHMENT_SCOREBOARD)],
+        ),
         opened("pinned", party(), [Command::TogglePinned]),
         opened("search", party(), [Command::ToggleSearch]),
         opened(
@@ -267,6 +317,7 @@ pub fn screens() -> Vec<Screen> {
                 [Command::ToggleProfileCard(UserId(2))],
             ),
             opened("pinned", party(), [Command::TogglePinned]),
+            screen("picture viewer", viewing(party(), FullPicture::Ready)),
             screen("settings / profile", settings(SettingsPage::Profile)),
             screen(
                 "party settings / overview",

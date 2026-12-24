@@ -54,12 +54,12 @@ use lurq::{
 };
 
 use super::{
+    attachments::file_icon,
     avatar::{AvatarLook, avatar},
     control::{Named, Said, control, filled},
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
-    message_list::file_icon,
     picture::picture as pictured,
     surface::{FILL, glass, surfaced},
     tokens,

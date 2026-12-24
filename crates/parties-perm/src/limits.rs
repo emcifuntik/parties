@@ -123,10 +123,11 @@ impl RoleLimits {
         max_published_video_tracks: u32::MAX,
     };
 
-    /// The default limits of `@everyone` on a new server.
+    /// The default limits of `@everyone` on a new server: a screen of 2160
+    /// lines at a bitrate that carries it.
     pub const EVERYONE_DEFAULT: Self = Self {
-        max_video_bitrate: 12_000,
-        max_video_height: 1440,
+        max_video_bitrate: 40_000,
+        max_video_height: 2160,
         max_video_fps: 60,
         max_aux_audio_bitrate: 128,
         max_upload_size: 50,
@@ -134,11 +135,11 @@ impl RoleLimits {
         max_published_video_tracks: 2,
     };
 
-    /// The limits of the default Streamer role: a screen of 2160 lines at
-    /// a bitrate that carries it. The rest is what `@everyone` has.
+    /// The limits of the default Streamer role: the video of `@everyone`, so
+    /// that its members keep it on a server that lowers `@everyone`.
     pub const STREAMER_DEFAULT: Self = Self {
-        max_video_bitrate: 40_000,
-        max_video_height: 2160,
+        max_video_bitrate: Self::EVERYONE_DEFAULT.max_video_bitrate,
+        max_video_height: Self::EVERYONE_DEFAULT.max_video_height,
         ..Self::NONE
     };
 

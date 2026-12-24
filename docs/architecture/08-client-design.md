@@ -215,8 +215,9 @@ somebody looks. What the documents left open and the crate settles:
   8 MiB; each file once, by its hash, whatever the number of messages and
   servers that carry it; two at a time, and never on one of the four file
   streams an upload or a download waits for; a file the server did not
-  send is asked for again after a minute. A server refuses a file that no
-  message names yet, so it is asked for only once the server has the
+  send is asked for again after a minute, or at once when the user says so.
+  How much of a file has arrived can be asked while it is on its way. A
+  server refuses a file that no message names yet, so it is asked for only once the server has the
   message. The files are kept in a cache of
   32 MiB and 256 files, least recently used first out, in memory, and
   behind that on disk (the next item). The
@@ -967,7 +968,7 @@ a mostly still screen), the server and the viewer's picture all worked.
 Three things did not, and they decide what comes next for video:
 
 - **A screen larger than the role limit could not be shared.** The
-  default role allowed 1080 lines then (1440 since D-39). Captured frames stay on the graphics
+  default role allowed 1080 lines then (2160 today, D-39). Captured frames stay on the graphics
   card, the send pipeline did not scale such frames, and the share ended
   at once (`ShareEnd::Limit(MaxVideoHeight)`). Since then the screen
   source gives the pipeline a scaler of its device
@@ -1971,17 +1972,22 @@ far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
 saves it to this device, shows how far that got, stops it, and asks again
 after it broke off. An image is drawn as a picture where its message is,
-248 by 140, with its name and size under it; a press on it saves the file
-as the button of a card does. The system's file dialog is the shell's, and moving
+248 by 140, with its name and size under it. A press on it, or Enter or
+Space while it has the keyboard, opens it at its full size (the viewer,
+section 6.4); the right button, or the menu key, opens a menu of its own
+with "Open" and "Save", where a save that runs is stopped. How far a save
+is stands under the picture. The menu of the message is one press beside
+it: on the text, the author, the line under the picture or the free space of
+the message, or the menu key while the message has the keyboard. The
+system's file dialog is the shell's, and moving
 the bytes is the core's. The pin and the magnifier of the header open a
 panel under themselves: the pinned messages, or a search field with what
 it found (Enter searches; the core asks the server, whose search is whole
 words). A press on a message of either list closes it and lights the
 message in the chat; scrolling to a message that is out of view is not
 built. The panel is part of the chat and not a popup, for the pictures in
-its rows. Not built yet in the chat: looking at an
-image at its full size, dropping files onto the window, and a list that
-draws only the rows in view.
+its rows. Not built yet in the chat: dropping files onto the window, and a
+list that draws only the rows in view.
 
 #### Text rendering
 
@@ -2300,6 +2306,58 @@ has four parts, three of them pure:
   Appearance page now fits the design height by 8 pixels, while a
   settings page that scrolls loses presses in a band of its right
   column in the headless tree (not tried in a window).
+- **The viewer of a picture** (`components::picture_viewer`; the look is in
+  [the spec](../design/specs/chat-picture-viewer.md)) shows an image of a
+  message as large as the window lets it, never cut and never larger than
+  its own pixels: one pixel of the picture is at most one of the screen,
+  whatever the screen is scaled to. The arrows go through the images of the
+  same message and stop at its ends. It is a layer over the view, under the
+  notices and the dialogs. The scrim of the dialogs lies behind the title
+  bar, which stays bright and keeps its presses. The cross, a press beside
+  the picture and Escape close it, and the keyboard is on the picture of the
+  message again. It closes by itself when the message is deleted, when the
+  message was not sent and so shows a file card again, and when the window
+  turns to something else. A picture of a message that was not sent is
+  fetched and saved as the same file of a message that was, when there is
+  one. The chat behind the viewer is drawn as it is without it: a file that
+  is no picture after all stays a file card there, and is counted by the
+  viewer, which says that it cannot be shown.
+  A lost connection does not close it. The small copy stays, the engine
+  keeps the file among those it is to fetch and fetches it from its
+  beginning on the next connection; if it is not to be had then, the viewer
+  says so and offers to try again. Once the session is over (the user left,
+  was removed or gave up connecting) the window goes Home and the viewer
+  closes with the chat.
+  It also closes when so much was written during the loss (about a hundred
+  messages) that the chat starts anew and its message is no longer held.
+  The engine fetches the file into memory as it does for the small copy, so
+  the two share one fetch and its bound: 8 MiB a file (`MAX_INLINE_LEN`). A
+  longer image is a file card and has no viewer: it is saved. A file that
+  states more than 8192 pixels a side, or more than 128 MiB of pixels as it
+  has them (`MAX_PREVIEW_SIDE`, `MAX_PREVIEW_DECODE_BYTES`), is not decoded:
+  it "cannot be shown here". What the viewer keeps is bounded apart from
+  that, because it takes four bytes a pixel whatever the file took, and its
+  smaller copies with it: 128 MiB together (`MAX_FULL_PICTURE_BYTES`), a
+  photograph of 25 megapixels. A larger one is shown from its half, or from
+  half of that, and saving gives the file as it is.
+  While it is made it takes more, for a moment: the pixels of the file and
+  their copy in four bytes are both there, up to 214 MiB, and a photograph
+  that is turned as its EXIF says is there twice, up to 256 MiB. What a
+  decoder takes for itself comes on top; it is told the bound of 128 MiB,
+  and how well each of them keeps to it was not measured. The small copies
+  of the messages and those of files being attached are decoded by two
+  other tasks, each one file at a time and within the same bounds of
+  decoding, and all three may be at it at once. These numbers follow from
+  the bounds and are not measured.
+  Until the file is there the small copy stands in its
+  place, and after 200 ms a card says how much has arrived. A picture that
+  did not come says so and offers to try again; a file that is no picture
+  the window can decode offers to be saved.
+  There is one full picture at a time. It is decoded off the window's
+  thread and given to the window beside its state, with copies at half its
+  size, at half of that and so on: the toolkit draws from the nearest pixels
+  of a picture, so the copy next above what is drawn is taken. All of it is
+  dropped when the viewer closes or turns to another picture.
 - **What fetching by itself gives away.** The party sees which images a
   member's window fetched, and when: that the chat was on show. It knows
   already that the member receives the messages. Nothing is fetched for a
@@ -2907,9 +2965,9 @@ has four parts, three of them pure:
 - **Layers, Escape and Enter.** What is open over the window is a stack
   of layers, and one function of the model says which is on top
   (`model::layer`): a menu or a list, the list of mentions, a dialog or a
-  prompt, a rename in place, the capture of a shortcut, the card of a
-  member, the drawer of the chat (pins, search), an edit or a reply in the
-  composer, a stream on the whole screen, a watched stream. The root of
+  prompt, the viewer of a picture, a rename in place, the capture of a
+  shortcut, the card of a member, the drawer of the chat (pins, search), an
+  edit or a reply in the composer, a stream on the whole screen, a watched stream. The root of
   the window has the one handler for Escape: it closes the topmost layer
   and nothing under it, so two presses close two layers. A layer that
   must not be dismissed stays and says why (the dialog with a join code
@@ -3296,7 +3354,7 @@ stop without a name.
 | Anywhere | Tab, Shift+Tab | To the next or the previous control, in the order the window is read. A list, a menu, the tabs of a page and a set of choices are one stop |
 | | Enter, Space | Press the control |
 | | Escape | Closes the topmost thing that is open, one at a time, and gives the keyboard back to what opened it |
-| | Menu key, Shift+F10 | The menu of a voice room, a text channel or a message |
+| | Menu key, Shift+F10 | The menu of a voice room, a text channel, a message or a picture |
 | A list, tabs, choices | Arrows | To the next or the previous |
 | | Home, End, Page Up, Page Down | To the ends, or a page on |
 | Rows with several controls (parties, messages, channels of the settings, emoji) | Up, Down | To the row above or below, at the same place in it |
@@ -3306,6 +3364,7 @@ stop without a name.
 | A dialog | Enter | Its default button, unless a button has the keyboard. A question about what cannot be undone has no default, and starts on the button that leaves |
 | The composer | Enter, Shift+Enter | Sends; a new line |
 | | Up, Down, Enter, Tab, Escape | In the list of mentions: choose, take, close |
+| The viewer of a picture | Left, Right | To the picture before or after it in the message |
 | The search of the emoji | Down | Into the emoji |
 | Your own name in a room | Enter, F2 | Renames you in this party |
 | A slider | Arrows, Home, End | Moves it; to its ends |

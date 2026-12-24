@@ -271,8 +271,8 @@ fn a_default_server_behaves_as_the_table_promises() {
         effective_limits(&moderator, &server, None),
         RoleLimits::EVERYONE_DEFAULT
     );
-    // A streamer may send a larger picture at a higher bitrate, and has
-    // the rest of `@everyone`.
+    // A streamer has what `@everyone` has, and keeps the video of it when
+    // the server lowers `@everyone`.
     let streamer_roles: &[&Role] = &[&new.streamer];
     let streamer = MemberView::new(UserId(7), streamer_roles);
     assert_eq!(
