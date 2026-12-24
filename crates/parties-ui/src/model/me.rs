@@ -1,5 +1,5 @@
-//! The user as the window shows them: who they are, the voice room they are
-//! in and what their microphone and sound do.
+//! The user as the window shows them: their name and picture, the voice
+//! room they are in, and what holds their microphone or their sound off.
 
 use super::{Avatar, PartyId, Presence, RoomId, Streams, UserId};
 use crate::msg;
@@ -14,6 +14,9 @@ pub struct SelfState {
     /// another one ([`RoomRef::party`]). The voice block, mute, deafen,
     /// "Leave" and the Stream menu act on it.
     pub room: Option<RoomRef>,
+    /// The user asked for a voice room, here or in another party, and is not
+    /// let in yet: "Leave" ends that too.
+    pub joining: bool,
     /// The latency, the flags and the streams of the user's voice: of the
     /// party of [`Self::room`], or of the party in front outside a room.
     pub latency_ms: Option<u32>,
@@ -27,6 +30,30 @@ pub struct SelfState {
 }
 
 impl SelfState {
+    /// Somebody who is online and in no voice room, with nothing off.
+    pub fn new(user: UserId, name: impl Into<String>, avatar: Avatar) -> Self {
+        Self {
+            user,
+            name: name.into(),
+            avatar,
+            presence: Presence::Online,
+            room: None,
+            joining: false,
+            latency_ms: None,
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            streams: Streams::default(),
+        }
+    }
+
+    /// Whether there is a voice room to leave: one the user is in, or one
+    /// they are on the way into.
+    pub const fn can_leave(&self) -> bool {
+        self.room.is_some() || self.joining
+    }
+
     /// The voice room the user is in, when it is a room of the party in
     /// front: the one its room list marks and its middle shows.
     pub fn room_here(&self) -> Option<&RoomRef> {
@@ -35,9 +62,12 @@ impl SelfState {
 
     /// What the voice block says under the user's name: the room they
     /// are in, with its party when that is not the party in front, or
-    /// their presence.
+    /// their presence. A user nobody hears, and who did not choose that,
+    /// reads that instead: nothing else in the window looks wrong then.
     pub fn place(&self) -> String {
+        let silent = self.muted || self.deafened || self.held_by_moderator().is_some();
         match &self.room {
+            Some(room) if room.unheard && !silent => msg::voice_unheard().to_owned(),
             Some(RoomRef {
                 name,
                 party: Some(party),
@@ -69,16 +99,20 @@ pub struct RoomRef {
     pub party_id: PartyId,
     /// The name of that party, when it is not the party in front.
     pub party: Option<String>,
+    /// The server has no track of the user's microphone there, for longer
+    /// than a join takes: nobody hears them. The engine goes on asking.
+    pub unheard: bool,
 }
 
 impl RoomRef {
-    /// A room of the party in front.
-    pub fn here(id: RoomId, name: &str, party_id: PartyId) -> Self {
+    /// A room of the party in front, where the user is heard.
+    pub fn here(id: RoomId, name: impl Into<String>, party_id: PartyId) -> Self {
         Self {
             id,
-            name: name.to_owned(),
+            name: name.into(),
             party_id,
             party: None,
+            unheard: false,
         }
     }
 }
@@ -88,4 +122,31 @@ impl RoomRef {
 pub enum VoiceBlockMenu {
     Stream,
     Presence,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::{self, Pictures};
+
+    #[test]
+    fn a_user_nobody_hears_reads_it_unless_they_are_silent_anyway() {
+        let mut me = fixtures::glass_shell(&Pictures::none()).me;
+        (me.muted, me.deafened) = (false, false);
+        (me.server_muted, me.server_deafened) = (false, false);
+        assert_eq!(me.place(), "In General");
+        if let Some(room) = &mut me.room {
+            room.unheard = true;
+        }
+        assert_eq!(me.place(), msg::voice_unheard());
+        for silent in [
+            |me: &mut SelfState| me.muted = true,
+            |me: &mut SelfState| me.deafened = true,
+            |me: &mut SelfState| me.server_muted = true,
+        ] {
+            let mut me = me.clone();
+            silent(&mut me);
+            assert_eq!(me.place(), "In General");
+        }
+    }
 }

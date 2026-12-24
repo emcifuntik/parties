@@ -72,7 +72,6 @@ pub(crate) fn page(
         list_card(tokens, model, &admin.channels, rooms, channels),
         Column::new()
             .spacing(PANEL_GAP)
-            .overflow_visible()
             .child(editor_card(tokens, model, &admin.channels))
             .child(overrides_card(tokens, model, admin)),
         true,

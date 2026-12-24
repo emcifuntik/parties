@@ -28,7 +28,8 @@
 //! before, the oldest message under way with the same content is taken to
 //! be the one and its row is replaced then; after, the row is there
 //! already. Either way one row is left. A message the server refuses since
-//! its budget is empty is sent again by itself ([`budget`]).
+//! its budget is empty waits in its lane and is sent again by itself
+//! ([`super::requests`], [`sent`]).
 //!
 //! # After a reconnect
 //!
@@ -52,8 +53,8 @@ use parties_proto::v2::{
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use self::budget::ChatBudget;
-use super::task::{Answer, BulkAnswer, BulkJob, Live, SessionTask};
+use super::task::SessionTask;
+use super::wire::{Answer, Live};
 use crate::chat::typing::{TypingNotice, Typists};
 use crate::chat::unread::{self, AckQueue, Mentions};
 use crate::chat::validate::{self, Reader};
@@ -70,8 +71,8 @@ use crate::limits::{
 use crate::state::{Change, Row};
 use crate::transfer::{TransferError, TransferId, TransferStatus};
 
-mod budget;
 mod closing;
+mod sent;
 
 /// Where the answer to a command of the chat goes.
 pub(crate) type ChatReply<T> = oneshot::Sender<Result<T, ChatError>>;
@@ -160,7 +161,7 @@ enum Sending {
     /// It is sent as soon as its uploads are complete and the session is
     /// connected.
     Waiting,
-    /// The request is under way.
+    /// The request is under way, or waits in its lane.
     InFlight,
     /// It failed; the row says why.
     Failed,
@@ -175,7 +176,7 @@ struct Unsent {
     uploads: Vec<TransferId>,
     state: Sending,
     /// How often the server refused it for its rate since it was last given
-    /// to be sent. Above zero it waits for the budget.
+    /// to be sent.
     refusals: u8,
     /// The row as the user wrote it.
     row: ChatMessage,
@@ -405,7 +406,6 @@ pub(super) struct ChatHub {
     /// Read markers to send in this round, without the queue: (channel,
     /// message).
     urgent_acks: Vec<(u64, u64)>,
-    pub(super) budget: ChatBudget,
     pub(super) diagnostics: ChatDiagnostics,
 }
 
@@ -417,23 +417,19 @@ impl ChatHub {
             next_local: 0,
             acks: AckQueue::new(MARK_READ_DELAY, MAX_PENDING_ACKS),
             urgent_acks: Vec::new(),
-            budget: ChatBudget::default(),
             diagnostics: ChatDiagnostics::default(),
         }
     }
 
     /// When the chat next needs the clock: a read marker to send, a
-    /// typing row to end, the budget to have a place again.
+    /// typing row to end.
     pub(super) fn next_timer(&self) -> Option<Instant> {
         let typing = self
             .chats
             .values()
             .filter_map(|open| open.typists.next_expiry())
             .min();
-        [self.acks.next_due(), typing, self.budget.due()]
-            .into_iter()
-            .flatten()
-            .min()
+        [self.acks.next_due(), typing].into_iter().flatten().min()
     }
 
     /// The uploads no message was sent with: those of the drafts and
@@ -520,7 +516,7 @@ impl SessionTask {
                 key,
                 reply,
             } => {
-                let discarded = self.chat_discard(channel_id, key);
+                let discarded = self.chat_discard(live, channel_id, key);
                 self.publish();
                 let _ = reply.send(discarded);
             }
@@ -640,13 +636,7 @@ impl SessionTask {
             limit,
         });
         self.chat_flush(channel_id, Rows::new());
-        self.bulk(
-            live,
-            BulkJob {
-                body: request,
-                answer: BulkAnswer::History { channel_id },
-            },
-        );
+        self.send(live, request, String::new(), Answer::History { channel_id });
     }
 
     /// A page of history arrived, or its request failed.
@@ -1111,16 +1101,23 @@ impl SessionTask {
         Ok(())
     }
 
-    fn chat_discard(&mut self, channel_id: u64, key: MessageKey) -> Result<(), ChatError> {
+    fn chat_discard(
+        &mut self,
+        live: Option<&mut Live>,
+        channel_id: u64,
+        key: MessageKey,
+    ) -> Result<(), ChatError> {
         let Some(open) = self.chat.chats.get_mut(&channel_id) else {
             return Err(ChatError::NotOpen);
         };
-        // A message whose request is under way cannot be taken back.
-        if open
-            .unsent
-            .get(&key)
-            .is_none_or(|unsent| unsent.state == Sending::InFlight)
-        {
+        // A message at the server cannot be taken back, one that waits for
+        // its rate can.
+        let taken_back = match open.unsent.get(&key).map(|unsent| unsent.state) {
+            None => false,
+            Some(Sending::InFlight) => live.is_some_and(|live| live.wire.withdraw_message(key)),
+            Some(Sending::Waiting | Sending::Failed) => true,
+        };
+        if !taken_back {
             return Err(ChatError::NoSuchMessage);
         }
         let uploads = open
@@ -1174,7 +1171,6 @@ impl SessionTask {
             }
         }
 
-        let now = Instant::now();
         let waiting: Vec<(u64, MessageKey)> = self
             .chat
             .chats
@@ -1182,7 +1178,7 @@ impl SessionTask {
             .flat_map(|(channel_id, open)| {
                 open.unsent
                     .iter()
-                    .filter(|(_, unsent)| unsent.state == Sending::Waiting)
+                    .filter(|(_, unsent)| unsent.state != Sending::Failed)
                     .map(|(key, _)| (*channel_id, *key))
             })
             .collect();
@@ -1206,20 +1202,22 @@ impl SessionTask {
                     },
                 }
             }
+            // What is at the server is out of the user's hands.
+            let under_way = unsent.state == Sending::InFlight;
             if let Some(error) = failed {
-                self.chat_fail(channel_id, key, ChatError::Upload(error));
+                let taken_back = |live: &mut Live| live.wire.withdraw_message(key);
+                if !under_way || live.as_deref_mut().is_some_and(taken_back) {
+                    self.chat_fail(channel_id, key, ChatError::Upload(error));
+                }
                 continue;
             }
-            if pending {
+            if pending || under_way {
                 continue;
             }
             let Some(live) = live.as_deref_mut() else {
                 self.chat_fail(channel_id, key, RequestError::NotConnected.into());
                 continue;
             };
-            if !self.chat.takes_message(key, now) {
-                continue;
-            }
             let Some(unsent) = self.chat.unsent(channel_id, key) else {
                 continue;
             };
@@ -1289,11 +1287,9 @@ impl SessionTask {
     // Time and the connection
     // -----------------------------------------------------------------
 
-    /// A timer of the chat is due: read markers are sent, typing rows end,
-    /// and the pump of this round sends what waited for the budget.
+    /// A timer of the chat is due: read markers are sent, typing rows end.
     pub(super) fn chat_timers(&mut self, live: Option<&mut Live>) {
         let now = Instant::now();
-        self.chat.budget.passed(now);
         let ended: Vec<u64> = self
             .chat
             .chats
@@ -1332,11 +1328,11 @@ impl SessionTask {
             // Nobody is typing in a chat the session is not connected to.
             open.typists.clear();
             // Whether the server took a message that was under way is not
-            // known. One that waited for the budget was under way as well.
+            // known.
             let under_way: Vec<MessageKey> = open
                 .unsent
                 .iter()
-                .filter(|(_, unsent)| unsent.state == Sending::InFlight || unsent.refusals > 0)
+                .filter(|(_, unsent)| unsent.state == Sending::InFlight)
                 .map(|(key, _)| *key)
                 .collect();
             for key in under_way {

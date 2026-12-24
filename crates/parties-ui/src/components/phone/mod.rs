@@ -184,7 +184,7 @@ impl Component for PhoneShell {
         let hearing = Hearing::new(ctx);
         ctx.provide(hearing.clone());
         Self {
-            look: WindowLook::new(),
+            look: WindowLook::of_phone(),
             navigation,
             hearing,
             ways: Ways::default(),

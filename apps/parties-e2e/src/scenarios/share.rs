@@ -378,29 +378,29 @@ fn music(world: &mut World, a: &Client, b: &Client, owner: u64) -> Res<()> {
         format!("the tone is in the sharer's own speakers at {own_side:.3}"),
     );
 
-    // Volume, one step at a time.
-    for _ in 0..5 {
-        b.click(&format!("{tile}-quieter"))?;
-    }
+    // Volume: the knob dragged from the middle of the slider, which is as
+    // it was sent, to a quarter of it.
+    let track = b.reach(&format!("{tile}-music-volume"))?.rect;
+    let at = |part: f32| (track.x + track.w * part, track.y + track.h / 2.0);
+    b.drag(at(0.5), at(0.25))?;
     let shown = b.layout()?.text_in(&format!("{tile}-volume"));
+    let percent = |shown: &str| shown.trim_end_matches('%').parse().unwrap_or(0);
     let half = b.hears(MUSIC_HZ, LISTEN)?;
-    // How loud "50%" is, is the client's choice (it is no straight
+    // How loud half is, is the client's choice (it is no straight
     // line): quieter by a clear step and still there is what is asked.
     world.report.check(
-        "five steps down make the music quieter for this member, and not silent",
-        shown.contains("50") && half < full * 0.8 && half > SILENT,
+        "the slider makes the music quieter for this member, and not silent",
+        (40..=60).contains(&percent(&shown)) && half < full * 0.8 && half > SILENT,
         format!(
             "the tile says {shown}; the tone was at {full:.3} and is at {half:.3}, {:.0} % of it",
             half / full.max(1e-9) * 100.0
         ),
     );
-    for _ in 0..5 {
-        b.click(&format!("{tile}-louder"))?;
-    }
+    b.drag(at(0.25), at(0.5))?;
     let shown = b.layout()?.text_in(&format!("{tile}-volume"));
     world.report.check(
-        "five steps up bring the volume back",
-        shown.contains("100"),
+        "the slider brings the volume back",
+        (90..=110).contains(&percent(&shown)),
         format!("the tile says {shown}"),
     );
 

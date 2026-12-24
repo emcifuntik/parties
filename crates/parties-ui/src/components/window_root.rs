@@ -22,14 +22,24 @@ use crate::{
 
 /// The look of the window, as its root decides it.
 pub(crate) struct WindowLook {
+    /// Whether the panels throw a shadow.
+    panel_shadows: bool,
     /// Whether the toolkit was told to move less, for the user.
     still: AtomicBool,
 }
 
 impl WindowLook {
-    pub(crate) const fn new() -> Self {
+    pub(crate) const fn of_desktop() -> Self {
         Self {
+            panel_shadows: false,
             still: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) const fn of_phone() -> Self {
+        Self {
+            panel_shadows: true,
+            ..Self::of_desktop()
         }
     }
 
@@ -42,6 +52,11 @@ impl WindowLook {
             tokens
         } else {
             tokens.without_backdrop_blur()
+        };
+        let tokens = if self.panel_shadows {
+            tokens.with_panel_shadows()
+        } else {
+            tokens
         };
         // And the one place that decides how much the window moves: less
         // when the system asks for it, or the user did. The toolkit hears
@@ -68,7 +83,9 @@ impl WindowLook {
 }
 
 /// Draws nothing: takes the keyboard from whatever has it when a click of
-/// the mouse was on a control ([`ShellModel::let_go`]).
+/// the mouse was on a control ([`ShellModel::let_go`]). The viewer of a
+/// picture has it then, while it is on top: its keys work wherever in it the
+/// mouse was used.
 pub(crate) struct LetGo;
 
 impl Component for LetGo {
@@ -79,8 +96,13 @@ impl Component for LetGo {
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        if ctx.props::<ShellModel>().lets_go() {
-            ctx.blur();
+        let model = ctx.props::<ShellModel>();
+        if model.lets_go() {
+            if model.picture_viewer_has_keys() {
+                ctx.focus(&model.picture_viewer_root());
+            } else {
+                ctx.blur();
+            }
         }
         Spacer::new()
     }

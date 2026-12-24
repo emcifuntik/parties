@@ -2,45 +2,37 @@
 //! their members, and the text channels.
 
 use lurq::{
-    app::{
-        component::Component,
-        ctx::Ctx,
-        events::{KeyboardEvent, MouseEvent},
-    },
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Button, Column, Placement, Rect, Row, ScrollVertical, Spacer, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{Element, color::Color, padding::Padding},
+    node::{Element, padding::Padding},
 };
 
 use super::{
-    avatar::{AvatarLook, avatar, party_picture},
-    control::{Grouped, HasMenu, Named, Off, Role, Said, control, hangs, stop},
+    avatar::party_picture,
+    control::{Grouped, HasMenu, Named, Off, Role, Said, control, hangs},
     icon::{Icon, icon},
-    icon_button, menu_below, on_enter,
+    icon_button, menu_below,
+    room_members::{MEMBER_ROW, OwnRename, rename_row, room_member},
     surface::{FILL, glass, scrollbar, surfaced},
     tokens,
 };
 use crate::{
     commands::{AdminCommand, Command},
-    model::{
-        AdminChannel, CenterView, PartyHeader, RoomActivity, RoomId, RoomMember, TextChannel,
-        UserId, VoiceRoom,
-    },
+    model::{AdminChannel, CenterView, PartyHeader, RoomId, TextChannel, UserId, VoiceRoom},
     msg,
     theme::{
         Animated, Exit, TextRole, Tokens,
         motion::ListRow,
         tokens::RADIUS_CONTROL,
-        typography::{fixed, text, text_input},
+        typography::{fixed, text},
     },
     view_model::ShellModel,
 };
 
 /// Height of a room or channel row.
 const ROW: f32 = 32.0;
-/// Height of a member row under a room.
-const MEMBER_ROW: f32 = ListRow::RoomMember.slot_height();
 /// The party menu: its width, its rows, and where it hangs from its
 /// button (to the right of the button's right edge, below its bottom).
 const MENU_WIDTH: f32 = 262.0;
@@ -59,9 +51,7 @@ pub(crate) struct ChannelList {
     menu: ElementRef,
     /// The row whose menu is open: the anchor of the menu of a channel.
     channel_menu: ElementRef,
-    /// The field that renames the user, to give it the caret when it
-    /// appears.
-    rename: ElementRef,
+    rename: OwnRename,
 }
 
 impl Component for ChannelList {
@@ -71,7 +61,7 @@ impl Component for ChannelList {
         Self {
             menu: ElementRef::new(),
             channel_menu: ElementRef::new(),
-            rename: ElementRef::new(),
+            rename: OwnRename::new(),
         }
     }
 
@@ -99,11 +89,8 @@ impl Component for ChannelList {
             ));
 
         let menu_of = model.channel_menu();
-        // While the user edits their own name, its field has the caret.
-        let renaming = model.renaming().then_some(&self.rename);
-        if renaming.is_some() {
-            ctx.focus(&self.rename);
-        }
+        let renaming = self.rename.follow(ctx, &model);
+        let card_of = model.profile_card_user();
         for room in model.voice_rooms() {
             let lit = own_room == Some(room.id);
             let anchor =
@@ -112,7 +99,7 @@ impl Component for ChannelList {
                 &tokens,
                 &model,
                 &room,
-                (lit, me.user),
+                (lit, me.user, card_of),
                 anchor,
                 renaming,
             ));
@@ -556,7 +543,7 @@ fn voice_room(
     tokens: &Tokens,
     model: &ShellModel,
     room: &VoiceRoom,
-    (lit, me): (bool, UserId),
+    (lit, me, card_of): (bool, UserId, Option<UserId>),
     anchor: Option<&ElementRef>,
     renaming: Option<&ElementRef>,
 ) -> Column {
@@ -613,6 +600,7 @@ fn voice_room(
     let mut block = Column::new().width(FILL).keeps_leaving().child(row);
     for member in &room.members {
         let is_self = member.user == me;
+        let card_open = card_of == Some(member.user);
         let place = Column::new()
             .key(format!("room-{}-member-{}", room.id.0, member.user.0))
             .width(FILL)
@@ -629,7 +617,13 @@ fn voice_room(
                 place
                     .height(leaves.slot_height())
                     .leaving(tokens.motion, Exit::Row(leaves))
-                    .child(room_member(tokens, model, member, is_self)),
+                    .child(room_member(
+                        tokens,
+                        model,
+                        room,
+                        member,
+                        (is_self, card_open),
+                    )),
             ),
         };
     }
@@ -642,154 +636,6 @@ fn voice_room(
     } else {
         block
     }
-}
-
-fn activity_mark(tokens: &Tokens, activity: RoomActivity) -> Option<(Icon, Color)> {
-    let color = match activity {
-        RoomActivity::Speaking => tokens.accent,
-        RoomActivity::SharingScreen => tokens.text_secondary,
-        _ => tokens.text_muted,
-    };
-    Icon::of_activity(activity).map(|glyph| (glyph, color))
-}
-
-/// The user's own row while they rename themself: the field in place of
-/// the name, and how to leave it. Enter saves, Escape keeps the old name.
-fn rename_row(
-    tokens: &Tokens,
-    model: &ShellModel,
-    member: &RoomMember,
-    field: &ElementRef,
-) -> Column {
-    let keys = model.clone();
-    Column::new()
-        .id("rename-self")
-        .width(FILL)
-        .padding_custom(Padding::new().top(2.0).right(6.0).bottom(4.0).left(32.0))
-        .spacing(5.0)
-        .child(
-            Row::new()
-                .width(FILL)
-                .height(MEMBER_ROW)
-                .spacing(8.0)
-                .align_items(Alignment::Center)
-                .child(avatar(tokens, &member.avatar, AvatarLook::plain(20.0)))
-                .child(
-                    surfaced!(
-                        Row::new()
-                            .flex(1.0)
-                            .height(26.0)
-                            .padding_horizontal(7.0)
-                            .align_items(Alignment::Center),
-                        crate::theme::Surface {
-                            border: tokens.accent,
-                            radius: 7.0,
-                            ..tokens.field
-                        }
-                    )
-                    .child(on_enter(
-                        text_input(
-                            TextRole::Detail,
-                            tokens.text,
-                            tokens.text_muted,
-                            model.rename_signal(),
-                        )
-                        .id("rename-self-input")
-                        .called(msg::profile_display_name())
-                        .ref_element(field.clone())
-                        .caret_color(tokens.accent)
-                        .selection_color(tokens.accent_line)
-                        .flex(1.0),
-                        field,
-                        move || keys.dispatch(Command::CommitRename),
-                    )),
-                ),
-        )
-        .child(
-            Row::new()
-                .height(14.0)
-                .padding_left(28.0)
-                .align_items(Alignment::Center)
-                .child(text(
-                    TextRole::Micro,
-                    tokens.text_muted,
-                    msg::channels_rename_hint(),
-                )),
-        )
-}
-
-/// The place of a member under a room.
-macro_rules! member_place {
-    ($row:expr) => {
-        $row.width(FILL)
-            .height(MEMBER_ROW)
-            .padding_custom(Padding::new().right(8.0).left(32.0))
-            .spacing(8.0)
-            .align_items(Alignment::Center)
-    };
-}
-
-fn room_member(tokens: &Tokens, model: &ShellModel, member: &RoomMember, is_self: bool) -> Element {
-    let speaking = member.activity == RoomActivity::Speaking;
-    let name = if speaking {
-        text(TextRole::Label, tokens.text, &member.name)
-    } else {
-        text(TextRole::Detail, tokens.text_secondary, &member.name)
-    };
-    let picture = avatar(
-        tokens,
-        &member.avatar,
-        AvatarLook::plain(20.0).speaking(speaking),
-    );
-    let mark =
-        activity_mark(tokens, member.activity).map(|(glyph, color)| icon(glyph, 14.0, color));
-    if !is_self {
-        let mut row = member_place!(Row::new())
-            .child(picture)
-            .child(name)
-            .child(Spacer::new().flex(1.0));
-        if let Some(mark) = mark {
-            row = row.child(mark);
-        }
-        return row.into();
-    }
-    // A double click on one's own name renames oneself in this party, and
-    // so do Enter and F2.
-    let mut row = member_place!(renames(stop(tokens), model))
-        .id("own-room-row")
-        .corner_radius(RADIUS_CONTROL)
-        .child(picture)
-        .child(name)
-        .child(fixed(
-            TextRole::Caption,
-            tokens.text_muted,
-            msg::common_you(),
-        ))
-        .child(Spacer::new().flex(1.0));
-    if let Some(mark) = mark {
-        row = row.child(mark);
-    }
-    row.into()
-}
-
-/// The user's own name `row`, which a double click renames, and Enter or F2
-/// while the keyboard is on it. A single click does nothing.
-pub(crate) fn renames(row: Button, model: &ShellModel) -> Button {
-    let (press, key) = (model.command(Command::StartRename), model.clone());
-    row.on_dblclick(model.command(Command::StartRename))
-        .on_click(move |event: MouseEvent| {
-            if event.from_keyboard {
-                press(event);
-            }
-        })
-        .on_key_down(move |event: KeyboardEvent| {
-            if event.key == "F2" && event.focus_within {
-                event.prevent_default();
-                event.stop_propagation();
-                key.key_pressed();
-                key.dispatch(Command::StartRename);
-            }
-        })
 }
 
 fn text_channel(

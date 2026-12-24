@@ -12,6 +12,7 @@
 //! succeeds) is the engine's here.
 
 mod admin;
+mod appearance;
 mod away;
 mod card;
 mod chat;
@@ -22,6 +23,8 @@ mod lookup;
 mod middle;
 mod mute;
 mod picks;
+mod pictures;
+mod rooms;
 mod settle;
 mod trust;
 mod updates;
@@ -32,14 +35,13 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
-pub use self::chat::{
-    chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, wanted_previews, written,
-};
+pub use self::chat::{chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, written};
 pub use self::devices::{
     audio_changed, camera_preview_changed, chosen_camera, devices_upkeep, follow_preview,
     video_page_in_view,
 };
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
+pub use self::pictures::{full_news, wanted_full, wanted_previews};
 pub use self::settle::{sessions_changed, settle};
 pub use self::updates::{updates_told, updates_upkeep};
 pub use self::video::{
@@ -1162,52 +1164,8 @@ pub fn route(
             view.leave_chat();
             vec![Effect::SaveLastChannel { party, channel }]
         }
-        Command::JoinRoom(RoomId(room)) => {
-            let Some((party, session)) = front(view, sources) else {
-                return Vec::new();
-            };
-            if session.data.channel(room, ChannelKind::Voice).is_none() {
-                return Vec::new();
-            }
-            // A room that was joined, or clicked again, comes into view.
-            view.center = CenterView::Room;
-            if session.data.own_room() == Some(room) {
-                return Vec::new();
-            }
-            // A stream stays in the room it was shared into.
-            view.stream = None;
-            view.share = None;
-            view.camera = None;
-            vec![Effect::JoinVoice {
-                session: session.key,
-                party,
-                channel: room,
-            }]
-        }
-        Command::LeaveRoom => {
-            // The share dialog and the camera menu are the room's; the
-            // middle of the window and the stream on show are the party in
-            // front's, and go only when that is the room that is left.
-            let voice = voice(view, sources);
-            if voice.map(|(party, _)| party) == view.front {
-                view.leave_room_view();
-                view.stream = None;
-            }
-            view.share = None;
-            view.camera = None;
-            if view.open_menu == Some(VoiceBlockMenu::Stream) {
-                view.open_menu = None;
-            }
-            match voice {
-                Some((party, session)) if session.data.own_room().is_some() => {
-                    vec![Effect::LeaveVoice {
-                        session: session.key,
-                        party,
-                    }]
-                }
-                _ => Vec::new(),
-            }
-        }
+        Command::JoinRoom(RoomId(room)) => rooms::join(view, sources, room),
+        Command::LeaveRoom => rooms::leave(view, sources),
         Command::ShowRoom => {
             middle::show_room(view, sources);
             Vec::new()
@@ -1392,10 +1350,7 @@ pub fn route(
             Vec::new()
         }
         Command::CancelReconnect => away::cancel(view, sources),
-        Command::GiveUpRoom => {
-            let left = route(view, sources, Command::LeaveRoom, now_ms);
-            away::room_given_up(sources).map_or(left, |effect| vec![effect])
-        }
+        Command::GiveUpRoom => away::give_up_room(view, sources),
         Command::DismissToast(id) => {
             view.toasts.retain(|entry| entry.toast.id != id);
             Vec::new()
@@ -1544,28 +1499,20 @@ pub fn route(
         | Command::DownloadAttachment(_)
         | Command::CancelDownload(_)
         | Command::ShowImage(_)
+        | Command::OpenPictureMenu(_)
+        | Command::OpenPicture(_)
+        | Command::ClosePicture
+        | Command::StepPicture(_)
+        | Command::RetryPicture
         | Command::SetMentionQuery(_)
         | Command::MoveMention(_)
         | Command::PickMention(_)
         | Command::CloseMentions => chat::route(view, sources, command, now_ms),
-        Command::SetLight(light) => save(sources, |settings| {
-            settings.appearance.light = stored_light(light);
-        }),
-        Command::CycleLight => save(sources, |settings| {
-            let next = super::project::light_id(settings.appearance.light).next();
-            settings.appearance.light = stored_light(next);
-        }),
-        Command::SetBackdropBlur(blur) => save(sources, |settings| {
-            settings.appearance.backdrop_blur = blur;
-        }),
-        Command::SetReduceMotion(on) => save(sources, |settings| {
-            settings.appearance.reduce_motion = on;
-        }),
-        // The chat on show follows in the same turn: the projection and
-        // the wish for pictures both read the row.
-        Command::SetShowChatImages(on) => save(sources, |settings| {
-            settings.appearance.show_chat_images = on;
-        }),
+        Command::SetLight(_)
+        | Command::CycleLight
+        | Command::SetBackdropBlur(_)
+        | Command::SetReduceMotion(_)
+        | Command::SetShowChatImages(_) => appearance::route(sources, &command),
         Command::ShowSettingsPage(page) => {
             view.settings_page = page;
             Vec::new()
@@ -1824,6 +1771,10 @@ mod key_tests;
 mod lookup_tests;
 #[cfg(test)]
 mod middle_tests;
+#[cfg(test)]
+mod pictures_tests;
+#[cfg(test)]
+mod rooms_tests;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]

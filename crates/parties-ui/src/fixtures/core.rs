@@ -10,7 +10,7 @@ use self::own_voice::{own_activity, set_muted, sync_own_activity};
 use self::{admin::AdminCore, middle::Middle};
 use super::{
     FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, chat as chats, crop_of,
-    hardware_key_wait, music_menu, passkey_links, sample_picture, share_picker,
+    hardware_key_wait, music::music_menu, passkey_links, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
@@ -387,15 +387,6 @@ impl FixtureCore {
             Command::SetLight(light) => state.light = light,
             Command::SetBackdropBlur(blur) => state.backdrop_blur = blur,
             Command::SetReduceMotion(on) => state.reduce_motion = on,
-            Command::SetShowChatImages(on) => {
-                state.show_chat_images = on;
-                // The images of every chat follow at once.
-                let hidden = &mut self.hidden_pictures;
-                chat::show_images(hidden, &mut state.chat, on);
-                for parked in self.parked_chats.values_mut() {
-                    chat::show_images(hidden, parked, on);
-                }
-            }
             Command::ShowSettingsPage(page) => state.settings_page = page,
             Command::ClearPictureCache => {
                 StorageSettings::nothing_kept().clone_into(&mut state.storage.pictures_kept);
@@ -525,11 +516,15 @@ impl FixtureCore {
                 }
             }
             Command::RemoveUpload(id) => state.chat.uploads.retain(|upload| upload.id != id),
-            Command::DownloadAttachment(id) => chat::download(state, id),
-            Command::CancelDownload(id) => chat::cancel_download(state, id),
-            Command::ShowImage(id) => {
-                chat::show_image(&mut self.hidden_pictures, &mut state.chat, id);
-            }
+            Command::SetShowChatImages(_)
+            | Command::ShowImage(_)
+            | Command::DownloadAttachment(_)
+            | Command::CancelDownload(_)
+            | Command::OpenPictureMenu(_)
+            | Command::OpenPicture(_)
+            | Command::ClosePicture
+            | Command::StepPicture(_)
+            | Command::RetryPicture => self.picture(state, &command),
             Command::SetMentionQuery(query) => chat::set_mention(state, query),
             Command::MoveMention(by) => chat::move_mention(state, by),
             Command::PickMention(place) => chat::pick_mention(state, place),
@@ -563,6 +558,7 @@ impl FixtureCore {
         // The diagnostics follow what is open now: the card of the stream
         // with its button, the overlay with its switch.
         super::diagnostics::sync(state);
+        pictures::follow(state);
     }
 
     fn select_channel(&mut self, state: &mut ShellState, channel: ChannelId) {
@@ -835,6 +831,7 @@ fn move_channel(state: &mut ShellState, channel: AdminChannel, up: bool) {
 fn close_menus(state: &mut ShellState) {
     state.open_menu = None;
     state.chat.menu = None;
+    state.chat.picture_menu = None;
     state.open_list = None;
     state.party_menu_open = false;
     state.channel_menu = None;
@@ -1292,6 +1289,7 @@ pub(crate) mod chat;
 mod lists;
 mod middle;
 mod own_voice;
+mod pictures;
 #[cfg(test)]
 mod tests;
 mod trust;

@@ -53,6 +53,11 @@ pub struct VoiceIntent {
     pub muted: bool,
     /// The user deafened themselves.
     pub deafened: bool,
+    /// The session has the microphone and is in a voice room, and for
+    /// longer than [`UNHEARD_AFTER`](crate::limits::UNHEARD_AFTER) the
+    /// server has given it no track there: nobody hears the user. It goes
+    /// on asking. `false` for a member who may not speak in the room.
+    pub unheard: bool,
 }
 
 /// Everything the client knows about one server, at one moment.
@@ -296,6 +301,12 @@ impl SessionState {
     #[must_use]
     pub fn own_voice_state(&self) -> Option<&Arc<VoiceState>> {
         self.voice_states.get(self.server_session_id)
+    }
+
+    /// The session is in no voice channel any more, though no server says so:
+    /// the user left while it was not connected.
+    pub(crate) fn drop_own_voice_state(&mut self, changes: &mut Vec<Change>) {
+        self.drop_voice_states(&[self.server_session_id], changes);
     }
 
     /// The voice states of one channel, in ascending order of the session

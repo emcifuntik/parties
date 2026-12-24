@@ -66,8 +66,9 @@ mcp = ["parties-ui/mcp", "dep:serde_json"]
 # Named here only to turn on its assembly (see `av1-asm` above): the
 # engine brings the codecs.
 parties-encdec = { path = "../../crates/parties-encdec" }
-# The engine: sessions, the mirror of each server's state, voice.
-parties-core = { path = "../../crates/parties-core" }
+# The engine: sessions, the mirror of each server's state, voice, and the
+# network of the noise suppression, which only the clients carry.
+parties-core = { path = "../../crates/parties-core", features = ["denoise"] }
 # The client database, the keystore trait and its operating-system
 # implementation.
 parties-store = { path = "../../crates/parties-store" }

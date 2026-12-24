@@ -9,11 +9,14 @@ use lurq::node::color::Color;
 use parties_l10n::Language;
 
 use super::{
-    color::{Rgb, over, rgba},
+    color::{Rgb, rgba},
+    glass::opaque,
     lights::LightId,
     metrics::Fit,
     motion::Motion,
 };
+
+pub use super::glass::{Glass, Shadow};
 
 /// Corner radius of a glass panel.
 pub const RADIUS_PANEL: f32 = 20.0;
@@ -48,6 +51,13 @@ pub const BLUR_CHIP: f32 = 24.0;
 /// something sharp ever moves behind a panel.
 pub const BLUR_ON_BACKDROP: bool = false;
 
+/// The shadow of a menu, and of the panels of a phone.
+const FLOATING_SHADOW: Shadow = Shadow {
+    color: rgba(0x0803_0573),
+    offset_y: 16.0,
+    blur: 40.0,
+};
+
 /// A flat surface: fill, 1 px inside border, corner radius.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
@@ -78,80 +88,6 @@ impl Surface {
         self.fill = opaque(self.fill);
         self
     }
-}
-
-/// A drop shadow below a floating surface.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shadow {
-    pub color: Color,
-    pub offset_y: f32,
-    pub blur: f32,
-}
-
-/// A glass surface: a translucent fill under a faint vertical sheen, a border
-/// that fades from top to bottom, a drop shadow, and a blur of what is behind.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glass {
-    /// Fill with the sheen flattened into it, at the top edge.
-    pub fill_top: Color,
-    /// Fill with the sheen flattened into it, at the bottom edge.
-    pub fill_bottom: Color,
-    pub border_top: Color,
-    pub border_bottom: Color,
-    pub radius: f32,
-    pub shadow: Shadow,
-    /// Radius of the blur of what is behind the surface; 0 is no blur.
-    pub backdrop_blur: f32,
-}
-
-impl Glass {
-    fn new(fill: u32, sheen: (u32, u32), border: (u32, u32), radius: f32, shadow: Shadow) -> Self {
-        Self {
-            fill_top: over(rgba(sheen.0), rgba(fill)),
-            fill_bottom: over(rgba(sheen.1), rgba(fill)),
-            border_top: rgba(border.0),
-            border_bottom: rgba(border.1),
-            radius,
-            shadow,
-            backdrop_blur: BLUR_GLASS,
-        }
-    }
-
-    /// This surface without its blur.
-    const fn unblurred(mut self) -> Self {
-        self.backdrop_blur = 0.0;
-        self
-    }
-
-    /// This surface as one that rests directly on the window backdrop: it
-    /// blurs only if [`BLUR_ON_BACKDROP`] says so.
-    const fn resting_on_backdrop(self) -> Self {
-        if BLUR_ON_BACKDROP {
-            self
-        } else {
-            self.unblurred()
-        }
-    }
-
-    /// This surface with nothing showing through it.
-    pub fn opaque(mut self) -> Self {
-        self.fill_top = opaque(self.fill_top);
-        self.fill_bottom = opaque(self.fill_bottom);
-        self
-    }
-
-    /// This surface as a solid one of the colour it has over black: what a
-    /// panel looks like where the backdrop behind it is darkest.
-    fn solid(mut self) -> Self {
-        let black = rgba(0x0000_00FF);
-        self.fill_top = over(self.fill_top, black);
-        self.fill_bottom = over(self.fill_bottom, black);
-        self
-    }
-}
-
-fn opaque(color: Color) -> Color {
-    Color::new(color.r(), color.g(), color.b(), 255)
 }
 
 /// One radial wash of the backdrop, in fractions of the window: an ellipse of
@@ -222,6 +158,9 @@ pub struct Tokens {
 
     /// What dims the window under a dialog.
     pub scrim: Color,
+    /// What lies under the viewer of a picture: the view behind it must not
+    /// be read beside the picture.
+    pub viewer_scrim: Color,
     /// The picture being adjusted: what is behind it, what dims the part
     /// the round frame leaves out, and the line of the frame.
     pub crop_backdrop: Color,
@@ -313,17 +252,11 @@ impl Tokens {
     pub fn for_light(light: LightId) -> Self {
         let colors = light.light();
         let accent = colors.accent;
-        let panel_shadow = Shadow {
-            color: rgba(0x0803_0573),
-            offset_y: 16.0,
-            blur: 40.0,
-        };
         let panel = Glass::new(
             0x0E12_1899,
             (0xFFFF_FF12, 0xFFFF_FF08),
             (0xFFFF_FF2B, 0xFFFF_FF0F),
             RADIUS_PANEL,
-            panel_shadow,
         );
         Self {
             light,
@@ -374,6 +307,7 @@ impl Tokens {
             presence_ring: rgba(0x1217_1DFF),
 
             scrim: rgba(0x0507_0A99),
+            viewer_scrim: rgba(0x0507_0AE6),
             crop_backdrop: rgba(0x080B_0FFF),
             crop_dim: rgba(0x0507_0A8C),
             crop_ring: rgba(0xFFFF_FFF2),
@@ -389,7 +323,6 @@ impl Tokens {
                 (0xFFFF_FF0F, 0xFFFF_FF05),
                 (0xFFFF_FF2B, 0xFFFF_FF0F),
                 RADIUS_PANEL,
-                panel_shadow,
             )
             .resting_on_backdrop(),
             menu: Glass::new(
@@ -397,19 +330,19 @@ impl Tokens {
                 (0xFFFF_FF12, 0xFFFF_FF08),
                 (0xFFFF_FF2B, 0xFFFF_FF0F),
                 RADIUS_MENU,
-                panel_shadow,
-            ),
+            )
+            .throwing(FLOATING_SHADOW),
             menu_stream: Glass::new(
                 0x1217_1FF2,
                 (0xFFFF_FF14, 0xFFFF_FF08),
                 (0xFFFF_FF3D, 0xFFFF_FF14),
                 RADIUS_BLOCK,
-                Shadow {
-                    color: rgba(0x0407_0A99),
-                    offset_y: 12.0,
-                    blur: 32.0,
-                },
-            ),
+            )
+            .throwing(Shadow {
+                color: rgba(0x0407_0A99),
+                offset_y: 12.0,
+                blur: 32.0,
+            }),
 
             block: Surface::new(0xFFFF_FF0A, 0xFFFF_FF1A, RADIUS_BLOCK),
             block_lit: Surface::tinted(accent, 0x14, 0x33, RADIUS_BLOCK),
@@ -481,6 +414,14 @@ impl Tokens {
         self
     }
 
+    /// These tokens for a phone: its panels throw a shadow. None lies beside
+    /// another there, which the shadow would end on in a hard edge.
+    pub const fn with_panel_shadows(mut self) -> Self {
+        self.panel = self.panel.throwing(FLOATING_SHADOW);
+        self.panel_reading = self.panel_reading.throwing(FLOATING_SHADOW);
+        self
+    }
+
     /// These tokens for a window that gives the room `fit` says.
     pub const fn with_fit(mut self, fit: Fit) -> Self {
         self.fit = fit;
@@ -502,7 +443,20 @@ impl Tokens {
 
 #[cfg(test)]
 mod tests {
+    use super::super::color::over;
     use super::*;
+
+    #[test]
+    fn what_floats_throws_a_shadow_and_what_lies_beside_another_none() {
+        for light in LightId::ALL {
+            let glass = Tokens::for_light(light);
+            for tokens in [glass, glass.without_backdrop_blur()] {
+                assert_eq!(tokens.panel.shadow, None);
+                assert_eq!(tokens.panel_reading.shadow, None);
+                assert!(tokens.menu.shadow.is_some() && tokens.menu_stream.shadow.is_some());
+            }
+        }
+    }
 
     #[test]
     fn night_tokens_match_the_brief() {

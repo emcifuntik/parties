@@ -71,8 +71,7 @@ pub enum TransferKind {
 /// Where a transfer stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransferStatus {
-    /// It waits for one of the transfers that run to end, or, an upload, for
-    /// the server to take announcements again.
+    /// It waits for one of the transfers that run to end.
     Queued,
     /// An upload: the file is being read for its hash, or announced to the
     /// server. No byte has moved.
@@ -355,13 +354,6 @@ impl UploadMachine {
         }
     }
 
-    /// The announcement did not get through: it is made again.
-    pub(crate) fn unannounced(&mut self) {
-        if self.phase == UploadPhase::Announcing {
-            self.phase = UploadPhase::Hashed;
-        }
-    }
-
     /// The connection ended. An announcement that was under way is made
     /// again: whether the server took it is not known, and a token nobody
     /// uses runs out by itself. A stream that was under way resumes.
@@ -531,13 +523,6 @@ mod tests {
         assert_eq!(upload.step(true, true), UploadStep::Announce);
         // A late answer of the old connection changes nothing.
         upload.announced();
-        assert_eq!(upload.step(true, true), UploadStep::Announce);
-
-        // Refused for the rate of the requests, which costs no connection.
-        upload.begun(UploadStep::Announce);
-        upload.unannounced();
-        assert!(!upload.is_running());
-        assert_eq!(upload.status(true), Some(TransferStatus::Queued));
         assert_eq!(upload.step(true, true), UploadStep::Announce);
 
         // Lost while the file was read: reading goes on.

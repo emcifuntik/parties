@@ -20,6 +20,9 @@
 //!   settling on a format, and the clock that feeds the pipelines. The
 //!   frames themselves never pass through here.
 //!
+//! How requests are sent, and what becomes of one the server refuses for
+//! its rate, is in [`super::requests`].
+//!
 //! What an input makes possible is started at the end of its round, in one
 //! place ([`SessionTask::pump`]): a message whose uploads are complete is
 //! sent, the next transfer starts, the next pictures are asked for.
@@ -42,47 +45,43 @@
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use core::time::Duration;
-use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use parties_encdec::CodecSet;
-use parties_proto::bulk::BulkCollector;
+use parties_perm::Permissions;
 use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
-use parties_proto::frame::FrameCodec;
-use parties_proto::request::RequestKind;
-use parties_proto::stream::StreamType;
 use parties_proto::v2::{
-    self, ClientFrame, Response, ServerFrame, StatusCode, TrackKind, client_frame::Body,
-    response::Payload, server_frame::Kind,
+    self, Response, ServerFrame, TrackKind, client_frame::Body, response::Payload,
+    server_frame::Kind,
 };
 use parties_store::{Store, StoreError, Timestamp};
 use parties_transport::{
     ClientSession, Connection, ConnectionLost, FrameReadError, FrameReader, FrameWriteError,
-    FrameWriter, OpenStreamError, ReceivedDatagram, StreamError,
+    ReceivedDatagram, StreamError,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
-use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 
-use super::chat::{ChatEffect, ChatHub};
+use super::chat::ChatHub;
 use super::inline::InlineJobs;
 use super::link::{self, Credentials};
 use super::media::Media;
-use super::pictures::{OwnPicture, PictureJobs, PictureReply};
+use super::pictures::PictureJobs;
 use super::transfers::Transfers;
 use super::video::{SessionVideo, codec_set};
-use super::{ChannelBinding, Command, Reply};
+use super::wire::{Answer, Effect, Flags, Job, Live, Wire, after};
+use super::wish::Wish;
+use super::{ChannelBinding, Command};
 use crate::cache::DiskCache;
 use crate::cache::seal::{CacheSecret, ServerKeys};
-use crate::chat::{ChatDiagnostics, MessageKey};
+use crate::chat::ChatDiagnostics;
 use crate::diagnostics::{LinkDiagnostics, SessionDiagnostics};
 use crate::engine::{EngineState, SessionId, Shared};
 use crate::error::RequestError;
 use crate::limits::{
     CODEC_ANNOUNCE_RETRY, CONTROL_END_GRACE, DATAGRAM_READ_BATCH, DIAGNOSTICS_INTERVAL,
-    LEAVE_TIMEOUT, MAX_BULK_STREAMS, MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS,
-    MAX_REQUEST_OUTBOX_BYTES, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
+    LEAVE_TIMEOUT, SPEAKING_TICK, TRANSFER_PROGRESS_INTERVAL, VIDEO_TICK,
 };
 use crate::pictures::PictureHash;
 use crate::reconnect::{Reconnect, Step, Verdict, verdict_of_loss};
@@ -90,9 +89,9 @@ use crate::state::{
     Change, ChangeBatch, ConnectionState, DisconnectReason, EventFault, Row, SessionState,
     VoiceDiagnostics,
 };
-use crate::transfer::TransferId;
-use crate::video::{ShareKind, VideoDiagnostics};
-use crate::voice::departure::{Departure, LeaveCause};
+use crate::video::VideoDiagnostics;
+use crate::voice::departure::Departure;
+use crate::voice::microphone::Press;
 
 /// Acknowledges a `Close` command once the session is gone.
 type Done = Option<oneshot::Sender<()>>;
@@ -120,119 +119,6 @@ enum Attempt {
     Shutdown(Done),
     Connected(Box<ClientSession>),
     Failed(Verdict),
-}
-
-/// What an OK response changes in the user's voice intent.
-enum Effect {
-    None,
-    Joined {
-        channel_id: u64,
-        muted: bool,
-        deafened: bool,
-        codecs: Vec<i32>,
-    },
-    Left,
-    /// The room was told again which video codecs this client decodes: a
-    /// `JoinVoice` of the room the session is in, which keeps its seat,
-    /// tracks and subscriptions.
-    Announced {
-        codecs: Vec<i32>,
-    },
-    Flags {
-        muted: Option<bool>,
-        deafened: Option<bool>,
-    },
-    /// A message of an open chat changed.
-    Chat(ChatEffect),
-}
-
-impl Effect {
-    fn of(body: &Body, answer: &Answer) -> Self {
-        match body {
-            Body::JoinVoice(join) if matches!(answer, Answer::Announce) => Self::Announced {
-                codecs: join.decode_codecs.clone(),
-            },
-            Body::JoinVoice(join) => Self::Joined {
-                channel_id: join.channel_id,
-                muted: join.self_muted,
-                deafened: join.self_deafened,
-                codecs: join.decode_codecs.clone(),
-            },
-            Body::LeaveVoice(_) => Self::Left,
-            Body::SetVoiceState(flags) => Self::Flags {
-                muted: flags.self_muted,
-                deafened: flags.self_deafened,
-            },
-            body => ChatEffect::of(body).map_or(Self::None, Self::Chat),
-        }
-    }
-}
-
-/// What a change of the mute and deafen flags replaced, to put it back
-/// when the server refuses: for each flag that was set, the value before
-/// and the value asked for.
-#[derive(Clone, Copy, Default)]
-pub(super) struct FlagsUndo {
-    muted: Option<(bool, bool)>,
-    deafened: Option<(bool, bool)>,
-}
-
-/// Who waits for a response.
-pub(super) enum Answer {
-    /// A caller of `request`.
-    Caller(Reply<Response>),
-    /// A caller of `set_muted` or `set_deafened`.
-    Flags { reply: Reply<()>, undo: FlagsUndo },
-    /// The session itself: the rejoin of a voice channel after a
-    /// reconnect.
-    Rejoin(u64),
-    /// The session itself: the track of the microphone, asked for once
-    /// the session is in a voice room.
-    Publish,
-    /// The session itself: the room told again which video codecs this
-    /// client decodes, after a codec only hardware decodes was found or
-    /// withdrawn (`video::capability`).
-    Announce,
-    /// The session itself: leaving the voice channel because the
-    /// microphone went to another session.
-    Yield,
-    /// The session itself: a message of the user.
-    ChatSend { channel_id: u64, key: MessageKey },
-    /// The session itself: a read marker that went through the queue.
-    ChatAck { channel_id: u64 },
-    /// The session itself: the announcement of an upload.
-    UploadBegin { id: TransferId, attempt: u64 },
-    /// A caller who changed the user's picture.
-    Profile {
-        picture: Option<OwnPicture>,
-        reply: PictureReply,
-    },
-    /// A caller who named a picture for the server.
-    ServerPicture {
-        picture: Option<OwnPicture>,
-        reply: PictureReply,
-    },
-    /// The session itself: the track of a share.
-    VideoPublish { kind: ShareKind, generation: u64 },
-    /// The session itself: the codec and the size of a share's frames.
-    VideoAnnounce {
-        kind: ShareKind,
-        generation: u64,
-        format: u64,
-    },
-    /// The session itself: the track of a share's sound.
-    VideoSound { kind: ShareKind, attempt: u64 },
-    /// The session itself: the track of the music it shares.
-    Music { attempt: u64 },
-    /// The session itself: the subscription to a stream.
-    VideoSubscribe { track_id: u32 },
-    /// The session itself: a track or a subscription that is given back.
-    /// `again` is the request, to send it once more when the server says
-    /// to wait.
-    VideoGiveBack { again: Box<Body>, attempt: u8 },
-    /// Nobody: a typing notice, a read marker that did not go through the
-    /// queue.
-    Quiet,
 }
 
 /// Whether a failed change of the flags is undone. After a refusal the
@@ -270,118 +156,10 @@ fn ready_datagram(connection: &Connection) -> Option<ReceivedDatagram> {
     }
 }
 
-/// A request that waits for its response.
-struct Pending {
-    answer: Answer,
-    effect: Effect,
-    kind: RequestKind,
-}
-
-/// Who waits for the result of a bulk request.
-pub(super) enum BulkAnswer {
-    /// A caller of `fetch`.
-    Caller(Reply<Response>),
-    /// The session itself: a page of the history of an open chat.
-    History { channel_id: u64 },
-    /// The session itself: profile pictures.
-    Pictures { request: v2::FetchPicture },
-    /// The session itself: the preview picture of a stream.
-    StreamPreview { track_id: u32 },
-}
-
-/// A bulk request that waits for a free stream.
-pub(super) struct BulkJob {
-    pub(super) body: Body,
-    pub(super) answer: BulkAnswer,
-}
-
-/// The result of a bulk request of the session itself.
-struct BulkDone {
-    answer: BulkAnswer,
-    result: Result<Response, RequestError>,
-}
-
-/// What belongs to one connection: the requests under way on it.
-pub(super) struct Wire {
-    /// At most [`MAX_IN_FLIGHT_REQUESTS`].
-    pending: BTreeMap<u32, Pending>,
-    /// When each pending request gives up, oldest first. An entry whose
-    /// request was answered is skipped.
-    deadlines: VecDeque<(Instant, u32)>,
-    last_id: u32,
-    /// At most [`MAX_BULK_STREAMS`] at once. A request of a caller answers
-    /// the caller and returns nothing; one of the session returns its
-    /// result.
-    bulk: JoinSet<Option<BulkDone>>,
-    /// At most [`MAX_QUEUED_BULK_REQUESTS`].
-    queued: VecDeque<BulkJob>,
-}
-
-impl Wire {
-    fn new() -> Self {
-        Self {
-            pending: BTreeMap::new(),
-            deadlines: VecDeque::new(),
-            last_id: 0,
-            bulk: JoinSet::new(),
-            queued: VecDeque::new(),
-        }
-    }
-
-    /// A request id no request under way has. Ids are not reused until the
-    /// counter wraps, so an answer that comes after its request gave up
-    /// meets no other request.
-    fn allocate(&mut self) -> u32 {
-        loop {
-            self.last_id = self.last_id.wrapping_add(1);
-            if !self.pending.contains_key(&self.last_id) {
-                return self.last_id;
-            }
-        }
-    }
-
-    /// When the oldest pending request gives up.
-    fn next_deadline(&mut self) -> Option<Instant> {
-        while let Some((deadline, id)) = self.deadlines.front() {
-            if self.pending.contains_key(id) {
-                return Some(*deadline);
-            }
-            self.deadlines.pop_front();
-        }
-        None
-    }
-}
-
-/// One connection as the session task holds it: the connection, the
-/// writing end of its control stream, and the requests under way.
-pub(super) struct Live {
-    pub(super) connection: Connection,
-    control: FrameWriter<ClientFrame>,
-    wire: Wire,
-    /// The control stream failed while a request was queued: the
-    /// connection is of no further use, and the session loop ends it.
-    broken: Option<StreamError>,
-}
-
 /// Resolves when the engine is gone.
 async fn stopped(shutdown: &mut watch::Receiver<bool>) {
     // An error means the sender is gone, which is the same news.
     let _ = shutdown.wait_for(|stop| *stop).await;
-}
-
-/// Queues one frame without waiting for the network: the frame is encoded
-/// whole and the transport takes what it can right now. The session loop
-/// flushes the rest.
-fn push(
-    control: &mut FrameWriter<ClientFrame>,
-    frame: &ClientFrame,
-) -> Result<(), FrameWriteError> {
-    let mut context = Context::from_waker(Waker::noop());
-    match pin!(control.send(frame)).poll(&mut context) {
-        Poll::Ready(result) => result,
-        // `send` is cancel-safe: the frame stays queued in the writer.
-        Poll::Pending => Ok(()),
-    }
 }
 
 /// Leaves the server (`docs/architecture/03-protocol-v2.md` section 10):
@@ -420,16 +198,6 @@ async fn leave(live: &mut Live, control_rx: &mut FrameReader<ServerFrame>) {
     .unwrap_or(false);
     tracing::debug!(answered, "the session left the server");
     live.connection.close(CloseCode::Normal);
-}
-
-/// The longest a timer of the session runs. A configured duration beyond
-/// it (a timeout of `Duration::MAX`) is cut to it, so that no addition to
-/// an instant can overflow.
-const LONGEST_TIMER: Duration = Duration::from_secs(365 * 24 * 60 * 60);
-
-/// The instant `duration` after `instant`.
-fn after(instant: Instant, duration: Duration) -> Instant {
-    instant + duration.min(LONGEST_TIMER)
 }
 
 /// The task of one session.
@@ -475,11 +243,12 @@ pub(crate) struct SessionTask {
     /// a stream is watched or no longer watched.
     pub(super) media_stale: bool,
     /// The state of the engine: it says which session has the microphone.
-    engine: watch::Receiver<Arc<EngineState>>,
+    pub(super) engine: watch::Receiver<Arc<EngineState>>,
     diagnostics: watch::Sender<VoiceDiagnostics>,
-    /// The session was told to leave its voice channel for another
-    /// session and the server has not answered yet.
-    yielding: bool,
+    /// The voice room the user wants to be in.
+    pub(super) wish: Wish,
+    /// The last press about the voice room that this session took.
+    pub(super) press: Press,
     /// Why the session left its voice room, read from its own requests
     /// and the order of the server's events.
     pub(super) departure: Departure,
@@ -572,7 +341,8 @@ impl SessionTask {
             media_stale: true,
             engine,
             diagnostics,
-            yielding: false,
+            wish: Wish::new(),
+            press: Press::default(),
             departure: Departure::default(),
             chat: ChatHub::new(),
             chat_stale: Vec::new(),
@@ -779,6 +549,8 @@ impl SessionTask {
                 Some(done) = self.video.jobs.join_next(), if !self.video.jobs.is_empty() => {
                     self.video_job_done(done);
                 }
+                // The user is in a room of another server, or in none.
+                Ok(()) = self.engine.changed() => self.follow_destination_offline(),
             }
             self.pump(None);
             self.publish();
@@ -856,6 +628,7 @@ impl SessionTask {
                 Some(done) = self.video.jobs.join_next(), if !self.video.jobs.is_empty() => {
                     self.video_job_done(done);
                 }
+                Ok(()) = self.engine.changed() => self.follow_destination_offline(),
             }
             self.pump(None);
             self.publish();
@@ -868,6 +641,15 @@ impl SessionTask {
         match command {
             Command::Request { reply, .. } | Command::Bulk { reply, .. } => {
                 let _ = reply.send(Err(RequestError::NotConnected));
+                None
+            }
+            Command::ChangeRoom {
+                to,
+                pressed,
+                decode_codecs,
+                reply,
+            } => {
+                self.change_room_offline(to, pressed, decode_codecs, reply);
                 None
             }
             // The chat goes on without a connection as far as it can: a
@@ -909,16 +691,9 @@ impl SessionTask {
                 reply,
             } => {
                 // The flags are the user's: they are kept for the rejoin.
-                self.set_flags(muted, deafened);
+                self.say_flags(muted, deafened);
                 self.publish();
                 let _ = reply.send(Ok(()));
-                None
-            }
-            Command::YieldVoice => {
-                // Nothing to tell a server that is not there: the session
-                // simply does not come back to its room.
-                self.set_voice_channel(None);
-                self.publish();
                 None
             }
             Command::Reconnect => Some(Idle::Reconnect),
@@ -994,6 +769,7 @@ impl SessionTask {
         self.video_connected(&live.connection);
         self.video_sync(true);
         self.pump(Some(&mut live));
+        self.requests_pump(&mut live);
         if let Some(error) = live.broken.take() {
             let lost = write_failed(&live.connection, &FrameWriteError::Stream(error));
             return self.ended(Ended::Lost(lost), live);
@@ -1002,7 +778,9 @@ impl SessionTask {
         self.video_answer();
 
         let ended = loop {
-            let deadline = live.wire.next_deadline();
+            let requests = live.wire.next_timer(|job| self.patience(job));
+            let wish = self.wish.due(live.wire.changes_room());
+            let deadline = [requests, wish].into_iter().flatten().min();
             let chat_timer = self.chat.next_timer();
             let departure_due = self.departure.deadline().map(|due| after(self.origin, due));
             tokio::select! {
@@ -1060,41 +838,13 @@ impl SessionTask {
                         self.send(&mut live, body, reason, Answer::Caller(reply));
                     }
                     Some(Command::Bulk { body, reply }) => {
-                        self.bulk(&mut live, BulkJob { body, answer: BulkAnswer::Caller(reply) });
+                        self.send(&mut live, body, String::new(), Answer::Caller(reply));
                     }
                     Some(Command::VoiceFlags { muted, deafened, reply }) => {
-                        let voice = &self.state.voice;
-                        let undo = FlagsUndo {
-                            muted: muted.map(|wanted| (voice.muted, wanted)),
-                            deafened: deafened.map(|wanted| (voice.deafened, wanted)),
-                        };
-                        // The user hears the effect at once: the voice
-                        // follows the flags at the end of this round, and
-                        // does not wait for the server.
-                        self.set_flags(muted, deafened);
-                        // In a voice channel, or on the way into one: the
-                        // server is told. The join that is under way was
-                        // queued before, so it is answered first.
-                        if self.state.voice.channel_id.is_some() {
-                            let flags = Body::SetVoiceState(v2::SetVoiceState {
-                                self_muted: muted,
-                                self_deafened: deafened,
-                            });
-                            self.send(&mut live, flags, String::new(), Answer::Flags { reply, undo });
-                        } else {
-                            // The state says so before the caller hears.
-                            self.publish();
-                            let _ = reply.send(Ok(()));
-                        }
+                        self.change_flags(&mut live, muted, deafened, reply);
                     }
-                    Some(Command::YieldVoice) => {
-                        // The microphone went to a session on another
-                        // server: this one leaves its room.
-                        if self.state.voice.channel_id.is_some() {
-                            self.yielding = true;
-                            let leave = Body::LeaveVoice(v2::LeaveVoice {});
-                            self.send(&mut live, leave, String::new(), Answer::Yield);
-                        }
+                    Some(Command::ChangeRoom { to, pressed, decode_codecs, reply }) => {
+                        self.change_room(&mut live, to, pressed, decode_codecs, reply);
                     }
                     Some(Command::Chat(command)) => self.chat_command(Some(&mut live), command),
                     Some(Command::Transfer(command)) => self.transfer_command(command),
@@ -1111,16 +861,12 @@ impl SessionTask {
                 // Evaluated without a deadline too, where the branch is
                 // disabled.
                 () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
-                    self.expire(&mut live.wire);
+                    self.expire(&mut live);
                 }
                 Some(joined) = live.wire.bulk.join_next(), if !live.wire.bulk.is_empty() => {
-                    // A request of the session itself hands its result
-                    // back; one that was aborted has none.
-                    if let Ok(Some(done)) = joined {
-                        self.bulk_done(done);
-                    }
-                    if let Some(job) = live.wire.queued.pop_front() {
-                        self.bulk(&mut live, job);
+                    // One that was aborted has no result.
+                    if let Ok(done) = joined {
+                        self.bulk_done(&mut live, done);
                     }
                 }
                 datagram = live.connection.read_datagram(), if datagrams => match datagram {
@@ -1211,6 +957,7 @@ impl SessionTask {
             self.video_sync(true);
             self.video_codecs(&mut live);
             self.pump(Some(&mut live));
+            self.requests_pump(&mut live);
             if let Some(error) = live.broken.take() {
                 break Ended::Lost(write_failed(
                     &live.connection,
@@ -1238,6 +985,12 @@ impl SessionTask {
         // Dropping the wire drops every reply: the callers that wait get
         // `Disconnected`, and the bulk streams are abandoned. A rejoin
         // that was under way is tried again on the next connection.
+        // Where the user asked to be stands.
+        let comes_back = matches!(
+            ended,
+            Ended::Lost(Verdict::Retry | Verdict::RetryAfterDelay)
+        );
+        self.keep_destination(comes_back);
         drop(live);
         // What the session itself had under way has no reply to drop:
         // messages that were on their way fail, pages are not coming,
@@ -1245,11 +998,6 @@ impl SessionTask {
         self.chat_disconnected();
         self.transfers_disconnected();
         self.pictures_disconnected();
-        if core::mem::take(&mut self.yielding) {
-            // The leave went down with the connection. The session does
-            // not come back to a room it was on its way out of.
-            self.set_voice_channel(None);
-        }
         // Nothing is shared or watched without a connection.
         self.video_disconnected();
         // The rejoin tells the next connection's room the codecs anew.
@@ -1260,6 +1008,7 @@ impl SessionTask {
         // nothing is sent or played.
         let shared = Arc::clone(&self.shared);
         self.media.disconnected(&shared.audio);
+        self.say_unheard();
         self.apply_spoken();
         if let Some(sample) = self.media.diagnostics(None, &shared.audio, true) {
             self.report(sample);
@@ -1279,18 +1028,24 @@ impl SessionTask {
     /// asks for the microphone's track when the session is in a voice
     /// room without one.
     fn sync_media(&mut self, live: &mut Live) {
+        self.follow_destination(live);
         if !self.media_stale && self.batch.is_empty() {
             return;
         }
         self.media_stale = false;
-        let owner = self.engine.borrow().microphone == Some(self.id);
+        let has_microphone = || self.engine.borrow().microphone == Some(self.id);
         let shared = Arc::clone(&self.shared);
         // The sound of the streams the session watches is routed with the
         // voices.
-        let (generation, watched) = self.video.watched();
-        let publish = self
-            .media
-            .sync(&self.state, &shared.audio, owner, true, generation, watched);
+        let watched = self.video.watched();
+        self.media.sync(
+            &self.state,
+            &shared.audio,
+            has_microphone,
+            true,
+            self.may_speak(),
+            watched,
+        );
         // A stream was muted or unmuted: what its subscription carries
         // may change with it.
         let users = shared.audio.users_generation();
@@ -1299,14 +1054,40 @@ impl SessionTask {
             self.video.stale = true;
         }
         self.apply_spoken();
-        if publish {
-            self.media.publish_requested();
+        // On the way to another room the track would be made in this one.
+        if self.media.wants_track() && !self.is_moving(live) {
+            let attempt = self.media.publish_requested();
             let request = Body::PublishTrack(v2::PublishTrack {
                 kind: TrackKind::Voice as i32,
                 ..v2::PublishTrack::default()
             });
-            self.send(live, request, String::new(), Answer::Publish);
+            self.send(live, request, String::new(), Answer::Publish { attempt });
         }
+        self.say_unheard();
+    }
+
+    /// Says in the state whether nobody hears the user for want of a track.
+    fn say_unheard(&mut self) {
+        let unheard = self.media.unheard();
+        if self.state.voice.unheard != unheard {
+            self.state.voice.unheard = unheard;
+            self.batch.push(Change::Voice);
+        }
+    }
+
+    /// Whether the user may speak in the room they are in.
+    fn may_speak(&self) -> bool {
+        self.own_channel()
+            .is_some_and(|channel| self.may(channel, Permissions::SPEAK))
+    }
+
+    /// Whether the user has a permission in a channel, as far as the mirror
+    /// knows.
+    pub(super) fn may(&self, channel: u64, permission: Permissions) -> bool {
+        let now_ms = u64::try_from(Timestamp::now().unix_millis()).unwrap_or(0);
+        self.state
+            .permissions_in(channel, now_ms)
+            .is_some_and(|permissions| permissions.contains(permission))
     }
 
     /// A datagram of the server: audio for the voice, a keyframe request
@@ -1375,7 +1156,7 @@ impl SessionTask {
     /// One frame of the server.
     fn incoming(&mut self, frame: ServerFrame, live: &mut Live) -> Result<(), EventFault> {
         match frame.kind {
-            Some(Kind::Response(response)) => self.answered(response, &mut live.wire),
+            Some(Kind::Response(response)) => self.answered(response, live),
             Some(Kind::Event(event)) => {
                 let before = self.own_channel();
                 let first = self.batch.len();
@@ -1385,6 +1166,9 @@ impl SessionTask {
                 // moderator may have moved or disconnected them.
                 let now = self.own_channel();
                 if now != before {
+                    if let Some(room) = now {
+                        self.wish.moved_in(live.wire.join_sent(room));
+                    }
                     self.set_voice_channel(now);
                 }
             }
@@ -1415,7 +1199,7 @@ impl SessionTask {
         }
     }
 
-    fn own_channel(&self) -> Option<u64> {
+    pub(super) fn own_channel(&self) -> Option<u64> {
         self.state.own_voice_state().map(|own| own.channel_id)
     }
 
@@ -1425,47 +1209,8 @@ impl SessionTask {
         Instant::now().saturating_duration_since(self.origin)
     }
 
-    /// The response to a request.
-    fn answered(&mut self, response: Response, wire: &mut Wire) {
-        let Some(pending) = wire.pending.remove(&response.request_id) else {
-            // The request gave up before, or there never was one. Harmless
-            // either way.
-            tracing::debug!(
-                session = self.id.get(),
-                "a response without a waiting request was ignored"
-            );
-            return;
-        };
-        let refused = response
-            .status
-            .as_ref()
-            .filter(|status| status.code != StatusCode::Ok as i32)
-            .map(|status| RequestError::from_status(status, pending.kind));
-        if matches!(pending.effect, Effect::Joined { .. } | Effect::Left) {
-            self.video.moving = false;
-            // Its events came before the answer.
-            self.departure.own_answered();
-        }
-        let result = match refused {
-            Some(error) => Err(error),
-            None => {
-                self.apply_effect(pending.effect, &pending.answer);
-                // A request of the chat a caller sent by itself: the
-                // message it returns is the newest version of its row.
-                if matches!(pending.answer, Answer::Caller(_)) {
-                    self.chat_response(&response);
-                }
-                Ok(response)
-            }
-        };
-        // What the answer changed is published before the caller hears of
-        // it: a caller that reads the state next finds it there.
-        self.publish();
-        self.deliver(pending.answer, result);
-    }
-
     /// Hands the outcome of a request to whoever waits for it.
-    fn deliver(&mut self, answer: Answer, result: Result<Response, RequestError>) {
+    pub(super) fn deliver(&mut self, answer: Answer, result: Result<Response, RequestError>) {
         match answer {
             // A caller that stopped waiting is not an error.
             Answer::Caller(reply) => {
@@ -1481,32 +1226,36 @@ impl SessionTask {
                 let _ = reply.send(result);
             }
             Answer::Rejoin(channel_id) => {
-                let result = result.map(|_| ());
+                let mut result = result.map(|_| ());
                 if result.is_err() {
-                    self.set_voice_channel(None);
+                    // The server may have let them in and not have said so.
+                    let own = self.own_channel();
+                    self.set_voice_channel(own);
+                    if own == Some(channel_id) {
+                        result = Ok(());
+                    }
                 }
                 self.batch.push(Change::Rejoin { channel_id, result });
             }
-            Answer::Publish => {
-                // A refusal leaves the session listening: a member
-                // without `Speak` is in the room all the same.
-                let track = match result {
+            Answer::Publish { attempt } => {
+                // Without a track the session listens: a member without
+                // `Speak` is in the room all the same.
+                let track = match &result {
                     Ok(Response {
-                        payload: Some(Payload::PublishTrack(published)),
+                        payload:
+                            Some(Payload::PublishTrack(v2::PublishTrackResult { track: Some(track) })),
                         ..
-                    }) => published.track.map(|track| track.id),
-                    Ok(_) | Err(_) => None,
+                    }) => Ok(track),
+                    Ok(_) => Err(&RequestError::MalformedResponse),
+                    Err(error) => Err(error),
                 };
-                self.media.published(track);
+                self.media.published(attempt, track, self.may_speak());
                 self.media_stale = true;
             }
-            // Left, or not: either way the microphone is elsewhere and
-            // this session neither sends nor plays.
-            Answer::Yield => self.yielding = false,
             Answer::Announce => {
                 self.codecs_announcing = false;
-                // Refused (the rate limit, most likely): tried again a
-                // little later, from the round's check.
+                // Refused: tried again a little later, from the round's
+                // check.
                 if result.is_err() {
                     self.codecs_retry_at = Some(after(Instant::now(), CODEC_ANNOUNCE_RETRY));
                 }
@@ -1534,25 +1283,18 @@ impl SessionTask {
             Answer::VideoGiveBack { again, attempt } => {
                 self.video_gave_back(again, attempt, &result);
             }
-            Answer::Quiet => {}
+            Answer::History { channel_id } => self.chat_page(channel_id, result),
+            Answer::Pictures { request } => self.pictures_fetched(&request, result),
+            Answer::StreamPreview { track_id } => self.video_preview_fetched(track_id, result),
+            // What becomes of a leave is the wish's to say.
+            Answer::Yield | Answer::Quiet => {}
         }
     }
 
-    /// Puts the flags back that a refused request had changed. A flag
-    /// that was changed again meanwhile is left alone.
-    fn undo_flags(&mut self, undo: FlagsUndo) {
-        let voice = &self.state.voice;
-        let restore = |current: bool, change: Option<(bool, bool)>| match change {
-            Some((before, wanted)) if current == wanted => Some(before),
-            _ => None,
-        };
-        let muted = restore(voice.muted, undo.muted);
-        let deafened = restore(voice.deafened, undo.deafened);
-        self.set_flags(muted, deafened);
-    }
-
     /// What a request the server carried out means for the voice intent.
-    fn apply_effect(&mut self, effect: Effect, answer: &Answer) {
+    /// Returns what the server is to be told now: the user changed their
+    /// flags while a join carried the ones before.
+    pub(super) fn apply_effect(&mut self, effect: Effect, job: &Job) -> Option<Body> {
         match effect {
             Effect::None => {}
             Effect::Joined {
@@ -1560,171 +1302,37 @@ impl SessionTask {
                 muted,
                 deafened,
                 codecs,
+                users,
             } => {
                 self.codecs_told = Some(codec_set(&codecs));
                 // What the session itself adjusted (a rejoin) keeps what
                 // the caller gave.
-                if !matches!(answer, Answer::Rejoin(_)) {
+                if !matches!(job.answer, Answer::Rejoin(_)) {
                     self.decode_codecs = codecs;
                 }
-                self.set_flags(Some(muted), Some(deafened));
+                self.wish.let_in(job.order, job.press);
                 self.set_voice_channel(Some(channel_id));
+                let told = Flags { muted, deafened };
+                let current = Flags::from(&self.state.voice);
+                if current != users && current != told {
+                    return Some(Body::SetVoiceState(v2::SetVoiceState {
+                        self_muted: Some(current.muted),
+                        self_deafened: Some(current.deafened),
+                    }));
+                }
+                if current != told {
+                    self.say_flags(Some(muted), Some(deafened));
+                }
             }
             Effect::Announced { codecs } => self.codecs_told = Some(codec_set(&codecs)),
-            Effect::Left => self.set_voice_channel(None),
-            Effect::Flags { muted, deafened } => self.set_flags(muted, deafened),
+            Effect::Left => {
+                self.wish.let_go(job.order);
+                self.set_voice_channel(None);
+            }
+            Effect::Flags { muted, deafened } => self.say_flags(muted, deafened),
             Effect::Chat(effect) => self.chat_effect(effect),
         }
-    }
-
-    /// Queues a request. Nothing here waits for the network.
-    ///
-    /// When the control stream failed, the request is answered with
-    /// `Disconnected` and the connection is marked as broken: the session
-    /// loop ends it after this round.
-    pub(super) fn send(&mut self, live: &mut Live, body: Body, reason: String, answer: Answer) {
-        if live.wire.pending.len() >= MAX_IN_FLIGHT_REQUESTS
-            || live.control.pending_len() >= MAX_REQUEST_OUTBOX_BYTES
-        {
-            self.deliver(answer, Err(RequestError::Busy));
-            return;
-        }
-        let kind = RequestKind::of(&body);
-        let effect = Effect::of(&body, &answer);
-        if matches!(effect, Effect::Joined { .. } | Effect::Left) {
-            // The session is on its way to another room, or out of its
-            // room: what it shares there ends with that.
-            self.video.moving = true;
-            self.departure
-                .own_request(if matches!(answer, Answer::Yield) {
-                    LeaveCause::OtherParty
-                } else {
-                    LeaveCause::User
-                });
-        }
-        let request_id = live.wire.allocate();
-        let frame = ClientFrame {
-            request_id,
-            reason,
-            body: Some(body),
-        };
-        match push(&mut live.control, &frame) {
-            Ok(()) => {
-                let deadline = after(Instant::now(), self.shared.config.request_timeout);
-                live.wire.deadlines.push_back((deadline, request_id));
-                live.wire.pending.insert(
-                    request_id,
-                    Pending {
-                        answer,
-                        effect,
-                        kind,
-                    },
-                );
-            }
-            // Longer than a frame may be: nothing was queued.
-            Err(FrameWriteError::Frame(_)) => {
-                self.deliver(answer, Err(RequestError::TooLarge));
-            }
-            Err(FrameWriteError::Stream(error)) => {
-                self.deliver(answer, Err(RequestError::Disconnected));
-                live.broken.get_or_insert(error);
-            }
-        }
-    }
-
-    /// Gives up on the requests whose time is over. An answer that still
-    /// comes is ignored.
-    fn expire(&mut self, wire: &mut Wire) {
-        let now = Instant::now();
-        while let Some((deadline, request_id)) = wire.deadlines.front().copied() {
-            if deadline > now {
-                break;
-            }
-            wire.deadlines.pop_front();
-            if let Some(pending) = wire.pending.remove(&request_id) {
-                if matches!(pending.effect, Effect::Joined { .. } | Effect::Left) {
-                    self.departure.own_answered();
-                }
-                self.deliver(pending.answer, Err(RequestError::TimedOut));
-            }
-        }
-    }
-
-    /// Starts a bulk request, or queues it while every stream is taken.
-    pub(super) fn bulk(&mut self, live: &mut Live, job: BulkJob) {
-        if live.wire.bulk.len() >= MAX_BULK_STREAMS {
-            if live.wire.queued.len() >= MAX_QUEUED_BULK_REQUESTS {
-                self.bulk_answer(job.answer, Err(RequestError::Busy));
-            } else {
-                live.wire.queued.push_back(job);
-            }
-            return;
-        }
-        let frame = ClientFrame {
-            // The stream tells the answers apart; the id is echoed.
-            request_id: live.wire.allocate(),
-            reason: String::new(),
-            body: Some(job.body),
-        };
-        let connection = live.connection.clone();
-        let limit = self.shared.config.bulk_timeout;
-        let answer = job.answer;
-        live.wire.bulk.spawn(async move {
-            let result = timeout(limit, bulk_exchange(&connection, &frame))
-                .await
-                .unwrap_or(Err(RequestError::TimedOut));
-            match answer {
-                BulkAnswer::Caller(reply) => {
-                    // A caller that stopped waiting is not an error.
-                    let _ = reply.send(result);
-                    None
-                }
-                answer => Some(BulkDone { answer, result }),
-            }
-        });
-    }
-
-    /// Hands the result of a bulk request to whoever waits for it.
-    fn bulk_answer(&mut self, answer: BulkAnswer, result: Result<Response, RequestError>) {
-        match answer {
-            BulkAnswer::Caller(reply) => {
-                let _ = reply.send(result);
-            }
-            BulkAnswer::History { channel_id } => self.chat_page(channel_id, result),
-            BulkAnswer::Pictures { request } => self.pictures_fetched(&request, result),
-            BulkAnswer::StreamPreview { track_id } => self.video_preview_fetched(track_id, result),
-        }
-    }
-
-    /// A bulk request of the session itself ended.
-    fn bulk_done(&mut self, done: BulkDone) {
-        self.bulk_answer(done.answer, done.result);
-    }
-
-    /// After a reconnect: joins the voice channel the user was in, with
-    /// the mute and deafen flags as the user left them.
-    fn rejoin(&mut self, live: &mut Live) {
-        let Some(channel_id) = self.state.voice.channel_id else {
-            return;
-        };
-        if !self.state.is_voice_channel(channel_id) {
-            // The channel is gone, or the member may no longer view it.
-            self.set_voice_channel(None);
-            self.batch.push(Change::Rejoin {
-                channel_id,
-                result: Err(RequestError::NotFound {
-                    message: String::new(),
-                }),
-            });
-            return;
-        }
-        let join = Body::JoinVoice(v2::JoinVoice {
-            channel_id,
-            decode_codecs: self.video_decode_codecs(),
-            self_muted: self.state.voice.muted,
-            self_deafened: self.state.voice.deafened,
-        });
-        self.send(live, join, String::new(), Answer::Rejoin(channel_id));
+        None
     }
 
     // -----------------------------------------------------------------
@@ -1738,28 +1346,23 @@ impl SessionTask {
         }
     }
 
-    fn set_flags(&mut self, muted: Option<bool>, deafened: Option<bool>) {
-        let voice = &mut self.state.voice;
-        let before = (voice.muted, voice.deafened);
-        voice.muted = muted.unwrap_or(voice.muted);
-        voice.deafened = deafened.unwrap_or(voice.deafened);
-        if before != (voice.muted, voice.deafened) {
-            self.batch.push(Change::Voice);
-        }
-    }
-
     /// The voice channel the user is in, and the one a reconnect joins
     /// again. The client database remembers it too.
-    fn set_voice_channel(&mut self, channel_id: Option<u64>) {
+    pub(super) fn set_voice_channel(&mut self, channel_id: Option<u64>) {
         // The user is in one voice room at a time: the session that is in
         // it has the microphone. Said every time, also for the room the
         // session is in already: joining it again takes the microphone
         // back from a hold.
         match channel_id {
-            // A join that was answered while the session is on its way
-            // out takes nothing: the leave behind it undoes it.
-            Some(_) if self.yielding => {}
-            Some(_) => self.shared.voice_joined(self.id),
+            // The user left after the join that was answered now: it takes
+            // nothing, and the leave behind it undoes it.
+            Some(_) if self.wish.leaves() => {}
+            Some(_) => {
+                if !self.shared.voice_joined(self.id, self.wish.seat()) {
+                    let by = self.engine.borrow().over.press();
+                    self.wish.leave_after(by);
+                }
+            }
             None => self.shared.voice_left(self.id),
         }
         if self.state.voice.channel_id == channel_id {
@@ -1889,81 +1492,6 @@ fn write_failed(connection: &Connection, error: &FrameWriteError) -> Verdict {
         }
         // Flushing encodes nothing.
         FrameWriteError::Frame(_) => Verdict::Stop(DisconnectReason::Internal),
-    }
-}
-
-/// Runs one bulk request on a stream of its own
-/// (`docs/architecture/03-protocol-v2.md` section 7): one framed request,
-/// the frames of the result, the end of the stream.
-async fn bulk_exchange(
-    connection: &Connection,
-    request: &ClientFrame,
-) -> Result<Response, RequestError> {
-    // The collector holds the server to the number of entries the request
-    // allows.
-    let mut collector = BulkCollector::new(request).map_err(|_| RequestError::BadRequest)?;
-    let kind = request
-        .body
-        .as_ref()
-        .map(RequestKind::of)
-        .ok_or(RequestError::BadRequest)?;
-
-    let (send, recv) =
-        connection
-            .open_stream(StreamType::Bulk)
-            .await
-            .map_err(|error| match error {
-                OpenStreamError::Stream(error) => stream_failed(&error),
-                OpenStreamError::NotAllowed(_) => RequestError::BadRequest,
-            })?;
-    let mut writer = FrameWriter::<ClientFrame>::new(send, FrameCodec::BULK);
-    writer.send(request).await.map_err(|error| match error {
-        FrameWriteError::Frame(_) => RequestError::TooLarge,
-        FrameWriteError::Stream(error) => stream_failed(&error),
-    })?;
-    writer
-        .stream_mut()
-        .finish()
-        .map_err(|error| stream_failed(&error))?;
-
-    let mut reader = FrameReader::<Response>::new(recv, FrameCodec::BULK);
-    loop {
-        match reader.next().await {
-            // A frame that does not belong to the result: dropping the
-            // reader stops the stream with `CANCELLED`.
-            Ok(Some(frame)) => collector
-                .push(frame)
-                .map_err(|_| RequestError::MalformedResponse)?,
-            Ok(None) => break,
-            Err(FrameReadError::Stream(error)) => return Err(stream_failed(&error)),
-            // The transport has closed the connection for the violation.
-            Err(FrameReadError::Frame(_) | FrameReadError::Truncated) => {
-                return Err(RequestError::MalformedResponse);
-            }
-        }
-    }
-    let response = collector
-        .finish()
-        .map_err(|_| RequestError::MalformedResponse)?;
-    match &response.status {
-        Some(status) if status.code != StatusCode::Ok as i32 => {
-            Err(RequestError::from_status(status, kind))
-        }
-        _ => Ok(response),
-    }
-}
-
-/// What a failed bulk stream means for its request.
-fn stream_failed(error: &StreamError) -> RequestError {
-    match error {
-        StreamError::Reset(code) | StreamError::Stopped(code) => {
-            RequestError::Aborted { code: Some(*code) }
-        }
-        StreamError::ResetUnknown(_) | StreamError::StoppedUnknown(_) => {
-            RequestError::Aborted { code: None }
-        }
-        StreamError::TooLarge { .. } => RequestError::MalformedResponse,
-        StreamError::Closed | StreamError::Connection(_) => RequestError::Disconnected,
     }
 }
 

@@ -24,27 +24,30 @@
 
 mod images;
 mod mentions;
+mod transfers;
+mod viewer;
 
-use parties_core::{
-    ChatError, ChatMessage, ChatReaction, Delivery as Sent, TransferKind, TransferStatus,
-};
+use parties_core::{ChatError, ChatMessage, ChatReaction, Delivery as Sent};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, system_notice};
 
 use self::images::{DrawnImages, attachment_row};
-pub(in crate::live) use self::images::{ImagePolicy, preview_candidate, preview_files};
+pub(in crate::live) use self::images::{
+    ImagePolicy, delivered_file, is_picture, picture_beside, preview_candidate, preview_files,
+};
 pub(in crate::live) use self::mentions::mention_rows;
+pub(in crate::live) use self::transfers::{download_of, uploads};
 use super::super::effect::Draft;
-use super::super::source::{ChatData, PartyData, Sources, TransferData};
+use super::super::source::{ChatData, PartyData, Sources};
 use super::super::text;
 use super::super::view::{Drawer, Picked, ViewState};
 use super::admin::resolve;
 use super::party::PartyView;
 use crate::l10n::{Part, split_stressed, stressed};
 use crate::model::{
-    Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind, MentionTarget,
-    Message, MessageId, MessageSummary, Reaction, ReplyDraft, ReplyReference, RoleId, SystemLine,
-    SystemPart, Transfer, Upload, UserId,
+    Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionTarget, Message,
+    MessageId, MessageSummary, Reaction, ReplyDraft, ReplyReference, RoleId, SystemLine,
+    SystemPart, UserId,
 };
 use crate::msg;
 
@@ -208,51 +211,6 @@ pub(in crate::live) fn composed(message: &ChatMessage, data: &PartyData) -> Draf
     Draft { text, picked }
 }
 
-/// How far a file is, as the window says it.
-fn transfer_state(transfer: &TransferData) -> Transfer {
-    match &transfer.status {
-        TransferStatus::Queued
-        | TransferStatus::Preparing
-        | TransferStatus::Waiting
-        | TransferStatus::Active => Transfer::Running(transfer.percent()),
-        TransferStatus::Done => Transfer::Done,
-        TransferStatus::Failed(_) => Transfer::Failed,
-    }
-}
-
-/// The download of an attachment, when one was asked for: the last one.
-pub(in crate::live) fn download_of(data: &PartyData, attachment: u64) -> Option<&TransferData> {
-    data.transfers.values().rev().find(|transfer| {
-        transfer.kind
-            == TransferKind::Download {
-                attachment_id: attachment,
-            }
-    })
-}
-
-/// The files of the message being written.
-pub(in crate::live) fn uploads(data: &PartyData, chat: &ChatData) -> Vec<Upload> {
-    chat.uploads
-        .iter()
-        .filter_map(|id| data.transfers.get(id))
-        .map(|transfer| Upload {
-            id: transfer.id,
-            name: transfer.name.clone(),
-            // An upload has no size until its file was read.
-            size: if transfer.size == 0 {
-                String::new()
-            } else {
-                text::size(transfer.size)
-            },
-            state: transfer_state(transfer),
-            // By its name, and by what the party found in it once it has
-            // the file.
-            kind: FileKind::of(&transfer.name, &transfer.media_type),
-            picture: data.upload_pictures.get(&transfer.id).cloned(),
-        })
-        .collect()
-}
-
 /// The start of a message, as a line that quotes it shows it.
 fn excerpt(data: &PartyData, message: &ChatMessage) -> String {
     if message.text.is_empty() {
@@ -371,7 +329,7 @@ pub(in crate::live) fn why_not_sent(
 fn message_row(
     data: &PartyData,
     message: &ChatMessage,
-    images: &DrawnImages,
+    images: &DrawnImages<'_>,
     why: &dyn Fn(&ChatError) -> String,
 ) -> Message {
     let author = author_name(data, message.author_id);
@@ -428,7 +386,7 @@ pub(in crate::live) fn items(
     now_ms: i64,
 ) -> Vec<ChatItem> {
     let mut items = Vec::with_capacity(chat.messages.len() + 4);
-    let images = DrawnImages::of(chat, images);
+    let images = DrawnImages::in_rows(chat, images);
     let mut day = None;
     let mut ruled = read_line.is_none();
     for message in chat.messages.values() {
@@ -475,18 +433,14 @@ impl PartyView<'_> {
         let seen = view
             .chat_seen
             .filter(|seen| Some(seen.chat.channel) == channel.map(|channel| channel.id));
+        let images = ImagePolicy::of(self.sources, view, self.party);
         let mut chat = Chat::new(
             ChannelId(channel.map_or(0, |channel| channel.id)),
             channel.map_or("", |channel| channel.name.as_str()),
             channel.map_or("", |channel| channel.topic.as_str()),
             window.map_or_else(Vec::new, |window| {
-                items(
-                    data,
-                    window,
-                    &ImagePolicy::of(self.sources, view, self.party),
-                    seen.and_then(|seen| seen.read_line),
-                    self.now_ms,
-                )
+                let read_line = seen.and_then(|seen| seen.read_line);
+                items(data, window, &images, read_line, self.now_ms)
             }),
         );
         if let Some(channel) = channel {
@@ -515,6 +469,7 @@ impl PartyView<'_> {
                 .message_menu
                 .filter(|key| window.message(*key).is_some())
                 .map(MessageId);
+            viewer::show(&mut chat, (data, window), &view.pictures, &images);
             chat.replying.clone_from(&view.replying);
             chat.editing = view.editing.map(MessageId);
             chat.highlighted = view

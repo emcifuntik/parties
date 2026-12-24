@@ -9,6 +9,8 @@
 //! sample does not hold is a dash ([`UNKNOWN`]), never a zero: before the
 //! first sample every reading of a card is one.
 
+mod microphone;
+
 use parties_core::audio::Dropouts;
 use parties_core::video::{FreezeCause, ReceiveDrop, ReceiveStats, SendDrop};
 use parties_core::{ConnectionState, SentStream, ShareKind as VideoKind, ShareSound, VideoStream};
@@ -1181,11 +1183,6 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
     // in a voice room.
     let in_room = party.is_some_and(PartyData::in_room);
     let voice = sample.filter(|_| in_room).map(|sample| sample.voice);
-    let levels = data
-        .latest
-        .as_deref()
-        .filter(|_| in_room)
-        .map(|sample| sample.levels);
     let packets = |count: u64| msg::reading_packet_count(count);
     // What the devices lost: heard as crackle on the speakers, missing
     // from what the microphone sends.
@@ -1198,52 +1195,7 @@ fn overlay(data: &DiagnosticsData, sources: &Sources, view: &ViewState) -> Overl
         0 => "0".to_owned(),
         times => msg::reading_dropouts(times, lost.lost_ms()),
     };
-    let microphone = ReadingGroup::new("microphone", msg::readings_microphone())
-        // A position between -60 dB and 0 dB, as the meter of the Voice
-        // and audio page has it.
-        .with(known("level", msg::reading_level(), levels, |levels| {
-            msg::common_decibels(decimal(
-                f64::from(-60.0 + 60.0 * levels.input.clamp(0.0, 1.0)),
-                0,
-            ))
-        }))
-        .with(known("gate", msg::reading_gate(), levels, |levels| {
-            if levels.gate_open {
-                msg::reading_gate_open()
-            } else {
-                msg::reading_gate_closed()
-            }
-            .to_owned()
-        }))
-        .with(known("sent", msg::reading_sent(), voice, |voice| {
-            packets(voice.sent)
-        }))
-        .with(known(
-            "overruns",
-            msg::reading_overruns(),
-            dropouts,
-            |dropouts| lost(dropouts.capture),
-        ))
-        .with(known("unsent", msg::reading_not_sent(), voice, |voice| {
-            packets(
-                voice
-                    .gate_dropped
-                    .saturating_add(voice.evicted)
-                    .saturating_add(voice.send_failed)
-                    .saturating_add(voice.stale)
-                    .saturating_add(voice.withheld),
-            )
-        }))
-        .with(Reading::new(
-            "echo",
-            msg::reading_echo_cancellation(),
-            on_off(sources.audio.settings.echo_cancellation),
-        ))
-        .with(Reading::new(
-            "denoise",
-            msg::reading_noise_suppression(),
-            on_off(sources.audio.settings.noise_suppression),
-        ));
+    let microphone = microphone::readings(sources, in_room, voice, &lost);
     let voice_group = ReadingGroup::new("voice", msg::readings_voice_received())
         .with(known("received", msg::reading_received(), voice, |voice| {
             packets(voice.received)

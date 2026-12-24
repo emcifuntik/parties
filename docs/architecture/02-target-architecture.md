@@ -164,7 +164,7 @@ policy (see [11](11-quality-and-release.md)).
 | Profiling | Tracy | `tracing-tracy` (opt-in feature) | |
 | Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on iOS; custom AAudio backend on Android | D-16, [18](18-ios-client.md), [20](20-android-client.md) |
 | Opus | libopus | libopus through `opus` | The one C dependency that stays for certain. The crate builds libopus 1.5 from bundled sources with CMake and a C compiler. Built with `cl.exe` on Windows, that build was found to fall back to a scratch buffer shared by all threads; with `clang-cl` (`CC=clang-cl`) it does not. `parties-audio` holds a process-wide lock around libopus so that it is right either way: see its `codec` module |
-| Noise suppression | RNNoise | `nnnoiseless` (pure Rust RNNoise port) | DeepFilterNet as a later quality option |
+| Noise suppression | RNNoise | DeepFilterNet3 (`parties_audio::deep_filter`): its model in the repository, run by `tract`, a network runtime in Rust; the signal part is ours | Decision D-47. `nnnoiseless`, the Rust port of RNNoise, stays for one thing: its opinion on whether a block is speech |
 | Echo cancellation | speexdsp | WebRTC audio processing on desktop, VoiceProcessingIO on Apple | D-16; D-32 proposes the port of it to Rust, `sonora`, which `parties-audio` uses |
 | Screen capture | WGC / ScreenCaptureKit | `windows` crate / `objc2-screen-capture-kit` | |
 | Camera | Media Foundation | `windows` crate / `objc2-av-foundation` | |

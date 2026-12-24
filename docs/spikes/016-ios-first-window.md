@@ -1,4 +1,4 @@
-# Spike 007: a first window of lurq on iOS
+# Spike 016: a first window of lurq on iOS
 
 **Date:** 2026-12-23  
 **Question:** does our code build for iOS, and does lurq draw, hear taps and take text there?  

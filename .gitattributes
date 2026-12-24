@@ -12,3 +12,6 @@ packaging/macos/** text eol=lf
 # The fonts of the client, and their licence texts, which are read into the notices
 crates/parties-ui/fonts/*.ttf binary
 crates/parties-ui/fonts/*.txt text eol=lf
+# The network of the noise suppression, and its licence texts, one of which is read into the notices
+crates/parties-audio/model/**/*.onnx binary
+crates/parties-audio/model/**/LICENSE-* text eol=lf

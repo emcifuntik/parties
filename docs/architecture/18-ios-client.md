@@ -2,7 +2,7 @@
 
 The plan for Phase 6 of [10](10-migration-plan.md): what is there, what is missing, and steps that can each be shown.
 Written on 2026-12-23 from the code and from documentation. Later that day the engine was built for iOS and a first
-window ran in the simulator ([spike 007](../spikes/007-ios-first-window.md)), and then the engine with a connection to
+window ran in the simulator ([spike 016](../spikes/016-ios-first-window.md)), and then the engine with a connection to
 a server ([spike 008](../spikes/008-ios-connection.md)); nothing ran on an iPhone yet. "Seen" is
 from our code or from the source of a dependency at the version in `Cargo.lock`, "read" is from a document, "tried" is
 from the spikes, "assumed" is none of them.
@@ -87,8 +87,10 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   that was chosen, the client brings it back three times in a call, and then leaves it where iOS put it until the
   user chooses another device or the connected devices change.
 - **The software canceller, suppressor and gain** are to be off on a phone, where the unit does the same. Nothing does
-  that yet: the settings are those of a computer, so the suppressor (RNNoise) runs beside the unit unless the user
-  turns it off; the canceller and the gain are off unless the user turns them on.
+  that yet: the settings are those of a computer. The canceller and the gain are off unless the user turns them on. The
+  suppressor is on by default and suppresses nothing yet: D-47 ([12](12-decisions.md)) asks for the feature `denoise` in
+  this client too, and this build does not turn it on. Until it does, the microphone passes as it is, 30 ms late, and
+  the level alone opens the gate.
 - **What the phones share.** The layout knows neither iOS nor Android: it asks for the safe area, for "back", and for
   what the platform can do. What a phone needs of the desktop's composition is moved into a crate that both use, when
   the first phone needs it and not before. The crate is `parties-shell`; so far it has when a change in a party is a

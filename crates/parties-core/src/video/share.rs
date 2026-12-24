@@ -613,13 +613,13 @@ mod tests {
     #[test]
     fn the_limits_clamp_rate_bitrate_and_height() {
         let limits = RoleLimits::EVERYONE_DEFAULT;
-        // 60 fps, 12 000 kbit/s, 1440 pixels.
+        // 60 fps, 40 000 kbit/s, 2160 pixels.
         assert_eq!(
             apply_limits(&settings(), &limits),
             Ok(AppliedSettings {
                 fps: 60,
                 bitrate_bps: 12_000_000,
-                max_height: 1440,
+                max_height: 2160,
             })
         );
         // What the user asks for below the limits stays.
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(
             apply_limits(&settings(), &RoleLimits::EVERYONE_DEFAULT)
                 .map(|applied| applied.height_limit()),
-            Ok(Some(1440))
+            Ok(Some(2160))
         );
         let tight = RoleLimits {
             max_video_fps: 5,

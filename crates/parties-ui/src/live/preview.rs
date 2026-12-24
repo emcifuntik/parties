@@ -25,18 +25,23 @@
 //! - **A picture that says how it is to be turned is turned** (the
 //!   orientation of EXIF), before it is cut.
 //!
-//! [`make`] decodes, so it is for a thread that may work for a while: the
-//! driver calls it on the blocking pool, one file at a time.
+//! The picture of the viewer is made by the same rules, at its own size as
+//! far as [`MAX_FULL_PICTURE_BYTES`] allow ([`make_full`]).
+//!
+//! Both decode, so they are for a thread that may work for a while: the
+//! driver calls them on the blocking pool. Each is called for one file at a
+//! time, and the two may run at the same time.
 
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage, imageops};
 
 use super::limits::{
-    MAX_PREVIEW_DECODE_BYTES, MAX_PREVIEW_PICTURE_BYTES, MAX_PREVIEW_SIDE, PREVIEW_BOX,
+    MAX_FULL_PICTURE_BYTES, MAX_PREVIEW_DECODE_BYTES, MAX_PREVIEW_PICTURE_BYTES, MAX_PREVIEW_SIDE,
+    PREVIEW_BOX, SMALLEST_FULL_SIDE,
 };
 use super::picture::{has_transparency, on_white};
 use crate::model::Picture;
@@ -157,6 +162,62 @@ pub fn make(bytes: &[u8]) -> Option<Picture> {
         part.thumbnail_exact(copy_width, copy_height)
     };
     encode(&copy.into_rgba8()).map(Picture::from_bytes)
+}
+
+/// The sizes a picture of `size` is kept at for the viewer: its own, half
+/// of it, half of that and so on down to [`SMALLEST_FULL_SIDE`]. No side is
+/// ever 0.
+fn halves(size: (u32, u32)) -> impl Iterator<Item = (u32, u32)> {
+    core::iter::successors(Some(size), |(width, height)| {
+        let (width, height) = (width / 2, height / 2);
+        (width.max(height) >= SMALLEST_FULL_SIDE).then(|| (width.max(1), height.max(1)))
+    })
+}
+
+/// The largest size a picture of `size` may have in the viewer: its own, or
+/// the first half of it that takes no more than [`MAX_FULL_PICTURE_BYTES`]
+/// with its own halves.
+fn full_size(size: (u32, u32)) -> (u32, u32) {
+    let taken = |size| {
+        halves(size)
+            .map(|(width, height)| u64::from(width) * u64::from(height) * 4)
+            .sum::<u64>()
+    };
+    halves(size)
+        .find(|half| taken(*half) <= MAX_FULL_PICTURE_BYTES)
+        .unwrap_or((1, 1))
+}
+
+/// Makes the picture the viewer draws out of the bytes of a file: its
+/// pixels, turned as the file says, and the same at half the size, at half
+/// of that and so on, largest first and never none. All of them together
+/// take no more than [`MAX_FULL_PICTURE_BYTES`]; a picture that would take
+/// more has its half for the largest. `None` for a file that is no picture
+/// the window shows and for one beyond the bounds of decoding, which are
+/// those of [`make`].
+///
+/// The toolkit draws a picture from the nearest of its pixels, so a large
+/// one is drawn from the copy that is a little larger than its place.
+pub fn make_full(bytes: &[u8]) -> Option<Vec<RgbaImage>> {
+    let decoded = decode(bytes)?;
+    let own = (decoded.width(), decoded.height());
+    let (width, height) = full_size(own);
+    // Made smaller as the file has its pixels, before they take four bytes.
+    let largest = if (width, height) == own {
+        decoded
+    } else {
+        let smaller = decoded.thumbnail_exact(width, height);
+        drop(decoded);
+        smaller
+    };
+    let mut sizes = vec![largest.into_rgba8()];
+    for (width, height) in halves((width, height)).skip(1) {
+        let half = sizes
+            .last()
+            .map(|last| imageops::thumbnail(last, width, height));
+        sizes.extend(half);
+    }
+    Some(sizes)
 }
 
 #[cfg(test)]
@@ -326,6 +387,68 @@ mod tests {
         assert!(make(&wide).is_none());
         let fits = encoded(gradient(MAX_PREVIEW_SIDE, 1, 255), ImageFormat::Png);
         assert!(make(&fits).is_some());
+    }
+
+    #[test]
+    fn the_viewer_is_given_all_of_a_picture_and_smaller_ones() {
+        let sizes = |width, height| -> Vec<(u32, u32)> {
+            let file = encoded(gradient(width, height, 255), ImageFormat::Png);
+            let made = make_full(&file).expect("a picture");
+            made.iter()
+                .map(|size| (size.width(), size.height()))
+                .collect()
+        };
+        assert_eq!(sizes(1376, 768), [(1376, 768), (688, 384), (344, 192)]);
+        // A small one is there once, and a line keeps a side.
+        assert_eq!(sizes(96, 40), [(96, 40)]);
+        assert_eq!(sizes(1, 1100), [(1, 1100), (1, 550), (1, 275)]);
+        // Whole: the corners are the corners of the file, in every size.
+        let file = encoded(gradient(1984, 560, 255), ImageFormat::Png);
+        for size in make_full(&file).expect("a picture") {
+            let (right, bottom) = (size.width() - 1, size.height() - 1);
+            let first = size.get_pixel(0, 0).0;
+            let last = size.get_pixel(right, bottom).0;
+            assert!(first[0] < 4 && first[1] < 4, "{first:?}");
+            assert!(last[0] > 251 && last[1] > 251, "{last:?}");
+        }
+        // The bounds are those of the small copy, and so is what counts as
+        // a picture.
+        let wide = encoded(gradient(MAX_PREVIEW_SIDE + 1, 1, 255), ImageFormat::Png);
+        assert!(make_full(&wide).is_none());
+        assert!(make_full(b"just some text, called picture.png").is_none());
+        assert!(make_full(&file[..file.len() / 2]).is_none());
+    }
+
+    /// A grey picture takes one byte a pixel in its file and four as the
+    /// window is given it.
+    #[test]
+    fn a_large_grey_picture_is_kept_within_the_bound() {
+        let (width, height) = (8192, 4096);
+        let grey = image::GrayImage::from_pixel(width, height, image::Luma([90]));
+        let mut file = Vec::new();
+        DynamicImage::ImageLuma8(grey)
+            .write_to(&mut Cursor::new(&mut file), ImageFormat::Png)
+            .expect("an encoded picture");
+        let made = make_full(&file).expect("a picture");
+        let bytes: usize = made.iter().map(|size| size.as_raw().len()).sum();
+        assert!(bytes as u64 <= MAX_FULL_PICTURE_BYTES, "{bytes}");
+        // Half the size is there, and is the picture.
+        assert_eq!((made[0].width(), made[0].height()), (4096, 2048));
+        assert_eq!(made[0].get_pixel(4095, 2047).0, [90, 90, 90, 255]);
+    }
+
+    #[test]
+    fn a_picture_is_kept_at_the_largest_size_that_fits_with_its_halves() {
+        // A photograph of 24 megapixels, and one of 33.
+        assert_eq!(full_size((6000, 4000)), (6000, 4000));
+        assert_eq!(full_size((8192, 4096)), (4096, 2048));
+        // The most pixels there may be, in one byte each.
+        assert_eq!(full_size((8192, 8192)), (4096, 4096));
+        // A line of pixels, and nothing that is ever empty.
+        assert_eq!(full_size((8192, 1)), (8192, 1));
+        assert!(halves((8192, 1)).all(|size| size.1 == 1));
+        assert_eq!(halves((1024, 600)).last(), Some((256, 150)));
+        assert_eq!(halves((1, 1)).count(), 1);
     }
 
     #[test]

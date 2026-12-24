@@ -29,7 +29,8 @@ pub const VOICE_PERIOD: Duration = Duration::from_millis(20);
 pub struct Party {
     pub server: Server,
     pub site: Site,
-    pub owner: Client,
+    /// Only held: the owner stays connected as long as the party lasts.
+    _owner: Client,
     pub voice: Vec<u64>,
     pub text: u64,
 }
@@ -86,7 +87,7 @@ impl Party {
         Ok(Self {
             server,
             site,
-            owner,
+            _owner: owner,
             voice: channels,
             text,
         })

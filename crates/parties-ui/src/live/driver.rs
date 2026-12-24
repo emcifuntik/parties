@@ -24,14 +24,15 @@
 //!
 //! | What | Bound |
 //! |---|---|
-//! | Effects from a turn to the driver | [`EFFECT_QUEUE_CAPACITY`](super::limits::EFFECT_QUEUE_CAPACITY); a turn that cannot queue says "Too much is going on" |
-//! | Effects running at once | [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT); the next waits in the queue |
+//! | Effects from a turn to the driver | [`EFFECT_QUEUE_CAPACITY`](super::limits::EFFECT_QUEUE_CAPACITY), and as many of the user's voice ([`run`]); a turn that cannot queue says "Too much is going on" |
+//! | Effects running at once | [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT), and [`MAX_VOICE_EFFECTS_IN_FLIGHT`](super::limits::MAX_VOICE_EFFECTS_IN_FLIGHT) of the voice; the next waits in its queue |
 //! | Watchers of sessions | One per session of the engine, which holds at most `parties_core::limits::MAX_SESSIONS` |
 //! | Commands sent from inside a turn | [`MAX_DEFERRED_COMMANDS`] |
 //! | The chat that is open | One: the newest wish wins, an older one is never queued |
 //! | Pictures held for the window | [`MAX_SHOWN_PICTURES`] |
 //! | Pictures of the images of messages | Asked for: `MAX_SHOWN_PREVIEWS`, the newest images of the chat on show. Held: `MAX_HELD_PREVIEWS` copies of at most `MAX_PREVIEW_PICTURE_BYTES` each (`PREVIEW_PICTURES_BYTES` together); the ones that were on show longest ago go first. Decoded: one file at a time, on the blocking pool (all in `limits`) |
 //! | The stream that is watched | One: the newest wish wins, an older one is never queued |
+//! | The full picture of the viewer | One: the latest wish wins, and the one before it is let go. Fetched and decoded within the bounds of the small copies; held as its pixels in four bytes each, and in halves of its size down to `SMALLEST_FULL_SIDE`, which is a third more (all in `limits`) |
 //! | Stills of the streams on the tiles | Asked for: `MAX_SHOWN_STILLS` (in `limits`), the streams whose tiles are drawn; the newest wish wins. Held: a copy of each still the engine holds for the session, which is bounded there (`parties_core::limits::MAX_HELD_STREAM_PREVIEWS`), and of the one it took the place of: two PNGs a stream, of at most 384 KiB each |
 //! | Surfaces of the streams on show | `MAX_SHOWN_STREAMS` (in `limits`): one per stream of the list a turn gives, which is that long at most. Each holds one picture of the toolkit and the buffers it recycles |
 //! | Freezes of the watched streams | A window per stream the statistics of a session list, each of `MAX_FREEZE_MARKS` marks at most |
@@ -124,18 +125,16 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use parties_core::{
     CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
-    EncoderSurvey, Engine, InlineLookup, MessageKey, NamedKey, NewMessage, PictureHash,
-    PictureLookup, PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle,
-    SessionId, SessionState, ShareKind as VideoKind, Update, VideoDiagnostics, VideoError,
-    VideoFrames,
+    EncoderSurvey, Engine, MessageKey, NamedKey, NewMessage, PictureHash, PictureLookup,
+    PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle, SessionId,
+    SessionState, ShareKind as VideoKind, Update, VideoDiagnostics, VideoError, VideoFrames,
 };
 use parties_identity::key_link::LinkStatement;
 use parties_identity::{PhraseV2, passkey};
@@ -143,7 +142,7 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
 use parties_transport::Refusal;
-use tokio::sync::{Notify, Semaphore, mpsc, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinHandle;
 
 use super::authenticator::{
@@ -152,28 +151,27 @@ use super::authenticator::{
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
     Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Looked,
-    Lookup, Outcome, Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey, WantedPreview,
+    Lookup, Outcome, Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey,
 };
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
-    LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_HELD_PREVIEWS, MAX_LINK_LINES,
-    MAX_PREVIEW_FILE_BYTES, MAX_SHOWN_PICTURES, MAX_UPLOAD_PICTURES, MEMBER_PAGE,
-    PICTURE_ASK_INTERVAL, PREVIEW_ASK_INTERVAL, PREVIEW_PICTURES_BYTES, TYPING_NOTICE_INTERVAL,
+    LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES,
+    MAX_UPLOAD_PICTURES, MEMBER_PAGE, PICTURE_ASK_INTERVAL, TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
-use super::preview;
+use super::pictures::{FullNews, WantedFull, WantedPreview};
 use super::project::{NoteBasis, note_basis, project};
 use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
-    capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_screen,
-    join_upkeep, kept_in_view, meter_effect, route, sessions_changed, settle, shown_streams,
-    slider_settings, stats_in_view, stream_upkeep, stream_wish, updates_told, updates_upkeep,
-    wanted_chat, wanted_lookup, wanted_previews, wanted_stills, watch_effect, watch_steps,
-    write_through,
+    capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_news,
+    full_screen, join_upkeep, kept_in_view, meter_effect, route, sessions_changed, settle,
+    shown_streams, slider_settings, stats_in_view, stream_upkeep, stream_wish, updates_told,
+    updates_upkeep, wanted_chat, wanted_full, wanted_lookup, wanted_previews, wanted_stills,
+    watch_effect, watch_steps, write_through,
 };
 use super::source::{
-    AudioData, ClientData, Pictures, Previews, SessionKey, SessionRead, SessionSource, Sources,
-    Still, Stills, UploadPictures, VideoData, party_id, reach_of, sessions_of,
+    AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, Still,
+    Stills, UploadPictures, VideoData, party_id, reach_of, sessions_of,
 };
 use super::target::server_ref;
 use super::text;
@@ -183,18 +181,25 @@ use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
 use crate::model::{KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
-use crate::view_model::{ShareThumbnail, ShellModel, StreamSurface};
+use crate::view_model::{FullPixels, ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
 
 mod files;
+mod full_picture;
 mod pictures;
+mod previews;
+mod run;
 mod surfaces;
 mod thumbnails;
 mod trust;
 mod updates;
 
+pub(super) use self::full_picture::keep_viewer;
 pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
+pub(super) use self::previews::keep_previews;
+use self::previews::{PreviewBook, upload_picture};
+pub(super) use self::run::{EffectQueues, Places, effect_queues, run_effects};
 pub use self::thumbnails::ThumbnailCounters;
 use self::thumbnails::WantedThumbnail;
 pub(super) use self::thumbnails::keep_thumbnails;
@@ -334,6 +339,8 @@ pub(super) enum Input {
     Diagnostics(Arc<DiagnosticsData>),
     /// Where the engine's camera preview stands now.
     CameraPreview(CameraPreviewState),
+    /// How far the full picture of the viewer is.
+    FullPicture(FullNews),
     /// The engine has looked for the encoders of this machine.
     Encoders(Arc<EncoderSurvey>),
     /// Nothing but a new projection.
@@ -403,99 +410,6 @@ impl SessionStills {
     }
 }
 
-/// The pictures of the images of messages the driver has made for the
-/// window, within two bounds: [`MAX_HELD_PREVIEWS`] of them, and
-/// [`PREVIEW_PICTURES_BYTES`] together. What was wanted longest ago goes
-/// first; what is wanted now stays.
-#[derive(Default)]
-struct PreviewBook {
-    /// What the window is given: the copy of each image, or `None` for a
-    /// file that is no picture the window shows.
-    ready: Previews,
-    /// When each was last wanted, on the book's own counter.
-    used: BTreeMap<PictureHash, u64>,
-    clock: u64,
-    /// The files the engine could not hand out, and when each is asked
-    /// for again. Only files that are wanted now are remembered.
-    again: BTreeMap<PictureHash, Instant>,
-}
-
-impl PreviewBook {
-    /// The bytes of all copies held.
-    fn bytes(&self) -> usize {
-        self.ready
-            .values()
-            .flatten()
-            .map(|picture| picture.bytes.len())
-            .sum()
-    }
-
-    /// A new wish: what it wants and the book has is wanted now, a file
-    /// whose time to be asked for again has come is forgotten so that it
-    /// is, and what is beyond the bounds goes.
-    fn keep(&mut self, wanted: &[WantedPreview], now: Instant) {
-        self.clock += 1;
-        self.again
-            .retain(|hash, _| wanted.iter().any(|item| item.hash == *hash));
-        let due: Vec<PictureHash> = self
-            .again
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(hash, _)| *hash)
-            .collect();
-        for hash in due {
-            self.again.remove(&hash);
-            self.used.remove(&hash);
-            Arc::make_mut(&mut self.ready).remove(&hash);
-        }
-        for item in wanted {
-            if self.ready.contains_key(&item.hash) {
-                self.used.insert(item.hash, self.clock);
-            }
-        }
-        self.trim();
-    }
-
-    /// Adds the copy of an image, or that its file is no picture.
-    fn insert(&mut self, hash: PictureHash, picture: Option<Picture>) {
-        Arc::make_mut(&mut self.ready).insert(hash, picture);
-        self.used.insert(hash, self.clock);
-        self.trim();
-    }
-
-    /// The engine could not hand a file out: it is a file card until
-    /// `again`, and asked for again then.
-    fn unavailable(&mut self, hash: PictureHash, again: Instant) {
-        self.insert(hash, None);
-        self.again.insert(hash, again);
-    }
-
-    /// Drops what was wanted longest ago until the book is within its
-    /// bounds. What is wanted now is never dropped: there are fewer of
-    /// those than the book holds.
-    fn trim(&mut self) {
-        while self.ready.len() > MAX_HELD_PREVIEWS || self.bytes() > PREVIEW_PICTURES_BYTES {
-            let oldest = self
-                .used
-                .iter()
-                .filter(|(_, used)| **used != self.clock)
-                .min_by_key(|(_, used)| **used)
-                .map(|(hash, _)| *hash);
-            let Some(oldest) = oldest else {
-                break;
-            };
-            self.used.remove(&oldest);
-            self.again.remove(&oldest);
-            Arc::make_mut(&mut self.ready).remove(&oldest);
-        }
-    }
-
-    /// When the next file is asked for again.
-    fn next_retry(&self) -> Option<Instant> {
-        self.again.values().min().copied()
-    }
-}
-
 thread_local! {
     /// The commands that arrived on this thread while a turn of it was
     /// still applying its state; `None` outside a turn.
@@ -513,7 +427,7 @@ pub(super) struct Shared {
     platform: Arc<dyn PlatformServices>,
     options: LiveOptions,
     core: Mutex<Core>,
-    effects: mpsc::Sender<Effect>,
+    effects: EffectQueues,
     /// The engine or a session has a new state.
     changed: Notify,
     /// The notices changed: the timer looks again at when the next leaves.
@@ -563,6 +477,11 @@ pub(super) struct Shared {
     /// The images whose pictures the window wants: the newest images of
     /// the chat on show. The latest wish wins.
     previews_wanted: watch::Sender<Vec<WantedPreview>>,
+    /// The picture the viewer wants whole (`full_picture`).
+    full_wanted: watch::Sender<Option<WantedFull>>,
+    /// The full picture, or that it goes, for a host that applies on its
+    /// own thread.
+    full_picture: Mutex<Option<Option<FullPixels>>>,
     /// The engine ended the fetch of a file the window wants a picture
     /// of.
     preview_arrived: Notify,
@@ -686,7 +605,7 @@ impl Shared {
         view: ViewState,
         sources: Sources,
         seen: Owned,
-        effects: mpsc::Sender<Effect>,
+        effects: EffectQueues,
     ) -> Self {
         Self {
             engine: Mutex::new(Some(Arc::new(engine))),
@@ -720,6 +639,8 @@ impl Shared {
             pictures: Mutex::default(),
             previews: Mutex::default(),
             previews_wanted: watch::Sender::new(Vec::new()),
+            full_wanted: watch::Sender::new(None),
+            full_picture: Mutex::new(None),
             preview_arrived: Notify::new(),
             upload_pictures: Mutex::default(),
             upload_decoding: Semaphore::new(1),
@@ -839,6 +760,7 @@ impl Shared {
     pub(super) fn pump(self: &Arc<Self>, model: &ShellModel) {
         self.pump_surfaces(model);
         self.pump_thumbnails(model);
+        self.pump_full_picture(model);
         if self.unapplied.swap(false, Ordering::AcqRel) {
             self.turn(model, Input::Refresh, Apply::OnWindowThread);
         }
@@ -948,6 +870,10 @@ impl Shared {
                     now_ms,
                 )
             }
+            Input::FullPicture(news) => {
+                full_news(&mut core.view, news);
+                Vec::new()
+            }
             Input::Encoders(survey) => {
                 core.sources.encoders = Some(survey);
                 Vec::new()
@@ -1054,6 +980,7 @@ impl Shared {
         // The small pictures of the share dialog are taken while it is
         // open, of the sources it shows.
         self.want_thumbnails(&core.view);
+        self.want_full_picture(wanted_full(&core.view, &core.sources));
         // The statistics of the video start a turn only while they are on
         // show. When they come on show, what the engine has is read now.
         let stats = stats_in_view(&core.view, &core.sources);
@@ -1108,7 +1035,7 @@ impl Shared {
                 // The engine was not told whether somebody looks at the
                 // saved parties: the next turn tells it. It must not go on
                 // asking them because a queue was full.
-                let mut unsent = core::iter::once(refused.into_inner()).chain(effects);
+                let mut unsent = core::iter::once(*refused).chain(effects);
                 if unsent.any(|effect| matches!(effect, Effect::WatchParties(_))) {
                     core.watching = !core.watching;
                 }
@@ -1163,10 +1090,10 @@ impl Shared {
     /// Reads the sessions of the engine into the sources of a turn, and
     /// says what their change asks for.
     fn take_sessions(&self, core: &mut Core, now_ms: i64) -> Vec<Effect> {
-        let Some((sessions, microphone)) = self.read_sessions() else {
+        let Some((sessions, voice)) = self.read_sessions() else {
             return Vec::new();
         };
-        core.sources.microphone = microphone;
+        [core.sources.microphone, core.sources.on_the_way] = voice;
         let before = core::mem::replace(&mut core.sources.sessions, sessions);
         let effects = sessions_changed(&mut core.view, &before, &core.sources, now_ms);
         chat_changed(&mut core.view, &before, &core.sources, now_ms);
@@ -1181,9 +1108,9 @@ impl Shared {
     }
 
     /// The sessions of the engine with their state, as they are now, and
-    /// the one that has the microphone. Nothing here waits: the engine
-    /// hands out what it holds.
-    fn read_sessions(&self) -> Option<(Vec<SessionSource>, Option<SessionKey>)> {
+    /// the one that has the microphone and the one the user is on the way
+    /// to. Nothing here waits: the engine hands out what it holds.
+    fn read_sessions(&self) -> Option<(Vec<SessionSource>, [Option<SessionKey>; 2])> {
         let engine = self.engine()?;
         let state = engine.state().engine();
         let now = self.started.elapsed();
@@ -1242,8 +1169,8 @@ impl Shared {
         let sessions = sessions_of(&state, (&pictures, &previews), &uploads, |summary| {
             read.get(&summary.id.get()).map(|(_, read)| read.clone())
         });
-        let microphone = state.microphone.map(|id| SessionKey(id.get()));
-        Some((sessions, microphone))
+        let voice = [state.microphone, state.on_the_way];
+        Some((sessions, voice.map(|id| Some(SessionKey(id?.get())))))
     }
 
     /// Makes the small copies of the images that were just attached, for
@@ -2857,23 +2784,19 @@ impl Shared {
                 // The session takes the microphone by itself once the server
                 // has confirmed the join.
                 let codecs = engine.video().decode_codecs();
-                match engine.session(id)?.join_voice(channel, &codecs).await {
-                    Ok(()) => None,
-                    Err(error) => Some(Outcome::VoiceRefused {
-                        failed: msg::failed_join_room().to_owned(),
-                        error,
-                    }),
-                }
+                let result = engine.session(id)?.join_voice(channel, &codecs).await;
+                result.err().map(|error| Outcome::VoiceRefused {
+                    failed: msg::failed_join_room().to_owned(),
+                    error,
+                })
             }
             Effect::LeaveVoice { session, .. } => {
                 let id = Self::session_id(&engine, session)?;
-                match engine.session(id)?.leave_voice().await {
-                    Ok(()) => None,
-                    Err(error) => Some(Outcome::VoiceRefused {
-                        failed: msg::failed_leave_room().to_owned(),
-                        error,
-                    }),
-                }
+                let result = engine.session(id)?.leave_voice().await;
+                result.err().map(|error| Outcome::VoiceRefused {
+                    failed: msg::failed_leave_room().to_owned(),
+                    error,
+                })
             }
             Effect::SetMuted { session, muted, .. } => {
                 let id = Self::session_id(&engine, session)?;
@@ -3418,76 +3341,6 @@ impl Shared {
     }
 }
 
-/// One effect that is owed: it stops being owed when this is dropped,
-/// which is when the effect has run to its end or was given up.
-struct Owed(Arc<Shared>);
-
-impl Drop for Owed {
-    fn drop(&mut self) {
-        self.0.effects_owed.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// Runs the effects, at most
-/// [`MAX_EFFECTS_IN_FLIGHT`](super::limits::MAX_EFFECTS_IN_FLIGHT) at once.
-pub(super) async fn run_effects(
-    shared: Arc<Shared>,
-    model: ShellModel,
-    mut effects: mpsc::Receiver<Effect>,
-    permits: Arc<Semaphore>,
-) {
-    let mut stopped = shared.stopped();
-    loop {
-        if *stopped.borrow() {
-            return;
-        }
-        let effect = tokio::select! {
-            _ = stopped.changed() => return,
-            effect = effects.recv() => match effect {
-                Some(effect) => effect,
-                None => return,
-            },
-        };
-        // Owed until it has run to its end, or is given up with the
-        // driver.
-        let owed = Owed(Arc::clone(&shared));
-        let permit = tokio::select! {
-            _ = stopped.changed() => return,
-            permit = Arc::clone(&permits).acquire_owned() => match permit {
-                Ok(permit) => permit,
-                Err(_) => return,
-            },
-        };
-        // What the window writes to the client database, and what it sets
-        // of the engine's audio, is done in the order it was asked for:
-        // each is the whole of what it sets, so the last one asked for
-        // must be the last one made. Both are short; the queue waits.
-        if effect.in_order() {
-            let sets_audio = effect.sets_audio();
-            if let Some(outcome) = shared.run(&model, effect).await {
-                shared.background(&model, Input::Outcome(outcome));
-            }
-            // The engine has what the last queued effect set: the window
-            // takes the engine's word for its audio again.
-            if sets_audio && shared.audio_asked.fetch_sub(1, Ordering::AcqRel) == 1 {
-                shared.background(&model, Input::Audio);
-            }
-            drop(permit);
-            drop(owed);
-            continue;
-        }
-        let shared = Arc::clone(&shared);
-        let model = model.clone();
-        tokio::spawn(async move {
-            if let Some(outcome) = shared.run(&model, effect).await {
-                shared.background(&model, Input::Outcome(outcome));
-            }
-            drop(permit);
-            drop(owed);
-        });
-    }
-}
-
 /// Keeps the chat the window shows open in the engine, and no other: it
 /// closes the chat that was open and opens the one that is wanted, always
 /// the latest wish. It also tells the engine that the user types there.
@@ -3556,112 +3409,6 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
                     session.typing(chat.channel).await;
                 }
             }
-        }
-    }
-}
-
-/// The small copy of the image at `path`, a file the user attached, as
-/// its chip in the composer shows it: made as the picture of an image in a
-/// message is ([`preview::make`]: what the file is, is read from its
-/// bytes, and decoding is bounded). `None` for a file that is no picture
-/// the window shows, that cannot be read, or that is longer than
-/// [`MAX_PREVIEW_FILE_BYTES`]: no more than that is read of any file.
-///
-/// It reads a file and decodes: for the blocking pool.
-fn upload_picture(path: &Path) -> Option<Picture> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX_PREVIEW_FILE_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let fits = u64::try_from(bytes.len()).is_ok_and(|length| length <= MAX_PREVIEW_FILE_BYTES);
-    fits.then(|| preview::make(&bytes)).flatten()
-}
-
-/// Makes the pictures of the images the window wants, and no others:
-/// always for the latest wish, newest image first.
-///
-/// For each file the engine is asked. A file it holds is decoded, cut and
-/// scaled on the blocking pool ([`preview::make`]), one at a time, and a
-/// turn then shows the copy. A file the engine is fetching is asked for
-/// again when the engine says its fetch ended, and after
-/// [`PREVIEW_ASK_INTERVAL`] in case that went unheard: asking for a file
-/// that is being fetched fetches nothing. One the engine cannot hand out
-/// is a file card, and asked for again after the same time. A file that is
-/// no picture is remembered as such and not decoded twice.
-///
-/// Nothing here holds a lock across an `await`, and nothing is asked of
-/// the engine for a file that is not in the wish.
-pub(super) async fn keep_previews(shared: Arc<Shared>) {
-    let mut wanted = shared.previews_wanted.subscribe();
-    let mut stopped = shared.stopped();
-    loop {
-        if *stopped.borrow() {
-            break;
-        }
-        let wish = wanted.borrow_and_update().clone();
-        let missing: Vec<WantedPreview> = {
-            let mut book = lock(&shared.previews);
-            book.keep(&wish, Instant::now());
-            wish.into_iter()
-                .filter(|item| !book.ready.contains_key(&item.hash))
-                .collect()
-        };
-        // Whether a file is on its way: the engine says when it is there,
-        // and is asked again after a while in case that went unheard.
-        let mut on_its_way = false;
-        for item in missing {
-            // A newer wish goes first: what it no longer wants is not
-            // asked for.
-            if *stopped.borrow() || wanted.has_changed().unwrap_or(true) {
-                break;
-            }
-            let session = shared
-                .engine()
-                .and_then(|engine| Shared::handle(&engine, item.session));
-            let Some(session) = session else {
-                continue;
-            };
-            match session.inline_attachment(&item.attachment) {
-                InlineLookup::Pending => {
-                    on_its_way = true;
-                    continue;
-                }
-                InlineLookup::Unavailable => lock(&shared.previews)
-                    .unavailable(item.hash, Instant::now() + PREVIEW_ASK_INTERVAL),
-                InlineLookup::Ready(bytes) => {
-                    // Decoding takes a while: not on a thread of the
-                    // runtime, and one file at a time.
-                    let made = tokio::task::spawn_blocking(move || preview::make(&bytes))
-                        .await
-                        .ok()
-                        .flatten();
-                    lock(&shared.previews).insert(item.hash, made);
-                }
-            }
-            // A turn reads the book and shows what is new in it.
-            shared.changed.notify_one();
-        }
-        let retry = [
-            lock(&shared.previews).next_retry(),
-            on_its_way.then(|| Instant::now() + PREVIEW_ASK_INTERVAL),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
-        let wait = retry.map_or(Duration::MAX, |at| {
-            at.saturating_duration_since(Instant::now())
-        });
-        tokio::select! {
-            _ = stopped.changed() => break,
-            changed = wanted.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-            }
-            () = shared.preview_arrived.notified() => {}
-            () = tokio::time::sleep(wait), if retry.is_some() => {}
         }
     }
 }
@@ -4332,140 +4079,5 @@ pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
     }
     for watcher in watchers.into_values() {
         watcher.abort();
-    }
-}
-
-#[cfg(test)]
-mod preview_book_tests {
-    use super::super::limits::MAX_PREVIEW_PICTURE_BYTES;
-    use super::*;
-
-    /// An image the window wants, known by `mark`.
-    fn wanted(mark: u16) -> WantedPreview {
-        let mut hash = [0_u8; 64];
-        hash[..2].copy_from_slice(&mark.to_be_bytes());
-        WantedPreview {
-            session: SessionKey(1),
-            hash: PictureHash::from_slice(&hash).expect("a hash"),
-            attachment: v2::Attachment::default(),
-        }
-    }
-
-    /// A copy of `len` bytes.
-    fn copy(len: usize, mark: u16) -> Option<Picture> {
-        let mut bytes = vec![0_u8; len];
-        bytes[..2].copy_from_slice(&mark.to_be_bytes());
-        Some(Picture::from_bytes(bytes))
-    }
-
-    #[test]
-    fn the_book_keeps_what_is_wanted_and_drops_what_was_wanted_longest_ago() {
-        let start = Instant::now();
-        let mut book = PreviewBook::default();
-        // Three chats were on show, one after the other, each with as
-        // many images as the window draws.
-        let per_chat = u16::try_from(MAX_HELD_PREVIEWS / 2).unwrap();
-        let chat = |number: u16| -> Vec<WantedPreview> {
-            (0..per_chat)
-                .map(|image| wanted(number * 1000 + image))
-                .collect()
-        };
-        for number in 1..=3 {
-            let wish = chat(number);
-            book.keep(&wish, start);
-            for item in &wish {
-                book.insert(item.hash, copy(100, 1));
-            }
-            assert!(book.ready.len() <= MAX_HELD_PREVIEWS);
-        }
-        // The first chat made room; the last two are held.
-        assert_eq!(book.ready.len(), MAX_HELD_PREVIEWS);
-        assert!(
-            chat(1)
-                .iter()
-                .all(|item| !book.ready.contains_key(&item.hash))
-        );
-        assert!(
-            chat(2)
-                .iter()
-                .all(|item| book.ready.contains_key(&item.hash))
-        );
-        assert!(
-            chat(3)
-                .iter()
-                .all(|item| book.ready.contains_key(&item.hash))
-        );
-        // Coming back to the second keeps it wanted: the third goes first
-        // when a fourth arrives.
-        book.keep(&chat(2), start);
-        let fourth = chat(4);
-        book.keep(&fourth, start);
-        for item in &fourth {
-            book.insert(item.hash, copy(100, 1));
-        }
-        assert!(
-            chat(2)
-                .iter()
-                .all(|item| book.ready.contains_key(&item.hash))
-        );
-        assert!(
-            chat(3)
-                .iter()
-                .all(|item| !book.ready.contains_key(&item.hash))
-        );
-        assert_eq!(book.used.len(), book.ready.len());
-    }
-
-    #[test]
-    fn the_book_stays_within_its_bytes_and_never_drops_what_is_wanted_now() {
-        let start = Instant::now();
-        let mut book = PreviewBook::default();
-        // Copies at their largest, twice as many as fit, of chats that
-        // were on show before.
-        let many = u16::try_from(MAX_HELD_PREVIEWS).unwrap();
-        for image in 0..many {
-            book.keep(&[wanted(image)], start);
-            book.insert(wanted(image).hash, copy(MAX_PREVIEW_PICTURE_BYTES, image));
-            assert!(book.bytes() <= PREVIEW_PICTURES_BYTES);
-            assert!(book.ready.len() <= MAX_HELD_PREVIEWS);
-        }
-        // What is wanted now is there, whatever else had to go.
-        let now: Vec<WantedPreview> = (5000..5010).map(wanted).collect();
-        book.keep(&now, start);
-        for item in &now {
-            book.insert(item.hash, copy(MAX_PREVIEW_PICTURE_BYTES, 7));
-        }
-        assert!(now.iter().all(|item| book.ready.contains_key(&item.hash)));
-        assert!(book.bytes() <= PREVIEW_PICTURES_BYTES);
-        // A file that is no picture is remembered, and weighs nothing.
-        book.insert(wanted(9999).hash, None);
-        assert_eq!(book.ready.get(&wanted(9999).hash), Some(&None));
-    }
-
-    #[test]
-    fn a_file_the_engine_could_not_hand_out_is_asked_for_again_later() {
-        let start = Instant::now();
-        let later = start + Duration::from_secs(5);
-        let mut book = PreviewBook::default();
-        let wish = [wanted(1), wanted(2)];
-        book.keep(&wish, start);
-        assert_eq!(book.next_retry(), None);
-        book.unavailable(wish[0].hash, later);
-        book.insert(wish[1].hash, copy(10, 2));
-        // A file card meanwhile.
-        assert_eq!(book.ready.get(&wish[0].hash), Some(&None));
-        assert_eq!(book.next_retry(), Some(later));
-        // Not yet.
-        book.keep(&wish, start + Duration::from_secs(1));
-        assert!(book.ready.contains_key(&wish[0].hash));
-        // Its time has come: it is forgotten, so that it is asked for.
-        book.keep(&wish, later);
-        assert!(!book.ready.contains_key(&wish[0].hash));
-        assert!(book.ready.contains_key(&wish[1].hash));
-        assert_eq!(book.next_retry(), None);
-        // A file nobody wants any more is not asked for again.
-        book.unavailable(wish[0].hash, later);
-        book.keep(&wish[1..], start);
-        assert_eq!(book.next_retry(), None);
     }
 }

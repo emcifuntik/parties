@@ -1,23 +1,25 @@
 //! What puts something into a chat shares one budget of requests
-//! (`docs/architecture/03-protocol-v2.md`, "Rate classes"): five in five
-//! seconds, while a message takes ten files. An announcement of an upload
-//! or a message that is refused for its rate waits for the time the server
-//! names and goes by itself, in order and once.
+//! (`docs/architecture/03-protocol-v2.md`, "Rate classes"), and a message
+//! takes ten files. An announcement of an upload or a message that is
+//! refused for its rate waits for the time the server names and goes by
+//! itself, in order and once.
 
 mod support;
 
 use core::time::Duration;
 
-use parties_core::limits::{CHAT_BUDGET_RETRY_MIN, MAX_MESSAGE_REFUSALS, MAX_OPEN_CHATS};
+use parties_core::limits::{MAX_MESSAGE_REFUSALS, MAX_OPEN_CHATS};
 use parties_core::{
     ChatError, Connect, Delivery, MessageKey, NewMessage, NewUpload, RequestError, ServerRef,
     SessionHandle, SessionReader, SessionState, TransferError, TransferId, TransferStatus,
 };
 use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
-use parties_proto::limits::MAX_ATTACHMENTS_PER_MESSAGE;
+use parties_proto::limits::{MAX_ATTACHMENTS_PER_MESSAGE, RateClass, RateLimit};
 use parties_proto::v2::{self, ChannelKind, StatusCode};
-use support::chat::{ChatServer, RANDOM, ROOMS};
+use parties_server::net::limits::NetLimits;
+use parties_server::net::rate::RateBudgets;
+use support::chat::{Asked, ChatServer, RANDOM, ROOMS};
 use support::real::RealServer;
 use support::{Client, GENERAL, soon, wait_for};
 
@@ -39,6 +41,23 @@ async fn seat(server: &ChatServer) -> Seat {
         handle,
         reader,
     }
+}
+
+/// A real server with the budget for the chat of 2.0.0-beta.2, which is in
+/// use: five requests, and one more a second.
+fn server_of_beta_2(seed: u8) -> RealServer {
+    let five = RateLimit {
+        count: 5,
+        period: Duration::from_secs(5),
+        burst: 5,
+    };
+    RealServer::start_with_limits(
+        seed,
+        NetLimits {
+            rate_budgets: RateBudgets::default().with(RateClass::ChatSend, five),
+            ..NetLimits::default()
+        },
+    )
 }
 
 /// The owner of a new real server, with the chat of a new channel open.
@@ -145,22 +164,24 @@ async fn failure(reader: &mut SessionReader, channel_id: u64, key: MessageKey) -
     }
 }
 
-/// Waits until the announcement of an upload was refused. Its size is known
-/// once the file was read, and it is announced in the same step, so it is
-/// queued with a size only after a refusal.
-async fn refused(reader: &mut SessionReader, id: TransferId) {
-    wait_for(reader, |state| {
-        state
-            .transfers
-            .get(id)
-            .is_some_and(|row| row.status == TransferStatus::Queued && row.size != 0)
+/// Waits until the scripted server counted so many.
+async fn counted(server: &ChatServer, count: impl Fn(&Asked) -> usize, at_least: usize) {
+    soon(async {
+        while count(&server.asked()) < at_least {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     })
     .await;
 }
 
+/// Waits until the server refused so many announcements of uploads.
+async fn refused(server: &ChatServer, at_least: usize) {
+    counted(server, |asked| asked.uploads_refused, at_least).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ten_files_chosen_at_once_and_their_message_get_through_the_budget_of_the_real_server() {
-    let server = RealServer::start(202);
+    let server = server_of_beta_2(202);
     let (mut mila, room) = owner(&server).await;
     let connection = mila.handle.state().server_session_id;
 
@@ -197,8 +218,7 @@ async fn ten_files_chosen_at_once_and_their_message_get_through_the_budget_of_th
     wait_for(&mut mila.reader, |state| state.transfers.is_empty()).await;
     assert_eq!(state.server_session_id, connection, "one connection");
 
-    // The budget was met, and not run against: two are announced at once
-    // after each wait, so there are fewer than two refusals for each file.
+    // The budget was met, and not run against.
     let refusals = server.server.probe().rate_limited;
     let bound = 2 * MAX_ATTACHMENTS_PER_MESSAGE as u64;
     assert!((1..bound).contains(&refusals), "{refusals} refusals");
@@ -207,7 +227,7 @@ async fn ten_files_chosen_at_once_and_their_message_get_through_the_budget_of_th
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn messages_written_faster_than_the_budget_arrive_once_and_in_order() {
-    let server = RealServer::start(203);
+    let server = server_of_beta_2(203);
     let (mut mila, room) = owner(&server).await;
     let written: Vec<String> = (0..9).map(|index| format!("line {index}")).collect();
     for text in &written {
@@ -226,7 +246,7 @@ async fn an_upload_that_waits_for_the_budget_can_be_cancelled() {
 
     let waits = upload(&mila.handle, GENERAL, "waits.bin".to_owned()).await;
     let next = upload(&mila.handle, GENERAL, "next.bin".to_owned()).await;
-    refused(&mut mila.reader, waits).await;
+    refused(&server, 2).await;
     assert!(soon(mila.handle.cancel_transfer(waits)).await);
     let state = mila.handle.state();
     assert_eq!(status(&state, waits), None, "the row went at once");
@@ -248,7 +268,7 @@ async fn an_upload_that_waits_for_the_budget_survives_a_lost_connection() {
     let mut mila = seat(&server).await;
     server.knobs(|knobs| knobs.refuse_upload = Some(StatusCode::RateLimited));
     let id = upload(&mila.handle, GENERAL, "waits.bin".to_owned()).await;
-    refused(&mut mila.reader, id).await;
+    refused(&server, 1).await;
 
     let connection = mila.handle.state().server_session_id;
     server.close_all(CloseCode::ServerShutdown);
@@ -257,7 +277,7 @@ async fn an_upload_that_waits_for_the_budget_survives_a_lost_connection() {
     })
     .await;
     // Refused on the next connection too, until the server takes it.
-    refused(&mut mila.reader, id).await;
+    refused(&server, server.asked().uploads_refused + 1).await;
     server.knobs(|knobs| knobs.refuse_upload = None);
     wait_for(&mut mila.reader, |state| is_done(state, id)).await;
     server.shutdown().await;
@@ -295,28 +315,54 @@ async fn a_message_the_server_goes_on_refusing_fails_and_can_be_sent_again() {
     let server = ChatServer::start(1, "Night Shift");
     let mut mila = seat(&server).await;
     server.knobs(|knobs| knobs.refuse_send = Some(StatusCode::RateLimited));
-    let started = std::time::Instant::now();
     let key = send(&mila.handle, GENERAL, "hello?").await;
     let behind = send(&mila.handle, GENERAL, "anybody?").await;
+    counted(&server, |asked| asked.sends_refused, 3).await;
     let error = failure(&mut mila.reader, GENERAL, key).await;
     assert!(matches!(error, ChatError::SlowMode { .. }), "{error:?}");
-    let waits = u32::from(MAX_MESSAGE_REFUSALS) - 1;
-    assert!(started.elapsed() >= waits * CHAT_BUDGET_RETRY_MIN);
-    // The one behind it does not wait as long again.
+    // The one behind it fails with it, and does not wait as long again.
     let error = failure(&mut mila.reader, GENERAL, behind).await;
     assert!(matches!(error, ChatError::SlowMode { .. }), "{error:?}");
-    assert!(started.elapsed() < (waits + 4) * CHAT_BUDGET_RETRY_MIN);
+    let refusals = server.asked().sends_refused;
+    assert_eq!(refusals, usize::from(MAX_MESSAGE_REFUSALS), "all of one");
     assert!(server.messages(GENERAL).is_empty());
 
     server.knobs(|knobs| knobs.refuse_send = None);
-    soon(mila.handle.retry_message(GENERAL, key))
-        .await
-        .expect("sent again");
+    // The channel takes nothing until the time the server named is over.
+    soon(async {
+        while mila.handle.retry_message(GENERAL, key).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
     soon(mila.handle.discard_message(GENERAL, behind))
         .await
         .expect("discarded");
     let state = delivered(&mut mila.reader, GENERAL, 1).await;
     assert_eq!(texts(&state, GENERAL), ["hello?"]);
+    server.shutdown().await;
+}
+
+/// The slow mode of a channel binds the member, and what the server names is
+/// no longer than the rate can ask for: the message waits as in any channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_short_wait_is_the_rate_in_a_channel_with_slow_mode_too() {
+    let server = ChatServer::start(1, "Night Shift");
+    server.set_slow_mode(GENERAL, Duration::from_secs(3));
+    let mut mila = seat(&server).await;
+    let state = mila.handle.state();
+    let channel = state.channels.get(GENERAL).expect("the channel");
+    assert_eq!(channel.slow_mode_seconds, 3, "the client knows of it");
+
+    server.knobs(|knobs| knobs.refuse_send = Some(StatusCode::RateLimited));
+    let message = NewMessage::text("in a moment");
+    let key = send_refused(&server, &mila, GENERAL, message).await;
+    let state = mila.handle.state();
+    assert_eq!(delivery(&state, GENERAL, key), Some(Delivery::Sending));
+
+    server.knobs(|knobs| knobs.refuse_send = None);
+    let state = delivered(&mut mila.reader, GENERAL, 1).await;
+    assert_eq!(texts(&state, GENERAL), ["in a moment"]);
     server.shutdown().await;
 }
 
@@ -350,12 +396,7 @@ async fn send_refused(
     let key = soon(mila.handle.send_message(to, message))
         .await
         .expect("queued");
-    soon(async {
-        while server.asked().sends_refused < before + 2 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+    counted(server, |asked| asked.sends_refused, before + 2).await;
     key
 }
 
@@ -377,14 +418,15 @@ async fn uploads_are_announced_after_a_message_that_waits() {
     server.knobs(|knobs| knobs.refuse_send = Some(StatusCode::RateLimited));
     send_refused(&server, &mila, GENERAL, NewMessage::text("first")).await;
 
-    // The server would take it.
+    // The server would take it. Its size is known once the file was read,
+    // and it is announced in the same step.
     let file = upload(&mila.handle, GENERAL, "later.bin".to_owned()).await;
-    refused(&mut mila.reader, file).await;
-    tokio::time::sleep(3 * CHAT_BUDGET_RETRY_MIN).await;
-    assert_eq!(
-        status(&mila.handle.state(), file),
-        Some(TransferStatus::Queued)
-    );
+    wait_for(&mut mila.reader, |state| {
+        state.transfers.get(file).is_some_and(|row| row.size != 0)
+    })
+    .await;
+    let refusals = server.asked().sends_refused;
+    counted(&server, |asked| asked.sends_refused, refusals + 1).await;
     assert!(server.uploads().is_empty(), "nothing was announced");
 
     server.knobs(|knobs| knobs.refuse_send = None);

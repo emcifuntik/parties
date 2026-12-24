@@ -1,4 +1,4 @@
-//! What a file is, as far as the window tells kinds of files apart.
+//! What a file is, told by its name and its media type.
 
 /// What a file is, as far as the sign beside its name tells kinds apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

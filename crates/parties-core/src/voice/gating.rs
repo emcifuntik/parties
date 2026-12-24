@@ -14,6 +14,9 @@ pub(crate) struct Conditions {
     /// The server lists the session in a voice room: its own voice state
     /// is in the mirror.
     pub in_room: bool,
+    /// The user asked to go elsewhere, and the server has not taken them
+    /// there yet: for them they are not in the room any more.
+    pub leaving: bool,
     /// The server gave the microphone a track.
     pub track: bool,
     /// The user muted themselves.
@@ -44,6 +47,7 @@ pub(crate) const fn paths(conditions: Conditions) -> Paths {
     Paths {
         send: present
             && conditions.track
+            && !conditions.leaving
             && !conditions.muted
             // Deafened implies muted at the microphone.
             && !conditions.deafened
@@ -62,6 +66,7 @@ mod tests {
         owner: true,
         connected: true,
         in_room: true,
+        leaving: false,
         track: true,
         muted: false,
         deafened: false,
@@ -72,8 +77,17 @@ mod tests {
 
     #[test]
     fn the_gating_table() {
-        let table: [(&str, Conditions, bool, bool); 12] = [
+        let table: [(&str, Conditions, bool, bool); 13] = [
             ("in a room, talking", OPEN, true, true),
+            (
+                "on the way out of it",
+                Conditions {
+                    leaving: true,
+                    ..OPEN
+                },
+                false,
+                true,
+            ),
             (
                 "muted",
                 Conditions {
@@ -183,8 +197,8 @@ mod tests {
 
     #[test]
     fn nothing_but_every_condition_opens_the_send_path() {
-        // All 512 combinations: sending needs each of the nine to be right.
-        for bits in 0u32..512 {
+        // All 1024 combinations: sending needs each of the ten to be right.
+        for bits in 0u32..1024 {
             let bit = |index: u32| bits & (1 << index) != 0;
             let conditions = Conditions {
                 owner: bit(0),
@@ -196,12 +210,13 @@ mod tests {
                 server_muted: bit(6),
                 server_deafened: bit(7),
                 gate_open: bit(8),
+                leaving: bit(9),
             };
             let paths = paths(conditions);
             let present = bit(0) && bit(1) && bit(2);
             assert_eq!(
                 paths.send,
-                present && bit(3) && !bit(4) && !bit(5) && !bit(6) && bit(8),
+                present && bit(3) && !bit(4) && !bit(5) && !bit(6) && bit(8) && !bit(9),
                 "{conditions:?}"
             );
             assert_eq!(paths.play, present && !bit(5) && !bit(7), "{conditions:?}");

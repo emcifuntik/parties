@@ -1,7 +1,8 @@
 //! What a test turns on the scripted chat server, and what it reads from it.
 
 use parties_proto::bytes::Bytes;
-use parties_proto::v2::{self, StatusCode};
+use parties_proto::limits::RATE_CHAT_SEND;
+use parties_proto::v2::{self, Status, StatusCode};
 
 /// What a test can make the server do wrong, and where it stops.
 #[derive(Clone, Debug, Default)]
@@ -38,6 +39,8 @@ pub struct Knobs {
 pub struct Asked {
     /// How many `SendMessage` the server refused as its knob says.
     pub sends_refused: usize,
+    /// How many `BeginUpload` the server refused as its knob says.
+    pub uploads_refused: usize,
     /// Every `AckRead`: (user, channel, message).
     pub acks: Vec<(u64, u64, u64)>,
     /// Every `Typing`: (user, channel).
@@ -54,4 +57,15 @@ pub struct Asked {
     pub uploads_cancelled: usize,
     /// How many picture upload streams completed.
     pub pictures_uploaded: usize,
+}
+
+/// The refusal a knob asks for, which is counted. One for the rate names
+/// the wait of a server whose budget for the chat is empty.
+pub(super) fn refusal(code: StatusCode, count: &mut usize) -> Status {
+    *count += 1;
+    let mut refusal = super::status(code);
+    if code == StatusCode::RateLimited {
+        refusal.retry_after_ms = RATE_CHAT_SEND.interval().as_millis() as u32;
+    }
+    refusal
 }

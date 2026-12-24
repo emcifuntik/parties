@@ -22,6 +22,7 @@ pub struct Owned {
     pub member_menu_open: bool,
     pub list_open: bool,
     pub message_menu_open: bool,
+    pub picture_menu_open: bool,
     /// The text of the search field of the chat, while the search is open.
     pub chat_search: Option<String>,
     /// The zoom and the middle of the picture being adjusted.
@@ -67,6 +68,7 @@ impl Owned {
             member_menu_open: state.party_admin.members.menu.is_some(),
             list_open: state.open_list.is_some(),
             message_menu_open: state.chat.menu.is_some(),
+            picture_menu_open: state.chat.picture_menu.is_some(),
             chat_search: match &state.chat.drawer {
                 Some(ChatDrawer::Search(search)) => Some(search.query.clone()),
                 _ => None,
@@ -171,6 +173,9 @@ impl ViewState {
         }
         if seen.message_menu_open && !now.message_menu_open {
             self.message_menu = None;
+        }
+        if seen.picture_menu_open && !now.picture_menu_open {
+            self.pictures.menu = None;
         }
         if now.chat_search != seen.chat_search
             && let Some(text) = &now.chat_search

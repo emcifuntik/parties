@@ -358,8 +358,7 @@ impl World {
         match body {
             Some(Body::SendMessage(send)) => {
                 if let Some(code) = self.knobs.refuse_send {
-                    self.asked.sends_refused += 1;
-                    return Err(status(code));
+                    return Err(knobs::refusal(code, &mut self.asked.sends_refused));
                 }
                 if send.attachment_ids.len() > 10 {
                     return Err(status(StatusCode::Invalid));
@@ -623,7 +622,7 @@ impl World {
             }
             Some(Body::BeginUpload(begin)) => {
                 if let Some(code) = self.knobs.refuse_upload {
-                    return Err(status(code));
+                    return Err(knobs::refusal(code, &mut self.asked.uploads_refused));
                 }
                 let name = text::file_name(&begin.name)
                     .map_err(|_| status(StatusCode::Invalid))?
