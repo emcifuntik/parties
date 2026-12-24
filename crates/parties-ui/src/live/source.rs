@@ -246,6 +246,8 @@ pub struct Sources {
     /// voice block, mute, deafen, "Leave", the hotkeys, the tray and the
     /// controls of a share act on it, whichever party is in front.
     pub microphone: Option<SessionKey>,
+    /// The session the user is on the way into a voice room of.
+    pub on_the_way: Option<SessionKey>,
     /// The audio of the engine: one microphone and one pair of speakers,
     /// whatever the number of sessions.
     pub audio: AudioData,
@@ -411,6 +413,7 @@ impl Sources {
             client: ClientData::empty(),
             sessions: Vec::new(),
             microphone: None,
+            on_the_way: None,
             audio: AudioData::silent(),
             reach: BTreeMap::new(),
             kept: None,
@@ -425,14 +428,6 @@ impl Sources {
         self.sessions
             .iter()
             .find(|session| session.party == Some(party))
-    }
-
-    /// The session that has the microphone, with the id of its party's
-    /// record.
-    pub fn microphone_session(&self) -> Option<(u64, &SessionSource)> {
-        let key = self.microphone?;
-        let session = self.sessions.iter().find(|session| session.key == key)?;
-        Some((session.party?, session))
     }
 
     /// The record of a party.

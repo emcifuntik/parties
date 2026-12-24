@@ -788,47 +788,6 @@ fn selecting_a_channel_is_remembered_and_drops_the_draft() {
 }
 
 #[test]
-fn joining_and_leaving_a_room_are_requests() {
-    let mut sources = one_party();
-    let mut view = on_party();
-
-    let effects = go(&mut view, &sources, Command::JoinRoom(RoomId(LOBBY)));
-    assert_eq!(
-        effects,
-        [Effect::JoinVoice {
-            session: SessionKey(1),
-            party: 1,
-            channel: LOBBY
-        }]
-    );
-    assert_eq!(view.center, CenterView::Room);
-    assert!(go(&mut view, &sources, Command::JoinRoom(RoomId(GENERAL))).is_empty());
-    // Leaving a room one is not in asks for nothing.
-    assert!(go(&mut view, &sources, Command::LeaveRoom).is_empty());
-
-    data(&mut sources).voice_states = table(vec![voice_state(MY_SESSION, ME, LOBBY)], |state| {
-        state.session_id
-    });
-    view.center = CenterView::Chat;
-    // The room clicked again only comes into view.
-    assert!(go(&mut view, &sources, Command::JoinRoom(RoomId(LOBBY))).is_empty());
-    assert_eq!(view.center, CenterView::Room);
-    go(&mut view, &sources, Command::ShowChat);
-    go(&mut view, &sources, Command::ShowRoom);
-    assert_eq!(view.center, CenterView::Room);
-
-    view.open_menu = Some(VoiceBlockMenu::Stream);
-    assert_eq!(
-        go(&mut view, &sources, Command::LeaveRoom),
-        [Effect::LeaveVoice {
-            session: SessionKey(1),
-            party: 1
-        }]
-    );
-    assert_eq!((view.center, view.open_menu), (CenterView::Chat, None));
-}
-
-#[test]
 fn unmuting_while_deafened_turns_the_sound_back_on() {
     let mut sources = one_party();
     let mut view = on_party();

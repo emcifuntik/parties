@@ -44,6 +44,10 @@ use super::{
 use crate::engine::SessionId;
 use crate::limits::{MAX_STREAM_AUDIO_ENTRIES, MAX_USER_AUDIO_ENTRIES};
 
+pub(crate) mod route;
+
+use self::route::Route;
+
 /// Takes a lock that only guards plain data. A panic while it was held
 /// left that data whole, so the lock is taken regardless.
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -100,32 +104,6 @@ impl Wish {
             Self::Named(name) => (DeviceChoice::Default, Some(name.clone())),
         }
     }
-}
-
-/// The voice of the session that has the microphone, as the audio thread
-/// needs it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Route {
-    /// The session.
-    pub session: SessionId,
-    /// The track the server gave the microphone.
-    pub track: Option<u32>,
-    /// The session may send: everything of the gating table but the input
-    /// gate, which the service knows itself.
-    pub send: bool,
-    /// The session plays what it receives.
-    pub play: bool,
-    /// The voice tracks of the room with the member each belongs to. At
-    /// most [`MAX_ROUTED_TRACKS`](crate::limits::MAX_ROUTED_TRACKS).
-    pub tracks: Arc<BTreeMap<u32, u64>>,
-    /// The tracks of the sound of the streams the session watches, with
-    /// the member who shares each. At most
-    /// [`MAX_WATCHED_STREAMS`](crate::limits::MAX_WATCHED_STREAMS).
-    pub streams: Arc<BTreeMap<u32, u64>>,
-    /// The tracks of the music the members of the room share, with the
-    /// member each belongs to. Among the routed tracks: at most
-    /// [`MAX_ROUTED_TRACKS`](crate::limits::MAX_ROUTED_TRACKS).
-    pub music: Arc<BTreeMap<u32, u64>>,
 }
 
 /// What is wanted of the audio. See the module documentation.
@@ -641,41 +619,6 @@ impl AudioService {
     // -----------------------------------------------------------------
     // For the session tasks
     // -----------------------------------------------------------------
-
-    /// The session that has the microphone says where its voice stands.
-    pub(crate) fn set_route(&self, route: Route) {
-        self.change(
-            |wanted| {
-                if wanted.route.as_ref() != Some(&route) {
-                    wanted.route = Some(route);
-                }
-            },
-            |_, _| {},
-        );
-    }
-
-    /// A session has no voice to route any more. Nothing changes when the
-    /// route is another session's by now.
-    pub(crate) fn clear_route(&self, session: SessionId) {
-        let routed = lock(&self.inner.wanted)
-            .route
-            .as_ref()
-            .is_some_and(|route| route.session == session);
-        if routed {
-            self.change(
-                |wanted| {
-                    if wanted
-                        .route
-                        .as_ref()
-                        .is_some_and(|route| route.session == session)
-                    {
-                        wanted.route = None;
-                    }
-                },
-                |_, _| {},
-            );
-        }
-    }
 
     /// A session ended: what was set for its members goes with it.
     pub(crate) fn forget_session(&self, session: SessionId) {

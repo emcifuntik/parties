@@ -59,7 +59,8 @@ use crate::limits::{
     MAX_HELD_STREAM_PREVIEWS, MAX_SHOWN_STREAM_PREVIEWS, MAX_STREAM_PREVIEW_FETCHES,
     STREAM_PREVIEW_RETRY, STREAM_PREVIEW_SEND_TIMEOUT,
 };
-use crate::session::task::{BulkAnswer, BulkJob, Live, SessionTask};
+use crate::session::task::SessionTask;
+use crate::session::wire::{Answer, Live};
 use crate::transfer::TransferError;
 use crate::transfer::worker::{self, StreamFailure};
 use crate::video::StreamPreview;
@@ -251,7 +252,10 @@ impl SessionTask {
                 if slot.machine.track() != Some(track) || !slot.stills.encoding() {
                     return;
                 }
-                let connection = self.video.link.as_ref().map(|link| link.connection.clone());
+                // None for a room the user is leaving.
+                let link = self.video.link.as_ref();
+                let link = link.filter(|_| !*self.video.leaving.borrow());
+                let connection = link.map(|link| link.connection.clone());
                 match (result, connection) {
                     (Ok(still), Some(connection)) => {
                         slot.stills.encoded(true, now);
@@ -355,12 +359,11 @@ impl SessionTask {
         for track_id in due {
             self.video.previews.again.remove(&track_id);
             self.video.previews.fetching.insert(track_id);
-            self.bulk(
+            self.send(
                 live,
-                BulkJob {
-                    body: Body::FetchTrackPreview(v2::FetchTrackPreview { track_id }),
-                    answer: BulkAnswer::StreamPreview { track_id },
-                },
+                Body::FetchTrackPreview(v2::FetchTrackPreview { track_id }),
+                String::new(),
+                Answer::StreamPreview { track_id },
             );
         }
     }

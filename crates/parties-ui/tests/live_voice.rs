@@ -14,6 +14,7 @@ use live_support::sound::{HEARD, SILENT, amplitude, peak, tone};
 use live_support::{LOBBY, Live, POLL, Setup, soon};
 use parties_audio::device::virtual_device::VirtualBackend;
 use parties_audio::device::{DeviceId, DeviceInfo, DeviceList, Direction};
+use parties_proto::v2::StatusCode;
 use parties_ui::Command;
 use parties_ui::model::{ListField, RoomActivity, RoomId, SettingsPage, ShellState, UserId, View};
 
@@ -452,4 +453,35 @@ async fn echo_cancellation_and_automatic_gain_are_the_engines_and_kept() {
     live.settled().await;
     let voice = live.state().voice;
     assert!(voice.echo_cancellation && !voice.automatic_gain);
+}
+
+/// A room whose server gives the microphone no track, for a reason that is
+/// not the user's: they look unmuted and nobody hears them. The voice block
+/// says so, and stops saying it once the server gives the track.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_user_nobody_hears_is_told_until_somebody_does() {
+    let server = RoomServer::start(1, "Night Shift");
+    server.refuse_tracks(Some(StatusCode::Internal));
+    let (alice, _microphone) = with_audio(23, "Alice").await;
+    alice.join_link(&server.link()).await;
+    alice.dispatch(Command::JoinRoom(RoomId(LOBBY)));
+    let state = alice
+        .until("Alice in the room", |state| state.me.room.is_some())
+        .await;
+    let in_room = state.me.place();
+    assert_ne!(in_room, "Nobody hears you yet", "not at once");
+    alice
+        .until("the word that nobody hears her", |state| {
+            state.me.place() == "Nobody hears you yet"
+        })
+        .await;
+
+    server.refuse_tracks(None);
+    let state = alice
+        .until("the room again", |state| state.me.place() == in_room)
+        .await;
+    assert!(!state.me.muted, "she did nothing for it");
+
+    alice.core.stop().await;
+    server.shutdown().await;
 }

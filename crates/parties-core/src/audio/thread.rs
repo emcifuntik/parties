@@ -43,7 +43,8 @@ use parties_proto::ids::TrackId;
 
 use super::host::{AudioHost, AudioHostFactory, HostBackend};
 use super::losses::LossLog;
-use super::service::{Inner, Route, Wish, lock};
+use super::service::route::Route;
+use super::service::{Inner, Wish, lock};
 use super::{AudioFault, AudioLevels, AudioSettings, DeviceProblem, InputMode};
 use crate::engine::SessionId;
 use crate::limits::{
@@ -315,25 +316,16 @@ impl Control {
             self.streams.wanted.clear();
             self.music.wanted.clear();
             if let Some(route) = &wanted.route {
-                for (&track, &user) in route.tracks.iter() {
-                    if let Some(audio) = wanted.users.get(&(route.session, user)) {
-                        self.voices.wanted.insert(track, audio.volume);
-                    }
-                }
+                let voices = route.volumes(&route.tracks, &wanted.users);
+                self.voices.wanted.extend(voices);
                 // The sound of a stream has the volume the user gave the
                 // stream of the member who shares it.
-                for (&track, &user) in route.streams.iter() {
-                    if let Some(audio) = wanted.streams.get(&(route.session, user)) {
-                        self.streams.wanted.insert(track, audio.volume);
-                    }
-                }
+                let streams = route.volumes(&route.streams, &wanted.streams);
+                self.streams.wanted.extend(streams);
                 // And music the volume the user gave the music of the
                 // member who shares it.
-                for (&track, &user) in route.music.iter() {
-                    if let Some(audio) = wanted.music.get(&(route.session, user)) {
-                        self.music.wanted.insert(track, audio.volume);
-                    }
-                }
+                let music = route.volumes(&route.music, &wanted.music);
+                self.music.wanted.extend(music);
             }
         }
         let refresh = core::mem::take(&mut wanted.refresh);

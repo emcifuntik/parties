@@ -73,51 +73,21 @@ use parties_proto::v2::{Track, TrackKind, VoiceState};
 use parties_transport::Connection;
 use tokio::time::Instant;
 
-use crate::audio::service::{AudioService, Route};
+use crate::audio::service::AudioService;
+use crate::audio::service::route::Route;
 use crate::diagnostics::TrackDiagnostics;
 use crate::engine::SessionId;
+use crate::error::RequestError;
 use crate::limits::{
     DIAGNOSTICS_INTERVAL, MAX_ROUTED_TRACKS, SPEAKING_MAX_LEVEL_DBOV, VOICE_SEND_BACKLOG,
 };
 use crate::state::{SessionState, Table, VoiceDiagnostics};
 use crate::voice::gating::{Conditions, Paths, paths};
+use crate::voice::publish::{MicrophoneTrack, Place};
 use crate::voice::queue::DatagramGate;
 use crate::voice::receive::{RateBucket, SequenceStats, SequenceTracker};
+use crate::voice::sink::DatagramSink;
 use crate::voice::speaking::Speaking;
-
-/// Where the voice datagrams of a session go: its connection. It is a
-/// trait so that the send path runs in a test without one.
-pub(crate) trait DatagramSink {
-    /// How many bytes the datagram send buffer has free.
-    fn free_space(&self) -> usize;
-
-    /// Hands one audio datagram over. `false` when it was not taken.
-    fn send(&self, header: &AudioHeader, payload: &[u8]) -> bool;
-}
-
-impl DatagramSink for Connection {
-    fn free_space(&self) -> usize {
-        self.datagram_send_buffer_space()
-    }
-
-    fn send(&self, header: &AudioHeader, payload: &[u8]) -> bool {
-        // The one copy of the payload on this path, into the buffer the
-        // transport takes ownership of.
-        self.send_audio(header, payload).is_ok()
-    }
-}
-
-/// Where the request for the microphone's track stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Publishing {
-    /// Not asked in this room.
-    Idle,
-    /// Asked; the answer is on its way.
-    Pending,
-    /// The server refused, or did not answer. The session listens; it
-    /// asks again in the next room.
-    Refused,
-}
 
 /// One track of the room, as the receive path needs it.
 struct RouteEntry {
@@ -167,12 +137,9 @@ pub(crate) struct Media {
     gate: DatagramGate,
     /// The sequence number of the next packet of the microphone's track.
     seq: u16,
-    /// The track the server gave the microphone in this room.
-    track: Option<u32>,
-    /// Whether the mirror has listed that track: one that is listed and
-    /// then is not was unpublished by the server.
-    track_listed: bool,
-    publishing: Publishing,
+    /// The track the server gave the microphone in this room, or the
+    /// request for it.
+    microphone: MicrophoneTrack,
     /// The tracks of the room by id: at most [`MAX_ROUTED_TRACKS`].
     routes: BTreeMap<u32, RouteEntry>,
     source: Option<RouteSource>,
@@ -189,8 +156,8 @@ pub(crate) struct Media {
     in_room: bool,
     /// Whether the session has the microphone.
     owner: bool,
-    /// What the audio service was told.
-    routed: Option<Route>,
+    /// The user is on the way out of the room the session is in.
+    leaving: bool,
     speaking: Speaking,
     /// Speaking rows that changed and are not in the state yet.
     spoken: Vec<(u64, bool)>,
@@ -213,9 +180,7 @@ impl Media {
             origin: now,
             gate: DatagramGate::new(send_buffer),
             seq: 0,
-            track: None,
-            track_listed: false,
-            publishing: Publishing::Idle,
+            microphone: MicrophoneTrack::default(),
             routes: BTreeMap::new(),
             source: None,
             voice_tracks: Arc::default(),
@@ -224,7 +189,7 @@ impl Media {
             paths: Paths::default(),
             in_room: false,
             owner: false,
-            routed: None,
+            leaving: false,
             speaking: Speaking::default(),
             spoken: Vec::new(),
             stats: VoiceDiagnostics::default(),
@@ -260,9 +225,9 @@ impl Media {
     // -----------------------------------------------------------------
 
     /// Brings the voice in line with the mirror, the microphone's owner
-    /// and what the user set. Returns whether the microphone's track is
-    /// to be asked for now; the caller then calls
-    /// [`Media::publish_requested`].
+    /// and what the user set. Whether the microphone's track is to be
+    /// asked for then is what [`Media::wants_track`] says. `may_speak` says
+    /// whether the user may speak in the room.
     ///
     /// `watched` are the streams the session watches, by the track of
     /// their pictures, and `watched_generation` a number that changes
@@ -272,11 +237,11 @@ impl Media {
         &mut self,
         state: &SessionState,
         audio: &AudioService,
-        owner: bool,
+        has_microphone: impl Fn() -> bool,
         connected: bool,
-        watched_generation: u64,
-        watched: impl Iterator<Item = u32>,
-    ) -> bool {
+        may_speak: bool,
+        (watched_generation, watched): (u64, impl Iterator<Item = u32>),
+    ) {
         let own = if connected {
             state.own_voice_state()
         } else {
@@ -284,33 +249,19 @@ impl Media {
         };
         let channel = own.map(|own| own.channel_id);
         self.in_room = channel.is_some();
+        let owner = has_microphone();
         self.owner = owner;
 
-        // The microphone's track belongs to the room it was published
-        // in, on the connection it was published on. After a move to
-        // another room it stays only when the server moved it along.
-        let moved = self
-            .source
-            .as_ref()
-            .is_some_and(|source| source.channel != channel);
-        let moved_along = self.track.is_some_and(|track| {
-            state.tracks.get(track).is_some_and(|listed| {
-                Some(listed.channel_id) == channel && listed.session_id == state.server_session_id
-            })
-        });
-        if channel.is_none() || (moved && !moved_along) {
-            self.track = None;
-            self.track_listed = false;
-            self.publishing = Publishing::Idle;
-        } else if let Some(track) = self.track {
-            if state.tracks.contains(track) {
-                self.track_listed = true;
-            } else if self.track_listed {
-                // The server ended it: ask for a new one.
-                self.track = None;
-                self.track_listed = false;
-                self.publishing = Publishing::Idle;
-            }
+        let place = Place {
+            channel,
+            session: state.server_session_id,
+            may_speak,
+        };
+        let before = self.microphone.id();
+        self.microphone.follow(self.now(), place, &state.tracks);
+        if self.microphone.id().is_some() && self.microphone.id() != before {
+            // Found in the mirror: the numbers start with the track.
+            self.seq = 0;
         }
 
         self.route(state, audio, channel, watched_generation, watched);
@@ -319,7 +270,8 @@ impl Media {
             owner,
             connected,
             in_room: self.in_room,
-            track: self.track.is_some(),
+            leaving: self.leaving,
+            track: self.microphone.id().is_some(),
             muted: state.voice.muted,
             deafened: state.voice.deafened,
             server_muted: state.me.server_muted,
@@ -332,22 +284,28 @@ impl Media {
         if owner && self.in_room {
             let route = Route {
                 session: self.session,
-                track: self.track,
+                track: self.microphone.id(),
                 send: self.paths.send,
                 play: self.paths.play,
                 tracks: Arc::clone(&self.voice_tracks),
                 streams: Arc::clone(&self.stream_tracks),
                 music: Arc::clone(&self.music_tracks),
             };
-            if self.routed.as_ref() != Some(&route) {
-                audio.set_route(route.clone());
-                self.routed = Some(route);
-            }
-        } else if self.routed.take().is_some() {
+            audio.set_route(route, has_microphone);
+        } else {
             audio.clear_route(self.session);
         }
+    }
 
-        self.in_room && self.track.is_none() && self.publishing == Publishing::Idle
+    /// Whether the user is on the way out of the room the session is in.
+    /// Returns whether that changed: the voice is to be brought in line.
+    pub(crate) fn set_leaving(&mut self, leaving: bool) -> bool {
+        core::mem::replace(&mut self.leaving, leaving) != leaving
+    }
+
+    /// Whether the microphone's track is to be asked for now.
+    pub(crate) fn wants_track(&self) -> bool {
+        self.microphone.wanted(self.now())
     }
 
     /// Builds the routes of the room again when what they were built from
@@ -484,26 +442,33 @@ impl Media {
         );
     }
 
-    /// The request for the microphone's track was sent.
-    pub(crate) const fn publish_requested(&mut self) {
-        self.publishing = Publishing::Pending;
+    /// The microphone's track is asked for: the number of the request.
+    pub(crate) const fn publish_requested(&mut self) -> u64 {
+        self.microphone.asked()
+    }
+
+    /// Whether the answer to this request is still waited for.
+    pub(crate) fn awaits_track(&self, attempt: u64) -> bool {
+        self.microphone.awaits(attempt)
     }
 
     /// The server answered the request for the microphone's track.
-    pub(crate) fn published(&mut self, track: Option<u32>) {
-        if self.publishing != Publishing::Pending {
-            // The room changed while the request was under way.
-            return;
+    pub(crate) fn published(
+        &mut self,
+        attempt: u64,
+        result: Result<&Track, &RequestError>,
+        may_speak: bool,
+    ) {
+        let now = self.now();
+        if self.microphone.answered(attempt, result, may_speak, now) {
+            self.seq = 0;
         }
-        match track {
-            Some(track) => {
-                self.publishing = Publishing::Idle;
-                self.track = Some(track);
-                self.track_listed = false;
-                self.seq = 0;
-            }
-            None => self.publishing = Publishing::Refused,
-        }
+    }
+
+    /// Whether the session has the microphone in a room and nobody hears
+    /// it, for want of a track.
+    pub(crate) fn unheard(&self) -> bool {
+        self.drains() && self.microphone.unheard(self.now())
     }
 
     /// The connection is gone: nothing of it is of use for the next one.
@@ -513,9 +478,7 @@ impl Media {
         self.stats.evicted = self.stats.evicted.saturating_add(self.gate.evicted());
         self.gate = DatagramGate::new(self.send_buffer);
         self.seq = 0;
-        self.track = None;
-        self.track_listed = false;
-        self.publishing = Publishing::Idle;
+        self.microphone.disconnected();
         self.routes.clear();
         self.source = None;
         self.voice_tracks = Arc::default();
@@ -523,9 +486,7 @@ impl Media {
         self.music_tracks = Arc::default();
         self.paths = Paths::default();
         self.in_room = false;
-        if self.routed.take().is_some() {
-            audio.clear_route(self.session);
-        }
+        audio.clear_route(self.session);
         let spoken = &mut self.spoken;
         self.speaking
             .clear(|session_id, speaking| spoken.push((session_id, speaking)));
@@ -615,7 +576,7 @@ impl Media {
         let now = self.now();
         let now_us = self.now_us();
         let sending = self.paths.send && audio.may_send();
-        let track = self.track.unwrap_or_default();
+        let track = self.microphone.id().unwrap_or_default();
         audio.with_outgoing(|queue| {
             // Fallen behind: what is old is not worth sending late.
             let waiting = queue.len();
@@ -741,7 +702,7 @@ impl Media {
         self.sampled_at = now;
         Some(VoiceDiagnostics {
             rtt: connection.map(Connection::rtt),
-            track: self.track,
+            track: self.microphone.id(),
             gate_dropped: self.stats.gate_dropped.saturating_add(self.gate.refused()),
             evicted: self.stats.evicted.saturating_add(self.gate.evicted()),
             queued: u32::try_from(self.gate.queued()).unwrap_or(u32::MAX),
@@ -846,6 +807,11 @@ mod tests {
         )
     }
 
+    fn sync(media: &mut Media, state: &SessionState, audio: &AudioService, owner: bool) {
+        let watched = (0, core::iter::empty());
+        media.sync(state, audio, || owner, true, true, watched);
+    }
+
     /// A session's voice, in the lobby with the microphone and a track,
     /// and the audio worker's ends of the two queues.
     struct Fixture {
@@ -863,13 +829,12 @@ mod tests {
             let mut media = Media::new(SESSION, SEND_BUFFER);
             let state = state();
             // In a room without a track: the track is to be asked for.
-            assert!(media.sync(&state, &audio, true, true, 0, core::iter::empty()));
-            media.publish_requested();
-            assert!(
-                !media.sync(&state, &audio, true, true, 0, core::iter::empty()),
-                "asked once"
-            );
-            media.published(Some(MY_TRACK));
+            sync(&mut media, &state, &audio, true);
+            assert!(media.wants_track());
+            let attempt = media.publish_requested();
+            sync(&mut media, &state, &audio, true);
+            assert!(!media.wants_track(), "asked once");
+            media.published(attempt, Ok(&track(MY_TRACK, MY_SESSION, ME, LOBBY)), true);
             let mut fixture = Self {
                 media,
                 audio,
@@ -883,8 +848,8 @@ mod tests {
         }
 
         fn sync(&mut self) -> bool {
-            self.media
-                .sync(&self.state, &self.audio, true, true, 0, core::iter::empty())
+            sync(&mut self.media, &self.state, &self.audio, true);
+            self.media.wants_track()
         }
 
         /// The audio worker queues a packet for whom the user speaks to now.
@@ -992,8 +957,9 @@ mod tests {
         }));
         assert_eq!(fixture.stats().track, None);
         assert!(fixture.sync(), "the track is asked for again");
-        fixture.media.publish_requested();
-        fixture.media.published(Some(31));
+        let attempt = fixture.media.publish_requested();
+        let given = track(31, MY_SESSION, ME, LOBBY);
+        fixture.media.published(attempt, Ok(&given), true);
         fixture.sync();
         fixture.encode(5);
         fixture.media.pump(&sink, &fixture.audio, MY_SESSION);
@@ -1086,14 +1052,7 @@ mod tests {
         // The microphone goes to another session: this one does not take
         // packets off the queue any more, and may not send.
         assert!(fixture.audio.may_send());
-        fixture.media.sync(
-            &fixture.state,
-            &fixture.audio,
-            false,
-            true,
-            0,
-            core::iter::empty(),
-        );
+        sync(&mut fixture.media, &fixture.state, &fixture.audio, false);
         assert!(!fixture.media.drains());
         assert!(!fixture.audio.may_send());
 
@@ -1101,6 +1060,20 @@ mod tests {
         fixture.media.disconnected(&fixture.audio);
         assert!(!fixture.media.in_room());
         assert_eq!(fixture.stats().track, None);
+    }
+
+    /// The microphone went to another session and came back before this one
+    /// looked: it says its route again, or nobody would hear the user.
+    #[test]
+    fn a_session_that_got_the_microphone_back_unnoticed_is_heard() {
+        let mut fixture = Fixture::new();
+        assert!(fixture.audio.may_send());
+        let mut other = Media::new(SessionId(2), SEND_BUFFER);
+        sync(&mut other, &fixture.state, &fixture.audio, true);
+        sync(&mut other, &fixture.state, &fixture.audio, false);
+        assert!(!fixture.audio.may_send());
+        fixture.sync();
+        assert!(fixture.audio.may_send());
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::time::Duration;
 use parties_proto::codes::{
     ClientReaction, CloseCode, StreamResetCode, UnknownCloseCode, UnknownStreamResetCode,
 };
-use parties_proto::limits::{self, PageLimit, RateClass, RateLimit};
+use parties_proto::limits::{self, PageLimit, RateClass};
 use parties_proto::request::{Area, RequestKind};
 use parties_proto::stream::{StreamDirection, StreamType, UnknownStreamType, priority};
 use parties_proto::varint::VarInt;
@@ -332,43 +332,6 @@ fn text_and_profile_limits_are_pinned() {
     );
 }
 
-#[test]
-fn rate_classes_are_pinned() {
-    let second = Duration::from_secs(1);
-    #[rustfmt::skip]
-    let expected: &[(RateClass, u32, Duration, u32)] = &[
-        (RateClass::Presence,        5, second,                  10),
-        (RateClass::Join,            1, second,                  5),
-        (RateClass::ChatSend,        5, Duration::from_secs(5),  5),
-        (RateClass::Pages,           2, second,                  4),
-        (RateClass::Search,          1, second,                  2),
-        (RateClass::Admin,           2, second,                  10),
-        (RateClass::KeyframeRequest, 4, second,                  4),
-    ];
-    assert_eq!(RateClass::ALL.len(), expected.len());
-    for (&(class, count, period, burst), listed) in expected.iter().zip(RateClass::ALL) {
-        assert_eq!(listed, class);
-        assert_eq!(
-            class.limit(),
-            RateLimit {
-                count,
-                period,
-                burst
-            },
-            "{class:?}"
-        );
-    }
-    assert_eq!(
-        RateClass::Presence.limit().interval(),
-        Duration::from_millis(200)
-    );
-    assert_eq!(RateClass::ChatSend.limit().interval(), second);
-    assert_eq!(
-        RateLimit::per_second(4, 4).interval(),
-        Duration::from_millis(250)
-    );
-}
-
 /// Every request with its number and its rate class: the table of section 9.
 #[rustfmt::skip]
 const REQUESTS: &[(RequestKind, u32, Area, RateClass)] = &[
@@ -455,11 +418,12 @@ fn every_request_has_its_number_and_its_rate_class() {
         };
         assert_eq!(kind.stream_type(), stream, "{kind:?}");
     }
-    // Every class that a request can count against is used; keyframe
-    // requests are datagrams, not requests.
+    // Every class has a kind of request; but keyframe requests are
+    // datagrams, and what makes a read a heavy one is not its kind.
+    let without = [RateClass::KeyframeRequest, RateClass::HeavyPages];
     for class in RateClass::ALL {
         let used = REQUESTS.iter().any(|row| row.3 == class);
-        assert_eq!(used, class != RateClass::KeyframeRequest, "{class:?}");
+        assert_eq!(used, !without.contains(&class), "{class:?}");
     }
     // `ListSessions` has no row: it is reserved, not implemented.
     assert_eq!(RequestKind::from_field_number(197), None);

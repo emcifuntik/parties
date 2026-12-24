@@ -38,10 +38,9 @@ use tokio::time::Instant;
 
 use super::{Captured, JobDone, VideoReply, start_capture};
 use crate::error::RequestError;
-use crate::limits::{
-    GIVE_BACK_RETRY_MAX, GIVE_BACK_RETRY_MIN, LEAVE_CAUSE_GRACE, MAX_GIVE_BACK_ATTEMPTS,
-};
-use crate::session::task::{Answer, Live, SessionTask};
+use crate::limits::{GIVE_BACK_RETRY_MIN, LEAVE_CAUSE_GRACE, MAX_GIVE_BACK_ATTEMPTS};
+use crate::session::task::SessionTask;
+use crate::session::wire::{Answer, Live};
 use crate::state::Change;
 use crate::video::music::{Music, MusicEnd, MusicPhase, MusicSource, music_bitrate};
 use crate::video::sound::{SoundFormat, SoundSender};
@@ -57,7 +56,7 @@ enum State {
     Publishing {
         attempt: u64,
         captured: Captured,
-        /// How often the server said to ask later.
+        /// How often the session had no room for the request.
         tries: u8,
     },
     /// Packets flow.
@@ -84,7 +83,8 @@ pub(super) struct MusicSlot {
     attempts: u64,
     /// The request for the track that leaves at the end of the round.
     request: Option<(u64, Body)>,
-    /// The request for the track the server said to send later, and when.
+    /// The request for the track that could not be sent, and when to try
+    /// again.
     retry: Option<(Instant, u64, Body)>,
     /// The server ended the track and nothing says why yet: until when a
     /// leave of the room explains it.
@@ -117,6 +117,11 @@ impl MusicSlot {
     /// Whether packets of `track` are the music's and may leave.
     pub(super) const fn sends(&self, track: u32) -> bool {
         matches!(self.state, State::Live { track: live, .. } if live == track)
+    }
+
+    /// Whether the answer to the request of `attempt` is waited for.
+    pub(super) const fn waits(&self, attempt: u64) -> bool {
+        matches!(self.state, State::Publishing { attempt: at, .. } if at == attempt)
     }
 
     /// The row of the music.
@@ -287,24 +292,15 @@ impl SessionTask {
             }
         };
         let Some(track) = track else {
-            // Asked too soon, as when music is stopped and started again
-            // at once: asked again later, not given up.
-            let wait = match &result {
-                Err(RequestError::RateLimited { retry_after, .. }) => {
-                    Some((*retry_after).clamp(GIVE_BACK_RETRY_MIN, GIVE_BACK_RETRY_MAX))
-                }
-                Err(RequestError::Busy) => Some(GIVE_BACK_RETRY_MIN),
-                Ok(_) | Err(_) => None,
-            };
-            if let Some(wait) = wait
-                && tries < MAX_GIVE_BACK_ATTEMPTS
-            {
+            // Not sent, for too many requests under way: asked again
+            // later, not given up.
+            if matches!(result, Err(RequestError::Busy)) && tries < MAX_GIVE_BACK_ATTEMPTS {
                 music.state = State::Publishing {
                     attempt,
                     captured,
                     tries: tries + 1,
                 };
-                music.retry = Some((Instant::now() + wait, attempt, publish()));
+                music.retry = Some((Instant::now() + GIVE_BACK_RETRY_MIN, attempt, publish()));
                 return;
             }
             self.video_retire(captured);
