@@ -51,6 +51,10 @@ pub enum Change {
     Channel(Row<u64, v2::Channel>),
     /// A member of the directory.
     Member(Row<u64, v2::Member>),
+    /// The names of former members
+    /// ([`SessionState::former`](crate::SessionState::former)): there are
+    /// more of them, or one is another.
+    FormerMembers,
     /// The voice state of a session, by session id.
     VoiceState(Row<u64, v2::VoiceState>),
     /// A track.

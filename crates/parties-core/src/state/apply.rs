@@ -68,6 +68,7 @@ impl SessionState {
         let Some(body) = event.body else {
             return Ok(());
         };
+        self.learn_from_event(&body, changes);
 
         match body {
             Body::MemberJoined(v2::MemberJoined {
@@ -238,23 +239,6 @@ impl SessionState {
         Ok(())
     }
 
-    /// A member left the server: the record goes, and with it what the
-    /// member had in voice. A server sends those events too; the mirror
-    /// does not depend on it.
-    fn member_left(&mut self, user_id: u64, changes: &mut Vec<Change>) {
-        self.member_count = self.member_count.saturating_sub(1);
-        changes.push(Change::Server);
-        if self.members.remove(user_id) {
-            changes.push(Change::Member(Row::Removed(user_id)));
-        }
-        let sessions = self
-            .voice_states
-            .ids_where(|state| state.user_id == user_id);
-        self.drop_voice_states(&sessions, changes);
-        let tracks = self.tracks.ids_where(|track| track.user_id == user_id);
-        self.drop_tracks(&tracks, changes);
-    }
-
     fn permissions_updated(&mut self, update: &v2::PermissionsUpdated, changes: &mut Vec<Change>) {
         let server_permissions = Permissions::from_bits_truncate(update.server_permissions);
         let limits = perms::limits(update.limits.as_ref());
@@ -325,7 +309,7 @@ impl SessionState {
 
     /// Sessions left voice: their states go, and the tracks they
     /// published.
-    fn drop_voice_states(&mut self, sessions: &[u64], changes: &mut Vec<Change>) {
+    pub(super) fn drop_voice_states(&mut self, sessions: &[u64], changes: &mut Vec<Change>) {
         for &session_id in sessions {
             if self.voice_states.remove(session_id) {
                 changes.push(Change::VoiceState(Row::Removed(session_id)));
@@ -337,7 +321,7 @@ impl SessionState {
         }
     }
 
-    fn drop_tracks(&mut self, tracks: &[u32], changes: &mut Vec<Change>) {
+    pub(super) fn drop_tracks(&mut self, tracks: &[u32], changes: &mut Vec<Change>) {
         for &track_id in tracks {
             if self.tracks.remove(track_id) {
                 changes.push(Change::Track(Row::Removed(track_id)));
@@ -926,12 +910,13 @@ mod tests {
             }),
             ..Message::default()
         };
-        let changes = apply(
-            &mut state,
+        let created = |message| {
             Body::MessageCreated(v2::MessageCreated {
-                message: Some(message.clone()),
-            }),
-        );
+                message: Some(message),
+                former_members: Vec::new(),
+            })
+        };
+        let changes = apply(&mut state, created(message.clone()));
         assert!(matches!(
             changes.as_slice(),
             [Change::ReadState(Row::Upserted(51, _)), Change::Event(_)]
@@ -944,11 +929,9 @@ mod tests {
         // leaves no marker.
         let elsewhere = apply(
             &mut state,
-            Body::MessageCreated(v2::MessageCreated {
-                message: Some(Message {
-                    channel_id: 999,
-                    ..message
-                }),
+            created(Message {
+                channel_id: 999,
+                ..message
             }),
         );
         assert!(matches!(elsewhere.as_slice(), [Change::Event(_)]));

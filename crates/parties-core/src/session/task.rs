@@ -295,7 +295,7 @@ pub(super) struct BulkJob {
     pub(super) answer: BulkAnswer,
 }
 
-/// The result of a bulk request of the session itself.
+/// The result of a bulk request.
 struct BulkDone {
     answer: BulkAnswer,
     result: Result<Response, RequestError>,
@@ -309,10 +309,8 @@ pub(super) struct Wire {
     /// request was answered is skipped.
     deadlines: VecDeque<(Instant, u32)>,
     last_id: u32,
-    /// At most [`MAX_BULK_STREAMS`] at once. A request of a caller answers
-    /// the caller and returns nothing; one of the session returns its
-    /// result.
-    bulk: JoinSet<Option<BulkDone>>,
+    /// At most [`MAX_BULK_STREAMS`] at once.
+    bulk: JoinSet<BulkDone>,
     /// At most [`MAX_QUEUED_BULK_REQUESTS`].
     queued: VecDeque<BulkJob>,
 }
@@ -1114,9 +1112,8 @@ impl SessionTask {
                     self.expire(&mut live.wire);
                 }
                 Some(joined) = live.wire.bulk.join_next(), if !live.wire.bulk.is_empty() => {
-                    // A request of the session itself hands its result
-                    // back; one that was aborted has none.
-                    if let Ok(Some(done)) = joined {
+                    // One that was aborted has no result.
+                    if let Ok(done) = joined {
                         self.bulk_done(done);
                     }
                     if let Some(job) = live.wire.queued.pop_front() {
@@ -1449,6 +1446,7 @@ impl SessionTask {
         let result = match refused {
             Some(error) => Err(error),
             None => {
+                self.state.learn_from_response(&response, &mut self.batch);
                 self.apply_effect(pending.effect, &pending.answer);
                 // A request of the chat a caller sent by itself: the
                 // message it returns is the newest version of its row.
@@ -1673,14 +1671,7 @@ impl SessionTask {
             let result = timeout(limit, bulk_exchange(&connection, &frame))
                 .await
                 .unwrap_or(Err(RequestError::TimedOut));
-            match answer {
-                BulkAnswer::Caller(reply) => {
-                    // A caller that stopped waiting is not an error.
-                    let _ = reply.send(result);
-                    None
-                }
-                answer => Some(BulkDone { answer, result }),
-            }
+            BulkDone { answer, result }
         });
     }
 
@@ -1688,6 +1679,9 @@ impl SessionTask {
     fn bulk_answer(&mut self, answer: BulkAnswer, result: Result<Response, RequestError>) {
         match answer {
             BulkAnswer::Caller(reply) => {
+                // A caller that reads the state next finds the names there.
+                self.publish();
+                // A caller that stopped waiting is not an error.
                 let _ = reply.send(result);
             }
             BulkAnswer::History { channel_id } => self.chat_page(channel_id, result),
@@ -1696,8 +1690,11 @@ impl SessionTask {
         }
     }
 
-    /// A bulk request of the session itself ended.
+    /// A bulk request ended.
     fn bulk_done(&mut self, done: BulkDone) {
+        if let Ok(response) = &done.result {
+            self.state.learn_from_response(response, &mut self.batch);
+        }
         self.bulk_answer(done.answer, done.result);
     }
 

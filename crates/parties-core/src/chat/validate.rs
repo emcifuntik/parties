@@ -51,6 +51,14 @@ impl Reader {
     }
 }
 
+/// The message a `MessageCreated` is about; `None` for any other event.
+pub(crate) fn created(event: &v2::event::Body) -> Option<&v2::Message> {
+    match event {
+        v2::event::Body::MessageCreated(created) => created.message.as_ref(),
+        _ => None,
+    }
+}
+
 /// Which rule a message breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Flaw {
@@ -449,6 +457,7 @@ mod tests {
                 ..v2::Mentions::default()
             }),
             edited_at_ms: 5,
+            former_members: Vec::new(),
         };
         assert_eq!(edit(&mut row, &change, &reader()), Ok(true));
         assert!(row.mentions_me);

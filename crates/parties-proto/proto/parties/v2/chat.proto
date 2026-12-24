@@ -10,6 +10,8 @@ syntax = "proto3";
 
 package parties.v2;
 
+import "parties/v2/state.proto";
+
 // ---------------------------------------------------------------------------
 // State: what a message is made of
 // ---------------------------------------------------------------------------
@@ -55,7 +57,8 @@ message Mentions {
 // client can draw it without holding the original.
 message ReplyReference {
   uint64 message_id = 1;
-  // The author of the original; 0 when the account no longer exists.
+  // The author of the original; 0 for a message written by the server. It
+  // may be somebody who is no longer a member (`FormerMember`).
   uint64 author_id = 2;
   // The start of the original's text, at most 100 characters.
   string excerpt = 3;
@@ -102,8 +105,9 @@ message SystemNotice {
 message Message {
   uint64 id = 1;
   uint64 channel_id = 2;
-  // The member who wrote it. 0 for a message written by the server
-  // (`system` is set) and for a message whose author deleted their account.
+  // The member who wrote it; 0 for a message written by the server
+  // (`system` is set). The id stays when the author is no longer a member:
+  // their name is then beside the message (`FormerMember`).
   uint64 author_id = 3;
   // The text as the author wrote it. Empty for a message that has only
   // attachments, and for a system message.
@@ -156,6 +160,8 @@ message EditMessage {
 // Result of `SendMessage` and `EditMessage`: the message as it is now.
 message MessageResult {
   Message message = 1;
+  // The names of those the message names who are no longer members.
+  repeated FormerMember former_members = 2;
 }
 
 // Deletes a message: the member's own, or with `ManageMessages` anyone's.
@@ -244,6 +250,8 @@ message BeginUploadResult {
 // The `me` marks of its reactions are not set: a new message has none.
 message MessageCreated {
   Message message = 1;
+  // The names of those the message names who are no longer members.
+  repeated FormerMember former_members = 2;
 }
 
 // The text of a message, replaced.
@@ -251,6 +259,9 @@ message MessageEdit {
   string text = 1;
   Mentions mentions = 2;
   uint64 edited_at_ms = 3;
+  // The names of those it mentions who are no longer members. An edit keeps
+  // a mention of them; it cannot add one.
+  repeated FormerMember former_members = 4;
 }
 
 // A message changed: it was edited, pinned or unpinned. The event names

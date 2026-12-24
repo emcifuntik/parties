@@ -701,13 +701,13 @@ pub fn messages() -> Vec<Message> {
     ]
 }
 
-/// The newest page of the chat of #general: every message of [`messages`],
-/// which is all the channel has.
+/// The one page of the chat of #general: every message of [`messages`].
 pub fn history_page() -> HistoryPage {
     HistoryPage {
         messages: messages(),
         reached_start: true,
         reached_end: true,
+        former_members: Vec::new(),
     }
 }
 

@@ -462,8 +462,8 @@ fn member_rows(party: &PartyView<'_>, pages: &PartyPages) -> Vec<MemberRow> {
         .collect()
 }
 
-/// The name of whoever did something; a member the session does not mirror
-/// any more has none.
+/// The name of whoever did something; somebody who was gone before the
+/// party kept names has none.
 fn actor_name(data: &PartyData, user: u64) -> String {
     match data.member_name(user) {
         "" => msg::member_former().to_owned(),

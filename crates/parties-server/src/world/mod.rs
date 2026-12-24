@@ -14,6 +14,9 @@
 //! | `admission` | Whether a verified key is admitted, and its state snapshot |
 //! | `session`, `voice`, `chat`, `moderation`, `structure`, `roles`, `server` | The handlers of the request areas |
 //! | `bulk` | The requests that read a lot and are answered as pages |
+//! | `removal` | What the end of a membership takes with it |
+//! | `former` | The names of former members beside what names them |
+//! | `audit` | Making the entries of the audit log |
 //! | `routes` | Building the routing table and the address bans |
 //!
 //! Every call that changes something follows the same steps
@@ -26,9 +29,12 @@
 
 mod access;
 mod admission;
+mod audit;
 mod bulk;
 mod chat;
+mod former;
 mod moderation;
+mod removal;
 mod roles;
 mod routes;
 mod search;
@@ -46,7 +52,7 @@ use parties_identity::handshake::Exporter;
 use parties_perm::{ChannelId, Permissions, Role, RoleId, ServerDefaults, Timestamp, UserId};
 use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
-use parties_proto::ids::{AttachmentId, AuditEntryId, JoinCodeId, MessageId, SessionId, TrackId};
+use parties_proto::ids::{AttachmentId, JoinCodeId, MessageId, SessionId, TrackId};
 use parties_proto::limits::{UNSENT_ATTACHMENT_LIFETIME, UPLOAD_IDLE_TIMEOUT};
 use parties_proto::text;
 use parties_proto::v2::{self, client_frame::Body, response::Payload};
@@ -790,16 +796,17 @@ impl World {
 
     /// The typed result of a request, as the session that made it may see
     /// it now.
-    fn resolve(&self, session: SessionId, reply: Reply) -> Option<Payload> {
+    fn resolve(&mut self, session: SessionId, reply: Reply) -> Option<Payload> {
         match reply {
             Reply::Empty => None,
             Reply::Payload(payload) => Some(*payload),
             Reply::Channel(channel, result) => Some(result(v2::ChannelResult {
                 channel: self.channel_for(session, channel),
             })),
-            Reply::Message(message, result) => Some(result(v2::MessageResult {
-                message: self.message_for(session, &message),
-            })),
+            Reply::Message(message, result) => {
+                let message = self.message_for(session, &message);
+                Some(result(self.message_result(message)))
+            }
             Reply::Settings { picture_wanted } => Some(Payload::UpdateServerSettings(
                 v2::UpdateServerSettingsResult {
                     settings: self.settings_for(session),
@@ -1083,88 +1090,6 @@ impl World {
     /// The next time-sortable identifier.
     fn next_id(&mut self) -> u64 {
         self.ids.next(self.now)
-    }
-
-    /// The name a target has now: what an audit entry keeps, so that it
-    /// still reads after the target is gone. A handler that creates the
-    /// target sets the name itself.
-    fn target_name(&self, target: AuditTarget) -> String {
-        match target {
-            AuditTarget::Server => self.d.settings.name.clone(),
-            AuditTarget::Channel(id) => self
-                .d
-                .channels
-                .get(&id)
-                .map(|channel| channel.name.clone())
-                .unwrap_or_default(),
-            AuditTarget::Role(id) => self
-                .d
-                .roles
-                .get(&id)
-                .map(|role| role.name.clone())
-                .unwrap_or_default(),
-            AuditTarget::Member(id) => self
-                .d
-                .members
-                .get(&id)
-                .map(|member| member.display_name.clone())
-                .unwrap_or_default(),
-            AuditTarget::JoinCode(id) => self
-                .d
-                .join_codes
-                .get(&id)
-                .map(|code| code.label.clone())
-                .unwrap_or_default(),
-            AuditTarget::Ban(id) => self
-                .d
-                .bans
-                .get(&id)
-                .map(|ban| ban.display_name.clone())
-                .unwrap_or_default(),
-            AuditTarget::Message(_) => String::new(),
-        }
-    }
-
-    /// A new audit entry, with its identifier and the name its target has
-    /// now.
-    ///
-    /// Every entry of the world is made here, and so this is where an
-    /// action of a local session gets its mark: an actor who has a local
-    /// session has no other session (`World::admit_local`), so what they do
-    /// now, they do through it.
-    fn audit_entry(
-        &mut self,
-        actor: Option<UserId>,
-        action: AuditAction,
-        target: AuditTarget,
-        changes: AuditChanges,
-        reason: &str,
-    ) -> AuditEntry {
-        let mut entry = AuditEntry {
-            id: AuditEntryId(self.next_id()),
-            actor,
-            action,
-            target,
-            target_name: self.target_name(target),
-            changes: changes.into_vec(),
-            reason: reason.to_owned(),
-        };
-        if actor.is_some_and(|actor| self.local.contains(&actor)) {
-            entry.mark_local();
-        }
-        entry
-    }
-
-    /// The audit entry of a request a member made.
-    fn audit_by(
-        &mut self,
-        auth: &Authorized,
-        action: AuditAction,
-        target: AuditTarget,
-        changes: AuditChanges,
-        reason: &str,
-    ) -> AuditEntry {
-        self.audit_entry(Some(auth.user()), action, target, changes, reason)
     }
 
     /// Writes a member and puts the new value into memory.

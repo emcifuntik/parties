@@ -92,8 +92,10 @@ impl World {
         let history = self
             .read(|storage| storage.history(channel, anchor, limit, viewer))?
             .ok_or_else(Reject::not_found)?;
+        let messages = self.messages_for(auth.session(), &history.messages);
         Ok(Payload::FetchHistory(v2::HistoryPage {
-            messages: self.messages_for(auth.session(), &history.messages),
+            former_members: self.former_in_messages(&messages),
+            messages,
             reached_start: history.reached_start,
             reached_end: history.reached_end,
         }))
@@ -104,8 +106,10 @@ impl World {
         let channel = self.chat_of(auth)?;
         let viewer = Some(auth.user());
         let pins = self.read(|storage| storage.pins(channel, viewer))?;
+        let messages = self.messages_for(auth.session(), &pins);
         Ok(Payload::FetchPins(v2::PinsPage {
-            messages: self.messages_for(auth.session(), &pins),
+            former_members: self.former_in_messages(&messages),
+            messages,
         }))
     }
 
@@ -158,7 +162,7 @@ impl World {
 
     /// `ListBans`: newest first. A ban that ran out is not listed: it is
     /// removed when it ends.
-    pub(super) fn list_bans(&self, request: &v2::ListBans) -> Payload {
+    pub(super) fn list_bans(&mut self, request: &v2::ListBans) -> Payload {
         let limit = page_len(BAN_PAGE, request.limit);
         let before = named(request.before_id, BanId).unwrap_or(BanId(u64::MAX));
         let bans: Vec<v2::Ban> = self
@@ -170,13 +174,17 @@ impl World {
             .map(|(_, ban)| ban.to_wire())
             .collect();
         let (bans, reached_end) = cut(bans, limit);
-        Payload::ListBans(v2::BanPage { bans, reached_end })
+        Payload::ListBans(v2::BanPage {
+            former_members: self.former_in_bans(&bans),
+            bans,
+            reached_end,
+        })
     }
 
     /// `ListJoinCodes`: newest first. Without `ManageJoinCodes` a member
     /// sees their own codes, whatever the request asks for.
     pub(super) fn list_join_codes(
-        &self,
+        &mut self,
         auth: &Authorized,
         request: &v2::ListJoinCodes,
     ) -> Payload {
@@ -203,6 +211,7 @@ impl World {
             .collect();
         let (join_codes, reached_end) = cut(codes, limit);
         Payload::ListJoinCodes(v2::JoinCodePage {
+            former_members: self.former_in_codes(&join_codes),
             join_codes,
             reached_end,
         })
@@ -219,8 +228,8 @@ impl World {
             // An action this version does not know has no entries.
             Err(_) => {
                 return Ok(Payload::FetchAuditLog(v2::AuditPage {
-                    entries: Vec::new(),
                     reached_end: true,
+                    ..v2::AuditPage::default()
                 }));
             }
         };
@@ -245,8 +254,10 @@ impl World {
             limit: page_len(AUDIT_PAGE, request.limit),
         };
         let (entries, reached_end) = self.read(|storage| storage.audit_page(&query))?;
+        let entries: Vec<v2::AuditEntry> = entries.iter().map(|entry| entry.to_wire()).collect();
         Ok(Payload::FetchAuditLog(v2::AuditPage {
-            entries: entries.iter().map(|entry| entry.to_wire()).collect(),
+            former_members: self.former_in_entries(&entries),
+            entries,
             reached_end,
         }))
     }

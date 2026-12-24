@@ -19,6 +19,7 @@
 //! | [`picture`] | 7 | The size a picture file states in its header, read alike on both sides |
 //! | [`preview`] | 6.6 | Preview pictures of video tracks: the rules a preview keeps |
 //! | [`text`] | 9 | The rules for names, topics, messages, reasons and file names |
+//! | [`names`] | 5.6 | The name a person goes by, and the names of former members |
 //! | [`varint`] | | QUIC variable-length integers (RFC 9000 section 16) |
 //! | [`ids`] | 5.2 | The 64-bit time-sortable identifier, session and track ids |
 //! | [`limits`] | 9 | Every bound as a named constant, and the rate classes |
@@ -147,6 +148,7 @@ pub mod frame;
 pub mod ids;
 pub mod limits;
 pub mod media;
+pub mod names;
 pub mod picture;
 pub mod preview;
 pub mod query;

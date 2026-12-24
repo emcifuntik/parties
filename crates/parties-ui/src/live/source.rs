@@ -34,9 +34,9 @@ use std::sync::Arc;
 
 use parties_core::{
     AudioSettings, AudioState, CacheUsage, CameraPreviewState, Chat, ChatMessage, ConnectionState,
-    DeviceState, EncoderSurvey, EngineState, MessageKey, Music, PictureHash, QueryState, Reach,
-    SessionState, SessionSummary, Share, ShareKind as VideoKind, Table, Transfer, TransferKind,
-    TransferStatus, UserAudio, VideoDiagnostics, VideoStream, VoiceIntent,
+    DeviceState, EncoderSurvey, EngineState, FormerNames, MessageKey, Music, PictureHash,
+    QueryState, Reach, SessionState, SessionSummary, Share, ShareKind as VideoKind, Table,
+    Transfer, TransferKind, TransferStatus, UserAudio, VideoDiagnostics, VideoStream, VoiceIntent,
 };
 use parties_identity::{Fingerprint, PublicKey};
 use parties_perm::{Permissions, RoleLimits};
@@ -552,6 +552,7 @@ pub struct PartyData {
     pub members: Table<u64, v2::Member>,
     pub members_partial: bool,
     pub member_count: u32,
+    pub former: FormerNames,
     pub voice_states: Table<u64, v2::VoiceState>,
     pub tracks: Table<u32, v2::Track>,
     /// The video streams of the voice room the user is in, by track id:
@@ -619,6 +620,7 @@ impl PartyData {
             members: state.members.clone(),
             members_partial: state.members_partial,
             member_count: state.member_count,
+            former: state.former.clone(),
             voice_states: state.voice_states.clone(),
             tracks: state.tracks.clone(),
             streams: state.streams.clone(),
@@ -696,20 +698,18 @@ impl PartyData {
             .map_or(&*self.me, |member| &**member)
     }
 
-    /// The name a member goes by in this party: the nickname when one is
-    /// set, the display name otherwise.
+    /// The name a member goes by in this party.
     pub fn name_of(member: &v2::Member) -> &str {
-        if member.nickname.is_empty() {
-            &member.display_name
-        } else {
-            &member.nickname
-        }
+        SessionState::member_name(member)
     }
 
-    /// The name of a member by id; empty for one the directory does not
-    /// hold.
+    /// The name to show for an id: the one a member has now, or the last one
+    /// of somebody who is gone. Empty when neither is known.
     pub fn member_name(&self, user_id: u64) -> &str {
-        self.member(user_id).map_or("", Self::name_of)
+        self.member(user_id)
+            .map(Self::name_of)
+            .or_else(|| self.former.get(user_id))
+            .unwrap_or("")
     }
 
     /// The channels of one kind in the order a list shows them: by

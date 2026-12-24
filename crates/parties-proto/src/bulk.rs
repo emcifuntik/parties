@@ -9,8 +9,9 @@
 //!    stream. A frame with a status other than OK refuses the request or
 //!    reports a failure: it has no page, nothing follows it, and what came
 //!    before it is discarded. Otherwise every frame carries a part of the
-//!    request's page. The receiver appends the repeated field of the page
+//!    request's page. The receiver appends the repeated fields of the page
 //!    in the order received; every other field is sent in one frame only.
+//!    The names of former members ([`crate::names`]) follow the entries.
 //! 3. The end of the stream is the end of the result. A stream that is
 //!    reset has no result, whatever frames arrived; either side resets with
 //!    [`StreamResetCode::Cancelled`](crate::codes::StreamResetCode).
@@ -56,6 +57,7 @@
 //!     ],
 //!     reached_start: true,
 //!     reached_end: true,
+//!     former_members: Vec::new(),
 //! };
 //! let frames = bulk::split(3, response::Payload::FetchHistory(page.clone()))?;
 //!
@@ -69,22 +71,28 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod track_preview;
+
 use bytes::{Bytes, BytesMut};
 use thiserror::Error;
 
+pub use self::track_preview::{
+    FetchedTrackPreview, TrackPreviewPageError, no_track_preview, track_preview, track_preview_page,
+};
 use crate::limits::{
     AUDIT_PAGE, BAN_PAGE, HISTORY_PAGE, JOIN_CODE_PAGE, MAX_BULK_FRAME_LEN, MAX_MEMBER_LOOKUP,
     MAX_PICTURE_LEN, MAX_PICTURES_PER_FETCH, MAX_PINS_PER_CHANNEL, MAX_TRACK_PREVIEW_LEN,
     MEMBER_PAGE, PICTURE_PART_LEN, SEARCH_PAGE,
 };
+use crate::names::MAX_FORMER_MEMBERS_PER_PAGE;
 use crate::pack::{Packer, PartTooLarge};
 use crate::request::RequestKind;
 use crate::v2::client_frame::Body;
 use crate::v2::response::Payload;
 use crate::v2::{
-    AuditPage, BanPage, ClientFrame, FetchPicture, HistoryPage, JoinCodePage, MemberPage,
-    PictureFormat, PicturePage, PicturePart, PinsPage, Response, SearchPage, Status, StatusCode,
-    TrackPreviewPage,
+    AuditPage, BanPage, ClientFrame, FetchPicture, FormerMember, HistoryPage, JoinCodePage,
+    MemberPage, PictureFormat, PicturePage, PicturePart, PinsPage, Response, SearchPage, Status,
+    StatusCode, TrackPreviewPage,
 };
 
 /// How many parts the largest picture takes.
@@ -97,14 +105,21 @@ const MAX_PARTS_PER_TRACK_PREVIEW: usize = MAX_TRACK_PREVIEW_LEN.div_ceil(PICTUR
 // Pages
 // ---------------------------------------------------------------------------
 
-/// What the pages of the bulk requests have in common: one repeated field
-/// and fields that are sent once.
+/// What the pages of the bulk requests have in common: a repeated field of
+/// entries, for some pages the names of former members beside them, and
+/// fields that are sent once.
 trait Page: prost::Message + Default {
     /// An entry of the repeated field.
     type Entry: prost::Message;
 
-    /// The repeated field.
+    /// The entries.
     fn entries(&mut self) -> &mut Vec<Self::Entry>;
+
+    /// The names of the former members the entries name; `None` for a page
+    /// whose entries name none.
+    fn former(&mut self) -> Option<&mut Vec<FormerMember>> {
+        None
+    }
 
     /// Merges the fields of `part` that are sent once.
     fn absorb_head(&mut self, part: &Self);
@@ -114,7 +129,7 @@ trait Page: prost::Message + Default {
 }
 
 macro_rules! page {
-    ($page:ident, $variant:ident, $entries:ident: $entry:ty $(, $flag:ident)*) => {
+    ($page:ident, $variant:ident, $entries:ident: $entry:ty $(, $flag:ident)* $(; $former:ident)?) => {
         impl Page for $page {
             type Entry = $entry;
 
@@ -122,10 +137,14 @@ macro_rules! page {
                 &mut self.$entries
             }
 
+            $(fn former(&mut self) -> Option<&mut Vec<FormerMember>> {
+                Some(&mut self.$former)
+            })?
+
             fn absorb_head(&mut self, part: &Self) {
                 // The pattern names every field, so a field added to the
                 // page does not compile until it is merged here.
-                let Self { $entries: _ $(, $flag)* } = part;
+                let Self { $entries: _ $(, $flag)* $(, $former: _)? } = part;
                 $( self.$flag |= *$flag; )*
             }
 
@@ -136,13 +155,13 @@ macro_rules! page {
     };
 }
 
-page!(HistoryPage, FetchHistory, messages: crate::v2::Message, reached_start, reached_end);
-page!(SearchPage, SearchMessages, messages: crate::v2::Message, reached_end);
-page!(PinsPage, FetchPins, messages: crate::v2::Message);
+page!(HistoryPage, FetchHistory, messages: crate::v2::Message, reached_start, reached_end; former_members);
+page!(SearchPage, SearchMessages, messages: crate::v2::Message, reached_end; former_members);
+page!(PinsPage, FetchPins, messages: crate::v2::Message; former_members);
 page!(MemberPage, ListMembers, members: crate::v2::Member, reached_end);
-page!(BanPage, ListBans, bans: crate::v2::Ban, reached_end);
-page!(JoinCodePage, ListJoinCodes, join_codes: crate::v2::JoinCode, reached_end);
-page!(AuditPage, FetchAuditLog, entries: crate::v2::AuditEntry, reached_end);
+page!(BanPage, ListBans, bans: crate::v2::Ban, reached_end; former_members);
+page!(JoinCodePage, ListJoinCodes, join_codes: crate::v2::JoinCode, reached_end; former_members);
+page!(AuditPage, FetchAuditLog, entries: crate::v2::AuditEntry, reached_end; former_members);
 page!(PicturePage, FetchPicture, parts: PicturePart);
 
 impl Page for TrackPreviewPage {
@@ -239,7 +258,8 @@ impl From<PartTooLarge> for BulkSplitError {
 /// page is one frame with an empty page.
 ///
 /// The frames carry no status, which means OK. The entries keep their
-/// order, and the fields that are sent once are in the first frame.
+/// order, the names of former members follow them, and the fields that are
+/// sent once are in the first frame.
 ///
 /// # Errors
 ///
@@ -276,9 +296,17 @@ fn split_page<P: Page>(
     budget: usize,
 ) -> Result<Vec<Response>, BulkSplitError> {
     let entries = core::mem::take(page.entries());
+    let former = page.former().map(core::mem::take).unwrap_or_default();
     let mut packer = Packer::new(page, budget)?;
     for entry in entries {
         packer.push(entry, P::entries)?;
+    }
+    for name in former {
+        packer.push_with(name, |part, name| {
+            if let Some(names) = part.former() {
+                names.push(name);
+            }
+        })?;
     }
     Ok(packer
         .finish()
@@ -483,6 +511,7 @@ impl BulkCollector {
                 max: self.max_entries,
             });
         }
+        with_page!(&mut payload, page => bound_former(page), _ => ());
         match &mut self.result {
             Some(result) => merge(result, payload),
             None => {
@@ -546,12 +575,25 @@ fn max_entries(body: &Body) -> Result<usize, BulkError> {
     })
 }
 
+/// Drops the names of former members beyond [`MAX_FORMER_MEMBERS_PER_PAGE`]:
+/// a name that is missing is shown as nobody's, which is no reason to refuse
+/// the page.
+fn bound_former(page: &mut impl Page) {
+    if let Some(former) = page.former() {
+        former.truncate(MAX_FORMER_MEMBERS_PER_PAGE);
+    }
+}
+
 /// Merges the page of the next frame into the result so far. Both are
 /// pages of the same request: the caller checked.
 fn merge(result: &mut Response, part: Payload) {
     fn absorb<P: Page>(into: &mut P, mut part: P) {
         into.absorb_head(&part);
         into.entries().append(part.entries());
+        if let (Some(names), Some(more)) = (into.former(), part.former()) {
+            names.append(more);
+        }
+        bound_former(into);
     }
     match (&mut result.payload, part) {
         (Some(Payload::FetchHistory(into)), Payload::FetchHistory(part)) => absorb(into, part),
@@ -723,138 +765,4 @@ pub fn pictures(
         return Err(PictureError::Incomplete { index: done.len() });
     }
     Ok(done)
-}
-
-// ---------------------------------------------------------------------------
-// Preview pictures of video tracks
-// ---------------------------------------------------------------------------
-
-/// The page that carries the preview of a track: the PNG `data` cut into
-/// parts of [`PICTURE_PART_LEN`] bytes, slices of `data` and not copies.
-/// `width` and `height` are what the header of the PNG states
-/// ([`crate::preview::check`]).
-///
-/// A picture that is empty or longer than [`MAX_TRACK_PREVIEW_LEN`] gives
-/// the page that says there is none: the server never holds one.
-#[must_use]
-pub fn track_preview_page(version: u32, width: u32, height: u32, data: &Bytes) -> TrackPreviewPage {
-    let Ok(size) = u32::try_from(data.len()) else {
-        return no_track_preview();
-    };
-    if version == 0 || data.is_empty() || data.len() > MAX_TRACK_PREVIEW_LEN {
-        return no_track_preview();
-    }
-    TrackPreviewPage {
-        version,
-        width,
-        height,
-        size,
-        parts: (0..data.len())
-            .step_by(PICTURE_PART_LEN)
-            .map(|start| data.slice(start..data.len().min(start + PICTURE_PART_LEN)))
-            .collect(),
-    }
-}
-
-/// The page that says the server holds no preview of the track.
-#[must_use]
-pub fn no_track_preview() -> TrackPreviewPage {
-    TrackPreviewPage::default()
-}
-
-/// Why the page of a `FetchTrackPreview` result is not a preview.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum TrackPreviewPageError {
-    /// The page says there is no preview and carries one all the same.
-    #[error("a page without a version carries a picture")]
-    Unversioned,
-    /// The parts are not of the lengths the chunking rule gives them: every
-    /// part but the last carries [`PICTURE_PART_LEN`] bytes, and the parts
-    /// together carry the size announced.
-    #[error("the preview has a part of the wrong length")]
-    BadPart,
-    /// The bytes are not a preview, or not the one the page describes.
-    #[error(transparent)]
-    Picture(#[from] crate::preview::TrackPreviewError),
-    /// The page states another size in pixels than the header of its PNG.
-    #[error("the page states another size than its picture")]
-    SizeMismatch,
-}
-
-/// The preview of a track as it was fetched.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FetchedTrackPreview {
-    /// Which preview of the track this is.
-    pub version: u32,
-    /// The width in pixels the header of the PNG states.
-    pub width: u32,
-    /// The height in pixels the header of the PNG states.
-    pub height: u32,
-    /// The PNG.
-    pub data: Bytes,
-}
-
-/// Joins the parts of a `FetchTrackPreview` result into the picture, and
-/// checks it as the server did ([`crate::preview::check`]): `None` when
-/// the server holds no preview of the track.
-///
-/// A picture that came in one part is a slice of the frame that carried
-/// it; a longer one is copied once into a buffer of its announced size.
-///
-/// # Errors
-///
-/// A [`TrackPreviewPageError`] when the page breaks the rules of
-/// [`TrackPreviewPage`]: the result is then not to be used.
-pub fn track_preview(
-    page: TrackPreviewPage,
-) -> Result<Option<FetchedTrackPreview>, TrackPreviewPageError> {
-    let TrackPreviewPage {
-        version,
-        width,
-        height,
-        size,
-        mut parts,
-    } = page;
-    if version == 0 {
-        let empty = width == 0 && height == 0 && size == 0 && parts.is_empty();
-        return if empty {
-            Ok(None)
-        } else {
-            Err(TrackPreviewPageError::Unversioned)
-        };
-    }
-    let size = usize::try_from(size).unwrap_or(usize::MAX);
-    if size == 0 || size > MAX_TRACK_PREVIEW_LEN {
-        return Err(crate::preview::TrackPreviewError::BadLength {
-            len: size,
-            max: MAX_TRACK_PREVIEW_LEN,
-        }
-        .into());
-    }
-    let chunked = parts.len() == size.div_ceil(PICTURE_PART_LEN)
-        && parts.iter().enumerate().all(|(place, part)| {
-            let start = place * PICTURE_PART_LEN;
-            part.len() == size.saturating_sub(start).min(PICTURE_PART_LEN)
-        });
-    if !chunked {
-        return Err(TrackPreviewPageError::BadPart);
-    }
-    let data = if parts.len() == 1 {
-        parts.pop().unwrap_or_default()
-    } else {
-        let mut whole = BytesMut::with_capacity(size);
-        for part in &parts {
-            whole.extend_from_slice(part);
-        }
-        whole.freeze()
-    };
-    if crate::preview::check(&data)? != (width, height) {
-        return Err(TrackPreviewPageError::SizeMismatch);
-    }
-    Ok(Some(FetchedTrackPreview {
-        version,
-        width,
-        height,
-        data,
-    }))
 }

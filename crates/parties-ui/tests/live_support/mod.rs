@@ -557,9 +557,8 @@ impl BulkStream {
         }
     }
 
-    /// Answers a fetch of history with a page: `messages`, oldest first,
-    /// which reach the newest message of the channel, and `reached_start`
-    /// when nothing is older.
+    /// Answers a fetch of history with the newest page: `messages`, oldest
+    /// first, and `reached_start` when nothing is older.
     pub async fn history(mut self, messages: Vec<v2::Message>, reached_start: bool) {
         let page = Response {
             request_id: self.request.request_id,
@@ -568,6 +567,7 @@ impl BulkStream {
                 messages,
                 reached_start,
                 reached_end: true,
+                former_members: Vec::new(),
             })),
         };
         self.send(&[page]).await;

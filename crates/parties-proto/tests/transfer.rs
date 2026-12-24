@@ -253,15 +253,14 @@ fn an_attachment_is_announced_uploaded_resumed_sent_and_downloaded() {
                 attachments: vec![attachment.clone()],
                 ..Message::default()
             }),
+            former_members: Vec::new(),
         })),
     };
     let decoded = Response::decode(sent.encode_to_vec().as_slice()).expect("decodes");
-    let Some(response::Payload::SendMessage(MessageResult {
-        message: Some(message),
-    })) = decoded.payload
-    else {
+    let Some(response::Payload::SendMessage(result)) = decoded.payload else {
         panic!("the result of SendMessage");
     };
+    let message = result.message.expect("the message");
     assert_eq!(message.attachments, core::slice::from_ref(&attachment));
     assert_eq!(send.attachment_ids, [message.attachments[0].id]);
 

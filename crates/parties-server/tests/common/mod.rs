@@ -18,6 +18,9 @@
 // Every test binary uses a different part of this module.
 #![allow(dead_code)]
 
+pub mod events;
+pub mod temp;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
@@ -238,13 +241,8 @@ impl Mirror {
             }
             event::Body::MemberLeft(left) => {
                 assert_ne!(left.user_id, self.user, "nobody is told that they left");
+                // What they wrote stays, and names them by the same id.
                 self.members.remove(&left.user_id);
-                // What they wrote stays, without an author.
-                for message in self.messages.values_mut().flat_map(BTreeMap::values_mut) {
-                    if message.author_id == left.user_id {
-                        message.author_id = 0;
-                    }
-                }
             }
             event::Body::PresenceUpdated(presence) => {
                 let member = self

@@ -113,11 +113,11 @@ pub(in crate::live) fn chat_permissions(
     })
 }
 
-/// The name a message shows for its author. An author the party no longer
-/// has, and one the session does not mirror, has no name to show.
+/// The name a message shows for whoever it names. Without one they are gone,
+/// unless the session mirrors only a part of the members.
 pub(in crate::live) fn author_name(data: &PartyData, user_id: u64) -> String {
     match data.member_name(user_id) {
-        "" if user_id == 0 => msg::chat_former_member().to_owned(),
+        "" if user_id == 0 || !data.members_partial => msg::chat_former_member().to_owned(),
         "" => msg::chat_unknown_member().to_owned(),
         name => name.to_owned(),
     }

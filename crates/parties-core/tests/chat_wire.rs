@@ -24,6 +24,7 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::response::Payload;
 use parties_proto::v2::{self, event};
+use support::chat::messages::{created, result};
 use support::{Client, GENERAL, ME, Peer, TestServer, config, snapshot, soon, wait_for};
 
 struct Wired {
@@ -60,12 +61,6 @@ fn message(id: u64, author_id: u64, text: &str) -> v2::Message {
     }
 }
 
-fn created(message: v2::Message) -> event::Body {
-    event::Body::MessageCreated(v2::MessageCreated {
-        message: Some(message),
-    })
-}
-
 /// Answers the next bulk request, which must be `FetchHistory`, with a
 /// page.
 async fn answer_history(peer: &mut Peer, messages: Vec<v2::Message>) -> v2::FetchHistory {
@@ -77,6 +72,7 @@ async fn answer_history(peer: &mut Peer, messages: Vec<v2::Message>) -> v2::Fetc
         messages,
         reached_start: true,
         reached_end: true,
+        former_members: Vec::new(),
     };
     let frames = bulk::split(stream.request.request_id, Payload::FetchHistory(page))
         .expect("the page fits its frames");
@@ -119,9 +115,7 @@ async fn sent(peer: &mut Peer) -> (u32, v2::SendMessage) {
 }
 
 fn answer(message: v2::Message) -> Option<Payload> {
-    Some(Payload::SendMessage(v2::MessageResult {
-        message: Some(message),
-    }))
+    Some(Payload::SendMessage(result(message)))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -372,6 +366,7 @@ async fn a_deletion_that_overtakes_its_page_is_not_lost() {
                 text: "edited".to_owned(),
                 mentions: None,
                 edited_at_ms: 5,
+                former_members: Vec::new(),
             }),
             pinned: None,
         }))
@@ -391,6 +386,7 @@ async fn a_deletion_that_overtakes_its_page_is_not_lost() {
         ],
         reached_start: true,
         reached_end: true,
+        former_members: Vec::new(),
     };
     let frames = bulk::split(stream.request.request_id, Payload::FetchHistory(page))
         .expect("the page fits its frames");
@@ -502,6 +498,7 @@ async fn messages_that_break_the_rules_are_dropped_and_counted() {
                 text: "\0".to_owned(),
                 mentions: None,
                 edited_at_ms: 1,
+                former_members: Vec::new(),
             }),
             pinned: None,
         }))
@@ -571,8 +568,8 @@ async fn a_page_with_more_messages_than_asked_for_is_refused() {
         messages: (0..=u64::from(CHAT_PAGE_MESSAGES))
             .map(|n| message(1_000 + n, 8, "flood"))
             .collect(),
-        reached_start: false,
         reached_end: true,
+        ..v2::HistoryPage::default()
     };
     let frames = bulk::split(stream.request.request_id, Payload::FetchHistory(page))
         .expect("the page fits its frames");

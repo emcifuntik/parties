@@ -5,6 +5,7 @@
 
 mod common;
 
+use common::events::created;
 use common::{Client, Harness, SECOND, code, comparable};
 use parties_perm::{ChannelId, Permissions, Timestamp};
 use parties_proto::bytes::Bytes;
@@ -143,9 +144,7 @@ fn a_message_is_sent_edited_and_deleted() {
         assert_eq!(c.h.mirror(client).kinds_since(mark), ["MessageCreated"]);
         assert_eq!(
             last_event(&c.h, client),
-            event::Body::MessageCreated(v2::MessageCreated {
-                message: Some(sent.clone())
-            }),
+            created(sent.clone()),
             "the event carries the message the author was answered with"
         );
     }
@@ -183,6 +182,7 @@ fn a_message_is_sent_edited_and_deleted() {
                 text: "hello again".to_owned(),
                 mentions: Some(v2::Mentions::default()),
                 edited_at_ms: c.h.now.0,
+                former_members: Vec::new(),
             }),
             pinned: None,
         })

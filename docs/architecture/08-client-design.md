@@ -125,9 +125,21 @@ somebody looks. What the documents left open and the crate settles:
   marker and permissions out of the mirror with it, and a member who leaves
   takes their voice states and tracks. A member is never told what happens
   in a channel it cannot view, so nothing else would remove those rows.
+  The member's name stays ("Former members" below).
   [03](03-protocol-v2.md) does not say how a client learns that it may no
   longer view a channel; the mirror is ready for `ChannelDeleted` to be
   that.
+- **Former members.** A session keeps the names of people who are no longer
+  members (`SessionState::former`): what the server sends beside messages,
+  join codes, bans and audit entries ([03](03-protocol-v2.md) section 5.6),
+  and the name of a member who leaves while it is connected, or who is
+  missing from the complete directory of the next snapshot. It takes only a
+  name a member can have, and holds 4,096 (`MAX_FORMER_NAMES`); beyond that
+  the one not named for the longest time is forgotten. They live as long as
+  the session and are not written to disk. The window turns an id into a name
+  in one place (`PartyData::member_name`): the directory first, then these.
+  Where neither has one it says "Former member", or "Unknown member" while
+  the session mirrors only a part of a large directory.
 - **One voice room at a time.** "One session at a time owning the
   microphone" is taken to its end: the user is in one voice room across all
   servers, and the session whose room that is sends the microphone and plays

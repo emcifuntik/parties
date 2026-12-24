@@ -1066,6 +1066,32 @@ allocations `tract` makes for every block ([08](08-client-design.md) section 9);
 build; and **36 MB in every client** (`parties.exe` 54.9 MB before, 90.9 MB now), 27 of them `tract`. The owner accepted that size on 2026-12-24.
 **Not known yet:** real typing in a real room, how it sounds to people, and slower computers.
 
+### D-49 — The last name of somebody who is gone stays
+**Decided by the owner (2026-12-24):** when a member is kicked, all their messages and mentions became "Unknown member".
+The last nickname is kept, for history and for the audit. People who were gone before this change get no name back.
+**Proposed with it:** the rest of this entry.
+
+- **For whom.** Everybody whose membership ends: a kick, a ban, and leaving. What a reader needs is the same in all three.
+- **What is kept.** The id, the name the party last saw (the nickname, or the display name without one), and when the
+  membership ended. No key, no picture, no roles. A ban still keeps the keys it refuses, until it ends.
+- **Who learns it.** Whoever reads something that names the person, with that page or event
+  ([03](03-protocol-v2.md) section 5.6). There is no list of former members, and a page names nobody it does not refer to.
+- **The id stays in the message.** Until now the server sent a message of somebody who was gone without an author, so a
+  client could not have known whose name belongs there. Now 0 is for what the server wrote only. A client from before
+  this change shows "Unknown member" there instead of "Former member".
+- **Bans and the audit log** record the nickname too, where they recorded the display name: the name people knew.
+- **Bounds.** A server keeps 100,000 names and a session of a client 4,096. The server drops the name of whoever has
+  been gone the longest, the client the one it was not given for the longest time.
+- **No names are brought back.** The audit log and the bans of a server hold some names of people who were gone before.
+  The owner decided against reading them out; there it stays "Former member".
+- **When nothing names the person any more** the name stays with the server until the bound drops it, and is sent to
+  nobody ([06](06-server-design.md) section 7.1).
+
+**Open:** deleting a name on request. Somebody who leaves may want their name gone as well. That needs a request or a
+command of `partiesctl`, a rule for who may use it, and an answer for the names that audit entries and bans hold.
+**Where:** `former_members` in the database, `parties_proto::names`, `World::former_in_messages` and its neighbours,
+`SessionState::former`.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |

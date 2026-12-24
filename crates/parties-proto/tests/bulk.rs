@@ -137,8 +137,8 @@ fn a_long_page_is_spread_over_frames_and_comes_back_in_order() {
         .collect();
     let page = HistoryPage {
         messages,
-        reached_start: false,
         reached_end: true,
+        ..HistoryPage::default()
     };
     let request = fetch_history(100);
     let frames = bulk::split(21, response::Payload::FetchHistory(page.clone())).expect("splits");
@@ -178,7 +178,7 @@ fn collecting_agrees_with_merging_the_encoded_frames() {
     let page = HistoryPage {
         messages: fixtures::messages(),
         reached_start: true,
-        reached_end: false,
+        ..HistoryPage::default()
     };
     let frames = bulk::split_with(21, response::Payload::FetchHistory(page), 320).expect("splits");
     assert!(frames.len() > 3, "{} frames", frames.len());
@@ -194,9 +194,9 @@ fn collecting_agrees_with_merging_the_encoded_frames() {
 #[test]
 fn an_empty_page_is_one_frame() {
     let empty = HistoryPage {
-        messages: Vec::new(),
         reached_start: true,
         reached_end: true,
+        ..HistoryPage::default()
     };
     let frames = bulk::split(21, response::Payload::FetchHistory(empty.clone())).expect("splits");
     assert_eq!(frames.len(), 1);
@@ -611,15 +611,15 @@ fn a_member_page_and_an_audit_page_round_trip() {
         // A secret is recorded as changed, never by value.
         changes: vec![AuditChange {
             field: "join_password".to_owned(),
-            before: String::new(),
-            after: String::new(),
             secret: true,
+            ..AuditChange::default()
         }],
         reason: String::new(),
     };
     let log = AuditPage {
         entries: vec![password, expired, entry],
         reached_end: true,
+        former_members: Vec::new(),
     };
     let asked = request(
         31,

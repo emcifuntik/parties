@@ -14,6 +14,8 @@
 mod apply;
 mod change;
 mod connection;
+mod former;
+mod leaving;
 mod perms;
 mod table;
 mod voice;
@@ -23,6 +25,7 @@ use std::sync::Arc;
 
 use parties_identity::PublicKey;
 use parties_perm::{Permissions, RoleLimits};
+use parties_proto::names;
 use parties_proto::v2::{
     self, AuthOk, Channel, ChannelKind, Member, ReadState, Ready, Role, ServerSettings, Track,
     VoiceState,
@@ -35,6 +38,7 @@ use crate::video::{Music, Share, ShareKind, VideoStream};
 
 pub use self::change::{Change, ChangeBatch, Row};
 pub use self::connection::{ConnectionState, DisconnectReason, Removal, RemovalKind};
+pub use self::former::{FormerNames, MAX_FORMER_NAMES};
 pub use self::table::Table;
 pub use self::voice::VoiceDiagnostics;
 
@@ -102,6 +106,10 @@ pub struct SessionState {
     pub members_partial: bool,
     /// How many members the server has.
     pub member_count: u32,
+    /// The names of people who are no longer members, by user id: what the
+    /// server said, and the names of the members this session saw go.
+    /// [`SessionState::members`] comes first.
+    pub former: FormerNames,
     /// The voice states of the channels the member may view, by session
     /// id.
     pub voice_states: Table<u64, VoiceState>,
@@ -181,6 +189,7 @@ impl SessionState {
             members: Table::default(),
             members_partial: false,
             member_count: 0,
+            former: FormerNames::default(),
             voice_states: Table::default(),
             tracks: Table::default(),
             read_states: Table::default(),
@@ -202,7 +211,7 @@ impl SessionState {
 
     /// Replaces the mirror with a state snapshot. What belongs to the
     /// session and not to one connection stays: the revision, the party,
-    /// the address, the voice intent.
+    /// the address, the voice intent, the names of former members.
     ///
     /// A snapshot is taken as it is. A field the server left out reads as
     /// empty, and of two rows with one id the later stays: nothing a
@@ -226,12 +235,14 @@ impl SessionState {
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
-        self.members = ready
+        let members = ready
             .members
             .into_iter()
             .map(|row| (row.user_id, row))
             .collect();
+        let before = core::mem::replace(&mut self.members, members);
         self.members_partial = ready.members_partial;
+        self.keep_names_of_missing(&before);
         self.member_count = ready.member_count;
         self.voice_states = ready
             .voice_states
@@ -284,11 +295,7 @@ impl SessionState {
     /// section 4).
     #[must_use]
     pub fn member_name(member: &Member) -> &str {
-        if member.nickname.is_empty() {
-            &member.display_name
-        } else {
-            &member.nickname
-        }
+        names::shown(&member.display_name, &member.nickname)
     }
 
     /// The voice state of this session's own connection: `None` when the
