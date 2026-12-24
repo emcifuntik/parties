@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use parties_video::clock::now_us;
 use parties_video::{CapturedFrame, PreviewStats, WaitingReader};
 
+use super::ShareKind;
+
 /// How long after the last read the slot still keeps pictures. A window
 /// that shows the stream reads far more often: for each picture, and
 /// several times in this long when none comes, because a slot that was
@@ -36,6 +38,19 @@ pub(crate) enum StillTaken {
     /// The share cannot give one: its pictures are on the GPU and cannot
     /// be read back.
     Unavailable,
+}
+
+/// What became of the user's own preview of a share
+/// ([`VideoDiagnostics::previews`](super::VideoDiagnostics::previews)): for a capture on the GPU, the
+/// pictures read back to memory for it, those skipped, and whether it was
+/// given up ([`PreviewSlot::stats`]). All zero for a source whose pictures
+/// are in memory, and while the preview is not on show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharePreview {
+    /// The share.
+    pub kind: ShareKind,
+    /// The counters.
+    pub stats: PreviewStats,
 }
 
 /// The latest captured picture of a share of the user.

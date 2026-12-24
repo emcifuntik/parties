@@ -24,6 +24,8 @@ mod pictures;
 mod reading;
 mod rooms;
 mod settle;
+mod share_behind;
+mod signed_in;
 mod updates;
 mod video;
 

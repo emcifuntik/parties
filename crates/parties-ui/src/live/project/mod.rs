@@ -14,6 +14,7 @@ mod diagnostics;
 mod diagnostics_tests;
 mod party;
 mod share_limit;
+mod share_note;
 mod updates;
 mod video;
 
@@ -31,9 +32,8 @@ pub(in crate::live) use self::chat::{
     selected_channel, shown_reactions, shown_text, why_not_attach, why_not_sent,
 };
 use self::party::PartyView;
-pub(in crate::live) use self::video::{
-    NoteBasis, codec_choice, note_basis, picker_resolution, stream_source,
-};
+pub(in crate::live) use self::share_note::{NoteBasis, note_basis};
+pub(in crate::live) use self::video::{codec_choice, picker_resolution, stream_source};
 use super::cameras;
 use super::limits::ROOM_PREVIEW_AVATARS;
 use super::lists;

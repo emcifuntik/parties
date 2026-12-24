@@ -104,6 +104,7 @@
 pub(crate) mod backoff;
 pub mod camera;
 pub(crate) mod capability;
+pub(crate) mod falling_behind;
 mod frames;
 pub mod host;
 pub mod music;
@@ -141,6 +142,7 @@ pub use parties_video::{
 
 pub use self::camera::{CAMERA_PREVIEW_POLL, Camera, CameraFormat, CameraPreviewState};
 pub use self::capability::{HARDWARE_CODEC_RETRY, MAX_HARDWARE_CODEC_WITHDRAWALS};
+pub use self::falling_behind::KeepingUp;
 pub use self::frames::{FramePicture, VideoFrames};
 pub use self::host::{
     EncoderProbe, EncoderSurvey, HardwareDecodeProbe, OpenedSource, SyntheticSources, VideoHost,
@@ -149,7 +151,7 @@ pub use self::host::{
 pub use self::music::{
     Music, MusicEnd, MusicPhase, MusicSource, MusicTarget, music_bitrate, music_targets,
 };
-pub use self::preview_slot::PreviewSlot;
+pub use self::preview_slot::{PreviewSlot, SharePreview};
 pub use self::sound::{STREAM_BITRATE_BPS, STREAM_FRAME_MS};
 pub use self::thumbnail::{Thumbnail, ThumbnailError, Thumbnails};
 use crate::engine::{SessionId, Shared};
@@ -429,6 +431,8 @@ pub struct Share {
     pub track_id: Option<u32>,
     /// Where the sound of the share stands.
     pub sound: ShareSound,
+    /// Whether the user's computer keeps up with it.
+    pub keeping_up: KeepingUp,
 }
 
 impl Share {
@@ -663,19 +667,6 @@ impl SentStream {
             .encoder
             .is_some_and(|encoder| encoder.backend.kind() != parties_encdec::BackendKind::Software)
     }
-}
-
-/// What became of the user's own preview of a share
-/// ([`VideoDiagnostics::previews`]): for a capture on the GPU, the
-/// pictures read back to memory for it, those skipped, and whether it was
-/// given up ([`PreviewSlot::stats`]). All zero for a source whose pictures
-/// are in memory, and while the preview is not on show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SharePreview {
-    /// The share.
-    pub kind: ShareKind,
-    /// The counters.
-    pub stats: PreviewStats,
 }
 
 /// The statistics of a stream the user watches.
