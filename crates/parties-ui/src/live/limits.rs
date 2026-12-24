@@ -6,6 +6,7 @@
 //! | [`MAX_EFFECTS_IN_FLIGHT`] | The next effect waits in the queue until one finishes |
 //! | [`MAX_DEFERRED_COMMANDS`] | A command sent from inside another command's turn beyond this is dropped |
 //! | [`TOAST_LIFETIME`] | The notice leaves |
+//! | [`MICROPHONE_AWAY_AFTER`] | A microphone that alone is off is said to be; not a bound of anything that grows |
 //! | [`MEMBER_PAGE`], [`CODE_PAGE`], [`BAN_PAGE`], [`AUDIT_PAGE`] | One bulk request asks for no more rows than this |
 //! | [`MAX_PAGE_ROWS`] | A list of the party settings keeps its newest rows up to this; "load more" stops adding |
 //! | [`ROOM_PREVIEW_AVATARS`] | A room on Home shows this many people and counts the rest |
@@ -59,6 +60,10 @@ pub const MAX_DEFERRED_COMMANDS: usize = 32;
 
 /// How long a short notice stays.
 pub const TOAST_LIFETIME: Duration = Duration::from_secs(6);
+
+/// How long the microphone has to be off, and the speakers not, before the
+/// window says so. The engine tries both once a second, one after the other.
+pub const MICROPHONE_AWAY_AFTER: Duration = Duration::from_secs(3);
 
 /// How many members one page of the Members page asks for.
 pub const MEMBER_PAGE: u32 = 100;

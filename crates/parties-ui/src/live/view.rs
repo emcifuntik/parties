@@ -15,6 +15,7 @@
 
 mod join;
 mod middle;
+mod notices;
 mod owned;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,15 +27,16 @@ use parties_proto::v2;
 use parties_store::settings as stored;
 
 pub use self::join::{JoinAttempts, JoinLine};
+pub use self::notices::MicrophoneAway;
 pub use self::owned::Owned;
 use super::effect::ChatKey;
-use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
+use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS};
 use super::updates::UpdatesView;
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, CodeFilter, Corner, Hotkeys, JoinDialog, KeyDialog,
-    ListField, MAX_TOASTS, MemberFilter, MentionQuery, MentionTarget, NewJoinCode, Onboarding,
+    ListField, MemberFilter, MentionQuery, MentionTarget, NewJoinCode, Onboarding,
     PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId, Secret, SettingsPage,
-    ShareKind, Toast, ToastKind, TrustDialog, View, VoiceBlockMenu,
+    ShareKind, Toast, TrustDialog, View, VoiceBlockMenu,
 };
 
 /// The lists that hang from the header of a chat.
@@ -378,6 +380,8 @@ pub struct ViewState {
     pub toasts: Vec<TimedToast>,
     /// The id of the last notice made.
     pub last_toast: u32,
+    /// What was said of a microphone that is off while the speakers play.
+    pub microphone_away: MicrophoneAway,
     /// The Hotkeys page. Not kept between runs yet.
     pub hotkeys: Hotkeys,
     /// The camera preview of the Video and sharing page is asked for.
@@ -689,6 +693,7 @@ impl ViewState {
             onboarding: (!has_identity).then(super::route::first_step),
             toasts: Vec::new(),
             last_toast: 0,
+            microphone_away: MicrophoneAway::default(),
             hotkeys: Hotkeys::defaults(),
             camera_preview: false,
             cameras: None,
@@ -719,46 +724,6 @@ impl ViewState {
             camera_corner: Corner::default(),
             admin: AdminView::default(),
         }
-    }
-
-    /// Adds a short notice; the oldest one gives way when there are too
-    /// many.
-    pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>, now_ms: i64) {
-        self.last_toast = self.last_toast.wrapping_add(1);
-        let lifetime = i64::try_from(TOAST_LIFETIME.as_millis()).unwrap_or(i64::MAX);
-        self.toasts.push(TimedToast {
-            toast: Toast {
-                id: self.last_toast,
-                kind,
-                text: text.into(),
-            },
-            expires_ms: now_ms.saturating_add(lifetime),
-        });
-        if self.toasts.len() > MAX_TOASTS {
-            self.toasts.remove(0);
-        }
-    }
-
-    /// "Join code copied".
-    pub fn done(&mut self, text: impl Into<String>, now_ms: i64) {
-        self.toast(ToastKind::Done, text, now_ms);
-    }
-
-    /// "Could not reach night.example.org".
-    pub fn failed(&mut self, text: impl Into<String>, now_ms: i64) {
-        self.toast(ToastKind::Failed, text, now_ms);
-    }
-
-    /// Takes the notices away whose time is up. Returns whether one left.
-    pub fn expire_toasts(&mut self, now_ms: i64) -> bool {
-        let before = self.toasts.len();
-        self.toasts.retain(|entry| entry.expires_ms > now_ms);
-        self.toasts.len() != before
-    }
-
-    /// When the next notice leaves.
-    pub fn next_expiry(&self) -> Option<i64> {
-        self.toasts.iter().map(|entry| entry.expires_ms).min()
     }
 
     /// Closes whichever menu or list is open, and the card of a member.
@@ -838,28 +803,6 @@ impl ViewState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_oldest_notice_gives_way() {
-        let mut view = ViewState::new(true, "Mila");
-        for n in 0..5 {
-            view.done(format!("notice {n}"), 1000);
-        }
-        let shown: Vec<_> = view.toasts.iter().map(|entry| entry.toast.id).collect();
-        assert_eq!(shown, [3, 4, 5]);
-    }
-
-    #[test]
-    fn a_notice_leaves_when_its_time_is_up() {
-        let mut view = ViewState::new(true, "Mila");
-        view.done("first", 1000);
-        view.failed("second", 3000);
-        let first = view.next_expiry().expect("a notice is on show");
-        assert!(!view.expire_toasts(first - 1));
-        assert!(view.expire_toasts(first));
-        assert_eq!(view.toasts.len(), 1);
-        assert_eq!(view.toasts[0].toast.text, "second");
-    }
 
     #[test]
     fn a_handle_stays_with_its_identifier() {

@@ -267,7 +267,8 @@ pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData
                     now_ms,
                 );
             }
-            // Both directions stop at once, and one word is enough.
+            // Both directions stop at once, and one word is enough. A
+            // microphone that stops alone is said below.
             Some(DeviceProblem::Unavailable(DeviceError::Interrupted)) => {
                 if !microphone {
                     view.failed(msg::sound_interrupted(), now_ms);
@@ -296,4 +297,8 @@ pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData
             None => {}
         }
     }
+    // Speakers that were taken too are not open.
+    let interrupted = Some(DeviceProblem::Unavailable(DeviceError::Interrupted));
+    let microphone_alone = after.input.problem == interrupted && after.output.active.is_some();
+    view.microphone_is_away(microphone_alone, now_ms);
 }

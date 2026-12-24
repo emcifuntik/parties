@@ -8,6 +8,7 @@
 //! | [`virtual_device`] | The null device and the loopback device, for tests and for running without hardware |
 //! | [`cpal_backend`] | The real devices of a computer, through `cpal` |
 //! | `aaudio_backend` | The real devices of an Android phone, through AAudio |
+//! | `ios` | The real devices of an iPhone: the voice-processing unit and the audio session |
 //! | [`call`] | The call of a phone: its devices, its mode, when it begins, ends and is interrupted |
 //! | `callback` | What the callback of a device does with its samples |
 //! | `permission` | Whether the system lets the program hear the microphone |
@@ -33,12 +34,10 @@
 //!
 //! # Notifications
 //!
-//! `cpal` and AAudio report a lost or invalidated stream to the stream's
-//! error callback, and nothing about devices that come and go. So changes of the
-//! device list and of the default device are found by listing the devices
-//! at an interval ([`DEVICE_POLL_INTERVAL_MS`]) and comparing
-//! ([`DeviceWatcher`]). Listing is done by the thread that owns the
-//! backend, never by a callback or by the audio worker.
+//! No system tells everything about devices that come and go. So changes of the
+//! list and of the default device are found by listing the devices at an interval
+//! ([`DEVICE_POLL_INTERVAL_MS`]) and comparing ([`DeviceWatcher`]), on the
+//! thread that owns the backend, never in a callback or the audio worker.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -51,8 +50,10 @@ use crate::ring::{SampleConsumer, SampleProducer};
 pub mod aaudio_backend;
 pub mod call;
 mod callback;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod cpal_backend;
+#[cfg(any(target_os = "ios", test))]
+pub mod ios;
 pub mod manager;
 #[cfg(not(target_os = "android"))]
 mod permission;
