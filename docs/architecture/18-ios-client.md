@@ -20,7 +20,7 @@ does is a `Command`.
 | `parties-encdec` | The VideoToolbox backend is under `target_vendor = "apple"`, and the choice of backends knows iOS (seen). OpenH264's build names iOS (seen). `rav1d` builds without its assembly. It builds (tried), and has not decoded or encoded anything on iOS |
 | `parties-core` | Builds the system's video for Windows and macOS only; elsewhere a host with test patterns and the machine's codecs remains, which is enough to watch (seen). Builds for the simulator and for the device (tried) |
 | `parties-video` | No camera on iOS. The one of macOS is AVFoundation too, but its module sits beside ScreenCaptureKit and AppKit (seen) |
-| `parties-audio` | `cpal` has an iOS host, but on the RemoteIO unit, without echo cancellation, and it leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are written for macOS only (seen) |
+| `parties-audio` | A backend of our own on the voice-processing unit, with the audio session (`device::ios`, since 2026-12-24; section 2). `cpal` is not used: its iOS host is on the RemoteIO unit, without echo cancellation, and leaves the audio session to the application (seen). The question for the microphone and the real-time priority of the worker are those of macOS. Builds for the simulator and for the device; its rules are tested on computers with a unit and a session that are not real. **Nothing of it has run on iOS** |
 | `parties-store` | SQLite is bundled. The keystore is the Keychain, through the store `protected` of the crate we use on macOS: the only one for iOS, and it needs a signed application (read, its documentation). An entry is written with the access "after first unlock, this device only" (seen), because with the default a reconnect behind a locked screen may not sign in (assumed). A probe kept the identity this way in the simulator (tried); the keystore of `parties-store` itself has not run on iOS yet |
 | `parties-ui` | Everything is laid out for a window of at least 1020 x 640; the stream view already takes `CVPixelBuffer`s on Apple (seen). No layout for a phone is built; the first drawings are pictures of 2026-11-12 in `docs/design/glass-2026-11/iphone/` (seen). The text family falls back to the generic `sans-serif` (seen). Builds for the simulator, and its text is drawn (tried) |
 | `parties-desktop` | The composition (engine, database, feed of the window) is in the desktop application and cannot be used by a phone (seen). The rules for cues, notifications and links from outside are in `parties-shell` since 2026-12-24, for every client; nothing of it ran on iOS yet |
@@ -56,19 +56,39 @@ reading for the check of the debug symbols, nothing else is taken over.
 ```text
 apps/parties-ios/
   src/            the static library: the C entry, the services of iOS
-  host/           the Xcode project: main.swift, Info.plist, assets, the bridges to CallKit and the audio session
-crates/parties-audio/src/device/    a backend on the voice-processing unit
+  host/           the Xcode project: main.swift, Info.plist, assets, the bridge to CallKit
+crates/parties-audio/src/device/ios/    a backend on the voice-processing unit, with the audio session
 crates/parties-ui/src/components/phone/    the phone layout, for both phones
 ```
 
 - **The host is thin, and it does not own the application's life cycle.** lurq starts UIKit itself, so `main.swift`
   hands the library its callbacks and calls one function that does not return. [02](02-target-architecture.md)
   section 8 says so too, since the first trial showed that this works.
-- **The audio session belongs to the host**: category, mode, routes, interruptions, and later CallKit, which activates
-  the session itself. The library is told "the session is active", "interrupted", "the route changed".
+- **The audio session belongs to `parties-audio`**, behind the seam `CallAudio` that Android has too: category, mode,
+  routes, interruptions, a restart of the media services. The application makes an `IosBackend` and is told nothing.
+  It is asked in this order: the permission (only for a microphone), the category, the activation, the route, the
+  unit. CallKit activates the session itself; that is not built, and the backend will have to leave it to CallKit then.
 - **One unit for both directions.** The seam `AudioBackend` opens capture and playback apart; the voice-processing unit
-  is one unit with both. The backend shares it between the two streams. The software canceller, suppressor and gain
-  are off on a phone.
+  is one unit with both. The backend shares it between the two streams. Its input is on only while a microphone is
+  open, and can only be switched while the unit is not set up: a microphone that opens or closes leaves a short gap in
+  what is heard. The rate is the one the unit says, and another rate of the hardware opens both streams again.
+- **What breaks opens again**, as on Android: an interruption closes the streams and the owner of the devices tries
+  once a second, also after a refusal that depends on the background. An end that iOS never tells is found by asking
+  for the sound every ten seconds, and a unit that calls nobody for three seconds is given up whatever it says.
+- **A try must not harm what works**, nor go on for ever without a word (`device::ios::patience`). A microphone that is
+  refused while the speakers run would stop them twice for each try, so it is tried again after thirty seconds, or when
+  an interruption ends or the devices change. The window says meanwhile that the microphone is off, until it is back.
+  After three units in a row that call nobody the next one waits thirty seconds too, and the window says that the
+  sound is paused.
+- **What hangs is left behind**: the thread of the devices waits a quarter of a second for a callback, and then never
+  touches that unit again. The next stream makes a new one, and the log counts those that were left. After three the
+  backend makes no other and lists no devices, which the window says, until the media services start anew.
+- **The route**: a car (CarPlay) counts as a headset, so a call stays there. When iOS takes the sound from the device
+  that was chosen, the client brings it back three times in a call, and then leaves it where iOS put it until the
+  user chooses another device or the connected devices change.
+- **The software canceller, suppressor and gain** are to be off on a phone, where the unit does the same. Nothing does
+  that yet: the settings are those of a computer, so the suppressor (RNNoise) runs beside the unit unless the user
+  turns it off; the canceller and the gain are off unless the user turns them on.
 - **What the phones share.** The layout knows neither iOS nor Android: it asks for the safe area, for "back", and for
   what the platform can do. What a phone needs of the desktop's composition is moved into a crate that both use, when
   the first phone needs it and not before. The crate is `parties-shell`; so far it has when a change in a party is a
@@ -93,7 +113,7 @@ Each ends in something to look at. A step starts when the one before was shown.
 |---|---|---|---|
 | 1 | **First window.** The library, the Xcode project, a lurq window with our theme and fixtures | A picture from the simulator, taken without its window; a report in `docs/spikes/` | Rust's iOS targets on the Mac, and leave to start a simulator. **Shown on 2026-12-23 with a probe; the library and the Xcode project are still to come** |
 | 2 | **A connection.** Keychain, data directory, engine; joins a party on a test server and lists its rooms | A picture, and the log of the server | Leave for a simulator and a test server. **Shown on 2026-12-23 with a probe; the Keychain is in `parties-store` since then, and has not run there yet** |
-| 3 | **Voice.** The voice-processing unit; first in the simulator with silent devices, then on an iPhone | Two people hear each other; echo over the loudspeaker is judged by ear | An iPhone, the identifier and the profile; leave for the microphone |
+| 3 | **Voice.** The voice-processing unit; first in the simulator with silent devices, then on an iPhone. The backend is written since 2026-12-24 and has not run | Two people hear each other; echo over the loudspeaker is judged by ear | An iPhone, the identifier and the profile; leave for the microphone |
 | 4 | **Voice in the background.** Locked screen, a phone call in between, headphones in and out, Wi-Fi to mobile data | An hour without a drop, from the log | Time with the phone |
 | 5 | **The phone layout**, drawn in Mazok in `design/parties-phone.mazok`: three directions for the main screens (tabs as in November; one party with voice as a sheet; room and chat together), then every screen of the chosen one. **The owner chose the tabs; their screens are drawn** | The drawings | A look at the screens |
 | 6 | **The layout built**: parties, rooms, chat, voice, settings; built and tested on Windows as an emulated phone first | Pictures at three sizes, then the simulator | — |
@@ -138,5 +158,9 @@ Answers are in [12](12-decisions.md) as D-43.
 |---|---|
 | lurq on a phone was tried by nobody here: text input, scrolling, battery | Step 1 and 2 come before any layout is built; what is broken is reported upstream |
 | The voice-processing unit changes the volume of other sound, and gives its own sample rate | Step 3, on a real phone, before the layout is built |
+| The backend for the sound was written from Apple's headers and guides. Assumed, and to be tried in step 3: the unit plays with its input off and does not make iOS ask; the order of the loudspeaker, the preferred microphone and the category moves the sound between loudspeaker, earpiece and headset; the notification of an interruption, deprecated in iOS 27, still comes; asking for the sound during a telephone call is refused and disturbs nothing; the list of the inputs stays the same when only the route changes, and a device that goes is missing there by the poll after its notification; a car lists its microphone among the inputs; three seconds are enough for a unit to call for the first time; a new unit works beside one that hangs (`kAudioUnitErr_MultipleVoiceProcessors` says that some platforms refuse it); how long the gap is when a microphone opens | Step 3 with a list of these, on a real phone |
+| When both directions keep failing and no interruption is told, the call is given up a second after the last try and begun again by the next (`CALL_LINGER` in `call/live.rs`). Each begin and end may stop and start the music of another application (assumed) | Step 3: music plays in another application while the sound of the client is refused, for example behind a locked screen; judged by ear and from the log |
+| By the header a program may activate its session in the background only as the one that is now playing (`AVAudioSessionErrorCodeCannotInterruptOthers`). So after a telephone call behind a locked screen the sound may not come back until the user opens the application: the client tries once a second and is refused (assumed, from the header) | Step 4, with a telephone call behind a locked screen; with CallKit iOS activates the session |
+| Known gaps of the sound in rare states of the device, found in review and left open. A unit that calls nobody only while its input is on keeps the speakers silent too, though they alone would play. After a third unit that hangs, a microphone may stay off until the user joins again or chooses a device, if the media services start anew within a second. An input that falls silent while the output runs is not noticed, and the window says nothing. No test covers that a unit that worked for a while clears the count of those that stood still. After unlocking, a refused microphone may take 30 seconds to come back | Step 3 shows whether iOS ever does this, before anything is built for it; the application tells the backend when it comes to the front |
 | iOS kills an application that uses too much memory or processor time in the background | The window is to draw nothing while it is not seen; whether it does on iOS is measured in step 4 |
 | A screen reader cannot use the application | Known gap of lurq on iOS. Put upstream; it is not promised for version one |

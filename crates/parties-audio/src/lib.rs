@@ -27,7 +27,7 @@
 //! | [`sounds`] | The cues |
 //! | [`ring`] | The lock-free queues between callbacks, worker and network |
 //! | [`resample`] | Sample-rate conversion at the device edge |
-//! | [`device`] | Devices behind a trait: `cpal`, AAudio on Android, a null and a loopback device, switching |
+//! | [`device`] | Devices behind a trait: `cpal`, AAudio on Android, the voice-processing unit on iOS, a null and a loopback device, switching |
 //! | [`worker`] | The audio worker that drives the chains from the devices |
 //! | [`stream_clock`] | Which moment of each watched stream is heard right now: what its pictures are timed by |
 //! | [`diagnostics`] | What the jitter buffers did, per source, copied for a diagnostics view while somebody looks |
@@ -56,9 +56,11 @@
 //! - **`unsafe` at the system's edge.** Devices, the codec and the rings come
 //!   through safe interfaces of dependencies, and `unsafe` is an error
 //!   everywhere but where no dependency wraps the system: the Windows and
-//!   the macOS part of [`system_capture`], on macOS a thread of real
+//!   the macOS part of [`system_capture`], on macOS and iOS a thread of real
 //!   time (`src/priority.rs`) and the permission for the microphone
-//!   (`src/device/permission.rs`), and on Android the buffer AAudio gives a
+//!   (`src/device/permission.rs`), on iOS the voice-processing unit and the
+//!   audio session (`src/device/ios/`: `unit.rs`, `lanes.rs`,
+//!   `av_session.rs`), and on Android the buffer AAudio gives a
 //!   callback (`src/device/aaudio_backend.rs`). Every block there states the invariant
 //!   it relies on.
 //! - **Nothing from a peer, a file or the user panics.** Packets go
@@ -96,9 +98,11 @@
 //!   stream mix of [`playback`] ([`playback::MixKind::Stream`]) plays it. What
 //!   a viewer's client hands to the speakers was measured on a real machine
 //!   (`examples/capture_probe.rs`); how it sounds was judged by nobody.
-//! - **iOS and macOS specifics**: the system voice-processing unit, the
-//!   audio session, interruptions and routes. `cpal` builds for both, but
-//!   only Windows was run.
+//! - **iOS on a phone.** The backend for iOS (`device::ios`) was built and
+//!   its rules were tested on computers. It has not run: no sound, echo,
+//!   route or interruption of an iPhone was tried.
+//! - **The voice-processing unit of macOS**, as an option instead of the
+//!   software chain.
 //! - **Discontinuous transmission** and jitter buffers that use
 //!   timestamps.
 //! - **What a device does after it took a sample.** The clock of a

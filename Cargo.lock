@@ -3633,6 +3633,7 @@ dependencies = [
  "ndk",
  "nnnoiseless",
  "objc2 0.6.5",
+ "objc2-audio-toolbox",
  "objc2-avf-audio",
  "objc2-core-audio-types",
  "objc2-core-graphics",

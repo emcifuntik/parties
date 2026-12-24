@@ -246,7 +246,7 @@ again. **Not tried: a phone, an hour, the battery, another version of Android, a
 - **"Leave" while the server is away gives up the session of the room**, and no other that is away too (`Command::GiveUpRoom`): the server cannot be told, and the session would
   come back into the room.
 - **A telephone call interrupts the room.** While another application has the audio focus for a time, or the phone is in the mode of a
-  telephone call, both streams are closed and the window says "Paused during a phone call"; they come back by themselves. It is looked at once
+  telephone call, both streams are closed and the window says "The sound is paused. Parties keeps trying to bring it back."; they come back by themselves. It is looked at once
   a second, and each look lets the call run on (`INTERRUPTED_LINGERS`), so the focus, the mode and the device are not given back meanwhile:
   the end of the interruption would not be heard of. If it never ends, the room stays silent until the user leaves it. The text is the same when
   it was not a telephone but, say, an assistant: the system does not say who took the focus.

@@ -3,23 +3,24 @@
 //! On Windows the highest priority of a thread is enough for that. macOS gathers the timers of ordinary threads, whatever their
 //! priority: on Apple's machines at GitHub a sleep of 16 ms came back up to
 //! 60 ms late, and up to 0.5 ms late on a thread that says how often it
-//! runs and for how long. The audio worker says so there. The threads that
+//! runs and for how long. The audio worker says so there, and on iOS, which
+//! has the same call; how late it is there was not measured. The threads that
 //! `cpal` calls back are CoreAudio's, which made them such threads itself;
 //! a priority would only take that from them.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub(crate) fn raise_worker() {
     // A refusal leaves the thread at normal priority.
     let _ = thread_priority::set_current_thread_priority(thread_priority::ThreadPriority::Max);
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) use macos::raise_worker;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) use apple::raise_worker;
 
 /// Raises the priority of a thread of the device: `THREAD_PRIORITY_HIGHEST`
-/// on Windows. The callbacks of AAudio come on threads the system made for
-/// them.
-#[cfg(not(target_os = "android"))]
+/// on Windows. The callbacks of AAudio and of the unit of an iPhone come on
+/// threads the system made for them.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn raise_device_callback() {
     #[cfg(not(target_os = "macos"))]
     {
@@ -28,9 +29,9 @@ pub(crate) fn raise_device_callback() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[allow(unsafe_code)]
-mod macos {
+mod apple {
     use mach2::kern_return::KERN_SUCCESS;
     use mach2::mach_init::mach_thread_self;
     use mach2::mach_port::mach_port_deallocate;
