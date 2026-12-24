@@ -18,7 +18,7 @@ use super::super::testing::{
 use super::super::view::ViewState;
 use super::*;
 use crate::model::{
-    Access, AdminChannel, AuditActor, AuditCategory, AuditPart, CodeStatus, CodecChoice,
+    Access, AdminChannel, AppSwitch, AuditActor, AuditCategory, AuditPart, CodeStatus, CodecChoice,
     MemberActions, MemberFilter, OverrideState, PartySettingsPage, RoleColor, RoleId, RoleKind,
     RoomActivity, RoomId, SettingsPage, StreamSource, ToastKind, UserId,
 };

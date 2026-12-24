@@ -506,6 +506,9 @@ max_new_identities_per_address = 100   # new members a day from one address with
 [transport]
 always_retry = false     # true: every connection proves its address first, for one more round trip
 
+[crash_reports]
+send = false             # true: a crash is reported to the makers of Parties
+
 # Not built yet: a server with this section does not start.
 # [tls]                  # optional: CA-issued certificate
 # cert_chain = "tls/fullchain.pem"
@@ -536,7 +539,7 @@ visibility; speaker limit. See [07](07-server-management.md).
 | Metrics | Optional Prometheus endpoint bound to localhost by default: connections by state, admission decisions, auth failures, request rates and latencies by type, world queue depth, datagrams forwarded and dropped by reason, video frames forwarded and gated, database latency, disk use |
 | Health | `partiesctl status` and an optional localhost HTTP health check for container orchestrators |
 | In-product | `FetchServerStats` and `ListSessions` feed a statistics page in the client for members with `ManageServer` |
-| Crashes | Optional Sentry reporting, off by default for self-hosters |
+| Crashes | Crash reports to the makers of Parties, off unless the operator sets `send = true` under `[crash_reports]` (`PARTIES_CRASH_REPORTS=true`). They need HTTPS outward. What a report holds is in [11](11-quality-and-release.md) section 8 |
 
 The first pass (2026-11-14): `[metrics] listen = "127.0.0.1:9100"` (or
 `PARTIES_METRICS_LISTEN`) serves `GET /metrics` in the Prometheus text

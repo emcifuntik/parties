@@ -180,7 +180,7 @@ Exit: the launch checklist in section 8.
 | `common/video_send_controller`, `video_frame_reorder`, `video_receive_router`, `video_playout`, `video_backlog.h`, `datagram_backlog.h` | `parties-media` | 1 and 3 | Port faithfully, with tests |
 | `common/server_query`, MsQuic patch 0001 | `parties-transport` | 1 | Redesign (signed, socket wrapper) |
 | `common/quic_common`, MsQuic patches 0002–0004 | `parties-transport` | 0 | Replace; congestion behaviour re-validated |
-| `common/log`, `crash_reporter`, `profiler`, `alloc_tracker` | `tracing`, `sentry`, standard heap tools | 0 | Replace |
+| `common/log`, `crash_reporter`, `profiler`, `alloc_tracker` | `tracing`, `parties-crash`, standard heap tools | 0 | Replace |
 | `server/quic_server`, `server.cpp` | `parties-server` | 1 | Rewrite on the new model |
 | `server/database`, `config` | `parties-server` | 1 | New schema, two-layer config; nothing imported |
 | `client/net_client_msquic` | `parties-core`, `parties-transport` | 2 | Rewrite |

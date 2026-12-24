@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 use crate::backup;
 use crate::config::{Config, LogFormat, LogLevel};
+use crate::crash_reports;
 use crate::data_dir::{DataDir, DataError, DataLock, Database};
 use crate::log_file::LogFile;
 
@@ -172,6 +173,8 @@ pub fn open(config: &Config) -> Result<Opened, RunError> {
     let dir = DataDir::new(config.data_dir.clone());
     dir.prepare()?;
     let lock = dir.lock()?;
+    // As early as the directory is this process's alone.
+    crash_reports::start(config, &dir);
     // The local token of a run that did not stop cleanly: no server
     // accepts it any more, and its file goes before anything else.
     dir.remove_local_token()?;

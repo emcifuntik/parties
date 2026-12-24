@@ -1025,6 +1025,28 @@ the codes, the owner decided the same day that Geist Mono stays for codes and fi
 **Where:** `crates/parties-ui/fonts/`, `theme::typography`, [08](08-client-design.md) section 6.2.
 **Costs:** 1.05 MB in every client.
 
+### D-48 — Crash reports are on in the client, off in the server
+**Decided by the owner (2026-12-23):** the client sends crash reports from its first start, with a switch in the
+settings and no question at the first run. The server sends none until whoever runs it turns them on. No usage analytics.
+Before, both documents had the client ask once.
+
+**Proposed, and built that way:**
+
+- **A crate of our own, `parties-crash`, with `crash-handler`** (MIT OR Apache-2.0) for what is not a panic.
+  - Not the `sentry` crate: it collects by itself (the name of the computer, threads, breadcrumbs), and what is sent is
+    put together in several integrations, where one function was asked for that a test can hold to a list. Its usual
+    transport brings a second TLS library, too.
+  - Not minidumps (`sentry-rust-minidump`): the smallest one holds the stacks of all threads, and a stack can hold a key
+    (F28). A minidump cannot be checked field by field before it leaves.
+- **A report holds addresses, no memory.** The names of the functions are found at Sentry in the debug files, which each
+  release uploads. For a crash whose cause lies in the values of variables this says less than a dump would.
+- **Only a release with an address sends**, and it gets the address from the environment of its build.
+
+**Where:** `crates/parties-crash`, [11](11-quality-and-release.md) sections 5.8 and 8, [04](04-connection-security.md)
+section 12.
+**Costs:** measured 2026-12-24 on Windows, release builds with and without: 0.37 MB in the client (55.47 to 55.85 MB) and
+1.31 MB in the server (9.36 to 10.67 MB), which had no HTTPS client before.
+
 ## 2. Questions for the project owner
 
 | # | Question | Why it matters |

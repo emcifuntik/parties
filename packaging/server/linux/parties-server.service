@@ -33,7 +33,8 @@ UMask=0077
 LimitNOFILE=65536
 
 # What the server cannot do. It needs its data directory, UDP (TCP for
-# /metrics), and nothing else.
+# /metrics, and outward for crash reports if they are turned on), and nothing
+# else.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

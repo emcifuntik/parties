@@ -15,7 +15,7 @@ default = ["window", "live"]
 # The window shell: winit event loop, the wgpu renderer, and pasting from
 # the clipboard of the system into text inputs. Without it the
 # crate only builds element trees, which is all the headless tests need.
-window = ["lurq/winit", "lurq/wgpu", "lurq/clipboard", "dep:tracing"]
+window = ["lurq/winit", "lurq/wgpu", "lurq/clipboard", "dep:tracing", "dep:parties-crash"]
 # What lurq's renderer has only in builds that look at it: pictures of the
 # window, and the timings of its frames. The renderer of this crate
 # (`window/renderer.rs`) hands them through, so whoever wants one asks for it
@@ -27,6 +27,7 @@ timings = ["lurq/perf_profile"]
 # Without it the window only shows fixture data.
 live = [
     "dep:parties-core",
+    "dep:parties-crash",
     "dep:parties-store",
     "dep:parties-identity",
     "dep:parties-transport",
@@ -97,6 +98,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # `mcp`: what the tools answer with (MIT OR Apache-2.0). lurq's MCP server
 # brings the crate already.
 serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
+# `window`: a frame the graphics card failed at, and which card it was, for
+# the crash reports. `live`: whether this build has any to switch.
+parties-crash = { path = "../parties-crash", optional = true }
 # `window`: a renderer that failed and was made again is an error of the log
 # (MIT).
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }

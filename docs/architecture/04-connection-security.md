@@ -64,7 +64,7 @@ points at the section of this document, or the document, that closes it.
 | F25 | The session token is generated, sent and never used | Design | Removed |
 | F26 | Resumption tickets are issued to unauthenticated peers and stored in plaintext | Design | [03](03-protocol-v2.md) §1 |
 | F27 | One public key identifies the user on every server, so operators can correlate users | Design | §5.4 |
-| F28 | Crash reports attach the log and memory that may contain the secret key | Impl | §12 |
+| F28 | Crash reports attach the log and memory that may contain the secret key | Impl | §12: a report holds neither |
 
 ### State of the June 2026 backlog
 
@@ -460,9 +460,16 @@ asked separately. Details: [11](11-quality-and-release.md) section 6.1.
 
 - Logs never contain keys, tokens, join codes, message text or recovery
   phrases. Peer-supplied strings are escaped and truncated.
-- Crash reporting is opt-in on the client, scrubs known secret memory by
-  keeping secrets in locked, non-dumped allocations where the OS allows, and
-  attaches no log lines above a size cap.
+- Crash reports are on in the client from its first start and off in the
+  server until its operator turns them on (decision D-48). A report holds no
+  memory at all, neither the heap nor the stack: of the calls it has the
+  addresses, and only those that lie in our program or in a module of the
+  system: any other number on a broken stack may be a piece of a key. So
+  there is no secret to scrub (F28). It holds no log lines and
+  no text that was put together while the program ran, since a peer may have
+  written a part of it. One function builds it from a list of allowed
+  fields at the moment it is sent, whatever lies in the folder; the list is in
+  [11](11-quality-and-release.md) section 8.
 - The server records IP addresses only where a security control needs them
   (rate limiting, the delay after failed authentications, audit) and expires them on a schedule the operator
   sets.

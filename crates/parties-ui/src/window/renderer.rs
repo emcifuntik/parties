@@ -6,7 +6,8 @@
 //!   thread is the end of every window. Here the renderer that failed is let
 //!   go of and says that it is lost, and the toolkit makes another in its
 //!   place, as it does after the driver was updated. The panic is in the
-//!   log, for the hook of the shell runs before it is caught. After
+//!   log, for the hook of the shell runs before it is caught, and in a crash
+//!   report, if the user lets the client send any. After
 //!   [`MAX_FAILED_FRAMES`] failures, none [`FAILURE_FORGOTTEN`] after the
 //!   one before it, no renderer is made again: the panic goes on, and the
 //!   client ends with it.
@@ -14,7 +15,7 @@
 //!   none.
 
 use std::{
-    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    panic::resume_unwind,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -32,6 +33,7 @@ use lurq::{
     layout::render_list::RenderList,
     raw_window_handle::{DisplayHandle, WindowHandle},
 };
+use parties_crash::{Part, caught, given_up};
 
 use super::glyph_sheet::GlyphSheet;
 
@@ -105,12 +107,13 @@ impl Renderer {
         let redrawn = GlyphSheet::redrawn(&mut self.sheet, list);
         let list = redrawn.as_ref().unwrap_or(list);
         // The engine is not used again after a panic.
-        match catch_unwind(AssertUnwindSafe(|| draw(engine.as_mut(), list))) {
+        match caught(Part::Renderer, || draw(engine.as_mut(), list)) {
             Ok(drawn) => drawn,
             Err(panic) => {
                 failed();
                 let failures = self.failed.add(Instant::now());
                 if failures >= MAX_FAILED_FRAMES {
+                    given_up(Part::Renderer, ["every-frame", "failed"]);
                     resume_unwind(panic);
                 }
                 tracing::error!(
@@ -120,7 +123,7 @@ impl Renderer {
                 self.lost = true;
                 let engine = self.engine.take();
                 // What it asks of the card as it goes may fail as well.
-                let _ = catch_unwind(AssertUnwindSafe(|| drop(engine)));
+                let _ = caught(Part::Renderer, || drop(engine));
                 false
             }
         }

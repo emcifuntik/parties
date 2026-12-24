@@ -577,6 +577,7 @@ somebody looks. What the documents left open and the crate settles:
 | Servers: name, address, pinned server key, order | Client database |
 | Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
 | The profile pictures of other members and the images of chats that were on show | Files in the folder `cache/pictures` of the data directory, one folder for each party, each file sealed with a key that party gives at sign-in, within the limit the user set (sections 2 and 6.4). A cache: the client works without it, and it may be deleted while the client does not run |
+| Crash reports that wait to be sent | The folder `crash-reports` of the data directory ([11](11-quality-and-release.md) section 8). Deleted when the user switches them off |
 | The cache key of a party | Nowhere: in memory while a session of the party is signed in, and given again by the party at the next sign-in |
 
 The database moves to the platform's application-data directory on Windows
@@ -3110,6 +3111,9 @@ has four parts, three of them pure:
   card of the App page holds the state, the channel, "Check now" and the
   same restart. During a call the restart is a question first. A client
   without an updater has neither chip nor card.
+- **Crash reports.** The switch "Send crash reports" is in the Diagnostics card of the App page, under the one of the
+  overlay, with a line that says what is sent and what never is. It is on from the first start (D-48), nothing asks about
+  it, and it works at once. A client that was built without an address for reports has no such switch.
 - **Features.** While Ctrl is held (Command on a Mac) the Updates card has a button
   "Features", which takes no room on the page. It opens a dialog with the test builds
   there are for this system; Ctrl + F opens it too, on that page, when nothing lies over

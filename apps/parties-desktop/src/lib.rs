@@ -25,6 +25,7 @@
 //! | [`policy`] | Close to tray or quit, start hidden, who may register with the system |
 //! | [`instance`] | One client per data directory; a second start hands its link over |
 //! | [`links`] | `parties://` links from outside, checked |
+//! | [`crash_reports`] | Whether and where crashes are reported |
 //!
 //! # Windows now, macOS next
 //!
@@ -66,6 +67,7 @@
 //! crate's lint table).
 
 pub mod cli;
+pub mod crash_reports;
 pub mod cues;
 #[cfg(feature = "mcp")]
 pub mod driven;

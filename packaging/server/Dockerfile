@@ -21,6 +21,10 @@ RUN apt-get update \
 WORKDIR /src
 COPY . .
 
+# Where crash reports go once the operator turns them on. Without it the server
+# is built like any other from source, and sends none.
+ARG PARTIES_SENTRY_DSN=
+
 # What the runtime image gets is laid out in /out. libasound is the one
 # library of partiesctl that the runtime image does not have; it goes where
 # the image keeps the libraries of its architecture. It is under the LGPL,
@@ -30,9 +34,13 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     set -eu; \
-    cargo build --release --locked -p parties-serverd -p partiesctl; \
+    PARTIES_SENTRY_DSN="$PARTIES_SENTRY_DSN" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+    RUSTFLAGS='-C link-arg=-Wl,--build-id=sha1' \
+        cargo build --release --locked -p parties-serverd -p partiesctl; \
     mkdir -p /out/usr/bin /out/data; \
     cp target/release/parties-server target/release/partiesctl /out/usr/bin/; \
+    sh packaging/server/linux/debug-files.sh /symbols /out/usr/bin/parties-server; \
+    objcopy --strip-debug /out/usr/bin/partiesctl; \
     library="$(ldd target/release/partiesctl | awk '$1 == "libasound.so.2" { print $3 }')"; \
     documents=/out/usr/share/doc; \
     if [ -n "$library" ]; then \
@@ -46,6 +54,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo run --locked -p parties-release -- licences server --out /tmp/licences; \
     mkdir -p "$documents/parties-server"; \
     cp LICENSE /tmp/licences/THIRD-PARTY-NOTICES.txt "$documents/parties-server/"
+
+# What was taken out of the server, for whoever reads the crash reports. Only
+# `--target symbols` makes this one.
+FROM scratch AS symbols
+COPY --from=build /symbols/ /
 
 # glibc, the C runtime and CA certificates; no shell and no package manager.
 FROM gcr.io/distroless/cc-debian12:nonroot

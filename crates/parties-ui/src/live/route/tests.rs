@@ -21,9 +21,9 @@ use super::super::testing::{
 use super::*;
 use crate::commands::AdminCommand;
 use crate::model::{
-    AuditFilter, CodeFilter, HotkeyAction, JoinHolds, KeyChord, KeyName, ListField, MemberFilter,
-    NicknameOf, OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind,
-    StreamSource, ToastKind, UserId,
+    AppSwitch, AuditFilter, CodeFilter, HotkeyAction, JoinHolds, KeyChord, KeyName, ListField,
+    MemberFilter, NicknameOf, OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage,
+    ShareKind, StreamSource, ToastKind, UserId,
 };
 use crate::theme::LightId;
 

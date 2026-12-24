@@ -336,6 +336,8 @@ app-start-minimised-hint = Open straight to the tray.
 app-start-minimised-hint-mac = Open straight to the menu bar.
 app-close-to-tray-hint = Closing the window keeps you in voice.
 app-overlay-hint = Traffic, packet loss and freezes, live.
+app-crash-reports = Send crash reports
+app-crash-reports-hint = When Parties crashes or a part of it fails, it sends what it was doing in the program: the version, the system, the graphics card and the place in the code. Never messages, names or addresses.
 
 # The sounds of the notifications.
 app-sound-chime = Soft chime

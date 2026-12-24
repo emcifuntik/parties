@@ -11,7 +11,9 @@ name: Server packages
 #
 # As in client-packages.yml no job that compiles has a secret, the one that has
 # them compiles nothing and starts nothing that was built, and whoever takes
-# files from another job compares them first (handover.sh). They stay for as
+# files from another job compares them first (handover.sh). The address for crash
+# reports is no such secret: anybody finds it in the program. A push has none,
+# and a server without it is built all the same. They stay for as
 # long as a release may wait for its approval, and its jobs can be tried again.
 
 on:
@@ -30,6 +32,8 @@ on:
         required: true
       HOME_CF_ACCESS_CLIENT_SECRET:
         required: true
+      SENTRY_DSN_SERVER:
+        required: false
     outputs:
       packages:
         description: "The digest of the files in the artifact handover-server-packages"
@@ -40,6 +44,18 @@ on:
       image-arm64:
         description: "The digest of the file in handover-server-image-arm64"
         value: ${{ jobs.container.outputs.arm64 }}
+      # The debug files, in the artifacts handover-symbols-server-*. The job
+      # `symbols` of client-packages.yml takes them.
+      symbols-linux-x86_64:
+        value: ${{ jobs.linux.outputs.symbols-x86_64 }}
+      symbols-linux-arm64:
+        value: ${{ jobs.linux.outputs.symbols-arm64 }}
+      symbols-image-x86_64:
+        value: ${{ jobs.container.outputs.symbols-x86_64 }}
+      symbols-image-arm64:
+        value: ${{ jobs.container.outputs.symbols-arm64 }}
+      symbols-windows:
+        value: ${{ jobs.windows-programs.outputs.symbols }}
   push:
     branches: [main]
     paths:
@@ -119,6 +135,8 @@ jobs:
     outputs:
       x86_64: ${{ steps.digest.outputs.x86_64 }}
       arm64: ${{ steps.digest.outputs.arm64 }}
+      symbols-x86_64: ${{ steps.symbols.outputs.x86_64 }}
+      symbols-arm64: ${{ steps.symbols.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -131,8 +149,17 @@ jobs:
       - run: python3 .github/scripts/set_version.py "$VERSION"
       - name: Test
         run: cargo test --locked -p parties-serverd -p partiesctl
+      # With debug information, which is then taken out of both: the one of the
+      # server is kept for the crash reports.
       - name: Build
-        run: cargo build --release --locked -p parties-serverd -p partiesctl
+        env:
+          PARTIES_SENTRY_DSN: ${{ inputs.version && secrets.SENTRY_DSN_SERVER || '' }}
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          RUSTFLAGS: -C link-arg=-Wl,--build-id=sha1
+        run: |
+          cargo build --release --locked -p parties-serverd -p partiesctl
+          sh packaging/server/linux/debug-files.sh symbols target/release/parties-server
+          objcopy --strip-debug target/release/partiesctl
       - name: Packaging tools
         run: |
           cargo install cargo-deb --version 3.8.0 --locked
@@ -166,6 +193,18 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+      # A release without its debug files is still one.
+      - id: symbols
+        continue-on-error: true
+        run: bash .github/scripts/handover.sh digest ${{ matrix.arch }} symbols
+      - uses: actions/upload-artifact@v7
+        if: steps.symbols.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: handover-symbols-server-linux-${{ matrix.arch }}
+          path: symbols/
+          overwrite: true
+          retention-days: 1
 
   # The .deb on a machine with a running systemd, from the installation to
   # the purge: the sandbox of the unit is tried here and nowhere else.
@@ -311,6 +350,8 @@ jobs:
     outputs:
       x86_64: ${{ steps.digest.outputs.x86_64 }}
       arm64: ${{ steps.digest.outputs.arm64 }}
+      symbols-x86_64: ${{ steps.symbols.outputs.x86_64 }}
+      symbols-arm64: ${{ steps.symbols.outputs.arm64 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -319,11 +360,14 @@ jobs:
       - run: python3 .github/scripts/set_version.py "$VERSION"
       - name: Build
         id: build
+        env:
+          PARTIES_SENTRY_DSN: ${{ inputs.version && secrets.SENTRY_DSN_SERVER || '' }}
         run: |
           exec > >(tee "$RUNNER_TEMP/log") 2>&1
           mkdir image
           docker buildx create --use --driver docker-container
           docker buildx build -f packaging/server/Dockerfile -t "$IMAGE" \
+            --build-arg PARTIES_SENTRY_DSN \
             --provenance=false --sbom=false \
             --label org.opencontainers.image.version="$VERSION" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \
@@ -366,6 +410,24 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+      # Out of the same build, which the builder still has. A release without
+      # its debug files is still one.
+      - id: symbols
+        continue-on-error: true
+        env:
+          PARTIES_SENTRY_DSN: ${{ inputs.version && secrets.SENTRY_DSN_SERVER || '' }}
+        run: |
+          docker buildx build -f packaging/server/Dockerfile --target symbols \
+            --build-arg PARTIES_SENTRY_DSN --provenance=false --output type=local,dest=symbols .
+          bash .github/scripts/handover.sh digest ${{ matrix.arch }} symbols
+      - uses: actions/upload-artifact@v7
+        if: steps.symbols.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: handover-symbols-server-image-${{ matrix.arch }}
+          path: symbols/
+          overwrite: true
+          retention-days: 1
 
   # -------------------------------------------------------------------------
   # Windows: build; sign, for a release; pack.
@@ -377,6 +439,7 @@ jobs:
     timeout-minutes: 180
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
+      symbols: ${{ steps.symbols.outputs.digest }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       # The C runtime inside the program: a server without the Visual C++
@@ -391,7 +454,11 @@ jobs:
       - run: rustup show
       - name: Test
         run: cargo test --locked -p parties-serverd -p partiesctl
+      # The debug information is in files of its own, parties_server.pdb for one.
       - name: Build
+        env:
+          PARTIES_SENTRY_DSN: ${{ inputs.version && secrets.SENTRY_DSN_SERVER || '' }}
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
         run: cargo build --release --locked -p parties-serverd -p partiesctl
       - name: Licences
         run: cargo run --locked -p parties-release -- licences server --out target/licences
@@ -408,6 +475,21 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+      # A release without its debug files is still one.
+      - id: symbols
+        continue-on-error: true
+        run: |
+          mkdir symbols
+          cp target/release/parties_server.pdb symbols/
+          bash .github/scripts/handover.sh digest digest symbols
+      - uses: actions/upload-artifact@v7
+        if: steps.symbols.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: handover-symbols-server-windows
+          path: symbols/
+          overwrite: true
+          retention-days: 1
 
   windows-programs-signed:
     needs: windows-programs

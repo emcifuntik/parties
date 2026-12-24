@@ -46,19 +46,19 @@ use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
     channel_row, mbps, meter_in_view, reconnecting_session, sensitivity_db, stored_light,
-    volume_percent,
+    stored_switch, volume_percent,
 };
 use super::source::{AudioData, PartyData, SessionSource, Sources};
 use super::target;
 use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
-    AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
-    CreateChannel, CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
-    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Nickname,
-    NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence,
-    Prompt, RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage,
-    TrustDialog, TrustKind, View, VoiceBlockMenu,
+    AdminChannel, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction, CreateChannel,
+    CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyHome,
+    KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Nickname, NicknameOf,
+    Onboarding, PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt,
+    RenameChannel, RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog,
+    TrustKind, View, VoiceBlockMenu,
 };
 use crate::msg;
 
@@ -1906,16 +1906,7 @@ pub fn route(
         // The shell asks the system, and tells what came of it.
         Command::AllowHotkeysEverywhere => Vec::new(),
         Command::SetAppSwitch(switch, on) => save(sources, |settings| {
-            let app = &mut settings.app;
-            *match switch {
-                AppSwitch::NotifyMentions => &mut app.notify_mentions,
-                AppSwitch::NotifyRoomJoins => &mut app.notify_room_joins,
-                AppSwitch::NotifyStreams => &mut app.notify_streams,
-                AppSwitch::StartWithSystem => &mut app.start_with_system,
-                AppSwitch::StartMinimised => &mut app.start_minimised,
-                AppSwitch::CloseToTray => &mut app.close_to_tray,
-                AppSwitch::DiagnosticsOverlay => &mut app.diagnostics_overlay,
-            } = on;
+            *stored_switch(&mut settings.app, switch) = on;
         }),
         Command::SetUpdateChannel(channel) => updates::choose_channel(view, sources, channel),
         Command::OpenFeatures => updates::open_features(view),

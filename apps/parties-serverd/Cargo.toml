@@ -20,6 +20,8 @@ parties-server = { path = "../../crates/parties-server" }
 # The server's identity key (kept in the database), the owner key of the
 # configuration, the join link printed at the first start.
 parties-identity = { path = "../../crates/parties-identity" }
+# Crash reports, when the operator turns them on.
+parties-crash = { path = "../../crates/parties-crash" }
 # The transport's configuration of the server endpoint.
 parties-transport = { path = "../../crates/parties-transport" }
 # The default port.
@@ -76,6 +78,8 @@ section = "net"
 priority = "optional"
 # The second makes the account where there is no systemd (a container).
 depends = "$auto, systemd | systemd-standalone-sysusers"
+# Crash reports go over TLS, which the certificates of the system check.
+recommends = "ca-certificates"
 maintainer-scripts = "../../packaging/server/deb"
 assets = [
     ["target/release/parties-server", "usr/bin/", "755"],
@@ -93,6 +97,8 @@ name = "parties-server"
 summary = "The server of Parties: voice, video, screen sharing and chat"
 # What it needs beside the libraries, which the tool finds: systemd-sysusers.
 requires = { systemd = "*" }
+# For the crash reports, as above.
+recommends = { ca-certificates = "*" }
 post_install_script = "packaging/server/deb/postinst"
 pre_uninstall_script = "packaging/server/rpm/preun.sh"
 post_uninstall_script = "packaging/server/rpm/postun.sh"
