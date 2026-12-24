@@ -20,19 +20,18 @@
 //!   procedure is given a second one in front that answers the system's
 //!   question about the new size ([`hold_shape`], [`shaped`], with the
 //!   arithmetic of `parties_ui`).
-//!
 //! - **The textures of a video decoder** as the toolkit takes them: by raw
 //!   handles it is to close ([`card_frames`]).
 //!
+//! - **An apartment of COM** for a call into the shell, in the module
+//!   [`apartment`].
 //! - **Staying awake** during a call (`PowerSetRequest`), which
 //!   `powercfg /requests` shows with its reason ([`StayAwake`]).
 //!
 //! - **The languages of the user** (`GetUserPreferredUILanguages`), which
 //!   choose the one of the interface, in the module [`languages`].
-//!
 //! - **The size of an icon in the taskbar**, in the module [`taskbar`], for
 //!   the one of the tray.
-//!
 //! - **Passkeys and security keys**: `webauthn.dll`, in the module
 //!   [`webauthn`] below this one, which has its own account of what it
 //!   relies on.
@@ -101,6 +100,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::services::ServiceError;
 
+pub mod apartment;
 pub mod authenticode;
 pub mod languages;
 pub mod taskbar;

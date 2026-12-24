@@ -10,9 +10,14 @@
 //! | | |
 //! |---|---|
 //! | Begins | `http://` or `https://`, in any case, not in the middle of a word |
-//! | Ends | At white space, at a control character, at one that is not seen or turns the direction of the text ([`is_forbidden_in_names`]), and at `<`, `>` and `"` |
+//! | Ends | At white space, at a control character, at one that is not seen or turns the direction of the text ([`is_forbidden_in_names`], but not U+200C and U+200D), and at `<`, `>` and `"` |
 //! | Not a part of it | `.`, `,`, `;`, `:`, `!`, `?`, `'`, `»`, `”` at its end, and a `)` or `]` there that nothing in the address opened |
 //! | Needs | A host: a letter or a digit before the first `/`, `?` or `#` |
+//!
+//! The two joiners belong to an address, and so do the variation selectors:
+//! some scripts write words with them, and many emoji are made with them. They
+//! change how the letters beside them are drawn, but reorder and hide
+//! nothing, and they are opened as they are written.
 //!
 //! Letters of every script belong to an address. Nothing else is one: no
 //! bare name (`example.org`) and no other scheme.
@@ -22,8 +27,9 @@ use core::ops::Range;
 use crate::text::is_forbidden_in_names;
 
 /// The most addresses of one message that are links. Those after them stay
-/// text.
-pub const MAX_LINKS: usize = 64;
+/// text. Each link is an element of the window, so this bounds what a member
+/// can make the others draw.
+pub const MAX_LINKS: usize = 16;
 
 /// The schemes of an address, before `://`.
 const SCHEMES: [&str; 2] = ["https", "http"];

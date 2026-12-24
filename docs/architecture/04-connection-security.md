@@ -358,9 +358,13 @@ An address in a message is text of another person too. The client opens only
 one that begins with `http://` or `https://`, only after a press on it, and
 checks it once more on the way to the browser (`parties_proto::links::is_link`):
 no other scheme, no path of a file and nothing before or after the address
-gets there. What is opened is what the message shows, letter for letter; a
-bidirectional control or invisible character ends an address, so that it
-cannot be shown as another. The client itself never contacts it.
+gets there. What is opened is what the message shows, letter for letter. A
+character that turns the direction of the text or is not seen ends an
+address, so that it cannot be shown as another. The exceptions are the two
+joiners (U+200C and U+200D) and the variation selectors: words of some
+scripts and many emoji are written with them. They reorder nothing and hide
+nothing beside them, and stand in the address that is opened as they do in
+the one that is shown. The client itself never contacts it.
 
 ## 8. Resource limits
 

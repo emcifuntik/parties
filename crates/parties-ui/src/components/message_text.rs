@@ -16,16 +16,26 @@
 //! A text is looked through when the list of messages is built, and the
 //! element with the links is built when the message or the colours change:
 //! neither in a frame.
+//!
+//! What it costs (on one machine, optimized, 100 messages of 4000 characters
+//! with [`MAX_LINKS`] addresses each, against the same without one): a pass
+//! of the window 4 to 5 ms instead of 0.5 ms, and 105 to 137 ms instead of
+//! 8 ms when the colours change. With 64 links in each it was 6 ms and
+//! 275 ms. What the bound does not take away is the price of the styled text
+//! itself, which goes with its length.
+//!
+//! [`MAX_LINKS`]: parties_proto::links::MAX_LINKS
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use lurq::{
     app::{
+        App,
         component::Component,
         ctx::Ctx,
-        events::{MouseButton, MouseEvent},
+        events::{KeyboardEvent, MouseButton, MouseEvent},
         theme::{
             MarkdownFocusRing, MarkdownInlineStyle, MarkdownLinkState, MarkdownTextStyle, Theme,
         },
@@ -43,7 +53,10 @@ use parties_proto::links::links;
 
 use super::{
     channel_list::{MENU_ROW, menu_row},
+    control::is_menu_key,
     icon::Icon,
+    link_focus::LinkFocus,
+    link_place::Letters,
     surface::FILL,
     tokens,
 };
@@ -145,6 +158,10 @@ struct LinkedProps {
 struct LinkedText {
     /// Where the letters of the text are.
     letters: RichTextController,
+    /// Which of the links has the keyboard.
+    focus: Arc<Mutex<LinkFocus>>,
+    /// The text it was drawn with last.
+    drawn: Mutex<String>,
     /// The link that was opened last, and when.
     opened: Arc<Mutex<Option<(String, Instant)>>>,
 }
@@ -155,6 +172,8 @@ impl Component for LinkedText {
     fn create(_ctx: &mut Ctx) -> Self {
         Self {
             letters: RichTextController::new(),
+            focus: Arc::default(),
+            drawn: Mutex::default(),
             opened: Arc::default(),
         }
     }
@@ -162,9 +181,20 @@ impl Component for LinkedText {
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let tokens = tokens(ctx);
         let props = ctx.props::<LinkedProps>().clone();
-        let (model, opened) = (props.model.clone(), Arc::clone(&self.opened));
-        linked(&tokens, &props, &self.letters, move |address| {
-            let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut drawn = lock(&self.drawn);
+        if *drawn != props.text {
+            drawn.clone_from(&props.text);
+            lock(&self.focus).forget();
+        }
+        let place = Place {
+            props: props.clone(),
+            letters: self.letters.input(),
+            focus: Arc::clone(&self.focus),
+            app: ctx.app_ref().clone(),
+        };
+        let (model, opened) = (props.model, Arc::clone(&self.opened));
+        linked(&tokens, place, &self.letters, move |address| {
+            let mut opened = lock(&opened);
             let again = opened
                 .as_ref()
                 .is_some_and(|(last, at)| last == address && at.elapsed() < DOUBLE_CLICK);
@@ -176,13 +206,78 @@ impl Component for LinkedText {
     }
 }
 
-/// The text of `props` with its links, which `follow` is told of.
+fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A text with links in the window: what says which of them a press or a key
+/// is about.
+#[derive(Clone)]
+struct Place {
+    props: LinkedProps,
+    letters: TextInputController,
+    focus: Arc<Mutex<LinkFocus>>,
+    /// Measures letters.
+    app: App,
+}
+
+impl Place {
+    /// The link at a point of the window.
+    fn link_at(&self, (x, y): (f32, f32)) -> Option<usize> {
+        let style = TextRole::Body.style();
+        let (left, top, _, _) = self.letters.element_ref().rect();
+        let letters = Letters {
+            text: &self.props.text,
+            links: &self.props.links,
+            caret: &|at| {
+                let point = self.letters.caret_point(at).ok()?;
+                Some((point.x, point.y + point.height / 2.0))
+            },
+            width: &|piece| self.app.measure_text(piece, &style).width,
+        };
+        letters.link_at((x - left, y - top))
+    }
+
+    /// Says to the menu that is about to open which link it is about.
+    fn menu_about(&self, link: Option<usize>) {
+        let LinkedProps {
+            model,
+            message,
+            text,
+            links,
+        } = &self.props;
+        let link = link.and_then(|link| links.get(link));
+        model.press_on_link(*message, link.map(|link| text[link.clone()].to_owned()));
+    }
+
+    fn pressed(&self, event: &MouseEvent) {
+        match event.button {
+            MouseButton::Right => self.menu_about(self.link_at((event.x, event.y))),
+            MouseButton::Left => lock(&self.focus).forget(),
+            _ => {}
+        }
+    }
+
+    fn key_down(&self, event: &KeyboardEvent) {
+        let link = lock(&self.focus).key_down(event, self.props.links.len());
+        if is_menu_key(event) && event.focus_within {
+            self.menu_about(link);
+        }
+    }
+
+    fn key_up(&self, event: &KeyboardEvent) {
+        lock(&self.focus).key_up(event, self.props.links.len());
+    }
+}
+
+/// The text of `place` with its links, which `follow` is told of.
 fn linked(
     tokens: &Tokens,
-    props: &LinkedProps,
+    place: Place,
     letters: &RichTextController,
     follow: impl Fn(&str) + Send + Sync + 'static,
 ) -> Element {
+    let props = &place.props;
     let spans = props
         .links
         .iter()
@@ -191,15 +286,17 @@ fn linked(
             StyledSpan::new(link.clone(), SpanStyle::new().link(address))
         })
         .collect();
-    let text = RichText::new(props.text.as_str(), spans, Vec::new());
+    // The styled text gives the end of the last line a row of its own, which
+    // a paragraph does not. No link goes that far.
+    let shown = props.text.strip_suffix('\n').unwrap_or(&props.text);
+    let shown = shown.strip_suffix('\r').unwrap_or(shown);
+    let text = RichText::new(shown, spans, Vec::new());
     let look = link_look(tokens);
     // A theme of its own, for this one drawing: it says how the editor is
     // drawn, and has no looks for it (a room around the text, a frame).
     let theme = Theme::bare();
-    let (inks, shown, input) = (*tokens, props.clone(), letters.input());
-    theme.set_renderer::<RichTextEditor>(Arc::new(move |view| {
-        only_text(&inks, &shown, &input, &view)
-    }));
+    let inks = *tokens;
+    theme.set_renderer::<RichTextEditor>(Arc::new(move |view| only_text(&inks, &place, &view)));
     RichTextEditor::controlled(text, |_| {})
         .read_only(true)
         .toolbar(false)
@@ -213,17 +310,10 @@ fn linked(
 
 /// The text of an editor, and nothing of the editor: in the role of a
 /// message, as high as its rows, to be read and selected.
-fn only_text(
-    tokens: &Tokens,
-    props: &LinkedProps,
-    letters: &TextInputController,
-    view: &RichTextEditorView,
-) -> Element {
+fn only_text(tokens: &Tokens, place: &Place, view: &RichTextEditorView) -> Element {
     let mut style = TextRole::Body.style();
     style.color = tokens.text_body;
-    let (model, message) = (props.model.clone(), props.message);
-    let letters = letters.clone();
-    let (text, links) = (props.text.clone(), props.links.clone());
+    let (pressed, down, up) = (place.clone(), place.clone(), place.clone());
     view.content()
         // The lines of a message are lines, with no room between them.
         .paragraphs(Signal::new(Vec::new()), ParagraphStyles::new())
@@ -232,15 +322,13 @@ fn only_text(
         .rich_clipboard(false)
         .text_style(style)
         .selection_color(tokens.accent_line)
-        .id(text_id(props.message))
+        .id(text_id(place.props.message))
         .width(FILL)
-        .on_mouse_down(move |event: MouseEvent| {
-            if event.button == MouseButton::Right {
-                let at = letter_at(&letters, &text, (event.x, event.y));
-                let link = at.and_then(|at| links.iter().find(|link| link.contains(&at)));
-                model.press_on_link(message, link.map(|link| text[link.clone()].to_owned()));
-            }
-        })
+        .on_mouse_down(move |event: MouseEvent| pressed.pressed(&event))
+        // Before the message, which opens its menu on the menu key.
+        .keys_first(true)
+        .on_key_down(move |event: KeyboardEvent| down.key_down(&event))
+        .on_key_up(move |event: KeyboardEvent| up.key_up(&event))
         .into()
 }
 
@@ -264,44 +352,4 @@ fn link_look(tokens: &Tokens) -> MarkdownLinkPresentation {
         .focused(lit)
         .focus_ring(Some(ring))
         .radius(BorderRadius::all(LINK_RADIUS))
-}
-
-/// The letter of `text` at a point of the window, by its byte: `None`
-/// beside the text.
-fn letter_at(letters: &TextInputController, text: &str, (x, y): (f32, f32)) -> Option<usize> {
-    let (left, top, width, _) = letters.element_ref().rect();
-    let (x, y) = (x - left, y - top);
-    let style = TextRole::Body.style();
-    let half_row = style.font_size * style.line_height / 2.0;
-    // The caret before a letter: how far along its row, and the middle of
-    // the row. The caret is not as high as the row is.
-    let caret = |at: usize| {
-        let point = letters.caret_point(at).ok()?;
-        Some((point.x, point.y + point.height / 2.0))
-    };
-    let on_row = |middle: f32| (middle - half_row..middle + half_row).contains(&y);
-    let mut bounds: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
-    bounds.push(text.len());
-    // The rows go down with the text: those above the point are left out,
-    // but for the last letter of them, whose end is on the row.
-    let above =
-        bounds.partition_point(|at| caret(*at).is_some_and(|(_, middle)| middle + half_row <= y));
-    for pair in bounds[above.saturating_sub(1)..].windows(2) {
-        let ((begin, row), (end, next)) = (caret(pair[0])?, caret(pair[1])?);
-        if row - half_row > y {
-            break;
-        }
-        let hit = if row == next {
-            // The end is on the left in a word that is read from the right.
-            on_row(row) && (begin.min(end)..begin.max(end)).contains(&x)
-        } else {
-            // The row ends within or behind this letter.
-            (on_row(row) && (begin..width).contains(&x))
-                || (on_row(next) && (0.0..end).contains(&x))
-        };
-        if hit {
-            return Some(pair[0]);
-        }
-    }
-    None
 }

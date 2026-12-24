@@ -71,7 +71,8 @@ pub struct LiveOptions {
     /// Puts a text on the clipboard. The engine's platform has no clipboard
     /// yet; without this the "copy" commands do nothing.
     pub clipboard: Option<Clipboard>,
-    /// Opens the links of messages. Without it a press on one does nothing.
+    /// Opens the links of messages. Without it a press on one shows the
+    /// notice that the link could not be opened.
     pub open_link: Option<OpenLink>,
     /// Sees every command of the user before it is routed. It is how the
     /// shell answers the commands that are its own to carry out: the file

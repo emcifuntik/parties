@@ -718,7 +718,7 @@
 //! | Updates in a client without an updater: `AppSettings::updates`, `CheckForUpdates`, `RestartToUpdate`, `OpenFeatures` | `None`: no Updates card and no chip in the title bar; the commands do nothing. A shell with an updater says so ([`LiveCore::set_updater`]) and what it does ([`LiveCore::set_updates`]), sees `CheckForUpdates` ([`LiveOptions::observe`]), and is asked for the rest ([`updates::Updater`]) | Nothing: the updater is the shell's, and a build without a feed has none |
 //! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
 //! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `CopyMessage`, `CopyLink`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
-//! | `OpenLink` without [`LiveOptions::open_link`] | Nothing | A browser in `PlatformServices` |
+//! | `OpenLink` without [`LiveOptions::open_link`] | The notice that the link could not be opened | A browser in `PlatformServices` |
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
 //! | Dates and times | UTC, unless the shell gave the time zone ([`text::set_local_offset`]) | Nothing |
 

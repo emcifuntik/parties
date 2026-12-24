@@ -2159,7 +2159,7 @@ the window's state holds them only while the dialog is open.
 In the chat a press of the right button on a message opens its menu:
 reply, the two quick reactions and "Add reaction" (any emoji, from the
 picker), copy, on a link also "Copy link" and "Open link" for the one under
-the pointer, and for those who may: edit (one's own),
+the pointer or with the keyboard, and for those who may: edit (one's own),
 pin and delete (one's own, or any for a moderator; deleting asks first).
 The smiley of the composer opens the emoji picker above itself: the emoji
 used lately (kept in the client database, 27 at most), the nine groups of
@@ -2511,8 +2511,10 @@ has four parts, three of them pure:
   address, nothing is a link that only looks like one (`example.org`), and
   nothing is asked of the address before the click: there are no previews.
   Which part of a text is an address is one function
-  (`parties_proto::links`), for every client; it finds 64 in one message at
-  most. Opening is the command `OpenLink`, which looks at the address again
+  (`parties_proto::links`), for every client; it finds 16 in one message at
+  most, and what comes after them stays text. The bound is for a flood: when
+  the colours change, 100 of the longest messages take 105 to 137 ms with 16
+  links in each, 275 ms with 64 and 8 ms with none (on one machine, optimized). Opening is the command `OpenLink`, which looks at the address again
   and sends nothing but one whole address to the browser
   ([04](04-connection-security.md) section 7). A message without a link is
   drawn as any paragraph is. One with links is lurq's styled text, drawn

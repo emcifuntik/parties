@@ -132,6 +132,8 @@ pub struct SystemBrowser;
 
 impl Browser for SystemBrowser {
     fn open(&self, address: &str) -> Result<(), ServiceError> {
+        #[cfg(windows)]
+        let _apartment = native::apartment::Apartment::enter();
         open_url(address).map_err(ServiceError::failed)
     }
 }

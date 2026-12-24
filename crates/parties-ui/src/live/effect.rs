@@ -130,7 +130,7 @@ pub enum Effect {
     Copy { text: String, said: String },
     /// Open an address in the browser of the system: one that was checked
     /// ([`parties_proto::links::is_link`]). A notice says when it did not
-    /// open. Nothing happens when the shell gave the core no way to.
+    /// open, also when the shell gave the core no way to.
     OpenLink { address: String },
     /// Read the recovery phrase of the identity from this device's
     /// keystore, to show it.
