@@ -776,21 +776,69 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Class | Budget (rate / burst) | Requests |
 |---|---|---|
 | Authentication | 3 attempts per connection; per-address backoff | `Authenticate` |
-| Presence, typing, voice state | 5/s, burst 10 | `SetPresence`, `Typing`, `AckRead`, `SetVoiceState`, `UpdateTrack`, `Subscribe`, `Unsubscribe`, `LinkReport` |
-| Join, leave, move | 1/s, burst 5 | `JoinVoice`, `LeaveVoice`, `PublishTrack`, `UnpublishTrack` |
-| Chat send | 5 per 5 s, plus per-channel slow mode | `SendMessage`, `EditMessage`, `AddReaction`, `RemoveReaction`, `BeginUpload` |
-| History and member pages | 2/s, burst 4 | Every bulk request but the search; `ListKeys`, `FetchServerStats` |
-| Search | 1/s, burst 2, for each connection and again for the member over all of theirs; at most 2 of a member under way | `SearchMessages`; any request that names a kind the server does not know |
-| Administrative changes | 2/s, burst 10 | Every request of Structure, Roles and Moderation; of Server all but `FetchServerStats`; `DeleteMessage`, `PinMessage`, `UnpinMessage`; the member's own `UpdateProfile`, `LinkKey`, `UnlinkKey` |
+| Presence, typing, voice state | 20/s, burst 40 | `SetPresence`, `Typing`, `AckRead`, `SetVoiceState`, `UpdateTrack`, `Subscribe`, `Unsubscribe`, `LinkReport` |
+| Join, leave, move | 5/s, burst 30 | `JoinVoice`, `LeaveVoice`, `PublishTrack`, `UnpublishTrack` |
+| Chat send | 10 per 5 s, burst 12, plus per-channel slow mode | `SendMessage`, `EditMessage`, `AddReaction`, `RemoveReaction`, `BeginUpload` |
+| History and member pages | 10/s, burst 40 | Every bulk request but the search and the heavy reads; `ListKeys`, `FetchServerStats` |
+| Heavy reads | 2/s, burst 4 | `ListMembers` with a query; `FetchAuditLog` for an action, or for a kind of target without its id; `FetchPicture` of more than 4 pictures |
+| Search | 2/s, burst 4, for each connection and again for the member over all of theirs; at most 2 of a member under way | `SearchMessages`; any request that names a kind the server does not know |
+| Administrative changes | 10/s, burst 40 | Every request of Structure, Roles and Moderation; of Server all but `FetchServerStats`; `DeleteMessage`, `PinMessage`, `UnpinMessage`; the member's own `UpdateProfile`, `LinkKey`, `UnlinkKey` |
 | Keyframe requests | 4/s, burst 4 | The keyframe request datagram |
 
-A request over budget gets `RATE_LIMITED` with `retry_after_ms`. Sustained
-abuse closes the connection. A message takes ten files and the budget of
-`BeginUpload` five at once, so a client announces the others after the
-wait, and sends the message, which needs a place in the same budget, in the
-same way ([08](08-client-design.md), "Files" and "A message the user
-sends"). The budget names a wait of one second; slow mode names what is
-left of its own.
+A request over budget gets `RATE_LIMITED` with `retry_after_ms`, before
+anything of it is carried out: making it again never does a thing twice.
+Sustained abuse closes the connection: 50 such answers within 10 s.
+
+The budgets are there against floods, not against people: nobody reaches one
+by hand. The first ones (2.0.0-beta.2: 5/s, 1/s, 5 per 5 s, 2/s, 1/s and 2/s)
+were reached by going through three voice rooms, where one hop costs a join, a
+track and, with a stream on, more. What bounds the cost instead:
+
+- a session has at most eight requests at the world and four bulk streams at
+  a time, whatever its budget, so one member cannot queue more;
+- a page has at most 100 rows (200 of members), read in the order of their
+  ids, and leaves on a stream the connection's flow control paces;
+- a heavy read is one whose cost grows with the server and not with the page,
+  or that carries many pictures (at most 16 of 128 KiB, by their hashes), so it
+  has a small budget of its own (see below);
+- a chat send is a transaction. Its burst is ten files announced for one
+  message, the message, and one more;
+- a search may take a second, so it keeps a small budget. It has to stay the
+  smallest one: a request of an unknown kind is charged to it.
+
+What a read costs the world's task, during which it does nothing else.
+Measured once on 2026-12-24 with a release build on a desktop PC under
+Windows 11, busy with other builds at the time: 30 requests of each kind, a
+database on disk that the system had cached; the median, then the longest. The
+largest server is at the limit of 100,000 members; the audit log has no limit,
+only a retention that is off by default, and a million entries were chosen.
+
+| Request | 10,000 members, 100,000 entries | 100,000 members, 1,000,000 entries |
+|---|---|---|
+| 200 members, no query | 0.02 ms, 0.1 ms | 0.02 ms, 1.8 ms |
+| Members with a role nobody has | 0.02 ms, 0.1 ms | 0.7 ms, 2.2 ms |
+| Members by a query nobody matches: every name is compared | 4.4 ms, 5 ms | 49 ms, 56 ms |
+| 100 entries of the audit log, the newest or of one actor | 0.2 ms, 0.7 ms | 0.1 ms, 0.6 ms |
+| Entries with an action that has none: the whole log is read | 9 ms, 10 ms | 114 ms, 186 ms |
+| Entries of one actor, 1 in 50, with an action that has none | 5 ms, 6 ms | 68 ms, 100 ms |
+| Entries with a kind of target that all have: all are sorted | 8 ms, 10 ms | 79 ms, 94 ms |
+| 16 pictures of 128 KiB | 7 to 8 ms, 15 ms | 7 to 9 ms, 11 ms |
+
+What may take more than about 5 ms is a heavy read. The budget bounds the
+share of one connection, not the length of one read: at the largest size a
+connection that asks for nothing else can still take about a tenth of the
+world's time with member queries, and about a quarter with audit filters,
+which need `ViewAuditLog`. Only an index for the filters, or a thread of their
+own as the search has, would shorten the read itself.
+
+A client that knows other budgets than its server is the normal case. It learns
+them from the refusals ([08](08-client-design.md) section 2, "Requests the
+server puts off"). A message takes ten files, so under the first budgets, which
+took five requests of the chat at once, some of the announcements and the
+message itself are refused once and made again (the same section, "Files" and
+"A message the user sends"). The budget names the time one request needs to
+come back, which is a second there and half a second now; the slow mode of a
+channel answers with the same status and names what is left of its own wait.
 
 ### Text
 

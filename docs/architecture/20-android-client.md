@@ -218,6 +218,13 @@ earpiece and any headset, a change between them, a phone, another version of And
 - **The microphone is asked for with the first room**, by the dialog of the system, once in a run of the program. Playback works
   meanwhile and after a refusal. The client looks again every second, so a permission given later in the settings of the system works
   without a new start.
+- **Noise suppression is that of the desktop**: the client carries the network of DeepFilterNet3 ([12](12-decisions.md), D-47). It is always
+  on: the phone layout has no switch for it yet. Seen in the emulator (Android 16, x86_64, 2026-12-24): it starts, keeps up with the
+  microphone, and the thread of the audio takes about 15 % of one core. The tests of parties-audio with computed speech and typing (`--test
+  noise`) pass there too. The even signal that the microphone of the emulator gives is no speech and is not sent, so a trial of the voice
+  there needs speech. **Not known:** whether a phone is fast enough for it. One that is not takes it off (`SuppressionState::TooSlow`), and
+  the microphone passes as it is, 30 ms late; after three more tries only a new start of the client tries again, for want of the switch.
+  **Not known either:** what it does together with the suppression of the system, which the preset `VoiceCommunication` may bring.
 - **Cancelling the echo is left to the system**, which the preset and the mode of the phone ask for it. Our own canceller is off and can be
   turned on.
 
@@ -362,8 +369,9 @@ Ctrl with an arrow still reach nobody as such: that takes a change in `GameActiv
   if it were whole: the other side is asked once more after the last byte.
 - As many as the message still takes, ten at most (`Chat::MAX_UPLOADS`); if more were chosen, the window says how many were taken. A copy leaves `RESERVE` of the storage free. An application that gives nothing for
   `MAX_SILENCE` is not waited for. What could not be read is said in the window, and the others are sent.
-- Ten files are more announcements than the server takes at once: five in five seconds ([03](03-protocol-v2.md), "Rate classes"). The
-  engine waits and announces the others then ([08](08-client-design.md), "Files"). Seen (Android 16, 2026-12-24): of 17 files chosen ten
+- Ten files are more announcements than a server of the first budgets takes at once, five in five seconds ([03](03-protocol-v2.md), "Rate
+  classes"). The engine waits and announces the others then ([08](08-client-design.md), "Files"). Seen with such a server and an engine that
+  waited in another way (Android 16, 2026-12-24; not tried again since): of 17 files chosen ten
   were taken, with the word about it, all ten were uploaded, none failed, and they were sent as one message; with one file in the draft the
   word said 9. A message that is sent in the second after the last upload finds the budget empty and goes by itself a second later. Seen
   (Android 16, 2026-12-24) with "Send" pressed without a pause while the ten went up: the message was pale for about a second and then there

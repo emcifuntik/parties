@@ -109,7 +109,7 @@ use lurq::{
 use parties_ui::{
     Command, PopOut, Shell, ShellModel,
     components::pop_out::PopOutProps,
-    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL, Pictures},
+    fixtures::{self, CHANNEL_CLIPS, CHANNEL_GENERAL},
     model::{PartySettingsPage, SettingsPage, VoiceBlockMenu},
     theme::LightId,
     window,
@@ -1010,10 +1010,7 @@ fn spread(times: &mut [Duration]) -> (f64, f64, f64) {
 fn main() {
     let options = parse_options();
 
-    // The design's pictures are files Pencil generated into the repository's
-    // `images/` folder. Without them the fixture falls back to monograms.
-    let images = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../images");
-    let pictures = Pictures::from_dir(images);
+    let pictures = open::pictures();
     let mut state = match options.view {
         StartView::Home => match options.parties {
             Some(count) => fixtures::glass_home_with(&pictures, count),

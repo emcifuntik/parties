@@ -245,6 +245,7 @@ impl SampleConsumer {
 pub struct AudioPacket {
     /// The header of the audio datagram.
     pub header: AudioHeader,
+    outlet: u32,
     len: u16,
     data: [u8; MAX_PACKET_LEN],
 }
@@ -261,10 +262,24 @@ impl AudioPacket {
         data[..payload.len()].copy_from_slice(payload);
         Some(Self {
             header,
+            outlet: 0,
             // Checked above: at most 1000.
             len: payload.len() as u16,
             data,
         })
+    }
+
+    /// The same packet, made for this number of the microphone's way out.
+    #[must_use]
+    pub const fn made_for(self, outlet: u32) -> Self {
+        Self { outlet, ..self }
+    }
+
+    /// For which number of the microphone's way out it was made
+    /// ([`Outlet`](crate::worker::Outlet)); 0 for a received packet.
+    #[must_use]
+    pub const fn outlet(&self) -> u32 {
+        self.outlet
     }
 
     /// The Opus payload.

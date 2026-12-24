@@ -35,8 +35,9 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 # The devices of the phone, and what a call asks of the system.
 parties-audio = { path = "../../crates/parties-audio" }
-# The engine: sessions, the mirror of each server's state, voice.
-parties-core = { path = "../../crates/parties-core" }
+# The engine: sessions, the mirror of each server's state, voice, and the
+# network of the noise suppression, which only the clients carry.
+parties-core = { path = "../../crates/parties-core", features = ["denoise"] }
 # The decoders of the phone: how they are described, and what drives them.
 # With the assembly routines of the AV1 decoder on the processor, as in the
 # desktop client: a phone without a hardware decoder for AV1 has no other.

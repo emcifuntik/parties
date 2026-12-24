@@ -22,8 +22,9 @@ use wire::{Raw, TempDir, claim, code, file_bytes, sign_in, soon, start, test_lim
 const OWNER: u8 = 1;
 const PUBLISHER: u8 = 2;
 
-/// The `max_video_bitrate` of the everyone role of a new server, in kbit/s.
-const DEFAULT_BITRATE_KBPS: f64 = 12_000.0;
+/// The `max_video_bitrate` the bitrate test gives `@everyone`, in kbit/s: so
+/// low that a slow machine sends more, too.
+const HELD_BITRATE_KBPS: u32 = 12_000;
 
 fn header(
     track: u32,
@@ -94,6 +95,26 @@ async fn publishing(server: &wire::TestServer) -> (Raw, Raw, u32) {
         }))
         .await;
     (owner, publisher, track)
+}
+
+/// Gives `@everyone` another `max_video_bitrate`.
+async fn hold_everyone_to(owner: &mut Raw, kbps: u32) {
+    let ready = &owner.session.ready;
+    let everyone = ready
+        .roles
+        .iter()
+        .find(|role| role.id == ready.everyone_role_id)
+        .expect("the role of everyone");
+    let update = v2::UpdateRole {
+        role_id: everyone.id,
+        base_revision: everyone.revision,
+        limits: Some(v2::RoleLimits {
+            max_video_bitrate: kbps,
+            ..everyone.limits.expect("its limits")
+        }),
+        ..Default::default()
+    };
+    owner.ok(Body::UpdateRole(update)).await;
 }
 
 /// Waits until the server has decided on `count` more frames: forwarded to
@@ -167,12 +188,13 @@ async fn frames_unlike_the_announcement_are_refused_until_a_keyframe() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_publisher_over_its_bitrate_is_held_to_it() {
     // 200 kB keyframes as fast as the server takes them: far over the
-    // 12 000 kbit/s of the everyone role.
+    // bitrate of the everyone role.
     const FRAME: usize = 200_000;
     const FRAMES: u32 = 40;
     let dir = TempDir::new("video-bitrate");
     let server = start(dir.path(), test_limits());
-    let (_viewer, publisher, track) = publishing(&server).await;
+    let (mut owner, publisher, track) = publishing(&server).await;
+    hold_everyone_to(&mut owner, HELD_BITRATE_KBPS).await;
 
     let payload = Bytes::from(file_bytes(FRAME, 5));
     let started = std::time::Instant::now();
@@ -206,7 +228,7 @@ async fn a_publisher_over_its_bitrate_is_held_to_it() {
         FRAME as f64,
         passed as f64,
     );
-    let rate = DEFAULT_BITRATE_KBPS * 125.0 * tolerance;
+    let rate = f64::from(HELD_BITRATE_KBPS) * 125.0 * tolerance;
     let allowed = rate * (VIDEO_BITRATE_WINDOW.as_secs_f64() + elapsed) + frame;
     assert!(
         passed_f * frame <= allowed,

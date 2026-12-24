@@ -13,24 +13,26 @@
 //! [`CameraPick::targets`]): the engine lists what can be shared when it is
 //! asked, and keeps no list.
 
+mod chat;
 mod join;
 mod middle;
+mod music;
 mod notices;
 mod owned;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use parties_core::{
-    Camera, ChatMessage, MusicSource, PictureHash, ShareKind as VideoKind, ShareSource,
-};
+use parties_core::{Camera, ChatMessage, PictureHash, ShareKind as VideoKind, ShareSource};
 use parties_proto::v2;
 use parties_store::settings as stored;
 
+pub use self::chat::KeptDraft;
 pub use self::join::{JoinAttempts, JoinLine};
 pub use self::notices::MicrophoneAway;
 pub use self::owned::Owned;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS};
+use super::pictures::PicturesView;
 use super::updates::UpdatesView;
 use crate::model::{
     AdminChannel, AuditFilter, CenterView, CodeFilter, Corner, Hotkeys, JoinDialog, KeyDialog,
@@ -38,6 +40,8 @@ use crate::model::{
     PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId, Secret, SettingsPage,
     ShareKind, Toast, TrustDialog, View, VoiceBlockMenu,
 };
+
+pub use self::music::{MusicPick, MusicTarget};
 
 /// The lists that hang from the header of a chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,46 +251,6 @@ impl CameraPick {
     }
 }
 
-/// One thing the music menu lists: everything the computer plays, or an
-/// application. An application's name is what the system calls its
-/// program: shown, never interpreted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MusicTarget {
-    /// The number the window knows it by. A source that is listed again
-    /// while the menu is open keeps its number, so that the choice stays
-    /// on it.
-    pub id: u32,
-    /// The name of the application; empty for the system, which the
-    /// window names itself.
-    pub name: String,
-    /// What the engine is asked to share.
-    pub source: MusicSource,
-}
-
-/// The music menu while it is open: what the engine listed, and what
-/// will be shared.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MusicPick {
-    /// The engine has answered. Until then the menu says that it is
-    /// looking.
-    pub listed: bool,
-    /// What can be shared, as the engine last listed it: at most
-    /// [`MAX_SHARE_TARGETS`](super::limits::MAX_SHARE_TARGETS).
-    pub targets: Vec<MusicTarget>,
-    /// The number of the last source that was given one.
-    pub last_id: u32,
-    /// What will be shared.
-    pub selected: Option<u32>,
-}
-
-impl MusicPick {
-    /// What will be shared, when it is something the menu lists.
-    pub fn chosen(&self) -> Option<&MusicTarget> {
-        let id = self.selected?;
-        self.targets.iter().find(|target| target.id == id)
-    }
-}
-
 /// The cameras the Video and sharing page chooses from, while the page is
 /// in view: the engine lists them when the page comes into view and when
 /// its list of cameras opens, and keeps no list.
@@ -403,6 +367,8 @@ pub struct ViewState {
     pub chat_search: String,
     /// The message whose menu is open, by the number of its key.
     pub message_menu: Option<u64>,
+    /// The picture that is looked at, and the one whose menu is open.
+    pub pictures: PicturesView,
     /// The message the composer answers.
     pub replying: Option<ReplyDraft>,
     /// The message the composer edits, by its id. Its text is the draft.
@@ -479,15 +445,6 @@ pub struct MentionAsk {
 }
 
 /// A mention that was taken from the list: the text it reads in the
-/// What the composer held in a chat that was left: its text, the message
-/// it answered, and the mentions taken for the text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptDraft {
-    pub text: String,
-    pub replying: Option<ReplyDraft>,
-    pub picked: Vec<Picked>,
-}
-
 /// composer, and who it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picked {
@@ -703,6 +660,7 @@ impl ViewState {
             chat_drawer: None,
             chat_search: String::new(),
             message_menu: None,
+            pictures: PicturesView::default(),
             replying: None,
             editing: None,
             highlighted: None,
@@ -735,56 +693,7 @@ impl ViewState {
         self.home_menu = None;
         self.profile_card = None;
         self.message_menu = None;
-    }
-
-    /// What is about one chat is put away: the window turns to another
-    /// channel, or to none. A draft belongs to the channel it was typed
-    /// in, and so does what hangs from the header of its chat: the draft,
-    /// the answer and the mentions are kept for that chat (`kept_drafts`),
-    /// what hangs from the header is not. A message being edited is no
-    /// draft: its text is not kept.
-    pub fn leave_chat(&mut self) {
-        if let Some(seen) = self.chat_seen.take() {
-            self.kept_drafts.retain(|(chat, _)| *chat != seen.chat);
-            let kept = KeptDraft {
-                text: if self.editing.is_some() {
-                    String::new()
-                } else {
-                    core::mem::take(&mut self.draft)
-                },
-                replying: self.replying.take(),
-                picked: core::mem::take(&mut self.picked),
-            };
-            if !kept.text.is_empty() || kept.replying.is_some() {
-                if self.kept_drafts.len() == MAX_KEPT_DRAFTS {
-                    self.kept_drafts.remove(0);
-                }
-                self.kept_drafts.push((seen.chat, kept));
-            }
-        }
-        self.draft.clear();
-        self.chat_drawer = None;
-        self.chat_search.clear();
-        self.message_menu = None;
-        self.replying = None;
-        self.editing = None;
-        self.highlighted = None;
-        self.mention = None;
-        self.picked.clear();
-        self.chat_pins = None;
-        self.chat_found = None;
-    }
-
-    /// A chat comes on show: its composer holds what was being written in
-    /// it when it was left.
-    pub fn enter_chat(&mut self, chat: ChatKey) {
-        let Some(place) = self.kept_drafts.iter().position(|(kept, _)| *kept == chat) else {
-            return;
-        };
-        let (_, kept) = self.kept_drafts.remove(place);
-        self.draft = kept.text;
-        self.replying = kept.replying;
-        self.picked = kept.picked;
+        self.pictures.menu = None;
     }
 
     /// The pages of the party in front.

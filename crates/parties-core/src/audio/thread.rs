@@ -34,7 +34,6 @@ use parties_audio::device::{
     AudioBackend, DEVICE_POLL_INTERVAL_MS, DeviceChoice, DeviceError, DeviceEvent, DeviceInfo,
     DeviceList, Direction,
 };
-use parties_audio::diagnostics::{DeviceDropouts, DropoutLog};
 use parties_audio::playback::MixKind;
 use parties_audio::ring::{QueueConsumer, QueueProducer};
 use parties_audio::worker::{
@@ -43,12 +42,14 @@ use parties_audio::worker::{
 use parties_proto::ids::TrackId;
 
 use super::host::{AudioHost, AudioHostFactory, HostBackend};
-use super::service::{Inner, Route, Wish, lock};
+use super::losses::LossLog;
+use super::service::route::Route;
+use super::service::{Inner, Wish, lock};
 use super::{AudioFault, AudioLevels, AudioSettings, DeviceProblem, InputMode};
 use crate::engine::SessionId;
 use crate::limits::{
-    AUDIO_TICK, DROPOUT_LOG_INTERVAL, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK,
-    TEST_SOUND, TEST_SOUND_TAIL,
+    AUDIO_TICK, LEVEL_INTERVAL, MAX_LISTED_DEVICES, SYNTHETIC_AUDIO_TICK, TEST_SOUND,
+    TEST_SOUND_TAIL,
 };
 
 /// The audio worker: not made yet, made and without a thread, or running.
@@ -125,7 +126,8 @@ impl Dir {
 /// What a round works from: a copy of what is wanted.
 struct View {
     settings: AudioSettings,
-    talking: bool,
+    /// Somebody hears the microphone.
+    may_send: bool,
     monitoring: bool,
     testing: bool,
     test_sounds: u64,
@@ -172,11 +174,7 @@ struct Control {
     /// is on, or the microphone is tested. The test sound alone opens the
     /// output only.
     microphone: bool,
-    /// The dropouts of the devices as last read, and what the log has yet
-    /// to say of them.
-    dropouts_seen: DeviceDropouts,
-    playback_dropouts: DropoutLog,
-    capture_dropouts: DropoutLog,
+    losses: LossLog,
 }
 
 /// How a switch of device ended: the end of the new stream, and the error
@@ -263,9 +261,7 @@ impl Control {
             sounds_served: 0,
             sound_until: None,
             microphone: false,
-            dropouts_seen: DeviceDropouts::default(),
-            playback_dropouts: DropoutLog::new(DROPOUT_LOG_INTERVAL),
-            capture_dropouts: DropoutLog::new(DROPOUT_LOG_INTERVAL),
+            losses: LossLog::new(),
         }
     }
 
@@ -320,31 +316,22 @@ impl Control {
             self.streams.wanted.clear();
             self.music.wanted.clear();
             if let Some(route) = &wanted.route {
-                for (&track, &user) in route.tracks.iter() {
-                    if let Some(audio) = wanted.users.get(&(route.session, user)) {
-                        self.voices.wanted.insert(track, audio.volume);
-                    }
-                }
+                let voices = route.volumes(&route.tracks, &wanted.users);
+                self.voices.wanted.extend(voices);
                 // The sound of a stream has the volume the user gave the
                 // stream of the member who shares it.
-                for (&track, &user) in route.streams.iter() {
-                    if let Some(audio) = wanted.streams.get(&(route.session, user)) {
-                        self.streams.wanted.insert(track, audio.volume);
-                    }
-                }
+                let streams = route.volumes(&route.streams, &wanted.streams);
+                self.streams.wanted.extend(streams);
                 // And music the volume the user gave the music of the
                 // member who shares it.
-                for (&track, &user) in route.music.iter() {
-                    if let Some(audio) = wanted.music.get(&(route.session, user)) {
-                        self.music.wanted.insert(track, audio.volume);
-                    }
-                }
+                let music = route.volumes(&route.music, &wanted.music);
+                self.music.wanted.extend(music);
             }
         }
         let refresh = core::mem::take(&mut wanted.refresh);
         View {
             settings: wanted.settings,
-            talking: wanted.talking,
+            may_send: wanted.destination().is_some(),
             monitoring: wanted.monitoring,
             testing: wanted.testing,
             test_sounds: wanted.test_sounds,
@@ -445,9 +432,6 @@ impl Control {
     /// Tells the worker what differs from what it was told.
     fn configure(&mut self, view: &View) {
         let route = view.route.as_ref();
-        let talk_gate =
-            matches!(view.settings.input_mode, InputMode::VoiceActivity) || view.talking;
-        let may_send = route.is_some_and(|route| route.send) && talk_gate;
 
         // Another session's room: every source of the mix is of the old
         // one.
@@ -479,7 +463,7 @@ impl Control {
         // The chain runs when its packets leave, for the input meter, or
         // for the microphone test. A muted microphone is not suppressed,
         // measured or encoded.
-        let muted = !(may_send || view.monitoring || view.testing);
+        let muted = !(view.may_send || view.monitoring || view.testing);
         if self.told.muted != Some(muted) && self.tell(Command::SetMuted(muted)) {
             self.told.muted = Some(muted);
         }
@@ -630,6 +614,7 @@ impl Control {
                     // a worker fills only while a diagnostics view is on
                     // show.
                     diagnostics: Arc::clone(&self.inner.diagnostics),
+                    outlet: Arc::clone(&self.inner.io.outlet),
                     // Music is shared in stereo, and played so.
                     aux_channels: ChannelLayout::Stereo,
                     // The session stamps the track the server assigned;
@@ -699,7 +684,7 @@ impl Control {
     }
 
     fn stop(&mut self) {
-        self.log_dropouts(Instant::now(), true);
+        self.log_losses(Instant::now(), true);
         // Applied before anything else when the worker next runs.
         let _ = self.tell(Command::ClearTracks);
         let _ = self.tell(Command::SetLoopback(false));
@@ -1059,7 +1044,7 @@ impl Control {
         if now.saturating_duration_since(self.levels_at) >= LEVEL_INTERVAL {
             self.levels_at = now;
             self.publish_levels();
-            self.log_dropouts(now, false);
+            self.log_losses(now, false);
         }
 
         if now.saturating_duration_since(self.polled_at)
@@ -1071,42 +1056,10 @@ impl Control {
         }
     }
 
-    /// Says in the log that the speakers ran dry or the microphone
-    /// overran, at most every [`DROPOUT_LOG_INTERVAL`]; `flush` says what
-    /// is left at once, before the devices close.
-    fn log_dropouts(&mut self, now: Instant, flush: bool) {
-        let read = self.inner.diagnostics.dropouts();
-        self.playback_dropouts
-            .add(read.playback.since(&self.dropouts_seen.playback));
-        self.capture_dropouts
-            .add(read.capture.since(&self.dropouts_seen.capture));
-        self.dropouts_seen = read;
-        let speakers = if flush {
-            self.playback_dropouts.flush()
-        } else {
-            self.playback_dropouts.due(now)
-        };
-        if let Some(lost) = speakers {
-            tracing::warn!(
-                device = ?self.manager.device(Direction::Playback).map(|device| &device.name),
-                dropouts = lost.count,
-                lost_ms = lost.lost_ms(),
-                "the speakers ran dry: the audio worker did not keep up, heard as crackle"
-            );
-        }
-        let microphone = if flush {
-            self.capture_dropouts.flush()
-        } else {
-            self.capture_dropouts.due(now)
-        };
-        if let Some(lost) = microphone {
-            tracing::warn!(
-                device = ?self.manager.device(Direction::Capture).map(|device| &device.name),
-                overruns = lost.count,
-                lost_ms = lost.lost_ms(),
-                "the microphone overran: the audio worker did not keep up, sound was dropped"
-            );
-        }
+    fn log_losses(&mut self, now: Instant, flush: bool) {
+        let device = |direction| self.manager.device(direction).map(|device| &device.name);
+        self.losses
+            .write(&self.inner.diagnostics, device, now, flush);
     }
 
     fn publish_levels(&self) {

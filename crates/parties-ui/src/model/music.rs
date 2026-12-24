@@ -55,8 +55,6 @@ pub struct MusicHeard {
 impl MusicHeard {
     /// The loudest music can be made, in percent.
     pub const VOLUME_MAX: i32 = 200;
-    /// What one press of a volume button changes, in percent.
-    pub const VOLUME_STEP: i32 = 10;
 
     /// Music nobody has touched: as it was sent.
     pub const fn untouched(owner: UserId) -> Self {
@@ -66,33 +64,11 @@ impl MusicHeard {
             muted: false,
         }
     }
-
-    /// The volume one step down, or up.
-    #[must_use]
-    pub fn stepped(&self, up: bool) -> i32 {
-        let step = if up {
-            Self::VOLUME_STEP
-        } else {
-            -Self::VOLUME_STEP
-        };
-        (self.volume + step).clamp(0, Self::VOLUME_MAX)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_volume_moves_in_steps_and_stays_in_its_range() {
-        let mut heard = MusicHeard::untouched(UserId(7));
-        assert_eq!(heard.stepped(true), 110);
-        assert_eq!(heard.stepped(false), 90);
-        heard.volume = 195;
-        assert_eq!(heard.stepped(true), MusicHeard::VOLUME_MAX);
-        heard.volume = 5;
-        assert_eq!(heard.stepped(false), 0);
-    }
 
     #[test]
     fn what_is_chosen_is_something_the_menu_lists() {

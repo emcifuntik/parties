@@ -569,7 +569,7 @@ async fn the_cards_and_the_overlay_show_what_the_engine_measures() {
     assert_eq!(overlay.microphone.value("gate"), "closed");
     assert_eq!(overlay.microphone.value("sent"), "0 packets");
     assert!(number(overlay.voice.value("received")).is_some_and(|packets| packets > 50.0));
-    assert!(matches!(overlay.microphone.value("denoise"), "on" | "off"));
+    assert_ne!(overlay.microphone.value("denoise"), "off", "on, or why not");
     assert_eq!(overlay.streams.len(), 1);
     assert_eq!(overlay.streams[0].name, "Mila \u{b7} screen");
     assert!(!overlay.streams[0].own);

@@ -7,7 +7,7 @@ use super::super::effect::Effect;
 use super::super::project::reconnecting_session;
 use super::super::source::Sources;
 use super::super::view::ViewState;
-use super::connect;
+use super::{connect, rooms};
 
 /// Connects to a party again without waiting for the next try.
 pub fn retry(view: &mut ViewState, sources: &Sources, party: u64) -> Vec<Effect> {
@@ -27,25 +27,29 @@ pub fn cancel(view: &ViewState, sources: &Sources) -> Vec<Effect> {
         .unwrap_or_default()
 }
 
-/// What takes the user out of their voice room for sure. The room is the one
-/// the session with the microphone is in or comes back into, and not the one
-/// the server last told of: right after a reconnect the session has asked for
-/// its room and the server has not answered. A leave asked for then follows
-/// the join, and undoes it.
-pub fn room_given_up(sources: &Sources) -> Option<Effect> {
-    let (party, session) = sources.microphone_session()?;
+/// Leaves the voice room, and gives up its party with it when that one is
+/// lost. The engine hears of the "Leave" either way, and first: it also ends
+/// a way into a room of another party that the sources do not show yet.
+pub fn give_up_room(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
+    let mut effects = rooms::leave(view, sources);
+    effects.extend(lost_party_of_the_room(sources));
+    effects
+}
+
+/// Ends the tries to get back to the party of the voice room, when it is
+/// lost. A user on the way into a room of another party gives up that one,
+/// and leaves it as any room.
+fn lost_party_of_the_room(sources: &Sources) -> Option<Effect> {
+    let (_, session) = sources.microphone_session()?;
     session.data.voice.channel_id?;
-    let session_key = session.key;
-    match session.data.connection {
-        ConnectionState::Connected => Some(Effect::LeaveVoice {
-            session: session_key,
-            party,
-        }),
-        ConnectionState::Reconnecting { .. } => Some(Effect::Disconnect {
-            session: session_key,
-        }),
-        ConnectionState::Disconnected(_) => None,
-    }
+    let is_lost = matches!(
+        session.data.connection,
+        ConnectionState::Reconnecting { .. }
+    );
+    let goes_elsewhere = sources.on_the_way.is_some_and(|key| key != session.key);
+    (is_lost && !goes_elsewhere).then_some(Effect::Disconnect {
+        session: session.key,
+    })
 }
 
 #[cfg(test)]
@@ -104,18 +108,44 @@ mod tests {
             }]
         );
 
-        // Both are lost.
+        // Both are lost. The engine hears of the press before the party goes:
+        // it may know of a join elsewhere that the window does not yet.
         lose(&mut sources, 0);
         assert_eq!(
             give_up(&sources),
-            [Effect::Disconnect {
-                session: SessionKey(1)
-            }]
+            [
+                Effect::LeaveVoice {
+                    session: SessionKey(1),
+                    party: 1
+                },
+                Effect::Disconnect {
+                    session: SessionKey(1)
+                }
+            ]
         );
 
-        // In no room there is nothing to give up, lost or not.
+        // They are on the way into a room of the second party meanwhile: that
+        // one is given up, and the leave ends the first room as well.
+        sources.on_the_way = Some(SessionKey(2));
+        assert_eq!(
+            give_up(&sources),
+            [Effect::LeaveVoice {
+                session: SessionKey(1),
+                party: 1
+            }]
+        );
+        sources.on_the_way = None;
+
+        // In no room no party is given up, lost or not. The engine hears of
+        // the press, as of every "Leave", and has nothing to do for it.
         sources.microphone = None;
-        assert_eq!(give_up(&sources), []);
+        assert_eq!(
+            give_up(&sources),
+            [Effect::LeaveVoice {
+                session: SessionKey(2),
+                party: 2
+            }]
+        );
     }
 
     #[test]
@@ -133,8 +163,16 @@ mod tests {
             }]
         );
 
-        // The session has the microphone and wants no room.
+        // The session has the microphone, is lost and wants no room: it goes
+        // on trying to get back.
+        lose(&mut sources, 0);
         sources.sessions[0].data.voice.channel_id = None;
-        assert_eq!(route(&mut view, &sources, Command::GiveUpRoom, NOW), []);
+        assert_eq!(
+            route(&mut view, &sources, Command::GiveUpRoom, NOW),
+            [Effect::LeaveVoice {
+                session: SessionKey(1),
+                party: 1
+            }]
+        );
     }
 }

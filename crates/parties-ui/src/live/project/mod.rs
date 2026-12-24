@@ -24,9 +24,9 @@ pub(in crate::live) use self::admin::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
 };
 pub(in crate::live) use self::chat::{
-    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, download_of, mention_rows,
-    preview_candidate, preview_files, reply_draft, selected_channel, shown_reactions, shown_text,
-    why_not_sent,
+    EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, delivered_file, download_of,
+    is_picture, mention_rows, picture_beside, preview_candidate, preview_files, reply_draft,
+    selected_channel, shown_reactions, shown_text, why_not_sent,
 };
 use self::party::PartyView;
 pub(in crate::live) use self::video::{
@@ -43,8 +43,8 @@ use crate::model::{
     Access, AppSettings, AppSwitch, Avatar, ChannelId, Chat, Home, IdentityCard, InputMode,
     KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId,
     PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview,
-    RoomRef, SelfState, ShellState, StorageSettings, Streams, Switcher, UserId, VideoSettings,
-    View, VoiceSettings,
+    RoomRef, SelfState, ShellState, StorageSettings, Switcher, UserId, VideoSettings, View,
+    VoiceSettings,
 };
 use crate::theme::LightId;
 use crate::{l10n, msg};
@@ -452,29 +452,17 @@ fn no_chat() -> Chat {
 /// The user while no party is in front: the name of the profile.
 fn nobody(sources: &Sources) -> SelfState {
     let name = sources.client.settings.account.display_name.clone();
+    let picture = sources.client.picture.as_ref();
+    let avatar = Avatar::monogram(&name).with_picture(picture.map(|own| own.picture.clone()));
     SelfState {
-        user: UserId(0),
-        avatar: Avatar::monogram(&name).with_picture(
-            sources
-                .client
-                .picture
-                .as_ref()
-                .map(|own| own.picture.clone()),
-        ),
-        name,
         // What the user chose is what every party is told on connect.
         presence: if sources.client.settings.app.do_not_disturb {
             Presence::DoNotDisturb
         } else {
             Presence::Online
         },
-        room: None,
-        latency_ms: None,
-        muted: false,
-        deafened: false,
-        server_muted: false,
-        server_deafened: false,
-        streams: Streams::default(),
+        joining: sources.on_the_way.is_some(),
+        ..SelfState::new(UserId(0), name, avatar)
     }
 }
 

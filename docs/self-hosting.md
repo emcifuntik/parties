@@ -262,11 +262,12 @@ stream's bitrate in upload**:
 | Stream | 1 viewer | 5 viewers | 10 viewers |
 |---|---|---|---|
 | 4 Mbit/s | 4 Mbit/s | 20 Mbit/s | 40 Mbit/s |
-| 12 Mbit/s: the most `@everyone` may send on a new server | 12 Mbit/s | 60 Mbit/s | 120 Mbit/s |
-| 40 Mbit/s: the most of the role Streamer | 40 Mbit/s | 200 Mbit/s | 400 Mbit/s |
+| 8 Mbit/s: what a share starts with | 8 Mbit/s | 40 Mbit/s | 80 Mbit/s |
+| 40 Mbit/s: the most a member may send on a new server | 40 Mbit/s | 200 Mbit/s | 400 Mbit/s |
 
 Several streams add up. A home connection with 40 Mbit/s of upload carries
-one 12 Mbit/s stream to three people. When it is full, voice suffers too.
+one 8 Mbit/s stream to four people, with some room left. When it is full,
+voice suffers too.
 The download direction costs each stream once.
 
 If your upload is small, lower what members may send, in kbit/s. For one

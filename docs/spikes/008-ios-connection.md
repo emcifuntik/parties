@@ -11,7 +11,7 @@ application was away?
 |---|---|
 | Commit of Parties | `7ac5f54`, whose code is that of `b7a85fe` on `main` |
 | Rust toolchain | 1.97.1 |
-| Key crates | lurq 0.85.0 and wgpu-hal 31.0.1 as in [spike 007](007-ios-first-window.md), apple-native-keyring-store 1.0.2 (`protected`), quinn as in `Cargo.lock` |
+| Key crates | lurq 0.85.0 and wgpu-hal 31.0.1 as in [spike 016](016-ios-first-window.md), apple-native-keyring-store 1.0.2 (`protected`), quinn as in `Cargo.lock` |
 | Operating system | macOS 26.7.3, arm64; Xcode 27.2; simulator with iOS 27.0 (24A434) |
 | GPU, driver | The simulator's Metal device |
 | Devices (kind, not name) | A simulated iPhone 17, made for this and deleted after it |

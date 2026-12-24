@@ -1,6 +1,9 @@
 //! The engine: the sessions of a client and what they share
 //! (`docs/architecture/08-client-design.md` section 2).
 
+mod summary;
+mod voice;
+
 use core::net::SocketAddr;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use parties_identity::PublicKey;
 use parties_proto::bytes::Bytes;
 use parties_proto::v2::PictureFormat;
-use parties_store::{PartyAddress, PartyId, PictureType, Store};
+use parties_store::{PictureType, Store};
 use parties_transport::{ClientConfig, ClientEndpoint, EndpointError};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -31,10 +34,11 @@ use crate::request::{BulkRequest, Request};
 use crate::resolve::Resolver;
 use crate::session::pictures::OwnPicture;
 use crate::session::{SessionHandle, SessionReader};
-use crate::state::ConnectionState;
 use crate::video::VideoControl;
 use crate::video::service::VideoService;
-use crate::voice::microphone::Microphone;
+use crate::voice::microphone::{Microphone, Over};
+
+pub use self::summary::SessionSummary;
 
 /// The id of a session in its engine. It is local to this process and is
 /// not the id the server gives a connection
@@ -94,23 +98,6 @@ impl Default for EngineConfig {
     }
 }
 
-/// One session, as the list of sessions shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionSummary {
-    /// The id of the session.
-    pub id: SessionId,
-    /// The party's record in the client database, once there is one.
-    pub party: Option<PartyId>,
-    /// The identity key of the server.
-    pub server_key: PublicKey,
-    /// Where the server is reached.
-    pub address: PartyAddress,
-    /// The name of the server, as it last said. Untrusted text.
-    pub name: String,
-    /// Where the connection stands.
-    pub connection: ConnectionState,
-}
-
 /// What the engine knows across its sessions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EngineState {
@@ -123,6 +110,17 @@ pub struct EngineState {
     /// the session that had it leaves its room; see
     /// [`Engine::set_microphone_owner`].
     pub microphone: Option<SessionId>,
+    /// The session the user is on the way into a voice room of: they asked
+    /// for it last, and its server has not let them in yet. Until it has, or
+    /// has refused, no other session sends anything of the user.
+    pub on_the_way: Option<SessionId>,
+    /// The user muted themselves. The flag is the user's, not that of a
+    /// server: every session has the same.
+    pub muted: bool,
+    /// The user deafened themselves, for every session as well.
+    pub deafened: bool,
+    /// The rooms the user is not in any more, for the sessions that are.
+    pub(crate) over: Over,
 }
 
 impl EngineState {
@@ -338,17 +336,16 @@ impl Shared {
     /// Removes a session that ended. The microphone is free again when it
     /// had it, and what was set for the session's members is forgotten.
     pub(crate) fn unregister(&self, id: SessionId) {
-        let owner = {
+        {
             let mut registry = lock(&self.registry);
             registry.sessions.remove(&id);
             let mut microphone = lock(&self.microphone);
-            microphone.left(id);
-            microphone.owner()
-        };
+            microphone.ended(id);
+            self.publish_microphone(&microphone);
+        }
         self.state.send_modify(|state| {
             let state = Arc::make_mut(state);
             state.sessions.retain(|session| session.id != id);
-            state.microphone = owner;
         });
         self.audio.forget_session(id);
         self.video.forget_session(id);
@@ -368,48 +365,6 @@ impl Shared {
     /// The session that has the microphone.
     pub(crate) fn microphone_owner(&self) -> Option<SessionId> {
         self.state.borrow().microphone
-    }
-
-    fn publish_microphone(&self, owner: Option<SessionId>) {
-        self.state.send_if_modified(|state| {
-            if state.microphone == owner {
-                return false;
-            }
-            Arc::make_mut(state).microphone = owner;
-            true
-        });
-    }
-
-    /// A session is in a voice room now: it takes the microphone, and a
-    /// session on another server that was in a room leaves it.
-    pub(crate) fn voice_joined(&self, id: SessionId) {
-        let displaced = {
-            let mut microphone = lock(&self.microphone);
-            let displaced = microphone.joined(id);
-            self.publish_microphone(microphone.owner());
-            displaced
-        };
-        self.displace(displaced);
-    }
-
-    /// A session is in no voice room any more.
-    pub(crate) fn voice_left(&self, id: SessionId) {
-        let mut microphone = lock(&self.microphone);
-        microphone.left(id);
-        self.publish_microphone(microphone.owner());
-    }
-
-    /// Tells sessions that lost the microphone to leave their rooms. The
-    /// telling waits for room in each session's command queue, so it runs
-    /// as a task of its own.
-    fn displace(&self, sessions: Vec<SessionId>) {
-        for session in sessions {
-            if let Some(handle) = self.handle(session) {
-                self.runtime.spawn(async move {
-                    handle.yield_voice().await;
-                });
-            }
-        }
     }
 
     /// Brings the summary of a session up to date.
@@ -899,18 +854,14 @@ impl Engine {
     ///   one on hold. The user is in one voice room at a time: any other
     ///   session that is in a room leaves it.
     pub fn set_microphone_owner(&self, owner: Option<SessionId>) -> bool {
-        let displaced = {
-            // The registry lock keeps a session from ending in between.
-            let registry = lock(&self.shared.registry);
-            if owner.is_some_and(|id| !registry.sessions.contains_key(&id)) {
-                return false;
-            }
-            let mut microphone = lock(&self.shared.microphone);
-            let displaced = microphone.claim(owner);
-            self.shared.publish_microphone(microphone.owner());
-            displaced
-        };
-        self.shared.displace(displaced);
+        // The registry lock keeps a session from ending in between.
+        let registry = lock(&self.shared.registry);
+        if owner.is_some_and(|id| !registry.sessions.contains_key(&id)) {
+            return false;
+        }
+        let mut microphone = lock(&self.shared.microphone);
+        microphone.claim(owner);
+        self.shared.publish_microphone(&microphone);
         true
     }
 

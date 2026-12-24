@@ -454,7 +454,7 @@ pub(super) fn download(state: &mut ShellState, attachment: u64) {
     let Some(transfer) = file_mut(state, attachment) else {
         return;
     };
-    if matches!(transfer, Transfer::Idle | Transfer::Failed) {
+    if !matches!(transfer, Transfer::Running(_)) {
         *transfer = Transfer::Done;
         toast(state, ToastKind::Done, "Saved to Downloads");
     }

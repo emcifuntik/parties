@@ -296,13 +296,16 @@ Numeric limits answer "how much", where a bit can only answer "whether".
 
 | Limit | Unit | Default for `@everyone` | Default for Streamer |
 |---|---|---|---|
-| `max_video_bitrate` | kbit/s | 12 000 | 40 000 |
-| `max_video_height` | pixels | 1440 | 2160 |
+| `max_video_bitrate` | kbit/s | 40 000 | 40 000 |
+| `max_video_height` | pixels | 2160 | 2160 |
 | `max_video_fps` | frames/s | 60 | not set |
 | `max_aux_audio_bitrate` | kbit/s | 128 | not set |
 | `max_upload_size` | MiB | 50 | not set |
 | `daily_upload_quota` | MiB | 500 | not set |
 | `max_published_video_tracks` | count | 2 | not set |
+
+Streamer sets the video limits `@everyone` starts with. It changes nothing
+until a server lowers those of `@everyone`: then its members keep them.
 
 Whatever a role allows, the client sends no video track above 50 Mbit/s
 (`VIDEO_MAX_BITRATE`).
@@ -456,7 +459,7 @@ entry: actor, action, target, before and after values, optional reason.
 | Role | Position | Permissions |
 |---|---|---|
 | `@everyone` | 0 | `ViewChannel`, `CreateJoinCodes`, `ChangeNickname`, `SendMessages`, `ReadMessageHistory`, `AttachFiles`, `EmbedLinks`, `AddReactions`, `Connect`, `Speak`, `StreamScreen`, `StreamCamera`, `UseAuxAudio`, `RequestToSpeak` |
-| Streamer | 1 | None of its own; it raises the video limits (section 6) |
+| Streamer | 1 | None of its own; it keeps the video limits when those of `@everyone` are lowered (section 6) |
 | Moderator | 2 | Adds `KickMembers`, `TimeoutMembers`, `ManageNicknames`, `ManageMessages`, `PinMessages`, `MuteMembers`, `DeafenMembers`, `MoveMembers`, `DisconnectMembers`, `ViewAuditLog`, `ApproveMembers` |
 | Admin | 3 | `Administrator` |
 

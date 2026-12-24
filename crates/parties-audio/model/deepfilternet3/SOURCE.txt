@@ -1,0 +1,9 @@
+DeepFilterNet3, the network of the noise suppression (crates/parties-audio/src/deep_filter).
+
+From: https://github.com/Rikorose/DeepFilterNet, models/DeepFilterNet3_onnx.tar.gz
+Commit: 84d57ec2c08fe08e68a13fb32a58cd7092060a0f
+SHA-256 of the archive: c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616
+Copyright (c) 2021 Hendrik Schröter, under the MIT licence or the Apache licence 2.0, at the choice of whoever uses it.
+
+The three .onnx files and config.ini are those of the archive, unchanged. LICENSE-MIT and LICENSE-APACHE are those of the
+same project's crate deep_filter 0.2.5.

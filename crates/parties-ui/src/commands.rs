@@ -12,8 +12,9 @@ use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
         HotkeyAction, InputMode, KeyChord, KeyHome, ListField, MemberFilter, MentionQuery,
-        MessageId, OverrideState, PartyId, PartySettingsPage, Presence, RestoreMethod, RoleColor,
-        RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId, View,
+        MessageId, OverrideState, PartyId, PartySettingsPage, PictureStep, Presence, RestoreMethod,
+        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId,
+        View,
     },
     theme::LightId,
 };
@@ -77,6 +78,19 @@ pub enum Command {
     /// Show an image of a message where the message is, for a user who
     /// turned "Show images in chat" off. By the id of the attachment.
     ShowImage(u64),
+    /// Open the menu of a picture: of a message, or of the one in the
+    /// viewer. By the id of the attachment.
+    OpenPictureMenu(u64),
+    /// Look at a picture of a message at its full size. By the id of the
+    /// attachment.
+    OpenPicture(u64),
+    /// Close the viewer.
+    ClosePicture,
+    /// Look at the picture before or after the one in the viewer, of the
+    /// same message.
+    StepPicture(PictureStep),
+    /// Ask again for the full picture in the viewer that did not come.
+    RetryPicture,
     /// Show the images of a chat by themselves, or only the ones the user
     /// asks for ("Show images in chat" on the Appearance page).
     SetShowChatImages(bool),

@@ -12,6 +12,7 @@
 //! the view model changes.
 
 pub mod color;
+mod glass;
 pub mod lights;
 pub mod metrics;
 pub mod motion;

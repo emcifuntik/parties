@@ -386,9 +386,11 @@ impl<'a> PartyView<'a> {
             avatar: self.own_avatar(&name),
             name,
             presence: self.presence_of(own),
-            room: self
-                .own_room()
-                .map(|room| RoomRef::here(RoomId(room.id), &room.name, PartyId(self.party))),
+            room: self.own_room().map(|room| RoomRef {
+                unheard: data.voice.unheard,
+                ..RoomRef::here(RoomId(room.id), &room.name, PartyId(self.party))
+            }),
+            joining: self.sources.on_the_way.is_some(),
             latency_ms: data.latency_ms(),
             muted: data.voice.muted,
             deafened: data.voice.deafened,

@@ -4,6 +4,7 @@
 //! |---|---|
 //! | [`EFFECT_QUEUE_CAPACITY`] | The command that would add one more effect shows the notice "Too much is going on" and its effects are dropped |
 //! | [`MAX_EFFECTS_IN_FLIGHT`] | The next effect waits in the queue until one finishes |
+//! | [`MAX_VOICE_EFFECTS_IN_FLIGHT`] | The same for the mute, the deafen and the voice room of the user, and for a party that is given up, which have a queue and places of their own: nothing else keeps them waiting |
 //! | [`MAX_DEFERRED_COMMANDS`] | A command sent from inside another command's turn beyond this is dropped |
 //! | [`TOAST_LIFETIME`] | The notice leaves |
 //! | [`MICROPHONE_AWAY_AFTER`] | A microphone that alone is off is said to be; not a bound of anything that grows |
@@ -35,6 +36,9 @@
 //! | [`PREVIEW_BOX`], [`MAX_PREVIEW_PICTURE_BYTES`] | The copy of an image that is kept for its message is no larger than this in pixels and in bytes, whatever the file was |
 //! | [`MAX_HELD_PREVIEWS`], [`PREVIEW_PICTURES_BYTES`] | The copies that were on show longest ago are dropped; they are made again from the file the engine holds, or fetched again |
 //! | [`PREVIEW_ASK_INTERVAL`] | A file the engine could not fetch is not asked for again sooner |
+//! | [`FULL_PICTURE_POLL`] | How often the viewer is told how far its picture is; not a bound of anything that grows |
+//! | [`MAX_FULL_PICTURE_BYTES`] | A larger picture is shown in the viewer from a copy at half its size, or at half of that; saving gives the file as it is |
+//! | [`SMALLEST_FULL_SIDE`] | The picture in the viewer is kept in halves of its size down to this; one that is drawn smaller is drawn from the last of them |
 //! | [`MAX_KEPT_DRAFTS`] | What was being written is kept for this many chats that were left; one more drops the one left longest ago |
 //! | [`MAX_REVEALED_IMAGES`] | With "Show images in chat" off, the images the user asked to see are remembered up to this many; one more makes the one asked for longest ago a file card again |
 //! | [`MAX_UPLOAD_PICTURES`] | The images attached to the message being written have a small copy in their chip up to this many; one more keeps the sign of an image |
@@ -53,6 +57,11 @@ pub const EFFECT_QUEUE_CAPACITY: usize = 64;
 /// How many effects run at once: requests that wait for an answer, connects,
 /// writes to the client database.
 pub const MAX_EFFECTS_IN_FLIGHT: usize = 16;
+
+/// How many presses of mute, deafen, "Leave" and a voice room run at once:
+/// each has reached the session when it takes its place, and holds it until
+/// it is answered.
+pub const MAX_VOICE_EFFECTS_IN_FLIGHT: usize = 64;
 
 /// How many commands a turn keeps for after itself when a command arrives
 /// while it is still applying its state.
@@ -230,7 +239,10 @@ pub const MAX_PREVIEW_SIDE: u32 = 8192;
 
 /// The most memory decoding one image may take: a photograph of 32
 /// megapixels in three bytes a pixel, with room for the decoder's own
-/// buffers. One image is decoded at a time.
+/// buffers. It bounds the pixels as the file has them, and what the
+/// decoder takes besides them, each. Three tasks decode, each one image at
+/// a time and next to the others: for the messages, for the viewer, and for
+/// the files being attached.
 pub const MAX_PREVIEW_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// The size in pixels of the copy that is kept of an image: twice the
@@ -253,6 +265,21 @@ pub const PREVIEW_PICTURES_BYTES: usize = MAX_HELD_PREVIEWS * MAX_PREVIEW_PICTUR
 /// that was not to be had. The engine says when a fetch ends; this is for
 /// the one it could not make.
 pub const PREVIEW_ASK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How often the driver looks how much of the full picture of the viewer
+/// has arrived.
+pub const FULL_PICTURE_POLL: Duration = Duration::from_millis(100);
+
+/// The most memory the picture in the viewer takes once it is made: four
+/// bytes a pixel, whatever its file took, and its copies at half the size,
+/// at half of that and so on with it. That is a photograph of 25 megapixels.
+/// A larger one is kept at half its size, or at half of that, until it fits.
+pub const MAX_FULL_PICTURE_BYTES: u64 = 128 * 1024 * 1024;
+
+/// The longer side of the smallest copy that is kept of the full picture in
+/// the viewer. The smallest window has more room for a picture than this,
+/// so a smaller one would never be drawn.
+pub const SMALLEST_FULL_SIDE: u32 = 256;
 
 /// How many images the user asked to see are remembered while "Show images
 /// in chat" is off: as many as a chat shows pictures of. They are kept

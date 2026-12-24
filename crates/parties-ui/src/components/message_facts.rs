@@ -28,9 +28,21 @@ pub(crate) const fn file_icon(kind: FileKind) -> Icon {
     }
 }
 
+/// What stands beside the name of a file: its size, and what became of
+/// saving it to this device.
+pub(crate) fn file_detail(size: &str, download: Transfer) -> String {
+    let with = |more: &str| format!("{size} \u{b7} {more}");
+    match download {
+        Transfer::Idle => size.to_owned(),
+        Transfer::Running(percent) => with(&msg::common_percent(percent)),
+        Transfer::Done => with(msg::chat_file_here()),
+        Transfer::Failed => with(msg::chat_file_not_saved()),
+    }
+}
+
 /// How far saving a file of a message to this device got.
 pub(crate) struct Saving {
-    /// The size of the file and what became of it.
+    /// [`file_detail`].
     pub(crate) detail: String,
     /// What a press does. `None` once the file is here: nothing is left to
     /// press.
@@ -41,19 +53,11 @@ pub(crate) struct Saving {
 
 impl Saving {
     pub(crate) fn of(id: u64, (name, size): (&str, &str), download: Transfer) -> Self {
-        let with = |more: &str| format!("{size} \u{b7} {more}");
-        let (detail, press) = match download {
-            Transfer::Idle => (size.to_owned(), Some(Command::DownloadAttachment(id))),
+        let press = match download {
+            Transfer::Idle | Transfer::Failed => Some(Command::DownloadAttachment(id)),
             // A press stops it.
-            Transfer::Running(percent) => (
-                with(&msg::common_percent(percent)),
-                Some(Command::CancelDownload(id)),
-            ),
-            Transfer::Done => (with(msg::chat_file_here()), None),
-            Transfer::Failed => (
-                with(msg::chat_file_not_saved()),
-                Some(Command::DownloadAttachment(id)),
-            ),
+            Transfer::Running(_) => Some(Command::CancelDownload(id)),
+            Transfer::Done => None,
         };
         let called = if matches!(download, Transfer::Running(_)) {
             msg::control_stop_download(name)
@@ -61,7 +65,7 @@ impl Saving {
             msg::control_download(name)
         };
         Self {
-            detail,
+            detail: file_detail(size, download),
             press,
             called,
         }

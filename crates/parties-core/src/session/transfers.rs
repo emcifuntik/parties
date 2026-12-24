@@ -23,11 +23,11 @@ use parties_proto::text;
 use parties_proto::v2::{self, client_frame::Body};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
-use tokio::time::Instant;
 
 pub(super) use self::output::WorkerOutput;
 use super::inline::file_streams;
-use super::task::{Answer, Live, SessionTask};
+use super::task::SessionTask;
+use super::wire::{Answer, Live};
 use crate::limits::{
     MAX_ACTIVE_DOWNLOADS, MAX_ACTIVE_UPLOADS, MAX_FINISHED_DOWNLOADS, MAX_QUEUED_DOWNLOADS,
     MAX_UPLOADS,
@@ -40,6 +40,7 @@ use crate::transfer::{
 };
 
 mod announce;
+mod attempt;
 mod output;
 
 /// Where the answer to a command of the transfers goes.
@@ -561,7 +562,6 @@ impl SessionTask {
                 });
             }
         }
-        let takes_announcements = self.chat.takes_announcements(Instant::now());
         let ids: Vec<TransferId> = self.transfers.rows.keys().copied().collect();
         for id in ids {
             let (uploads, downloads) = self.transfers.running();
@@ -592,7 +592,6 @@ impl SessionTask {
                                     max,
                                 }))
                             }
-                            _ if !takes_announcements => None,
                             _ => Some(Start::Announce {
                                 request: v2::BeginUpload {
                                     channel_id: upload.channel_id,
@@ -822,20 +821,6 @@ impl SessionTask {
         }
     }
 
-    /// The entry a report is about, when the report is of the step that
-    /// is under way. A transfer that was cancelled meanwhile goes now.
-    fn transfer_current(&mut self, id: TransferId, attempt: u64) -> Option<&mut Entry> {
-        let entry = self.transfers.rows.get(&id)?;
-        if entry.attempt != attempt {
-            return None;
-        }
-        if entry.removing {
-            self.transfer_drop(id);
-            return None;
-        }
-        self.transfers.rows.get_mut(&id)
-    }
-
     /// Publishes how far the transfers that move are.
     pub(super) fn transfer_progress(&mut self) {
         let moving: Vec<TransferId> = self
@@ -885,14 +870,11 @@ impl SessionTask {
     /// drafts go with it, and a download that did not end says so.
     pub(super) fn transfers_shutdown(&mut self) {
         self.transfers.workers.abort_all();
+        self.inline_shutdown();
         self.transfers.connected = false;
         let ids: Vec<TransferId> = self.transfers.rows.keys().copied().collect();
         for id in ids {
-            let over = self
-                .transfers
-                .rows
-                .get(&id)
-                .is_none_or(|entry| entry.is_over());
+            let over = self.transfers.rows.get(&id).is_none_or(Entry::is_over);
             if !over {
                 self.transfer_fail(id, TransferError::Disconnected);
             }

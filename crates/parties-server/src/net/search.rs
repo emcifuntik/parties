@@ -219,23 +219,24 @@ mod tests {
     fn a_member_has_a_budget_and_a_number_of_searches_under_way() {
         let mut members = Members::default();
         let (ada, bob) = (UserId(1), UserId(2));
+        let refused = Err(retry_after_ms());
         for _ in 0..MAX_SEARCHES_PER_MEMBER {
             assert_eq!(members.begin(ada, 0), Ok(()));
         }
-        assert_eq!(members.begin(ada, 0), Err(1000));
+        assert_eq!(members.begin(ada, 0), refused);
         assert_eq!(members.begin(bob, 0), Ok(()));
         // The budget is there again, but nothing has ended.
         let later = 60_000_000;
-        assert_eq!(members.begin(ada, later), Err(1000));
+        assert_eq!(members.begin(ada, later), refused);
         members.end(ada);
         assert_eq!(members.begin(ada, later), Ok(()));
         // Ended at once, a search is still charged.
-        for _ in 0..MAX_SEARCHES_PER_MEMBER {
+        for _ in 1..RATE_SEARCH.burst {
             members.end(ada);
+            assert_eq!(members.begin(ada, later), Ok(()));
         }
-        assert_eq!(members.begin(ada, later), Ok(()));
         members.end(ada);
-        assert_eq!(members.begin(ada, later), Err(1000));
+        assert_eq!(members.begin(ada, later), refused);
     }
 
     #[test]

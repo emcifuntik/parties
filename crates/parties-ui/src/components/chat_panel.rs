@@ -22,6 +22,7 @@ use super::{
     icon::{Icon, icon},
     icon_button, menu_above, menu_below,
     message_list::{listed, message_list, message_menu, typing_line},
+    picture_menu::{chat_picture_menu, picture_popup},
     surface::{FILL, surfaced},
     tokens,
 };
@@ -92,7 +93,7 @@ impl Component for ChatPanel {
                 &tokens,
                 &model,
                 &chat,
-                (&self.scroll, &self.menu),
+                (&self.scroll, &self.menu, &model.picture_origin()),
                 &self.arrivals.opened_with(chat.channel, || listed(&chat)),
                 match emoji {
                     Some(EmojiTarget::Reaction(message)) => Some(message),
@@ -115,6 +116,16 @@ impl Component for ChatPanel {
                 .placement(Placement::BottomStart)
                 .offset(48.0, 4.0),
             );
+        }
+        // The menu of a picture; the one in the viewer is the viewer's.
+        if let Some(menu) = model
+            .picture_menu()
+            .filter(|_| !model.picture_viewer_open())
+            .and_then(|id| chat.picture(id))
+            .map(|picture| chat_picture_menu(&tokens, &model, picture.id(), picture.download()))
+        {
+            let (_, origin) = model.picture_origin();
+            column = column.child(picture_popup(ctx, &tokens, &model, origin, menu));
         }
         // The emoji picker: above the emoji button of the composer for
         // the message being written, under the message for a reaction.

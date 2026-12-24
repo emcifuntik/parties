@@ -34,6 +34,8 @@ pub enum Popup {
     List,
     /// The menu of a message of the chat.
     MessageMenu,
+    /// The menu of a picture, of a message or in the viewer.
+    PictureMenu,
     /// The menu of a member on the Members page of a party's settings.
     MemberMenu,
     /// The Stream menu above the voice block.
@@ -72,6 +74,8 @@ pub enum Layer {
     /// The list of names of the composer, while a mention is written.
     Mentions,
     Dialog(Dialog),
+    /// A picture of a message at its full size, over the whole view.
+    PictureViewer,
     /// The field that renames the user in the party in view.
     Rename,
     /// The Hotkeys page waits for the keys of a shortcut.
@@ -126,6 +130,11 @@ impl ShellState {
             && self.party_settings.is_none()
     }
 
+    /// Whether the middle panel of the party shows its chat.
+    pub(crate) fn on_chat(&self) -> bool {
+        self.on_party() && self.center == CenterView::Chat
+    }
+
     /// The dialog of features, while it is open.
     pub fn features(&self) -> Option<&FeatureList> {
         self.app.updates.as_ref()?.features.as_ref()
@@ -169,6 +178,9 @@ impl ShellState {
         if self.chat.menu.is_some() {
             layers.push(Layer::Popup(Popup::MessageMenu));
         }
+        if self.chat.picture_menu.is_some() {
+            layers.push(Layer::Popup(Popup::PictureMenu));
+        }
         if self.party_admin.members.menu.is_some() {
             layers.push(Layer::Popup(Popup::MemberMenu));
         }
@@ -190,10 +202,11 @@ impl ShellState {
             layers.push(Layer::Dialog(dialog));
         }
         let on_party = self.on_party();
-        let on_chat = on_party && self.center == CenterView::Chat;
+        let on_chat = self.on_chat();
         // The list of names belongs to the composer, which a dialog
-        // covers.
+        // covers, and the viewer of a picture.
         if on_chat
+            && self.chat.viewer.is_none()
             && self
                 .mention
                 .as_ref()
@@ -206,6 +219,9 @@ impl ShellState {
                 .iter()
                 .position(|layer| !matches!(layer, Layer::Popup(_)));
             layers.insert(at.unwrap_or(layers.len()), Layer::Mentions);
+        }
+        if on_chat && self.chat.viewer.is_some() {
+            layers.push(Layer::PictureViewer);
         }
         if on_party && self.renaming.is_some() {
             layers.push(Layer::Rename);
@@ -252,6 +268,7 @@ impl ShellState {
             Layer::Popup(popup) => WayOut::Popup(popup),
             Layer::Mentions => WayOut::Command(Command::CloseMentions),
             Layer::Dialog(dialog) => self.dialog_way_out(dialog),
+            Layer::PictureViewer => WayOut::Command(Command::ClosePicture),
             Layer::Rename => WayOut::Command(Command::CancelRename),
             Layer::HotkeyCapture => WayOut::Command(Command::CancelHotkeyCapture),
             // Not the command of its row: sent twice, that opens it again.

@@ -18,7 +18,8 @@ use super::{
     icon::Icon,
     list_popup::opens_list,
     settings::{card, switch},
-    settings_voice::{device_field, icon_text_button, slider},
+    settings_voice::{device_field, icon_text_button},
+    slider::slider,
     split,
     surface::FILL,
     updates_card::updates_card,
@@ -30,7 +31,7 @@ use crate::{
     theme::{
         TextRole, Tokens,
         metrics::PANEL_GAP,
-        typography::{paragraph, text},
+        typography::{figures, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -56,7 +57,6 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel, features: Element) 
     let app = model.app();
     let mut first = Column::new()
         .spacing(PANEL_GAP)
-        .overflow_visible()
         .child(notifications(tokens, model, &app));
     // Only a program with more than one language has a choice to offer.
     if let Some(language) = &app.language {
@@ -77,24 +77,17 @@ pub(crate) fn app_cards(tokens: &Tokens, model: &ShellModel, features: Element) 
     if let Some(has) = &app.updates {
         first = first.child(updates_card(tokens, model, &app.version, has, features));
     }
-    // lurq clips a container's children to it; the shadow of a card reaches
-    // past the column the card stands in.
-    Column::new()
-        .id("settings-app")
-        .width(FILL)
-        .overflow_visible()
-        .child(split(
-            tokens,
-            PANEL_GAP,
-            [
-                first,
-                Column::new()
-                    .spacing(PANEL_GAP)
-                    .overflow_visible()
-                    .child(start_up(tokens, model, &app))
-                    .child(diagnostics(tokens, model, &app)),
-            ],
-        ))
+    Column::new().id("settings-app").width(FILL).child(split(
+        tokens,
+        PANEL_GAP,
+        [
+            first,
+            Column::new()
+                .spacing(PANEL_GAP)
+                .child(start_up(tokens, model, &app))
+                .child(diagnostics(tokens, model, &app)),
+        ],
+    ))
 }
 
 /// A card that is a list of settings with a hairline between them.
@@ -213,11 +206,11 @@ fn list_setting(
 pub(crate) const SOUND_VOLUME_RANGE: (i32, i32) = (0, 200);
 
 fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
-    let volume = text(
+    let volume = figures(text(
         TextRole::Caption,
         tokens.text_muted,
         &msg::common_percent(app.sound_volume),
-    )
+    ))
     .id("app-sound-volume-value");
     let slider = Row::new()
         .width(LIST_WIDTH)
