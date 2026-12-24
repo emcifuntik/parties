@@ -263,6 +263,49 @@ fn another_shortcut_has_its_side_button_only_with_its_own_modifiers() {
 }
 
 #[test]
+fn a_shortcut_with_modifiers_is_one_over_whatever_is_open_too() {
+    type Opening = (&'static str, fn(&mut Harness));
+    let openings: [Opening; 6] = [
+        ("stream-menu", |shell| shell.click("stream-button")),
+        ("channel-menu", |shell| shell.right_click("channel-2")),
+        ("emoji-picker", |shell| shell.click("composer-emoji")),
+        ("chat-drawer", |shell| shell.click("chat-pinned")),
+        ("profile-card", |shell| shell.click("member-3")),
+        ("join-dialog", |shell| {
+            shell.model.dispatch(Command::JoinWithCode);
+            shell.pass();
+        }),
+    ];
+    for (over, open) in openings {
+        let mut shell = on_off_topic();
+        let mut state = state(&shell);
+        let chord = KeyChord::new([KeyName::Ctrl, KeyName::Mouse(4)]);
+        state.hotkeys.set(HotkeyAction::ToggleMute, Some(chord));
+        shell.model.apply(state);
+        shell.pass();
+        let here = place(&shell);
+        open(&mut shell);
+        assert!(shell.exists(over), "{over} opens");
+        let (x, y, width, height) = shell.bounds(over);
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        shell.tree.mouse_move(x, y);
+        shell
+            .tree
+            .mouse_down_with_modifiers(x, y, BACK, false, true, false);
+        shell
+            .tree
+            .mouse_up_with_modifiers(x, y, BACK, false, true, false);
+        shell.pass();
+        assert!(shell.exists(over), "{over} stays");
+        assert_eq!(place(&shell), here, "{over}");
+        // Without its modifiers the button closes it, and stays.
+        shell.press(over, 0.5, BACK);
+        assert!(!shell.exists(over), "{over} closes");
+        assert_eq!(place(&shell), here, "{over}");
+    }
+}
+
+#[test]
 fn a_side_button_that_is_given_to_a_shortcut_does_not_leave_the_page() {
     let mut shell = Harness::with(by_voice(fixtures::glass_home(&Pictures::none())));
     shell

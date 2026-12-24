@@ -223,7 +223,7 @@
 1730 0 crates/parties-ui/src/live/project/tests.rs
 1000 0 crates/parties-ui/src/live/project/video.rs
 753 0 crates/parties-ui/src/live/route/admin.rs
-2546 0 crates/parties-ui/src/live/route/chat_tests.rs
+2536 0 crates/parties-ui/src/live/route/chat_tests.rs
 885 0 crates/parties-ui/src/live/route/chat.rs
 832 0 crates/parties-ui/src/live/route/devices_tests.rs
 887 0 crates/parties-ui/src/live/route/key_tests.rs

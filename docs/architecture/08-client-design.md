@@ -3326,8 +3326,8 @@ has four parts, three of them pure:
   the menu there, and a press inside the menu or the card stays inside. A
   dialog over a scrim stays modal: a press beside it does not reach what is
   under the scrim, and leaves the dialog, or with a menu open only the menu,
-  as Escape does. The picker of emoji, a list of a field, the menus of the
-  camera and of the music and the card of a member are menus here.
+  as Escape does. The picker of emoji, a list of a field, the card of a member
+  and the lists of the chat's header (pins, search) are menus here.
 - **Back and forward** (`model::history`). The window remembers up to 50
   places the user was on: Home, a page of Settings, and in a party its chat
   with the channel, the voice room, the stream that is watched, or a page of

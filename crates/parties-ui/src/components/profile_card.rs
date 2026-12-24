@@ -288,6 +288,7 @@ impl Component for ProfileCardLayer {
                     // A press inside the card is not a press outside it.
                     .on_mouse_down(move |event: MouseEvent| {
                         inside.pressed(&event);
+                        inside.note_side_button(&event);
                         event.stop_propagation();
                     })
                     .on_click(|event: MouseEvent| event.stop_propagation()),

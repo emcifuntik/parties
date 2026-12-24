@@ -38,6 +38,8 @@ fn openings() -> Vec<Opening> {
             shell.model.open_reaction_picker(fixtures::MESSAGE_SARA);
             shell.pass();
         }),
+        ("pinned", |shell| shell.click("chat-pinned")),
+        ("search", |shell| shell.click("chat-search")),
         ("card", |shell| shell.click("member-3")),
         ("card by right", |shell| {
             shell.right_click("room-1-member-2")
@@ -128,6 +130,58 @@ fn a_press_on_the_message_a_menu_belongs_to_closes_the_menu() {
 }
 
 #[test]
+fn a_press_on_the_message_a_reaction_belongs_to_closes_the_picker() {
+    let mut shell = Harness::new();
+    shell.model.open_reaction_picker(fixtures::MESSAGE_SARA);
+    shell.pass();
+    assert!(shell.model.emoji_target().is_some());
+    let message = format!("message-{}", fixtures::MESSAGE_SARA.0);
+    shell.press(&message, 0.9, MouseButton::Left);
+    assert_eq!(shell.model.emoji_target(), None);
+}
+
+#[test]
+fn a_press_beside_a_list_of_the_chat_does_what_it_is_on() {
+    for list in ["chat-pinned", "chat-search"] {
+        let with_list = || {
+            let mut shell = Harness::new();
+            shell.click(list);
+            assert!(state(&shell).chat.drawer.is_some(), "{list}");
+            shell
+        };
+        let mut shell = with_list();
+        shell.click("composer-emoji");
+        assert!(shell.model.emoji_target().is_some(), "{list}");
+        assert!(state(&shell).chat.drawer.is_none(), "{list}");
+
+        let mut shell = with_list();
+        shell.click("member-3");
+        assert!(state(&shell).profile_card.is_some(), "{list}");
+        assert!(state(&shell).chat.drawer.is_none(), "{list}");
+    }
+}
+
+#[test]
+fn a_press_inside_a_list_of_the_chat_stays_there() {
+    let mut shell = Harness::new();
+    shell.click("chat-pinned");
+    for button in [MouseButton::Left, MouseButton::Right] {
+        shell.press("chat-drawer-title", 0.5, button);
+        assert!(shell.exists("chat-drawer"), "{button:?}");
+    }
+    shell.click("chat-search");
+    shell.click("chat-search-input");
+    assert!(shell.exists("chat-search-input"));
+    assert_eq!(shell.focused().as_deref(), Some("chat-search-input"));
+    // Beside the field, in the space around it.
+    shell.press("chat-drawer", 0.01, MouseButton::Left);
+    assert!(shell.exists("chat-search-input"));
+    // What was inside is over: the next press beside it closes it.
+    shell.press("message-4", 0.1, MouseButton::Left);
+    assert!(!shell.exists("chat-drawer"));
+}
+
+#[test]
 fn a_press_on_the_channel_a_menu_belongs_to_closes_the_menu_and_opens_the_channel() {
     let mut shell = Harness::new();
     shell.right_click("channel-3");
@@ -168,6 +222,12 @@ fn what_its_own_button_opens_it_closes_again_with_one_press() {
     assert!(shell.model.emoji_target().is_some());
     shell.click("composer-emoji");
     assert_eq!(shell.model.emoji_target(), None);
+    for list in ["chat-pinned", "chat-search"] {
+        shell.click(list);
+        assert!(state(&shell).chat.drawer.is_some(), "{list}");
+        shell.click(list);
+        assert!(state(&shell).chat.drawer.is_none(), "{list}");
+    }
 
     let mut shell = Harness::settings(SettingsPage::VoiceAndAudio);
     shell.click("voice-input-device");
@@ -315,6 +375,18 @@ fn a_press_on_the_scrim_closes_a_list_before_the_dialog() {
     assert!(state(&shell).share.is_some(), "the dialog stays");
     on_scrim(&mut shell);
     assert!(state(&shell).share.is_none(), "with nothing open it leaves");
+}
+
+#[test]
+fn a_right_press_in_a_dialog_closes_a_list_and_no_more() {
+    for place in ["share-codec", "share-cancel"] {
+        let mut shell = Harness::with(fixtures::glass_share(&Pictures::none()));
+        shell.click("share-resolution");
+        assert!(state(&shell).open_list.is_some());
+        shell.right_click(place);
+        assert_eq!(state(&shell).open_list, None, "{place}");
+        assert!(state(&shell).share.is_some(), "{place}");
+    }
 }
 
 #[test]

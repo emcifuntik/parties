@@ -113,18 +113,6 @@ fn reaction(emoji: &str, count: u32, me: bool) -> ChatReaction {
     }
 }
 
-fn read_marker(sources: &mut Sources, read: u64, newest: u64) {
-    data(sources).read_states = table(
-        vec![v2::ReadState {
-            channel_id: GENERAL,
-            last_read_id: read,
-            last_message_id: newest,
-            mention_count: 0,
-        }],
-        |marker| marker.channel_id,
-    );
-}
-
 /// What the composer held when it wrote `text` and mentioned nobody.
 fn written_as(text: &str) -> Draft {
     Draft {
@@ -468,6 +456,8 @@ fn the_drafts_kept_are_bounded() {
     view.enter_chat(ChatKey { channel: 1, ..KEY });
     assert_eq!(view.draft, "draft 1");
 }
+
+// --- Writing ---
 
 #[test]
 fn the_draft_goes_out_as_a_message_an_answer_or_an_edit() {

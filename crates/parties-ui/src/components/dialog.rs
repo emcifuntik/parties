@@ -297,7 +297,7 @@ fn layer(
     (id, size, high): (&'static str, (f32, f32), Height),
     content: impl Into<Element>,
 ) -> Stack {
-    let (beside, pressed, scrim) = (model.clone(), model.clone(), model.clone());
+    let (beside, inside, scrim) = (model.clone(), model.clone(), model.clone());
     let room = room(window);
     let (width, height) = (size.0.min(room.0), size.1.min(room.1));
     let scrolls = height < size.1 || width < size.0;
@@ -348,13 +348,15 @@ fn layer(
         .entering(motion, Enter::Layer)
         .leaving(motion, Exit::Layer)
         .keeps_leaving()
-        .on_mouse_down(move |event: MouseEvent| pressed.press_in_dialog(&event))
         .child(
             Rect::new(FILL, FILL)
                 .id("dialog-scrim")
                 .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
                 .background(tokens.scrim)
-                .on_mouse_down(move |_: MouseEvent| scrim.press_on_scrim())
+                .on_mouse_down(move |event: MouseEvent| {
+                    scrim.press_on_scrim();
+                    scrim.press_in_dialog(&event);
+                })
                 .on_click(move |event: MouseEvent| {
                     event.stop_propagation();
                     if beside.scrim_leaves() {
@@ -366,6 +368,7 @@ fn layer(
             panel
                 .entering(motion, Enter::Dialog)
                 .leaving(motion, Exit::Dialog)
+                .on_mouse_down(move |event: MouseEvent| inside.press_in_dialog(&event))
                 // A press inside the dialog is not a press on the scrim.
                 .on_click(|event: MouseEvent| event.stop_propagation()),
         )

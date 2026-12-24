@@ -24,6 +24,18 @@ fn end_in_view(view: &mut ViewState, sources: &Sources, in_view: bool) -> Vec<Ef
     chat_upkeep(view, sources)
 }
 
+fn read_marker(sources: &mut Sources, read: u64, newest: u64) {
+    data(sources).read_states = table(
+        vec![v2::ReadState {
+            channel_id: GENERAL,
+            last_read_id: read,
+            last_message_id: newest,
+            mention_count: 0,
+        }],
+        |marker| marker.channel_id,
+    );
+}
+
 /// The messages 1 to `newest` of somebody else in #general, `read` of them
 /// read.
 fn came(sources: &mut Sources, newest: u64, read: u64) {
@@ -269,5 +281,3 @@ fn a_channel_that_was_never_read_has_no_rule() {
             .contains(&ChatItem::NewMessages)
     );
 }
-
-// --- Writing ---
