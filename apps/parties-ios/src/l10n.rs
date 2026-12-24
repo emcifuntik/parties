@@ -1,11 +1,13 @@
-//! What this client alone says in its window, from the messages in
+//! What this client alone says, in its window and in the sheets over it, from the messages in
 //! `l10n/<language>/ios.ftl`: how they work is in
 //! `docs/architecture/16-translation.md`. What iOS says for it, when it asks
 //! for a permission, is in `ios-permissions.ftl` beside it: `bundle.sh` puts
 //! that into the bundle.
 
+use crate::question::Source;
+
 /// A function per message.
-mod msg {
+pub(crate) mod msg {
     include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 }
 
@@ -13,6 +15,21 @@ mod msg {
 #[must_use]
 pub fn start_failed() -> &'static str {
     msg::start_failed()
+}
+
+/// Where the photos and files are that the user chooses from: a button.
+#[must_use]
+pub fn source(source: Source) -> &'static str {
+    match source {
+        Source::Library => msg::files_library(),
+        Source::Files => msg::files_app(),
+    }
+}
+
+/// The button beside those, with which they choose nothing.
+#[must_use]
+pub fn no_source() -> &'static str {
+    msg::files_cancel()
 }
 
 #[cfg(test)]

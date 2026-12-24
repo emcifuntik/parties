@@ -47,8 +47,6 @@ parties-l10n = { path = "../../crates/parties-l10n" }
 # What the clients for phones share: the client put together, and what follows
 # it for the phone.
 parties-phone = { path = "../../crates/parties-phone" }
-# What the shells of all clients share: the names of files.
-parties-shell = { path = "../../crates/parties-shell" }
 # The keystore of the system.
 parties-store = { path = "../../crates/parties-store" }
 # What the engine decodes with: the phone first, the processor after it.

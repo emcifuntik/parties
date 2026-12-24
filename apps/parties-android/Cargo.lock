@@ -2572,7 +2572,6 @@ dependencies = [
  "parties-l10n-build",
  "parties-phone",
  "parties-server",
- "parties-shell",
  "parties-store",
  "parties-transport",
  "parties-ui",

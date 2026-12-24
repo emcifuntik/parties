@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 
 use chat::{in_a_chat, messages, soon};
 use common::{server, shows, tempdir};
-use parties_android::choices::Choices;
 use parties_android::copies::{NotCopied, Provider, RESERVE};
-use parties_android::downloads::Folder;
-use parties_android::files::{Access, Files, FilesOfPhone, Wanted};
+use parties_android::files::{Access, Files, FilesOfPhone, Folder};
+use parties_phone::choices::Choices;
 use parties_phone::client::{Client, Services};
+use parties_phone::files::Wanted;
 use parties_ui::Command;
 use parties_ui::model::{Attachment, Chat, Transfer};
 use tokio::runtime::Runtime;

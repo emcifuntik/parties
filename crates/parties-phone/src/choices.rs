@@ -7,34 +7,36 @@
 
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-/// What the user chose: the addresses of the files, none if they chose none;
-/// `None` when the system could not ask them.
-pub type Answer = Option<Vec<String>>;
+/// What the user chose: the addresses of the files, none if they chose none,
+/// or what an application makes of a choice instead; `None` when the system
+/// could not ask them.
+pub type Answer<T = Vec<String>> = Option<T>;
 
 /// The question on the screen.
 #[derive(Debug)]
-struct Open {
+struct Open<T> {
     number: i32,
-    answer: Option<Answer>,
+    answer: Option<Answer<T>>,
 }
 
 #[derive(Debug)]
-struct State {
-    open: Option<Open>,
+struct State<T> {
+    open: Option<Open<T>>,
     /// The number of the last question. An answer names its own, so one that
-    /// belongs to another run of the activity answers nothing here.
+    /// belongs to another run of the client answers nothing here.
     last: i32,
     ended: bool,
 }
 
-/// The questions of one run of the client: one at a time.
+/// The questions of one run of the client: one at a time. The default of `T`
+/// is a choice of nothing.
 #[derive(Debug)]
-pub struct Choices {
-    state: Mutex<State>,
+pub struct Choices<T = Vec<String>> {
+    state: Mutex<State<T>>,
     changed: Condvar,
 }
 
-impl Default for Choices {
+impl<T> Default for Choices<T> {
     fn default() -> Self {
         Self {
             state: Mutex::new(State {
@@ -47,8 +49,8 @@ impl Default for Choices {
     }
 }
 
-impl Choices {
-    fn state(&self) -> MutexGuard<'_, State> {
+impl<T: Default> Choices<T> {
+    fn state(&self) -> MutexGuard<'_, State<T>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -56,11 +58,11 @@ impl Choices {
     /// says whether it could, and waits for the answer. While another question
     /// is open nothing is asked, and nothing chosen: the user has that one in
     /// front of them.
-    pub fn ask(&self, ask: impl FnOnce(i32) -> bool) -> Answer {
+    pub fn ask(&self, ask: impl FnOnce(i32) -> bool) -> Answer<T> {
         let number = {
             let mut state = self.state();
             if state.open.is_some() || state.ended {
-                return Some(Vec::new());
+                return Some(T::default());
             }
             state.last = state.last.wrapping_add(1);
             state.open = Some(Open {
@@ -81,14 +83,14 @@ impl Choices {
         if asked {
             // The end of the client is no choice.
             open.and_then(|open| open.answer)
-                .unwrap_or(Some(Vec::new()))
+                .unwrap_or(Some(T::default()))
         } else {
             None
         }
     }
 
     /// The system answers the question `number`.
-    pub fn answer(&self, number: i32, answer: Answer) {
+    pub fn answer(&self, number: i32, answer: Answer<T>) {
         if let Some(open) = &mut self.state().open
             && open.number == number
             && open.answer.is_none()
@@ -112,7 +114,7 @@ impl Choices {
     }
 }
 
-fn is_open(state: &State) -> bool {
+fn is_open<T>(state: &State<T>) -> bool {
     (state.open.as_ref()).is_some_and(|open| open.answer.is_none())
 }
 
@@ -181,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_question_that_could_not_be_asked_is_told_from_no_choice() {
-        let choices = Choices::default();
+        let choices: Choices = Choices::default();
         assert_eq!(choices.ask(|_| false), None);
         // The system finds that out later.
         let answer = choices.ask(|number| {

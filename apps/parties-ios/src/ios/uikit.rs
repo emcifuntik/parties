@@ -5,11 +5,16 @@
 
 #![allow(unsafe_code)]
 
+use std::ffi::CStr;
+
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, class, msg_send};
 use objc2_foundation::{NSArray, NSSet};
+
+/// The class of winit's view controllers: the one of the window the user sees.
+pub(super) const CONTROLLER: &CStr = c"WinitUIViewController";
 
 /// Runs `work` on the main thread: at once when this is it, and otherwise with
 /// the next turn of its loop. Never waits.

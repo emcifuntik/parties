@@ -2,15 +2,12 @@
 //! or another application, what it may be is decided by
 //! [`suggested_file_name`]; here is what the file system adds to that.
 
-use parties_shell::file_names::suggested_file_name;
+use parties_shell::file_names::{stem_and_ending, suggested_file_name};
 
-/// The longest name a file is given, in bytes. A file system of Android takes
+/// The longest name a file is given, in bytes. The file systems of phones take
 /// 255: this leaves room for a number and for what the engine writes behind
 /// the name of a download that is not whole.
 pub const MAX_NAME_BYTES: usize = 200;
-
-/// The longest ending that is kept when a name is shortened, with its dot.
-const MAX_ENDING_BYTES: usize = 20;
 
 /// `name` as a file may be called: no path, no control characters, and at most
 /// [`MAX_NAME_BYTES`], shortened in front of its ending.
@@ -20,7 +17,7 @@ pub fn file_name(name: &str) -> String {
     if name.len() <= MAX_NAME_BYTES {
         return name;
     }
-    let (stem, ending) = split(&name);
+    let (stem, ending) = stem_and_ending(&name);
     let mut most = MAX_NAME_BYTES - ending.len();
     while !stem.is_char_boundary(most) {
         most -= 1;
@@ -31,17 +28,8 @@ pub fn file_name(name: &str) -> String {
 /// The name with a number, for a file whose name is taken: "report (1).pdf".
 #[must_use]
 pub fn numbered(name: &str, number: u32) -> String {
-    let (stem, ending) = split(name);
+    let (stem, ending) = stem_and_ending(name);
     format!("{stem} ({number}){ending}")
-}
-
-/// A name and its ending, which begins with the last dot. A dot in front, and
-/// one with too much behind it, begin none.
-fn split(name: &str) -> (&str, &str) {
-    match name.rfind('.') {
-        Some(at) if at > 0 && name.len() - at <= MAX_ENDING_BYTES => name.split_at(at),
-        _ => (name, ""),
-    }
 }
 
 #[cfg(test)]

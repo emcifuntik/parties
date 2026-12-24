@@ -36,8 +36,12 @@ parties-l10n = { path = "../../crates/parties-l10n" }
 parties-phone = { path = "../../crates/parties-phone" }
 # The window.
 parties-ui = { path = "../../crates/parties-ui" }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
 # Where it is said who looks at the window (MIT).
 tokio = { version = "1.44", default-features = false, features = ["sync"] }
+# Logs (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # The sound of the phone.
@@ -49,18 +53,15 @@ parties-core = { path = "../../crates/parties-core" }
 parties-encdec = { path = "../../crates/parties-encdec", features = ["software-av1-asm"] }
 # The keychain.
 parties-store = { path = "../../crates/parties-store" }
-# Typed errors (docs/architecture/02-target-architecture.md section 7).
-thiserror = { version = "2", default-features = false, features = ["std"] }
-# Logs, on the standard error of the program (MIT).
-tracing = { version = "0.1", default-features = false, features = ["std"] }
+# Where the logs go: the standard error of the program (MIT).
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # Foundation, the runtime of Objective-C for UIKit, and the main queue, in the
 # versions the sound of the phone brings (Zlib OR Apache-2.0 OR MIT).
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "objc2"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSError", "NSFileManager", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSRange", "NSSet", "NSString", "NSTimeZone", "NSURL", "NSValue", "block2"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL", "objc2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSFileManager", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSRange", "NSSet", "NSString", "NSTimeZone", "NSURL", "NSValue", "block2"] }
 
 [dev-dependencies]
 # The directory of a test for the data of the client.

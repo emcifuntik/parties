@@ -1,6 +1,7 @@
 ### What a client for a phone says outside of its window: the notification of
 ### the voice room the user is in, and what surrounds the other notifications.
-### The texts of its window are in the folder ui.
+### And what it says of files in the window. The other texts of its window are
+### in the folder ui.
 ###
 ### How these files work: docs/architecture/16-translation.md.
 
@@ -31,3 +32,16 @@ notice-channel-room = In your voice room
 notice-hidden-mention = Someone mentioned you
 notice-hidden-joined = Someone joined your voice room
 notice-hidden-stream = Someone went live in your voice room
+
+## Files
+##
+## Short notices in the window.
+
+# The system or the application that has the file did not give it.
+# $count (Number) - how many files
+files-unread = { $count ->
+    [one] The file could not be read
+   *[other] { $count } files could not be read
+}
+# The storage of the phone is away, or its folder takes no file.
+files-not-saved = The file could not be saved on this phone

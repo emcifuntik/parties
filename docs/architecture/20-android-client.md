@@ -95,8 +95,8 @@ apps/parties-android/
 crates/parties-phone/src/                 the client put together, and what follows it for a phone; no Android in it
 crates/parties-audio/src/device/          `aaudio_backend.rs`, the streams; `call.rs`, the rules of a call
 crates/parties-encdec/src/backends/       `media_codec/`, the decoder; how long it waits and where the samples are
-l10n/en/phone.ftl                         the texts of the notifications
-l10n/en/android.ftl                       what is said of files
+l10n/en/phone.ftl                         the texts of the notifications, and what both phones say of files
+l10n/en/android.ftl                       what Android alone says of files
 ```
 
 To build it, with `ANDROID_NDK_HOME` naming NDK r30, and Java and the SDK of section 7 for Gradle 8.13. The emulator's library also takes
@@ -332,8 +332,8 @@ that is not explained and was not seen again.
 | Part | Rules | Java |
 |---|---|---|
 | Clipboard | `clipboard.rs` of `parties-phone`; `parties_ui::window::Clipboard` is what lurq is given | `Clipboard.java` |
-| Files that are sent | `src/files.rs`, on `files.rs` of `parties-phone`; `src/choices.rs` (the open question), `src/copies.rs`, `src/file_names.rs` | `Files.java` |
-| Files that are saved | `src/downloads.rs` | `Files.downloads` |
+| Files that are sent | `src/files.rs`, `src/copies.rs`; `files.rs`, `choices.rs` (the open question) and `file_names.rs` of `parties-phone` | `Files.java` |
+| Files that are saved | `src/files.rs`; `downloads.rs` of `parties-phone` | `Files.downloads` |
 | Links | `links.rs` of `parties-phone`, on `parties_shell::links` | `MainActivity.openLink` |
 | Notifications | `notices.rs` of `parties-phone`, on `parties_shell::facts` | `Notices.java` |
 | A secret on the screen | `secrets.rs` of `parties-phone`, on `ShellModel::secret_on_show` | `MainActivity.setSecrecy` |

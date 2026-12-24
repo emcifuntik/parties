@@ -14,7 +14,7 @@
     <key>NSPrivacyAccessedAPITypes</key>
     <array>
         <dict>
-            <!-- stat, fstat, fstatat and lstat, on files of the application: the database. -->
+            <!-- stat, fstat, fstatat and lstat, on files in the container of the application: the database, what is sent and what is saved. -->
             <key>NSPrivacyAccessedAPIType</key>
             <string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
             <key>NSPrivacyAccessedAPITypeReasons</key>

@@ -23,7 +23,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
-use crate::file_names::file_name;
+use parties_phone::file_names::file_name;
 
 /// What a copy leaves free of the storage: the system and the database need
 /// room to write too. A party's own limit for uploads can be larger than any

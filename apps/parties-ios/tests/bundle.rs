@@ -44,6 +44,20 @@ fn ios_opens_the_client_with_its_links_and_starts_it_through_the_toolkit() {
     assert!(value(&info, "UIBackgroundModes").contains("<string>audio</string>"));
 }
 
+/// Files shows what the user saved. The picker of photos runs outside of the
+/// application, which so asks for no permission, and there is no camera.
+#[test]
+fn the_user_finds_what_they_saved_and_is_asked_for_no_photos() {
+    let info = read(here("res/Info.plist"));
+    for key in ["UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"] {
+        assert!(value(&info, key).contains("<true/>"), "{key}");
+    }
+    let script = read(here("bundle.sh"));
+    for asks in ["NSPhotoLibrary", "NSCameraUsageDescription"] {
+        assert!(!info.contains(asks) && !script.contains(asks), "{asks}");
+    }
+}
+
 #[test]
 fn the_launch_screen_has_the_colour_the_window_begins_with() {
     let colour = read(here(

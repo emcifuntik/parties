@@ -12,10 +12,7 @@
 //! | [`call_devices`] | The devices of a call as Java tells them |
 //! | `call_notification` | The bridge to the notification of a call and its service, `CallService.java`; on Android alone |
 //! | [`call_state`] | What interrupts a call, as Java tells it |
-//! | [`choices`] | A question the system puts on the screen, and who waits for its answer |
 //! | [`copies`] | The copies of the files the user chose |
-//! | [`downloads`] | The place of a file that is saved |
-//! | [`file_names`] | The names files get on the phone |
 //! | [`files`] | What the window asks of the files of the phone |
 //! | `java` | The way to the library's own Java, on Android alone |
 //! | [`java_numbers`] | The numbers the library and its own Java agree on |
@@ -41,10 +38,7 @@ pub mod call_devices;
 #[cfg(target_os = "android")]
 mod call_notification;
 pub mod call_state;
-pub mod choices;
 pub mod copies;
-pub mod downloads;
-pub mod file_names;
 pub mod files;
 #[cfg(target_os = "android")]
 mod java;

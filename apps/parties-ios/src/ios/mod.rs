@@ -37,18 +37,23 @@ use parties_ui::window::{self, Form, StartOptions};
 
 use self::curtain::Curtain;
 use self::directory::DirectoryError;
+use self::image_io::ImageIo;
 use self::notifications::{Notice, on_notice};
 use self::pasteboard::Pasteboard;
+use self::pickers::PhonePickers;
 use self::screen::PhoneScreen;
 use self::zone::PhoneZone;
+use crate::files::{Access, Files};
 use crate::hosting::{Hearing, options};
 use crate::l10n::start_failed;
 
 mod curtain;
 mod directory;
+mod image_io;
 mod logging;
 mod notifications;
 mod pasteboard;
+mod pickers;
 mod screen;
 mod uikit;
 mod zone;
@@ -116,9 +121,20 @@ fn start() -> Result<(ShellModel, StartOptions), Problem> {
     };
     let links = Arc::new(Links::default());
     let zone = Arc::new(Zone::new(Arc::new(PhoneZone)));
+    let (temporary, choices) = (Arc::new(directory::temporary()), Arc::default());
+    let files = Files::new(Access {
+        pickers: Arc::new(PhonePickers {
+            choices: Arc::clone(&choices),
+            temporary: Arc::clone(&temporary),
+        }),
+        choices,
+        images: Arc::new(ImageIo),
+        temporary,
+        documents: directory::documents(),
+    });
     let services = Services {
         clipboard: Some(Arc::new(Pasteboard)),
-        files: None,
+        files: Some(Arc::new(files)),
         links: Arc::clone(&links),
         zone: Some(Arc::clone(&zone)),
     };

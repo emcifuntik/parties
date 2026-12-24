@@ -21,10 +21,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, ffi, msg_send, sel};
 use parties_phone::screen::{Screen, ScreenDisplay};
 
-use super::uikit::{application, on_main, windows};
-
-/// The class of winit's view controllers.
-const CONTROLLER: &CStr = c"WinitUIViewController";
+use super::uikit::{CONTROLLER, application, on_main, windows};
 
 /// The type of a method that takes nothing and answers yes or no.
 const YES_OR_NO: &CStr = c"B@:";

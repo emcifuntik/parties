@@ -138,7 +138,7 @@ fn no_more_is_copied_than_the_message_takes_and_the_user_is_told_once() {
     let mut bench = Bench::new(&["content://media/a", "content://gone/b", "content://media/c"]);
     let attach = |room| FileRequest::Attach { room };
     assert_eq!(bench.paths(&attach(3)).len(), 2);
-    assert_eq!(bench.said(), [failure(msg::files_unread(1))]);
+    assert_eq!(bench.said(), [failure(files_unread(1))]);
 
     assert_eq!(names(&bench.paths(&attach(1))), ["a"]);
     let asked = bench.phone.asked.lock().expect("done").pop();
@@ -153,7 +153,7 @@ fn an_address_that_is_no_file_of_another_is_not_read() {
     let own = "file:///data/data/app.parties.client/files/parties.db";
     let mut bench = Bench::new(&[own, "/etc/hosts", "content://media/a"]);
     assert_eq!(names(&bench.paths(&ATTACH)), ["a"]);
-    assert_eq!(bench.said(), [failure(msg::files_unread(2))]);
+    assert_eq!(bench.said(), [failure(files_unread(2))]);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn the_user_is_told_once_of_the_files_that_could_not_be_read() {
     assert_eq!(names(&bench.paths(&ATTACH)), ["a"]);
     assert_eq!(
         bench.said(),
-        [failure(msg::files_unread(1)), failure(msg::files_no_room())]
+        [failure(files_unread(1)), failure(msg::files_no_room())]
     );
 }
 
@@ -194,7 +194,7 @@ fn a_download_goes_to_the_folder_and_the_user_is_told_where_once() {
     };
     // The storage is away.
     assert!(bench.paths(&save("a.pdf")).is_empty());
-    assert_eq!(bench.said(), [failure(msg::files_not_saved())]);
+    assert_eq!(bench.said(), [failure(file_not_saved())]);
 
     let path = bench.place.path().join("Download");
     for (shared, second, says) in [

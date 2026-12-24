@@ -14,9 +14,9 @@ file:
 | `l10n/en/ui/*.ftl` | The window, a file per area: `chat.ftl`, `settings.ftl`, `errors.ftl` |
 | `l10n/en/shell.ftl` | What is outside of the window on every system: the notifications of what happens in a party |
 | `l10n/en/desktop.ftl` | The same on a desktop alone: the tray, the file dialogs |
-| `l10n/en/phone.ftl` | The same on a phone alone: the notification of a call, and what surrounds the others. The texts of the phone's window are in `l10n/en/ui/phone.ftl` |
-| `l10n/en/android.ftl` | What Android alone says of files, in its window |
-| `l10n/en/ios.ftl` | What iOS alone needs, in its window: that the client could not start |
+| `l10n/en/phone.ftl` | The same on a phone alone: the notification of a call, and what surrounds the others. And what both phones say of files in the window. The texts of the phone's window are in `l10n/en/ui/phone.ftl` |
+| `l10n/en/android.ftl` | What Android alone says of files, in its window: where they go, that there is no room or no application to choose with |
+| `l10n/en/ios.ftl` | What iOS alone needs, in its window: that the client could not start, where saved files are, and that the pickers did not open; and the buttons of the menu before the pickers |
 | `l10n/en/ios-permissions.ftl` | What iOS shows when it asks the user for a permission. `apps/parties-ios/bundle.sh` puts it into the bundle, a file per language; no program shows it. One line each, without arguments |
 | `l10n/en/setup.ftl` | The dialogs of the Windows installer |
 

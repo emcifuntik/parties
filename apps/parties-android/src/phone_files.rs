@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use jni::objects::JString;
 use jni::{JValue, jni_sig, jni_str};
+use parties_phone::files::Wanted;
 
 use crate::copies::{NotCopied, Provider};
-use crate::downloads::Folder;
-use crate::files::{FilesOfPhone, Wanted};
+use crate::files::{FilesOfPhone, Folder};
 use crate::java::{Activity, JavaError, Object, text_lines, with_java};
 
 /// What `Files.copy` answers for a whole copy and for a phone that is full.
@@ -116,10 +116,7 @@ impl Provider for PhoneFiles {
 
 impl FilesOfPhone for PhoneFiles {
     fn choose(&self, number: i32, wanted: Wanted) -> bool {
-        let most = match wanted {
-            Wanted::Files { most } => i32::try_from(most).unwrap_or(i32::MAX),
-            Wanted::Picture => 1,
-        };
+        let most = i32::try_from(wanted.most()).unwrap_or(i32::MAX);
         let asked = with_java(|env| {
             env.call_method(
                 &*self.0,

@@ -38,6 +38,9 @@
     <string>@VERSION@</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <!-- With the key further down: Files shows what the user saves, which is in Documents, and nothing else of ours is there. -->
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
     <key>MinimumOSVersion</key>
     <string>26.0</string>
     <!-- lurq's delegate, which is a class of the program. One window: iOS gives an application for iPhones no more. -->
@@ -67,6 +70,8 @@
     <array>
         <integer>1</integer>
     </array>
+    <key>UIFileSharingEnabled</key>
+    <true/>
     <key>UILaunchScreen</key>
     <dict>
         <key>UIColorName</key>
