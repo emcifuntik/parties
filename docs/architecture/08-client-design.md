@@ -3030,7 +3030,12 @@ has four parts, three of them pure:
   shell is told to make the window as large as its monitor
   (`LiveOptions::full_screen`, carried out with lurq's borderless full
   screen; the system puts the window back to the place, the size and the
-  maximised state it had). Who shares the stream and the bar of controls
+  maximised state it had). On Windows winit would leave a maximised window
+  short by the taskbar, so the shell answers for the client area of a window
+  in full screen itself: it is the whole monitor, whatever the window was
+  before (`os/windows/win32/full_screen.rs`, until winit has its pull request
+  4918; `tests/full_screen.rs` checks it on a desktop that is never on the
+  screen). Who shares the stream and the bar of controls
   (volume, diagnostics, the way back) come when the pointer
   moves and leave three seconds after it stopped. Escape and the button
   of the bar go back into the window; so does the end of the stream, a

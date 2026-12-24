@@ -16,7 +16,9 @@
 //! three of macOS: what it starts at sign-in and how it installs an update,
 //! which work on files, and their tests give them files of their own; and
 //! the window of a popped-out stream, whose test (`tests/stream_window.rs`)
-//! puts windows of its own on the desktop, wholly transparent.
+//! puts windows of its own on the desktop, wholly transparent. And one of
+//! Windows: the client's window in full screen, whose test
+//! (`tests/full_screen.rs`) has a desktop of its own for it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -253,6 +255,14 @@ impl WindowControl for SystemWindow {
         // lurq's borderless full screen on the monitor the window is on;
         // leaving it puts the window back where the system remembers it.
         if let Some(host) = self.host() {
+            #[cfg(windows)]
+            if full_screen
+                && !host
+                    .native()
+                    .is_some_and(windows::win32::full_screen::fill_monitor)
+            {
+                tracing::warn!("a maximised window may end at the taskbar in full screen");
+            }
             host.set_full_screen(full_screen);
         }
     }
