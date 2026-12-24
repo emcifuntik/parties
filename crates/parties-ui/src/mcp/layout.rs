@@ -173,9 +173,9 @@ pub(super) fn window_mode_tool(host: Host) -> McpTool {
             }
             match text(&args, "mode") {
                 Some("normal") => {
-                    host.set_full_screen(false);
+                    // A minimised window leaves full screen once it is open.
+                    host.set_full_screen_and(false, |window| window.set_maximized(false));
                     window.set_minimized(false);
-                    window.set_maximized(false);
                 }
                 Some("maximized") => window.set_maximized(true),
                 Some("full_screen") => host.set_full_screen(true),

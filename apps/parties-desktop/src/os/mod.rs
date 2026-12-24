@@ -28,7 +28,7 @@ use parties_audio::sounds::Cue;
 use parties_ui::live::authenticator::Authenticator;
 #[cfg(windows)]
 use parties_ui::window::NativeWindow;
-use parties_ui::window::{BeforeFullScreen, HoldShape, Host};
+use parties_ui::window::{ChangeFullScreen, HoldShape, Host};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::l10n::msg;
@@ -314,14 +314,15 @@ pub fn hold_shape() -> Option<HoldShape> {
     }
 }
 
-/// What has to be done to the main window before it fills its monitor or is
-/// put back, where the toolkit falls short: on Windows.
+/// When the main window changes its full screen, and what has to be done to
+/// it so that it fills its monitor, where the toolkit falls short: on
+/// Windows.
 #[must_use]
-pub fn before_full_screen() -> Option<BeforeFullScreen> {
+pub fn change_full_screen() -> Option<ChangeFullScreen> {
     #[cfg(windows)]
     {
-        Some(Arc::new(|window, full_screen| {
-            if !windows::win32::full_screen::prepare(window, full_screen) {
+        Some(Arc::new(|window, ask| {
+            if !windows::win32::full_screen::change(window, ask) {
                 tracing::warn!("a maximised window may end at the taskbar in full screen");
             }
         }))

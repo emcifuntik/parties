@@ -3055,9 +3055,11 @@ has four parts, three of them pure:
   short by the taskbar, so the shell answers for the client area of a window
   in full screen itself: it is the whole monitor, whatever the window was
   before (`os/windows/win32/full_screen.rs`, until winit has its pull request
-  4918). A window that is minimised when its stream ends stays minimised, and
-  opens as it was before full screen. `tests/full_screen.rs` checks both on a
-  desktop that is never on the screen. Who shares the stream and the bar of controls
+  4918). A window that is minimised or in the tray when its stream ends stays
+  there: winit would show it as it takes it out of full screen, so the shell
+  asks for that only once the window is on the screen again, and it opens as
+  it was before. `tests/full_screen.rs` checks both on a desktop that is never
+  on the screen. Who shares the stream and the bar of controls
   (volume, diagnostics, the way back) come when the pointer
   moves and leave three seconds after it stopped. Escape and the button
   of the bar go back into the window; so does the end of the stream, a

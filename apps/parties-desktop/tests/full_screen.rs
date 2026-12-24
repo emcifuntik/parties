@@ -27,6 +27,10 @@ fn main() {
 mod asked;
 
 #[cfg(windows)]
+#[path = "support/window_seen.rs"]
+mod window_seen;
+
+#[cfg(windows)]
 fn main() -> std::process::ExitCode {
     on_windows::run()
 }
@@ -34,7 +38,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(windows)]
 #[expect(
     unsafe_code,
-    reason = "a desktop of its own and the place of a window are asked of the system"
+    reason = "a desktop of its own is asked of the system, and windows are moved"
 )]
 mod on_windows {
     use core::ptr;
@@ -49,20 +53,17 @@ mod on_windows {
     use parties_ui::ShellModel;
     use parties_ui::fixtures::{self, Pictures};
     use parties_ui::window::{Host, StartOptions, run_with};
-    use windows_sys::Win32::Foundation::{GENERIC_ALL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-    use windows_sys::Win32::Graphics::Gdi::{
-        ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
-    };
+    use windows_sys::Win32::Foundation::{GENERIC_ALL, HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowPlacement,
-        GetWindowRect, HCBT_ACTIVATE, IsIconic, IsZoomed, SC_MINIMIZE, SC_RESTORE, SW_MAXIMIZE,
-        SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos,
-        SetWindowsHookExW, ShowWindow, WH_CBT, WINDOWPLACEMENT, WM_SYSCOMMAND, WS_CAPTION,
+        CallNextHookEx, HCBT_ACTIVATE, SC_MINIMIZE, SC_RESTORE, SW_MAXIMIZE, SW_MINIMIZE,
+        SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowsHookExW,
+        ShowWindow, WH_CBT, WM_SYSCOMMAND,
     };
 
     use crate::asked::Asked;
+    use crate::window_seen::{Monitor, Seen, look, monitors};
 
     const NAME: &str = "full_screen_fills_the_monitor_and_gives_back_what_was";
 
@@ -71,127 +72,10 @@ mod on_windows {
     const TO_ANSWER: Duration = Duration::from_secs(20);
     const BETWEEN_LOOKS: Duration = Duration::from_millis(10);
     /// How long nothing may change for the window to be done.
-    const TO_SETTLE: Duration = Duration::from_millis(200);
+    const TO_SETTLE: Duration = Duration::from_millis(100);
 
     /// The size of the window before it is maximised or fills the screen.
     const SIZE: (i32, i32) = (1000, 700);
-
-    /// Left, top, right and bottom on the virtual screen.
-    type Sides = [i32; 4];
-
-    const NOWHERE: RECT = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-
-    fn sides(rect: RECT) -> Sides {
-        [rect.left, rect.top, rect.right, rect.bottom]
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    struct Monitor {
-        whole: Sides,
-        work: Sides,
-    }
-
-    /// What the system says of the window.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    struct Seen {
-        /// winit takes the styles of a frame off in full screen only.
-        framed: bool,
-        maximised: bool,
-        minimised: bool,
-        outer: Sides,
-        /// Where the window draws.
-        client: Sides,
-        /// Where "restore down" leads, as `WINDOWPLACEMENT` says it.
-        normal: Sides,
-    }
-
-    fn look(window: HWND) -> Seen {
-        let mut outer = NOWHERE;
-        let mut client = NOWHERE;
-        let mut corner = POINT { x: 0, y: 0 };
-        let mut placement = WINDOWPLACEMENT {
-            length: size_of::<WINDOWPLACEMENT>() as u32,
-            flags: 0,
-            showCmd: 0,
-            ptMinPosition: corner,
-            ptMaxPosition: corner,
-            rcNormalPosition: NOWHERE,
-        };
-        // SAFETY: each pointer is a valid place for what its call writes,
-        // and the placement says its size; a handle that is no window makes
-        // the calls fail, which is checked.
-        let (known, style, maximised, minimised) = unsafe {
-            (
-                GetWindowRect(window, &raw mut outer) != 0
-                    && GetClientRect(window, &raw mut client) != 0
-                    && ClientToScreen(window, &raw mut corner) != 0
-                    && GetWindowPlacement(window, &raw mut placement) != 0,
-                GetWindowLongPtrW(window, GWL_STYLE) as u32,
-                IsZoomed(window) != 0,
-                IsIconic(window) != 0,
-            )
-        };
-        assert!(known, "the window is there");
-        Seen {
-            framed: style & WS_CAPTION != 0,
-            maximised,
-            minimised,
-            outer: sides(outer),
-            client: [
-                corner.x,
-                corner.y,
-                corner.x + client.right,
-                corner.y + client.bottom,
-            ],
-            normal: sides(placement.rcNormalPosition),
-        }
-    }
-
-    unsafe extern "system" fn note_monitor(
-        monitor: HMONITOR,
-        _context: HDC,
-        _place: *mut RECT,
-        found: LPARAM,
-    ) -> i32 {
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            rcMonitor: NOWHERE,
-            rcWork: NOWHERE,
-            dwFlags: 0,
-        };
-        // SAFETY: `info` is a valid place for one `MONITORINFO` and says its
-        // size; `found` is the list `monitors` passed, which nothing else
-        // touches during the enumeration.
-        unsafe {
-            if GetMonitorInfoW(monitor, &raw mut info) != 0 {
-                (*(found as *mut Vec<Monitor>)).push(Monitor {
-                    whole: sides(info.rcMonitor),
-                    work: sides(info.rcWork),
-                });
-            }
-        }
-        1
-    }
-
-    fn monitors() -> Vec<Monitor> {
-        let mut found: Vec<Monitor> = Vec::new();
-        // SAFETY: the procedure is called during this call only, with the
-        // list that lives as long.
-        unsafe {
-            EnumDisplayMonitors(
-                ptr::null_mut(),
-                ptr::null(),
-                Some(note_monitor),
-                (&raw mut found) as LPARAM,
-            );
-        }
-        found
-    }
 
     /// Refuses every activation of a window of the hooked thread.
     unsafe extern "system" fn never_activate(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -235,6 +119,42 @@ mod on_windows {
         assert!(moved && !hook.is_null(), "no desktop of its own: {error}");
     }
 
+    /// How a window leaves the screen.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Away {
+        /// By `SC_MINIMIZE`, which the toolkit takes note of.
+        Minimised,
+        /// By `SW_MINIMIZE`, as another program can: the toolkit takes no
+        /// note of it.
+        MinimisedByOthers,
+        /// It is closed to the tray.
+        Hidden,
+        MinimisedAndHidden,
+    }
+
+    /// How it comes back.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Opened {
+        /// By `SC_RESTORE`.
+        Command,
+        /// By `SW_RESTORE`, as another program can.
+        Others,
+        /// By the client: the tray, a second start or a link.
+        Client,
+    }
+
+    /// Every way away with every way back from it.
+    const AWAY_AND_BACK: [(Away, Opened); 8] = [
+        (Away::Minimised, Opened::Command),
+        (Away::Minimised, Opened::Others),
+        (Away::Minimised, Opened::Client),
+        (Away::MinimisedByOthers, Opened::Command),
+        (Away::MinimisedByOthers, Opened::Others),
+        (Away::MinimisedByOthers, Opened::Client),
+        (Away::Hidden, Opened::Client),
+        (Away::MinimisedAndHidden, Opened::Client),
+    ];
+
     type Job = Box<dyn FnOnce() + Send>;
 
     /// The window, as the thread of the test holds it.
@@ -265,20 +185,73 @@ mod on_windows {
             self.on_its_thread(look)
         }
 
-        /// Asks for full screen, or for the end of it, as the shell does,
-        /// and says what the window is once it was told.
-        fn full_screen(&self, on: bool) -> Seen {
-            let shell = Arc::clone(&self.shell);
-            self.on_its_thread(move |_| shell.set_full_screen(on));
-            let asked = Instant::now();
+        /// What the window is once it is as `done` says, or after a while
+        /// if it does not get there.
+        fn seen_once(&self, done: impl Fn(&Seen) -> bool) -> Seen {
+            let started = Instant::now();
             loop {
                 let seen = self.seen();
-                if seen.framed != on {
+                if done(&seen) || started.elapsed() > TO_ANSWER {
                     return seen;
                 }
-                assert!(asked.elapsed() < TO_ANSWER, "full screen {on}: {seen:?}");
                 std::thread::sleep(BETWEEN_LOOKS);
             }
+        }
+
+        /// What the window is when nothing more happens to it.
+        fn settled(&self) -> Seen {
+            std::thread::sleep(TO_SETTLE);
+            self.seen()
+        }
+
+        /// Asks for full screen, or for the end of it, as the shell does.
+        fn ask(&self, on: bool) {
+            let shell = Arc::clone(&self.shell);
+            self.on_its_thread(move |_| shell.set_full_screen(on));
+        }
+
+        /// The same for a window on the screen: what it is then.
+        fn full_screen(&self, on: bool) -> Seen {
+            self.ask(on);
+            self.seen_once(|seen| seen.framed != on)
+        }
+
+        fn send_away(&self, away: Away) {
+            match away {
+                Away::Minimised => drop(self.command(SC_MINIMIZE)),
+                Away::MinimisedByOthers => drop(self.show(SW_MINIMIZE)),
+                Away::Hidden => self.host.hide(),
+                Away::MinimisedAndHidden => {
+                    self.command(SC_MINIMIZE);
+                    self.host.hide();
+                }
+            }
+            self.assert_away(away, "sent away");
+        }
+
+        fn assert_away(&self, away: Away, when: &str) {
+            let seen = self.settled();
+            let expected = match away {
+                Away::Minimised | Away::MinimisedByOthers => (true, true),
+                Away::Hidden => (false, false),
+                Away::MinimisedAndHidden => (true, false),
+            };
+            assert_eq!((seen.minimised, seen.shown), expected, "{when}: {away:?}");
+        }
+
+        fn open(&self, opened: Opened) {
+            match opened {
+                Opened::Command => drop(self.command(SC_RESTORE)),
+                Opened::Others => drop(self.show(SW_RESTORE)),
+                Opened::Client => self.host.show(true),
+            }
+        }
+
+        /// The window gets to be as `expected`, and stays so.
+        fn assert_becomes(&self, expected: Seen, when: &str) {
+            let seen = self.seen_once(|seen| *seen == expected);
+            assert_eq!(seen, expected, "{when}");
+            assert_eq!(self.settled(), expected, "{when}, and stays so");
         }
 
         /// Gives the window a command of its system menu, as a click on its
@@ -344,28 +317,90 @@ mod on_windows {
             }
         }
 
-        /// Out of full screen while the window is minimised, by the user
-        /// (the taskbar) and by the system ("show the desktop"): it stays
-        /// minimised, and is as it was once it is opened.
-        fn back_while_minimised(&self, monitor: Monitor) {
+        /// The stream ends while the window is away: the window stays away,
+        /// is as it was once it is back, and can fill the screen again.
+        fn back_while_away(&self, monitor: Monitor, (away, opened): (Away, Opened)) {
+            let when = format!("{away:?}, opened by {opened:?}");
             let before = self.seen();
-            for by_the_user in [true, false] {
-                assert_eq!(self.full_screen(true).client, monitor.whole);
-                let away = if by_the_user {
-                    self.command(SC_MINIMIZE)
+            let full = self.full_screen(true);
+            assert_eq!(full.client, monitor.whole, "{when}, before it {before:?}");
+            self.send_away(away);
+            self.ask(false);
+            self.assert_away(away, "out of full screen");
+            self.open(opened);
+            self.assert_becomes(before, &when);
+            assert_eq!(self.full_screen(true), full, "{when}, once more");
+            assert_eq!(self.full_screen(false), before, "{when}, once more");
+        }
+
+        /// The stream ends in the turn in which the window goes to the tray.
+        fn hidden_as_the_stream_ends(&self) {
+            let before = self.seen();
+            self.full_screen(true);
+            let (host, shell) = (self.host.clone(), Arc::clone(&self.shell));
+            self.on_its_thread(move |_| {
+                host.hide();
+                shell.set_full_screen(false);
+            });
+            self.assert_away(Away::Hidden, "hidden as full screen ends");
+            self.open(Opened::Client);
+            self.assert_becomes(before, "hidden as full screen ends");
+        }
+
+        /// Asked for and taken back while the window is away: the last wish
+        /// counts.
+        fn change_of_mind_while_away(&self, monitor: Monitor, (away, opened): (Away, Opened)) {
+            let when = format!("{away:?}, opened by {opened:?}");
+            let before = self.seen();
+            for (at_first, wishes) in [
+                (true, [false, true]),
+                (true, [true, false]),
+                (false, [false, true]),
+                (false, [true, false]),
+            ] {
+                let when = format!("{when}, full screen {at_first} and then {wishes:?}");
+                if at_first {
+                    self.full_screen(true);
+                }
+                self.send_away(away);
+                wishes.iter().for_each(|on| self.ask(*on));
+                self.assert_away(away, &when);
+                self.open(opened);
+                if wishes[1] {
+                    let full = self.seen_once(|seen| !seen.framed && !seen.minimised);
+                    assert_eq!(full.client, monitor.whole, "{when}");
+                    assert_eq!(self.settled(), full, "{when}, and stays so");
+                    assert_eq!(self.full_screen(false), before, "{when}, and back");
                 } else {
-                    self.show(SW_MINIMIZE)
-                };
-                assert!(away.minimised, "{away:?}");
-                self.full_screen(false);
-                // The styles of a frame come back before the toolkit is asked.
-                std::thread::sleep(TO_SETTLE);
-                let left = self.seen();
-                assert!(left.minimised, "by the user: {by_the_user}, {left:?}");
-                let opened = self.command(SC_RESTORE);
-                assert_eq!(opened, before, "by the user: {by_the_user}");
-                // And the next time is as the first.
-                self.there_and_back(monitor);
+                    self.assert_becomes(before, &when);
+                }
+            }
+        }
+
+        /// The toolkit still takes a window for minimised that was opened
+        /// by `SW_RESTORE` after an `SC_MINIMIZE`: in full screen, and before.
+        fn opened_by_others(&self, monitor: Monitor) {
+            let before = self.seen();
+            let away_and_back = || {
+                self.send_away(Away::Minimised);
+                self.open(Opened::Others);
+            };
+            away_and_back();
+            assert_eq!(self.full_screen(true).client, monitor.whole, "{before:?}");
+            away_and_back();
+            assert_eq!(self.full_screen(false), before);
+        }
+
+        /// Everything, for a window that is as it is now.
+        fn every_way(&self, monitor: Monitor) {
+            self.there_and_back(monitor);
+            self.opened_by_others(monitor);
+            self.hidden_as_the_stream_ends();
+            for ways in AWAY_AND_BACK {
+                self.back_while_away(monitor, ways);
+            }
+            for ways in [AWAY_AND_BACK[0], AWAY_AND_BACK[6]] {
+                self.change_of_mind_while_away(monitor, ways);
             }
         }
 
@@ -375,20 +410,31 @@ mod on_windows {
             if monitors.iter().all(|monitor| monitor.whole == monitor.work) {
                 println!("no monitor has a taskbar: a window that is short by it would pass");
             }
-            for monitor in monitors {
-                self.show(SW_RESTORE);
+            for (index, monitor) in monitors.into_iter().enumerate() {
+                let ways = |stand: &Self| {
+                    if index == 0 {
+                        stand.every_way(monitor);
+                    } else {
+                        stand.there_and_back(monitor);
+                        stand.back_while_away(monitor, AWAY_AND_BACK[0]);
+                    }
+                };
                 let normal = self.put_on(monitor);
                 assert!(normal.framed && !normal.maximised, "{normal:?}");
-                self.there_and_back(monitor);
-                self.back_while_minimised(monitor);
+                ways(self);
 
                 let maximised = self.show(SW_MAXIMIZE);
                 assert!(maximised.framed && maximised.maximised, "{maximised:?}");
                 assert_eq!(maximised.client, monitor.work, "maximised on {monitor:?}");
-                self.there_and_back(monitor);
-                self.back_while_minimised(monitor);
+                ways(self);
 
+                // Normal again, but minimised while it was maximised, which
+                // the system remembers of it.
+                self.send_away(Away::Minimised);
+                self.open(Opened::Command);
+                assert_eq!(self.settled(), maximised, "opened on {monitor:?}");
                 assert_eq!(self.show(SW_RESTORE), normal, "restored on {monitor:?}");
+                ways(self);
             }
         }
     }
@@ -433,7 +479,7 @@ mod on_windows {
                         job();
                     }
                 })),
-                before_full_screen: os::before_full_screen(),
+                change_full_screen: os::change_full_screen(),
                 ..StartOptions::default()
             },
         );
