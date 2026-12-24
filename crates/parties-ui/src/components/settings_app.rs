@@ -275,40 +275,49 @@ fn start_up(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
 }
 
 fn diagnostics(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
+    let mut settings = vec![switch_setting(
+        tokens,
+        model,
+        app,
+        AppSwitch::DiagnosticsOverlay,
+    )];
+    if app.reports_crashes {
+        settings.push(switch_setting(tokens, model, app, AppSwitch::CrashReports));
+    }
+    settings.extend([
+        (
+            setting(
+                tokens,
+                (msg::app_logs(), msg::app_logs_hint()),
+                TextRole::Caption,
+                icon_text_button(tokens, Icon::Folder, msg::app_open_logs())
+                    .id("app-open-logs")
+                    .on_click(model.command(Command::OpenLogsFolder)),
+                ROW,
+            )
+            .into(),
+            ROW,
+        ),
+        (
+            setting(
+                tokens,
+                (msg::app_build(), msg::app_build_hint()),
+                TextRole::Caption,
+                // Whole, on a second line where it has to be: a bug
+                // report quotes it.
+                paragraph(TextRole::Code, tokens.text_secondary, &app.build)
+                    .id("app-build")
+                    .max_width(BUILD_WIDTH),
+                ROW,
+            )
+            .into(),
+            ROW,
+        ),
+    ]);
     settings_card(
         tokens,
         "settings-diagnostics",
         msg::app_diagnostics(),
-        vec![
-            switch_setting(tokens, model, app, AppSwitch::DiagnosticsOverlay),
-            (
-                setting(
-                    tokens,
-                    (msg::app_logs(), msg::app_logs_hint()),
-                    TextRole::Caption,
-                    icon_text_button(tokens, Icon::Folder, msg::app_open_logs())
-                        .id("app-open-logs")
-                        .on_click(model.command(Command::OpenLogsFolder)),
-                    ROW,
-                )
-                .into(),
-                ROW,
-            ),
-            (
-                setting(
-                    tokens,
-                    (msg::app_build(), msg::app_build_hint()),
-                    TextRole::Caption,
-                    // Whole, on a second line where it has to be: a bug
-                    // report quotes it.
-                    paragraph(TextRole::Code, tokens.text_secondary, &app.build)
-                        .id("app-build")
-                        .max_width(BUILD_WIDTH),
-                    ROW,
-                )
-                .into(),
-                ROW,
-            ),
-        ],
+        settings,
     )
 }

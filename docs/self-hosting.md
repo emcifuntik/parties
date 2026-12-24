@@ -176,6 +176,7 @@ A directory of the host in its place has to belong to that user:
 | `PARTIES_OWNER_KEY` | `key` under `[owner]` |
 | `PARTIES_LOG_LEVEL` | `level` under `[log]` |
 | `PARTIES_METRICS_LISTEN` | `listen` under `[metrics]`; the image sets it to `127.0.0.1:9187` for its health check |
+| `PARTIES_CRASH_REPORTS` | `send` under `[crash_reports]`: `true` turns [crash reports](#crash-reports) on |
 
 For anything else put a `server.toml` into the volume
 (`docker cp server.toml parties:/data/`) and restart the container; the
@@ -294,6 +295,7 @@ sudo partiesctl --local --identity admin.key settings caps --cap max_video_bitra
 | `files/` | Attachments |
 | `backups/` | Copies of the database |
 | `logs/` | The log, on Windows as a service: at most five files of 10 MB |
+| `crash-reports/` | Crash reports that wait to be sent, only while you have them on |
 
 Whoever has `parties.db` or a backup of it can pose as your server. Lose all
 copies, and your members have to join a new server with new codes.
@@ -443,3 +445,35 @@ net.core.wmem_max = 4194304
 **Metrics.** `listen = "127.0.0.1:9187"` under `[metrics]` serves numbers for
 Prometheus at `/metrics` and lets `parties-server healthcheck` say whether the
 server is healthy.
+
+## Crash reports
+
+The server sends nothing about itself to anybody. If you want to help, let it
+report its crashes: `send = true` under `[crash_reports]` in `server.toml`, or
+`PARTIES_CRASH_REPORTS=true`, and restart it. When it crashes or a part of it
+fails, it then sends a report of a few kilobytes over HTTPS to the makers of
+Parties, who collect them at Sentry (sentry.io). That is an outgoing connection
+a firewall may have to allow, and on Linux it needs the certificates of the
+system (the package `ca-certificates`; the container image has them). When a
+report cannot be delivered, the log says so once and nothing else changes. At
+most ten reports are sent in a day.
+
+A report contains:
+
+- a random number, and the time;
+- the version of the server;
+- the system with its version, and the kind of processor;
+- what went wrong: a fixed text of the program, or the name and the numbers of
+  the system's error;
+- where: the file and the line in the source, and the calls that led there, as
+  numbers;
+- which versions of the program and of the system's libraries these calls lie
+  in. Of any other library it says only that it is one.
+
+It never contains names, addresses, messages, rooms, join codes, passwords or
+keys, nor lines of the log, the memory of the server, its configuration, or
+the name of the computer. As with every connection, whoever receives it sees
+the address it comes from.
+
+`send = false` and a restart turn it off again and delete what waits. A server
+you build from source has no address to send reports to and never sends any.

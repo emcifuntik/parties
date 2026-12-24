@@ -92,6 +92,7 @@ fn changed() -> Settings {
             close_to_tray: false,
             language: Some("de".to_owned()),
             diagnostics_overlay: true,
+            crash_reports: false,
             recent_emoji: vec!["\u{1f525}".to_owned(), "\u{1f44d}\u{1f3fd}".to_owned()],
         },
         updates: UpdateSettings {
@@ -117,7 +118,7 @@ const ROWS: [(&str, i64); 8] = [
     ("voice", 12),
     ("video", 8),
     ("hotkeys", 8),
-    ("app", 12),
+    ("app", 13),
     ("updates", 3),
     ("appearance", 4),
     ("storage", 1),

@@ -131,9 +131,21 @@ somebody looks. What the documents left open and the crate settles:
   marker and permissions out of the mirror with it, and a member who leaves
   takes their voice states and tracks. A member is never told what happens
   in a channel it cannot view, so nothing else would remove those rows.
+  The member's name stays ("Former members" below).
   [03](03-protocol-v2.md) does not say how a client learns that it may no
   longer view a channel; the mirror is ready for `ChannelDeleted` to be
   that.
+- **Former members.** A session keeps the names of people who are no longer
+  members (`SessionState::former`): what the server sends beside messages,
+  join codes, bans and audit entries ([03](03-protocol-v2.md) section 5.6),
+  and the name of a member who leaves while it is connected, or who is
+  missing from the complete directory of the next snapshot. It takes only a
+  name a member can have, and holds 4,096 (`MAX_FORMER_NAMES`); beyond that
+  the one not named for the longest time is forgotten. They live as long as
+  the session and are not written to disk. The window turns an id into a name
+  in one place (`PartyData::member_name`): the directory first, then these.
+  Where neither has one it says "Former member", or "Unknown member" while
+  the session mirrors only a part of a large directory.
 - **One voice room at a time.** "One session at a time owning the
   microphone" is taken to its end: the user is in one voice room across all
   servers, and the session whose room that is sends the microphone and plays
@@ -654,6 +666,7 @@ somebody looks. What the documents left open and the crate settles:
 | Servers: name, address, pinned server key, order | Client database |
 | Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
 | The profile pictures of other members and the images of chats that were on show | Files in the folder `cache/pictures` of the data directory, one folder for each party, each file sealed with a key that party gives at sign-in, within the limit the user set (sections 2 and 6.4). A cache: the client works without it, and it may be deleted while the client does not run |
+| Crash reports that wait to be sent | The folder `crash-reports` of the data directory ([11](11-quality-and-release.md) section 8). Deleted when the user switches them off |
 | The cache key of a party | Nowhere: in memory while a session of the party is signed in, and given again by the party at the next sign-in |
 
 The database moves to the platform's application-data directory on Windows
@@ -3253,6 +3266,9 @@ has four parts, three of them pure:
   card of the App page holds the state, the channel, "Check now" and the
   same restart. During a call the restart is a question first. A client
   without an updater has neither chip nor card.
+- **Crash reports.** The switch "Send crash reports" is in the Diagnostics card of the App page, under the one of the
+  overlay, with a line that says what is sent and what never is. It is on from the first start (D-48), nothing asks about
+  it, and it works at once. A client that was built without an address for reports has no such switch.
 - **Features.** While Ctrl is held (Command on a Mac) the Updates card has a button
   "Features", which takes no room on the page. It opens a dialog with the test builds
   there are for this system; Ctrl + F opens it too, on that page, when nothing lies over

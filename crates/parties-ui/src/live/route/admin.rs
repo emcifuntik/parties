@@ -18,17 +18,17 @@ use crate::model::{
 };
 use crate::msg;
 
-/// The name of a member: of the directory, or of a page the user loaded.
+/// The name to show for an id: the party's, or that of a page the user loaded.
 pub(super) fn name_of(view: &ViewState, data: &PartyData, party: u64, user: u64) -> String {
-    match data.member(user) {
-        Some(member) => PartyData::name_of(member).to_owned(),
-        None => view
+    match data.member_name(user) {
+        "" => view
             .admin
             .pages
             .get(&party)
             .and_then(|pages| pages.members.get(&user))
             .map(|member| PartyData::name_of(member).to_owned())
             .unwrap_or_else(|| msg::member_unnamed().to_owned()),
+        name => name.to_owned(),
     }
 }
 

@@ -228,11 +228,11 @@ async fn the_picture_of_an_own_image_is_asked_for_once_the_party_has_the_message
         attachments: vec![file.clone()],
         ..v2::Message::default()
     };
-    let result = v2::MessageResult {
+    let result = response::Payload::SendMessage(v2::MessageResult {
         message: Some(message),
-    };
-    peer.ok(request, Some(response::Payload::SendMessage(result)))
-        .await;
+        former_members: Vec::new(),
+    });
+    peer.ok(request, Some(result)).await;
     serve_download(&peer, &file, &bytes).await;
     live.until("the picture", |state| {
         own_message(state).is_some_and(|message| {

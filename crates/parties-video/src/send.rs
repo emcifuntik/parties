@@ -82,7 +82,6 @@
 //!   rounded to even, and neither the scale setting nor the size ceiling
 //!   applies to them.
 
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -90,8 +89,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use parties_encdec::{
-    Attempt, BackendKind, Codec, CodecSet, EncodeError, EncodedFrame, EncoderConfig, EncoderInfo,
-    GpuFrame, NativeHandle, Surface, VideoEncoder,
+    BackendKind, Codec, CodecSet, EncodeError, EncodedFrame, EncoderConfig, EncoderInfo, GpuFrame,
+    NativeHandle, Surface, VideoEncoder,
 };
 use parties_media::{
     ConnectionStatsSample, VIDEO_ADAPT_MIN_BITRATE, VIDEO_DEFAULT_BITRATE, VIDEO_MAX_BITRATE,
@@ -104,6 +103,7 @@ use thiserror::Error;
 use crate::clock::{now_us, wire_ms};
 use crate::codecs::Codecs;
 use crate::delivery::{DeliveryMeter, moving_rate};
+use crate::given_up;
 use crate::keyframe::{KeyframeDecision, KeyframeRequestGate};
 use crate::limits::{
     ENCODE_TICK, ENCODER_REINIT_MIN_INTERVAL_US, ENCODER_RETRY_INTERVAL_US,
@@ -1141,7 +1141,7 @@ impl SendCore {
                     software = is_software(&info),
                     after_hardware_fault = self.use_software,
                     on_device = config.device.is_some(),
-                    tried_before = %tried(&created.failed),
+                    tried_before = %given_up::tried(&created.failed),
                     "video encoder made"
                 );
                 self.encoder = Some(ActiveEncoder {
@@ -1159,14 +1159,7 @@ impl SendCore {
                 true
             }
             Err(error) => {
-                tracing::warn!(
-                    track = self.track.0,
-                    %error,
-                    width,
-                    height,
-                    software = self.use_software,
-                    "no video encoder could be made"
-                );
+                given_up::no_encoder(self.track, &error, (width, height), self.use_software);
                 if !self.use_software {
                     // Nothing in the primary chain worked: the software
                     // codecs are the last resort.
@@ -1187,18 +1180,23 @@ impl SendCore {
         self.force_keyframe = true;
         match error {
             EncodeError::DeviceLost { .. } | EncodeError::UnsupportedSurface { .. } => {
-                self.encoder = None;
-                self.use_software = true;
+                self.leave_the_hardware();
             }
             EncodeError::FrameSize { .. } => self.encoder = None,
             _ => {
                 self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 if self.consecutive_failures >= MAX_CONSECUTIVE_ENCODE_FAILURES {
-                    self.encoder = None;
-                    self.use_software = true;
+                    self.leave_the_hardware();
                 }
             }
         }
+    }
+
+    fn leave_the_hardware(&mut self) {
+        if let Some(active) = self.encoder.take() {
+            given_up::encoder(active.info.backend, active.info.codec);
+        }
+        self.use_software = true;
     }
 
     /// Packs an encoded frame into its stream and hands it over. Returns
@@ -1368,24 +1366,6 @@ impl SendCore {
 /// it.
 fn is_software(info: &EncoderInfo) -> bool {
     info.backend.kind() == BackendKind::Software
-}
-
-/// The candidates a selection tried before the one it made, each with why
-/// it was not made, for the log: "NVENC AV1: ..., AMF AV1: ...". Empty
-/// when the first one worked.
-fn tried(failed: &[Attempt]) -> String {
-    let mut text = String::new();
-    for attempt in failed {
-        if !text.is_empty() {
-            text.push_str("; ");
-        }
-        let _ = write!(
-            text,
-            "{} {}: {}",
-            attempt.candidate.backend, attempt.candidate.codec, attempt.error
-        );
-    }
-    text
 }
 
 /// A frame in memory as the encoder takes it: scaled to the encode size.

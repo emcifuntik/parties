@@ -94,6 +94,8 @@ parties-transport = { path = "../../crates/parties-transport" }
 # to the feed; and the names, the registry keys and the messages this
 # client shares with its installer.
 parties-update = { path = "../../crates/parties-update", features = ["https"] }
+# Crash reports, in a build with an address to send them to.
+parties-crash = { path = "../../crates/parties-crash" }
 # The kinds of track, to tell a stream that started from a microphone.
 parties-proto = { path = "../../crates/parties-proto" }
 # The runtime the engine and the driver run on (MIT), and the named pipe a

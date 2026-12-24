@@ -9,18 +9,19 @@ use common::fixtures;
 use common::hex;
 use parties_proto::frame::FrameCodec;
 use parties_proto::limits::{
-    MAX_ATTACHMENTS_PER_MESSAGE, MAX_BULK_FRAME_LEN, MAX_CONTROL_FRAME_LEN, MAX_FILE_NAME_CHARS,
-    MAX_MEDIA_TYPE_LEN, MAX_MENTIONS_PER_MESSAGE, MAX_MESSAGE_CHARS_CEILING,
+    MAX_ATTACHMENTS_PER_MESSAGE, MAX_BULK_FRAME_LEN, MAX_CONTROL_FRAME_LEN, MAX_DISPLAY_NAME_CHARS,
+    MAX_FILE_NAME_CHARS, MAX_MEDIA_TYPE_LEN, MAX_MENTIONS_PER_MESSAGE, MAX_MESSAGE_CHARS_CEILING,
     MAX_REACTION_EMOJI_LEN, MAX_REACTIONS_PER_MESSAGE, MAX_REPLY_EXCERPT_CHARS,
 };
+use parties_proto::names::MAX_FORMER_MEMBERS_PER_EVENT;
 use parties_proto::prost::Message as _;
 use parties_proto::request::RequestKind;
 use parties_proto::v2::{
-    AckRead, AddReaction, Attachment, BeginUploadResult, ClientFrame, Event, MemberJoinedNotice,
-    Mentions, Message, MessageCreated, MessageDeleted, MessageEdit, MessageResult, MessageUpdated,
-    Reaction, ReactionChanged, ReadState, RemovalKind, Removed, ReplyReference, Response,
-    SendMessage, ServerFrame, SetNickname, SystemNotice, TimeoutMember, Typing, TypingStarted,
-    client_frame, event, response, server_frame, system_notice,
+    AckRead, AddReaction, Attachment, BeginUploadResult, ClientFrame, Event, FormerMember,
+    MemberJoinedNotice, Mentions, Message, MessageCreated, MessageDeleted, MessageEdit,
+    MessageResult, MessageUpdated, Reaction, ReactionChanged, ReadState, RemovalKind, Removed,
+    ReplyReference, Response, SendMessage, ServerFrame, SetNickname, SystemNotice, TimeoutMember,
+    Typing, TypingStarted, client_frame, event, response, server_frame, system_notice,
 };
 
 #[track_caller]
@@ -159,6 +160,7 @@ fn chat_events_golden_bytes() {
             text: "ok".to_owned(),
             mentions: None,
             edited_at_ms: 1000,
+            former_members: Vec::new(),
         }),
         pinned: None,
     };
@@ -322,11 +324,21 @@ fn the_largest_message_fits_a_frame_of_either_stream() {
     assert!(len > 40 * 1024, "{len} bytes");
     assert!(len < 50 * 1024, "{len} bytes");
 
-    // As an event and as a response on the control stream.
+    // As an event and as a response on the control stream, with the names of
+    // everyone it can name: all of them are gone.
+    let gone = FormerMember {
+        user_id: message.author_id,
+        name: "\u{1F600}".repeat(MAX_DISPLAY_NAME_CHARS),
+    };
+    // The excerpt of a reply has room for a mention in every four characters.
+    let quoted = MAX_REPLY_EXCERPT_CHARS / 4;
+    let former_members = vec![gone; MAX_MENTIONS_PER_MESSAGE + 2 + quoted];
+    assert!(former_members.len() <= MAX_FORMER_MEMBERS_PER_EVENT);
     let event = ServerFrame::from(Event {
         seq: u64::MAX,
         body: Some(event::Body::MessageCreated(MessageCreated {
             message: Some(message.clone()),
+            former_members: former_members.clone(),
         })),
     });
     assert!(event.encoded_len() <= MAX_CONTROL_FRAME_LEN);
@@ -335,6 +347,7 @@ fn the_largest_message_fits_a_frame_of_either_stream() {
         status: None,
         payload: Some(response::Payload::SendMessage(MessageResult {
             message: Some(message.clone()),
+            former_members,
         })),
     });
     assert!(response.encoded_len() <= MAX_CONTROL_FRAME_LEN);
@@ -344,6 +357,7 @@ fn the_largest_message_fits_a_frame_of_either_stream() {
         messages: vec![message; 3],
         reached_start: true,
         reached_end: true,
+        former_members: Vec::new(),
     };
     let frames = parties_proto::bulk::split(u32::MAX, response::Payload::FetchHistory(page))
         .expect("every message fits a frame");
@@ -506,6 +520,7 @@ fn a_message_is_sent_answered_and_announced() {
                 status: None,
                 payload: Some(response::Payload::SendMessage(MessageResult {
                     message: Some(stored.clone()),
+                    former_members: Vec::new(),
                 })),
             }),
             &mut to_client,
@@ -517,6 +532,7 @@ fn a_message_is_sent_answered_and_announced() {
                 seq: 48_212,
                 body: Some(event::Body::MessageCreated(MessageCreated {
                     message: Some(stored.clone()),
+                    former_members: Vec::new(),
                 })),
             }),
             &mut to_client,

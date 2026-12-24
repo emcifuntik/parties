@@ -93,6 +93,9 @@ pub const CLOSE_TO_TRAY: bool = true;
 /// The diagnostics overlay is hidden.
 pub const DIAGNOSTICS_OVERLAY: bool = false;
 
+/// Crashes are reported (decision D-48).
+pub const CRASH_REPORTS: bool = true;
+
 // --- Appearance ---
 
 /// Night, the first light of the design.

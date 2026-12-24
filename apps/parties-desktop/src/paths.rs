@@ -6,6 +6,7 @@
 //! |---|---|
 //! | `client.sqlite` | The client database (`parties_store::DATABASE_FILE_NAME`) |
 //! | `logs/` | The log files |
+//! | `crash-reports/` | Crash reports that wait to be sent and what they are counted with (`parties-crash`). Not there while the user has them switched off, nor in a build that sends none |
 //! | `keystore/` | Identity keys, only with `--keystore file` |
 //! | `cache/pictures/` | The profile pictures and chat images the engine keeps so that it does not fetch them again (`parties_core::cache`), one folder for each party, each file sealed with a key that party gives at sign-in and that is never written here. Made when the first one is kept; safe to delete while the client does not run |
 //!
@@ -94,6 +95,12 @@ impl DataDir {
         self.root.join(parties_update::desktop::UPDATES_DIR)
     }
 
+    /// The folder of the crash reports that wait ([`crate::crash_reports`]).
+    #[must_use]
+    pub fn crash_reports(&self) -> PathBuf {
+        self.root.join("crash-reports")
+    }
+
     /// Makes the directory and its log folder.
     ///
     /// # Errors
@@ -145,6 +152,10 @@ mod tests {
         assert_eq!(
             dir.picture_cache(),
             Path::new("trial").join("cache").join("pictures")
+        );
+        assert_eq!(
+            dir.crash_reports(),
+            Path::new("trial").join("crash-reports")
         );
         assert!(DataDir::default_at(PathBuf::from("x")).is_default());
     }

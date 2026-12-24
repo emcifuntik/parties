@@ -126,6 +126,7 @@ Not covered, and why:
 | QUIC, TLS, certificates | `quinn`, `rustls` and `ring`, which are fuzzed by their projects. `parties-load beyond` sends noise at the port |
 | The databases | SQLite, files of our own directory; who can write there can do more |
 | Answers of the system: resolver, security keys, clipboard formats | Parsed by the operating system |
+| The records of `parties-crash` in the folder `crash-reports` | Written by the client or the server itself into its own folder; who can write there can do more. At most 64 KiB of lines of words and numbers, read into arrays of fixed length. The tests of the parser cut a record at every length and change every byte in four ways |
 
 `av1_decoder` found that `rav1d` 1.1.0 ends the program at a tile it cannot
 decode (`crates/parties-fuzz/corpus/av1_decoder/found-tile-error`). Its
@@ -418,7 +419,7 @@ Not seen yet: the signing of its programs, writing into the registry of images, 
 | `fedora-package` | The same look at the version, then installs and removes the `.rpm` for x86-64 in a Fedora container, without systemd. The one for arm64 is not tried |
 | `container` | On x86-64 and arm64: builds the image into a file, loads that file, runs it read-only and without capabilities until its health check passes, stops it, and hands over the same file |
 | `windows-programs` | Tests and builds with the C runtime linked in (no Visual C++ redistributable is needed) |
-| `windows-programs-signed` | For a release: has both programs signed (`sign-windows.ps1`), as the client's are. The one job with a secret; it compiles nothing and starts nothing |
+| `windows-programs-signed` | For a release: has both programs signed (`sign-windows.ps1`), as the client's are. The one job with a secret that opens anything; it compiles nothing and starts nothing |
 | `windows` | Makes the zip, looks at the signatures of the two programs in it, starts them |
 | `packages` | Compares all with the digests of the jobs that made it, and puts it into one artifact |
 
@@ -601,6 +602,7 @@ is below.
 | `windows-installer` | Looks at both signatures again and builds the installer around them; `parties-release windows-installer` | yes | none |
 | `windows` | Has the installer signed, adds the checksums | no | the signing service |
 | `macos-client` | On a Mac of each kind: builds the client and asks it the same | yes | none |
+| `symbols` | Beside everything else: uploads the debug files for the crash reports (section 5.8). Nothing waits for it, and it fails nothing | no | the token for Sentry |
 | `macos-release-command` | On a Mac of each kind: builds `parties-release` and nothing else | yes | none |
 | `macos` | `parties-release macos-image --do-not-start`: packs, signs, has Apple look at it; then asks whether the signature, the notarisation and the ticket are good (`check-mac-image.sh`) | no | the certificate, then the credentials for Apple |
 | `server` | Beside the client: calls `server-packages.yml` for a version that is built for `stable` or `beta` (section 5.3) | yes, but not in the job that signs | the signing service, in one job |
@@ -760,7 +762,7 @@ out in the [document of Depot][depot] section 7, in the repository of Depot.
 6. **The secrets for signing** are the ones of 1.x and are there: `HOME_CODE_SIGN_URL`,
    `HOME_CODE_SIGN_TOKEN`, `HOME_CF_ACCESS_CLIENT_ID`, `HOME_CF_ACCESS_CLIENT_SECRET`,
    `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_APPLE_ID`, `MACOS_APP_PASSWORD`,
-   `MACOS_TEAM_ID`.
+   `MACOS_TEAM_ID`. The ones for crash reports are in section 5.8. A release goes out without them too.
 
 7. **The button.** GitHub shows "Run workflow" only for a workflow whose file is on the default branch. It is there
    with version 2, and there is nothing to do.
@@ -785,7 +787,8 @@ release. The same goes for the branch: `GITHUB_BRANCHES` there and `branches` in
 #### Who could do what
 
 A compiler runs the build scripts and macros of hundreds of crates, so no job that compiles has a
-secret in its environment, and a secret is named in the one step that needs it. The jobs hand over
+secret in its environment, but for the address for crash reports, which is in the program for anybody to read; and a
+secret is named in the one step that needs it. The jobs hand over
 what they made as artifacts `handover-*` that are gone after a day; the packages and the release
 command stay for 30, as long as a run may wait for its approval. So do all of the server's, for whoever tries
 its jobs again. They are unpacked outside the
@@ -865,6 +868,35 @@ them alone.
 | `signing-keychain.sh`: making the keychain, a wrong password, putting credentials into it that Apple was not asked about, deleting it; and that a key imported with `-x` still signs, for a small program on its list | On a MacBook, with a certificate made for the trial. Not tried: the step that puts it on the list of the user, and `codesign` with a key in it, because that certificate is one no Mac trusts |
 | `check-mac-image.sh` | On the MacBook: it refuses an image without a signature and with an ad hoc one, and its checks of a bundle accept an application of somebody else that is notarised and refuse it for another team. With stand-ins for the programs of the system: the way with and without `spctl`. Not tried: an image that is notarised |
 | The two jobs of the Mac, without a certificate | On the MacBook, by hand: the client is built for macOS 13.0 with its C code, and packed by a release command that was built before. That `--do-not-start` starts nothing is a test. Not tried: a Mac with an Intel processor |
+
+### 5.8 Debug files
+
+The programs of a release are compiled with line tables (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`), which changes
+nothing of the code. The tables are kept apart and never shipped: whoever reads a crash report needs them, nobody else.
+
+| Program | Where the tables are | What ties them to the program |
+|---|---|---|
+| Windows | `parties.pdb`, `parties_server.pdb`: the linker writes them beside the program | The GUID in both |
+| macOS | `parties.dSYM` (`split-debuginfo=packed`); the client is stripped of them (`strip=debuginfo`) | The UUID in both |
+| Linux, packages and image | Taken out of the program by `packaging/server/linux/debug-files.sh`, which ends the build when the program still has any. That there are none to keep is a warning | The build ID, asked of the linker with `--build-id=sha1` |
+
+The jobs that build hand them over as artifacts `handover-symbols-*`, apart from everything that is packed. The job
+`symbols` of `client-packages.yml` compares them with the digests of those jobs and uploads them with `sentry-cli`, a
+pinned version whose SHA-256 is in `upload-symbols.sh`. No job waits for it, and it cannot fail a release: a secret that
+is missing, and an upload that Sentry does not take, are warnings on the page of the run. A debug file that a build did
+not make fails nothing either: the steps that hand them over go on without.
+
+| Secret of the repository | What it is | Without it |
+|---|---|---|
+| `SENTRY_DSN_WINDOWS`, `SENTRY_DSN_MACOS`, `SENTRY_DSN_SERVER` | The addresses (DSN) of the three projects. They get into the programs as `PARTIES_SENTRY_DSN` at build time, so they are no secret of the kind that signs: they open the way in for reports and nothing else | That program sends no crash reports and has no switch |
+| `SENTRY_ORG`, `SENTRY_PROJECT_WINDOWS`, `SENTRY_PROJECT_MACOS`, `SENTRY_PROJECT_SERVER` | The names of the organisation and the projects | No upload, or none for that project |
+| `SENTRY_AUTH_TOKEN` | A token of the organisation that may upload debug files. Only the step that uploads has it | No upload |
+
+For a release by hand set the same `PARTIES_SENTRY_DSN` and `CARGO_PROFILE_RELEASE_DEBUG` for `parties-release windows`,
+and keep the `.pdb` out of `target/x86_64-pc-windows-msvc/release`.
+
+**State 2026-12-24: written, never run.** The script that uploads is tried against a stand-in in every run
+(`test-upload-symbols.sh`).
 
 ## 6. Update channel
 
@@ -1023,12 +1055,91 @@ with Intel's processor; a power cut.
 
 ## 8. Crash reports and telemetry
 
-- No usage analytics.
-- Crash reporting is opt-in in the client, asked once at first run, and off
-  by default in the server.
-- Reports are scrubbed of secrets and peer-supplied strings; attached logs
-  are size-capped.
-- The privacy statement lists exactly what a report contains.
+There are no usage analytics. There are crash reports (decision D-48): **on in the client from its first start**, with
+the switch "Send crash reports" on the App page and no question at the first run; **off in the server** until whoever
+runs it writes `send = true` under `[crash_reports]`. The code is `parties-crash`. It goes to Sentry, to the project
+whose address the build was made with. A build without an address, which is every build from source by anybody else and
+every debug build, has no switch and runs nothing of this.
+
+**What makes a report:**
+
+| | How it is found | When it is sent |
+|---|---|---|
+| A panic of Rust | The panic hook | At once, by a thread of its own; at the next start if the program ends first |
+| A crash outside Rust: a graphics driver, a codec library, a stack that overflowed | `crash-handler` takes the exception of Windows, the signal of Linux, the Mach exception of macOS. The dying program writes the addresses of the calls into a file that is open already, without taking memory from the heap | At the next start |
+| A frame of the graphics card that failed, a decoder or an encoder that worked and was given up, while the program goes on. Not a codec the computer has no encoder or decoder for | `parties_crash::caught` and `given_up` at the three places that do so | At once |
+
+**What a report contains.** One function decides it, `build` in `crates/parties-crash/src/report.rs`, and the test
+`a_report_has_these_fields_and_no_others` holds it to this list. It runs when the report is sent: what waits in the
+folder is only what `build` is given, in a form of its own (`record`). Under a name of a report, a file that is not of
+this form, a link or a file with a second name is deleted and not sent.
+
+| Field | What is in it |
+|---|---|
+| `event_id`, `timestamp` | A random number, new for each report; the time |
+| `release`, `environment` | `parties-client` or `parties-server` with its version; the channel |
+| `contexts.os`, `contexts.device.arch` | The system and its version, as numbers; the kind of processor |
+| `contexts.gpu` (client) | The name of the graphics card and the version of its driver. A name that does not begin like that of a known maker is "another graphics card" |
+| `exception` type and value | For a panic: the text if it stands in the source as it is, or the beginning of a known message of Rust, never a text that was put together while the program ran; then the file, below the repository or the crate, and the line. For a crash: the name and the numbers of the exception, if the system has such ones; a program can raise any other. For a part that gave up: which one, and the names of the backend and the codec |
+| `exception` mechanism and stack trace | Whether it was survived; the calls, at most 64, as addresses in our program or in a module of the system. A call in any other module is "other", and an address in no module "outside every module": a broken pointer or a stack that was written over makes such an "address" of a piece of memory. The number itself does not even get into the file |
+| `debug_meta.images` | Of our program and of each module of the system a call lies in (graphics drivers are in its folders too): the name without the folder, the identity (build number), the address and the size. Of other modules nothing: the identity alone would say what else is installed |
+| `tags.caught_by`, `fingerprint`, `level` | The part that caught it; what tells this problem from others; "fatal" or "error" |
+| `platform`, `sdk` | Constants; `infer_ip` is "never", which asks Sentry not to write the address of the sender into the report |
+
+Not in it: any memory (no dump and no minidump, so no key that lies on the stack either), log lines, the arguments of the
+program, names of threads, of the computer and of the account, folders, an identifier of the user or of the
+installation, the address that was accessed. The connection itself shows Sentry the address it comes from, like every
+connection does. What the addresses of the calls are called is found at Sentry, in the debug files of the release
+(section 5.8).
+
+**How much.** A problem is reported once in a run, at most 5 reports in a run, at most 10 in a day over all starts, and 3
+of these for the same problem (`limits.rs`). At most 10 reports wait, for at most 7 days, in the folder `crash-reports`
+of the data directory. What Sentry refuses is deleted; when there is no way to it, the next try is after a quarter of an
+hour. Nothing waits for a delivery, neither the start nor the end of the program.
+
+**Switched off**, at once and without a restart: nothing is collected, nothing is sent, and what waits is deleted. What
+cannot be called back is a report whose transmission is under way at that moment. A file that cannot be deleted keeps no
+other one, and the next start tries again. A build without an address deletes what an earlier one left.
+
+**Files that are not ours** are not read, sent or deleted. Ours are `counts` and `counts.part`, and 32 hexadecimal digits
+with the ending `.report`, `.part` or `.run`. Any other name in the folder stays, which is no error; the folder goes with
+the last file of ours if nothing else is in it. When the folder itself is a link, a junction or any other reparse point,
+or no folder at all, nothing in it is touched: there are no crash reports in this run, neither is there a switch for them,
+and the log says so in one line without the path. Only this last folder counts: a data directory that is itself reached
+through a link is used like any other.
+
+**A server that cannot deliver** says so in its log, once in a run: without the certificates of the system (the package
+`ca-certificates`, which the packages recommend) no report ever arrives. In a client that is a line for `debug`.
+
+**Inside a crash.** The handler takes no memory from the heap and no lock of ours. It is not free of locks:
+`crash-handler` holds a mutex while it runs, and where the modules are and how a function is unwound is asked of the
+loader of the system, which has its own. A crash inside the loader, or while another thread keeps such a lock, would hang
+there for good; so on Windows and Linux a thread that waits since the start ends the program after 5 seconds. The report
+then has the cause and no calls. On macOS only the kernel is asked, and the other threads stand still. For errors that are
+survived the headers of a module are read through the kernel on Windows (`ReadProcessMemory`), so that a protected page
+ends nothing.
+
+**What it does not see:** on Windows a program that ends itself with `__fastfail` or `abort` without a panic of Rust before
+it (the system passes it by every handler in the program); on iOS and Android a crash outside Rust. A crash of a program
+that is not started again is never reported. A crash on Windows whose stack or frame register was written over may never
+reach the handler: the program ends with 0xC0000005 and without a report. On Linux the same trials were reported.
+
+When several threads crash at the same moment, the second one may end the program while the first is still looked at. In
+40 runs with 8 threads on Windows 26 records were whole, 12 had the cause and at most one call, and 2 were lost; none
+hung, the longest run took 29 ms. (Of 20 runs before it 16 were whole, 2 without calls and 2 lost.)
+
+On macOS a panic that cannot be unwound and ends in `abort` makes two reports, that of the panic and that of the signal:
+the handler runs on a thread of its own there and cannot ask the one that crashed whether it was panicking.
+
+**Tests.** `crates/parties-crash/tests/crashes.rs` starts child processes that panic and that access memory they do not
+have, against a receiver on the loopback, and reads the bytes that arrive: with names, addresses, join codes, keys,
+messages and home folders in the panic and in the environment; with a text where the stack or a pointer was broken, looked
+for in every four bytes of what arrives; with a thread that keeps the lock of the loader (Linux); switched off, and off
+while a report waits; with a folder that is a link to files of somebody else; without a network; with a receiver that
+never answers. No test and no debug build knows the address of a real project.
+
+**Not tried:** sending to Sentry itself, and whether it finds the lines in the debug files; anything on macOS, for which the
+code was only compiled as far as the type check.
 
 ## 9. Performance, memory and leak gates
 

@@ -43,6 +43,9 @@
 //! [metrics]
 //! listen = "127.0.0.1:9187"  # off unless set
 //! allow_remote = false       # true to listen on an address that is not loopback
+//!
+//! [crash_reports]
+//! send = false             # true: a crash is reported to the makers of Parties
 //! ```
 //!
 //! `[public] address` is the address every join code of the server carries
@@ -78,6 +81,9 @@
 //! they tell how busy the server is. `PARTIES_METRICS_LISTEN` sets it from
 //! the environment.
 //!
+//! `[crash_reports] send` ([`crate::crash_reports`]) is off unless the
+//! operator turns it on, here or with `PARTIES_CRASH_REPORTS=true`.
+//!
 //! `[tls]` (a CA-issued certificate) is refused by this build: the
 //! transport serves only its self-signed certificate, which clients pin
 //! through the server key of their join link.
@@ -91,6 +97,11 @@ use parties_server::net::limits::MAX_NEW_IDENTITIES_PER_ADDRESS;
 use parties_transport::CongestionControl;
 use thiserror::Error;
 use toml::{Table, Value};
+
+mod log;
+
+pub use log::{LogFormat, LogLevel};
+use log::{format, level};
 
 /// The most addresses `[listen] addresses` may name.
 pub const MAX_LISTEN_ADDRESSES: usize = 16;
@@ -127,43 +138,6 @@ pub const DEFAULT_BACKUP_INTERVAL_HOURS: u32 = 24;
 
 /// The default of `[backup] keep`.
 pub const DEFAULT_BACKUP_KEEP: u32 = 7;
-
-/// How much the server logs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogLevel {
-    /// Only errors.
-    Error,
-    /// Errors and warnings.
-    Warn,
-    /// The default.
-    Info,
-    /// For debugging.
-    Debug,
-    /// Everything.
-    Trace,
-}
-
-impl LogLevel {
-    fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "error" => Self::Error,
-            "warn" => Self::Warn,
-            "info" => Self::Info,
-            "debug" => Self::Debug,
-            "trace" => Self::Trace,
-            _ => return None,
-        })
-    }
-}
-
-/// How log lines are written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogFormat {
-    /// For people.
-    Text,
-    /// One JSON object per line, for log collectors.
-    Json,
-}
 
 /// The checked configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +177,8 @@ pub struct Config {
     pub backup_keep: u32,
     /// `[metrics] listen`, `PARTIES_METRICS_LISTEN`; `None` is off.
     pub metrics_listen: Option<SocketAddr>,
+    /// `[crash_reports] send`, `PARTIES_CRASH_REPORTS`.
+    pub crash_reports: bool,
     /// The file the configuration was read from: the one `--config` names,
     /// or `server.toml` in the data directory. `None` when no file was
     /// read. Not a key of the file: the command line sets it.
@@ -288,6 +264,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("transport", &["congestion", "always_retry"]),
     ("backup", &["interval_hours", "keep"]),
     ("metrics", &["listen", "allow_remote"]),
+    ("crash_reports", &["send"]),
 ];
 
 /// Reads `text`, the content of the configuration file (empty for none),
@@ -376,16 +353,7 @@ pub fn parse(
     };
     let log_format = match get("log", "format") {
         None => LogFormat::Text,
-        Some(value) => match string(value, "log.format")? {
-            "text" => LogFormat::Text,
-            "json" => LogFormat::Json,
-            _ => {
-                return Err(error(
-                    "log.format",
-                    Problem::Invalid("\"text\" or \"json\""),
-                ));
-            }
-        },
+        Some(value) => format(string(value, "log.format")?, "log.format")?,
     };
     let max_connections = match get("ceilings", "max_connections") {
         None => DEFAULT_MAX_CONNECTIONS,
@@ -447,6 +415,7 @@ pub fn parse(
             "metrics.listen",
         )?),
     };
+    let mut crash_reports = switch(get("crash_reports", "send"), "crash_reports.send")?;
 
     // The environment, for containers.
     let env = |name: &str| env(name).filter(|value| !value.is_empty());
@@ -484,6 +453,11 @@ pub fn parse(
     if let Some(text) = env("PARTIES_METRICS_LISTEN") {
         metrics_listen = Some(socket_address(&text, "PARTIES_METRICS_LISTEN")?);
     }
+    if let Some(text) = env("PARTIES_CRASH_REPORTS") {
+        crash_reports = text
+            .parse()
+            .map_err(|_| error("PARTIES_CRASH_REPORTS", Problem::Type("true or false")))?;
+    }
     if let Some(address) = metrics_listen
         && !allow_remote
         && !address.ip().is_loopback()
@@ -518,6 +492,7 @@ pub fn parse(
         backup_interval_hours,
         backup_keep,
         metrics_listen,
+        crash_reports,
         file: None,
     })
 }
@@ -569,15 +544,6 @@ fn int_in<T: TryFrom<i64>>(value: &Value, key: &str, range: (i64, i64)) -> Resul
         return Err(error(key, Problem::Range(range.0, range.1)));
     }
     T::try_from(number).map_err(|_| error(key, Problem::Range(range.0, range.1)))
-}
-
-fn level(text: &str, key: &str) -> Result<LogLevel, ConfigError> {
-    LogLevel::parse(text).ok_or_else(|| {
-        error(
-            key,
-            Problem::Invalid("one of \"error\", \"warn\", \"info\", \"debug\", \"trace\""),
-        )
-    })
 }
 
 fn owner(text: &str, key: &str) -> Result<PublicKey, ConfigError> {
@@ -1066,6 +1032,28 @@ key = "{}"
             config.metrics_listen,
             Some("[::1]:9000".parse().expect("an address"))
         );
+    }
+
+    #[test]
+    fn crashes_are_reported_only_when_the_operator_says_so() {
+        assert!(!read("").expect("valid").crash_reports);
+        assert!(
+            read("[crash_reports]\nsend = true")
+                .expect("valid")
+                .crash_reports
+        );
+        let bad = read("[crash_reports]\nsend = 1").expect_err("bad");
+        assert_eq!(bad.key, "crash_reports.send");
+
+        let with = |text: &str, value: &'static str| {
+            let env = |name: &str| (name == "PARTIES_CRASH_REPORTS").then(|| value.to_owned());
+            parse(text, None, env, None, Some(PathBuf::from("d")))
+        };
+        assert!(with("", "true").expect("valid").crash_reports);
+        let off = with("[crash_reports]\nsend = true", "false").expect("valid");
+        assert!(!off.crash_reports, "the environment counts");
+        let bad = with("", "yes").expect_err("bad");
+        assert_eq!(bad.key, "PARTIES_CRASH_REPORTS");
     }
 
     #[test]

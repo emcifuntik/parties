@@ -7,6 +7,7 @@
 //! and id, parties as the database lists them.
 
 mod admin;
+mod app;
 mod chat;
 mod diagnostics;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use parties_store::settings as stored;
 pub(in crate::live) use self::admin::{
     OWNER_ROW, admin_channel, channel_row, overrides, role_color, role_draft, role_list, wire_color,
 };
+pub(in crate::live) use self::app::stored_switch;
 pub(in crate::live) use self::chat::{
     EVERYONE_TEXT, ImagePolicy, chat_permissions, composed, delivered_file, download_of,
     is_picture, mention_rows, picture_beside, preview_candidate, preview_files, reply_draft,
@@ -40,14 +42,13 @@ use super::source::{PartyData, SessionSource, Sources};
 use super::text;
 use super::view::ViewState;
 use crate::model::{
-    Access, AppSettings, AppSwitch, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard,
-    InputMode, KeyStorage, Keys, MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon,
-    PartyId, PartyLink, PartyName, PartyTab, PictureCrop, Presence, Profile, Reconnecting,
-    RoomPreview, RoomRef, SelfState, ShellState, StorageSettings, Switcher, UserId, VideoSettings,
-    View, VoiceSettings,
+    Access, Avatar, CenterView, ChannelId, Chat, Home, IdentityCard, InputMode, KeyStorage, Keys,
+    MemberList, Onboarding, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink, PartyName,
+    PartyTab, PictureCrop, Presence, Profile, Reconnecting, RoomPreview, RoomRef, SelfState,
+    ShellState, StorageSettings, Switcher, UserId, VideoSettings, View, VoiceSettings,
 };
+use crate::msg;
 use crate::theme::LightId;
-use crate::{l10n, msg};
 
 /// Everything the main window shows, at `now_ms` (milliseconds since the
 /// Unix epoch).
@@ -99,7 +100,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         voice: voice_settings(sources, view),
         video: video_settings(sources, view),
         hotkeys: view.hotkeys.clone(),
-        app: app_settings(settings, view),
+        app: app::app_settings(settings, view),
         storage: storage_settings(&settings.storage, sources.kept),
         party: party.as_ref().map_or_else(no_party, PartyView::header),
         // A page whose permission went while it was open gives way to the
@@ -642,36 +643,6 @@ fn storage_settings(
         },
         can_clear: kept.is_some_and(|kept| kept.files > 0),
         keeps_pictures: kept.is_some(),
-    }
-}
-
-fn app_settings(settings: &stored::Settings, view: &ViewState) -> AppSettings {
-    let app = &settings.app;
-    let switches = [
-        (AppSwitch::NotifyMentions, app.notify_mentions),
-        (AppSwitch::NotifyRoomJoins, app.notify_room_joins),
-        (AppSwitch::NotifyStreams, app.notify_streams),
-        (AppSwitch::StartWithSystem, app.start_with_system),
-        (AppSwitch::StartMinimised, app.start_minimised),
-        (AppSwitch::CloseToTray, app.close_to_tray),
-        (AppSwitch::DiagnosticsOverlay, app.diagnostics_overlay),
-    ];
-    let version = env!("CARGO_PKG_VERSION");
-    AppSettings {
-        switches: switches
-            .into_iter()
-            .filter(|(_, on)| *on)
-            .map(|(switch, _)| switch)
-            .collect(),
-        language: (l10n::languages().len() > 1)
-            .then(|| lists::language_label(app.language.as_deref())),
-        notification_sound: lists::sound_label(&app.notification_sound).to_owned(),
-        sounds: app.notification_sound != stored::defaults::NO_SOUND,
-        sound_volume: i32::from(app.notification_volume),
-        do_not_disturb: app.do_not_disturb,
-        version: version.to_owned(),
-        build: format!("Parties {version}"),
-        updates: (view.updates.as_ref()).map(|has| updates::updates(&settings.updates, has)),
     }
 }
 

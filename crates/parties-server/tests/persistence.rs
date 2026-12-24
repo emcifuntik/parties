@@ -5,8 +5,7 @@
 
 mod common;
 
-use std::path::PathBuf;
-
+use common::temp::TempDatabase;
 use common::{
     Client, Harness, Login, SECOND, code, comparable, config, kdf_params, picture_bytes,
     public_key, sha512,
@@ -22,39 +21,6 @@ use parties_server::model::{PictureHash, PictureType};
 use parties_server::storage::AuditQuery;
 use parties_server::storage::SCHEMA_VERSION;
 use parties_server::world::{BanRequest, HostError};
-
-/// A path for a database file of one test, removed when the value drops.
-struct TempDatabase(PathBuf);
-
-impl TempDatabase {
-    fn new(test: &str) -> Self {
-        let name = format!("parties-server-test-{}-{test}.db", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        let database = Self(path);
-        database.remove();
-        database
-    }
-
-    fn remove(&self) {
-        for suffix in ["", "-wal", "-shm"] {
-            let mut path = self.0.clone().into_os_string();
-            path.push(suffix);
-            let _ = std::fs::remove_file(path);
-        }
-    }
-
-    fn open(&self) -> Storage {
-        let mut storage = Storage::open(&self.0).expect("the file opens");
-        storage.migrate().expect("the schema is brought up to date");
-        storage
-    }
-}
-
-impl Drop for TempDatabase {
-    fn drop(&mut self) {
-        self.remove();
-    }
-}
 
 /// A server on which a bit of everything has happened.
 fn busy_server(mut h: Harness, owner: Client) -> Harness {

@@ -1544,19 +1544,18 @@ async fn a_refused_send_is_a_failed_row_and_one_notice() {
         })
         .await;
     assert_eq!(send.text, "may I?");
-    peer.ok(
-        id,
-        Some(response::Payload::SendMessage(v2::MessageResult {
-            message: Some(v2::Message {
-                id: 500,
-                channel_id: GENERAL,
-                author_id: ME,
-                text: "may I?".to_owned(),
-                ..v2::Message::default()
-            }),
-        })),
-    )
-    .await;
+    let taken = v2::Message {
+        id: 500,
+        channel_id: GENERAL,
+        author_id: ME,
+        text: "may I?".to_owned(),
+        ..v2::Message::default()
+    };
+    let result = response::Payload::SendMessage(v2::MessageResult {
+        message: Some(taken),
+        former_members: Vec::new(),
+    });
+    peer.ok(id, Some(result)).await;
     let state = live
         .until("the delivered row", |state| {
             messages(state)

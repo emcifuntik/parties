@@ -8,6 +8,8 @@
 //! deeply that generating a snapshot overflows the stack of a test thread
 //! in a debug build.
 
+mod pages;
+
 use bytes::Bytes;
 use parties_proto::ids::TrackId;
 use parties_proto::media::{
@@ -15,23 +17,24 @@ use parties_proto::media::{
     VideoFrameHeader, VideoLayer, VideoStreamHeader,
 };
 use parties_proto::v2::{
-    AddReaction, AssignRole, Attachment, AuditChange, AuditEntry, AuditPage, AuditTarget, Ban,
-    BanMember, BanPage, BeginUpload, Channel, ChannelPermissions, ClientFrame, CreateJoinCode,
-    EditMessage, Event, FetchAuditLog, FetchHistory, FetchPicture, HistoryPage, JoinVoice,
-    LimitCaps, ListMembers, Member, MemberJoinedNotice, MemberPage, Mentions, Message,
+    AddReaction, AssignRole, Attachment, BanMember, BeginUpload, Channel, ChannelPermissions,
+    ClientFrame, CreateJoinCode, EditMessage, Event, FetchAuditLog, FetchHistory, FetchPicture,
+    JoinVoice, LimitCaps, ListMembers, Member, MemberJoinedNotice, Mentions, Message,
     MessageCreated, MessageEdit, MessageResult, MessageUpdated, NewMemberPolicy, Overwrite,
-    PermissionsUpdated, PinsPage, PresenceUpdated, PublishTrack, PublishTrackResult, Reaction,
+    PermissionsUpdated, PresenceUpdated, PublishTrack, PublishTrackResult, Reaction,
     ReactionChanged, ReadState, Ready, Removed, ReplyReference, Response, Role, RoleLimits,
-    RoleResult, RoleUpdated, SearchMessages, SearchPage, SendMessage, ServerFrame, ServerSettings,
-    SetNickname, SetOverwrite, SetVoiceState, Status, Subscribe, SystemNotice, TimeoutMember,
-    Track, UpdateChannel, UpdateProfile, UpdateRole, VoiceState, VoiceStateUpdated, client_frame,
-    event, fetch_audit_log, fetch_history, overwrite, response, system_notice,
+    RoleResult, RoleUpdated, SearchMessages, SendMessage, ServerFrame, ServerSettings, SetNickname,
+    SetOverwrite, SetVoiceState, Status, Subscribe, SystemNotice, TimeoutMember, Track,
+    UpdateChannel, UpdateProfile, UpdateRole, VoiceState, VoiceStateUpdated, client_frame, event,
+    fetch_audit_log, fetch_history, overwrite, response, system_notice,
 };
 use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
 use proptest::strategy::Union;
 use proptest::test_runner::FileFailurePersistence;
+
+pub use pages::*;
 
 /// The configuration of every property test: at least `cases` cases (the
 /// `PROPTEST_CASES` variable can ask for more), and failing inputs saved to
@@ -574,108 +577,6 @@ pub fn message() -> BoxedStrategy<Message> {
         .boxed()
 }
 
-/// A page of chat history of at most `max` messages.
-pub fn history_page(max: usize) -> BoxedStrategy<HistoryPage> {
-    (vec(message(), 0..=max), any::<[bool; 2]>())
-        .prop_map(|(messages, flags)| HistoryPage {
-            messages,
-            reached_start: flags[0],
-            reached_end: flags[1],
-        })
-        .boxed()
-}
-
-fn audit_entry() -> BoxedStrategy<AuditEntry> {
-    let target =
-        (enumeration(), id(), text(20)).prop_map(|(kind, id, name)| AuditTarget { kind, id, name });
-    let change =
-        (text(12), text(30), text(30), any::<bool>()).prop_map(|(field, before, after, secret)| {
-            AuditChange {
-                field,
-                before,
-                after,
-                secret,
-            }
-        });
-    (
-        id(),
-        id(),
-        enumeration(),
-        option::of(target),
-        vec(change, 0..4),
-        text(40),
-    )
-        .prop_map(
-            |(id, actor_id, action, target, changes, reason)| AuditEntry {
-                id,
-                actor_id,
-                action,
-                target,
-                changes,
-                reason,
-            },
-        )
-        .boxed()
-}
-
-fn ban() -> BoxedStrategy<Ban> {
-    (id(), id(), text(32), id(), text(40), any::<u64>())
-        .prop_map(
-            |(id, user_id, display_name, actor_id, reason, expires_at_ms)| Ban {
-                id,
-                user_id,
-                display_name,
-                actor_id,
-                reason,
-                expires_at_ms,
-            },
-        )
-        .boxed()
-}
-
-/// The page of a bulk request, of any of the kinds whose entries are not
-/// pieces of a picture.
-pub fn bulk_page() -> BoxedStrategy<response::Payload> {
-    Union::new([
-        history_page(12)
-            .prop_map(response::Payload::FetchHistory)
-            .boxed(),
-        (vec(message(), 0..8), any::<bool>())
-            .prop_map(|(messages, reached_end)| {
-                response::Payload::SearchMessages(SearchPage {
-                    messages,
-                    reached_end,
-                })
-            })
-            .boxed(),
-        vec(message(), 0..8)
-            .prop_map(|messages| response::Payload::FetchPins(PinsPage { messages }))
-            .boxed(),
-        (vec(member(), 0..20), any::<bool>())
-            .prop_map(|(members, reached_end)| {
-                response::Payload::ListMembers(MemberPage {
-                    members,
-                    reached_end,
-                })
-            })
-            .boxed(),
-        (vec(ban(), 0..10), any::<bool>())
-            .prop_map(|(bans, reached_end)| {
-                response::Payload::ListBans(BanPage { bans, reached_end })
-            })
-            .boxed(),
-        (vec(audit_entry(), 0..10), any::<bool>())
-            .prop_map(|(entries, reached_end)| {
-                response::Payload::FetchAuditLog(AuditPage {
-                    entries,
-                    reached_end,
-                })
-            })
-            .boxed(),
-    ])
-    .boxed()
-}
-
 // ---------------------------------------------------------------------------
 // The envelope
 // ---------------------------------------------------------------------------
@@ -1004,8 +905,12 @@ pub fn server_frame() -> BoxedStrategy<ServerFrame> {
         option::of(track())
             .prop_map(|track| { response::Payload::PublishTrack(PublishTrackResult { track }) }),
         option::of(role()).prop_map(|role| response::Payload::UpdateRole(RoleResult { role })),
-        option::of(message())
-            .prop_map(|message| response::Payload::SendMessage(MessageResult { message })),
+        (option::of(message()), former_members()).prop_map(|(message, former_members)| {
+            response::Payload::SendMessage(MessageResult {
+                message,
+                former_members,
+            })
+        }),
         bulk_page(),
     ];
     let response = (any::<u32>(), option::of(status()), option::of(payload)).prop_map(
@@ -1038,23 +943,35 @@ pub fn server_frame() -> BoxedStrategy<ServerFrame> {
                     limits,
                 })
             }),
-        option::of(message())
-            .prop_map(|message| event::Body::MessageCreated(MessageCreated { message })),
+        (option::of(message()), former_members()).prop_map(|(message, former_members)| {
+            event::Body::MessageCreated(MessageCreated {
+                message,
+                former_members,
+            })
+        }),
         (
             id(),
             id(),
-            option::of((text(200), option::of(mentions()), any::<u64>())),
+            option::of((
+                text(200),
+                option::of(mentions()),
+                any::<u64>(),
+                former_members()
+            )),
             option::of(any::<bool>())
         )
             .prop_map(|(channel_id, message_id, edit, pinned)| {
                 event::Body::MessageUpdated(MessageUpdated {
                     channel_id,
                     message_id,
-                    edit: edit.map(|(text, mentions, edited_at_ms)| MessageEdit {
-                        text,
-                        mentions,
-                        edited_at_ms,
-                    }),
+                    edit: edit.map(
+                        |(text, mentions, edited_at_ms, former_members)| MessageEdit {
+                            text,
+                            mentions,
+                            edited_at_ms,
+                            former_members,
+                        },
+                    ),
                     pinned,
                 })
             }),

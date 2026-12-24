@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parties_core::video::Codec;
 use parties_core::{
-    AppliedSettings, ChatMessage, ConnectionState, Delivery, MessageKey, Share,
+    AppliedSettings, ChatMessage, ConnectionState, Delivery, FormerNames, MessageKey, Share,
     ShareKind as VideoKind, SharePhase, ShareSettings, ShareSource, SyntheticPattern, Table,
     TransferKind, TransferStatus, VideoStream, VoiceIntent, WatchState,
 };
@@ -285,6 +285,7 @@ pub fn party_data(name: &str) -> PartyData {
         }),
         members_partial: false,
         member_count: 2,
+        former: FormerNames::default(),
         voice_states: Table::default(),
         tracks: Table::default(),
         streams: Table::default(),

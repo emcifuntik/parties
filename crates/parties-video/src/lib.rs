@@ -80,6 +80,7 @@ pub mod delivery;
 pub mod display;
 pub mod encoder_probe;
 pub mod freeze;
+mod given_up;
 pub mod keyframe;
 pub mod limits;
 pub mod meter;

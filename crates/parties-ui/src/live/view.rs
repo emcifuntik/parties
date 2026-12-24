@@ -15,6 +15,7 @@
 
 mod attaching;
 mod chat;
+mod handles;
 mod music;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +26,7 @@ use parties_store::settings as stored;
 
 pub use self::attaching::{Attaching, AttachingRows};
 pub use self::chat::{Drawer, KeptDraft};
+pub use self::handles::Handles;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS, TOAST_LIFETIME};
 use super::pictures::PicturesView;
@@ -410,6 +412,8 @@ pub struct ViewState {
     pub shown: bool,
     /// What the window has of the shell's updater, in a client that has one.
     pub updates: Option<UpdatesView>,
+    /// This client can send crash reports.
+    pub reports_crashes: bool,
     /// The stream of the room that is on show full size: the one stream
     /// the window watches, while its room is in view.
     pub stream: Option<StreamOnShow>,
@@ -529,39 +533,6 @@ pub struct PartyPages {
     pub handles: Handles,
 }
 
-/// Small numbers for 64-bit identifiers. A handle is given once and kept as
-/// long as the pages of the party are.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Handles {
-    by_id: BTreeMap<u64, u32>,
-    last: u32,
-}
-
-impl Handles {
-    /// The handle of `id`, made on first use.
-    pub fn of(&mut self, id: u64) -> u32 {
-        if let Some(handle) = self.by_id.get(&id) {
-            return *handle;
-        }
-        self.last = self.last.wrapping_add(1);
-        self.by_id.insert(id, self.last);
-        self.last
-    }
-
-    /// The handle of `id`, when it has one.
-    pub fn get(&self, id: u64) -> Option<u32> {
-        self.by_id.get(&id).copied()
-    }
-
-    /// The identifier a handle stands for.
-    pub fn id(&self, handle: u32) -> Option<u64> {
-        self.by_id
-            .iter()
-            .find(|(_, given)| **given == handle)
-            .map(|(id, _)| *id)
-    }
-}
-
 impl PartyPages {
     /// Gives every listed join code and ban its handle.
     pub fn name_rows(&mut self) {
@@ -670,6 +641,7 @@ impl ViewState {
             attended: true,
             shown: true,
             updates: None,
+            reports_crashes: parties_crash::is_available(),
             stream: None,
             share_diagnostics: None,
             share: None,

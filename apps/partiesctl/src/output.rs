@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use parties_core::SessionState;
 use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 
@@ -21,8 +22,36 @@ pub struct Names {
     pub roles: BTreeMap<u64, String>,
     /// Channel names by id.
     pub channels: BTreeMap<u64, String>,
-    /// Member names by id: the nickname, or the display name.
+    /// The names of members by id, the nickname or the display name; for
+    /// somebody who is no longer a member the last one the server knew.
     pub members: BTreeMap<u64, String>,
+}
+
+impl Names {
+    /// The names the mirror holds now. It learns those of former members
+    /// from the pages that name them.
+    #[must_use]
+    pub fn of(state: &SessionState) -> Self {
+        let former = state.former.iter().map(|(id, name)| (id, name.to_owned()));
+        let members = state
+            .members
+            .values()
+            .map(|member| (member.user_id, SessionState::member_name(member).to_owned()));
+        Self {
+            roles: state
+                .roles
+                .values()
+                .map(|role| (role.id, role.name.clone()))
+                .collect(),
+            channels: state
+                .channels
+                .values()
+                .map(|channel| (channel.id, channel.name.clone()))
+                .collect(),
+            // Of two names for one id the later stays: the one a member has.
+            members: former.chain(members).collect(),
+        }
+    }
 }
 
 /// The summary of `status`.

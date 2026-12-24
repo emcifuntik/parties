@@ -64,7 +64,7 @@ use parties_proto::v2::{self, response::Payload};
 
 use super::World;
 use super::access::{Authorized, Reject, Reply, field};
-use super::view::{wire_attachment, wire_mentions};
+use super::view::wire_attachment;
 use crate::audit::{AuditAction, AuditChanges, AuditEntry, AuditTarget};
 use crate::bounds::{DAY_MS, MIB, RETENTION_BATCH, RETENTION_CATCH_UP_MS, RETENTION_INTERVAL_MS};
 use crate::model::{ChannelKind, ChannelState, PendingUpload};
@@ -158,7 +158,7 @@ impl World {
     /// nobody, and refused when they notify more people than the member
     /// may (`MentionEveryone` for everyone and for a role that is not
     /// mentionable).
-    fn mentions(
+    pub(super) fn mentions(
         &self,
         auth: &Authorized,
         mentions: Option<&v2::Mentions>,
@@ -364,22 +364,14 @@ impl World {
         let max_chars = text::max_message_chars(self.d.settings.max_message_chars);
         text::message(&request.text, max_chars, current.attachments.len())
             .map_err(|error| Reject::invalid(&format!("text: {error}")))?;
-        let mentions = self.mentions(auth, request.mentions.as_ref())?;
+        let mentions = self.edited_mentions(auth, request.mentions.as_ref(), &current.mentions)?;
         if current.text == request.text && current.mentions == mentions {
             return Ok(Reply::Message(Box::new(current), Payload::EditMessage));
         }
         let now = self.now;
         self.persist(|tx| tx.edit_message(head.id, &request.text, &mentions, now))?;
-        self.emit_message_updated(
-            head.channel,
-            head.id,
-            Some(v2::MessageEdit {
-                text: request.text.clone(),
-                mentions: Some(wire_mentions(&mentions)),
-                edited_at_ms: now.0,
-            }),
-            None,
-        );
+        let edit = self.message_edit(&request.text, &mentions);
+        self.emit_message_updated(head.channel, head.id, Some(edit), None);
         let message = self.stored_message(head.id, Some(user))?;
         Ok(Reply::Message(Box::new(message), Payload::EditMessage))
     }

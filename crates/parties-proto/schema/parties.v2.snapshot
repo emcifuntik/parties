@@ -206,6 +206,7 @@ message parties.v2.AuditEntry
 message parties.v2.AuditPage
   1 entries: repeated message parties.v2.AuditEntry
   2 reached_end: bool
+  3 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.AuditTarget
   1 kind: enum parties.v2.AuditTargetKind
@@ -252,6 +253,7 @@ message parties.v2.BanMember
 message parties.v2.BanPage
   1 bans: repeated message parties.v2.Ban
   2 reached_end: bool
+  3 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.BanResult
   1 ban: message parties.v2.Ban
@@ -510,6 +512,10 @@ message parties.v2.FetchServerStatsResult
 message parties.v2.FetchTrackPreview
   1 track_id: uint32
 
+message parties.v2.FormerMember
+  1 user_id: uint64
+  2 name: string
+
 message parties.v2.FramesRefused
   1 track_id: uint32
   2 reason: enum parties.v2.FrameRefusalReason
@@ -535,6 +541,7 @@ message parties.v2.HistoryPage
   1 messages: repeated message parties.v2.Message
   2 reached_start: bool
   3 reached_end: bool
+  4 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.HostConfiguration
   1 listen_addresses: repeated string
@@ -562,10 +569,12 @@ message parties.v2.JoinCode
 
 message parties.v2.JoinCodeChanged
   1 join_code: message parties.v2.JoinCode
+  2 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.JoinCodePage
   1 join_codes: repeated message parties.v2.JoinCode
   2 reached_end: bool
+  3 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.JoinPassword
   1 kdf: message parties.v2.PasswordKdf
@@ -686,6 +695,7 @@ message parties.v2.Message
 
 message parties.v2.MessageCreated
   1 message: message parties.v2.Message
+  2 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.MessageDeleted
   1 channel_id: uint64
@@ -695,9 +705,11 @@ message parties.v2.MessageEdit
   1 text: string
   2 mentions: message parties.v2.Mentions
   3 edited_at_ms: uint64
+  4 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.MessageResult
   1 message: message parties.v2.Message
+  2 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.MessageUpdated
   1 channel_id: uint64
@@ -754,6 +766,7 @@ message parties.v2.PinMessage
 
 message parties.v2.PinsPage
   1 messages: repeated message parties.v2.Message
+  2 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.PresenceUpdated
   1 user_id: uint64
@@ -920,6 +933,7 @@ message parties.v2.SearchMessages
 message parties.v2.SearchPage
   1 messages: repeated message parties.v2.Message
   2 reached_end: bool
+  3 former_members: repeated message parties.v2.FormerMember
 
 message parties.v2.SendMessage
   1 channel_id: uint64

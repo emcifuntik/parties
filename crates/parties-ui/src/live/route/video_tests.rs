@@ -20,7 +20,7 @@ use super::super::testing::{
 use super::super::view::StreamOnShow;
 use super::*;
 use crate::model::{
-    ChannelId, ListField, SettingsPage, ShareKind, StreamSource, ToastKind, UserId,
+    AppSwitch, ChannelId, ListField, SettingsPage, ShareKind, StreamSource, ToastKind, UserId,
 };
 
 /// The window on the party with the id 1.

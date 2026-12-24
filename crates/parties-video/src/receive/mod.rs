@@ -122,6 +122,7 @@ use crate::clock::{now_us, sleep_until_us, wire_ms};
 use crate::codecs::Codecs;
 use crate::display::{Anew, DisplayFrame, LatestFrame, PictureQueue};
 use crate::freeze::{Freeze, FreezeClassifier};
+use crate::given_up;
 use crate::limits::{
     DECODE_BACKLOG_WARNING_FRAMES, DECODE_QUEUE_MAX_FRAMES, FREEZE_US, MAX_FPS,
     RECEIVE_EVENT_QUEUE, ROUTER_POLL_STEP, ROUTER_TICK_US, SOUND_DECODE_MARGIN_US,
@@ -1150,9 +1151,10 @@ impl DecodeCore {
     /// backends stay: they are the last resort.
     fn note_failure(&mut self) {
         self.decode_failures = self.decode_failures.saturating_add(1);
-        let Some(backend) = self.decoder.as_ref().map(|active| active.info.backend) else {
+        let Some(active) = &self.decoder else {
             return;
         };
+        let (backend, codec) = (active.info.backend, active.codec);
         if self.failing != Some(backend) {
             self.failing = Some(backend);
             self.failures_in_a_row = 0;
@@ -1161,12 +1163,7 @@ impl DecodeCore {
         if self.failures_in_a_row >= DECODE_FAILURES_BEFORE_FALLBACK
             && backend.kind() != BackendKind::Software
         {
-            tracing::warn!(
-                track = self.track.0,
-                %backend,
-                failures = self.failures_in_a_row,
-                "the video decoder keeps failing: the next one is used for this stream"
-            );
+            given_up::decoder(self.track, backend, codec, self.failures_in_a_row);
             self.exclude(backend);
             self.failing = None;
             self.failures_in_a_row = 0;

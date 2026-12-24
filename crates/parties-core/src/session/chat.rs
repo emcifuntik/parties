@@ -311,6 +311,7 @@ fn apply_event(
     match body {
         event::Body::MessageCreated(v2::MessageCreated {
             message: Some(message),
+            ..
         }) => match validate::message(message.clone(), Some(channel_id), reader) {
             Ok(row) => open.took(row, reader.user_id, rows),
             Err(_) => diagnostics.messages_dropped += 1,
@@ -753,6 +754,7 @@ impl SessionTask {
         let channel_id = match &**body {
             Event::MessageCreated(v2::MessageCreated {
                 message: Some(message),
+                ..
             }) => message.channel_id,
             Event::MessageUpdated(update) => update.channel_id,
             Event::MessageDeleted(deleted) => deleted.channel_id,
@@ -764,9 +766,7 @@ impl SessionTask {
         let now = Instant::now();
 
         // What the user wrote, here or on another device, they have read.
-        if let Event::MessageCreated(v2::MessageCreated {
-            message: Some(message),
-        }) = &**body
+        if let Some(message) = validate::created(body)
             && message.author_id == reader.user_id
         {
             self.chat_mark_read(channel_id, message.id);
@@ -790,10 +790,7 @@ impl SessionTask {
                         fetch.overflowed = true;
                     }
                 }
-                if let Event::MessageCreated(v2::MessageCreated {
-                    message: Some(message),
-                }) = event
-                {
+                if let Some(message) = validate::created(event) {
                     open.typists.stopped(message.author_id);
                 }
                 // A deleted message no longer counts as unread.
@@ -1308,6 +1305,7 @@ impl SessionTask {
                 payload:
                     Some(Payload::SendMessage(v2::MessageResult {
                         message: Some(message),
+                        ..
                     })),
                 ..
             }) => Ok(message),

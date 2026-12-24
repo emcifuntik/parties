@@ -929,6 +929,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "crash-context"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcda9a2d5728c8230b540c9857ae9f8847d0d1b5951c50f6c766d63e0662eeb"
+dependencies = [
+ "cfg-if 1.0.5",
+ "libc",
+ "mach2",
+]
+
+[[package]]
+name = "crash-handler"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9897480a6a7009a9ca940c1813daf2755d8a3e6857e5ac4fd0ae526ff5682d1"
+dependencies = [
+ "cfg-if 1.0.5",
+ "crash-context",
+ "libc",
+ "mach2",
+ "parking_lot",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3788,6 +3812,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "parties-crash"
+version = "0.0.0"
+dependencies = [
+ "crash-handler",
+ "getrandom 0.4.3",
+ "libc",
+ "mach2",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "parties-desktop"
 version = "0.0.0"
 dependencies = [
@@ -3802,6 +3843,7 @@ dependencies = [
  "objc2-user-notifications 0.3.2",
  "parties-audio",
  "parties-core",
+ "parties-crash",
  "parties-encdec",
  "parties-identity",
  "parties-l10n",
@@ -4014,6 +4056,7 @@ dependencies = [
 name = "parties-serverd"
 version = "0.0.0"
 dependencies = [
+ "parties-crash",
  "parties-identity",
  "parties-proto",
  "parties-resources-build",
@@ -4097,6 +4140,7 @@ dependencies = [
  "lurq",
  "parties-audio",
  "parties-core",
+ "parties-crash",
  "parties-encdec",
  "parties-identity",
  "parties-l10n",
@@ -4155,12 +4199,14 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-screen-capture-kit",
  "objc2-video-toolbox",
+ "parties-crash",
  "parties-encdec",
  "parties-media",
  "parties-proto",
  "png 0.18.1",
  "rav1e",
  "rtrb",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.62.2",

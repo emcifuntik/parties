@@ -16,9 +16,9 @@
 //!                         owner-only: each a database, with the key in it
 //!   logs/                 the log, only where the server is a Windows
 //!                         service (`crate::log_file`)
-//!   server.toml           the configuration, read from here when
-//!                         `--config` names no other file (the host writes
-//!                         it; the server never does)
+//!   crash-reports/        what waits to be sent (`crate::crash_reports`)
+//!   server.toml           the configuration, read from here when `--config`
+//!                         names no other file. The server never writes it
 //! ```
 //!
 //! The server's identity key is a row of the database, made in the

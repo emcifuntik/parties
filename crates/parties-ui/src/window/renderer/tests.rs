@@ -1,3 +1,5 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use lurq::{
     app::render_engine::CapturedFrame, layout::render_list::GlyphAtlas, node::color::Color,
 };
@@ -193,7 +195,10 @@ fn whoever_waits_for_a_picture_hears_that_the_card_is_given_up() {
             panic!("wgpu error: made up")
         })
     }));
-    assert!(given_up.is_err());
+    // What the card said, and not a word about the report of it.
+    let panic = given_up.expect_err("nothing is drawn any more");
+    let said = panic.downcast_ref::<&str>();
+    assert_eq!(said, Some(&"wgpu error: made up"));
     assert_eq!(told(&answers), [false]);
 }
 

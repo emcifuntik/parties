@@ -213,4 +213,6 @@ message RevokeJoinCode {
 // creator and to members with `ManageJoinCodes`.
 message JoinCodeChanged {
   JoinCode join_code = 1;
+  // The names of those the code names who are no longer members.
+  repeated FormerMember former_members = 2;
 }
