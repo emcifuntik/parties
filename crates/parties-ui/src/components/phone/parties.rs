@@ -73,6 +73,7 @@ impl Component for Parties {
         let page = if parties.is_empty() {
             Column::new()
                 .width(FILL)
+                .overflow_visible()
                 .child(
                     says(&tokens, msg::home_no_parties(), msg::home_no_parties_hint())
                         .id("phone-no-parties"),
