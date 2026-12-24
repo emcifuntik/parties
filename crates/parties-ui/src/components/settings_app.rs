@@ -210,7 +210,7 @@ fn list_setting(
 }
 
 /// The volume of the sounds, in percent: as loud as voices can be.
-const SOUND_VOLUME_RANGE: (i32, i32) = (0, 200);
+pub(crate) const SOUND_VOLUME_RANGE: (i32, i32) = (0, 200);
 
 fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stack {
     let volume = text(

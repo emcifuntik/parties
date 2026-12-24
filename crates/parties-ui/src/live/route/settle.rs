@@ -18,7 +18,7 @@ use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{PartyPages, ViewState};
-use super::{ask, chat, devices, join, lookup, show_party, stream_on_show, trust, video};
+use super::{ask, card, chat, devices, join, lookup, show_party, stream_on_show, trust, video};
 use crate::l10n::sentences;
 use crate::model::{
     AdminChannel, ChannelId, CodeEnds, HardwareKeyName, KeyDialog, KeyFault, KeyKind, KeyProblem,
@@ -683,16 +683,18 @@ pub fn sessions_changed(
     now_ms: i64,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
+    card::forget_gone_member(view, after);
+    let has_connected = |session: &SessionSource| {
+        let is_connected = |of: &SessionSource| of.data.connection.is_connected();
+        let same = before.iter().find(|old| old.key == session.key);
+        is_connected(session) && !same.is_some_and(is_connected)
+    };
     // "Do not disturb" is a state of the client: every party hears of it
     // each time the client is signed in to it, again after a loss too.
     if after.client.settings.app.do_not_disturb {
         for session in &after.sessions {
-            let was_connected = before
-                .iter()
-                .any(|old| old.key == session.key && old.data.connection.is_connected());
             if let Some(party) = session.party
-                && session.data.connection.is_connected()
-                && !was_connected
+                && has_connected(session)
             {
                 effects.push(ask(
                     party,
@@ -718,10 +720,7 @@ pub fn sessions_changed(
         .is_some_and(|identity| !identity.keys.is_empty())
     {
         for session in &after.sessions {
-            let was_connected = before
-                .iter()
-                .any(|old| old.key == session.key && old.data.connection.is_connected());
-            if session.data.connection.is_connected() && !was_connected {
+            if has_connected(session) {
                 effects.push(Effect::LinkKeys {
                     session: session.key,
                 });

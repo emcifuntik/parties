@@ -16,8 +16,36 @@ pub enum Onboarding {
     Backup(BackupPhrase),
 }
 
+impl Onboarding {
+    /// "Restore your identity", asked for from this step.
+    pub fn restores(self) -> Self {
+        let left = match self {
+            Self::Create(create) => Some(CreateIdentity {
+                making: false,
+                ..create
+            }),
+            Self::Restore(restore) => restore.left,
+            Self::Backup(_) => None,
+        };
+        Self::Restore(RestoreIdentity {
+            left,
+            ..RestoreIdentity::new()
+        })
+    }
+
+    /// The first step: the one this was opened from, as it was left, or
+    /// this one if it is that. What was typed since is forgotten.
+    pub fn left(self) -> Option<Self> {
+        match self {
+            Self::Restore(restore) => restore.left.map(Self::Create),
+            Self::Create(_) => Some(self),
+            Self::Backup(_) => None,
+        }
+    }
+}
+
 /// "Create your identity".
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateIdentity {
     /// The text in the display name field.
     pub name: String,
@@ -116,6 +144,9 @@ pub struct RestoreIdentity {
     /// this device alone: a passkey gives it back to the keystore, a
     /// hardware key to this run of the client.
     pub kept: Option<KeyKind>,
+    /// The first step as it was left for this one: back leads to it with
+    /// the name and the picture that were chosen there.
+    pub left: Option<CreateIdentity>,
 }
 
 impl Default for RestoreIdentity {
@@ -144,6 +175,7 @@ impl RestoreIdentity {
             checked: None,
             missing: None,
             kept: None,
+            left: None,
         }
     }
 

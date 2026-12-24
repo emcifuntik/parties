@@ -93,6 +93,9 @@ fn the_picture_and_the_name_lead_to_who_wrote_it() {
             [Command::ToggleProfileCard(UserId(2))],
             "{part}"
         );
+        assert!(phone.exists("phone-member"), "{part}");
+        assert!(phone.back());
+        phone.sent();
     }
     // A tap on what is written does nothing.
     phone.press(&format!("{row}-text"));

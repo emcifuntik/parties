@@ -35,7 +35,9 @@ const TOP: f32 = 8.0;
 const PADDING: (f32, f32) = (14.0, 12.0);
 /// Side of the picture of a member.
 const PICTURE: f32 = 24.0;
-const MAX_LINES: u32 = 4;
+/// The longest reason the core gives, that a party makes no join code, takes
+/// five in a narrow window with wide letters.
+const MAX_LINES: u32 = 6;
 
 pub(super) struct Notices {
     /// What the layer of the notices hangs from.

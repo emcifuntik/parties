@@ -1,11 +1,11 @@
 //! What a sheet shows: read from the state, by what draws it and by what
 //! leaves it.
 
-use super::party_menu::has_rows;
+use super::{member, party_menu::has_rows, whole::Whole};
 use crate::{
     model::{
-        Confirm, Dialog, EmojiTarget, Layer, ListField, Message, MessageId, NewJoinCode, OpenList,
-        PartyCard, PartyHeader, Popup, Prompt,
+        Confirm, Dialog, EmojiTarget, KeyDialog, Layer, ListField, Message, MessageId, NewJoinCode,
+        OpenList, PartyCard, PartyHeader, Popup, Prompt, Secret, SettingsPage, View,
     },
     view_model::ShellModel,
 };
@@ -27,6 +27,10 @@ pub(super) enum Shows {
     Message(Box<Message>, bool),
     /// Every emoji, for a reaction to a message.
     Emoji(MessageId),
+    /// Somebody of the party in front, and what can be done about them.
+    Member(Box<member::Shown>),
+    /// The words that bring the key of the user back.
+    Phrase(Secret<Vec<String>>),
 }
 
 impl Shows {
@@ -53,18 +57,27 @@ impl Shows {
                 return Some(Self::Message(Box::new(entry.clone()), chat.can_moderate));
             }
         }
-        let id = model.home_menu()?;
-        let party = model
-            .home_parties()
-            .into_iter()
-            .find(|party| party.id == id)?;
-        Some(Self::ListedParty(party))
+        if let Some(id) = model.home_menu() {
+            let mut parties = model.home_parties().into_iter();
+            let party = parties.find(|party| party.id == id)?;
+            return Some(Self::ListedParty(party));
+        }
+        match model.switcher().view {
+            View::Party(_) => member::Shown::of(model).map(|shown| Self::Member(Box::new(shown))),
+            View::Settings => match model.key_dialog() {
+                Some(KeyDialog::RecoveryPhrase(words)) if may_show_words(model) => {
+                    Some(Self::Phrase(words))
+                }
+                _ => None,
+            },
+            View::Home => None,
+        }
     }
 
     /// What tells one sheet from another: the same one is not brought anew
     /// when something in it changes.
-    pub(super) const fn key(&self) -> &'static str {
-        match self {
+    pub(super) fn key(&self) -> String {
+        let name = match self {
             Self::Question(_) => "question",
             Self::NewCode(..) => "new-code",
             Self::Code(_) => "code",
@@ -72,7 +85,12 @@ impl Shows {
             Self::ListedParty(_) => "listed-party",
             Self::Message(..) => "message",
             Self::Emoji(_) => "emoji",
-        }
+            // Another member is another sheet: a finger that is on this one
+            // must not find somebody else under it.
+            Self::Member(shown) => return format!("member-{}", shown.card.user.0),
+            Self::Phrase(_) => "phrase",
+        };
+        name.to_owned()
     }
 
     /// The layer that goes when the sheet is put away. The emoji are none:
@@ -83,6 +101,8 @@ impl Shows {
             Self::PartyMenu(_) => Layer::Popup(Popup::PartyMenu),
             Self::ListedParty(_) => Layer::Popup(Popup::HomeMenu),
             Self::Message(..) => Layer::Popup(Popup::MessageMenu),
+            Self::Member(shown) => Layer::ProfileCard(shown.card.user),
+            Self::Phrase(_) => Layer::Dialog(Dialog::Key),
             Self::Emoji(_) => return None,
         })
     }
@@ -127,6 +147,14 @@ impl Shows {
             self.layer()
         }
     }
+}
+
+/// Whether the words of the recovery phrase may be on show: over "Keys", the
+/// page that asks for them, and not over a page that has the whole window.
+pub(super) fn may_show_words(model: &ShellModel) -> bool {
+    model.switcher().view == View::Settings
+        && model.settings_page() == SettingsPage::Keys
+        && Whole::of(model).is_none()
 }
 
 /// Closes the menus that have nothing left to show: nobody would see one

@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use super::{Navigation, Place, Tab};
 use crate::{
     commands::Command,
-    components::phone::pages,
+    components::phone::{own_pages::OwnPage, pages},
     fixtures::{self, Pictures},
     model::{
         ChatDrawer, ChatSearch, Confirm, MessageId, NewJoinCode, Prompt, ReplyDraft, RoleId,
-        RoomRef, SettingsPage, ShellState, View,
+        RoomRef, ShellState, View,
     },
     view_model::ShellModel,
 };
@@ -143,7 +143,7 @@ fn a_stream_is_left_only_from_the_room_itself() {
 #[test]
 fn back_goes_to_the_page_under_then_to_the_parties_and_then_out() {
     let (navigation, _) = phone(party());
-    navigation.open(Place::Settings(SettingsPage::Keys));
+    navigation.open(Place::Own(OwnPage::Keys));
     assert!(navigation.back());
     assert_eq!(navigation.place(), Place::You);
     // The tab Parties comes as it was left: on the page of the party.

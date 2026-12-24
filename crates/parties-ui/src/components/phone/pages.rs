@@ -24,6 +24,7 @@ use super::{
     chat::{Channel, Channels},
     connection_lost::{self, lost_at, lost_in_front},
     frame::{Frame, MARGIN},
+    members::Members,
     navigation::Navigation,
     no_room::{NoRoom, no_party},
     own_room::OwnRoom,
@@ -33,11 +34,12 @@ use super::{
     places::{Place, Tab},
     room::Room,
     voice_strip::{is_lost, mic_button},
+    you::{self, You},
 };
 use crate::{
     commands::Command,
     components::{control::Named, icon::Icon, surface::FILL, tokens, window_root::backdrop},
-    model::PartyHeader,
+    model::{MemberList, PartyHeader},
     msg,
     theme::{Animated, Enter, TextRole, Tokens, typography::text},
     view_model::ShellModel,
@@ -173,7 +175,7 @@ impl Head {
                 }
             }
             Place::PartyMembers | Place::RoomMembers | Place::ChannelMembers => {
-                Self::page(msg::control_members())
+                Self::page(msg::control_members()).line(people_line(model))
             }
             Place::Room => {
                 let me = model.me();
@@ -189,7 +191,7 @@ impl Head {
                 members: Some(Place::ChannelMembers),
                 ..Self::page(&model.chat().name).line(model.party().name)
             },
-            Place::Settings(page) => Self::page(page.label()),
+            Place::Own(page) => Self::page(page.title()),
         }
     }
 
@@ -211,6 +213,16 @@ fn online(party: &PartyHeader) -> String {
         return String::new();
     }
     msg::channels_online(party.online, party.capacity)
+}
+
+/// The party, and how many people it has.
+fn people_line(model: &ShellModel) -> String {
+    let party = model.party().name;
+    let people = model.with_members(MemberList::people);
+    if party.is_empty() {
+        return party;
+    }
+    msg::phone_room_line(&party, &msg::home_people(people))
 }
 
 /// The party, and how many are in the user's own room if they are in one.
@@ -319,7 +331,13 @@ fn content(
             let channel = model.chat().channel.0.to_string();
             ctx.mount_keyed::<Channel>(&channel, navigation.clone())
         }
-        _ => Element::new(),
+        Place::PartyMembers | Place::RoomMembers | Place::ChannelMembers => {
+            ctx.mount::<Members>(navigation.clone())
+        }
+        Place::You => ctx.mount::<You>(navigation.clone()),
+        Place::Own(page) => you::page(ctx, page, navigation),
+        // The user is put back into their room as soon as it is there.
+        Place::Room => Element::new(),
     }
 }
 
@@ -338,7 +356,7 @@ const fn page_id(place: Place) -> &'static str {
         Place::Channels => "phone-channels",
         Place::Channel => "phone-chat",
         Place::You => "phone-you",
-        Place::Settings(_) => "phone-settings",
+        Place::Own(_) => "phone-settings",
     }
 }
 

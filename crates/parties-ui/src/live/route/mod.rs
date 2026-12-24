@@ -13,6 +13,7 @@
 
 mod admin;
 mod away;
+mod card;
 mod chat;
 mod devices;
 mod first_run;
@@ -41,13 +42,12 @@ pub use self::devices::{
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 pub use self::settle::{sessions_changed, settle};
 pub use self::updates::{updates_told, updates_upkeep};
-pub(super) use self::video::camera_on_show;
-pub(super) use self::video::heard;
 pub use self::video::{
     DiagnosticsWish, StreamWish, camera_wish, diagnostics_in_view, full_screen, shown_streams,
     stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stills, wanted_stream,
     watch_steps,
 };
+pub(super) use self::video::{camera_on_show, heard};
 use super::effect::{Ask, Effect, Page, PartyRequest, Then};
 use super::lists;
 use super::project::{
@@ -60,8 +60,8 @@ use crate::model::{
     AdminChannel, AppSwitch, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction,
     CreateChannel, CreateIdentity, HotkeyClash, InputMode, KeyDialog, KeyHome, KeyKind, KeyStorage,
     KeyTask, KeyWait, ListField, NewJoinCode, Nickname, NicknameOf, Onboarding, PartyId,
-    PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoleId, RoomId, SettingsPage, View, VoiceBlockMenu,
+    PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreMethod, RoleId, RoomId,
+    SettingsPage, View, VoiceBlockMenu,
 };
 use crate::msg;
 
@@ -341,9 +341,7 @@ pub fn slider_settings(sources: &Sources, view: &ViewState, owned: &Owned) -> Ve
 /// Whether what the engine keeps on disk is in view: the Storage page is.
 /// A change of it starts a turn only then.
 pub fn kept_in_view(view: &ViewState) -> bool {
-    view.onboarding.is_none()
-        && view.view == View::Settings
-        && view.settings_page == SettingsPage::Storage
+    view.shows_settings(SettingsPage::Storage)
 }
 
 /// The input meter runs while the Voice and audio page is in view. `was`
@@ -1309,15 +1307,12 @@ pub fn route(
         }
         Command::CreateIdentity => first_run::create(view),
         Command::ShowRestore => {
-            if view.onboarding.is_some() {
-                view.onboarding = Some(Onboarding::Restore(RestoreIdentity::new()));
-            }
+            view.onboarding = view.onboarding.take().map(Onboarding::restores);
             Vec::new()
         }
         Command::BackToCreate => {
-            if view.onboarding.is_some() {
-                view.onboarding = Some(first_step());
-            }
+            let step = view.onboarding.take();
+            view.onboarding = step.map(|step| step.left().unwrap_or_else(first_step));
             Vec::new()
         }
         Command::SetRestoreMethod(method) => {
@@ -1809,6 +1804,8 @@ pub fn route(
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod code_tests;
 #[cfg(test)]
 mod devices_tests;
 #[cfg(test)]

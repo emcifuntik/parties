@@ -108,6 +108,8 @@ pub(super) struct LongList {
     built: Arc<Built>,
     /// Goes up when other rows have to be built.
     moved: Signal<u32>,
+    /// Where the next layout puts the view.
+    goes_to: Mutex<Option<f32>>,
 }
 
 impl LongList {
@@ -116,11 +118,28 @@ impl LongList {
             stops: Arc::default(),
             built: Arc::default(),
             moved: ctx.signal(0),
+            goes_to: Mutex::default(),
         }
     }
 
     pub(super) fn scroll(&self) -> &ScrollState {
         &self.stops.scroll
+    }
+
+    fn goes_to(&self) -> MutexGuard<'_, Option<f32>> {
+        self.goes_to.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the view is, or where the next layout puts it.
+    pub(super) fn view(&self) -> f32 {
+        self.goes_to().unwrap_or_else(|| self.scroll().scroll_y())
+    }
+
+    /// Puts the view at `view` with what is drawn now: a render that says it
+    /// before it builds the list has the rows built that are seen there.
+    pub(super) fn go_to(&self, view: f32) {
+        *self.goes_to() = Some(view);
+        self.scroll().set_scroll_pending(0.0, view);
     }
 
     /// Every render of a component with a list begins with this: it may draw
@@ -142,7 +161,7 @@ impl LongList {
             return 0..rows.len();
         }
         self.moved.get();
-        let view = self.scroll().scroll_y();
+        let view = self.view();
         *self.built.at() = Some(view);
         // A list that lost rows is shorter than the view was far: what is
         // laid out next shows its end.
@@ -269,6 +288,7 @@ impl LongList {
     /// Asks for other rows where the view went without a scroll that was
     /// heard of. A component with a list calls it after its layout.
     pub(super) fn after_layout(&self) {
+        *self.goes_to() = None;
         if self.built.drifted(self.scroll().scroll_y()) {
             self.moved.update(|times| *times = times.wrapping_add(1));
         }

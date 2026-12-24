@@ -36,6 +36,15 @@ impl Held {
         }
     }
 
+    /// Whether the window stands as the phone does held upright: the system
+    /// changes its size in its own time. It is asked of the page that fills
+    /// it, as the handle of the window does not follow its size.
+    pub fn is_upright(self, tree: &mut Tree) -> bool {
+        let page = tree.get_element_by_id_mut("phone-front");
+        let page = page.and_then(|page| page.bounds());
+        page.is_some_and(|page| (page.width < page.height) == (self.size.0 < self.size.1))
+    }
+
     /// Gives the window the size and the covered edges of `pose`.
     pub fn hold(self, tree: &Tree, window: &WindowHandle, pose: Pose) {
         let scale = tree.scale_factor();

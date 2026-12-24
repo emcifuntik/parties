@@ -86,10 +86,11 @@ impl Component for Adjust {
             &msg::common_percent(crop.zoom),
             &self.slider_held,
         );
+        let side = side(&frame, if model.picks_files() { 2 } else { 1 });
         let square = Row::new()
             .width(FILL)
             .justify(Justify::Center)
-            .child(self.square(&tokens, model, &crop, side(&frame)));
+            .child(self.square(&tokens, model, &crop, side));
         let save = wide_button(
             &tokens,
             (tokens.send, tokens.on_accent),
@@ -102,6 +103,15 @@ impl Component for Adjust {
             None,
             msg::crop_another(),
         );
+        let mut foot = vec![
+            save.id("phone-picture-save")
+                .on_click(model.command(Command::SaveCrop))
+                .into(),
+        ];
+        if model.picks_files() {
+            let choose = model.command(Command::ChooseAnotherPicture);
+            foot.push(another.id("phone-picture-another").on_click(choose).into());
+        }
         let page = Page {
             whole: Whole::Picture,
             title: if crop.for_party {
@@ -116,25 +126,17 @@ impl Component for Adjust {
                 .child(square)
                 .child(one_panel(&tokens, zoom)),
             line: None,
-            foot: vec![
-                save.id("phone-picture-save")
-                    .on_click(model.command(Command::SaveCrop))
-                    .into(),
-                another
-                    .id("phone-picture-another")
-                    .on_click(model.command(Command::ChooseAnotherPicture))
-                    .into(),
-            ],
+            foot,
         };
         page.show(&tokens, &frame, &navigation)
     }
 }
 
-/// The side of the square: as wide as the page, or smaller where the slider
+/// The side of the square over `buttons`: as wide as the page, or smaller where the slider
 /// would be out of the window. A finger on the picture moves it and scrolls
 /// nothing.
-fn side(frame: &Frame) -> f32 {
-    let rest = frame.top + frame.head() + AROUND + foot_height(frame, 2, false);
+fn side(frame: &Frame, buttons: usize) -> f32 {
+    let rest = frame.top + frame.head() + AROUND + foot_height(frame, buttons, false);
     let widest = width(frame) - 2.0 * MARGIN;
     (frame.height - rest).clamp(LEAST, widest.max(LEAST))
 }

@@ -11,23 +11,30 @@
 //!   It has to be said, so that no window lands on the monitor somebody
 //!   works at because it was forgotten.
 //! - `--capture <folder>`: go through the views one after another in the one
-//!   window, save each as `<folder>/<view>.png` and exit. After 72 seconds
-//!   the run ends whatever it has; it prints which pictures it wrote.
-//! - `--view <name>`: only this view. `parties`, `no-parties`, `room`,
-//!   `channels` and `you` are the tabs, `party` the page of a party with the voice strip
-//!   under it, `muted` the same with the microphone off, `no-room` the rooms
-//!   to go into, `connection-lost` a party that was lost, `party-menu`,
-//!   `join-code`, `join-code-made` and `question` the sheets, `notice` a
-//!   short notice. `room-stream` is the room with streams nobody watches,
-//!   `room-watching` with one that is watched, `watching-filled` that one
-//!   over the whole phone, and `watching-turned` the same after the window
-//!   was turned on its side. `chat` is a channel, `chat-writing` the same
-//!   with a message begun over the space a keyboard takes (nothing draws the
-//!   keyboard), `chat-sheet` with the sheet of a message, and `chat-empty` a
-//!   channel nobody wrote in. The pages of the whole window are `join`, just
-//!   opened and over the space of the keyboard, `join-found` with the party of
-//!   its code, `trust` and `key-changed` about the key of a party, and
-//!   `first-start`, `backup` and `restore` of the first run.
+//!   window, save each as `<folder>/<view>.png` and exit. It prints which
+//!   pictures it wrote. A view that is not in front in time, or not any more
+//!   once its picture is there, gets no picture, and the run ends with an
+//!   error; so does one that takes too long as a whole (about 5 seconds a
+//!   view).
+//! - `--view <name>[,<name>...]`: only these views, in this order. Parts of
+//!   all of them can run side by side, each in a window of its own.
+//!   `parties`, `no-parties`, `room`, `channels` and `you` are the tabs,
+//!   `party` the page of a party with the voice strip under it, `muted` the
+//!   same with the microphone off, `no-room` the rooms to go into,
+//!   `connection-lost` a party that was lost, `party-menu`, `join-code`,
+//!   `join-code-made` and `question` the sheets, `notice` a short notice.
+//!   `room-stream` is the room with streams nobody watches, `room-watching`
+//!   with one that is watched, `watching-filled` that one over the whole
+//!   phone, and `watching-turned` the same after the window was turned on its
+//!   side. `chat` is a channel, `chat-writing` the same with a message begun
+//!   over the space a keyboard takes (nothing draws the keyboard),
+//!   `chat-sheet` with the sheet of a message, and `chat-empty` a channel
+//!   nobody wrote in. `members` are those of a party and `member` the sheet
+//!   of one, `keys`, `voice` and `appearance` pages of the tab `you`. The
+//!   pages of the whole window are `join`, just opened and over the space of
+//!   the keyboard, `join-found` with the party of its code, `trust` and
+//!   `key-changed` about the key of a party, and `first-start`, `backup` and
+//!   `restore` of the first run.
 //! - `--size <width>x<height>`: the window in logical pixels (390x844 when
 //!   omitted).
 //! - `--safe-area <top>x<bottom>`: what the system covers at the upper and
@@ -46,7 +53,7 @@ use std::{
 use lurq::{
     app::{
         App, Device, Tree, component::Component, ctx::Ctx, events::MouseButton,
-        winit_shell::WinitWindow,
+        window::WindowHandle, winit_shell::WinitWindow,
     },
     images::StreamingImage,
     node::Element,
@@ -72,19 +79,30 @@ use capture::{CAPTURE_POLL, Capture, WindowSlot, center};
 use held::{Held, Pose};
 use views::View;
 
-/// A run that takes pictures ends after this, whatever it has. A picture
-/// takes about 2 seconds: 1.2 of them are waits ([`CAPTURE_POLL`] before the
-/// press of its tab, then `CAPTURE_AFTER` and `CAPTURE_SETTLE`), the rest is
-/// the drawing and the file. The twenty-nine views take 58 seconds that way,
-/// one more press in one of them a tenth of a second, and each of the four
-/// views that leave something behind [`BEFORE_LEAVES`]; the rest is to spare.
-const LIMIT: Duration = Duration::from_secs(72);
+/// What a run that takes pictures has for the window to open, for each view and
+/// for each of its presses: whatever it has, it ends after the sum. A picture
+/// alone takes 1.2 seconds, and beside a build a view took up to 3.5.
+const TO_OPEN: Duration = Duration::from_secs(5);
+const FOR_A_VIEW: Duration = Duration::from_millis(3500);
+const FOR_A_PRESS: Duration = Duration::from_millis(1000);
 
-/// How long what a view left behind takes to go once the next one is there,
-/// with some to spare: its sheet, or the size of a window that was held in
-/// another way, which the system changes in its own time. A press before that
-/// is a press on what is left of it, or on a place the window has no more.
-const BEFORE_LEAVES: Duration = Duration::from_millis(600);
+/// How long the window may take to come to what is waited for. A page that
+/// came hears no press for less than half a second.
+const PATIENCE: Duration = Duration::from_secs(4);
+
+/// How long what is pressed has to stand first: the toolkit gives nobody the
+/// pages while it moves them, and does not say when it is done. The slowest of
+/// it takes 320 ms.
+const STILL: Duration = Duration::from_millis(450);
+
+/// How many frames show what was asked for: one is drawn while it is asked.
+const DRAWN: u64 = 2;
+
+/// How long a run with `views` may take.
+fn limit(views: &[View]) -> Duration {
+    let presses: usize = views.iter().map(|view| view.presses().len()).sum();
+    TO_OPEN + FOR_A_VIEW * views.len() as u32 + FOR_A_PRESS * presses as u32
+}
 
 /// What the watched screen shows: a picture as a decoder gives the window
 /// one, lighter from the left to the right.
@@ -124,26 +142,77 @@ impl Component for Harness {
     }
 }
 
-/// Presses `id` as a finger does. Whether it was there.
-fn press(tree: &mut Tree, id: &str) -> bool {
-    let Some((x, y)) = center(tree, id) else {
-        return false;
-    };
+/// Presses the place `at` as a finger does.
+fn press(tree: &mut Tree, (x, y): (f32, f32)) {
     tree.mouse_move(x, y);
     tree.mouse_down(x, y, MouseButton::Left);
     tree.mouse_up(x, y, MouseButton::Left);
     tree.mouse_leave_window();
     tree.request_redraw();
-    true
+}
+
+fn is_there(tree: &mut Tree, id: &str) -> bool {
+    tree.get_element_by_id(id).is_some()
+}
+
+/// Whether what is in front hears a press: what has just come does not.
+fn hears(tree: &mut Tree) -> bool {
+    let front = tree.get_element_by_id("phone-front");
+    front.is_some_and(|front| !front.has_class("deaf")) && !is_there(tree, "phone-just-came")
+}
+
+/// Whether `view` is what the window shows, and nothing is over it.
+fn is_in_front(tree: &mut Tree, view: View) -> bool {
+    is_there(tree, view.shows()) && is_there(tree, "sheet") == view.is_sheet()
+}
+
+/// What the walk waits for, from the frame it asked for it in.
+struct Wait {
+    since: Instant,
+    frame: u64,
+    /// Where what is to be pressed stands, and since when.
+    stands: Option<((f32, f32), Instant)>,
+}
+
+impl Wait {
+    fn from_now(tree: &Tree) -> Self {
+        Self {
+            since: Instant::now(),
+            frame: tree.frame_count(),
+            stands: None,
+        }
+    }
+
+    /// Whether the window shows what was asked for and hears a press.
+    fn is_drawn(&self, tree: &mut Tree) -> bool {
+        tree.frame_count() >= self.frame + DRAWN && hears(tree)
+    }
+
+    /// Where `id` is, once it stood there for [`STILL`] and could hear a press.
+    fn rests(&mut self, tree: &mut Tree, id: &str) -> Option<(f32, f32)> {
+        let at = center(tree, id).filter(|_| self.is_drawn(tree));
+        let since = self.stands.filter(|(before, _)| Some(*before) == at);
+        self.stands = at.map(|at| since.unwrap_or((at, Instant::now())));
+        self.stands
+            .filter(|(_, since)| since.elapsed() >= STILL)
+            .map(|(at, _)| at)
+    }
+
+    fn is_too_long(&self) -> bool {
+        self.since.elapsed() > PATIENCE
+    }
 }
 
 /// Where the walk through the views is.
 enum Step {
     /// The view of this number is to be opened.
     Open(usize),
-    /// Its state is in the window, and so many of its presses were made. The
-    /// next is due a moment after this time.
-    Press(usize, usize, Instant),
+    /// What every view starts from is in the window.
+    Start(usize, Wait),
+    /// Its state is in the window, and so many of its presses were made.
+    Press(usize, usize, Wait),
+    /// The last of them was made.
+    Arrive(usize, Wait),
     /// Its picture is being taken.
     Take(usize, Capture),
     Done,
@@ -160,6 +229,7 @@ struct Walk {
     folder: Option<PathBuf>,
     written: Arc<Mutex<Vec<&'static str>>>,
     step: Step,
+    looked: Instant,
 }
 
 impl Walk {
@@ -167,72 +237,139 @@ impl Walk {
         let Some(window) = self.window.get() else {
             return;
         };
-        match &mut self.step {
-            Step::Open(number) => {
-                let number = *number;
-                let Some(view) = self.views.get(number) else {
-                    report(&self.written);
-                    self.step = Step::Done;
-                    window.close();
-                    return;
-                };
-                // The view before may have held it in another way.
-                let before = number.checked_sub(1).map(|before| self.views[before]);
-                let was_held = before.is_some_and(|before| before.pose() != Pose::Upright);
-                if was_held {
-                    self.held.hold(tree, &window, Pose::Upright);
-                }
-                self.model.apply(view.state(&self.pictures));
-                tree.request_redraw();
-                let has_sheet = before.is_some_and(|before| before.rests_on().is_some());
-                let leaves = if has_sheet || was_held {
-                    BEFORE_LEAVES
-                } else {
-                    Duration::ZERO
-                };
-                self.step = Step::Press(number, 0, Instant::now() + leaves);
-            }
-            Step::Press(number, pressed, since) => {
-                // The state is drawn before anything of it is pressed.
-                if since.elapsed() < CAPTURE_POLL {
-                    return;
-                }
-                let (number, pressed, view) = (*number, *pressed, self.views[*number]);
-                if let Some(id) = view.presses().get(pressed) {
-                    self.step = if press(tree, id) {
-                        Step::Press(number, pressed + 1, Instant::now())
-                    } else {
-                        eprintln!("{}: {id} is not in the window", view.name());
-                        Step::Open(number + 1)
-                    };
-                    return;
-                }
-                if let Some(command) = view.rests_on() {
-                    self.model.dispatch(command);
-                }
-                if view.pose() != Pose::Upright {
-                    self.held.hold(tree, &window, view.pose());
-                }
-                self.step = self.folder.as_ref().map_or(Step::Done, |folder| {
-                    let path = folder.join(format!("{}.png", view.name()));
-                    Step::Take(number, Capture::new(path))
-                });
-            }
-            Step::Take(number, capture) => {
-                if capture.poll(&window, || {}) {
-                    self.written
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(self.views[*number].name());
-                    self.step = Step::Open(*number + 1);
-                } else {
-                    // A window that has nothing new to show draws no frame
-                    // to take a picture of.
-                    tree.request_redraw();
-                }
-            }
-            Step::Done => {}
+        // A window that has nothing new to show draws no frame, and frames are
+        // what is waited for and what a picture is taken of.
+        if !matches!(self.step, Step::Done) {
+            tree.request_redraw();
         }
+        if self.looked.elapsed() < CAPTURE_POLL {
+            return;
+        }
+        self.looked = Instant::now();
+        self.step = match std::mem::replace(&mut self.step, Step::Done) {
+            Step::Open(number) => self.open(number, tree, &window),
+            Step::Start(number, wait) => self.start(number, wait, tree),
+            Step::Press(number, pressed, wait) => self.press(number, pressed, wait, tree, &window),
+            Step::Arrive(number, wait) => self.arrive(number, wait, tree),
+            Step::Take(number, capture) => self.take(number, capture, tree, &window),
+            Step::Done => Step::Done,
+        };
+    }
+
+    fn open(&self, number: usize, tree: &mut Tree, window: &WindowHandle) -> Step {
+        if number == self.views.len() {
+            report(&self.written);
+            window.close();
+            return Step::Done;
+        }
+        // The view before may have held it in another way.
+        self.held.hold(tree, window, Pose::Upright);
+        self.model.apply(View::before(&self.pictures));
+        Step::Start(number, Wait::from_now(tree))
+    }
+
+    fn start(&self, number: usize, wait: Wait, tree: &mut Tree) -> Step {
+        let is_ready = wait.is_drawn(tree) && !is_there(tree, "sheet");
+        if !is_ready || !self.held.is_upright(tree) {
+            return self.go_on(number, wait, "the start", |wait| Step::Start(number, wait));
+        }
+        self.model.apply(self.views[number].state(&self.pictures));
+        Step::Press(number, 0, Wait::from_now(tree))
+    }
+
+    fn press(
+        &self,
+        number: usize,
+        pressed: usize,
+        mut wait: Wait,
+        tree: &mut Tree,
+        window: &WindowHandle,
+    ) -> Step {
+        let view = self.views[number];
+        if let Some(id) = view.presses().get(pressed) {
+            let Some(at) = wait.rests(tree, id) else {
+                return self.go_on(number, wait, id, |wait| Step::Press(number, pressed, wait));
+            };
+            press(tree, at);
+            return Step::Press(number, pressed + 1, Wait::from_now(tree));
+        }
+        // What the last press led to is drawn before anything rests on it.
+        if !wait.is_drawn(tree) {
+            return self.go_on(number, wait, "a frame", |wait| {
+                Step::Press(number, pressed, wait)
+            });
+        }
+        if let Some(command) = view.rests_on() {
+            self.model.dispatch(command);
+        }
+        if view.pose() != Pose::Upright {
+            self.held.hold(tree, window, view.pose());
+        }
+        Step::Arrive(number, Wait::from_now(tree))
+    }
+
+    fn arrive(&self, number: usize, wait: Wait, tree: &mut Tree) -> Step {
+        let view = self.views[number];
+        if !wait.is_drawn(tree) || !is_in_front(tree, view) {
+            return self.go_on(number, wait, view.shows(), |wait| {
+                Step::Arrive(number, wait)
+            });
+        }
+        if self.folder.is_none() {
+            return Step::Done;
+        }
+        Step::Take(number, Capture::new(self.path(view)))
+    }
+
+    /// Where the picture of `view` goes.
+    fn path(&self, view: View) -> PathBuf {
+        let folder = self.folder.clone().unwrap_or_default();
+        folder.join(format!("{}.png", view.name()))
+    }
+
+    fn take(
+        &self,
+        number: usize,
+        mut capture: Capture,
+        tree: &mut Tree,
+        window: &WindowHandle,
+    ) -> Step {
+        if !capture.poll(window, || {}) {
+            return Step::Take(number, capture);
+        }
+        let view = self.views[number];
+        if !is_in_front(tree, view) {
+            let _ = std::fs::remove_file(self.path(view));
+            self.fail(number, view.shows());
+        }
+        self.written
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(view.name());
+        Step::Open(number + 1)
+    }
+
+    /// Waits on for `what` in the step `again`, but not for ever.
+    fn go_on(
+        &self,
+        number: usize,
+        wait: Wait,
+        what: &str,
+        again: impl FnOnce(Wait) -> Step,
+    ) -> Step {
+        if wait.is_too_long() {
+            self.fail(number, what);
+        }
+        again(wait)
+    }
+
+    /// Ends the run: a picture of something else would pass for the one of
+    /// this view.
+    fn fail(&self, number: usize, what: &str) -> ! {
+        let name = self.views[number].name();
+        eprintln!("{name}: {what} is not in the window as it should be");
+        report(&self.written);
+        std::process::exit(1);
     }
 }
 
@@ -241,11 +378,11 @@ fn report(written: &Mutex<Vec<&'static str>>) {
     println!("{} pictures written: {}", written.len(), written.join(", "));
 }
 
-/// Ends the run after [`LIMIT`], also where the window never draws.
-fn end_in_time(written: Arc<Mutex<Vec<&'static str>>>) {
+/// Ends the run after `limit`, also where the window never draws.
+fn end_in_time(limit: Duration, written: Arc<Mutex<Vec<&'static str>>>) {
     std::thread::spawn(move || {
-        std::thread::sleep(LIMIT);
-        eprintln!("--capture: not every picture was there after {LIMIT:?}");
+        std::thread::sleep(limit);
+        eprintln!("--capture: not every picture was there after {limit:?}");
         report(&written);
         std::process::exit(1);
     });
@@ -253,7 +390,7 @@ fn end_in_time(written: Arc<Mutex<Vec<&'static str>>>) {
 
 struct Options {
     capture: Option<PathBuf>,
-    view: Option<View>,
+    views: Vec<View>,
     held: Held,
     position: (i32, i32),
 }
@@ -262,7 +399,7 @@ fn usage(problem: &str) -> ! {
     let views = View::ALL.map(View::name).join("|");
     eprintln!("{problem}");
     eprintln!(
-        "usage: phone_shell --position <x>,<y> [--capture <folder>] [--view {views}] \
+        "usage: phone_shell --position <x>,<y> [--capture <folder>] [--view {views}[,...]] \
          [--size <width>x<height>] [--safe-area <top>x<bottom>]"
     );
     std::process::exit(2);
@@ -273,7 +410,7 @@ fn parse_options() -> Options {
     let mut position = None;
     let mut options = Options {
         capture: None,
-        view: None,
+        views: View::ALL.to_vec(),
         held: Held {
             size: phone.size,
             safe_area: (phone.safe_area.top, phone.safe_area.bottom),
@@ -288,8 +425,11 @@ fn parse_options() -> Options {
         match arg.as_str() {
             "--capture" => options.capture = Some(PathBuf::from(value)),
             "--view" => {
-                let view = View::ALL.into_iter().find(|view| view.name() == value);
-                options.view = view.or_else(|| usage(&format!("unknown view {value}")));
+                let named = |name: &str| {
+                    let view = View::ALL.into_iter().find(|view| view.name() == name);
+                    view.unwrap_or_else(|| usage(&format!("unknown view {name}")))
+                };
+                options.views = value.split(',').map(|name| named(name.trim())).collect();
             }
             "--size" => {
                 options.held.size = capture::pair(&value, 'x')
@@ -314,7 +454,7 @@ fn main() {
     let options = parse_options();
     let images = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../images");
     let pictures = Pictures::from_dir(images);
-    let views = options.view.map_or(View::ALL.to_vec(), |view| vec![view]);
+    let views = options.views;
     if let Some(folder) = &options.capture
         && let Err(error) = std::fs::create_dir_all(folder)
     {
@@ -330,7 +470,7 @@ fn main() {
     });
     let mut tree = window::tree();
     tree.window().set_safe_area(safe_area);
-    let model = ShellModel::new(views[0].state(&pictures));
+    let model = ShellModel::new(View::before(&pictures));
     model.set_stream_surfaces(vec![live_picture()]);
     let slot = WindowSlot::default();
     tree.mount_root::<Harness>(
@@ -351,7 +491,7 @@ fn main() {
         .with_start_without_focus(true);
     let written = Arc::default();
     if options.capture.is_some() {
-        end_in_time(Arc::clone(&written));
+        end_in_time(limit(&views), Arc::clone(&written));
     }
     let mut walk = Walk {
         views,
@@ -362,6 +502,7 @@ fn main() {
         folder: options.capture,
         written,
         step: Step::Open(0),
+        looked: Instant::now(),
     };
     shell
         .on_tick(move |tree, _since_last| walk.tick(tree))

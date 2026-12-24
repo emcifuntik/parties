@@ -17,6 +17,7 @@ use parties_ui::{
         ListField, NewJoinCode, Prompt, Reconnecting, Role, RoleId, RoleKind, ShellState, Toast,
     },
     theme::tokens::RADIUS_CONTROL,
+    view_model::Abilities,
 };
 
 const MORE: &str = "phone-party-more";
@@ -65,7 +66,10 @@ fn lose(phone: &mut Phone) {
 fn the_menu_has_what_the_user_may_do_and_the_device_can() {
     let mut phone = Phone::new(party());
     let mut rows = |creates: bool, copies: bool, owned: bool| {
-        phone.window.model.set_copies_texts(copies);
+        phone.window.model.set_abilities(Abilities {
+            copies_texts: copies,
+            ..Abilities::ALL
+        });
         phone.change(|state| {
             state.party.access.create_codes = creates;
             state.party.owned = owned;
@@ -167,7 +171,10 @@ fn a_menu_without_rows_is_closed_in_the_state_too() {
         state.party.owned = true;
     };
     let mut phone = Phone::new(party());
-    phone.window.model.set_copies_texts(false);
+    phone.window.model.set_abilities(Abilities {
+        copies_texts: false,
+        ..Abilities::ALL
+    });
     phone.settle();
     phone.press(MORE);
     assert!(phone.exists("phone-party-menu"));

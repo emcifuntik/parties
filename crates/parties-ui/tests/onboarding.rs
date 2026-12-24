@@ -7,7 +7,7 @@ use common::{Harness, close};
 use parties_ui::{
     Command,
     fixtures::{self, FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures},
-    model::{KeyHome, Onboarding, Prompt, RestoreIdentity, RestoreMethod, View},
+    model::{KeyHome, Onboarding, Picture, Prompt, RestoreIdentity, RestoreMethod, View},
 };
 
 fn welcome() -> Harness {
@@ -171,6 +171,53 @@ fn the_phrase_is_typed_into_twelve_boxes_through_one_input() {
     let state = shell.model.snapshot();
     assert_eq!(state.onboarding, None);
     assert_eq!(state.switcher.view, View::Home);
+}
+
+/// What is drawn in the round picture: a letter, or a picture.
+fn picture_shown(shell: &Harness) -> Vec<String> {
+    let nodes = common::audit::nodes(&shell.tree);
+    let parts = (0..nodes.len()).filter(|at| common::audit::is_in(&nodes, *at, "create-picture"));
+    let said = |at: usize| nodes[at].text.clone();
+    parts
+        .map(|at| said(at).unwrap_or_else(|| nodes[at].tag.clone()))
+        .collect()
+}
+
+#[test]
+fn the_name_and_the_picture_are_there_again_after_a_look_at_the_way_back_in() {
+    let mut shell = welcome();
+    shell.model.onboarding_name_signal().set("Mila".to_owned());
+    shell.pass();
+    let is_picture = |shell: &Harness| {
+        let shown = picture_shown(shell);
+        let has = |part: &str| shown.iter().any(|here| here == part);
+        assert_ne!(has("M"), has("PictureHost"), "{shown:?}");
+        has("PictureHost")
+    };
+    assert!(!is_picture(&shell));
+    let picture = Picture::from_bytes(vec![1, 2, 3]);
+    let mut state = shell.model.snapshot();
+    if let Some(Onboarding::Create(create)) = &mut state.onboarding {
+        create.picture = Some(picture.clone());
+    }
+    shell.model.apply(state);
+    shell.pass();
+    assert!(is_picture(&shell));
+
+    shell.model.dispatch(Command::ShowRestore);
+    shell.pass();
+    shell.click("restore-back");
+    // The second click of two.
+    shell.model.dispatch(Command::BackToCreate);
+    shell.pass();
+    let Some(Onboarding::Create(create)) = step(&shell) else {
+        panic!("the first step");
+    };
+    assert_eq!(
+        (create.name.as_str(), create.picture),
+        ("Mila", Some(picture))
+    );
+    assert!(is_picture(&shell));
 }
 
 /// "Enter your recovery phrase": the key of the identity on record is

@@ -11,7 +11,7 @@ use super::super::target;
 use super::super::testing::{NOW, created_code, one_party};
 use super::super::view::{JoinLine, Owned};
 use super::*;
-use crate::model::{BackupPhrase, CheckedPhrase, JoinQr, KeyPin};
+use crate::model::{BackupPhrase, CheckedPhrase, JoinQr, KeyPin, RestoreIdentity};
 use crate::view_model::ShellModel;
 
 /// Twelve words that are in no text of the application.

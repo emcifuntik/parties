@@ -92,3 +92,29 @@ phone-name-hint = Others see this name and picture. You can change both later.
 phone-key-made-here = A key for you is made on this phone and stays on it.
 # Over the field for the twelve words of a recovery phrase.
 phone-restore-hint = Type the twelve words you wrote down, in their order.
+
+# The page of the user, and the pages it leads to.
+phone-name-and-picture = Name and picture
+phone-notifications = Notifications
+phone-about = About
+# Beside "Notifications": whether there are any.
+phone-on = On
+phone-off = Off
+# Beside "Keys".
+# $count (Number) - the keys that sign the user in, this phone's own among them
+phone-keys-count = { $count ->
+    [one] 1 key
+   *[other] { $count } keys
+}
+phone-keys-hint = A key is how a party knows that it is you. There is no password and no account.
+# The user's key that is kept on this phone, and under it that it is the one
+# in use.
+phone-this-phone = This phone
+phone-used-now = Used now
+phone-notify-hint = Notices come while you are in a voice room.
+# In place of what the kept pictures take, where there is no room for them.
+phone-pictures-not-kept = Pictures are not kept on this phone.
+# The button in the field that searches the members.
+phone-clear-search = Clear the search
+# Beside the number of the version.
+phone-version = Version

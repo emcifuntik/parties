@@ -91,11 +91,12 @@ impl Component for Name {
             }
         });
         let is_focused = self.name.focus_signal().get();
-        let content = Column::new()
-            .spacing(14.0)
-            .align_items(Alignment::Center)
-            .child(picture(&tokens, model, &create))
-            .child(field(&tokens, words.0, name, is_focused));
+        let content = Column::new().spacing(14.0).align_items(Alignment::Center);
+        let content = match picture(&tokens, model, &create) {
+            Some(picture) => content.child(picture.key("picture")),
+            None => content,
+        };
+        let content = content.child(field(&tokens, words.0, name, is_focused).key("name"));
 
         let accent = (tokens.send, tokens.on_accent);
         let plain = (tokens.control, tokens.text);
@@ -152,8 +153,12 @@ fn restores(navigation: &Navigation) {
     model.dispatch(Command::SetRestoreMethod(RestoreMethod::Phrase));
 }
 
-/// The picture others see: the chosen one, or the sign to choose it.
-fn picture(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> Element {
+/// The picture others see: the chosen one, or the sign to choose it. There is
+/// none where the platform lets nobody choose a file.
+fn picture(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> Option<Stack> {
+    if !model.picks_files() {
+        return None;
+    }
     let button = control(tokens)
         .id("phone-choose-picture")
         .cursor(CursorIcon::Pointer)
@@ -174,10 +179,8 @@ fn picture(tokens: &Tokens, model: &ShellModel, create: &CreateIdentity) -> Elem
         }
         None => surfaced!(button, round).child(icon(Icon::Plus, ICON, tokens.text)),
     };
-    Stack::new()
-        .size(PICTURE, PICTURE)
-        .child(button.named(msg::onboarding_picture()))
-        .into()
+    let place = Stack::new().size(PICTURE, PICTURE);
+    Some(place.child(button.named(msg::onboarding_picture())))
 }
 
 /// "Save your recovery phrase". The words are drawn here and nowhere else, and
@@ -215,7 +218,7 @@ impl Component for WriteDown {
             );
         let content = Column::new()
             .spacing(SPACING)
-            .child(words(&tokens, &backup.words))
+            .child(phrase_words(&tokens, &backup.words))
             .child(warning);
         let go_on = wide_button(
             &tokens,
@@ -246,7 +249,7 @@ impl Component for WriteDown {
 
 /// The words with their numbers, in two columns that are read one after the
 /// other.
-fn words(tokens: &Tokens, words: &[String]) -> Row {
+pub(super) fn phrase_words(tokens: &Tokens, words: &[String]) -> Row {
     let mut columns = Row::new().id("phone-phrase").width(FILL).spacing(MARGIN);
     let half = PHRASE_WORDS / 2;
     for (column, words) in words.chunks(half).enumerate() {

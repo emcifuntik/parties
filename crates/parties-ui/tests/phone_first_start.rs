@@ -19,8 +19,8 @@ use parties_ui::{
     components::icon::Icon,
     fixtures::{FIXTURE_FINGERPRINT, FIXTURE_PHRASE},
     model::{
-        CreateIdentity, KeyDialog, KeyHome, KeyKind, Onboarding, RestoreIdentity, RestoreMethod,
-        ShellState,
+        CreateIdentity, KeyDialog, KeyHome, KeyKind, Onboarding, Picture, RestoreIdentity,
+        RestoreMethod, ShellState,
     },
     theme::Tokens,
 };
@@ -247,6 +247,35 @@ fn back_leaves_the_first_page_to_the_system_and_the_phrase_where_it_is() {
     assert!(!phone.exists("phone-whole-back"));
     assert!(!phone.back());
     assert_eq!(phone.sent(), []);
+}
+
+#[test]
+fn the_way_back_from_the_phrase_finds_the_name_and_the_picture_again() {
+    let mut state = first_start("");
+    let picture = Picture::from_bytes(vec![1, 2, 3]);
+    if let Some(Onboarding::Create(create)) = &mut state.onboarding {
+        create.picture = Some(picture.clone());
+    }
+    let mut phone = Phone::new(state);
+    let name = phone.window.model.onboarding_name_signal();
+    name.set("Mila".to_owned());
+    phone.press("phone-have-key");
+    let phrase = phone.window.model.onboarding_phrase_signal();
+    phrase.set(FIXTURE_PHRASE.join(" "));
+    phone.settle();
+    phone.press("phone-whole-back");
+    assert_eq!(name.get_untracked(), "Mila");
+    let Some(Onboarding::Create(create)) = phone.window.model.snapshot().onboarding else {
+        panic!("the first page");
+    };
+    assert_eq!(
+        (create.name.as_str(), create.picture),
+        ("Mila", Some(picture))
+    );
+    assert!(written(&mut phone).contains("Mila"));
+
+    phone.press("phone-have-key");
+    assert_eq!(phrase.get_untracked(), "");
 }
 
 /// A link that is opened during the first start waits. "Back" does nothing to

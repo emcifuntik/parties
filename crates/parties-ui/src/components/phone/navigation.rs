@@ -19,14 +19,15 @@ use lurq::{
 
 use super::{
     chat::{OpenImage, ShownImage},
+    connection_lost::lost_in_front,
     own_room::{can_fill, is_filled},
     places::{self, Place, Shown, Tab},
-    shows::Shows,
+    shows::{Shows, may_show_words},
     whole::Whole,
 };
 use crate::{
     commands::Command,
-    model::{ChannelId, JoinHolds, Layer, PartyId, TrustDialog, TrustKind, View},
+    model::{ChannelId, JoinHolds, KeyDialog, Layer, PartyId, TrustDialog, TrustKind, View},
     view_model::{KeyOutcome, ShellModel},
 };
 
@@ -49,6 +50,11 @@ pub(super) struct Navigation {
     image: Signal<Option<OpenImage>>,
     /// The page of the whole window that was in front then.
     whole: Arc<Mutex<Option<Whole>>>,
+    /// What tells the sheet that is up from any other, once it was brought up:
+    /// one that takes the place of another waits until that is gone.
+    sheet: Signal<Option<String>>,
+    /// Whether the party in front was lost then.
+    lost: Arc<AtomicBool>,
     joining: Arc<Joining>,
 }
 
@@ -90,6 +96,8 @@ impl Navigation {
             channel: Arc::default(),
             image: Signal::new(None),
             whole: Arc::default(),
+            sheet: Signal::new(None),
+            lost: Arc::default(),
             joining: Arc::default(),
         };
         navigation.show(places::start(&navigation.shown()));
@@ -257,6 +265,18 @@ impl Navigation {
         closed
     }
 
+    /// Remembers the sheet that is up ([`Shows::key`]).
+    pub(super) fn sheet_is(&self, up: Option<String>) {
+        if self.sheet.get_untracked() != up {
+            self.sheet.set(up);
+        }
+    }
+
+    /// The sheet that is up. A render that asks follows it.
+    pub(super) fn sheet_up(&self) -> Option<String> {
+        self.sheet.get()
+    }
+
     /// Remembers whether the keyboard of the device is up.
     pub(super) fn keyboard_is(&self, up: bool) {
         self.keyboard.store(up, Ordering::Relaxed);
@@ -360,9 +380,14 @@ impl Navigation {
     }
 
     /// Brings the state in step with the page in front, with `party` in
-    /// front of the others.
+    /// front of the others. Of a page that is under one of the whole window
+    /// the state is told what it may go on with.
     fn tell(&self, party: Option<PartyId>) {
-        for command in places::commands(self.place(), party, &self.shown()) {
+        let mut place = self.place();
+        if Whole::of(&self.model).is_some() {
+            place = place.unseen();
+        }
+        for command in places::commands(place, party, &self.shown()) {
             self.model.dispatch(command);
         }
     }
@@ -393,12 +418,44 @@ impl Navigation {
     }
 
     /// Sends the keyboard away that was up over another page than the one that
-    /// has the window now.
+    /// has the window now, and says to the state whether the page under it is
+    /// seen where that makes a difference.
     fn follow_whole(&self) {
         let now = Whole::of(&self.model);
         let mut seen = self.whole.lock().unwrap_or_else(PoisonError::into_inner);
-        if std::mem::replace(&mut *seen, now) != now && now.is_some() {
+        let before = std::mem::replace(&mut *seen, now);
+        drop(seen);
+        if before != now && now.is_some() {
             self.put_keyboard_away();
+        }
+        let place = self.place();
+        if before.is_some() != now.is_some() && place.unseen() != place {
+            self.tell(self.shown().party);
+        }
+    }
+
+    /// Lets go of what the state would show in a sheet that is none on a
+    /// phone: "back" would leave it, and nobody would see anything go.
+    ///
+    /// The card of a member is over a page of their party. It goes when that
+    /// is lost, and can be opened again for what can still be done. Of what
+    /// is said about a key only the recovery phrase has a sheet, and only
+    /// where [`may_show_words`] says: the words are not kept for later.
+    fn follow_sheets(&self) {
+        let is_lost = lost_in_front(&self.model).is_some();
+        let was_lost = self.lost.swap(is_lost, Ordering::Relaxed);
+        let view = self.model.switcher().view;
+        let is_over_party = matches!(view, View::Party(_)) && (was_lost || !is_lost);
+        if self.model.profile_card_user().is_some() && !is_over_party {
+            self.model.dispatch(Command::CloseMenus);
+        }
+        let has_sheet = match self.model.key_dialog() {
+            Some(KeyDialog::RecoveryPhrase(_)) => may_show_words(&self.model),
+            Some(_) => false,
+            None => true,
+        };
+        if !has_sheet {
+            self.model.dispatch(Command::KeyDialogCancel);
         }
     }
 
@@ -434,6 +491,7 @@ impl Navigation {
         self.follow_whole();
         self.follow_shown();
         self.follow_join();
+        self.follow_sheets();
     }
 
     fn follow_shown(&self) {

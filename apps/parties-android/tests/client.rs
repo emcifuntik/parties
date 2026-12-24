@@ -37,8 +37,10 @@ fn a_start_makes_the_database_in_the_directory_it_is_given() {
     assert!(data.path().join(DATABASE_FILE_NAME).is_file());
     // Nobody has an identity here yet: the window asks for one.
     assert!(client.model().snapshot().onboarding.is_some());
-    // There is no way to the clipboard of the phone, and nothing offers one.
-    assert!(!client.model().copies_texts());
+    // There is no way to the clipboard and the files of the phone, nor to its
+    // notifications about the parties, and nothing offers one.
+    let model = client.model();
+    assert!(!model.copies_texts() && !model.picks_files() && !model.notifies());
     client.stop();
 }
 

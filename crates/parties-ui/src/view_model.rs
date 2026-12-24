@@ -436,9 +436,7 @@ struct Inner {
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
     stream_pictures: stream_surfaces::StreamPictures,
-    /// Whether a command that copies a text does it
-    /// ([`ShellModel::copies_texts`]).
-    copies_texts: Signal<bool>,
+    platform: platform::Platform,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -488,7 +486,7 @@ impl ShellModel {
                 model.apply(state);
             }),
         );
-        model.set_copies_texts(true);
+        model.set_abilities(Abilities::ALL);
         model
     }
 
@@ -644,7 +642,7 @@ impl ShellModel {
                 let_go_seen: AtomicU64::new(0),
                 updates: updates::UpdatesPlace::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
-                copies_texts: Signal::new(false),
+                platform: platform::Platform::new(Abilities::default()),
             }),
         }
     }
@@ -2302,12 +2300,14 @@ impl ShellModel {
 
 mod changed;
 mod first_run;
+mod members;
 mod platform;
 mod share_pictures;
 mod stream_surfaces;
 mod updates;
 
 pub(crate) use self::changed::set_if_changed;
+pub use self::platform::Abilities;
 pub use self::{share_pictures::ShareThumbnail, stream_surfaces::StreamSurface};
 
 #[cfg(test)]

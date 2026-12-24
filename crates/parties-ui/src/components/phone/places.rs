@@ -15,7 +15,7 @@
 //! | the room, its members | `Party(id)` | `Room`; `Lists` while the user is in none of the party |
 //! | the channels, the members from a channel | `Party(id)` | `Lists` |
 //! | a channel | `Party(id)` | `Chat` |
-//! | the user, a page of settings | `Settings`, with `settings_page` | `Lists` |
+//! | the user, a page of theirs | `Settings`, with `settings_page` | `Lists` |
 //!
 //! `id` is the party in front. Without one there is nothing to show of a
 //! party, and the view is `Home` with `Lists`.
@@ -23,13 +23,16 @@
 //! The chat is in the middle only while the page of the channel is in
 //! front: on a list its messages stay unread. So that no step passes through
 //! a view in which the chat is on show, `Lists` is said before the view
-//! changes, and the room or the chat after it. [`commands`] reads the table from the left,
-//! [`follow`] and [`start`] from the right. No page sends these commands on
-//! its own.
+//! changes, and the room or the chat after it. The page of the settings is
+//! said before the view too: the state begins with the one that listens to
+//! the microphone, and keeps the last one while another view is on show.
+//! [`commands`] reads the table from the left, [`follow`] and [`start`] from
+//! the right. No page sends these commands on its own.
 
+use super::own_pages::OwnPage;
 use crate::{
     commands::Command,
-    model::{CenterView, Layer, PartyId, SettingsPage, View},
+    model::{CenterView, Dialog, Layer, PartyId, SettingsPage, View},
 };
 
 /// The four tabs, in the order they stand in.
@@ -83,9 +86,9 @@ pub(super) enum Place {
     Channel,
     /// The members of the party, opened from the channel.
     ChannelMembers,
-    /// The user, and the way to the settings.
+    /// The user, and the way to their pages.
     You,
-    Settings(SettingsPage),
+    Own(OwnPage),
 }
 
 impl Place {
@@ -103,7 +106,7 @@ impl Place {
             Self::You,
         ]
         .into_iter()
-        .chain(SettingsPage::ALL.map(Self::Settings))
+        .chain(OwnPage::ALL.map(Self::Own))
     }
 
     pub(super) const fn tab(self) -> Tab {
@@ -111,12 +114,30 @@ impl Place {
             Self::YourParties | Self::Party | Self::PartyMembers => Tab::Parties,
             Self::Room | Self::RoomMembers => Tab::Room,
             Self::Channels | Self::Channel | Self::ChannelMembers => Tab::Chat,
-            Self::You | Self::Settings(_) => Tab::You,
+            Self::You | Self::Own(_) => Tab::You,
         }
     }
 
     pub(super) fn is_root(self) -> bool {
         self == self.tab().root()
+    }
+
+    /// What the state is told of the page while another has the window for
+    /// itself: nobody sees a level then.
+    pub(super) const fn unseen(self) -> Self {
+        match self {
+            Self::Own(OwnPage::Voice) => Self::You,
+            place => place,
+        }
+    }
+
+    /// Whether the page is one that opens over `other`.
+    pub(super) fn is_over(self, other: Self) -> bool {
+        let depth = |place: Self| match place {
+            Self::PartyMembers | Self::ChannelMembers => 2,
+            place => u8::from(!place.is_root()),
+        };
+        self.tab() == other.tab() && depth(self) > depth(other)
     }
 
     /// Where the page is in the history of its tab.
@@ -126,14 +147,7 @@ impl Place {
             Self::Party => "/party",
             Self::PartyMembers | Self::RoomMembers | Self::ChannelMembers => "/members",
             Self::Channel => "/channel",
-            Self::Settings(SettingsPage::Profile) => "/profile",
-            Self::Settings(SettingsPage::Keys) => "/keys",
-            Self::Settings(SettingsPage::VoiceAndAudio) => "/voice",
-            Self::Settings(SettingsPage::VideoAndSharing) => "/video",
-            Self::Settings(SettingsPage::Hotkeys) => "/hotkeys",
-            Self::Settings(SettingsPage::AppAndNotifications) => "/app",
-            Self::Settings(SettingsPage::Appearance) => "/appearance",
-            Self::Settings(SettingsPage::Storage) => "/storage",
+            Self::Own(page) => page.path(),
         }
     }
 
@@ -152,7 +166,9 @@ impl Place {
                 matches!(self, Self::Channel)
             }
             Layer::Stream => matches!(self, Self::Room),
-            Layer::HotkeyCapture => matches!(self, Self::Settings(SettingsPage::Hotkeys)),
+            // A phone has no shortcuts, and the card of a member and what is
+            // said about a key are sheets: one that is none is not seen.
+            Layer::HotkeyCapture | Layer::ProfileCard(_) | Layer::Dialog(Dialog::Key) => false,
             _ => true,
         }
     }
@@ -191,7 +207,7 @@ impl Place {
     const fn settings_page(self) -> Option<SettingsPage> {
         match self {
             Self::You => Some(SettingsPage::Profile),
-            Self::Settings(page) => Some(page),
+            Self::Own(page) => Some(page.settings_page()),
             _ => None,
         }
     }
@@ -219,6 +235,12 @@ pub(super) fn commands(place: Place, party: Option<PartyId>, shown: &Shown) -> V
         commands.push(Command::ShowLists);
         on_show = CenterView::Lists;
     }
+    if let Some(page) = place
+        .settings_page()
+        .filter(|page| shown.settings_page != *page)
+    {
+        commands.push(Command::ShowSettingsPage(page));
+    }
     if shown.view != view {
         commands.push(Command::ShowView(view));
     }
@@ -227,12 +249,6 @@ pub(super) fn commands(place: Place, party: Option<PartyId>, shown: &Shown) -> V
         CenterView::Room if on_show != center => commands.push(Command::ShowRoom),
         CenterView::Chat if on_show != center => commands.push(Command::ShowChat),
         _ => {}
-    }
-    if let Some(page) = place
-        .settings_page()
-        .filter(|page| shown.settings_page != *page)
-    {
-        commands.push(Command::ShowSettingsPage(page));
     }
     commands
 }

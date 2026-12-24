@@ -18,6 +18,7 @@ use parties_ui::{
     Command, PhoneShell, ShellModel,
     model::{ShellState, View},
     theme::{self, TextRole},
+    view_model::Abilities,
 };
 
 use super::{Harness, tree_for};
@@ -85,7 +86,7 @@ impl Phone {
                 answer(&answers, model, command);
             }),
         );
-        model.set_copies_texts(true);
+        model.set_abilities(Abilities::ALL);
         let mut app = App::new();
         theme::install_for_phone(&mut app);
         let mut tree = tree_for(&app, false);

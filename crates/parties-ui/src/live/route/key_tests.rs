@@ -482,7 +482,7 @@ fn an_identity_comes_back_from_its_passkey_or_its_hardware_key() {
 fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
     let sources = one_party();
     let mut view = ViewState::new(true, "Mila");
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::locked(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::locked(
         "71:08:BB:6E:20:91:4F:3A".to_owned(),
         KeyKind::Passkey,
     )));
@@ -559,7 +559,7 @@ fn a_passkey_identity_is_unlocked_by_its_passkey_or_its_phrase() {
 fn a_hardware_key_identity_is_unlocked_by_its_hardware_key_only() {
     let sources = one_party();
     let mut view = ViewState::new(true, "Mila");
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::locked(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::locked(
         "71:08:BB:6E:20:91:4F:3A".to_owned(),
         KeyKind::HardwareKey,
     )));
@@ -805,7 +805,7 @@ fn a_key_is_added_only_to_an_identity_in_use() {
     // An identity whose key is still to be brought back.
     let sources = one_party();
     let mut view = ViewState::new(true, "Mila");
-    view.onboarding = Some(Onboarding::Restore(RestoreIdentity::locked(
+    view.onboarding = Some(Onboarding::Restore(crate::model::RestoreIdentity::locked(
         "71:08".to_owned(),
         KeyKind::HardwareKey,
     )));
