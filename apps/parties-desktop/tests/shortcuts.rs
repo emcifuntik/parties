@@ -9,7 +9,7 @@ use parties_desktop::shell::Shell;
 use parties_store::settings::{Chord, HotkeyAction, HotkeyBinding, Key, Modifiers};
 use parties_ui::Command;
 use parties_ui::model::{self, SettingsPage, View};
-use support::{POLL, STEP, setup, shows, soon, start, until};
+use support::{POLL, STEP, capture_shortcut, setup, shows, soon, start, until};
 
 /// Lets go of every key, and gives the thread that reads the keys the
 /// time to see them up: it looks every eight milliseconds.
@@ -64,7 +64,7 @@ async fn a_capture_ends_with_its_page_and_its_focus_and_asks_about_a_clash() {
 
     // Another page of Settings ends the capture: in the window at once,
     // and for the keys too.
-    model.dispatch(Command::CaptureHotkey(camera));
+    capture_shortcut(&shell, camera);
     assert!(shell.capturing_shortcut());
     model.dispatch(Command::ShowSettingsPage(SettingsPage::VoiceAndAudio));
     assert_eq!(model.hotkeys().capturing, None);
@@ -80,7 +80,7 @@ async fn a_capture_ends_with_its_page_and_its_focus_and_asks_about_a_clash() {
 
     // The window loses the focus: the capture ends.
     model.dispatch(Command::ShowSettingsPage(SettingsPage::Hotkeys));
-    model.dispatch(Command::CaptureHotkey(camera));
+    capture_shortcut(&shell, camera);
     fakes.window.set_in_front(false);
     shows(&model, "the capture ended with the focus", |_| {
         model.hotkeys().capturing.is_none()
@@ -94,7 +94,7 @@ async fn a_capture_ends_with_its_page_and_its_focus_and_asks_about_a_clash() {
 
     // The keys of "Toggle mute", captured for the camera: the page asks,
     // and the camera keeps them.
-    model.dispatch(Command::CaptureHotkey(camera));
+    capture_shortcut(&shell, camera);
     pause().await;
     fakes
         .keys
@@ -179,7 +179,7 @@ async fn the_user_is_asked_for_the_keys_when_they_use_shortcuts() {
     // So is a shortcut of the user's own.
     model.dispatch(Command::ShowView(View::Settings));
     model.dispatch(Command::ShowSettingsPage(SettingsPage::Hotkeys));
-    model.dispatch(Command::CaptureHotkey(model::HotkeyAction::ToggleCamera));
+    capture_shortcut(&shell, model::HotkeyAction::ToggleCamera);
     pause().await;
     fakes.keys.hold(Modifiers::ALT, &[Key::Code(0x47)]);
     pause().await;

@@ -377,7 +377,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
 
     // Push to mute: the Hotkeys page captures a key for it, and with
     // voice activity as the input mode the key mutes while it is down.
-    model.dispatch(Command::CaptureHotkey(model::HotkeyAction::PushToMute));
+    support::capture_shortcut(&shell, model::HotkeyAction::PushToMute);
     capturing(&fakes).await;
     fakes.keys.hold(Modifiers::NONE, &[Key::Code(0x56)]);
     seen(&fakes).await;
@@ -442,7 +442,7 @@ async fn a_first_run_a_voice_room_and_a_second_run() {
         shown_keys(&shell, model::HotkeyAction::ToggleDeafen).as_deref(),
         Some("Ctrl + Shift + D")
     );
-    model.dispatch(Command::CaptureHotkey(model::HotkeyAction::ToggleDeafen));
+    support::capture_shortcut(&shell, model::HotkeyAction::ToggleDeafen);
     assert_eq!(
         model.hotkeys().capturing,
         Some(model::HotkeyAction::ToggleDeafen)
