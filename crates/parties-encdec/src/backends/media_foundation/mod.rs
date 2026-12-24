@@ -107,6 +107,7 @@ pub use encoder::{MediaFoundationEncoderFactory, MftEncoder};
 use crate::backends::amf::{hevc_vbv_outside_reinit_ratio, query_timeout_ms_for_fps};
 use crate::codec::CodecSet;
 use crate::frame::EncodedFrame;
+pub use crate::limits::MAX_QUEUED_OUTPUTS;
 use crate::rate_control::StreamRateControl;
 
 /// The VBV size for `CODECAPI_AVEncCommonBufferSize`, which Microsoft
@@ -123,11 +124,6 @@ pub const fn vbv_bytes(rate_control: &StreamRateControl) -> u32 {
 /// How many converted frames wait for an asynchronous encoder at most
 /// ("Keep at most two frames waiting for the encoder").
 pub const MAX_QUEUED_INPUTS: usize = 2;
-
-/// How many encoded access units wait for the caller at most. One frame in
-/// gives one access unit out, so the queue holds one or two in steady
-/// state; it only fills when the caller stops calling `encode`.
-pub const MAX_QUEUED_OUTPUTS: usize = 8;
 
 /// How many `METransformNeedInput` requests are counted at most. A
 /// transform asks for a handful at a time; the bound keeps a transform

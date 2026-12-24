@@ -12,14 +12,16 @@ use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 
 use super::super::effect::{
-    Answer, Connected, Effect, KeyFailure, Outcome, Page, PageKind, PartyRequest, Rows, Then,
+    Answer, Connected, Effect, KeyFailure, Outcome, Page, PageKind, Rows, Then,
 };
 use super::super::lists::lifetime_label;
 use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{JoinLine, PartyPages, ViewState};
-use super::{ask, chat, devices, lookup, show_party, stream_on_show, video};
+use super::share_behind::tell_shares_behind;
+use super::signed_in::signed_in;
+use super::{chat, devices, lookup, show_party, stream_on_show, video};
 use crate::l10n::sentences;
 use crate::model::{
     AdminChannel, ChannelId, CheckedPhrase, CodeEnds, HardwareKeyName, JoinDialog, JoinHolds,
@@ -861,52 +863,8 @@ pub fn sessions_changed(
     after: &Sources,
     now_ms: i64,
 ) -> Vec<Effect> {
-    let mut effects = Vec::new();
-    // "Do not disturb" is a state of the client: every party hears of it
-    // each time the client is signed in to it, again after a loss too.
-    if after.client.settings.app.do_not_disturb {
-        for session in &after.sessions {
-            let was_connected = before
-                .iter()
-                .any(|old| old.key == session.key && old.data.connection.is_connected());
-            if let Some(party) = session.party
-                && session.data.connection.is_connected()
-                && !was_connected
-            {
-                effects.push(ask(
-                    party,
-                    session,
-                    PartyRequest::SetPresence(v2::SetPresence {
-                        presence: v2::Presence::DoNotDisturb as i32,
-                    }),
-                    msg::failed_change_status(),
-                    Then::Nothing,
-                ));
-            }
-        }
-    }
-    // A passkey or a hardware key the party does not hold yet is linked to
-    // it each time the client is signed in to it: a party that was away
-    // when the key was added, and one that was joined since. It is an
-    // effect of its own, after the session is shown: entering a party
-    // does not wait for it.
-    if after
-        .client
-        .identity
-        .as_ref()
-        .is_some_and(|identity| !identity.keys.is_empty())
-    {
-        for session in &after.sessions {
-            let was_connected = before
-                .iter()
-                .any(|old| old.key == session.key && old.data.connection.is_connected());
-            if session.data.connection.is_connected() && !was_connected {
-                effects.push(Effect::LinkKeys {
-                    session: session.key,
-                });
-            }
-        }
-    }
+    let mut effects = signed_in(before, after);
+    tell_shares_behind(view, before, after, now_ms);
     for session in &after.sessions {
         let ConnectionState::Disconnected(reason) = &session.data.connection else {
             continue;

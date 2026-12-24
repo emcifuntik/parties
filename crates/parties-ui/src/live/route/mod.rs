@@ -22,6 +22,8 @@ mod picks;
 mod pictures;
 mod rooms;
 mod settle;
+mod share_behind;
+mod signed_in;
 mod updates;
 mod video;
 

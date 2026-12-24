@@ -102,13 +102,14 @@ use thiserror::Error;
 
 use crate::clock::{now_us, wire_ms};
 use crate::codecs::Codecs;
-use crate::delivery::{DeliveryMeter, moving_rate};
+use crate::delivery::DeliveryMeter;
 use crate::given_up;
+use crate::handover::HandoverMeter;
 use crate::keyframe::{KeyframeDecision, KeyframeRequestGate};
 use crate::limits::{
     ENCODE_TICK, ENCODER_REINIT_MIN_INTERVAL_US, ENCODER_RETRY_INTERVAL_US,
     MAX_CONSECUTIVE_ENCODE_FAILURES, MAX_FPS, MAX_SOURCE_WAIT, MIN_ENCODE_DIMENSION, MIN_FPS,
-    RATE_WINDOW_US, STATS_INTERVAL_US,
+    STATS_INTERVAL_US,
 };
 use crate::meter::{DurationMeter, RateMeter};
 use crate::pacing::{FramePacer, Paced};
@@ -116,6 +117,7 @@ use crate::refusal::{HoldDecision, RefusalHold};
 use crate::scale::{GpuScaler, MAX_CONSECUTIVE_SCALE_FAILURES, ScaleError, ScalerFactory, fits};
 use crate::sizing::{Scale, encode_size, even, scale_i420};
 use crate::source::{CapturedFrame, SourceError, SourceRequest, VideoSource};
+use crate::source_rates::{SourceCounts, SourceRates};
 use crate::stats::{SendDrop, SendDrops, SendStats};
 use crate::sync::{LatestSlot, lock, spawn_counted};
 use crate::transport::{
@@ -753,21 +755,10 @@ struct SendCore {
     peak_outstanding: i64,
     sent: RateMeter,
     encode_time: DurationMeter,
+    /// What each frame waited for on this computer until its hand-over.
+    handover: HandoverMeter,
     last_stats_us: Option<i64>,
-    paced_at: Option<RatesAt>,
-    fps_captured: f64,
-    fps_delivered: f64,
-    fps_moving: f64,
-    moving_share: f64,
-}
-
-/// The capture thread's counts at the start of a rate window.
-#[derive(Clone, Copy, Debug)]
-struct RatesAt {
-    at_us: i64,
-    paced: u64,
-    delivered: u64,
-    still_us: i64,
+    source_rates: SourceRates,
 }
 
 impl SendCore {
@@ -817,12 +808,9 @@ impl SendCore {
             peak_outstanding: 0,
             sent: RateMeter::new(),
             encode_time: DurationMeter::new(),
+            handover: HandoverMeter::default(),
             last_stats_us: None,
-            paced_at: None,
-            fps_captured: 0.0,
-            fps_delivered: 0.0,
-            fps_moving: 0.0,
-            moving_share: 0.0,
+            source_rates: SourceRates::default(),
         }
     }
 
@@ -994,6 +982,9 @@ impl SendCore {
         let started = now_us();
         let result = active.encoder.encode(&input, force);
         let finished = now_us();
+        let nothing_ready = matches!(result, Ok(None));
+        self.handover
+            .on_encoded(input.timestamp.div_euclid(10), now, finished, nothing_ready);
         self.encode_time
             .add(finished, finished.saturating_sub(started));
 
@@ -1239,6 +1230,7 @@ impl SendCore {
             .peak_outstanding
             .max(self.controller.outstanding_bytes());
         let completion = FrameCompletion::new(Arc::clone(&self.counters), len as u64, frame_seq);
+        self.handover.add(now, capture_us);
         self.transport.send_frame(OutgoingFrame {
             track: self.track,
             header,
@@ -1268,37 +1260,14 @@ impl SendCore {
         let paced = shared.frames_paced.load(Ordering::Acquire);
         let delivered = shared.frames_delivered.load(Ordering::Acquire);
         let delivery = lock(&shared.delivery).stats(now);
-        match self.paced_at {
-            Some(at) if now.saturating_sub(at.at_us) >= RATE_WINDOW_US => {
-                let window = now.saturating_sub(at.at_us);
-                let frames = paced.saturating_sub(at.paced) as f64;
-                self.fps_captured = frames * 1e6 / window as f64;
-                self.fps_delivered =
-                    delivered.saturating_sub(at.delivered) as f64 * 1e6 / window as f64;
-                // The part of the window in which the source moved, and
-                // the rate over that part alone.
-                (self.moving_share, self.fps_moving) = moving_rate(
-                    window,
-                    delivery.still_us.saturating_sub(at.still_us),
-                    paced.saturating_sub(at.paced),
-                );
-                self.paced_at = Some(RatesAt {
-                    at_us: now,
-                    paced,
-                    delivered,
-                    still_us: delivery.still_us,
-                });
-            }
-            Some(_) => {}
-            None => {
-                self.paced_at = Some(RatesAt {
-                    at_us: now,
-                    paced,
-                    delivered,
-                    still_us: delivery.still_us,
-                });
-            }
-        }
+        self.source_rates.roll(
+            now,
+            SourceCounts {
+                paced,
+                delivered,
+                still_us: delivery.still_us,
+            },
+        );
         let mut drops = self.drops;
         drops.add_n(
             SendDrop::Pacing,
@@ -1322,10 +1291,10 @@ impl SendCore {
             height,
             target_fps: shared.fps.load(Ordering::Acquire),
             target_bitrate_bps: self.target_bps,
-            fps_delivered: self.fps_delivered,
-            fps_captured: self.fps_captured,
-            fps_moving: self.fps_moving,
-            moving_share: self.moving_share,
+            fps_delivered: self.source_rates.fps_delivered,
+            fps_captured: self.source_rates.fps_captured,
+            fps_moving: self.source_rates.fps_moving,
+            moving_share: self.source_rates.moving_share,
             delivery,
             fps_sent: self.sent.events_per_s(),
             bitrate_sent_bps: self.sent.bits_per_s(),
@@ -1348,6 +1317,7 @@ impl SendCore {
             drops,
             encode_mean_us: self.encode_time.mean_us(),
             encode_max_us: self.encode_time.max_us(),
+            handover: self.handover.stats(now),
             controller: self.controller.stats(),
             peak_outstanding_bytes: self.peak_outstanding,
             gpu_frames_scaled: self.gpu_scaled,
