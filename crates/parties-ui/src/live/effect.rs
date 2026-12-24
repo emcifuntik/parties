@@ -5,8 +5,8 @@
 use parties_core::video::{Codec, SourceError};
 use parties_core::{
     AudioSettings, Camera, CameraFormat, ChatError, ChatMessage, KeyChange, LeaveCause, MusicEnd,
-    MusicSource, NamedKey, PictureHash, RequestError, ServerAnswer, ShareEnd,
-    ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets, TransferError, VideoError,
+    MusicSource, NamedKey, RequestError, ServerAnswer, ShareEnd, ShareKind as VideoKind,
+    ShareSettings, ShareSource, ShareTargets, TransferError, VideoError,
 };
 use parties_identity::{Fingerprint, KeyHash, PublicKey};
 use parties_proto::v2;
@@ -505,15 +505,6 @@ impl ChatCall {
 pub struct Draft {
     pub text: String,
     pub picked: Vec<Picked>,
-}
-
-/// An image of the chat on show whose picture the window wants: the
-/// session to ask, the hash its file is known by, and its record.
-#[derive(Clone, Debug, PartialEq)]
-pub struct WantedPreview {
-    pub session: SessionKey,
-    pub hash: PictureHash,
-    pub attachment: v2::Attachment,
 }
 
 /// What a call of the chat led to, where the window has something to do

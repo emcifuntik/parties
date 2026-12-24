@@ -674,7 +674,7 @@ fn owner_chip(tokens: &Tokens, stream: &RoomStream, owner: Option<&RoomMember>) 
 }
 
 /// A button of the bar; lit while what it shows is on.
-fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Button {
+pub(crate) fn bar_button(tokens: &Tokens, glyph: Icon, lit: bool) -> Button {
     let (surface, color, hover) = if lit {
         (tokens.control_lit, tokens.accent, tokens.control_lit.fill)
     } else {

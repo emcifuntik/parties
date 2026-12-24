@@ -386,11 +386,15 @@ pub(crate) fn arrow(event: &KeyboardEvent) -> Option<(f32, f32)> {
     }
 }
 
-/// Whether `event` is the key that opens a menu, pressed on the element
-/// that hears it: the menu key, or Shift+F10.
+/// Whether `event` is the key that opens a menu: the menu key, or
+/// Shift+F10.
+pub(crate) fn is_menu_key(event: &KeyboardEvent) -> bool {
+    event.key == "ContextMenu" || (event.key == "F10" && event.shift && !event.ctrl)
+}
+
+/// Whether `event` asks for the menu of the element that hears it.
 fn asks_for_menu(event: &KeyboardEvent) -> bool {
-    let menu_key = event.key == "ContextMenu" || (event.key == "F10" && event.shift && !event.ctrl);
-    menu_key && event.focus_within
+    is_menu_key(event) && event.focus_within
 }
 
 /// What has a menu of its own under the right button.
@@ -411,6 +415,7 @@ macro_rules! has_menu {
                         event.stop_propagation();
                         press.pressed(&event);
                         press.let_go(&event);
+                        press.menu_asked_at(Some((event.x, event.y)));
                         press.dispatch(command.clone());
                     }
                 })
@@ -419,6 +424,7 @@ macro_rules! has_menu {
                         event.prevent_default();
                         event.stop_propagation();
                         key.key_pressed();
+                        key.menu_asked_at(None);
                         key.dispatch(by_key.clone());
                     }
                 })
@@ -427,7 +433,7 @@ macro_rules! has_menu {
     )*};
 }
 
-has_menu!(Button, Column, Row);
+has_menu!(Button, Column, Row, Stack);
 
 /// A control that can do nothing now.
 pub(crate) trait Off {

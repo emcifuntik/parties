@@ -469,6 +469,7 @@ struct Inner {
     updates: updates::UpdatesPlace,
     people: people::PeoplePlace,
     stream_pictures: stream_surfaces::StreamPictures,
+    chat_pictures: chat_pictures::ChatPictures,
 }
 
 /// A cheap handle to the window's state; clones share it.
@@ -529,7 +530,8 @@ impl ShellModel {
     }
 
     /// A model whose commands go to `handler`: the seam for the client core.
-    pub fn with_handler(state: ShellState, handler: CommandHandler) -> Self {
+    pub fn with_handler(mut state: ShellState, handler: CommandHandler) -> Self {
+        let chat_pictures = chat_pictures::ChatPictures::of(&mut state.chat);
         let signals = Signals {
             light: Signal::new(state.light),
             backdrop_blur: Signal::new(state.backdrop_blur),
@@ -681,6 +683,7 @@ impl ShellModel {
                 updates: updates::UpdatesPlace::new(),
                 people: people::PeoplePlace::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
+                chat_pictures,
             }),
         }
     }
@@ -788,6 +791,12 @@ impl ShellModel {
     /// The whole state as it is now. Does not subscribe the caller.
     pub fn snapshot(&self) -> ShellState {
         let signals = &self.inner.signals;
+        let mut chat = chat_now(
+            signals.chat.get_untracked(),
+            signals.message_menu_open.get_untracked(),
+            signals.chat_search.get_untracked(),
+        );
+        self.inner.chat_pictures.put_back(&mut chat);
         ShellState {
             light: signals.light.get_untracked(),
             backdrop_blur: signals.backdrop_blur.get_untracked(),
@@ -848,11 +857,7 @@ impl ShellModel {
                 volume: signals.stream_volume.get_untracked(),
                 ..view
             }),
-            chat: chat_now(
-                signals.chat.get_untracked(),
-                signals.message_menu_open.get_untracked(),
-                signals.chat_search.get_untracked(),
-            ),
+            chat,
             draft: signals.draft.get_untracked(),
             mention: signals.mention.get_untracked(),
             members: signals.members.get_untracked(),
@@ -925,7 +930,8 @@ impl ShellModel {
     /// typing: an answer or an edit begun or given up, another channel, a
     /// file attached or taken off, a dialog or the menu of a message
     /// closed. A dialog or a menu that a key opened gives the keyboard back
-    /// to what opened it instead.
+    /// to what opened it instead. The viewer of a picture lies over the
+    /// composer and has the keyboard itself.
     fn follow_typing(&self, state: &ShellState) {
         let signals = &self.inner.signals;
         let dialog_open = self.dialog_open_untracked();
@@ -945,13 +951,14 @@ impl ShellModel {
         let files_changed = signals
             .uploads
             .with_untracked(|uploads: &Vec<Upload>| uploads.len() != state.chat.uploads.len());
-        if dialog_closed || menu_closed || mode_changed || channel_changed || files_changed {
+        let goes_on = dialog_closed || menu_closed || mode_changed || channel_changed;
+        if (goes_on || files_changed) && state.chat.viewer.is_none() {
             self.focus_composer();
         }
     }
 
     /// Replaces the state. Only the slices that changed notify their views.
-    pub fn apply(&self, state: ShellState) {
+    pub fn apply(&self, mut state: ShellState) {
         self.follow_typing(&state);
         let signals = &self.inner.signals;
         set_if_changed(&signals.recent_emoji, state.recent_emoji.clone());
@@ -1032,6 +1039,7 @@ impl ShellModel {
         if !message_menu_open {
             set_if_changed(&signals.message_menu_open, false);
         }
+        self.inner.chat_pictures.follow(&mut state.chat, None);
         set_if_changed(&signals.chat, state.chat);
         set_if_changed(&signals.message_menu_open, message_menu_open);
         set_if_changed(&signals.draft, state.draft);
@@ -1517,6 +1525,7 @@ impl ShellModel {
         match popup {
             Popup::List => &signals.list_open,
             Popup::MessageMenu => &signals.message_menu_open,
+            Popup::PictureMenu => self.inner.chat_pictures.menu_signal(),
             Popup::MemberMenu => &signals.member_menu_open,
             Popup::StreamMenu => &signals.stream_menu_open,
             Popup::PresenceMenu => &signals.presence_menu_open,
@@ -1697,7 +1706,7 @@ impl ShellModel {
     fn open_emoji_picker(&self, target: EmojiTarget) {
         let signals = &self.inner.signals;
         // One popup at a time: a menu that is open goes.
-        for popup in [Popup::List, Popup::MessageMenu] {
+        for popup in [Popup::List, Popup::MessageMenu, Popup::PictureMenu] {
             set_if_changed(self.popup_signal(popup), false);
         }
         set_if_changed(&signals.emoji_open, false);
@@ -2133,7 +2142,7 @@ impl ShellModel {
     /// typed after the snapshot was taken is not written over.
     ///
     /// Every other slice is written as [`Self::apply`] writes it.
-    pub fn apply_over(&self, base: &ShellState, state: ShellState) {
+    pub fn apply_over(&self, base: &ShellState, mut state: ShellState) {
         self.follow_typing(&state);
         let signals = &self.inner.signals;
         set_if_changed(&signals.recent_emoji, state.recent_emoji.clone());
@@ -2326,6 +2335,8 @@ impl ShellModel {
         set_if_changed(&signals.stream_view, state.stream_view);
         set_if_changed(&signals.composer_mode, ComposerMode::of(&state.chat));
         set_if_changed(&signals.uploads, state.chat.uploads.clone());
+        let pictures = &self.inner.chat_pictures;
+        pictures.follow(&mut state.chat, Some(&base.chat));
         set_if_changed(&signals.chat, state.chat);
         set_if_changed(&signals.mention, state.mention);
         set_if_changed(&signals.members, state.members);
@@ -2370,144 +2381,17 @@ impl ShellModel {
     }
 }
 
+mod chat_pictures;
 mod people;
 mod stream_surfaces;
 mod updates;
 
+pub use self::chat_pictures::FullPixels;
 pub(crate) use self::people::{CardOrigin, CardSide, OwnName};
 pub use self::stream_surfaces::StreamSurface;
 
 #[cfg(test)]
-mod apply_over_tests {
-    use super::*;
-    use crate::fixtures::{
-        MESSAGE_SARA, Pictures, glass_crop, glass_home, glass_join, glass_party_settings,
-        glass_room, glass_settings, glass_shell, glass_welcome,
-    };
-
-    /// The state a few commands lead to from `state`.
-    fn after(state: ShellState, commands: &[Command]) -> ShellState {
-        let model = ShellModel::new(state);
-        for command in commands {
-            model.dispatch(command.clone());
-        }
-        model.snapshot()
-    }
-
-    /// With a base that differs, `apply_over` writes what `apply` writes:
-    /// a signal that `apply` learns to write and `apply_over` does not
-    /// shows here.
-    #[test]
-    fn it_writes_what_apply_writes_where_the_base_differs() {
-        let pictures = Pictures::none();
-        let states = [
-            glass_shell(&pictures),
-            glass_home(&pictures),
-            glass_room(&pictures),
-            glass_join(&pictures),
-            glass_welcome(&pictures),
-            glass_party_settings(&pictures, PartySettingsPage::Roles),
-            // The picture being adjusted, at a zoom and a middle of its
-            // own.
-            glass_crop(&pictures),
-            // A list open under its field.
-            after(
-                glass_settings(&pictures, SettingsPage::VideoAndSharing),
-                &[Command::OpenList(ListField::CameraFrameRate)],
-            ),
-            // The menu of a message, an answer under way and a file
-            // attached.
-            after(
-                glass_shell(&pictures),
-                &[
-                    Command::ReplyTo(MESSAGE_SARA),
-                    Command::AttachFile,
-                    Command::OpenMessageMenu(MESSAGE_SARA),
-                ],
-            ),
-            // The search of the chat with a text in its field.
-            {
-                let model = ShellModel::new(glass_shell(&pictures));
-                model.dispatch(Command::ToggleSearch);
-                model.chat_search_signal().set("camera".to_owned());
-                model.dispatch(Command::RunSearch);
-                model.snapshot()
-            },
-        ];
-        // Each of the new slices is in one of the states, so that the
-        // comparison below is about it.
-        assert!(states.iter().any(|state| state.crop.is_some()));
-        assert!(states.iter().any(|state| state.open_list.is_some()));
-        assert!(states.iter().any(|state| state.chat.menu.is_some()));
-        assert!(states.iter().any(|state| state.chat.replying.is_some()));
-        assert!(states.iter().any(|state| !state.chat.uploads.is_empty()));
-        assert!(
-            states
-                .iter()
-                .any(|state| matches!(&state.chat.drawer, Some(ChatDrawer::Search(search)) if !search.query.is_empty()))
-        );
-        for (index, from) in states.iter().enumerate() {
-            for to in &states {
-                let model = ShellModel::new(from.clone());
-                let base = model.snapshot();
-                model.apply_over(&base, to.clone());
-                let over = model.snapshot();
-                let plain = ShellModel::new(from.clone());
-                plain.apply(to.clone());
-                assert_eq!(over, plain.snapshot(), "from state {index}");
-            }
-        }
-    }
-
-    #[test]
-    fn what_the_user_typed_after_the_snapshot_is_left_alone() {
-        let model = ShellModel::new(glass_shell(&Pictures::none()));
-        let base = model.snapshot();
-        let mut state = base.clone();
-        state.text_channels[0].name = "renamed-by-the-server".to_owned();
-        // The user types and closes a menu while the owner works.
-        model.draft_signal().set("typed since".to_owned());
-        model.member_search_signal().set("jo".to_owned());
-        model.sensitivity_signal().set(-12);
-
-        model.apply_over(&base, state);
-
-        let after = model.snapshot();
-        assert_eq!(after.text_channels[0].name, "renamed-by-the-server");
-        assert_eq!(after.draft, "typed since");
-        assert_eq!(after.member_search, "jo");
-        assert_eq!(after.voice.sensitivity_db, -12);
-    }
-
-    #[test]
-    fn what_the_owner_changed_on_purpose_is_written() {
-        let model = ShellModel::new(glass_shell(&Pictures::none()));
-        model.draft_signal().set("to be sent".to_owned());
-        model.party_menu_signal().set(true);
-        let base = model.snapshot();
-        let mut state = base.clone();
-        state.draft.clear();
-        state.party_menu_open = false;
-
-        model.apply_over(&base, state);
-
-        let after = model.snapshot();
-        assert_eq!(after.draft, "");
-        assert!(!after.party_menu_open);
-    }
-
-    #[test]
-    fn a_popup_the_user_closed_is_not_opened_again() {
-        let model = ShellModel::new(glass_shell(&Pictures::none()));
-        model.dispatch(Command::TogglePartyMenu);
-        let base = model.snapshot();
-        assert!(base.party_menu_open);
-        // A press outside the menu, after the snapshot.
-        model.party_menu_signal().set(false);
-        model.apply_over(&base, base.clone());
-        assert!(!model.snapshot().party_menu_open);
-    }
-}
+mod apply_over_tests;
 
 #[cfg(test)]
 mod tests {

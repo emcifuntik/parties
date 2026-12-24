@@ -12,6 +12,9 @@ use parties_ui::{
 
 use crate::usage;
 
+#[path = "open/viewer.rs"]
+mod viewer;
+
 /// The design's pictures: files Pencil generated into the repository's
 /// `images/` folder. Without them the fixture falls back to monograms.
 pub fn pictures() -> Pictures {
@@ -123,11 +126,13 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
             }
         }
         other if fixtures::app::show_updates(model, other) => {}
+        other if viewer::open(model, other) => {}
         other => usage(&format!(
             "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, \
              join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, \
-             message-menu, music, music-card, people-<count>, people-<count>-music, quiet-members, pinned, search, reply, \
-             diagnostics, share-diagnostics, overlay or key-<name>"
+             message-menu, picture-menu[-corner], viewer[-<state>], music, music-card, people-<count>, \
+             people-<count>-music, quiet-members, pinned, search, reply, diagnostics, share-diagnostics, \
+             overlay or key-<name>"
         )),
     }
 }

@@ -57,6 +57,7 @@
 //! everything the user does leaves as a
 //! [`Command`](crate::commands::Command).
 
+mod attachments;
 pub mod avatar;
 pub mod camera_menu;
 mod card_place;
@@ -91,6 +92,8 @@ mod person_tile;
 pub(crate) mod picture;
 mod picture_caption;
 pub mod picture_crop;
+mod picture_menu;
+pub mod picture_viewer;
 pub mod pop_out;
 pub mod profile_card;
 pub mod prompts;

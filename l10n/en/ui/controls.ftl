@@ -41,6 +41,11 @@ control-download = Download { $name }
 # $name (String) - the name of a file
 control-stop-download = Stop downloading { $name }
 
+# $name (String) - the name of the file of a picture in a message
+control-open-picture = Open { $name }
+control-previous-picture = Previous picture
+control-next-picture = Next picture
+
 # $name (String) - the name of a file that waits to be sent with a message
 control-remove-upload = Remove { $name }
 

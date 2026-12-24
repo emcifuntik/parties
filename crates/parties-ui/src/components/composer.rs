@@ -54,12 +54,12 @@ use lurq::{
 };
 
 use super::{
+    attachments::file_icon,
     avatar::{AvatarLook, avatar},
     control::{Named, Said, control, filled},
     file_name::file_name,
     icon::{Icon, icon},
     icon_button,
-    message_list::file_icon,
     picture::picture as pictured,
     surface::{FILL, glass, surfaced},
     tokens,
@@ -581,6 +581,7 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
     } else {
         tokens.text_muted
     };
+    let part = |name: &str| format!("upload-{}-{name}", upload.id);
     let chip = surfaced!(
         Row::new()
             .id(format!("upload-{}", upload.id))
@@ -596,12 +597,9 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
         TextRole::Label,
         tokens.text,
         &upload.name,
-        format!("upload-{}-name", upload.id),
+        part("name"),
     ))
-    .child(
-        figures(fixed(TextRole::Caption, detail_color, &detail))
-            .id(format!("upload-{}-detail", upload.id)),
-    )
+    .child(figures(fixed(TextRole::Caption, detail_color, &detail)).id(part("detail")))
     .child(
         icon_button(
             tokens,
@@ -612,7 +610,7 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
             6.0,
             tokens.tile.fill,
         )
-        .id(format!("upload-{}-remove", upload.id))
+        .id(part("remove"))
         .on_click(model.command(Command::RemoveUpload(upload.id)))
         .named(&msg::control_remove_upload(&upload.name)),
     );

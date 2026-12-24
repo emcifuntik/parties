@@ -28,6 +28,7 @@ use super::{
     notices::Notices,
     onboarding::OnboardingView,
     party_settings::PartySettings,
+    picture_viewer::ViewerLayer,
     profile_card::ProfileCardLayer,
     room_stage::RoomStage,
     settings::Settings,
@@ -145,7 +146,7 @@ impl Component for Shell {
         // the window says or asks.
         let root =
             root.child(ctx.mount_keyed::<DiagnosticsOverlay>("diagnostics-overlay", model.clone()));
-        // It and the three layers that follow stay mounted, and draw nothing
+        // It and the four layers that follow stay mounted, and draw nothing
         // while they have nothing to show: what they showed leaves with its
         // exit, which a layer that is unmounted with its content could not
         // play ([`super::layer_host`]). They, and the title bar, are mounted
@@ -157,6 +158,9 @@ impl Component for Shell {
         // The card of a member lies over the view, like a menu.
         let root =
             root.child(ctx.mount_keyed::<ProfileCardLayer>("profile-card-host", model.clone()));
+        // A picture of a message at its full size covers the view and that
+        // card.
+        let root = root.child(ctx.mount_keyed::<ViewerLayer>("viewer-host", model.clone()));
         // What the window says without being asked lies over the view and
         // under a dialog.
         let root = root.child(ctx.mount_keyed::<Notices>("notices-host", model.clone()));
@@ -174,7 +178,9 @@ impl Component for Shell {
 }
 
 /// Draws nothing: takes the keyboard from whatever has it when a click of
-/// the mouse was on a control ([`ShellModel::let_go`]).
+/// the mouse was on a control ([`ShellModel::let_go`]). The viewer of a
+/// picture has it then, while it is on top: its keys work wherever in it
+/// the mouse was used.
 struct LetGo;
 
 impl Component for LetGo {
@@ -185,8 +191,13 @@ impl Component for LetGo {
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        if ctx.props::<ShellModel>().lets_go() {
-            ctx.blur();
+        let model = ctx.props::<ShellModel>();
+        if model.lets_go() {
+            if model.picture_viewer_has_keys() {
+                ctx.focus(&model.picture_viewer_root());
+            } else {
+                ctx.blur();
+            }
         }
         Spacer::new()
     }

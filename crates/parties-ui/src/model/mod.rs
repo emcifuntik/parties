@@ -10,6 +10,7 @@ mod chat;
 mod cover;
 mod diagnostics;
 pub mod emoji;
+mod file_kind;
 mod home;
 mod hotkeys;
 mod inset;
@@ -24,6 +25,7 @@ pub mod permission_copy;
 mod picker;
 mod picture;
 mod picture_crop;
+mod picture_viewer;
 mod pop_out;
 mod profile_card;
 mod prompt;
@@ -31,15 +33,16 @@ mod room;
 mod settings;
 mod share;
 mod streams;
+mod text_channel;
 mod updates;
 
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     camera::{CameraChoice, CameraMenu},
     chat::{
-        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FileKind, MentionPicker,
-        MentionQuery, MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReplyDraft,
-        ReplyReference, SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
+        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionQuery,
+        MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReplyDraft, ReplyReference,
+        SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
     },
     cover::{PicturePart, cover},
     diagnostics::{
@@ -47,6 +50,7 @@ pub use self::{
         Reading, ReadingGroup, ShareCard, SpeakerRow, StreamCard, StreamLine, UNKNOWN,
     },
     emoji::{EmojiChoice, EmojiGroup, EmojiPicker, EmojiTarget},
+    file_kind::FileKind,
     home::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
         RoomPreview, TrustDialog, TrustKind,
@@ -75,6 +79,7 @@ pub use self::{
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
     picture_crop::{CropRegion, PictureCrop},
+    picture_viewer::{FullPicture, PictureStep, PictureViewer},
     pop_out::{Edge, PopOutPlace, Proportions},
     profile_card::ProfileCard,
     prompt::{
@@ -86,6 +91,7 @@ pub use self::{
     },
     share::{ShareKind, SharePicker, ShareSource},
     streams::{StreamSource, Streams},
+    text_channel::TextChannel,
     updates::{FeatureList, FeatureRow, UpdateChannel, UpdateState, Updates},
 };
 use parties_l10n::Language;
@@ -438,33 +444,6 @@ pub enum RoomActivity {
     SharingScreen,
     Muted,
     Deafened,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TextChannel {
-    pub id: ChannelId,
-    pub name: String,
-    pub unread: bool,
-    /// How many unread messages of the channel mention the user. The list
-    /// shows the number in place of the dot.
-    pub mentions: u32,
-}
-
-impl TextChannel {
-    /// The most a row of the list counts: beyond it the row says "99+".
-    pub const MAX_COUNTED_MENTIONS: u32 = 99;
-
-    /// What the row says about its unread mentions: "3", "99+"; `None`
-    /// when there are none.
-    pub fn mention_badge(&self) -> Option<String> {
-        match self.mentions {
-            0 => None,
-            count if count > Self::MAX_COUNTED_MENTIONS => {
-                Some(format!("{}+", Self::MAX_COUNTED_MENTIONS))
-            }
-            count => Some(count.to_string()),
-        }
-    }
 }
 
 // --- Members ---
