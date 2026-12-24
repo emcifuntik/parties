@@ -420,15 +420,20 @@ to be cleared with the rest.
 Recorded exceptions to the allow-list of
 [11](11-quality-and-release.md) section 4, found on 2026-12-22 in the
 licence fields of the locked dependencies; `deny.toml` names the same ones
-and nothing else. The first three rows are permissive, as this decision
-asks; the last is **for the owner to confirm**:
+and nothing else. All that is built is permissive, as this decision asks:
 
 | Crate | Licence | Where |
 |---|---|---|
 | `clipboard-win`, `error-code` | BSL-1.0 | The clipboard of the Windows client |
 | `to_method` | CC0-1.0 | `rav1d`, the AV1 decoder of the client |
-| `target-lexicon` | Apache-2.0 WITH LLVM-exception | Only while building the client on Linux, which is not shipped |
-| `option-ext` | MPL-2.0 (weak copyleft, for changes of its own files) | `tray-icon` on Linux only: a client that is not shipped |
+| `target-lexicon` | Apache-2.0 WITH LLVM-exception | Nothing that is built, see below |
+| `option-ext` | MPL-2.0 (weak copyleft, for changes of its own files) | Nothing that is built, see below |
+
+The last two belong to what `tray-icon` needs on Linux, where it is not built
+since 2026-12-23 ([19](19-linux-client.md) section 3): `cargo tree` finds them
+on no system. `cargo deny` finds them still, it seems because it takes
+`tray-icon` for Windows and then follows its dependencies for every system of
+its list. Without the two exceptions the check fails.
 
 Every package carries the licence texts of what is in it, and each program
 has a bill of materials: [11](11-quality-and-release.md) section 5.4. What
@@ -1004,6 +1009,20 @@ together has not run yet.
 **Costs:** a release takes the machines of the server too, and waits for the slowest of all. A mistake in either is
 corrected with a new version of both.
 
+### D-44 — A Linux desktop client
+**Decided by the owner (2026-12-23):** there will be a client for Linux, beside the ones for iOS and Android. This changes
+the non-goals of [02](02-target-architecture.md) section 1.
+
+**Proposed, and not agreed yet:** the order of work, the window under X11 and XWayland at first, the portals for capture and
+shortcuts, x86-64 only, and an AppImage with updates from Depot beside a `.deb` and an `.rpm`. Reasons and questions are in
+[19](19-linux-client.md).
+
+**State:** surveyed. The window was tried on virtual displays ([spike 004](../spikes/004-lurq-on-linux.md)): it works under X11
+and XWayland apart from copying text, and has gaps under Wayland. The client compiles for Linux since the same day and
+keeps copied text. Two clients were tried on virtual displays: chat, a voice room and a test pattern. It is not released there, and
+starts only for a trial while there is no keystore.
+**Costs:** lurq does not support Linux, so faults of its window there are ours to find and to mend.
+
 ### D-46 — One font in every client, built in
 **Decided by the owner (2026-12-23):** Inter for titles and text in all clients, built into the program. Asked about
 the codes, the owner decided the same day that Geist Mono stays for codes and fingerprints and is built in too.
@@ -1033,7 +1052,7 @@ the codes, the owner decided the same day that Geist Mono stays for codes and fi
 | Q2 | How many people will work on this, and with how much Rust experience? | Turns phase sizes into dates and decides which phases run in parallel |
 | Q3 | Answered 2026-11-10: the UI is built with lurq (D-04). Texture import on Metal and an iOS shell are in lurq 0.85. Open in its place: who adds accessibility to lurq, and when? | These sit on the critical path of video, iOS and a public launch |
 | Q4 | Are optional project-run services acceptable (push relay, server directory, join-link landing page)? | Without a relay there is no mobile push |
-| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
+| Q5 | Are Android, a Linux desktop client and a web client on the roadmap? Answered for Linux 2026-12-23: yes (D-44) | They change how much weight portability gets in D-04 and in the capture and audio abstractions |
 | Q6 | Is end-to-end media encryption required at launch? | D-11; a large scope change |
 | Q7 | Should the launch client stay connected to several servers at once? | D-14; affects the main navigation design |
 | Q8 | Should the interim hardening of the 1.4 server be done now? | Answered 2026-11-10: yes for the two critical findings (F1, F2), done as protocol 1.5. The rest of [04](04-connection-security.md) section 13 is still open |

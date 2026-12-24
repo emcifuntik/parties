@@ -1,12 +1,13 @@
 //! The services of [`crate::services`] on a real system.
 //!
 //! [`system`] puts them together for `main`. Some are the same on every
-//! desktop because a cross-platform crate does the work (the clipboard,
-//! the file dialogs, the time zone, the tray); the rest is in
-//! [`windows`], the passkeys and security keys of the system among it
-//! (`windows::webauthn`; another system has none yet, and the window says
-//! so when one is asked for), and in `macos`. What a system lacks answers
-//! [`ServiceError::Unsupported`], which the shell logs and lives with.
+//! desktop because a cross-platform crate does the work (the file dialogs,
+//! the time zone; on Windows and macOS the clipboard and the tray too); the
+//! rest is in [`windows`], the passkeys and security keys of the system among
+//! it (`windows::webauthn`; another system has none yet, and the window says
+//! so when one is asked for), in `macos`, and in `linux`, which has little
+//! yet. What a system lacks answers [`ServiceError::Unsupported`], which the
+//! shell logs and lives with.
 //!
 //! **Nearly nothing in this module has run in a test.** An item here reaches
 //! the user's desktop (the clipboard, a dialog, the registry, the tray, a
@@ -16,7 +17,8 @@
 //! three of macOS: what it starts at sign-in and how it installs an update,
 //! which work on files, and their tests give them files of their own; and
 //! the window of a popped-out stream, whose test (`tests/stream_window.rs`)
-//! puts windows of its own on the desktop, wholly transparent.
+//! puts windows of its own on the desktop, wholly transparent. The tests of
+//! Linux ask for a clipboard and for dialogs where there is no desktop.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -37,16 +39,24 @@ use crate::services::{
 };
 use crate::updates::{Installer, MayEnd, StartError, Update};
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(any(windows, target_os = "macos"))]
 pub mod tray;
+#[cfg(target_os = "linux")]
+pub use linux::tray;
 #[cfg(windows)]
 pub mod windows;
 
-/// The clipboard of the system, through `arboard`.
+/// The clipboard of the system, through `arboard`. Linux has its own
+/// (`linux::clipboard`): there a text would be gone with the clipboard.
+#[cfg(not(target_os = "linux"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemClipboard;
 
+#[cfg(not(target_os = "linux"))]
 impl Clipboard for SystemClipboard {
     fn set_text(&self, text: &str) -> Result<(), ServiceError> {
         // Opened for the one text and closed again: the clipboard is the
@@ -492,8 +502,13 @@ pub fn system(options: &SystemOptions) -> (Services, Arc<SystemWindow>) {
     #[cfg(not(any(windows, target_os = "macos")))]
     let installer: Arc<dyn Installer> = Arc::new(Unsupported);
 
+    #[cfg(target_os = "linux")]
+    let clipboard: Arc<dyn Clipboard> = Arc::new(linux::clipboard::HeldClipboard::open());
+    #[cfg(not(target_os = "linux"))]
+    let clipboard: Arc<dyn Clipboard> = Arc::new(SystemClipboard);
+
     let services = Services {
-        clipboard: Arc::new(SystemClipboard),
+        clipboard,
         dialogs: Arc::new(SystemDialogs),
         keys,
         autostart,

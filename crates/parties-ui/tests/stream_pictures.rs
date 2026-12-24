@@ -7,8 +7,6 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
-
 use common::Harness;
 use lurq::images::StreamingImage;
 use lurq::layout::quad::QuadContent;
@@ -276,31 +274,26 @@ fn a_surface_is_the_picture_of_its_tile_and_of_the_stream_view() {
 #[test]
 fn a_picture_that_is_announced_asks_for_no_pass_of_the_main_window() {
     // The toolkit draws the main window for a new picture by itself: the
-    // announcement is for the window of a popped-out stream alone.
-    for mut shell in [Harness::stream(), Harness::room()] {
+    // announcement is for the window of a popped-out stream alone. The clock
+    // is the test's: by the wall clock a quick machine gets here while the
+    // view, which fades in, is still on its way.
+    let wants_a_pass =
+        |shell: &Harness| shell.tree.needs_redraw() || shell.tree.has_active_timeline();
+    for state in [
+        fixtures::glass_stream(&Pictures::none()),
+        fixtures::glass_room(&Pictures::none()),
+    ] {
+        let mut shell = Harness::moving(state);
         let image = picture(320, 180);
         shell
             .model
             .set_stream_surfaces(vec![surface(4, StreamSource::Screen, &image)]);
-        // The second pass is the one the toolkit asks for after it
-        // rendered a component in the first.
-        shell.pass();
-        shell.pass();
+        shell.settle();
         the_painted(&shell);
-        // The view of a window that has just opened fades in for 140 ms of
-        // the wall clock, which a fast machine is here before: from now on
-        // the time stands still, where the fade is over. Whatever began to
-        // move after this would not come to an end.
-        let later = Instant::now() + Duration::from_secs(1);
-        shell.tree.set_animation_clock(Some(later));
-        shell.pass();
-        assert!(
-            !shell.tree.needs_redraw() && !shell.tree.has_active_timeline(),
-            "at rest"
-        );
+        assert!(!wants_a_pass(&shell), "at rest");
         image.set_nv12(vec![16; 320 * 180 * 3 / 2]);
         shell.model.announce_pictures(1);
-        assert!(!shell.tree.needs_redraw() && !shell.tree.has_active_timeline());
+        assert!(!wants_a_pass(&shell), "no pass for a picture");
     }
 }
 

@@ -26,6 +26,8 @@
 //! proportions. Without it the window takes any shape its edges are
 //! dragged to.
 
+mod renderer;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -37,7 +39,6 @@ use lurq::{
         component::Component,
         ctx::{Ctx, Timeout},
         menu::{ApplicationMenu, MenuBar},
-        wgpu_render::WgpuRenderEngine,
         window::{AppEvent, WindowHandle},
         winit_shell::WinitWindow,
     },
@@ -74,13 +75,7 @@ pub fn tree() -> Tree {
 pub fn tree_with(on_gpu_memory: Option<OnGpuMemory>) -> Tree {
     let mut tree = Tree::new();
     theme::motion::install(&mut tree);
-    tree.set_render_engine_factory(move || {
-        let mut engine = WgpuRenderEngine::new();
-        if let Some(on_report) = &on_gpu_memory {
-            engine.add_frame_extension(GpuMemoryProbe::new(Arc::clone(on_report)));
-        }
-        Box::new(engine)
-    });
+    tree.set_render_engine_factory(move || Box::new(renderer::engine(on_gpu_memory.as_ref())));
     tree
 }
 

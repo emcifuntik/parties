@@ -1,6 +1,6 @@
 [package]
 name = "parties-desktop"
-description = "The Parties 2.0 client executable for Windows and macOS: puts the engine, the client database, the audio devices and the window together, and gives them the operating system."
+description = "The Parties 2.0 client executable for the desktop (Windows, macOS, and Linux in the making): puts the engine, the client database, the audio devices and the window together, and gives them the operating system."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -113,17 +113,27 @@ time = { version = "0.3", default-features = false, features = ["std", "local-of
 arboard = { version = "3.6", default-features = false }
 # The system's file dialogs (MIT), as
 # docs/architecture/02-target-architecture.md section 4 names them. No
-# default features: they choose a Linux back end.
+# default features: they choose a Linux back end, which is chosen below.
 rfd = { version = "0.15", default-features = false }
-# The tray icon and its menu (MIT OR Apache-2.0), as the same section names
-# them. `muda`, the menu crate, comes re-exported by it.
-tray-icon = { version = "0.21", default-features = false }
 # `mcp`: what the tools of a driven client answer with (MIT OR
 # Apache-2.0). The toolkit's MCP server brings the crate already.
 serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
 # `heap-count`: the system allocator with a count of the bytes it holds
 # (MIT OR Apache-2.0), so that the counting needs no `unsafe` here.
 cap = { version = "0.1", optional = true }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# The tray icon and its menu (MIT OR Apache-2.0), as section 4 of the same
+# document names them. `muda`, the menu crate, comes re-exported by it. Not
+# for Linux: there it needs GTK 3 with an event loop of its own on the
+# thread of the window.
+tray-icon = { version = "0.21", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The dialogs of the desktop, asked for over D-Bus at its portal, or of
+# `zenity` where there is none. On the runtime of this client: the other
+# choice, `async-std`, is discontinued.
+rfd = { version = "0.15", default-features = false, features = ["tokio", "xdg-portal"] }
 
 [target.'cfg(windows)'.dependencies]
 # The Win32 calls of `src/os/windows/win32.rs` (MIT OR Apache-2.0): the

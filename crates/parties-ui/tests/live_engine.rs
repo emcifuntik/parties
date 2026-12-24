@@ -437,17 +437,17 @@ async fn a_lost_connection_shows_the_banner_and_coming_back_removes_it() {
     server.script(|script| script.refusal = Some(parties_transport::Refusal::ServerFull));
     peer.close(CloseCode::ServerShutdown);
 
+    // The state is written part by part: the banner may come before the row.
     let state = live
-        .until("the banner", |state| state.reconnecting.is_some())
+        .until("the banner and the row of the party", |state| {
+            let link = &state.home.parties[0].link;
+            state.reconnecting.is_some() && matches!(link, PartyLink::Reconnecting { .. })
+        })
         .await;
     let banner = state.reconnecting.expect("the banner");
     assert_eq!(banner.party, "Night Shift");
     assert!(banner.attempt >= 1);
     assert_eq!(banner.rejoin, None);
-    assert!(matches!(
-        state.home.parties[0].link,
-        PartyLink::Reconnecting { .. }
-    ));
     // What the party was when it was lost stays on show.
     assert_eq!(state.party.name, "Night Shift");
     assert_eq!(state.text_channels.len(), 1);

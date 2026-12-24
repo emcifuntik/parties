@@ -17,7 +17,9 @@
 
 Non-goals for the first Rust release: Android, a Linux desktop client, a web
 client, federation between servers. The design keeps the door open for each
-(see [09-feature-parity.md](09-feature-parity.md)).
+(see [09-feature-parity.md](09-feature-parity.md)). The Linux client was asked
+for on 2026-12-23 and is planned in [19](19-linux-client.md) (D-44); the
+desktop client compiles there already, and is not released.
 
 ## 2. Design principles
 
@@ -71,7 +73,7 @@ crates/
   parties-testkit/         headless bot client, impairment socket, fixtures
   parties-fuzz/            harnesses for everything that parses foreign input
 apps/
-  parties-desktop/         Windows and macOS executable
+  parties-desktop/         Windows and macOS executable; compiles for Linux
   parties-setup/           Windows installer and uninstaller of the client
   parties-release/         release command: installer build, release key, update manifests, licence notices
   parties-ios/             static library plus the Xcode host project
@@ -162,8 +164,8 @@ policy (see [11](11-quality-and-release.md)).
 | Video encode/decode | The C++ `encdec` library: NVENC, NVDEC, AMF, MFT, VideoToolbox, dav1d, libhevc, OpenH264 | `parties-encdec` on top of two new wrappers, `parties-amf` and `parties-nvcodec`, plus MFT, VideoToolbox and a software AV1 decoder | D-12: a full port, no C++ bridge |
 | GPU and video display | DX12, Metal, custom converters | lurq's renderer (`wgpu`) showing textures the decoders produced | On Windows lurq draws the textures the hardware decoders share (since 2026-12-22; [08](08-client-design.md) section 6.4). Pictures in memory go through lurq's NV12 streaming image |
 | UI | RmlUi (RML/RCSS) | lurq | D-04 |
-| Tray, menus, hotkeys | Win32, AppKit | `tray-icon` with `muda`; shortcuts by polling the state of the keys | A registered hotkey (`global-hotkey`) gives neither a bare key nor its release; see [08](08-client-design.md) section 7 |
-| File dialogs | `GetOpenFileNameA` | `rfd` | Fixes the Apple attachment gap |
+| Tray, menus, hotkeys | Win32, AppKit | `tray-icon` with `muda`, not on Linux ([19](19-linux-client.md)); shortcuts by polling the state of the keys | A registered hotkey (`global-hotkey`) gives neither a bare key nor its release; see [08](08-client-design.md) section 7 |
+| File dialogs | `GetOpenFileNameA` | `rfd`; on Linux through the desktop portal | Fixes the Apple attachment gap |
 | Secret storage | Plain SQLite | `keyring` (DPAPI / Keychain) | |
 | Updates | Custom WinHTTP, Sparkle | `parties-update` with `ureq` on rustls on Windows; the same is proposed for macOS and built. See [11](11-quality-and-release.md) | D-17 |
 | Tests | Hand-rolled programs | `cargo nextest`, `proptest`, `cargo-fuzz`, `insta` | |

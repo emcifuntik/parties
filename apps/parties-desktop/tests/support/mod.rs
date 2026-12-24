@@ -39,7 +39,7 @@ use parties_transport::handshake::client::{
     Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
 use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, ServerTrust};
-use parties_ui::model::{Onboarding, ShellState};
+use parties_ui::model::{HotkeyAction, Onboarding, ShellState};
 use parties_ui::{Command, ShellModel};
 
 /// The longest any step of a test may take. Far above what loopback needs,
@@ -86,6 +86,18 @@ pub async fn shows(
         );
         tokio::time::sleep(POLL).await;
     }
+}
+
+/// Asks for the keys of `action`, as the Hotkeys page does. What the shell
+/// posts to the window's thread waits until the command is through, as it
+/// does behind a window. Without one it runs where it is posted, and the
+/// look at a running capture could come between the shell's part of the
+/// command and the page's: it would end a capture that the page is about
+/// to show.
+pub fn capture_shortcut(shell: &Shell, action: HotkeyAction) {
+    shell.window_started(Arc::new(|| {}));
+    shell.model().dispatch(Command::CaptureHotkey(action));
+    shell.window_closed();
 }
 
 /// Goes through the first start: a new identity, whose phrase was written down.

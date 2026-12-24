@@ -129,6 +129,17 @@ async fn on_server(server: &TestServer, session: u64) -> bool {
         .expect("the world answers")
 }
 
+/// Waits until the world has let go of `session`: it does so only after the
+/// connection has ended, which the other side may learn of first.
+async fn until_gone(server: &TestServer, session: u64) {
+    soon(async {
+        while on_server(server, session).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
 /// Waits until `check` holds, polling.
 async fn until(mut check: impl FnMut() -> bool) {
     soon(async {
@@ -305,11 +316,7 @@ async fn a_connection_that_dies_in_the_middle_of_an_upload_leaves_no_file_and_no
     // The machine of the member goes away in the middle of the file.
     relay.set_both(LinkImpairment::impair(1.0, 0, 0, 0.0));
     let session = member.session_id();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while on_server(&server, session).await {
-        assert!(Instant::now() < deadline, "the dead connection is noticed");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    until_gone(&server, session).await;
     // Its transfer slot is free, and no file was completed: what arrived
     // is at most kept aside to resume, never a file of the party.
     until(|| server.server.probe().transfers == 0).await;
@@ -417,7 +424,7 @@ async fn a_flood_of_requests_is_refused_then_closed_and_the_others_are_served() 
     let refused = server.server.probe().rate_limited;
     assert!(refused >= 1, "requests over the budget are refused");
     assert!(u64::from(limited) <= refused);
-    assert!(!on_server(&server, flooder_session).await);
+    until_gone(&server, flooder_session).await;
     // The world was spared the flood: only the burst of the budget became
     // messages of the channel.
     let stored: usize = owner

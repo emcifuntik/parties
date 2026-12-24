@@ -134,7 +134,7 @@ Each feature gets a tier:
 | Admin command line / query interface | API | ServerQuery | No | Launch | `partiesctl` |
 | One-command server install | — | Yes | Docker image | Launch | Keep; add packages and a Windows service |
 | Android client | Yes | Yes | No | Soon | The UI toolkit and core are chosen with this in mind |
-| Linux desktop client | Yes | Yes | No | Soon | Mostly capture and audio backends |
+| Linux desktop client | Yes | Yes | No | Soon | Asked for by the owner (D-44); what it takes is in [19](19-linux-client.md) |
 | Push notifications on mobile | Yes | Yes | No | Soon | Needs a relay, section 9 |
 | Bots and webhooks | Yes | Plugins, ServerQuery | No | Soon | A bot is a headless client with a role; publish the protocol |
 | Web client | Yes | — | No | Later | WebTransport makes this possible on the same QUIC port |

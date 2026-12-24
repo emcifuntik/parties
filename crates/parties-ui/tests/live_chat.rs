@@ -386,7 +386,7 @@ async fn two_windows_in_one_channel_see_each_others_messages() {
     mila.until("that nobody types", |state| state.chat.typing.is_empty())
         .await;
 
-    // An edit: the composer holds the text, and what is sent replaces it.
+    // An edit: the composer holds the text, what is sent replaces it, in his window maybe before hers.
     mila.dispatch(Command::EditMessage(hello.id));
     let state = mila.state();
     assert_eq!(
@@ -394,13 +394,13 @@ async fn two_windows_in_one_channel_see_each_others_messages() {
         (Some(hello.id), "hello")
     );
     say(&mila, "hello, kitchen").await;
-    let state = jonas
-        .until("the edit", |state| {
-            texts(state).contains(&"hello, kitchen".to_owned())
-        })
-        .await;
-    assert!(message(&state, "hello, kitchen").edited);
-    assert!(!texts(&state).contains(&"hello".to_owned()));
+    let edited = ["hello, kitchen", "hi there"];
+    for window in [&jonas, &mila] {
+        let state = window
+            .until("the edit", |state| texts(state) == edited)
+            .await;
+        assert!(message(&state, "hello, kitchen").edited);
+    }
 
     // A reaction: counted for both, and the one who reacted sees it as
     // their own. Pressing the chip takes it back. Any emoji is one: this

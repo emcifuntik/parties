@@ -50,6 +50,8 @@ allow = ["BSL-1.0"]
 name = "to_method"
 allow = ["CC0-1.0"]
 
+# The next two are in nothing that is built. `tray-icon` is not built for
+# Linux, but the check follows what it would need there all the same.
 [[licenses.exceptions]]
 name = "target-lexicon"
 allow = ["Apache-2.0 WITH LLVM-exception"]
