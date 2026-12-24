@@ -72,14 +72,14 @@
 620 0 crates/parties-core/src/chat/window.rs
 706 0 crates/parties-core/src/connect.rs
 1030 0 crates/parties-core/src/engine.rs
-752 0 crates/parties-core/src/limits.rs
+729 0 crates/parties-core/src/limits.rs
 617 0 crates/parties-core/src/pictures.rs
 672 0 crates/parties-core/src/reconnect.rs
-1492 0 crates/parties-core/src/session/chat.rs
+1393 0 crates/parties-core/src/session/chat.rs
 1342 0 crates/parties-core/src/session/media.rs
 1191 0 crates/parties-core/src/session/mod.rs
 2006 0 crates/parties-core/src/session/task.rs
-956 0 crates/parties-core/src/session/transfers.rs
+901 0 crates/parties-core/src/session/transfers.rs
 3489 0 crates/parties-core/src/session/video.rs
 1057 0 crates/parties-core/src/state/apply.rs
 811 0 crates/parties-core/src/transfer/worker.rs
@@ -97,7 +97,7 @@
 879 0 crates/parties-core/tests/query.rs
 709 0 crates/parties-core/tests/stream_preview.rs
 1584 0 crates/parties-core/tests/stream_sound.rs
-1643 0 crates/parties-core/tests/support/chat.rs
+1597 0 crates/parties-core/tests/support/chat.rs
 708 0 crates/parties-core/tests/support/mod.rs
 1135 0 crates/parties-core/tests/support/room.rs
 888 0 crates/parties-core/tests/transfers.rs

@@ -18,16 +18,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use parties_proto::bytes::Bytes;
-use parties_proto::limits::{CONTENT_HASH_LEN, MAX_ATTACHMENTS_PER_MESSAGE, UPLOAD_TOKEN_LEN};
+use parties_proto::limits::{CONTENT_HASH_LEN, MAX_ATTACHMENTS_PER_MESSAGE};
 use parties_proto::text;
-use parties_proto::v2::{self, Response, client_frame::Body, response::Payload};
+use parties_proto::v2::{self, client_frame::Body};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 pub(super) use self::output::WorkerOutput;
 use super::inline::file_streams;
 use super::task::{Answer, Live, SessionTask};
-use crate::error::RequestError;
 use crate::limits::{
     MAX_ACTIVE_DOWNLOADS, MAX_ACTIVE_UPLOADS, MAX_FINISHED_DOWNLOADS, MAX_QUEUED_DOWNLOADS,
     MAX_UPLOADS,
@@ -39,6 +39,7 @@ use crate::transfer::{
     UploadMachine, UploadSource, UploadStep,
 };
 
+mod announce;
 mod output;
 
 /// Where the answer to a command of the transfers goes.
@@ -560,6 +561,7 @@ impl SessionTask {
                 });
             }
         }
+        let takes_announcements = self.chat.takes_announcements(Instant::now());
         let ids: Vec<TransferId> = self.transfers.rows.keys().copied().collect();
         for id in ids {
             let (uploads, downloads) = self.transfers.running();
@@ -590,6 +592,7 @@ impl SessionTask {
                                     max,
                                 }))
                             }
+                            _ if !takes_announcements => None,
                             _ => Some(Start::Announce {
                                 request: v2::BeginUpload {
                                     channel_id: upload.channel_id,
@@ -831,64 +834,6 @@ impl SessionTask {
             return None;
         }
         self.transfers.rows.get_mut(&id)
-    }
-
-    /// The server answered `BeginUpload`.
-    pub(super) fn upload_announced(
-        &mut self,
-        id: TransferId,
-        attempt: u64,
-        result: Result<Response, RequestError>,
-    ) {
-        let token = match result {
-            Ok(Response {
-                payload: Some(Payload::BeginUpload(announced)),
-                ..
-            }) => <[u8; UPLOAD_TOKEN_LEN]>::try_from(announced.token.as_ref())
-                .map_err(|_| TransferError::Malformed),
-            Ok(_) => Err(TransferError::Malformed),
-            // The request never reached the server, or its answer never
-            // came back: the announcement is made again on the next
-            // connection.
-            Err(RequestError::Disconnected | RequestError::NotConnected) => {
-                if let Some(Entry {
-                    kind: Kind::Upload(upload),
-                    attempt: current,
-                    ..
-                }) = self.transfers.rows.get_mut(&id)
-                    && *current == attempt
-                {
-                    upload.machine.disconnected();
-                    self.transfer_row(id);
-                }
-                return;
-            }
-            Err(error) => Err(TransferError::Refused(error)),
-        };
-        let current = self
-            .transfers
-            .rows
-            .get_mut(&id)
-            .filter(|entry| entry.attempt == attempt && !entry.removing);
-        let Some(entry) = current else {
-            // The upload was cancelled meanwhile: the server is told.
-            if let Ok(token) = token
-                && self.transfers.orphans.len() < MAX_UPLOADS
-            {
-                self.transfers.orphans.push(token);
-            }
-            return;
-        };
-        match token {
-            Ok(token) => {
-                if let Kind::Upload(upload) = &mut entry.kind {
-                    upload.token = Some(token);
-                    upload.machine.announced();
-                }
-                self.transfer_row(id);
-            }
-            Err(error) => self.transfer_fail(id, error),
-        }
     }
 
     /// Publishes how far the transfers that move are.

@@ -180,8 +180,29 @@ somebody looks. What the documents left open and the crate settles:
   be the one, so there is never a second row. A message whose answer did
   not come in 30 s, or that the server refused, stays as a failed row to
   retry or discard. Text is checked with the server's rules before it is
-  sent. After a `RATE_LIMITED` answer nothing more is sent in that channel
-  until the time the server named has passed.
+  sent. A message that is refused with `RATE_LIMITED` since the budget of
+  the chat is empty ([03](03-protocol-v2.md), "Rate classes") stays on its
+  way and is sent again by itself after the time the server named, at least
+  500 ms. Meanwhile the messages written after it wait behind it and no
+  upload is announced; it can be discarded while it waits. The order holds
+  but for one gap: a message that is on the wire already when the first is
+  refused arrives before it if a place in the budget comes back in that
+  moment. The slow mode of a channel answers with the same status and
+  nothing that names it, so the time decides: a wait of more than one
+  second, which is what one request of the budget takes to come back, or a
+  tenth refusal fails the message and the ones behind it in its channel,
+  and the channel takes no new message until the time the server named has
+  passed. A message whose files are still going up is not among them. The
+  channels of a session wait one after the other, nine seconds each at
+  most, and the uploads after all of them.
+- **A chat that closes** goes on with the messages the user sent there and
+  goes when the last is delivered. One that failed keeps the chat, with its
+  text and its files, until it is sent again or discarded; until then its
+  files, ten at most, count against what the session may attach elsewhere.
+  A chat that closes takes no new file. When one more chat than eight is
+  opened, those without undelivered messages go first, then those with
+  failed ones, and those with messages on their way last; what such a chat
+  holds is lost then.
 - **After a reconnect** each open window that follows its chat fetches the
   newest page, 100 messages. When the page reaches back to the newest
   message the window held, the gap is closed: new messages are added, and
@@ -197,14 +218,19 @@ somebody looks. What the documents left open and the crate settles:
 - **Files.** An upload is read twice, 64 KiB at a time: once for the hash
   `BeginUpload` announces, once to send it, hashed again on the way so that
   a file that changed meanwhile ends the upload here. Two uploads and two
-  downloads run at once in a session; the rest queue. A download is written
+  downloads run at once in a session; the rest queue. When the server
+  refuses an announcement for its rate, which ten files chosen at once
+  reach ([03](03-protocol-v2.md), "Rate classes"), the upload is
+  queued again and the session announces none until the time the server
+  named has passed, at least 500 ms and at most 10 s; then the uploads go
+  on by themselves. A download is written
   to the caller's path with `.part` appended and renamed once it is whole
   and has the hash of its attachment; a partial file is continued by a
   later attempt at the same path. The row of a download has that path
   (`Transfer::path`), so when the user tries a failed one again the shell is
   told where it was to go (`FileRequest::Save`): a shell without a dialog
-  gives the same path. Uploads that no message was sent with are cancelled when
-  their chat closes.
+  gives the same path. The uploads of a draft are cancelled when its chat
+  closes.
 - **Pictures** are kept in memory, 16 MiB for the whole engine, least
   recently used first out, and behind that on disk (the next but one
   item; [13](13-profiles-access-and-hardware-keys.md) section 3.3). A
@@ -2281,8 +2307,11 @@ has four parts, three of them pure:
 - **One chat is open.** The window shows the text channel selected in the
   party in front, and that chat is the one the engine has open: a task of
   the driver closes the chat that was on show and opens the one that is,
-  always the latest wish. A closed chat costs nothing and its unread marker
-  stays current. A draft belongs to its channel: the text, the answer and
+  always the latest wish. A closed chat costs nothing, but for one that
+  still has a message of the user, and its unread marker
+  stays current. A message that fails in a channel that was left is said in
+  the notice while its party is in front, and is a row when the user
+  comes back. A draft belongs to its channel: the text, the answer and
   the mentions of a chat that was left are kept for it while the client
   runs (at most 64 chats), and a chat whose draft has files is not closed,
   so that the engine keeps them, up to the eight chats it keeps open. The rows of the panel are projected whole from the

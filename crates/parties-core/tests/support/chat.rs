@@ -73,6 +73,10 @@ use tokio::task::JoinHandle;
 
 use super::{EVERYONE, GENERAL, LOBBY, channel, key, member};
 
+mod knobs;
+
+pub use knobs::{Asked, Knobs};
+
 /// A second text channel. Its uploads are capped at one mebibyte.
 pub const RANDOM: u64 = 53;
 
@@ -140,57 +144,6 @@ struct Upload {
     sha512: Bytes,
     data: Vec<u8>,
     complete: bool,
-}
-
-/// What a test can make the server do wrong, and where it stops.
-#[derive(Clone, Debug, Default)]
-pub struct Knobs {
-    /// Refuse every `SendMessage` with this.
-    pub refuse_send: Option<StatusCode>,
-    /// Refuse every `AckRead` with this.
-    pub refuse_ack: Option<StatusCode>,
-    /// Refuse every `BeginUpload` with this.
-    pub refuse_upload: Option<StatusCode>,
-    /// Answer a send before the event that announces the message, instead
-    /// of after it.
-    pub respond_first: bool,
-    /// Put this many messages more into a page of history than it may
-    /// hold.
-    pub history_extra: usize,
-    /// Stop reading an upload once this many bytes of it are held, until
-    /// the hold is taken away or the connection ends.
-    pub hold_upload_at: Option<u64>,
-    /// Stop sending a download once this many bytes of it are sent.
-    pub hold_download_at: Option<u64>,
-    /// Send a download with one byte changed.
-    pub corrupt_download: bool,
-    /// Send this many bytes more than a download announces.
-    pub download_extra: usize,
-    /// Send other bytes than the picture asked for.
-    pub wrong_picture: bool,
-    /// Announce pictures as larger than a picture may be.
-    pub huge_picture: bool,
-}
-
-/// What the server was asked, for a test to look at.
-#[derive(Clone, Debug, Default)]
-pub struct Asked {
-    /// Every `AckRead`: (user, channel, message).
-    pub acks: Vec<(u64, u64, u64)>,
-    /// Every `Typing`: (user, channel).
-    pub typing: Vec<(u64, u64)>,
-    /// Every `FetchHistory`.
-    pub history: Vec<v2::FetchHistory>,
-    /// The hashes of every `FetchPicture`.
-    pub pictures: Vec<Vec<Bytes>>,
-    /// The offset every upload stream that resumed was told.
-    pub upload_resumes: Vec<u64>,
-    /// The offset every download stream asked for.
-    pub download_offsets: Vec<u64>,
-    /// How many upload streams were cancelled by their client.
-    pub uploads_cancelled: usize,
-    /// How many picture upload streams completed.
-    pub pictures_uploaded: usize,
 }
 
 struct World {
@@ -405,6 +358,7 @@ impl World {
         match body {
             Some(Body::SendMessage(send)) => {
                 if let Some(code) = self.knobs.refuse_send {
+                    self.asked.sends_refused += 1;
                     return Err(status(code));
                 }
                 if send.attachment_ids.len() > 10 {

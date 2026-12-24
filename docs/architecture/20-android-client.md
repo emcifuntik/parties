@@ -323,8 +323,7 @@ the window free again after it; the client swiped away, also with the chooser op
 copied; a phone without room for a download, which is said, and the same download when there is room; the times after a change of the
 zone; Ctrl with A, C, V, X, Z and with a letter that has no command; a mention without the permission for notifications.
 
-**Not seen in the emulator:** a second try that goes on in the middle of a file (a test does it with a real server), and the word about too
-many files. **Not tried:** a stream as a notification, which is off until the user turns it on. Once in six tries the window stayed paler than it should be after a link had come during the first run;
+**Not seen in the emulator:** a second try that goes on in the middle of a file (a test does it with a real server). **Not tried:** a stream as a notification, which is off until the user turns it on. Once in six tries the window stayed paler than it should be after a link had come during the first run;
 that is not explained and was not seen again.
 
 | Part | Rules | Java |
@@ -360,9 +359,14 @@ Ctrl with an arrow still reach nobody as such: that takes a change in `GameActiv
   if it were whole: the other side is asked once more after the last byte.
 - As many as the message still takes, ten at most (`Chat::MAX_UPLOADS`); if more were chosen, the window says how many were taken. A copy leaves `RESERVE` of the storage free. An application that gives nothing for
   `MAX_SILENCE` is not waited for. What could not be read is said in the window, and the others are sent.
-- **Known gap:** of ten files chosen at once only about five are sent. The server takes five announcements in five seconds
-  ([03](03-protocol-v2.md), "Rate classes"), and the engine counts the refusal of the others as their end instead of waiting (seen with
-  thirteen files). The desktop has the same engine.
+- Ten files are more announcements than the server takes at once: five in five seconds ([03](03-protocol-v2.md), "Rate classes"). The
+  engine waits and announces the others then ([08](08-client-design.md), "Files"). Seen (Android 16, 2026-12-24): of 17 files chosen ten
+  were taken, with the word about it, all ten were uploaded, none failed, and they were sent as one message; with one file in the draft the
+  word said 9. A message that is sent in the second after the last upload finds the budget empty and goes by itself a second later. Seen
+  (Android 16, 2026-12-24) with "Send" pressed without a pause while the ten went up: the message was pale for about a second and then there
+  once, with ten files; and with another channel opened while it was still pale: back in the first, it was there with its ten files.
+- **Known gap:** uploads of a draft that is lost with the client count for an hour among the ten that a member may have under way or unsent
+  ([03](03-protocol-v2.md), section 9). Until then new files are answered with "A limit of the party would be exceeded" (seen).
 - **Known gap:** nothing shows between the choice and the row of the upload, which for a large file is as long as its copy takes. It is a
   matter of the phone's design.
 - The copies are deleted at the next start, all of them. Not earlier: the engine does not say which copy an upload that ended had read.

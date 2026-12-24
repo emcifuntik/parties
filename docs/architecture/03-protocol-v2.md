@@ -785,7 +785,12 @@ the long-header form, and the four bytes after it are not a QUIC version.
 | Keyframe requests | 4/s, burst 4 | The keyframe request datagram |
 
 A request over budget gets `RATE_LIMITED` with `retry_after_ms`. Sustained
-abuse closes the connection.
+abuse closes the connection. A message takes ten files and the budget of
+`BeginUpload` five at once, so a client announces the others after the
+wait, and sends the message, which needs a place in the same budget, in the
+same way ([08](08-client-design.md), "Files" and "A message the user
+sends"). The budget names a wait of one second; slow mode names what is
+left of its own.
 
 ### Text
 

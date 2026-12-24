@@ -53,11 +53,12 @@
 //!
 //! | Bound | What happens when it is reached |
 //! |---|---|
-//! | [`MAX_OPEN_CHATS`] | Opening one more closes the chat that was used longest ago, with the uploads of its draft |
+//! | [`MAX_OPEN_CHATS`] | Opening one more closes the chat that was used longest ago, with the uploads of its draft. One with undelivered messages goes after the others, and one whose messages are still on their way last |
 //! | [`MAX_WINDOW_MESSAGES`] | A window that grows at its newest end (new messages, a page of newer ones) drops its oldest rows and says that there are older ones ([`Chat::has_older`](crate::Chat::has_older)). One that grows at its oldest end drops its newest rows, says that there are newer ones, and no longer takes new messages until it is brought back |
 //! | [`CHAT_PAGE_MESSAGES`], [`CHAT_RESYNC_MESSAGES`] | A page of history asks for this many messages. A server that sends more has its page refused whole ([`ChatDiagnostics::pages_refused`](crate::ChatDiagnostics::pages_refused)); the window stays as it was |
 //! | Ten attachments, twenty reactions, fifty mentions and 8000 characters a message (the protocol) | A message of a server beyond them is dropped and counted ([`ChatDiagnostics::messages_dropped`](crate::ChatDiagnostics::messages_dropped)). A message of the user beyond them is refused before it is sent |
 //! | [`MAX_UNSENT_MESSAGES`] | One more message is refused with [`ChatError::TooManyUnsent`](crate::ChatError::TooManyUnsent) until one is delivered or discarded |
+//! | [`CHAT_BUDGET_RETRY_MIN`], [`MESSAGE_BUDGET_WAIT_MAX`], [`MAX_MESSAGE_REFUSALS`] | A message the server refuses for its rate is sent again after the time it named. When that is longer than the bound, as in a channel with slow mode, or the server refused it this often, the message and those behind it in its channel fail with [`ChatError::SlowMode`](crate::ChatError::SlowMode) |
 //! | [`MAX_DEFERRED_CHAT_EVENTS`] | Events that arrive while a page is fetched are kept to be applied to it. Beyond the bound they are not kept, and the newest page is fetched again once this one is in |
 //! | [`MARK_READ_DELAY`] | A read marker that moves within it is one `AckRead`, with the last position |
 //! | [`MAX_PENDING_ACKS`] | A marker of one more channel is sent at once, without waiting |
@@ -74,6 +75,7 @@
 //! | [`MAX_UPLOADS`] | One more upload is refused with [`TransferError::TooMany`](crate::TransferError::TooMany). A draft never has more than the ten attachments a message may have |
 //! | [`MAX_QUEUED_DOWNLOADS`] | One more download is refused with `TooMany` |
 //! | [`MAX_FINISHED_DOWNLOADS`] | The row of the download that ended longest ago is removed |
+//! | [`CHAT_BUDGET_RETRY_MIN`], [`UPLOAD_ANNOUNCE_RETRY_MAX`] | After the server refused the announcement of an upload for its rate, no upload of the session is announced for the time it named, within these bounds. The uploads are [`Queued`](crate::TransferStatus::Queued) meanwhile |
 //! | [`TRANSFER_BUFFER_LEN`] | A transfer holds one buffer of this size, whatever the size of the file. A file is never in memory as a whole |
 //! | [`TRANSFER_PROGRESS_INTERVAL`] | The bytes moved are published at most this often |
 //! | [`TRANSFER_STALL_TIMEOUT`] | A stream on which nothing moves for this long ends its transfer with [`TransferError::TimedOut`](crate::TransferError::TimedOut) |
@@ -172,8 +174,19 @@ use core::time::Duration;
 
 use parties_proto::limits::{
     HISTORY_PAGE, MAX_AUDIO_DATAGRAMS_PER_SECOND, MAX_BULK_STREAMS as WIRE_BULK_STREAMS,
-    MAX_CONTROL_FRAME_LEN, MAX_PENDING_UPLOADS, TRANSFER_CHUNK_LEN,
+    MAX_CONTROL_FRAME_LEN,
 };
+
+pub use self::chat_budget::{
+    CHAT_BUDGET_RETRY_MIN, MAX_MESSAGE_REFUSALS, MESSAGE_BUDGET_WAIT_MAX, UPLOAD_ANNOUNCE_RETRY_MAX,
+};
+pub use self::transfers::{
+    MAX_ACTIVE_DOWNLOADS, MAX_ACTIVE_UPLOADS, MAX_FINISHED_DOWNLOADS, MAX_QUEUED_DOWNLOADS,
+    MAX_UPLOADS, TRANSFER_BUFFER_LEN, TRANSFER_PROGRESS_INTERVAL, TRANSFER_STALL_TIMEOUT,
+};
+
+mod chat_budget;
+mod transfers;
 
 /// How many sessions an engine holds at once (decision D-14: more than
 /// one).
@@ -374,42 +387,6 @@ pub const MAX_TYPING_ROWS: usize = 8;
 /// How many members a reaction lists by name
 /// ([`ChatReaction::users`](crate::ChatReaction::users)).
 pub const MAX_KNOWN_REACTORS: usize = 16;
-
-// ---------------------------------------------------------------------
-// Transfers
-// ---------------------------------------------------------------------
-
-/// How many uploads of a session read their file or send it at once.
-pub const MAX_ACTIVE_UPLOADS: usize = 2;
-
-/// How many downloads of a session run at once. With the uploads that is
-/// the four file streams a connection may have
-/// (`docs/architecture/03-protocol-v2.md` section 9). A fetch into memory
-/// ([`MAX_ACTIVE_INLINE_FETCHES`]) takes one of the four as well: an
-/// upload or a download that finds all four taken waits for one.
-pub const MAX_ACTIVE_DOWNLOADS: usize = 2;
-
-/// How many uploads a session has that no message was sent with: the
-/// number a member may have under way or unsent (section 9).
-pub const MAX_UPLOADS: usize = MAX_PENDING_UPLOADS;
-
-/// How many downloads wait for one that runs to end.
-pub const MAX_QUEUED_DOWNLOADS: usize = 32;
-
-/// How many downloads that ended keep their row, so that a view can show
-/// how they ended.
-pub const MAX_FINISHED_DOWNLOADS: usize = 16;
-
-/// The buffer one transfer holds: files are read and written this many
-/// bytes at a time (section 7).
-pub const TRANSFER_BUFFER_LEN: usize = TRANSFER_CHUNK_LEN;
-
-/// How often the bytes a transfer moved are published: ten times a
-/// second.
-pub const TRANSFER_PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How long a transfer stream may say nothing: no byte taken, no reply.
-pub const TRANSFER_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ---------------------------------------------------------------------
 // Pictures
