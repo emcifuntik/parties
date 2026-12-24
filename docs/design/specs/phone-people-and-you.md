@@ -2,7 +2,8 @@
 
 Source: `design/parties-phone.mazok`, section "A · Tabs" — frames: A4 Join a party (`ko8500`), A5 Check the key (`bau5t4`),
 A13 The key changed (`2fpejl`), A16 First start (`jhx01p`), A6 Members (`z0nuuj`), A7 A member (`8rspo3`), A8 You (`vlrbr8`),
-A14 Keys (`qls6kq`), A15 Voice and audio (`jvrdmd`). Sets: Member row, Setting row, Slider, Switch, Wide button.
+A14 Keys (`qls6kq`), A15 Voice and audio (`jvrdmd`); section "D · Full pictures and voice states" — frames: D8 A member who
+shares music (`0eedaf`), D13 Voice and audio, with noise (`na7dg2`). Sets: Member row, Setting row, Slider, Switch, Wide button.
 
 Brief: how somebody gets into the application and into a party, whom they meet there, and their own page with the
 settings a phone has.
@@ -179,10 +180,26 @@ A sheet, detent Content (`phone-frame.md`), padding 8 16 S 16 under the grabber,
 | Head | Row spacing 16: picture 72, a ring of 3 `accent` while speaking; name `HeadingLarge`, under it role and `status`: "Moderator, in General" `Control` `text_secondary` | always |
 | Volume | slider "Volume for you", 0 to 200 %, value `common-percent` | not oneself |
 | Mute for me | wide button plain, `SpeakerOff`; while on: `control_danger`, "Muted for me", and the slider at 0.4 and deaf | not oneself |
+| Music (D8) | see below | not oneself, and `hears_music_of(user)` |
 | Moderation | Column on `control`, `RADIUS_BLOCK`, padding 0 16, hairlines | `actions.mute` or `actions.kick` |
 | … Server mute | Row 56, `MicOff` 20, `Label`, switch | `actions.mute` |
 | … Kick | Row 56, `Kick` 20, `Label`, both `danger_label` | `actions.kick` |
 | Key | Row: `member-key` `Control` `text_muted`, the fingerprint `Code` `text_secondary` | `fingerprint` is not empty |
+
+**Music volume** (`phone-member-music`, D8): the part "Slider" (Shared parts) with a button beside its track. Column, fill; the title "Music volume"
+(`member-music-volume`) `Label` with its value `common-percent` `Control` `text_muted`, 20 high; under it a Row, spacing 16, align Center: the
+track, flex 1 x 44, 0 to 200 %; `phone-member-music-mute`, an icon button plain 44 x 44, `Speaker` 20.
+
+| State | What changes |
+|---|---|
+| music muted for the user (`MusicHeard::muted`) | the button is `SpeakerOff` on `control_danger`, `danger_icon`; the track is at 0.4 and deaf and keeps its value; the value is `text_faint` |
+| the member is "Muted for me" | the music keeps its own slider and its own button: a voice and its music are two things, as on the desktop |
+| the member shares music into another room, or the user is in no room of the party in front | no row: `hears_music_of` decides, the phone asks nothing of its own |
+| the music ends while the sheet is up | the row goes by `Exit::Fade` and the sheet gets lower; a finger that is on the slider sets nothing any more |
+| it begins | the row comes by `Enter::Fade` in its place, over the moderation: the head, the volume and the mute do not move in the sheet |
+
+There is no line of words for the mute, unlike "Mute for me": two wide buttons with almost the same words would be mixed up. The sheet of D8, with all rows,
+is 522 high at 390 and scrolls where the window is lower.
 
 **Differs**: "Move to another room" is not built: there is no command for it.
 **As built**: role and state are one line of the list's own form, "Moderator, Online, in General". The sheet belongs to one member: another
@@ -240,7 +257,10 @@ Head: back, "Voice and audio".
 - Panel, padding 16, spacing 16: slider "Sensitivity" -60 to 0 dB, value `common-decibels`, under it the level as a bar of 4 on the same scale
   (`accent` over the threshold, `text_muted` under it; **not drawn**: without it nobody can find the right place) and
   `voice-sensitivity-hint` `Detail`; slider "Output volume", value `common-percent`.
-- Panel, padding 4 16: row `Play` "Test microphone"; while it runs `Mic` "Stop test" in `accent`, with `voice-test-headphones` under it.
+- Panel, padding 4 16, a hairline between its rows (D13):
+  - the switch row `phone-noise`: `Noise` 20 `text_secondary`, `voice-noise-suppression` `Label`, under it `voice-noise-suppression-hint` `Detail` `text_muted`, which
+    wraps; the switch at the end. The row is as high as its words with 8 over and under them;
+  - row `Play` "Test microphone"; while it runs `Mic` "Stop test" in `accent`, with `voice-test-headphones` under it.
 
 **Differs**: the row "Input mode" is not built. The other mode is "Push to talk", which holds a key, and a phone has none: the row would
 offer one choice. On a phone the mode is voice activity.
@@ -252,7 +272,9 @@ of the settings that was open last, and with "Voice and audio" there the microph
 both too, where its host says so: a phone application has to call `LiveCore::set_shown(false)` when it goes to the background and
 `set_shown(true)` when it comes back.
 
-The switches for noise, echo and gain are not on the phone: the phone does all three by itself. Neither is the choice of devices.
+**Noise suppression** has its switch on the phone as on the desktop (D-47): it is done by Parties itself, not by the phone, and it can cut whispers and
+music. It shows `voice.noise_suppression`, acts at once, also during a running test, so that the difference can be heard, and stays alive without a microphone: it is
+a setting. The switches for echo and gain are not on the phone: the phone does both by itself. Neither is the choice of devices.
 
 ### 10. The other pages (**not drawn**, made of the parts above)
 
@@ -337,7 +359,13 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
   that was reached by a key. A sheet stays covered too: it is a layer of the toolkit's own.
 - **Motion**: pages and sheets as in `phone-frame.md`; First start changes its step by `Enter::Page`; a line under the join code by `Enter::Fade`.
   **As built**: a line that goes does so at once.
-- **Focus order**: back, fields, buttons from top to bottom; in the sheet: slider, mute, moderation.
+- **Focus order**: back, fields, buttons from top to bottom; in the sheet: slider, mute, the slider of the music, its mute, moderation. On Voice and audio:
+  back, sensitivity, output volume, noise suppression, test.
+- **The slider of the music** behaves as the one over it: each step of 1 % is heard at once, `Haptic::Selection` at 100 %, and dragging it does not
+  drag the sheet. Muting has `Haptic::Selection`.
+- **What a screen reader is told** (names are set, nothing is heard yet: `phone-frame.md`): the slider of the music is called `control-music-volume` and
+  says its percent; its button is a switch called `control-mute-music`, on while muted; noise suppression is one switch called by its name, with
+  its hint after it.
 - **Sizes**: at 360 x 640 with the keyboard up, Join shows the field that is written in and the button; the rest scrolls. Sideways the whole
   window pages are a column of at most 480 in the middle, and the foot scrolls with the content when less than 200 are left over it.
   What gives way first: the top padding of First start, the line in the foot, then the content scrolls.
@@ -356,6 +384,7 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 | Search members | `member_search_signal()` |
 | A member; put the sheet away | `ToggleProfileCard(user)`; `CloseMenus` |
 | Volume for you; mute for me | `card_volume_signal()`; `SetMutedForMe(bool)` |
+| Music volume; mute the music | `music_volume_signal(user)` with `SetMusicVolume(user, percent)`; `SetMusicMuted(user, bool)` |
 | Server mute; kick | `Admin(SetServerMute(user, bool))`; `Admin(KickMember(user))`, then `AcceptPrompt` or `CancelPrompt` |
 | **Move to another room** | **no command exists** |
 | **Scan a QR code** | **no command exists** |
@@ -363,7 +392,7 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 | A row of You | `ShowSettingsPage(page)`, before `ShowView(Settings)` where the view changes too; the page itself is view state |
 | Name, picture | `CommitDisplayName`, `ChangePicture`, `RemovePicture`; `SaveCrop`, `CancelCrop`, `ChooseAnotherPicture` |
 | Keys | `ShowRecoveryPhrase`, `KeyDialogCancel`, `RemoveKey(id)` (asks first) |
-| Voice | `sensitivity_signal()`, `output_volume_signal()`, `TestMicrophone` |
+| Voice | `sensitivity_signal()`, `output_volume_signal()`, `SetNoiseSuppression(bool)`, `TestMicrophone` |
 | Notifications | `SetAppSwitch(switch, bool)`, `sound_volume_signal()` |
 | Appearance | `SetLight(id)`, `SetBackdropBlur(bool)`, `SetReduceMotion(bool)`, `SetShowChatImages(bool)` |
 | Storage | `ClearPictureCache` |
@@ -371,11 +400,11 @@ never does, it wraps. A sheet higher than the window scrolls in itself.
 The level of the microphone is measured only while `switcher.view` is `Settings` and `settings_page` is `VoiceAndAudio`, and the size of the
 cache only on `Storage`: that is why You sends both (`phone-frame.md`, places). Leaving the page ends a running test.
 
-**State shown**: `join`, `trust`, `onboarding`, `members`, `profile_card`, `me`, `profile`, `home.identity`, `keys`, `voice`, `app`, `storage`, `crop`, `key_dialog`, `prompt`.
+**State shown**: `join`, `trust`, `onboarding`, `members`, `profile_card`, `music_heard(user)`, `me`, `profile`, `home.identity`, `keys`, `voice`, `app`, `storage`, `crop`, `key_dialog`, `prompt`.
 
 **Texts that exist**: all `join-*`, `trust-*`, `backup-*`, `restore-*`, `member-*`, `voice-*`, `app-*`, `settings-*`, `storage-*`, `crop-*` keys named above; `presence-*`,
 `profile-change-picture`, `profile-display-name`, `profile-picture-hint`, `profile-name-placeholder`, `common-cancel`, `common-continue`, `common-remove`, `common-close`,
-`members-search`, `control-members`, `prompt-no-such-name`, `kick-title`, `kick-body`, `kick-accept`, `keys-show-phrase`, `settings-page-*`, `light-*`, `control-zoom`.
+`members-search`, `control-members`, `prompt-no-such-name`, `kick-title`, `kick-body`, `kick-accept`, `keys-show-phrase`, `settings-page-*`, `light-*`, `control-zoom`, `control-music-volume`, `control-mute-music`.
 Texts with "computer", "Windows Hello" or "Esc" in them are not used on the phone.
 
 **New texts** in `l10n/en/ui/phone.ftl`:
@@ -408,7 +437,8 @@ Texts with "computer", "Windows Hello" or "Esc" in them are not used on the phon
 ## Assets
 
 Icons that exist: `Ticket`, `CheckCircle`, `Warning`, `Search`, `Close`, `SpeakerOff`, `MicOff`, `Kick`, `Edit`, `DoNotDisturb`, `Mic`, `Key`, `Bell`, `Palette`, `Storage`, `Info`,
-`Fingerprint`, `Trash`, `Play`, `Plus`, `Check`. `Next` and `Previous` from `phone-frame.md`. No pictures.
+`Fingerprint`, `Trash`, `Play`, `Plus`, `Check`. `Speaker`. `Next` and `Previous` from `phone-frame.md`. To add from the same
+family (Phosphor, regular): `Noise` = `WAVEFORM_SLASH`. No pictures.
 
 ## Needs new lurq component
 

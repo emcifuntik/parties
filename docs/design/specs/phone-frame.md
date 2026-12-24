@@ -1,14 +1,15 @@
 # Phone: the frame, the parties and a lost connection
 
 Source: `design/parties-phone.mazok`, section "A · Tabs" — frames: A0 Your parties (`2b3fb3`), A1 Party (`n09qgd`),
-A9 No room yet (`zlrzby`), A12 Connection lost (`8su0lc`). Sets: Tab bar, Voice strip, Icon button, Wide button,
+A9 No room yet (`zlrzby`), A12 Connection lost (`8su0lc`); section "D · Full pictures and voice states" — frames: D10 Going in, on
+another page (`okznpf`), D12 Nobody hears you, on another page (`mwb7q0`). Sets: Tab bar, Voice strip, Icon button, Wide button,
 Party row, Room row, Person row, Channel row.
 
 Brief: the root of the phone layout, what every page shares (safe area, backdrop, tabs, voice strip, stacked pages,
 sheets, notices, sizes of text), and the pages Your parties, Party, No room yet and Connection lost.
 
-The other three specs build on this one: `phone-room.md`, `phone-chat.md`, `phone-people-and-you.md`. The rules here
-hold in all four and are not repeated there. Decision: D-43. All numbers are logical pixels. "**Not drawn**" marks what
+The other specs build on this one: `phone-room.md`, `phone-chat.md`, `phone-people-and-you.md`, `phone-picture-viewer.md`. The rules here
+hold in all of them and are not repeated there. Decision: D-43. All numbers are logical pixels. "**Not drawn**" marks what
 the drawing does not show and this spec adds from the parts that are drawn.
 
 The layout knows no operating system. It asks for the safe area, hears an event "back", and is told what the platform
@@ -31,6 +32,7 @@ phone-shell                 Stack, fill x fill; what shell.rs does first is done
 |     +- phone-bottom       Column, fill x hug, spacing 8, padding 0 12 B 12
 |        +- phone-voice-strip | phone-controls | nothing
 |        +- phone-tabs      fill x 60
++- phone-picture            while model.picture_viewer() is some, over the frame -> phone-picture-viewer.md
 +- phone-sheets             one lurq Sheet at a time (section "Sheets")
 +- phone-notices            Column, fill, top = safe area top + 8, side margin 12, spacing 8, hit_test ContentOnly
 ```
@@ -39,8 +41,8 @@ phone-shell                 Stack, fill x fill; what shell.rs does first is done
 - **Top**: a page starts at the safe area's top; where that is 0, at 8. Nothing is drawn in the drawing's "Status".
 - **B**, the space under the tabs: the larger of 12 and the safe area's bottom less 4 (34 gives the drawn 30).
 - **Keyboard up** (`safe_area.keyboard > 0`): `phone-bottom` is not laid out; the page ends 8 above the keyboard.
-- `phone-bottom` holds the strip in a voice room on every page except the root page of Room while that shows the user's
-  own room: it has the controls in the same place (`phone-room.md`). When the user talks in a room of another party, or
+- `phone-bottom` holds the strip while `me.can_leave()`, in a voice room and on the way into one, on every page except the root page of
+  Room while that shows the user's own room or the one they are going into: it has the controls in the same place (`phone-room.md`). When the user talks in a room of another party, or
   the page shows no room, the strip stays: muting and leaving are always one tap away. Outside a room it holds the tabs
   alone.
 
@@ -81,11 +83,23 @@ and its scroll. Chat shows a badge over its icon when a channel of the party in 
 | Part | Size | Content |
 |---|---|---|
 | picture | 36, round | `me.avatar`; a ring of 2 in `accent` while the user speaks (`follows_state`) |
-| words | flex 1 | `me.name` `BodyStrong` `text`; `me.place()` `Caption` `text_muted`: "In General" or, for a room of another party, "In General · Night Shift" |
+| words | flex 1 | `me.name` `BodyStrong` `text`; under it one line `Caption`, from the table below |
 | `phone-strip-mic` | 44 x 44 | icon button, `Mic` or `MicOff` |
 | `phone-strip-leave` | 44 x 44 | icon button danger, `Leave` |
 
-Drawn when `me.room` is some, except over its controls (above). Picture and words together are one press target (fill x 60): it opens Room.
+Drawn while `me.can_leave()`, except over its controls (above): the strip comes the moment a room was tapped, and Leave with it, at the place it
+keeps once the user is in. Picture and words together are one press target (fill x 60): it opens Room.
+
+The second line, the first that holds:
+
+| When | Line | Colour |
+|---|---|---|
+| the connection is lost | `phone-trying-again` | `idle` |
+| `me.joining` (D10) | `phone-going-in`: "Going into General"; for a room of another party `phone-going-in-party`; `phone-going-in-room` when the state cannot say which | `text_muted` |
+| nobody hears the user, and they did not choose that (D12) | `voice-unheard` "Nobody hears you yet" | `idle` |
+| in a room | "In General" or, for a room of another party, "In General · Night Shift" | `text_muted` |
+
+`me.place()` has the last two. It says nothing of a join yet, and somebody who changes rooms would read the old one: `joining` comes before it.
 
 ### Stacked pages
 
@@ -173,7 +187,7 @@ the page:
 
 ### No room yet (A9)
 
-Root page of Room while `me.room` is none and nothing is being rejoined. Head: "Room", under it the party's name. Then
+Root page of Room while `me.room` is none, nothing is being rejoined and the user is on no way into a room (`me.joining`). Head: "Room", under it the party's name. Then
 "You are in no voice room" `HeadingLarge`, padding 28 20 0, "Tap a room to go in." `Body` `text_secondary`, padding 0 20
 20. A panel, padding 4: a room row for each `voice_rooms`, its number written out ("4 people", "Nobody yet"), hairline
 between rows. The panel is as high as its rows; when the page has less room, it scrolls. Who talks in a room of another
@@ -263,6 +277,10 @@ Touch has no hover. Every press target is at least 44 x 44; where the drawn part
   alone, while the lit block lies whole under its rows. The heights of all rows are known. Names never wrap.
 - **Strip during a lost connection**: the second line is `phone-trying-again` in `idle`; the microphone is off (0.4),
   Leave works, or the user would be in the room again with the microphone on once the party is back.
+- **Strip on the way into a room** (D10): microphone and Leave work as in a room. The microphone has its plain look: who mutes themselves now goes
+  in muted. No ring around the picture. A join that fails takes the strip away and says why by the notice of the existing error.
+- **Strip while nobody hears the user** (D12): only the second line and its colour change. The microphone stays as it is: its switch is not
+  what is wrong, and the engine goes on asking by itself. Who is muted, deafened or held by a moderator does not read it.
 - **Notices** (`toasts`): `overlay_panel` with `RADIUS_BLOCK`, fill, padding 12 14, spacing 12, icon 20 (`Check` in
   `online`, a picture of 24, `Warning` in `danger_label`), text `Detail` in `text`, wraps to 4 lines. At most one is
   drawn below 480 high, three otherwise; the newest on top. They stand over an open sheet and its scrim, too, and are
@@ -328,7 +346,7 @@ window before an exit of its own could play. That is why there is no `Exit::Stac
    menu waits. Without a sheet a page of the whole window is left (`phone-people-and-you.md`), and nothing under it. Without
    that: `ShellState::layers()` has a layer that can be left. One layer for one press; a layer that
    `Stays` takes the event and stays. Layers of a page that is not in front are skipped, or back would do something
-   nobody sees: `Mentions`, `ChatDrawer`, `Editing`, `Replying` count only on the channel's page, `Stream` only on the
+   nobody sees: `Mentions`, `ChatDrawer`, `Editing`, `Replying`, `PictureViewer` count only on the channel's page, `Stream` only on the
    root page of Room;
 3. the tab has a page over its root: the top page goes;
 4. another tab than Parties: Parties;
@@ -344,6 +362,11 @@ fixed heights of the desktop's notices, and here a notice is as high as its text
 
 **Keyboard and focus order**: head from left to right, content top down, strip, tabs. An open sheet keeps the focus in it
 and gives it back. Icon buttons have their `control-*` name.
+
+**What a screen reader is told.** lurq 0.85.0 hands nothing to the screen reader of a phone and cannot have a sentence said (looked for in its source;
+`docs/architecture/18-ios-client.md` has the gap). The names are set all the same, and tests read them. The strip's words are one button, called by
+the name and the second line together. Its second line is a status, to be said once when it becomes "Going into …" or "Nobody hears you yet"; the
+latter is what somebody who sees no colour needs most, so it must be words, never the colour alone.
 
 **Sizes**
 
@@ -375,7 +398,7 @@ desktop; Join opens over the page the user is on, and the party is in front on P
 | Tap a text channel (A1) | `SelectChannel(id)`, then the tab Chat with that channel; back leads to the list |
 | Members | view only: the page opens |
 | More | `TogglePartyMenu`; its rows are in `phone-party-menu.md` |
-| Strip: microphone, leave | `ToggleMute`, `GiveUpRoom`: leaves the room, and while the connection is lost also stops the coming back to it |
+| Strip: microphone, leave | `ToggleMute`, `GiveUpRoom`: leaves the room, ends a join that is under way, and while the connection is lost also stops the coming back to it |
 | A question: accept, cancel | `AcceptPrompt`, `CancelPrompt` |
 | A notice | `DismissToast(id)` |
 | Tab, page, back, sheet | view only, with the commands of the table of places and of `way_out` |
@@ -384,7 +407,7 @@ desktop; Join opens over the page the user is on, and the party is in front on P
 `home-another-key`, `home-reconnecting`, `home-add-party`, `home-join-with-code`, `home-no-parties`, `home-no-parties-hint`,
 `home-people`, `home-forget`, `home-private` (name of the lock), `channels-online`, `channels-voice-rooms`,
 `channels-text-channels`, `common-you`, `common-cancel`, `common-back`, `common-try-again`, `control-members`, `control-chat`,
-`settings-group-you`, `voice-mic`, `voice-leave`, `voice-in-room`, `voice-in-room-of-party`.
+`settings-group-you`, `voice-mic`, `voice-leave`, `voice-in-room`, `voice-in-room-of-party`, `voice-unheard`.
 
 **New texts**, in a new file `l10n/en/ui/phone.ftl`:
 
@@ -401,6 +424,9 @@ desktop; Join opens over the page the user is on, and the party is in front on P
 | `phone-connection-lost`, `phone-trying-again` | Connection lost; Connection lost, trying again |
 | `phone-coming-back-to` | Trying again. You come back to { $room } by yourself. |
 | `phone-coming-back` | Trying again. There is nothing you have to do. (without `reconnecting.rejoin`) |
+| `phone-going-in` | Going into { $room } |
+| `phone-going-in-party` | Going into { $room } · { $party } |
+| `phone-going-in-room` | Going into the room |
 
 ## Assets
 
@@ -439,4 +465,6 @@ What building it showed (lurq 0.85.0; read in the source, and seen in headless t
 3. **Leave while the connection is lost**: answered. It works, by `GiveUpRoom`, on the strip and in the room.
 4. **Text size of the system**: should the sizes follow it in version one? lurq has `set_text_scale`; the drawings were
    made at 1.0 only.
-5. **Sideways, apart from a stream**, was not drawn. The rule above is the smallest that works; a drawing may follow.
+5. **Sideways, apart from a stream and a picture**, was not drawn. The rule above is the smallest that works; a drawing may follow.
+6. **Which room is being gone into**: the state says only that a join is under way (`SelfState::joining`). The name in the strip and the page Room
+   need the room as well: `phone-room.md`, "Going into a room". Until it is there, `phone-going-in-room` is the line.

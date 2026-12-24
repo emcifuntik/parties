@@ -1,7 +1,7 @@
 # Phone: the chat
 
-Source: `design/parties-phone.mazok`, section "A · Tabs" — frames: A3 Chat (`rf08i0`), A11 Writing (`i6ct4m`). Sets: Message,
-Composer, Channel row.
+Source: `design/parties-phone.mazok`, section "A · Tabs" — frames: A3 Chat (`rf08i0`), A11 Writing (`i6ct4m`); section "D · Full pictures
+and voice states" — frame: D14 Files on their way (`dqvumw`). Sets: Message, Composer, Channel row.
 
 Brief: the tab Chat: the list of channels, a channel with its messages, writing with the keyboard up, what a long press on
 a message offers, files.
@@ -30,7 +30,7 @@ phone-chat                  page over the list
    +- phone-messages        flex 1, virtualized list, content at the bottom, padding 12 8 0 8, spacing 18
    +- phone-typing          Row 20, padding 0 8, Caption text_muted, one line; only while somebody types
    +- phone-reply           Row 44, only while the composer answers or edits (section 4)
-   +- phone-uploads         Row 56 that scrolls sideways, only with files (section 5)
+   +- phone-uploads         Row 56 that scrolls sideways, only with files or while chosen ones are on their way (section 5)
    +- phone-mentions        over the messages, only while a name is written (section 4)
    +- phone-composer        margin 8
 phone-bottom                strip (in a voice room) and tabs; both away while the keyboard is up
@@ -62,6 +62,9 @@ the frame stands empty in 248 x 140 (at 360 wide: the column's width), and does 
 on the desktop. With images off (`can_show`) it is a file card with "Show image". **As built**: the frame is 248 x 140 with a
 picture too, which is shown whole in it: a frame of the picture's own shape would change its size when the picture comes.
 
+The frame is a press target also while it is empty: the tap opens the picture at full size (`phone-picture-viewer.md`), whatever a save of the
+file is doing.
+
 **A file**: Row, fill x 56, `card`, `RADIUS_CONTROL`, padding 0 0 0 12, spacing 12: sign of the kind 20 `text_secondary`; name
 `Control` `text`, one line, and size `Caption` `text_muted`; a button 44 x 44: `Download`, a ring with the percent and
 `Close` while it runs, `Check` when it is here, `Retry` after a failure.
@@ -86,7 +89,16 @@ picture too, which is shown whole in it: a frame of the picture's own shape woul
   of `mention`, each 44 high: picture 28 or `Members` 20 in the role's colour, name `Label`, second name `Caption`
   `text_muted`. At most 4 are seen, 2 below 700 high; the rest scrolls.
 
-### 5. Files before sending (**not drawn**)
+### 5. Files before sending (the cards of files **not drawn**)
+
+**Files on their way** (D14, `phone-uploads-coming`). A phone hands chosen photos over one after another, and one that is not on the device is fetched first:
+between the choice and the first card may be seconds or minutes. As long as that lasts, one card stands in `phone-uploads`, after the cards that are
+there already: 44 high, as wide as its content, `card`, `RADIUS_CONTROL`, padding 0 14 0 10, spacing 8:
+
+- a box of 28 with lurq's `Spinner` of 20 in it, line 2, `accent` over `switch_track`;
+- a Column, spacing 0: `phone-files-coming` `Caption` `text`, `phone-files-coming-hint` `Micro` `text_secondary`; both one line.
+
+It has no percent and no `Close`: the choice tells neither how far it is nor lets itself be stopped. It is no press target.
 
 `phone-uploads`: cards of 44 x at most 220, spacing 8, `card`, `RADIUS_CONTROL`, padding 0 0 0 10: picture or sign 28, name `Caption`,
 size or "not sent" `Micro` (`danger_label` after a failure), a line of 2 along the lower edge for the progress, `Close` in a
@@ -138,8 +150,8 @@ All from `phone-frame.md`, and:
 |---|---|---|---|---|
 | Message | no fill | after 150 ms of rest `row_hover` behind it, until the finger lifts or scrolls | ring | — |
 | Composer | placeholder | — | border `accent_line`, caret `accent` | see "No right to write" |
-| Send | `send` | 72 % | ring | nothing to send, or a file is still on its way: 0.45, deaf |
-| Attach | plain, no surface | 72 % | ring | 10 files: 0.4, deaf |
+| Send | `send` | 72 % | ring | nothing to send, or a file with a card is not sent up yet: 0.45, deaf. Chosen files that have no card yet do not hold it (Behaviour, Files) |
+| Attach | plain, no surface | 72 % | ring | 10 files, or chosen files are on their way: 0.4, deaf |
 | Message being sent | 0.6 | — | — | — |
 | Message not sent | line under it: `Warning` 16, `chat-not-sent-why` `Caption` `danger_label`, wraps, and "Try again" 44 high | 72 % | ring | — |
 
@@ -153,7 +165,7 @@ All from `phone-frame.md`, and:
 | Very many | the list is virtualized; older ones come in pages by the button |
 | Loading | see below |
 | Older ones could not be loaded | the notice of the existing error; the button stays |
-| Connection lost | the panel of A12 over the messages; they stay readable and scroll; the composer is 0.4 and deaf, the text in it stays |
+| Connection lost | the panel of A12 over the messages; they stay readable and scroll; the composer is 0.4 and deaf, the text in it stays. The card "Getting your files" stays too: it is the phone that is busy |
 | No right to write | see below |
 
 **Loading**: `Chat.loading` says that the first messages are still coming: `Chat.items` is empty then and when nobody wrote. While it
@@ -192,7 +204,8 @@ motion of its own runs against it):
 - the messages move up with the panel: the last one stays over the composer when the user was at the end;
 - in a voice room the line under the title becomes `phone-in-voice` ("In voice: General") in `accent`, and Members gives its
   place to the microphone (`Mic` / `MicOff`, looks of the strip's button): talking has to be possible to stop while writing.
-  Outside a room nothing changes.
+  Outside a room nothing changes. On the way into a room the line is `phone-going-in` in `text_muted`, and while nobody hears the user it is
+  `voice-unheard` in `idle`, both with the microphone beside them: the strip that says so elsewhere is away here (`phone-frame.md`, Voice strip).
 
 The keyboard goes by a scroll of the messages downward by a finger, by a tap on the messages, or by back. The draft stays.
 In a window lower than 480 the head goes too while the keyboard is up, and the composer is 44 high.
@@ -210,18 +223,31 @@ whole row, also on an image. Text is not selected on the phone. A tap on a messa
 | picture or name of the author | their sheet (A7) |
 | a mention | the sheet of that member |
 | a link | opens it as the desktop does |
-| an image | fills the phone: section below |
+| an image | opens it at full size: `phone-picture-viewer.md` |
 | a reaction | adds or takes back one's own |
 | the bar of an answer | goes to that message and lights it |
 
-**An image that fills the phone** (**not drawn**): the parts of A10 with the picture in them: black, name of the author top left,
-`Close` top right, and `Download` bottom right; two fingers make it larger. It shows the small copy that the state has;
-the file itself comes only by `Download`.
+**A picture at full size** has a spec of its own, `phone-picture-viewer.md`: the state's viewer (`OpenPicture`) in the look of A10. It is no view state of
+the phone any more, and it brings the full picture, not the small copy.
 
 **Swipe.** A row is not swiped: the way back from the edge and the long press are enough, and one hidden gesture less.
 
 **Files.** Attach opens the system's own choice of a file or a photo. How the choice is offered is the platform's; the layout knows
 one button. Up to 10 files wait over the composer; the message goes once all of them are there.
+
+Between the choice and the cards (D14):
+
+- The card "Getting your files" comes when that has lasted 300 ms, by `Enter::Fade`, and the cards of the files take its place at once. When
+  nothing was chosen, it never comes.
+- It belongs to the channel the files were chosen for. In another channel it is not seen, and Attach is off there all the same: one choice is open at a time, and
+  a second one would be answered with nothing.
+- **Send stays alive** for a text and for files that have their card. The files still on their way go with the next message. If Send waited for
+  them, somebody whose photo comes from far away could write nothing for minutes, without a way to stop it.
+- A file that does not come leaves no card. Where the platform tells it, a notice says so, as for other files that cannot be read.
+
+The state has to say that chosen files are on their way, and for which channel: set when the choice was made, not when the choice opens, and taken
+back when `ChooseFiles` answers, with files or without. What the platform cannot tell apart (whether the user still chooses) is no reason to show
+the card: then it shows once the choice is off the screen.
 
 **Drafts** belong to their channel as the state keeps them. Going to another tab and back keeps text, keyboard down.
 
@@ -229,6 +255,9 @@ one button. Up to 10 files wait over the composer; the message goes once all of 
 `Enter::MenuAbove`. On opening nothing moves in: `Arrivals` as on the desktop.
 
 **Focus order**: back, title, Members or Mic, messages from the newest upward, attach, field, send, strip, tabs.
+
+**What a screen reader is told** (names are set, nothing is heard yet: `phone-frame.md`): an image is a button called `control-open-picture` with the
+file's name; the card "Getting your files" is a status with both of its lines, to be said once when it comes; Attach keeps its name while it is off.
 
 **Sizes**: 360 x 640 with the keyboard up (about 260) leaves 5 lines of messages over the composer; that is why the composer
 grows to 4 lines there. 390 x 844 and 430 x 932 as drawn, texts wrap later. Sideways with the keyboard up: 2 lines of the
@@ -259,15 +288,16 @@ channel and not to the tab Parties. The keyboard's focus goes through the messag
 | Files and images | `DownloadAttachment(id)`, `CancelDownload(id)`, `ShowImage(id)` with images off |
 | Author, mention | `ToggleProfileCard(user)` |
 | Mic in the head | `ToggleMute` |
-| Fill the phone with an image, scroll, keyboard | view only |
+| Tap an image | `OpenPicture(attachment)`; the rest in `phone-picture-viewer.md` |
+| Scroll, keyboard | view only |
 
-**State shown**: `text_channels`, `chat`, `me`, `mention`, `recent_emoji`, `reconnecting`, the signals of the draft and the picker.
+**State shown**: `text_channels`, `chat`, `me`, `mention`, `recent_emoji`, `reconnecting`, that chosen files are on their way (new), the signals of the draft and the picker.
 
 **Texts that exist**: `control-chat`, `chat-new-messages`, `chat-load-older`, `chat-edited`, `chat-not-sent`, `chat-not-sent-why`,
 `common-try-again`, `chat-show-image`, `chat-replying-to`, `chat-editing`, `chat-file-not-sent`, `chat-file-here`,
 `chat-file-not-saved`, `chat-typing-one`, `-two`, `-many`, `message-menu-reply`, `-copy`, `-edit`, `-pin`, `-unpin`, `-delete`,
 `-react`, `emoji-*`, `control-attach-file`, `control-send`, `control-remove-upload`, `control-download`, `control-stop-download`,
-`control-members`, `common-close`, `delete-message-title`, `delete-message-body`, `chat-error-*`.
+`control-members`, `control-open-picture`, `common-close`, `voice-unheard`, `delete-message-title`, `delete-message-body`, `chat-error-*`.
 
 **New texts** in `l10n/en/ui/phone.ftl`:
 
@@ -280,6 +310,8 @@ channel and not to the tab Parties. The keyboard's focus goes through the messag
 | `phone-chat-empty-hint` | Write the first message. |
 | `phone-to-newest` | To the newest message (name of the round button) |
 | `phone-may-not-write` | You may read this channel, but not write in it. |
+| `phone-files-coming` | Getting your files |
+| `phone-files-coming-hint` | Photos can take a while |
 
 ## Assets
 
@@ -306,3 +338,5 @@ with links opens the sheet and not the link.
    it is left out.
 5. **Reporting a message or blocking somebody** exists nowhere in Parties, and app stores ask for it. It is a function
    first, then a row in the sheet of a message and of a member.
+6. **Send while chosen files are on their way** stays alive, and those files go with the next message. The other way (Send waits) keeps text and
+   photos together, but needs a way to give the files up, which the choice of a phone does not have.

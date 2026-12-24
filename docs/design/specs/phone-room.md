@@ -1,7 +1,8 @@
 # Phone: the room and watching
 
 Source: `design/parties-phone.mazok`, section "A · Tabs" — frames: A2 Room (`rp1io2`), A10 Watching, turned (`5eyfpn`),
-and the controls of A12 Connection lost (`8su0lc`). Sets: Stream, Person tile, Talk button, Controls, Icon button.
+and the controls of A12 Connection lost (`8su0lc`); section "D · Full pictures and voice states" — frames: D9 Going into a room
+(`jht9sn`), D11 Nobody hears you (`ntw10m`). Sets: Stream, Person tile, Talk button, Controls, Icon button.
 
 Brief: the page of the voice room the user is in: streams, people, the row of controls; and a stream that fills the phone.
 
@@ -11,13 +12,13 @@ table of places hold here. "**Not drawn**" marks what this spec adds.
 ## Structure
 
 ```text
-phone-room                  page; root of the tab Room while me.room is a room of the party in front
+phone-room                  page; root of the tab Room while me.room, or the room the user is going into, is one of the party in front
 +- phone-head               no back; title = the room's name; line = party and people: "Night Shift, 5 people"; action Members
 +- ScrollVertical           flex 1
    +- Column                fill, padding 4 12 12 12, spacing 12
       +- phone-stage        the streams, section 1; absent without a stream
       +- phone-people       the tiles, section 2
-phone-bottom                (of the frame) phone-controls in the place of the strip, then the tabs
+phone-bottom                (of the frame) phone-voice-notice or phone-held, then phone-controls in the place of the strip, then the tabs
 ```
 
 The people are laid out in the drawing under the stream, on the backdrop: there is no panel around them.
@@ -109,6 +110,18 @@ not drawn, so:
 
 Whether the camera can be sent is something the platform is asked for once at the start, not a condition on its name.
 
+**The line over the controls** (D9, D11). `phone-voice-notice`: Row, fill x 44, 8 over the controls, `panel_reading` with `RADIUS_CONTROL`, padding
+0 14, spacing 10, its content in the middle: an icon of 18 and one line `Control` `text`, which ends in an ellipsis. It is no press target. One
+stands at a time, the first that holds:
+
+| When | Icon | Text | Border |
+|---|---|---|---|
+| `me.joining`, for longer than 300 ms | a ring of 18 that turns, line 2, `accent` over `switch_track`: lurq's `Spinner`, decorative, sized by its `Indicator`. It turns with less motion too (lurq's own rule): standing still it would say nothing | `phone-going-in` "Going into General" | `divider` |
+| `unheard`, and the user is not muted, deafened or held | `Warning` `idle` | `voice-unheard` "Nobody hears you yet" | `idle_line` |
+
+The moderator's line (States) stays as it is and never meets the second one: who is held does not read it. In a low window the line stands over
+the row of controls and tabs, as the moderator's does, 32 high.
+
 ### 4. A stream that fills the phone (A10)
 
 `PhoneStream` replaces the whole frame while `model.stream_fullscreen()`. A Stack, fill, on black (`backdrop.base` is not
@@ -125,6 +138,9 @@ black: the new token `behind_video` 000000), under the system's bars too.
 E is 12 more than the larger of the two safe areas at the sides, the same left and right. T is the larger of 16 and the
 safe area's top plus 8. B is the larger of 24 and the safe area's bottom plus 8. For the drawn 844 x 390 with 72 at the
 sides that is the drawn 84, 16 and 24.
+
+While nobody hears the user, `phone-stream-speaker`'s place holds `voice-unheard` in the same chip: `Warning` 18 `idle`, the text `Control` `text`, padding
+0 14 0 12, border `idle_line`. It does not leave with the other parts, and the speaker gives way to it (**not drawn**).
 
 The speaker shown is the last one in `members` with `Speaking` other than the user; the name stays for 1 s after they
 stop, so that it does not flicker.
@@ -161,6 +177,8 @@ All from `phone-frame.md`, and:
 | more | the page scrolls; over 60 tiles the grid is virtualized; the controls never move |
 | no stream | no stage: the people start at the top |
 | own microphone not allowed | the notice of the existing error; Mic is off |
+| going into a room (D9) | the head with the room's name; the tiles of `members` as the party tells them, without the user's own; "Going into …" over the controls; section "Going into a room" |
+| nobody hears the user (D11) | the page as it is; the line over the controls; Mic in its plain look, `control` and `text`, not lit: a lit microphone says "you are heard" |
 | no room | No room yet, `phone-frame.md` |
 | lost connection | Connection lost, `phone-frame.md`: the panel takes the place of the stage; tiles at 0.5 and deaf; Mic and Sound 0.4 and deaf, Leave works |
 
@@ -224,12 +242,37 @@ with a transform (lurq `components/zoom.rs`), and the picture on the graphics ca
 **Mic and Sound** act at once; the look follows the state. Unmuting while the sound is off turns the sound on as well (the
 existing rule). **Leave** asks nothing: the page becomes No room yet by `Enter::View`, and joining again is one tap.
 
-**Joining**: the tab Room opens at once with the head and the tiles that are known.
+**Going into a room** (D9). The tab Room opens at once with the head, the tiles that are known and the controls: nothing of the page waits for the
+answer of the party.
 
-**Motion**: a person or a stream comes by `Enter::Tile` and leaves by `Exit::Fade`; the light of a speaker is `glow`. Filling and
+- **Leave** is there from the first moment, with its look, its name and its place, and gives the join up (`GiveUpRoom`). It is not called "Stop":
+  the word would change under the finger at the moment the join goes through.
+- The line over the controls comes after 300 ms, so that a join that is quick shows nothing of itself.
+- **Mic and Sound** work: who mutes now goes in muted. Mic is in its plain look until the user is in.
+- No sign says that somebody speaks: the user hears nobody yet. The other signs stand as the party tells them. A tile leads to the sheet as always;
+  a stream is a still without "Watch".
+- **In**: the line goes by `Exit::Fade`, Mic lights up, the own tile comes by `Enter::Tile` at its first place, `Haptic::Light`.
+- **Given up, or it failed**: No room yet by `Enter::View`; a failure also says why, by the notice of the existing error.
+- **From one room into another**: the new room is shown from the tap on. Giving up leaves both: there is one voice room, and one Leave.
+- **A room of another party**: the strip says it (`phone-frame.md`); this page is about the party in front.
+
+The state has to say which room it is. `SelfState::joining` is only yes or no: wanted is the room beside it (id, name, party, as in `RoomRef`), kept from the
+moment `JoinRoom` is sent until the engine answers. **Without it** the page stays No room yet with the strip under it, whose Leave ends the
+join: nothing is lost but the name. The name is not kept as the phone's own view state, for a join can also come from somewhere else.
+
+**Nobody hears you** (D11). The party has no microphone of the user, and for longer than a join takes (`RoomRef::unheard`). The line comes and goes by
+itself: the engine goes on asking, and there is nothing to press. It is left out while the user is muted, deafened or held by a moderator, by the rule of
+`SelfState::place`. Nobody else is told that the user speaks, so their own tile has no light then.
+
+**Motion**: the line over the controls comes by `Enter::Fade` and goes by `Exit::Fade`, and the page over it takes its new height at once. A person or a stream comes by `Enter::Tile` and leaves by `Exit::Fade`; the light of a speaker is `glow`. Filling and
 shrinking by the button is a fade of `duration::BASE`.
 
-**Focus order**: Members, stage with its buttons, stills, tiles, controls, tabs. In a filled stream: shrink, mic, sound.
+**Focus order**: Members, stage with its buttons, stills, tiles, controls, tabs. In a filled stream: shrink, mic, sound. The
+line over the controls takes no focus. When the join ends, the focus stays on the button it is on.
+
+**What a screen reader is told** (names are set, nothing is heard yet: `phone-frame.md`): the line over the controls is a status, to be said once when it
+comes: "Going into General", "Nobody hears you yet". Mic is a switch called `voice-mic`, on unless muted, also while nobody hears the user. Leave is
+called `voice-leave`, also during a join.
 
 **Sizes**: 360 x 640: stage 336 x 189, tiles 104 wide, one row of people is seen without scrolling. 390 x 844: as drawn.
 430 x 932: stage 406 x 228. In a low window of 844 x 390 with 47 at the sides the controls are 114 wide each and the tabs
@@ -248,7 +291,7 @@ buttons need over each other. The controls never.
 | Tap a person's tile, long press on a camera's tile | `ToggleProfileCard(user)` |
 | Tap one's own tile | nothing: it is no press target |
 | Mute the music of somebody | `SetMusicMuted(user, bool)` |
-| Mic, Sound, Leave | `ToggleMute`, `ToggleDeafen`, `GiveUpRoom` |
+| Mic, Sound, Leave | `ToggleMute`, `ToggleDeafen`, `GiveUpRoom`; the same three on the way into a room, where Leave ends the join |
 | Camera, once it is there | `ToggleStream(StreamSource::Camera)`; choosing between front and back has no command yet |
 | Members | view only |
 | Parts over the picture, zoom | view only |
@@ -257,10 +300,10 @@ buttons need over each other. The controls never.
 hides the system's bars for it, if it can.
 
 **State shown**: `voice_rooms` (the one of `me.room`), `stream_view`, `stream_surface(owner, source)`, `me` (`muted`, `deafened`,
-`server_*`), `music_heard(owner)`, `reconnecting`.
+`server_*`, `joining`, `room.unheard`), `music_heard(owner)`, `reconnecting`.
 
 **Texts that exist**: `voice-mic`, `voice-sound`, `voice-leave`, `stream-camera`, `voice-held-mute`, `voice-held-deafen`,
-`voice-held-both`, `room-watch`, `room-sharing-music`, `home-people`, `control-fullscreen`, `control-leave-fullscreen`,
+`voice-held-both`, `voice-unheard`, `room-watch`, `room-sharing-music`, `home-people`, `control-fullscreen`, `control-leave-fullscreen`,
 `control-show-camera`, `control-stream-camera`, `control-mute-music`, `control-members`, `common-close`,
 `microphone-not-allowed`.
 
@@ -273,10 +316,12 @@ hides the system's bars for it, if it can.
 | `phone-alone` | Nobody else is here yet. |
 | `phone-stream-starting` | The picture is on its way. |
 
+`phone-going-in`, `phone-going-in-party` and `phone-going-in-room` are in `phone-frame.md`.
+
 ## Assets
 
 Icons that exist: `Sharing`, `Camera`, `Music`, `Fullscreen`, `FullscreenExit`, `Close`, `Play`, `Mic`, `MicOff`, `Headphones`,
-`Speaker`, `SpeakerOff`, `Speaking`, `Leave`, `Members`. No pictures: the one in the drawing is a sample.
+`Speaker`, `SpeakerOff`, `Speaking`, `Leave`, `Members`, `Warning`. No pictures: the one in the drawing is a sample.
 
 ## Needs new lurq component
 
@@ -296,3 +341,5 @@ upright filled picture, as described.
    everything at once, voices too. `SetStreamMuted` and `stream_volume_signal` exist; a place for them would have to be drawn.
 4. **Several live pictures at once** are named in step 7 of `docs/architecture/18-ios-client.md`; `ShellState` has one
    `stream_view`. Version one shows one live picture and stills.
+5. **The room the user is going into** is not in the state (Behaviour, "Going into a room"). With it the page is D9; without it, No room yet
+   with the strip.
