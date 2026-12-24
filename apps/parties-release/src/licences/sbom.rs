@@ -109,11 +109,17 @@ pub fn write(
     Ok(format!("{bill:#}\n"))
 }
 
+/// Whether a crate of others is built from a copy in this repository, with a
+/// correction of ours (`vendor/`): it comes from no registry then.
+fn is_corrected(one: &Crate) -> bool {
+    !one.ours && one.source.is_none()
+}
+
 /// What a crate is called within the bill: its package URL, or a name of
 /// our own for a crate that is in no registry.
 fn reference(one: &Crate) -> String {
     let at = format!("{}@{}", one.name, one.version);
-    if one.ours {
+    if one.ours || is_corrected(one) {
         return format!("parties:{at}");
     }
     let git = one.source.as_deref().filter(|url| url.starts_with("git+"));
@@ -143,7 +149,17 @@ fn component(one: &Crate, name: &str, licence: &str) -> Value {
         "version": one.version,
         "licenses": [{ "expression": licence }],
     });
-    if !one.ours {
+    if is_corrected(one) {
+        // It is not the package of the registry, but what is known of that
+        // one, a weakness for example, may hold for it.
+        let at = format!("{}@{}", one.name, one.version);
+        made["pedigree"] = json!({ "ancestors": [{
+            "type": "library",
+            "name": one.name,
+            "version": one.version,
+            "purl": format!("pkg:cargo/{}", escaped(&at)),
+        }] });
+    } else if !one.ours {
         made["purl"] = json!(name);
     }
     if let Some(digest) = &one.sha256 {

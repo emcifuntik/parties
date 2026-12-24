@@ -337,6 +337,9 @@ pub(crate) fn entered_by_keys(
 /// keyboard uses it. Opened by a key it takes the focus, and gives it back to what
 /// opened it as it closes; opened by the mouse it is [`entered_by_keys`]. Tab
 /// does not leave it.
+///
+/// `content` needs an id of its own: it is how the toolkit knows it again
+/// at the next render of what it hangs in. Without one it opens anew then.
 pub(crate) fn hangs(
     ctx: &Ctx,
     model: &ShellModel,

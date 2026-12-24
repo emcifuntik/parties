@@ -60,7 +60,7 @@ wants it to.
   --show-stats` says what it did.
 - **On GitHub: a package.** The compiled dependencies are an artifact of the
   container registry, `ghcr.io/<owner>/parties-rust-deps`, one tag for each
-  system and state of `Cargo.lock` (`.github/scripts/deps-cache.sh`). The
+  system and state of `Cargo.lock` and `vendor/` (`.github/scripts/deps-cache.sh`). The
   cache of the actions holds 10 GB for a repository, which the four systems
   outgrow. Only builds of this repository write it; a
   pull request from a fork reads it. The packages of the client are built
@@ -167,7 +167,7 @@ and runs in every test run from then on.
 |---|---|
 | Pinned toolchain and lockfile | `rust-toolchain.toml` and `Cargo.lock` are committed; updates are deliberate changes |
 | Licence allow-list | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode; MPL-2.0 case by case. Copyleft and proprietary licences need an explicit, recorded exception (see D-18) |
-| Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover; a schedule against the lockfile of the last release is still to be added when there is one |
+| Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover; a schedule against the lockfile of the last release is still to be added when there is one. A crate in `vendor/` is, as far as we know, compared with no advisory: look at those by hand while the copy is here |
 | Dependency review | New direct dependencies are justified in the change that adds them; prefer widely used crates; avoid build scripts that download |
 | Build provenance | A release of the client and its server is built by a run that is started by hand on a named branch, and goes out after an approval (section 5.7). Still to do: actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
 | Licence notices and bill of materials | Made from the crates that are linked, for every package and program: section 5.4. A crate without its licence text fails the tests of `parties-release` |
@@ -401,6 +401,11 @@ A push to `main` that changes how the packages are made runs the same file
 as a trial: with the made-up version 0.0.0-beta.1, without a secret, without a signature. A tag starts
 nothing.
 
+A pull request does not build the image. The image is built from the folders that
+`packaging/server/Dockerfile.dockerignore` lets in, and a test of the ordinary suite
+(`apps/parties-release/tests/server_image.rs`) fails when cargo needs one that is left out: a crate of the workspace,
+of `vendor/`, or of any `path` in their manifests.
+
 **State 2026-12-23: ran whole on GitHub, as a trial** (run 51328702043, green): the packages for Linux on both
 processors, the `.deb` under systemd, the `.rpm` in Fedora, both images, and the zip for Windows without a signature.
 Not seen yet: the signing of its programs, writing into the registry of images, and the call by a release.
@@ -498,6 +503,7 @@ call it. It needs cargo, the sources cargo has, and nothing else.
 | When a text is missing | The text is recognised, not the name of its file. When the texts of a crate do not cover the licence it declares, the command fails and names the crate |
 | What helps then | The table `WITHOUT_TEXT` in `apps/parties-release/src/licences/known.rs`: the standard text of one of the declared licences, with the copyright line of the project's repository, or its authors where it has none. An entry that is no longer needed fails too |
 | What no crate declares | The table `WORKS` beside it: SQLite, OpenH264, Opus, BoringSSL, the code that was translated to Rust, the vendor headers, the fonts, the icons, the word list, the sounds. **Whoever adds a crate or a file that brings in something of others adds a line there**: nothing finds it out |
+| A crate with a correction of ours (`vendor/`) | The bill gives it a name of ours, `parties:swash@0.2.10`, and names the package of the registry it was made from as its ancestor (`pedigree`): it is not that package, but what is known of that one may hold for it |
 | The standard library of Rust | From the statement that comes with the toolchain (`COPYRIGHT-library.html`), which covers it on every system |
 | The same twice | No time, no serial number, everything sorted: the same lockfile and toolchain give the same bytes |
 

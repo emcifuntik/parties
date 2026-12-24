@@ -137,7 +137,11 @@ impl Live {
         loop {
             let state = self.model.snapshot();
             if wanted(&state) {
-                return state;
+                // The window takes a new state part by part, and this one
+                // may have been read halfway. A moment later it is whole.
+                tokio::time::sleep(POLL).await;
+                let whole = self.model.snapshot();
+                return if wanted(&whole) { whole } else { state };
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
