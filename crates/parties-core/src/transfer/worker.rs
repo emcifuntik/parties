@@ -173,7 +173,7 @@ fn refused(status: &v2::Status, kind: RequestKind) -> StreamFailure {
     let error = if status.code == StatusCode::Ok as i32 {
         TransferError::Malformed
     } else {
-        TransferError::Refused(RequestError::from_status(status, kind))
+        TransferError::Refused(RequestError::from_status(status, kind.rate_class()))
     };
     StreamFailure::Failed(error)
 }

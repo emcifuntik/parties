@@ -276,13 +276,13 @@ Each read once by the reviewing pass; all decided as written.
 - The lifetime list of a code ignores the server's maximum (`live/lists.rs:45-50`).
 - "Preferred codec": Automatic and AV1 are the same, and the hint is wrong (`live/route/video.rs:98-104`).
 - The reason of a kick or ban is never shown to the removed member (`live/text.rs:150-160`).
-- The client's own behaviour exceeds rate limits: picture fetches, ten attachments against five `BeginUpload`.
+- The client's own behaviour exceeds rate limits: picture fetches, ten attachments against five `BeginUpload`. Since 2026-12-23 a request the server refuses for its rate is made again (`08` section 2, "Requests the server puts off"), and the budgets are larger (`03` section 9).
 - "Manage server" alone lowers limits that bind higher roles; the audit log names channels hidden from its reader; slow mode resets by deleting one's last message; `MoveMember` ignores the room limit.
 - `partiesctl --identity` reads 2.0 phrases only. No longer a finding: since D-37 nothing reads 1.x phrases.
 - A shortcut cannot be unset, and two actions can share a chord.
 - Timeout, move, server deafen, and a ban with a reason or a duration have no control in the window.
 
-Fixed in the client: the description limit is `MAX_DESCRIPTION_CHARS` of `parties-proto` (1024); the lifetime list of a code follows the server's maximum; the reason of a kick or ban is shown to the member removed; the popped-out stream stays; the draft, the answer and the mentions are kept per channel, the attached files while the engine keeps the chat open (eight chats); the share grid lists every source and scrolls; frame rates above the limit are marked in their lists and the bitrate says the limit; a shortcut can be unset, and a chord another action has is asked about. The rest is open.
+Fixed in the client: the description limit is `MAX_DESCRIPTION_CHARS` of `parties-proto` (1024); the lifetime list of a code follows the server's maximum; the reason of a kick or ban is shown to the member removed; the popped-out stream stays; the draft, the answer and the mentions are kept per channel, the attached files while the engine keeps the chat open (eight chats); the share grid lists every source and scrolls; frame rates above the limit are marked in their lists and the bitrate says the limit; a shortcut can be unset, and a chord another action has is asked about; a request over the rate is not lost. The rest is open.
 
 ## 6. The decisions of 2026-12-16 against older rules
 

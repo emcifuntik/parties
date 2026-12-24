@@ -22,8 +22,9 @@ use parties_proto::limits::MAX_FILE_STREAMS;
 use parties_proto::v2;
 use tokio::time::Instant;
 
-use super::task::{Live, SessionTask};
+use super::task::SessionTask;
 use super::transfers::WorkerOutput;
+use super::wire::Live;
 use super::{Command, SessionHandle};
 use crate::limits::{
     INLINE_RETRY_AFTER, MAX_ACTIVE_INLINE_FETCHES, MAX_INLINE_LEN, MAX_WANTED_INLINE,

@@ -25,11 +25,15 @@ use parties_store::PictureType;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::task::{Answer, BulkAnswer, BulkJob, Live, SessionTask};
+use super::task::SessionTask;
 use super::transfers::WorkerOutput;
+use super::wire::{Answer, Live};
+use super::{Command, SessionHandle};
 use crate::error::RequestError;
-use crate::limits::{DISK_LOOKUP_BATCH, MAX_WANTED_PICTURES, PICTURE_RETRY_AFTER};
-use crate::pictures::{self, Picture, PictureError, PictureHash};
+use crate::limits::{
+    DISK_LOOKUP_BATCH, MAX_WANTED_PICTURES, PICTURE_RETRY_AFTER, PICTURE_RETRY_SOON,
+};
+use crate::pictures::{self, Picture, PictureError, PictureHash, PictureLookup};
 use crate::state::Change;
 use crate::transfer::worker::{self, StreamFailure};
 
@@ -77,6 +81,39 @@ impl PictureJobs {
             in_flight: Vec::new(),
             uploads: Vec::new(),
         }
+    }
+}
+
+impl SessionHandle {
+    /// The profile picture of a member: the bytes when the engine holds
+    /// them, otherwise "not yet", and then a fetch is under way and
+    /// [`Change::Picture`](crate::Change::Picture) says when to ask again.
+    /// Never waits.
+    #[must_use]
+    pub fn picture_of(&self, user_id: u64) -> PictureLookup {
+        let state = self.state();
+        let hash = state
+            .member(user_id)
+            .and_then(|member| PictureHash::from_slice(&member.picture_sha512));
+        hash.map_or(PictureLookup::None, |hash| self.picture(hash))
+    }
+
+    /// The profile picture with this hash; see
+    /// [`SessionHandle::picture_of`]. The hash is one a member record of
+    /// this session's server carries: the server is asked for it.
+    #[must_use]
+    pub fn picture(&self, hash: PictureHash) -> PictureLookup {
+        let now = Instant::now();
+        let held = self.pictures.with(|cache| match cache.get(&hash) {
+            Some(picture) => Some(PictureLookup::Ready(picture)),
+            None if cache.is_missing(&hash, now) => Some(PictureLookup::Unavailable),
+            None => None,
+        });
+        held.unwrap_or_else(|| {
+            // A queue that is full asks again with the next lookup.
+            let _ = self.commands.try_send(Command::FetchPicture(hash));
+            PictureLookup::Pending
+        })
     }
 }
 
@@ -226,18 +263,19 @@ impl SessionTask {
                 .collect(),
         };
         self.pictures.in_flight = batch;
-        self.bulk(
+        self.send(
             live,
-            BulkJob {
-                body: Body::FetchPicture(request.clone()),
-                answer: BulkAnswer::Pictures { request },
-            },
+            Body::FetchPicture(request.clone()),
+            String::new(),
+            Answer::Pictures { request },
         );
     }
 
     /// The pictures of a request arrived, or the request failed. Each
     /// picture is checked against the hash it was asked for by; what does
-    /// not pass is not asked for again for a while.
+    /// not pass is not asked for again for a while. A request that failed
+    /// on the way says nothing about the pictures: they are asked for again
+    /// soon, and what is held of them stays.
     pub(super) fn pictures_fetched(
         &mut self,
         request: &v2::FetchPicture,
@@ -285,10 +323,18 @@ impl SessionTask {
                     });
                 }
             }
+            // The next connection asks for them.
+            Err(RequestError::Disconnected | RequestError::NotConnected) => {
+                self.pictures.wanted.extend(asked);
+                return;
+            }
             Err(error) => {
-                if error == RequestError::MalformedResponse {
+                let retry_at = if error == RequestError::MalformedResponse {
                     refused += asked.len() as u64;
-                }
+                    retry_at
+                } else {
+                    Instant::now() + PICTURE_RETRY_SOON
+                };
                 self.shared.pictures.with(|cache| {
                     for hash in &asked {
                         cache.set_missing(*hash, retry_at);

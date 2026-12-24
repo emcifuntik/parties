@@ -889,7 +889,7 @@ fn what_has_no_source_is_neutral() {
     let state = project(&sources, &on_party(), NOW);
     assert_eq!(state.stream_view, None);
     assert_eq!(state.share, None);
-    assert_eq!(state.me.streams, Streams::default());
+    assert_eq!(state.me.streams, crate::model::Streams::default());
     assert_eq!(state.voice.input_level, 0.0);
     // The engine has not said yet which encoders the machine has.
     assert_eq!(state.video.encoder, VideoSettings::looking_for_encoder());

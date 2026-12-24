@@ -387,10 +387,10 @@ impl<'a> PartyView<'a> {
             name,
             presence: self.presence_of(own),
             room: self.own_room().map(|room| RoomRef {
-                id: RoomId(room.id),
-                name: room.name.clone(),
-                party: None,
+                unheard: data.voice.unheard,
+                ..RoomRef::new(RoomId(room.id), room.name.clone())
             }),
+            joining: self.sources.on_the_way.is_some(),
             latency_ms: data.latency_ms(),
             muted: data.voice.muted,
             deafened: data.voice.deafened,

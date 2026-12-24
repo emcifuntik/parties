@@ -22,8 +22,9 @@
 //! assert_eq!(kind.rate_class(), RateClass::Pages);
 //! ```
 
-use crate::limits::RateClass;
+use crate::limits::{LIGHT_PICTURE_FETCH, RateClass};
 use crate::stream::StreamType;
+use crate::v2::AuditTarget;
 use crate::v2::client_frame::Body;
 
 /// The areas of the request catalogue (section 5.4). Each owns a range of
@@ -94,6 +95,32 @@ impl Area {
     }
 }
 
+/// The rate class a request counts against (section 9), on both sides of
+/// the connection: that of its kind, but for the reads whose content makes
+/// them expensive.
+#[must_use]
+pub fn rate_class(body: &Body) -> RateClass {
+    let heavy = match body {
+        // Every name of the directory is compared with the query. Members
+        // asked for by their ids are looked up, whatever else is named.
+        Body::ListMembers(list) => list.user_ids.is_empty() && !list.query.is_empty(),
+        // The log has an index for the member who acted and for one
+        // target, and none for an action or for a kind of target in the
+        // order of time.
+        Body::FetchAuditLog(log) => {
+            let kind_only = |target: &AuditTarget| target.kind != 0 && target.id == 0;
+            log.action != 0 || log.target.as_ref().is_some_and(kind_only)
+        }
+        Body::FetchPicture(fetch) => fetch.sha512.len() > LIGHT_PICTURE_FETCH,
+        _ => false,
+    };
+    if heavy {
+        RateClass::HeavyPages
+    } else {
+        RequestKind::of(body).rate_class()
+    }
+}
+
 macro_rules! requests {
     ($( $area:ident { $( $kind:ident = $number:literal, $class:ident; )+ } )+) => {
         /// A request of the catalogue (section 5.4): a member of
@@ -144,7 +171,9 @@ macro_rules! requests {
                 }
             }
 
-            /// The rate class the request counts against (section 9).
+            /// The rate class the request counts against (section 9),
+            /// unless what it asks for makes it a heavier one:
+            /// [`rate_class`] says which one it is.
             #[must_use]
             pub const fn rate_class(self) -> RateClass {
                 match self {
@@ -170,7 +199,8 @@ macro_rules! requests {
 //   often.
 // - `Join`: entering and leaving voice, starting and stopping a track.
 // - `ChatSend`: what puts something into a chat.
-// - `Pages`: reads.
+// - `Pages`: reads. `HeavyPages` has no row: what makes a read a heavy one
+//   is in what it asks for (`rate_class`).
 // - `Search`: the full-text search.
 // - `Admin`: every change to the server, to a channel, to a role or to a
 //   member, the member's own profile and keys included, and the removal of

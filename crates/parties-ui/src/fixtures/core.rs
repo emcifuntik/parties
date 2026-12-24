@@ -982,11 +982,7 @@ fn join_room(state: &mut ShellState, room: RoomId) {
             activity,
         },
     );
-    state.me.room = Some(RoomRef {
-        id: room,
-        name: target.name.clone(),
-        party: None,
-    });
+    state.me.room = Some(RoomRef::new(room, target.name.clone()));
     set_own_status(state);
 }
 
