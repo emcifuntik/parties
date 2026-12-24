@@ -9,13 +9,13 @@ mod live_support;
 use core::time::Duration;
 use std::io::Cursor;
 
-use live_support::{GENERAL, Live, Peer, Setup, TestServer, snapshot, soon};
+use live_support::{BulkStream, GENERAL, Live, Peer, Setup, TestServer, snapshot, soon};
 use parties_core::PictureHash;
 use parties_proto::codes::CloseCode;
 use parties_proto::frame::FrameCodec;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::{self, StatusCode, download_reply};
-use parties_transport::{FrameReader, FrameWriter, Refusal};
+use parties_transport::{FrameReader, FrameWriter, RecvStream, Refusal, SendStream};
 use parties_ui::Command;
 use parties_ui::model::{ChatItem, FullPicture, PictureViewer, ShellState};
 
@@ -61,13 +61,30 @@ struct Download {
 impl Download {
     /// The next download the client asks for.
     async fn asked(peer: &Peer) -> Self {
-        let incoming = soon(peer.connection.accept_stream())
-            .await
-            .expect("the connection is good");
-        let (stream_type, send, recv) = soon(incoming.accept())
-            .await
-            .expect("the stream has a type");
+        let (stream_type, send, recv) = peer.any_stream().await;
         assert_eq!(stream_type, StreamType::Download);
+        Self::read(send, recv).await
+    }
+
+    /// What the client asks for again after a lost connection: the history,
+    /// which is answered here, and the download. Either comes first.
+    async fn asked_again(peer: &Peer, file: &v2::Attachment) -> Self {
+        let mut download = None;
+        for _ in 0..2 {
+            let (stream_type, send, recv) = peer.any_stream().await;
+            if stream_type == StreamType::Download {
+                download = Some(Self::read(send, recv).await);
+            } else {
+                assert_eq!(stream_type, StreamType::Bulk);
+                let history = BulkStream::read(send, recv).await;
+                history.history(vec![message(file)], true).await;
+            }
+        }
+        download.expect("the client asks for the file again")
+    }
+
+    /// Reads what a download asks for.
+    async fn read(send: SendStream, recv: RecvStream) -> Self {
         let mut asked = FrameReader::<v2::DownloadHeader>::new(recv, FrameCodec::TRANSFER);
         let header = soon(asked.next())
             .await
@@ -307,12 +324,8 @@ async fn a_lost_connection_leaves_the_viewer_and_the_picture_goes_on() {
 
     // It is back: the picture goes on by itself.
     server.script(|script| script.refusal = None);
-    let mut peer = server.peer().await;
-    peer.any_bulk()
-        .await
-        .history(vec![message(&file)], true)
-        .await;
-    let mut download = Download::asked(&peer).await;
+    let peer = server.peer().await;
+    let mut download = Download::asked_again(&peer, &file).await;
     download.accept(&file).await;
     download.write(&bytes).await;
     download.finish();
@@ -350,12 +363,8 @@ async fn a_picture_that_does_not_come_after_a_loss_can_be_asked_for_again() {
         .await;
     peer.close(CloseCode::ServerShutdown);
 
-    let mut peer = server.peer().await;
-    peer.any_bulk()
-        .await
-        .history(vec![message(&file)], true)
-        .await;
-    Download::asked(&peer).await.refuse().await;
+    let peer = server.peer().await;
+    Download::asked_again(&peer, &file).await.refuse().await;
     live.until("the failure", |state| is(state, FullPicture::Failed))
         .await;
     live.dispatch(Command::RetryPicture);

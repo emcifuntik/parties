@@ -343,9 +343,9 @@ async fn an_address_is_not_looked_up() {
             ..config()
         },
     );
-    let session = client.join(&server).await;
+    let mut session = client.reader(client.join(&server).await);
     server.peer().await;
-    assert!(client.state(session).connection.is_connected());
+    wait_for(&mut session, |state| state.connection.is_connected()).await;
     assert_eq!(
         asked.load(Ordering::Relaxed),
         0,
