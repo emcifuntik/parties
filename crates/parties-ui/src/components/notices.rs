@@ -34,7 +34,7 @@ use crate::{
         metrics::{TITLE_BAR_HEIGHT, TOAST_GAP},
         motion::NoticeLines,
         tokens::RADIUS_CONTROL,
-        typography::{paragraph, text},
+        typography::{figures, paragraph, text},
     },
     view_model::ShellModel,
 };
@@ -167,7 +167,7 @@ fn reconnect_banner(tokens: &Tokens, model: &ShellModel, banner: &Reconnecting) 
                             .id("reconnecting-title"),
                     )
                     .child(
-                        text(TextRole::Caption, tokens.text_muted, &banner.detail())
+                        figures(text(TextRole::Caption, tokens.text_muted, &banner.detail()))
                             .id("reconnecting-detail"),
                     ),
             )

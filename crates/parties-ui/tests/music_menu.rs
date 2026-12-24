@@ -6,6 +6,7 @@
 mod common;
 
 use common::{Harness, close};
+use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
     fixtures::{self, Pictures, ROOM_GENERAL},
@@ -160,7 +161,7 @@ fn a_menu_with_nothing_chosen_offers_no_start() {
 }
 
 #[test]
-fn the_tile_of_somebody_elses_music_turns_it_down_up_and_off() {
+fn the_tile_of_somebody_elses_music_has_its_volume_and_a_mute() {
     let mut shell = Harness::with(room_with(vec![music_of(SARA)]));
     let tile = "stage-stream-3";
     // Nothing to watch: no "Watch" and no way to the whole screen.
@@ -173,26 +174,33 @@ fn the_tile_of_somebody_elses_music_turns_it_down_up_and_off() {
 
     // The controls lie inside the tile, in one line.
     let bounds = shell.bounds(tile);
-    let quieter = shell.bounds("stage-stream-3-quieter");
-    let louder = shell.bounds("stage-stream-3-louder");
     let mute = shell.bounds("stage-stream-3-mute");
-    assert!(quieter.0 > bounds.0 && mute.0 + mute.2 < bounds.0 + bounds.2);
-    assert!(quieter.0 + quieter.2 < louder.0 && louder.0 + louder.2 < mute.0);
+    let slider = shell.bounds("stage-stream-3-music-volume");
+    let value = shell.bounds("stage-stream-3-volume");
+    assert!(mute.0 > bounds.0 && value.0 + value.2 < bounds.0 + bounds.2);
+    assert!(mute.0 + mute.2 < slider.0 && slider.0 + slider.2 < value.0);
     assert!(mute.1 + mute.3 < bounds.1 + bounds.3);
 
-    shell.click("stage-stream-3-quieter");
-    shell.click("stage-stream-3-quieter");
-    assert_eq!(shell.text("stage-stream-3-volume"), "80%");
-    shell.click("stage-stream-3-louder");
-    assert_eq!(shell.text("stage-stream-3-volume"), "90%");
-    assert_eq!(
-        shell.model.snapshot().music_heard,
-        [MusicHeard {
-            owner: SARA,
-            volume: 90,
-            muted: false,
-        }]
-    );
+    // The knob goes where the slider is pressed, over the whole range,
+    // and the slider keeps its width whatever the number is.
+    let track = "stage-stream-3-music-volume-slider";
+    for (along, volume) in [(0.0, 0..=2), (0.25, 45..=55), (0.995, 197..=200)] {
+        shell.press(track, along, MouseButton::Left);
+        let heard = shell.model.snapshot().music_heard;
+        assert_eq!((heard.len(), heard[0].owner), (1, SARA));
+        assert!(volume.contains(&heard[0].volume), "{along}: {heard:?}");
+        let shown = shell.text("stage-stream-3-volume");
+        assert_eq!(shown, format!("{}%", heard[0].volume));
+        assert_eq!(shell.bounds("stage-stream-3-music-volume"), slider);
+    }
+    // The arrows of the keyboard move it too.
+    shell.key("Tab");
+    shell.press(track, 0.5, MouseButton::Left);
+    let half = shell.model.snapshot().music_heard[0].volume;
+    let mut knob = shell.tree.get_element_by_id_mut(track).expect("the slider");
+    knob.focus();
+    shell.key("ArrowRight");
+    assert!(shell.model.snapshot().music_heard[0].volume > half);
 
     shell.click("stage-stream-3-mute");
     assert!(shell.model.snapshot().music_heard[0].muted);
@@ -204,6 +212,51 @@ fn the_tile_of_somebody_elses_music_turns_it_down_up_and_off() {
     shell.click("stage-stream-3-mute");
     assert!(!shell.model.snapshot().music_heard[0].muted);
     assert_eq!(shell.text("stage-stream-3-caption"), "Sharing music");
+}
+
+/// The tile and the card of who shares are two views of one volume.
+#[test]
+fn the_tile_and_the_card_follow_one_another() {
+    let mut shell = Harness::with(room_with(vec![music_of(SARA)]));
+    let on_the_tile = "stage-stream-3-volume";
+    shell.click("member-3");
+    assert_eq!(shell.text("profile-card-music-value"), "100%");
+    shell.press("profile-card-music-slider", 0.25, MouseButton::Left);
+    shell.click("profile-card-music-mute");
+    let on_the_card = shell.text("profile-card-music-value");
+    assert_ne!(on_the_card, "100%");
+    assert_eq!(shell.text(on_the_tile), on_the_card);
+    assert!(shell.has_class("stage-stream-3-mute", "on"));
+
+    shell.click("profile-card-outside");
+    shell.press(
+        "stage-stream-3-music-volume-slider",
+        0.75,
+        MouseButton::Left,
+    );
+    shell.click("stage-stream-3-mute");
+    let moved = shell.text(on_the_tile);
+    assert_ne!(moved, on_the_card);
+    shell.click("member-3");
+    assert_eq!(shell.text("profile-card-music-value"), moved);
+    assert!(!shell.has_class("profile-card-music-mute", "on"));
+}
+
+/// The owner of the state answers from another thread: a slider that has
+/// moved on since is not thrown back, and one that was not is.
+#[test]
+fn an_answer_from_before_leaves_a_slider_that_has_moved_on() {
+    let shell = Harness::with(room_with(vec![music_of(SARA)]));
+    let volume = shell.model.music_volume_signal(SARA);
+    let mut base = shell.model.snapshot();
+    base.music_heard = vec![MusicHeard::untouched(SARA)];
+    volume.set(140);
+    shell.model.apply_over(&base, base.clone());
+    assert_eq!(volume.get_untracked(), 140);
+    let mut changed = base.clone();
+    changed.music_heard[0].volume = 60;
+    shell.model.apply_over(&base, changed);
+    assert_eq!(volume.get_untracked(), 60);
 }
 
 #[test]
@@ -245,7 +298,7 @@ fn the_menu_and_the_tiles_hold_at_the_smallest_supported_window() {
     let panel = shell.bounds("room-panel");
     for (tile, last) in [
         (format!("stage-stream-{}", me.0), "stop"),
-        ("stage-stream-3".to_owned(), "mute"),
+        ("stage-stream-3".to_owned(), "volume"),
     ] {
         let bounds = shell.bounds(&tile);
         assert!(bounds.0 >= panel.0 && bounds.0 + bounds.2 <= panel.0 + panel.2);
@@ -258,12 +311,10 @@ fn the_menu_and_the_tiles_hold_at_the_smallest_supported_window() {
         assert!(control.1 > bounds.1 && control.1 + control.3 <= bounds.1 + bounds.3);
     }
     // The controls stand under who shares it, not over the name.
-    let quieter = shell.bounds("stage-stream-3-quieter");
+    let slider = shell.bounds("stage-stream-3-music-volume");
     let caption = shell.bounds("stage-stream-3-caption");
-    assert!(
-        quieter.1 >= caption.1 + caption.3,
-        "{quieter:?} {caption:?}"
-    );
+    assert!(slider.1 >= caption.1 + caption.3, "{slider:?} {caption:?}");
+    assert!(slider.2 >= 80.0, "wide enough to be moved: {slider:?}");
 
     // The dialog with all its rows fits the window.
     let mut shell = Harness::with(fixtures::glass_music_menu(&Pictures::none()));

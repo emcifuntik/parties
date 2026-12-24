@@ -71,7 +71,7 @@ use crate::{
     theme::{
         Animated, TextRole, Tokens,
         tokens::RADIUS_CHIP,
-        typography::{excerpt, fixed, text, text_area},
+        typography::{excerpt, figures, fixed, text, text_area},
     },
     view_model::{ComposerMode, ShellModel},
 };
@@ -581,6 +581,7 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
     } else {
         tokens.text_muted
     };
+    let part = |name: &str| format!("upload-{}-{name}", upload.id);
     let chip = surfaced!(
         Row::new()
             .id(format!("upload-{}", upload.id))
@@ -596,11 +597,9 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
         TextRole::Label,
         tokens.text,
         &upload.name,
-        format!("upload-{}-name", upload.id),
+        part("name"),
     ))
-    .child(
-        fixed(TextRole::Caption, detail_color, &detail).id(format!("upload-{}-detail", upload.id)),
-    )
+    .child(figures(fixed(TextRole::Caption, detail_color, &detail)).id(part("detail")))
     .child(
         icon_button(
             tokens,
@@ -611,7 +610,7 @@ fn upload_chip(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Row {
             6.0,
             tokens.tile.fill,
         )
-        .id(format!("upload-{}-remove", upload.id))
+        .id(part("remove"))
         .on_click(model.command(Command::RemoveUpload(upload.id)))
         .named(&msg::control_remove_upload(&upload.name)),
     );

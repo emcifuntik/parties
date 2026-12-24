@@ -63,7 +63,6 @@ pub(crate) fn page(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> E
     let cards = Column::new()
         .width(FILL)
         .spacing(PANEL_GAP)
-        .overflow_visible()
         .child(codes_card(tokens, model, codes, &admin.roles, compact))
         .child(defaults_card(tokens, model, codes));
     match &codes.created {

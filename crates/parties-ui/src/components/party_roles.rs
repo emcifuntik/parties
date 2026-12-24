@@ -74,7 +74,6 @@ pub(crate) fn page(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Elemen
         roles_card(tokens, model, roles),
         Column::new()
             .spacing(PANEL_GAP)
-            .overflow_visible()
             .child(editor_card(tokens, model, &roles.draft))
             .child(permissions_card(tokens, model, roles)),
         true,
