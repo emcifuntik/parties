@@ -587,7 +587,7 @@ fn before_the_first_sample_every_reading_is_a_dash_and_never_a_zero() {
         for row in &group.rows {
             let stated = matches!(
                 (group.key, row.key),
-                ("connection", "party" | "state") | ("microphone", "echo" | "denoise")
+                ("connection", "party" | "state") | ("microphone", "echo")
             );
             assert_eq!(row.is_unknown(), !stated, "{} / {}", group.key, row.key);
         }
@@ -934,7 +934,7 @@ fn the_overlay_shows_the_session_as_a_whole() {
             ("overruns", "overruns", "0"),
             ("unsent", "not sent", "3 packets"),
             ("echo", "echo cancellation", "off"),
-            ("denoise", "noise suppression", "on"),
+            ("denoise", "noise suppression", "not loaded"),
         ]
     );
     assert_eq!(

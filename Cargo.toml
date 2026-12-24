@@ -67,6 +67,26 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.sonora-fft]
 opt-level = 2
+[profile.dev.package.tract-core]
+opt-level = 2
+[profile.dev.package.tract-data]
+opt-level = 2
+[profile.dev.package.tract-hir]
+opt-level = 2
+[profile.dev.package.tract-linalg]
+opt-level = 2
+[profile.dev.package.tract-nnef]
+opt-level = 2
+[profile.dev.package.tract-onnx]
+opt-level = 2
+[profile.dev.package.tract-onnx-opl]
+opt-level = 2
+[profile.dev.package.tract-pulse]
+opt-level = 2
+[profile.dev.package.tract-pulse-opl]
+opt-level = 2
+[profile.dev.package.ndarray]
+opt-level = 2
 [profile.dev.package.nnnoiseless]
 opt-level = 2
 [profile.dev.package.easyfft]

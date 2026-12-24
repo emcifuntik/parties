@@ -118,6 +118,9 @@ fn correlation(a: &[f64], b: &[f64]) -> f64 {
 fn run(loss: f64, seed: u64) -> Outcome {
     let track = TrackId(42);
     let mut capture = CaptureChain::new(track).expect("the capture chain");
+    // This voice is one for the jitter buffer, not for a network that knows
+    // speech: `tests/noise.rs` has that.
+    capture.set_denoise_enabled(false);
     let mut playback = PlaybackChain::new(ChannelLayout::Mono);
     let mut echo = EchoStage::off();
     let mut voice = Voice::new();
@@ -379,6 +382,9 @@ fn a_pause_of_the_speaker_is_a_pause_for_the_listener() {
     // Two seconds of speech, two of silence, two of speech.
     let track = TrackId(5);
     let mut capture = CaptureChain::new(track).expect("the capture chain");
+    // This voice is one for the jitter buffer, not for a network that knows
+    // speech: `tests/noise.rs` has that.
+    capture.set_denoise_enabled(false);
     let mut playback = PlaybackChain::new(ChannelLayout::Mono);
     let mut echo = EchoStage::off();
     let mut voice = Voice::new();

@@ -14,8 +14,9 @@
 //! | [`constants`] | Sample rate, frame sizes, bitrates, the volume and meter curves |
 //! | [`level`] | Root mean square, the input meter, the level byte of the datagram, "recently audible" |
 //! | [`codec`] | The Opus encoder and decoder, with their settings |
-//! | [`denoise`] | Noise suppression with `nnnoiseless` |
-//! | [`gate`] | Voice activity by level, with threshold and hold |
+//! | [`denoise`] | Noise suppression, its verdict on speech, and what is heard while its network is not there |
+//! | `deep_filter` | The network of the suppression: DeepFilterNet3, with the feature `denoise` |
+//! | [`gate`] | Voice activity by level and by that verdict, with threshold and hold |
 //! | [`echo`] | Echo cancellation: the seam between the two chains and the trait of a canceller |
 //! | [`aec3`] | The canceller: AEC3 of WebRTC, through a port to Rust |
 //! | [`gain`] | Automatic gain control of the microphone, with a limiter |
@@ -48,8 +49,10 @@
 //! - **One worker does the rest.** [`worker::AudioWorker`] is the only thread
 //!   that touches the chains, so nothing in them is locked.
 //! - **Per-frame work does not allocate** in this crate
-//!   (`tests/no_alloc.rs`). What allocates, and when, is in the
-//!   documentation of [`worker`], [`mixer`] and [`jitter`].
+//!   (`tests/no_alloc.rs`), with one exception: `tract`, which runs the
+//!   network of the noise suppression ([`denoise`]). What else
+//!   allocates, and when, is in the documentation of [`worker`], [`mixer`] and
+//!   [`jitter`].
 //! - **Everything is bounded**: the packets a source queues, the sources a
 //!   mixer holds, every ring and queue, the cues that play at once. Each
 //!   bound is a named constant next to what it bounds.
@@ -87,9 +90,6 @@
 //!   on a microphone and loudspeakers in a room. Decision D-16
 //!   (`docs/architecture/12-decisions.md`) is gated on that test, and
 //!   D-32 records what was chosen until then.
-//! - **Voice detection by speech probability**
-//!   (`docs/architecture/08-client-design.md` section 4). The gate works
-//!   on the level; the probability is reported next to it.
 //! - **A share's sound on a real device.** [`system_capture`] captures it,
 //!   [`auxiliary`] with [`codec::EncoderConfig::STREAM`] sends it and the
 //!   stream mix of [`playback`] ([`playback::MixKind::Stream`]) plays it. What
@@ -117,6 +117,11 @@
 //! dependency `sonora` (Rust only, nothing to build but Rust). Without it
 //! the crate has no canceller, and turning echo cancellation on changes
 //! nothing ([`echo::default_factory`]).
+//!
+//! The feature `denoise`, off by default, brings the network of the noise
+//! suppression with its runtime, some 36 MB. The clients turn it on; a
+//! program that links the crate and hears no microphone, such as
+//! `partiesctl`, does not ([`mod@denoise`]).
 //!
 //! # Example
 //!
@@ -167,6 +172,8 @@ pub mod capture;
 pub mod clock;
 pub mod codec;
 pub mod constants;
+#[cfg(feature = "denoise")]
+pub mod deep_filter;
 pub mod denoise;
 pub mod device;
 pub mod diagnostics;
