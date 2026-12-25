@@ -33,12 +33,17 @@
 //! | What else explains it | How it shows |
 //! |---|---|
 //! | The share is a camera | It costs a graphics card next to nothing, and its own slowness is its light |
-//! | The connection | Admission held a frame back (it does not for what the encoder gives all at once), a frame was not delivered, or the send controller is below its ceiling |
+//! | The connection | Admission held a frame back, a frame was not delivered, or the send controller is below its ceiling |
 //! | The server | It refused frames, or the share holds after a refusal |
 //! | A new encoder | [`SETTLE_US`] after every encoder that is made, the first of the share included |
 //! | No encoder | There is none: the share says so itself |
 //! | The source | It gave under [`MOVING_FPS`] frames a second, or under half the rate asked for where that is less: a window that stands still has nothing to be late |
 //! | The computer slept | Nobody asked for [`ASLEEP_US`]; [`SETTLE_US`] from then on, in which frames from before come out |
+//!
+//! Frames the encoder gives all at once after a hitch do not make
+//! admission hold back the next ones over a link of about one and a half
+//! times the bitrate or more. Over a slower one they may, and a share on a
+//! card that is busy in bursts is then not always told.
 //!
 //! # When the share falls behind, and when that is over
 //!

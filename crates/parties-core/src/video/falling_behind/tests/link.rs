@@ -21,18 +21,25 @@ use super::*;
 const BITRATE: u32 = 20_000_000;
 const TARGET_FPS: u32 = 60;
 
+/// What may be queued beyond the round trip, and what a burst adds to it.
+const QUEUE_BUDGET_US: i64 = SEND_QUEUE_BUDGET_MS as i64 * 1_000;
+const BURST_US: i64 = SEND_BURST_MS as i64 * 1_000;
+
 /// The way of the frames to the server.
 pub(super) struct Path {
     controller: VideoSendController,
     source_fps: i64,
     link_bps: i64,
+    /// The link carries this from then on: when, and how much a second.
+    changes: Option<(i64, i64)>,
     rtt_us: i64,
     /// When the link will have carried all it was given.
     free_us: i64,
     /// What is not acknowledged: when it will be, and its bytes.
     under_way: VecDeque<(i64, usize)>,
     units_since_asked: u32,
-    /// For each frame that was admitted, when and what was outstanding.
+    /// For each frame that was admitted, when, and what was outstanding
+    /// beyond the round trip: as the time it takes at the bitrate of then.
     admitted: Vec<(i64, i64)>,
 }
 
@@ -46,6 +53,7 @@ impl Path {
             }),
             source_fps,
             link_bps,
+            changes: None,
             rtt_us,
             free_us: 0,
             under_way: VecDeque::new(),
@@ -70,6 +78,9 @@ impl Path {
     /// The encoder gave a frame at `now_us`, and it goes out.
     pub(super) fn send(&mut self, now_us: i64) {
         let bytes = self.frame_bytes();
+        if let Some((_, link_bps)) = self.changes.take_if(|(at_us, _)| *at_us <= now_us) {
+            self.link_bps = link_bps;
+        }
         self.free_us = self.free_us.max(now_us) + bytes * 8 * SECOND_US / self.link_bps;
         let bytes = usize::try_from(bytes).unwrap();
         self.under_way
@@ -102,8 +113,15 @@ impl Path {
         self.units_since_asked = 0;
         let admitted = self.controller.admit_frame();
         if admitted {
-            let outstanding = self.controller.outstanding_bytes();
-            self.admitted.push((now_us, outstanding));
+            let bits = self.controller.outstanding_bytes() * 8;
+            let takes_us = bits * SECOND_US / i64::from(self.controller.bitrate_bps());
+            let queue_us = takes_us - self.rtt_us;
+            // Whatever the card and the link do.
+            assert!(
+                queue_us <= QUEUE_BUDGET_US + BURST_US,
+                "{queue_us} us at {now_us}"
+            );
+            self.admitted.push((now_us, queue_us));
         }
         admitted
     }
@@ -112,14 +130,6 @@ impl Path {
         self.controller.stats()
     }
 }
-
-/// What the ceiling carries in `time_us`, in bytes.
-fn bytes_in(time_us: i64) -> i64 {
-    i64::from(BITRATE) * time_us / 8 / SECOND_US
-}
-
-const QUEUE_BUDGET_US: i64 = SEND_QUEUE_BUDGET_MS as i64 * 1_000;
-const BURST_US: i64 = SEND_BURST_MS as i64 * 1_000;
 
 /// A link of `percent` of the ceiling.
 fn link(source_fps: i64, percent: i64, rtt_us: i64) -> Path {
@@ -170,16 +180,14 @@ fn a_link_too_slow_for_the_share_is_not_told_after_a_hitch() {
                     assert!(shared.turns.is_empty(), "{what}: {:?}", shared.turns);
                     let refused = shared.stats.drops.get(SendDrop::Admission);
                     assert!(refused > 0, "{what}");
-                    // What waits for the link stays bounded, right after the
-                    // hitch by a burst more, and soon as before it.
-                    let allowed = bytes_in(rtt_us + QUEUE_BUDGET_US);
+                    // Soon after the hitch no more waits for the link than
+                    // before it.
                     let over_us = HITCH_US + SECOND_US;
                     let burst = over_us..over_us + rtt_us + 2 * BURST_US;
-                    for (at_us, outstanding) in &thread.path.admitted {
-                        let more = if burst.contains(at_us) { BURST_US } else { 0 };
+                    for (at_us, queue_us) in &thread.path.admitted {
                         assert!(
-                            *outstanding <= allowed + bytes_in(more),
-                            "{what}: {outstanding} at {at_us}"
+                            burst.contains(at_us) || *queue_us <= QUEUE_BUDGET_US,
+                            "{what}: {queue_us} us at {at_us}"
                         );
                     }
                 }
@@ -203,4 +211,31 @@ fn bursts_over_a_link_too_slow_for_the_share_are_not_told() {
             }
         }
     }
+}
+
+#[test]
+fn a_link_that_gets_slow_among_bursts_keeps_to_the_bound() {
+    // The bitrate falls after the bursts were handed over: what is left out
+    // of them falls with it ([`Path::admits`] looks at every frame).
+    let mut fell = 0;
+    for how in [Loop::Collects, Loop::TakesOne] {
+        for fps in [15, 30, 60] {
+            for for_us in [400_000, 800_000] {
+                for percent in [10, 50] {
+                    for rtt_us in [2_000, 40_000, 150_000] {
+                        for into_us in [0, 250_000, 500_000, 750_000] {
+                            let busy = Busy::each(SECOND_US, HITCH_US, for_us);
+                            let encoder = Encoder::new(how, 4_000, busy);
+                            let mut path = link(fps, 200, rtt_us);
+                            let slow_bps = i64::from(BITRATE) * percent / 100;
+                            path.changes = Some((2 * HITCH_US + into_us, slow_bps));
+                            let (_, thread) = share_through(encoder, path, fps, 40);
+                            fell += u32::from(thread.path.stats().decreases > 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(fell > 100, "the bitrate fell in {fell} runs");
 }

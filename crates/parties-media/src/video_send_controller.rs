@@ -326,11 +326,10 @@ impl VideoSendController {
     /// them beside the frames that follow: all of them for one in-flight
     /// time, and from then on less and less, at half the pace of the
     /// bitrate. What is still queued after that is the queue of a link that
-    /// is too slow. No more than [`SEND_BURST_MS`] of them are left out.
+    /// is too slow. At most [`SEND_BURST_MS`] of the bitrate are left out.
     pub fn on_burst_enqueued(&mut self, bytes: usize) {
         self.on_enqueued(bytes);
-        let most = bytes_in(self.bitrate_bps, i64::from(SEND_BURST_MS) * 1000);
-        self.burst.add(byte_count(bytes), most);
+        self.burst.add(byte_count(bytes), self.bitrate_bps);
     }
 
     /// The transport reports `bytes` acknowledged. Feeds the goodput.
@@ -633,6 +632,7 @@ impl VideoSendController {
         let horizon_us = i64::from(Self::in_flight_time_us(self.rtt_us, self.last_loss_ratio))
             + i64::from(self.cfg.queue_budget_ms) * 1000;
         self.allowance_bytes = bytes_in(self.bitrate_bps, horizon_us);
+        self.burst.limit(self.bitrate_bps);
     }
 
     /// Hands the adapted bitrate to the encoder whatever the gates say.

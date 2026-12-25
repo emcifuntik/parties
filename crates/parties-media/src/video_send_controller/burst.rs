@@ -1,6 +1,6 @@
 //! What of a burst is not held against the frames after it.
 
-use super::bytes_in;
+use super::{SEND_BURST_MS, bytes_in};
 
 /// The frames an encoder held back and gave all at once, as far as
 /// admission leaves them out of what is outstanding. See
@@ -18,12 +18,20 @@ impl Burst {
         self.bytes
     }
 
-    /// `bytes` more, `most` in all.
-    pub(super) fn add(&mut self, bytes: i64, most: i64) {
+    /// `bytes` more, at `bitrate_bps`.
+    pub(super) fn add(&mut self, bytes: i64, bitrate_bps: u32) {
         if self.bytes == 0 {
             self.drained_us = None;
         }
-        self.bytes = self.bytes.saturating_add(bytes).min(most);
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.limit(bitrate_bps);
+    }
+
+    /// Leaves out no more than [`SEND_BURST_MS`] of `bitrate_bps`. For every
+    /// change of the bitrate: when it falls, less is left out.
+    pub(super) fn limit(&mut self, bitrate_bps: u32) {
+        let most = bytes_in(bitrate_bps, i64::from(SEND_BURST_MS) * 1000);
+        self.bytes = self.bytes.min(most);
     }
 
     /// No more is outstanding than this: what was acknowledged is not left

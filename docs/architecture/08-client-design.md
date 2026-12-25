@@ -885,12 +885,18 @@ admitted is a burst (`VideoSendController::on_burst_enqueued`), and
 admission leaves it out for a round trip and from then on less and less, at
 half the pace of the bitrate. A link that carries one and a half times the
 bitrate is done with it by then; on a slower one it counts as the queue it
-is. At most 600 ms of the bitrate are left out (`SEND_BURST_MS`), so a
-frame is admitted only while no more than the in-flight time (a round trip,
-more under loss) and 720 ms of the bitrate are outstanding. During the
-hold after a refusal they are not sent, and their numbers stay unused. For
-the viewer they are a clump: the playout delay goes up to at most 300 ms
-and comes down again by 100 ms a second, and nothing is taken for lost.
+is. At most 600 ms of the bitrate are left out (`SEND_BURST_MS`), and less
+as soon as the bitrate falls, so a frame is admitted only while no more than
+the in-flight time (a round trip, more under loss) and 720 ms of the bitrate
+are outstanding. During the hold after a refusal they are not sent, and
+their numbers stay unused. For the viewer they are a clump: the playout
+delay goes up to at most 300 ms and comes down again by 100 ms a second, and
+nothing is taken for lost.
+
+That burst also decides whether a busy card is told, below. Over a link of
+about one and a half times the bitrate or more it keeps no frame out. Over a
+slower one admission may refuse frames after it, which excuses the second:
+a share on a card that is busy in bursts is then not always told.
 
 `parties_core::video::falling_behind` decides, from those times and the
 frames dropped by reason, a second at a time:
@@ -898,7 +904,7 @@ frames dropped by reason, a second at a time:
 | | Value | Why |
 |---|---|---|
 | A second is behind | 20 % of the frames the pacer let through were superseded, or they took over 100 ms on average, or frames went into the encoder and none came out | A healthy share loses next to none, and its encode takes a few milliseconds. Under 20 frames a second the limit is two frame intervals: the pacer may hold a frame for one of them |
-| It is not judged | For a camera; while admission holds frames back (not for a burst of the encoder's own, above), frames are not delivered, or the controller is under its ceiling; while the server refuses frames; without an encoder and 3 s from each new one; under 10 frames a second from the source where more than twice as many were asked for; for 3 s after the computer slept, when frames from before come out | Something else explains it, or there is nothing to be late |
+| It is not judged | For a camera; while admission holds frames back, frames are not delivered, or the controller is under its ceiling; while the server refuses frames; without an encoder and 3 s from each new one; under 10 frames a second from the source where more than twice as many were asked for; for 3 s after the computer slept, when frames from before come out | Something else explains it, or there is nothing to be late |
 | The share falls behind | 5 of the last 8 seconds, or one frame that took over 2 s | A hitch is not told; such a frame is one long hitch for viewers |
 | It is over | 10 seconds in a row that were not behind | Bursts come one after the other |
 | The user is told | Once in 10 minutes for each share | It comes and goes for as long as the game runs |

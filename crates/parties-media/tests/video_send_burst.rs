@@ -2,7 +2,10 @@
 //! once: they do not keep out the frames after them, unless the link turns
 //! out to be too slow.
 
-use parties_media::{SEND_BURST_MS, SEND_DEFAULT_RTT_US, VideoSendController};
+use parties_media::{
+    ConnectionStatsSample, SEND_BURST_MS, SEND_DEFAULT_RTT_US, VideoSendController,
+    VideoSendControllerConfig,
+};
 
 const MS: i64 = 1_000;
 
@@ -77,6 +80,62 @@ fn no_burst_opens_the_queue_further_than_its_bound() {
     // Neither do several.
     controller.on_burst_enqueued(FRAME);
     controller.on_completed(FRAME);
+    assert!(!controller.admit_frame());
+}
+
+/// A share at 20 Mbit/s with a round trip of `rtt_ms`, after a burst of
+/// `burst_ms` at 0.
+fn at_a_high_bitrate(rtt_ms: u32, burst_ms: usize) -> VideoSendController {
+    let mut controller = VideoSendController::new(VideoSendControllerConfig {
+        target_bitrate_bps: 20_000_000,
+        ..VideoSendControllerConfig::default()
+    });
+    controller.on_connection_stats(
+        0,
+        &ConnectionStatsSample {
+            rtt_us: rtt_ms * 1_000,
+            ..ConnectionStatsSample::default()
+        },
+    );
+    controller.on_burst_enqueued(burst_ms * 10 * BYTES_PER_MS);
+    controller.tick(0);
+    assert!(controller.admit_frame());
+    controller
+}
+
+/// How long the bitrate of now takes for what is outstanding.
+fn outstanding_ms(controller: &VideoSendController) -> i64 {
+    controller.outstanding_bytes() * 8_000 / i64::from(controller.bitrate_bps())
+}
+
+#[test]
+fn a_lower_ceiling_lowers_what_a_burst_before_it_leaves_out() {
+    let mut controller = at_a_high_bitrate(50, 230);
+    controller.set_target_bitrate(2_000_000);
+    assert_eq!(outstanding_ms(&controller), 2_300);
+    // Also before the next tick.
+    assert!(!controller.admit_frame());
+    let most_ms = 50 + 120 + i64::from(SEND_BURST_MS);
+    while outstanding_ms(&controller) > most_ms {
+        assert!(!controller.admit_frame());
+        controller.on_completed(BYTES_PER_MS);
+    }
+    assert!(controller.admit_frame());
+}
+
+#[test]
+fn a_bitrate_that_falls_lowers_what_a_burst_before_it_leaves_out() {
+    // The round trip is so long that nothing is taken off the burst before
+    // two congested windows have lowered the bitrate.
+    let mut controller = at_a_high_bitrate(1_000, 500);
+    for window in 1..=2 {
+        controller.on_encoder_drop();
+        controller.on_completed(1);
+        controller.tick(window * 500 * MS);
+    }
+    let most_ms = 1_000 + 120 + i64::from(SEND_BURST_MS);
+    assert!(controller.bitrate_bps() < 2_000_000);
+    assert!(outstanding_ms(&controller) > most_ms);
     assert!(!controller.admit_frame());
 }
 
