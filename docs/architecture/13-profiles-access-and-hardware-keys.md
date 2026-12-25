@@ -436,6 +436,26 @@ than one key.
   ([03](03-protocol-v2.md) section 4.1) and `account_key` the key that
   connection signed in with. The existing key may sign the same statement as
   an approval that can be shown to others; the server does not need it.
+- **A party that may hold a key is on record before it is asked.** The
+  answer to `LinkKey` can be lost: the connection breaks after the server
+  took the key, or the client ends in that moment. So the client writes the
+  party down first (`key_links`, with the time 0 for "asked, no answer") and
+  takes it off again only when the server refused the key or the request was
+  never sent. Until an answer is known the party counts as one that does not
+  hold the key where that is shown, and as one that may hold it where the
+  key is removed:
+  - "Remove" sends `UnlinkKey` to every party that holds the key or may
+    hold it, and refuses while one of them is not connected. A party that is
+    being asked at that moment answers first (or its request times out);
+  - the next connection asks the party again. "Conflict" then means that
+    some account has the key; the client looks with `ListKeys` whether it is
+    this one.
+
+  Two cases remain, and in both the key can stay valid at a party that is
+  not told. A power cut can take back the last writes of the client database,
+  so also a party that was written down a moment before. And a party that
+  was removed from the list takes its record with it, until the user joins
+  it again and it is asked again.
 - Roles, bans and history belong to the account, not to a key.
 - There is no global account, so linking is per server. The client keeps the
   list of the user's keys and offers to link the missing ones when it

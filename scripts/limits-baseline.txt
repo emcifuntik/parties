@@ -174,7 +174,7 @@
 837 0 crates/parties-server/tests/routing.rs
 857 0 crates/parties-server/tests/server.rs
 1407 0 crates/parties-server/tests/visibility.rs
-896 0 crates/parties-store/src/identity.rs
+808 0 crates/parties-store/src/identity.rs
 680 0 crates/parties-store/src/parties.rs
 707 0 crates/parties-store/tests/identity.rs
 1104 0 crates/parties-testkit/src/peer.rs

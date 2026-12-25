@@ -116,20 +116,6 @@ fn add_derived_key(
 }
 
 impl Shared {
-    /// Whether the answer of a key that was just made may be kept. When
-    /// not, its credential is there all the same: the next try reads it
-    /// instead of making one more.
-    fn may_keep_new(
-        &self,
-        kind: KeyKind,
-        answer: &KeyAnswer,
-        request: &Request,
-    ) -> Result<(), KeyFailure> {
-        self.may_keep(request).inspect_err(|_| {
-            self.keys.remember(kind, answer.credential_id.clone());
-        })
-    }
-
     /// The first run with a key in a passkey or on a hardware key: makes
     /// the credential, derives the identity from its secret and stores it.
     pub(super) async fn create_key_identity(
@@ -143,7 +129,6 @@ impl Shared {
             .make_credential(kind, name.clone(), Vec::new(), request)
             .await
             .map_err(KeyFailure::Asked)?;
-        self.may_keep_new(kind, &answer, request)?;
         // A key in a passkey has a recovery phrase, which the user writes
         // down next; a key on a hardware key has none (doc 13, 6.7 and
         // 7.2).
@@ -174,7 +159,7 @@ impl Shared {
             .ask_credential(kind, None, request)
             .await
             .map_err(KeyFailure::Asked)?;
-        self.may_keep(request)?;
+        self.may_keep(request).map_err(KeyFailure::Asked)?;
         let (result, seq, rows) = self
             .with_rows(move |store, platform| {
                 add_derived_key(store, platform, kind, &answer).map(|_| ())
@@ -212,7 +197,7 @@ impl Shared {
         let expected = primary.fingerprint();
         let (phrase, _) = passkey::unlock(answer.prf.expose(), expected.as_ref())
             .map_err(|_| KeyFailure::WrongKey)?;
-        self.may_keep(request)?;
+        self.may_keep(request).map_err(KeyFailure::Asked)?;
         let (result, seq, rows) = self
             .with_rows(move |store, platform| {
                 store.restore_secret(
@@ -282,7 +267,6 @@ impl Shared {
             .make_credential(kind, name, exclude, request)
             .await
             .map_err(KeyFailure::Asked)?;
-        self.may_keep_new(kind, &answer, request)?;
         let (result, seq, rows) = self
             .with_rows(move |store, platform| add_derived_key(store, platform, kind, &answer))
             .await

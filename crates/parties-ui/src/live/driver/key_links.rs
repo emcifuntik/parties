@@ -59,6 +59,36 @@ impl Added {
     }
 }
 
+/// `LinkKey` for one party, signed, with the party on record as one that
+/// may hold the key.
+struct Ask {
+    request: v2::LinkKey,
+    /// Whether nothing was on record before: a refusal then says that the
+    /// party does not hold the key. Otherwise an earlier request may have
+    /// arrived whose answer did not.
+    first: bool,
+}
+
+fn identity_key(public_key: &[u8]) -> v2::IdentityKey {
+    v2::IdentityKey {
+        algorithm: v2::KeyAlgorithm::Ed25519.into(),
+        public_key: Bytes::copy_from_slice(public_key),
+    }
+}
+
+/// Whether a request that failed changed nothing at the party: it was
+/// refused, or never sent. After any other failure nobody knows.
+const fn changed_nothing(error: &RequestError) -> bool {
+    error.is_refusal()
+        || matches!(
+            error,
+            RequestError::NotConnected
+                | RequestError::NoSuchSession
+                | RequestError::Busy
+                | RequestError::TooLarge
+        )
+}
+
 impl Shared {
     /// The parties a key that was just stored is to be linked to: now
     /// where they are connected, and later where not.
@@ -125,6 +155,11 @@ impl Shared {
     /// Links one key of the identity to the account of a session:
     /// `LinkKey`, with the proof the new key makes over this connection
     /// (document 13, section 6.4). Whether the party holds the key now.
+    ///
+    /// The party is on record before it is asked. An answer that never
+    /// comes (the connection breaks, the client ends) leaves it there as
+    /// one that may hold the key: a removal tells it, and the next
+    /// connection asks it again.
     async fn link_key(
         self: &Arc<Self>,
         engine: &Engine,
@@ -132,6 +167,9 @@ impl Shared {
         party: parties_store::PartyId,
         key: parties_store::KeyId,
     ) -> bool {
+        // A removal waits for the answer, and what it removed is not
+        // linked any more.
+        let _linking = self.keys.linking.lock().await;
         let Some(handle) = engine.session(session) else {
             return false;
         };
@@ -143,8 +181,8 @@ impl Shared {
             return false;
         };
         let platform = Arc::clone(&self.platform);
-        let signed = engine
-            .with_store(move |store| -> Option<v2::LinkKey> {
+        let ask = engine
+            .with_store(move |store| -> Option<Ask> {
                 let identity = store.identity().ok()??;
                 let record = store.key(key).ok()??;
                 let new_key = store.signing_key(platform.keystore(), key).ok()?;
@@ -153,29 +191,41 @@ impl Shared {
                     LinkStatement::new(&exporter, &server_key, &account_key, &new_key.public_key())
                         .ok()?;
                 let proof = statement.sign_with_new_key(&new_key).ok()?;
-                Some(v2::LinkKey {
-                    key: Some(v2::IdentityKey {
-                        algorithm: v2::KeyAlgorithm::Ed25519.into(),
-                        public_key: Bytes::copy_from_slice(new_key.public_key().as_bytes()),
-                    }),
+                let request = v2::LinkKey {
+                    key: Some(identity_key(new_key.public_key().as_bytes())),
                     proof: Bytes::copy_from_slice(proof.as_bytes()),
                     webauthn: None,
                     label: record.label,
-                })
+                };
+                let first = store.set_key_asked(key, party).ok()?;
+                Some(Ask { request, first })
             })
             .await
             .flatten();
-        let Some(request) = signed else {
+        let Some(Ask { request, first }) = ask else {
             return false;
         };
-        if engine.request(session, request).await.is_err() {
-            return false;
-        }
+        let asked_for = request.key.clone();
+        let holds = match engine.request(session, request).await {
+            Ok(()) => Some(true),
+            // Some account has the key already. It is this one when an
+            // earlier answer was lost.
+            Err(RequestError::Conflict { .. }) => engine
+                .request(session, v2::ListKeys {})
+                .await
+                .ok()
+                .map(|list| list.keys.iter().any(|held| held.key == asked_for)),
+            Err(error) => (first && changed_nothing(&error)).then_some(false),
+        };
         let platform = Arc::clone(&self.platform);
-        engine
-            .with_store(move |store| store.set_key_linked(key, party, platform.now()))
-            .await
-            .is_some_and(|linked| linked.is_ok())
+        let _ = engine
+            .with_store(move |store| match holds {
+                Some(true) => store.set_key_linked(key, party, platform.now()),
+                Some(false) => store.set_key_unlinked(key, party).map(|_| ()),
+                None => Ok(()),
+            })
+            .await;
+        holds == Some(true)
     }
 
     /// A party connected: the keys of the identity it does not hold yet
@@ -217,10 +267,11 @@ impl Shared {
         }
     }
 
-    /// "Remove" of a key: every party that holds it is told to stop
-    /// taking it, then this device forgets it. A party that holds it and
-    /// is not connected keeps the key from being removed: the client
-    /// could never tell that party afterwards.
+    /// "Remove" of a key: every party that holds it, or may hold it, is
+    /// told to stop taking it, then this device forgets it. Such a party
+    /// that is not connected keeps the key from being removed: the client
+    /// could never tell it afterwards. A party that is just being asked to
+    /// take a key answers first.
     pub(super) async fn remove_key(
         self: &Arc<Self>,
         model: &ShellModel,
@@ -228,6 +279,7 @@ impl Shared {
     ) -> Result<(), String> {
         let closing = || msg::connect_closing().to_owned();
         let engine = self.engine().ok_or_else(closing)?;
+        let _linking = self.keys.linking.lock().await;
         type Held = (
             parties_store::IdentityKey,
             Vec<(parties_store::PartyId, String)>,
@@ -248,15 +300,15 @@ impl Shared {
                 }
                 let parties = store.parties()?;
                 let links = store
-                    .key_links(record.id)?
+                    .parties_that_may_hold(record.id)?
                     .into_iter()
-                    .map(|link| {
+                    .map(|holder| {
                         let name = parties
                             .iter()
-                            .find(|party| party.id == link.party)
+                            .find(|party| party.id == holder)
                             .map(|party| party.name.clone())
                             .unwrap_or_default();
-                        (link.party, name)
+                        (holder, name)
                     })
                     .collect();
                 Ok((record, links))
@@ -284,10 +336,7 @@ impl Shared {
                 continue;
             };
             let request = v2::UnlinkKey {
-                key: Some(v2::IdentityKey {
-                    algorithm: v2::KeyAlgorithm::Ed25519.into(),
-                    public_key: Bytes::copy_from_slice(&record.public_key),
-                }),
+                key: Some(identity_key(&record.public_key)),
             };
             match engine.request(session, request).await {
                 // A party that does not know the key holds it no longer.

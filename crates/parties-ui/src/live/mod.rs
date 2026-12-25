@@ -200,8 +200,8 @@
 //!   key makes over that connection (`SessionHandle::channel_binding`);
 //!   a party that was away gets it when it connects
 //!   ([`effect::Effect::LinkKeys`]). "Remove" tells every party that
-//!   holds the key first (`UnlinkKey`), and refuses while one of them is
-//!   away. Every failure of the system has its own words
+//!   may hold the key first (`UnlinkKey`), and refuses while one of them
+//!   is away. Every failure of the system has its own words
 //!   ([`crate::model::KeyFault`]); a dialog the user closed is a notice.
 //! - **A mention is written with the list of the composer.** A mention is
 //!   what the lists of a message say; in the text the protocol writes its

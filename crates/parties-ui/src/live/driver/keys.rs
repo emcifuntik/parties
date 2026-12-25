@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use parties_identity::passkey;
 
 use super::super::authenticator::{
-    Answer as KeyAnswer, AskCredential, Attachment, Authenticator, AuthenticatorError, KeyFailure,
-    KeyReply, KeyTalk, NewCredential,
+    Answer as KeyAnswer, AskCredential, Attachment, Authenticator, AuthenticatorError, KeyReply,
+    KeyTalk, NewCredential,
 };
 use super::super::effect::{Effect, KeyAsk, KeyOutcome, KeyRequestId, Outcome};
 use super::super::limits::KEY_CANCEL_AGAIN;
@@ -29,6 +29,9 @@ pub(super) struct KeyRequests {
     /// Held while an authenticator is called: a request that follows a
     /// cancelled one waits until that has let go of the key.
     calling: tokio::sync::Mutex<()>,
+    /// Held while a party is asked to take a key, and while a key is
+    /// removed: a removal has to know who took it.
+    pub(super) linking: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -107,7 +110,7 @@ impl KeyRequests {
     }
 
     /// Remembers a credential for the next try.
-    pub(super) fn remember(&self, kind: KeyKind, credential_id: Vec<u8>) {
+    fn remember(&self, kind: KeyKind, credential_id: Vec<u8>) {
         *lock(&self.made) = Some((kind, credential_id));
     }
 }
@@ -170,12 +173,12 @@ impl Shared {
     /// Whether what a key answered may be kept. The core says so in the
     /// lock of its turns: either the user ended the request before, and
     /// nothing is stored, or it is too late to end it.
-    pub(super) fn may_keep(&self, request: &Request) -> Result<(), KeyFailure> {
+    pub(super) fn may_keep(&self, request: &Request) -> Result<(), AuthenticatorError> {
         // Also a client that is being closed ends its talks.
         if !request.talk.ended() && lock(&self.core).view.keys.keep_answer(request.id) {
             Ok(())
         } else {
-            Err(KeyFailure::Asked(AuthenticatorError::Cancelled))
+            Err(AuthenticatorError::Cancelled)
         }
     }
 
@@ -232,9 +235,11 @@ impl Shared {
     /// credential it has just made, so the second request is what tells
     /// whether the credential can give one at all.
     ///
-    /// A credential that was made and then not read (the user ended the
-    /// second request) is remembered: the next try reads it instead of
-    /// making one more.
+    /// What comes back may be kept ([`may_keep`](Self::may_keep)). A
+    /// credential that was made and then not read, or not kept, because the
+    /// user ended the request, is remembered: the next try reads it instead
+    /// of making one more. All of that is settled before the authenticator
+    /// is free, so a request that waits for it finds the credential.
     pub(super) async fn make_credential(
         self: &Arc<Self>,
         kind: KeyKind,
@@ -242,6 +247,7 @@ impl Shared {
         exclude: Vec<Vec<u8>>,
         request: &Request,
     ) -> Result<KeyAnswer, AuthenticatorError> {
+        let asked_by = request.clone();
         self.with_authenticator(request, move |shared, authenticator, talk| {
             let attachment = Attachment::of(kind);
             let remembered = lock(&shared.keys.made)
@@ -281,7 +287,12 @@ impl Shared {
                 Ok(answer) if answer.credential_id != credential_id => {
                     Err(AuthenticatorError::NoCredential)
                 }
-                Ok(answer) => Ok(answer),
+                Ok(answer) => {
+                    shared.may_keep(&asked_by).inspect_err(|_| {
+                        shared.keys.remember(kind, credential_id);
+                    })?;
+                    Ok(answer)
+                }
                 Err(error) => {
                     // The credential is still there to be read, unless it
                     // is gone or of no use.
@@ -323,8 +334,13 @@ impl Shared {
 mod tests {
     use core::time::Duration;
 
+    use parties_core::{Engine, HeadlessPlatform, PlatformServices};
     use parties_identity::pin::Pin;
+    use parties_store::{MemoryKeystore, Store};
+    use parties_transport::handshake::client::ClientInfo;
 
+    use super::super::super::authenticator::{FakeAuthenticator, Made};
+    use super::super::super::{LiveCore, LiveOptions};
     use super::*;
     use crate::model::{KeyStep, PinAsked};
 
@@ -394,5 +410,58 @@ mod tests {
         assert!(keys.hear(vec![answer(SECOND)]).is_empty());
         let heard = open.talk.hear(Duration::ZERO).expect("nobody ended it");
         assert!(matches!(heard, Some(KeyReply::Pin(_))));
+    }
+
+    /// Its good answer crosses the cancel of the user.
+    struct CrossedKey(FakeAuthenticator);
+
+    impl Authenticator for CrossedKey {
+        fn make(&self, new: &NewCredential, talk: &KeyTalk) -> Result<Made, AuthenticatorError> {
+            self.0.make(new, talk)
+        }
+
+        fn ask(
+            &self,
+            asked: &AskCredential,
+            talk: &KeyTalk,
+        ) -> Result<KeyAnswer, AuthenticatorError> {
+            let answer = self.0.ask(asked, talk);
+            talk.end();
+            answer
+        }
+
+        fn cancel(&self) {}
+    }
+
+    /// The credential is remembered by the call that made it: a request
+    /// that waits for the authenticator begins as soon as that is over.
+    #[tokio::test]
+    async fn an_answer_that_crosses_the_cancel_leaves_its_credential_to_the_next_request() {
+        let about = ClientInfo {
+            name: "parties-ui tests".to_owned(),
+            version: "0".to_owned(),
+            platform: "test".to_owned(),
+        };
+        let headless = HeadlessPlatform::new(Arc::new(MemoryKeystore::new()), about);
+        let platform: Arc<dyn PlatformServices> = Arc::new(headless);
+        let store = Store::open_in_memory().expect("a database in memory");
+        let engine = Engine::new(Arc::clone(&platform), store).expect("inside a runtime");
+        let options = LiveOptions {
+            authenticator: Some(Arc::new(CrossedKey(FakeAuthenticator::new()))),
+            ..LiveOptions::default()
+        };
+        let core = LiveCore::start(engine, platform, options)
+            .await
+            .expect("the database is readable");
+        let shared = &core.shared;
+        let first = shared.begin_key_request(&core.model(), FIRST);
+        let kind = KeyKind::HardwareKey;
+        let came = shared
+            .make_credential(kind, "Mila".to_owned(), Vec::new(), &first)
+            .await;
+        assert_eq!(came.err(), Some(AuthenticatorError::Cancelled));
+        let made = lock(&shared.keys.made).take();
+        assert_eq!(made.map(|(kind, _)| kind), Some(kind));
+        core.stop().await;
     }
 }

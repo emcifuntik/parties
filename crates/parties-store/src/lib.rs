@@ -160,6 +160,7 @@ pub mod fuzzing {
     }
 }
 pub mod identity;
+pub mod key_links;
 pub mod keystore;
 pub mod limits;
 pub mod member_audio;
@@ -171,7 +172,8 @@ pub mod window;
 
 pub use db::{APPLICATION_ID, DATABASE_FILE_NAME, Store};
 pub use error::{StoreError, TextProblem};
-pub use identity::{Identity, IdentityKey, KeyAlgorithm, KeyHome, KeyId, KeyLink, NewKey};
+pub use identity::{Identity, IdentityKey, KeyAlgorithm, KeyHome, KeyId, NewKey};
+pub use key_links::KeyLink;
 pub use keystore::{
     HeldSecrets, KEYSTORE_SERVICE, Keystore, KeystoreError, MemoryKeystore, OsKeystore,
 };
