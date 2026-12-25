@@ -103,6 +103,10 @@ impl ViewState {
                     }
                     continue;
                 }
+                Effect::RemoveKey { key } => {
+                    self.keys.removing.retain(|removing| removing != key);
+                    continue;
+                }
                 _ => continue,
             };
             match ask.then {

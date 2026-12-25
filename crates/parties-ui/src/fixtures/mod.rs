@@ -38,14 +38,14 @@ use crate::{
     model::{
         Access, AppSwitch, Avatar, BackupPhrase, CameraChoice, CameraInset, CameraMenu, CenterView,
         ChannelId, CodecChoice, Corner, CreateIdentity, Home, HotkeyAction, Hotkeys, IdentityCard,
-        InputMode, JoinDialog, JoinHolds, JoinServer, KeyEntry, KeyHome, KeyKind, KeyLinkState,
-        KeyOffer, KeyStorage, Keys, Member, MemberGroup, MemberList, MemberMoves, MessageId,
-        Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
-        PartyLinkLine, PartyName, PartyProfile, PartySettingsPage, PartyTab, Picture, PictureCrop,
-        Presence, Profile, RestoreIdentity, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef,
-        RoomStream, SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState,
-        StorageSettings, StreamSource, StreamStats, StreamView, Switcher, TextChannel, TrustDialog,
-        TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        InputMode, JoinDialog, JoinHolds, JoinServer, KeyHome, KeyLinkState, KeyStorage, Member,
+        MemberGroup, MemberList, MemberMoves, MessageId, Onboarding, PHRASE_WORDS, PartyCard,
+        PartyHeader, PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartyProfile,
+        PartySettingsPage, PartyTab, Picture, PictureCrop, Presence, Profile, RestoreIdentity,
+        RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState,
+        SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
+        StreamSource, StreamStats, StreamView, Switcher, TextChannel, TrustDialog, TrustKind,
+        UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -247,30 +247,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                 },
             ],
         },
-        keys: Keys {
-            keys: vec![
-                KeyEntry {
-                    id: 1,
-                    kind: KeyKind::Passkey,
-                    name: "Passkey \u{b7} Windows Hello".to_owned(),
-                    detail: "Added 11 Nov 2026 \u{b7} last used today".to_owned(),
-                },
-                KeyEntry {
-                    id: 2,
-                    kind: KeyKind::Passkey,
-                    name: "Passkey \u{b7} iCloud Keychain".to_owned(),
-                    detail: "Added 11 Nov 2026 on iPhone 17 Pro \u{b7} linked to 3 of 4 parties"
-                        .to_owned(),
-                },
-                KeyEntry {
-                    id: 3,
-                    kind: KeyKind::HardwareKey,
-                    name: "YubiKey 5C NFC".to_owned(),
-                    detail: "Added 2 Nov 2026 \u{b7} last used yesterday".to_owned(),
-                },
-            ],
-            offer: KeyOffer::ALL,
-        },
+        keys: keys::user_keys(),
         voice: VoiceSettings {
             input_device: "Microphone (fifine SC3)".to_owned(),
             no_microphone: false,

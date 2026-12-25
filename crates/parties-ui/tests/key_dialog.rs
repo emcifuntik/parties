@@ -318,3 +318,18 @@ fn a_key_the_system_cannot_be_asked_for_is_offered_nowhere() {
     assert_eq!(offered_everywhere(hardware_only), [(false, true); 3]);
     assert_eq!(offered_everywhere(KeyOffer::ALL), [(true, true); 3]);
 }
+
+/// The key is being removed and a party has not answered: "Remove" is dim
+/// and deaf, and the other rows are as they were.
+#[test]
+fn the_row_of_a_key_that_is_being_removed_waits() {
+    let mut state = fixtures::glass_settings(&Pictures::none(), SettingsPage::Keys);
+    state.keys.removing = vec![2];
+    let mut shell = Harness::with(state);
+    assert!(shell.has_class("key-2-remove", "inert"));
+    assert!(!shell.has_class("key-1-remove", "inert"));
+    shell.click("key-2-remove");
+    assert!(shell.exists("key-2"));
+    shell.click("key-1-remove");
+    assert!(!shell.exists("key-1"));
+}

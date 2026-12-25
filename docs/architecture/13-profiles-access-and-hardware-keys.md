@@ -446,7 +446,8 @@ than one key.
   key is removed:
   - "Remove" sends `UnlinkKey` to every party that holds the key or may
     hold it, and refuses while one of them is not connected. A party that is
-    being asked at that moment answers first (or its request times out);
+    being asked at that moment answers first (or its request times out).
+    Until the removal ends the row's own "Remove" is dim and does nothing;
   - the next connection asks the party again. "Conflict" then means that
     some account has the key; the client looks with `ListKeys` whether it is
     this one.

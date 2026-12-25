@@ -629,7 +629,7 @@ fn accept_prompt(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
         Prompt::Confirm(Confirm {
             action: ConfirmAction::RemoveKey(key),
             ..
-        }) => return vec![Effect::RemoveKey { key }],
+        }) => return keys::remove_key(view, key),
         other => other,
     };
     let Some((party, session)) = front(view, sources) else {

@@ -497,9 +497,9 @@ pub enum Outcome {
     },
     /// How far each party is with a key of the identity that was added.
     KeyLinks { key: u32, links: Vec<PartyLinkLine> },
-    /// A key of the identity is gone from every party and from this
+    /// This key of the identity is gone from every party and from this
     /// device, or the sentence that says why it is not.
-    KeyRemoved(Result<(), String>),
+    KeyRemoved(u32, Result<(), String>),
     /// "Use another identity": the identity is gone from this device, or
     /// why it is not.
     IdentityRemoved(Result<(), String>),

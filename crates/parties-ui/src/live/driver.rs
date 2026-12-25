@@ -2383,7 +2383,7 @@ impl Shared {
                 })
             }
             Effect::RemoveKey { key } => {
-                Some(Outcome::KeyRemoved(self.remove_key(model, key).await))
+                Some(Outcome::KeyRemoved(key, self.remove_key(model, key).await))
             }
             Effect::Updater(ask) => {
                 self.ask_updater(model, ask);

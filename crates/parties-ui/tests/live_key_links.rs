@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use live_support::real::TempDir;
-use live_support::{Live, POLL, STEP, Setup, TestServer, snapshot};
+use live_support::{Live, POLL, Peer, STEP, Setup, TestServer, snapshot};
 use parties_proto::codes::CloseCode;
 use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::response::Payload;
@@ -27,7 +27,7 @@ use parties_ui::model::{KeyDialog, View};
 
 const PARTY: &str = "Night Shift";
 
-/// Long enough for a removal that waits for nobody to be done.
+/// Long enough for a removal that waits for nobody to tell the party.
 const MEANWHILE: Duration = Duration::from_millis(300);
 
 /// A client whose security key answers at once.
@@ -97,14 +97,33 @@ fn unlinking(body: Body) -> Option<IdentityKey> {
     }
 }
 
+/// "Remove" while the party has not answered `LinkKey`: the party hears
+/// nothing before it does, the row waits, and a second "Remove" is none.
+async fn remove_key_before_the_answer(live: &Live, peer: &mut Peer) {
+    remove_key(live);
+    let row = live.state().keys.keys[0].id;
+    live.until("the row that waits", |state| state.keys.removing == [row])
+        .await;
+    remove_key(live);
+    let heard = tokio::time::timeout(MEANWHILE, peer.request()).await;
+    assert!(heard.is_err(), "it was told too early: {heard:?}");
+    let state = live.state();
+    assert_eq!((state.prompt, state.toasts.len()), (None, 0));
+    assert_eq!(keys_on_record(live).await, 2);
+}
+
 /// The party is told to stop taking `key`, and only then the key is gone.
-async fn told_and_removed(live: &Live, peer: &mut live_support::Peer, key: &IdentityKey) {
+async fn told_and_removed(live: &Live, peer: &mut Peer, key: &IdentityKey) {
     let (id, unlinked) = peer.expect(unlinking).await;
     assert_eq!(&unlinked, key);
     assert_eq!(keys_on_record(live).await, 2);
     assert!(!says(live, "Key removed"));
     peer.ok(id, None).await;
     until_said(live, "Key removed").await;
+    live.settled().await;
+    // Once: a second removal would find no such key.
+    assert!(!says(live, "This key is not one of your keys any more."));
+    assert!(live.state().keys.removing.is_empty());
     assert_eq!(keys_on_record(live).await, 1);
 }
 
@@ -118,8 +137,7 @@ async fn a_key_removed_while_a_party_answers_is_taken_back_there() {
     let mut peer = server.peer().await;
     add_key(&live).await;
     let (link, key) = peer.expect(linking).await;
-    remove_key(&live);
-    tokio::time::sleep(MEANWHILE).await;
+    remove_key_before_the_answer(&live, &mut peer).await;
     peer.ok(link, None).await;
     told_and_removed(&live, &mut peer, &key).await;
 }
@@ -134,9 +152,28 @@ async fn a_key_removed_while_a_party_that_came_later_answers_is_taken_back_there
     live.join(&server).await;
     let mut peer = server.peer().await;
     let (link, key) = peer.expect(linking).await;
-    remove_key(&live);
-    tokio::time::sleep(MEANWHILE).await;
+    remove_key_before_the_answer(&live, &mut peer).await;
     peer.ok(link, None).await;
+    told_and_removed(&live, &mut peer, &key).await;
+}
+
+/// The answer to the first `LinkKey` is lost with the connection, and the
+/// second one is refused: that says nothing about the first, so the party
+/// is told all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_party_that_refused_the_key_after_a_lost_answer_is_told() {
+    let mut server = TestServer::start(1, snapshot(PARTY));
+    let live = client(Setup::default()).await;
+    live.join(&server).await;
+    let mut peer = server.peer().await;
+    add_key(&live).await;
+    let (_, key) = peer.expect(linking).await;
+    peer.close(CloseCode::ServerShutdown);
+    let mut peer = server.peer().await;
+    let (again, _) = peer.expect(linking).await;
+    peer.refuse(again, StatusCode::LimitExceeded).await;
+    live.settled().await;
+    remove_key(&live);
     told_and_removed(&live, &mut peer, &key).await;
 }
 

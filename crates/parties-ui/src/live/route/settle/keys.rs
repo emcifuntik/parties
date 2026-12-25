@@ -9,6 +9,7 @@ use crate::model::{
     BackupPhrase, HardwareKeyName, KeyDialog, KeyFault, KeyKind, KeyProblem, Onboarding,
     PartyLinkLine, View,
 };
+use crate::msg;
 
 /// Something came of `request`, or it is a step further. When it is not
 /// the request under way it is over: the user ended it while this was on
@@ -113,5 +114,19 @@ pub(super) fn key_links(view: &mut ViewState, key: u32, links: Vec<PartyLinkLine
     }
     if let Some(KeyDialog::PasskeyLinked(shown)) = &mut view.key_dialog {
         *shown = links;
+    }
+}
+
+/// A key is removed, or stays for a reason.
+pub(super) fn key_removed(
+    view: &mut ViewState,
+    key: u32,
+    removed: Result<(), String>,
+    now_ms: i64,
+) {
+    view.keys.removing.retain(|removing| *removing != key);
+    match removed {
+        Ok(()) => view.done(msg::key_removed(), now_ms),
+        Err(text) => view.failed(text, now_ms),
     }
 }

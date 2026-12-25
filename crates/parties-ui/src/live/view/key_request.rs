@@ -24,6 +24,9 @@ pub struct KeyRequests {
     pub typed: Option<TypedPin>,
     /// The key whose parties "Passkey added" lists while they take it.
     pub linking: Option<u32>,
+    /// The keys being removed. Each is here once, until the driver says
+    /// what came of it.
+    pub removing: Vec<u32>,
     /// The request that is under way.
     under_way: Option<UnderWay>,
     /// The id of the last request that was begun.
@@ -63,6 +66,7 @@ impl KeyRequests {
             asker: KeyAsker::System,
             typed: None,
             linking: None,
+            removing: Vec::new(),
             under_way: None,
             last: KeyRequestId::NONE,
             openings: 0,

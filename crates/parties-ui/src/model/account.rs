@@ -37,6 +37,8 @@ pub struct Keys {
     /// Which keys can be made, asked for and added on this system, besides
     /// one on this device: the first run offers them too.
     pub offer: KeyOffer,
+    /// The keys being removed: a party may take its time to answer.
+    pub removing: Vec<u32>,
 }
 
 impl Keys {
@@ -86,6 +88,7 @@ mod tests {
         let mut keys = Keys {
             keys: vec![key(1), key(2)],
             offer: KeyOffer::ALL,
+            removing: Vec::new(),
         };
         assert!(!keys.remove(7), "an unknown key removes nothing");
         assert!(keys.remove(1));

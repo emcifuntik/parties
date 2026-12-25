@@ -15,5 +15,6 @@ pub(super) fn keys(sources: &Sources, view: &ViewState, now_ms: i64) -> Keys {
             .map(|key| key.entry(now_ms))
             .collect(),
         offer: view.keys.offer,
+        removing: view.keys.removing.clone(),
     }
 }

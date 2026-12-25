@@ -206,6 +206,10 @@ pub(super) fn cancel_key(view: &mut ViewState, now_ms: i64) -> Vec<Effect> {
 
 /// "Remove" of a row of "Your keys": asks first.
 pub(super) fn ask_remove_key(view: &mut ViewState, sources: &Sources, key: u32) {
+    // It is on its way out: a party that takes its time is waited for once.
+    if view.keys.removing.contains(&key) {
+        return;
+    }
     let Some(stored) = sources
         .client
         .identity
@@ -220,4 +224,10 @@ pub(super) fn ask_remove_key(view: &mut ViewState, sources: &Sources, key: u32) 
         &stored.label,
         stored.kind,
     )));
+}
+
+/// "Remove", confirmed.
+pub(super) fn remove_key(view: &mut ViewState, key: u32) -> Vec<Effect> {
+    view.keys.removing.push(key);
+    vec![Effect::RemoveKey { key }]
 }

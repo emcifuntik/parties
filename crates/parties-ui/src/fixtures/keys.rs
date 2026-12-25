@@ -1,13 +1,42 @@
-//! The dialogs about keys, one state each.
+//! The keys of the user, and the dialogs about keys, one state each.
 
 use super::{Pictures, glass_home, passkey_links};
 use crate::{
     model::{
-        HardwareKeyName, KeyAsker, KeyDialog, KeyFault, KeyKind, KeyPin, KeyProblem, KeyStep,
-        KeyTask, KeyWait, PinAsked, ShellState, WaitInstead, WaitSign,
+        HardwareKeyName, KeyAsker, KeyDialog, KeyEntry, KeyFault, KeyKind, KeyOffer, KeyPin,
+        KeyProblem, KeyStep, KeyTask, KeyWait, Keys, PinAsked, ShellState, WaitInstead, WaitSign,
     },
     msg,
 };
+
+/// "Your keys", as the Keys page of the Glass window draws them.
+pub(super) fn user_keys() -> Keys {
+    Keys {
+        keys: vec![
+            KeyEntry {
+                id: 1,
+                kind: KeyKind::Passkey,
+                name: "Passkey \u{b7} Windows Hello".to_owned(),
+                detail: "Added 11 Nov 2026 \u{b7} last used today".to_owned(),
+            },
+            KeyEntry {
+                id: 2,
+                kind: KeyKind::Passkey,
+                name: "Passkey \u{b7} iCloud Keychain".to_owned(),
+                detail: "Added 11 Nov 2026 on iPhone 17 Pro \u{b7} linked to 3 of 4 parties"
+                    .to_owned(),
+            },
+            KeyEntry {
+                id: 3,
+                kind: KeyKind::HardwareKey,
+                name: "YubiKey 5C NFC".to_owned(),
+                detail: "Added 2 Nov 2026 \u{b7} last used yesterday".to_owned(),
+            },
+        ],
+        offer: KeyOffer::ALL,
+        removing: Vec::new(),
+    }
+}
 
 /// The passkey being asked for, as its frame draws it.
 fn passkey_wait() -> KeyWait {

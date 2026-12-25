@@ -463,11 +463,8 @@ pub fn settle(
             keys::key_links(view, key, links);
             Vec::new()
         }
-        Outcome::KeyRemoved(removed) => {
-            match removed {
-                Ok(()) => view.done(msg::key_removed(), now_ms),
-                Err(text) => view.failed(text, now_ms),
-            }
+        Outcome::KeyRemoved(key, removed) => {
+            keys::key_removed(view, key, removed, now_ms);
             Vec::new()
         }
         Outcome::IdentityFailed(text) => {

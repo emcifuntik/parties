@@ -6,6 +6,7 @@ use core::time::Duration;
 use parties_core::ConnectionState;
 
 use super::super::effect::{KeyOutcome, Outcome};
+use super::super::project::project;
 use super::super::source::{SessionKey, StoredKey};
 use super::super::testing::{NOW, came, data, one_party};
 use super::*;
@@ -106,6 +107,11 @@ fn a_key_is_removed_after_a_question() {
     );
     assert_eq!(view.prompt, None);
 
+    // Its parties take their time: it is removed once, and the row waits.
+    assert!(go(&mut view, &sources, Command::RemoveKey(3)).is_empty());
+    assert_eq!(view.prompt, None);
+    assert_eq!(project(&sources, &view, NOW).keys.removing, [3]);
+
     // The passkey stays with its provider, and the question says so.
     go(&mut view, &sources, Command::RemoveKey(2));
     let Some(Prompt::Confirm(confirm)) = view.prompt.take() else {
@@ -113,14 +119,17 @@ fn a_key_is_removed_after_a_question() {
     };
     assert!(confirm.body.ends_with("delete it there too."));
 
-    settle(&mut view, &sources, Outcome::KeyRemoved(Ok(())), NOW);
+    settle(&mut view, &sources, Outcome::KeyRemoved(2, Ok(())), NOW);
     settle(
         &mut view,
         &sources,
-        Outcome::KeyRemoved(Err(
-            "Connect to Cinema Sunday first: it takes this key, and has to be told to stop."
-                .to_owned(),
-        )),
+        Outcome::KeyRemoved(
+            3,
+            Err(
+                "Connect to Cinema Sunday first: it takes this key, and has to be told to stop."
+                    .to_owned(),
+            ),
+        ),
         NOW,
     );
     assert_eq!(
@@ -133,6 +142,38 @@ fn a_key_is_removed_after_a_question() {
             ),
         ]
     );
+}
+
+/// A removal that ended, or never began, can be asked for again.
+#[test]
+fn a_key_that_stayed_can_be_removed_again() {
+    let mut sources = one_party();
+    let Some(identity) = &mut sources.client.identity else {
+        panic!("an identity");
+    };
+    identity.keys = vec![StoredKey {
+        id: 3,
+        kind: KeyKind::HardwareKey,
+        label: "Blue YubiKey".to_owned(),
+        added_at_ms: NOW,
+        last_used_at_ms: None,
+    }];
+    let mut view = ViewState::new(true, "Mila");
+    let failed = |view: &mut ViewState, _: Vec<Effect>| {
+        let removed = Outcome::KeyRemoved(3, Err("Not now.".to_owned()));
+        settle(view, &sources, removed, NOW);
+    };
+    let never_began = |view: &mut ViewState, asked: Vec<Effect>| view.not_asked(&asked);
+    for ends in [
+        &failed as &dyn Fn(&mut ViewState, Vec<Effect>),
+        &never_began,
+    ] {
+        go(&mut view, &sources, Command::RemoveKey(3));
+        let asked = go(&mut view, &sources, Command::AcceptPrompt);
+        assert_eq!(asked, [Effect::RemoveKey { key: 3 }]);
+        ends(&mut view, asked);
+        assert!(project(&sources, &view, NOW).keys.removing.is_empty());
+    }
 }
 
 /// "Passkey added" opens as the key is stored, and says of each party when
