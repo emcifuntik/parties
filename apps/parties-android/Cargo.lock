@@ -1648,8 +1648,6 @@ dependencies = [
 [[package]]
 name = "jni-sys"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6377a88cb3910bee9b0fa88d4f42e1d2da8e79915598f65fb0c7ee14c878af2"
 dependencies = [
  "jni-sys-macros",
 ]
@@ -2798,6 +2796,7 @@ name = "parties-android"
 version = "0.0.0"
 dependencies = [
  "jni 0.22.4",
+ "jni-sys 0.4.1",
  "lurq",
  "parties-audio",
  "parties-core",

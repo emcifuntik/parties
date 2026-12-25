@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use jni::errors::Error as JniError;
 use jni::objects::{JClass, JObjectArray, JString};
-use jni::sys::jboolean;
 use jni::{EnvUnowned, Outcome, jni_sig, jni_str};
 use parties_audio::device::aaudio_backend::AaudioBackend;
 use parties_core::audio::AudioHost;
@@ -129,6 +128,9 @@ extern "system" fn Java_app_parties_client_MainActivity_press(
 /// `MainActivity.windowSeen`: whether the window is on the screen, and whether
 /// it has the focus. On the main thread of Java, which does not wait for what
 /// comes of it.
+///
+/// A `boolean` of Java is one byte, and the rest of its register is undefined on
+/// ARM64. A `bool` here would take it to be clear.
 #[expect(
     unsafe_code,
     reason = "Java finds it by this name, which no other library of the package exports"
@@ -137,10 +139,10 @@ extern "system" fn Java_app_parties_client_MainActivity_press(
 extern "system" fn Java_app_parties_client_MainActivity_windowSeen(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
-    shown: jboolean,
-    focused: jboolean,
+    shown: u8,
+    focused: u8,
 ) {
-    LINE.attend(Attention::of(shown, focused));
+    LINE.attend(Attention::of(shown != 0, focused != 0));
 }
 
 /// `MainActivity.linkOpened`: the system opened the application with a link. On
@@ -163,6 +165,7 @@ extern "system" fn Java_app_parties_client_MainActivity_linkOpened<'local>(
 
 /// `MainActivity.keyWithControl`: a key that types something was pressed with
 /// Ctrl. On the main thread of Java, which does not wait for what comes of it.
+/// `shift` is a `boolean` of Java, as in `windowSeen`.
 #[expect(
     unsafe_code,
     reason = "Java finds it by this name, which no other library of the package exports"
@@ -173,9 +176,9 @@ extern "system" fn Java_app_parties_client_MainActivity_keyWithControl(
     _class: JClass<'_>,
     types: i32,
     key: i32,
-    shift: jboolean,
+    shift: u8,
 ) {
-    KEYS.pressed(types, key, shift);
+    KEYS.pressed(types, key, shift != 0);
 }
 
 /// `Zone.changed`: the phone has another time zone. On the main thread of

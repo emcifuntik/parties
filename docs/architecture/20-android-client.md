@@ -118,7 +118,7 @@ python ../check_apk.py app/build/outputs/apk/release/app-release-unsigned.apk
 - **It is a workspace of its own.** Until lurq 0.88.0 it was built on our fork of lurq (the owner, 2026-12-23), and a patch counts for a
   whole workspace, so inside the main one Windows and macOS would have been built on the fork too. That reason is gone since
   2026-12-25; whether the crate joins the main workspace is open. The price is a second `Cargo.lock` and a second list of patches
-  (`rav1d`, `swash`, `cosmic-text`), which have to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
+  (`rav1d`, `swash`, `cosmic-text`; `jni-sys` is its own, section 6), which have to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
   Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-encdec`, `parties-phone`, `parties-store` or
   `parties-ui`, whose code for Android is compiled nowhere else. `parties-encdec` is linted there too, with the test of its decoder; of the
   other four it finds what does not compile, and no lint. GitHub has a job for it (section 6).
@@ -509,7 +509,24 @@ a message typed with the software keyboard and sent, a voice room, a stream in H
 from the notification, a picture sent through the photo picker and saved to Downloads. The page of the recovery phrase is marked secure, the pages
 around it are not. The icon was looked at in the launcher.
 
-**Not tried: a phone and the arm64 package, the themed icon, the first screen, and every job on GitHub.**
+**The arm64 package ended at its first start** (2026-12-25, in the same emulator, which translates ARM), with "Expected an exception after ExceptionCheck"
+from `jni` 0.22.4. A `jboolean` of Java is one byte, and the calling convention of ARM64 (AAPCS64) leaves what is above it in the register undefined.
+`jni-sys` 0.4.1 declares it as a `bool` of Rust, for which the compiler takes the register to be clear, and so 71 calls of `ExceptionCheck` tested the whole of
+it; the translator left something there. With those 71 instructions changed by hand, and nothing else, the application started and showed its first page.
+Whether Android on a real phone clears the register was not looked at. The client builds a copy of the crate (`vendor/jni-sys`, selected in
+`apps/parties-android/Cargo.toml`, which says why) whose functions return the byte, for all 13 that `jni` or its macros can call with a fixed list of
+arguments; the other three, with a variable one, now have the byte for their type. Read in the arm64 library built with it: `jni` 0.22 calls five of
+them, `ExceptionCheck`, `IsSameObject`, `IsInstanceOf`, `IsAssignableFrom` and `CallBooleanMethodA`, and the answer of each is tested as a byte. The crate of the
+keystore calls through `jni` 0.21, whose `jboolean` is a byte already. The fault has not been reported upstream.
+The other direction had the same fault: the `boolean` parameters of `windowSeen` and `keyWithControl` in `activity.rs` come as `u8` now. One place is left, in the
+crate `ndk` 0.9.0: section 9.
+
+**With the copy the arm64 package runs through the translator** (2026-12-26, a debug signature, installed afresh): the first start with a name and the page of
+the phrase, a join link, the system's questions for the microphone and the notifications, a voice room, a stream in H.265 with MediaCodec, the call going on behind the
+launcher, a message, a picture from the photo picker, and a second start that signs in with the key of the first. No text typed and no join code stood in the log.
+The translator runs our code for ARM, but the system and the graphics are those of x86-64, so this says nothing of a phone's drivers or its speed.
+
+**Not tried: a phone, the themed icon and the first screen.** The jobs `android`, `android-tests` and `deny` passed on GitHub on 2026-12-26, before the copy.
 
 - **Nothing that is typed goes to the log.** The text input of `GameActivity` writes it with `Log.d`; R8 takes the calls of `Log.d` and `Log.v`
   out of the whole package. What it logs above these two levels has no text. The debug build still writes it.
@@ -569,5 +586,6 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 | Makers of phones end applications in the background, a service or not | Step 5 on a real phone; more than one maker before a release |
 | The system's echo cancellation differs from phone to phone | Our own canceller is there and can be turned on; judged by ear in step 4 |
 | `GameActivity` writes the text of every input to the log of the system (run: a join code stood there), so recovery phrases too. Only the application itself and a computer on the USB cable can read it there | The shrinker takes those calls out of the release build, and `check_apk.py` finds none left (section 6). Run on 2026-12-25 in the emulator with that build: a message typed with the software keyboard and sent stood in no buffer of the log, neither from the application nor from the system. A join code and a recovery phrase were not typed in it. The debug build writes the text as before |
+| `ndk` 0.9.0 takes the C `bool` of `AMediaFormat_getRect` for one of Rust, and the arm64 library tests its whole register (read, not seen to fail). A "no" taken for a "yes" would give the decoder through memory an empty crop | If a picture has a wrong size on a phone, look there first; a correction of `ndk`, or another way to read the crop |
 | When crash reports come to Android, they are sent over TLS that asks the phone for its certificates: `rustls-platform-verifier` must be initialised with the activity, and its Kotlin class packed and kept by R8, or the client ends in a panic | Today nothing calls it, and the linker drops it from the library. To be done together with the crash reports |
 | `unsafe` and Java bridges spread through the client | They live in `apps/parties-android` and the platform crates, behind safe interfaces |

@@ -12,11 +12,12 @@ publish = false
 # (docs/architecture/20-android-client.md, section 4).
 [workspace]
 
-# The rules of the workspace, but for `unsafe_code`, which three files allow:
+# The rules of the workspace, but for `unsafe_code`, which four files allow:
 # the system finds `android_main` and the native methods of Java by their
 # names, and naming a function for them counts as unsafe (`src/activity.rs`);
-# the activity comes to us as a pointer (`src/java.rs`); and lurq takes a
-# picture of the decoder as one (`src/drawn_buffers.rs`).
+# the activity comes to us as a pointer (`src/java.rs`); lurq takes a
+# picture of the decoder as one (`src/drawn_buffers.rs`); and a test calls what
+# stands in the table of JNI (`tests/java_answers.rs`).
 [lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
@@ -73,6 +74,8 @@ lurq = { version = "0.88", default-features = false }
 parties-l10n-build = { path = "../../crates/parties-l10n-build" }
 
 [dev-dependencies]
+# The table of JNI, of which a test makes one of its own (MIT OR Apache-2.0).
+jni-sys = "0.4.1"
 # The join link of the server of a test.
 parties-identity = { path = "../../crates/parties-identity", default-features = false }
 # A directory per test for the data of the client.
@@ -94,3 +97,14 @@ rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51a
 # As in the workspace, where Cargo.toml says why.
 swash = { path = "../../vendor/swash" }
 cosmic-text = { path = "../../vendor/cosmic-text" }
+# jni-sys 0.4.1 as it is on crates.io, but for the functions of JNI that answer
+# with a `jboolean` (`src/answers.rs`). It takes that for a `bool` of Rust, and
+# Rust takes the register of such an answer to be clear above its byte. The
+# calling convention of ARM64 does not say so: the package ended at its first
+# start in the emulator's translator for ARM, where jni took "no exception" for
+# one. The copy reads the byte alone, for jni and for the code its macros make.
+# Not in the other workspaces: nothing they ship has jni.
+# `tests/java_answers.rs` holds the copy to that. It goes with the first jni-sys
+# that reads the byte; look at its advisories by hand, as for swash. Not
+# reported upstream yet.
+jni-sys = { path = "../../vendor/jni-sys" }

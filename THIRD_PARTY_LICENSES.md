@@ -30,6 +30,7 @@ a dependency may have is in [deny.toml](deny.toml).
 | The font of codes and fingerprints, Geist Mono | `crates/parties-ui/fonts/GeistMono.ttf` | [Geist](https://github.com/vercel/geist-font) | OFL-1.1, Copyright 2024 The Geist Project Authors, in `crates/parties-ui/fonts/GeistMono-OFL.txt` |
 | A copy of the crate swash 0.2.10 with corrections of ours | `vendor/swash/` | [swash](https://github.com/dfrg/swash) | MIT or Apache-2.0, Copyright (c) 2020 Chad Brokaw, in `vendor/swash/LICENSE-MIT` and `vendor/swash/LICENSE-APACHE` |
 | A copy of the crate cosmic-text 0.19.0 with corrections of ours | `vendor/cosmic-text/` | [cosmic-text](https://github.com/pop-os/cosmic-text) | MIT or Apache-2.0, Copyright (c) 2022 System76, in `vendor/cosmic-text/LICENSE-MIT` and `vendor/cosmic-text/LICENSE-APACHE` |
+| A copy of the crate jni-sys 0.4.1 with a correction of ours, in the client for Android alone | `vendor/jni-sys/` | [jni-sys](https://github.com/jni-rs/jni-sys) | MIT or Apache-2.0, Copyright (c) 2015 The rust-jni-sys Developers, in `vendor/jni-sys/LICENSE-MIT` and `vendor/jni-sys/LICENSE-APACHE` |
 
 Both fonts are built into the client. Their names in the files were changed to "Parties Inter" and "Parties Geist
 Mono", by `crates/parties-ui/fonts/rename.py`, so that a font of the original name on somebody's computer is not taken
