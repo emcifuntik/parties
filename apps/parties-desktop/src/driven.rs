@@ -823,8 +823,8 @@ impl WindowControl for QuietWindow {
         self.window.on_screen(x, y)
     }
 
-    fn set_full_screen(&self, full_screen: bool) {
-        self.window.set_full_screen(full_screen);
+    fn set_full_screen(&self, full_screen: bool, carried_out: Box<dyn Fn() + Send>) {
+        self.window.set_full_screen(full_screen, carried_out);
     }
 
     fn quit(&self) {

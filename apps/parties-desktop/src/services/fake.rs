@@ -414,8 +414,7 @@ impl FakeWindow {
         self.full_screen.load(Ordering::Acquire)
     }
 
-    /// How often the window was told to fill its screen or to come
-    /// back from it.
+    /// How often the window was told to fill its screen or to leave it.
     pub fn full_screen_changes(&self) -> u32 {
         self.full_screen_changes.load(Ordering::Acquire)
     }
@@ -448,9 +447,10 @@ impl WindowControl for FakeWindow {
         (0..1920).contains(&x) && (0..1080).contains(&y)
     }
 
-    fn set_full_screen(&self, full_screen: bool) {
+    fn set_full_screen(&self, full_screen: bool, carried_out: Box<dyn Fn() + Send>) {
         self.full_screen.store(full_screen, Ordering::Release);
         self.full_screen_changes.fetch_add(1, Ordering::AcqRel);
+        carried_out();
     }
 
     fn quit(&self) {

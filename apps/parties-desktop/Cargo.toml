@@ -16,7 +16,8 @@ publish.workspace = true
 # Win32 calls in
 # `src/os/windows/win32.rs`, the only module that allows `unsafe` there (with
 # `win32/webauthn.rs` below it, the calls into the system's passkeys, and
-# `win32/authenticode.rs`, who signed an executable). On macOS it is
+# `win32/authenticode.rs`, who signed an executable; and `win32/full_screen.rs`,
+# the window that fills its monitor). On macOS it is
 # `src/os/macos/native.rs`, with a handful too. So the
 # crate cannot take the workspace table, which forbids it. Its own table
 # denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
@@ -43,6 +44,11 @@ path = "src/main.rs"
 # nothing.
 [[test]]
 name = "stream_window"
+harness = false
+
+# Nor does the toolkit run its window anywhere else.
+[[test]]
+name = "full_screen"
 harness = false
 
 [features]
@@ -136,7 +142,7 @@ cap = { version = "0.1", optional = true }
 # hook that keeps it from taking the focus when it opens, its place above
 # the other windows, and (`Win32_UI_Shell`, the subclassing helpers of
 # comctl32) the procedure that keeps its proportions while an edge is
-# dragged; and (`Win32_System_ProcessStatus`) the memory of the process,
+# dragged, and the one that has a window in full screen fill its monitor; and (`Win32_System_ProcessStatus`) the memory of the process,
 # for the diagnostics overlay; and for passkeys and security keys
 # (`src/os/windows/win32/webauthn.rs`) the structures of `webauthn.dll`
 # (`Win32_Networking_WindowsWebServices`) and the two calls that load that
@@ -200,6 +206,10 @@ parties-server = { path = "../../crates/parties-server" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # A directory per test for the data directory and the server's data.
 tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# The desktop of its own the test of full screen puts its window on.
+windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # What the test of the stream's window makes its windows and its drags with.

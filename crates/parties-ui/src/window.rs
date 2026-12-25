@@ -37,13 +37,14 @@ use lurq::{
         component::Component,
         ctx::{Ctx, Timeout},
         wgpu_render::WgpuRenderEngine,
-        window::{AppEvent, WindowHandle},
+        window::AppEvent,
         winit_shell::WinitWindow,
     },
     core::{Locale, effect::Effect},
     node::Element,
 };
 
+pub use self::host::{AskFullScreen, ChangeFullScreen, Host};
 pub use self::{
     glyph_sheet::{MAX_ATLAS_HEIGHT, MAX_SHEET_HEIGHT},
     gpu_memory::{
@@ -62,7 +63,7 @@ use self::gpu_memory::GpuMemoryProbe;
 use self::menu::name_the_menu;
 use crate::{
     PopOut, Shell, ShellModel,
-    components::pop_out::{self, PopOutProps, native},
+    components::pop_out::{self, PopOutProps},
     l10n,
     model::{PopOutPlace, Proportions},
     theme,
@@ -72,6 +73,7 @@ use crate::{
 mod card;
 mod glyph_sheet;
 mod gpu_memory;
+mod host;
 mod menu;
 mod renderer;
 
@@ -294,6 +296,9 @@ pub struct StartOptions {
     /// Keeps the window of a popped-out stream in the proportions of its
     /// picture while an edge is dragged. Without it nothing does.
     pub hold_shape: Option<HoldShape>,
+    /// When the window goes into full screen or out of it
+    /// ([`Host::set_full_screen`]); at once without it.
+    pub change_full_screen: Option<ChangeFullScreen>,
     /// Serve lurq's MCP endpoint with the tools of [`crate::mcp`], for a
     /// test that drives the window. Without it nothing listens.
     #[cfg(feature = "mcp")]
@@ -311,104 +316,6 @@ impl core::fmt::Debug for StartOptions {
     }
 }
 
-/// The main window as its host holds it. Everything here may be called
-/// from any thread; the window acts on it on its own.
-#[derive(Clone)]
-pub struct Host {
-    window: WindowHandle,
-    wake: OnWake,
-    /// Whether the window was last told to be hidden, by this host.
-    hidden: Arc<AtomicBool>,
-}
-
-impl Host {
-    /// Makes the window's thread run [`StartOptions::on_wake`] soon.
-    pub fn wake(&self) {
-        (self.wake)();
-    }
-
-    /// Closes the window without asking [`StartOptions::on_close`], which
-    /// ends [`run_with`]: the "Quit" of a tray menu.
-    pub fn close(&self) {
-        self.window.close();
-    }
-
-    /// Shows the window where it was, back from the tray or the taskbar;
-    /// with `activate` the system may give it the focus as it does, and
-    /// without it the focus stays where it is.
-    pub fn show(&self, activate: bool) {
-        // The toolkit shows a window that never takes the focus without
-        // activating it, and has no other way to say so for one showing.
-        self.hidden.store(false, Ordering::Release);
-        if !activate {
-            self.window.set_no_activate(true);
-        }
-        self.window.set_visible(true);
-        self.window.set_minimized(false);
-        if !activate {
-            self.window.set_no_activate(false);
-        }
-    }
-
-    /// Hides the window: it leaves the screen and the taskbar.
-    pub fn hide(&self) {
-        self.hidden.store(true, Ordering::Release);
-        self.window.set_visible(false);
-    }
-
-    /// Whether the window is hidden: by [`Self::hide`], or from the start
-    /// ([`StartOptions::hidden`]).
-    #[must_use]
-    pub fn is_hidden(&self) -> bool {
-        self.hidden.load(Ordering::Acquire)
-    }
-
-    /// Whether the window is on the screen as far as the toolkit knows:
-    /// not hidden and not minimised. Another window may cover it.
-    #[must_use]
-    pub fn is_shown(&self) -> bool {
-        !self.is_hidden() && !self.window.info().is_minimized
-    }
-
-    /// Whether the window has the keyboard: it is the one in front.
-    #[must_use]
-    pub fn is_focused(&self) -> bool {
-        self.is_shown() && self.window.info().is_focused
-    }
-
-    /// Runs `work` with the system's handle of the window in the next
-    /// frames the window draws, until it answers `true`: what can only be
-    /// done once the window shows. A window that is hidden draws none.
-    pub fn when_drawn(&self, work: impl Fn(NativeWindow) -> bool + Send + 'static) {
-        let window = self.window.clone();
-        // The window keeps the callback until it is done.
-        let _ = self
-            .window
-            .on_frame(move |_| !native(&window).is_some_and(&work));
-    }
-
-    /// The system's handle of the window; `None` before the system has
-    /// made it.
-    pub fn native(&self) -> Option<NativeWindow> {
-        native(&self.window)
-    }
-
-    /// Makes the window fill the monitor it is on, without a frame and
-    /// over the taskbar, or brings it back to the place, the size and the
-    /// maximised state it had (lurq's borderless full screen, which is
-    /// winit's: the system keeps where the window was). A window that is
-    /// as asked already stays as it is.
-    pub fn set_full_screen(&self, full_screen: bool) {
-        self.window.set_full_screen(full_screen);
-    }
-}
-
-impl core::fmt::Debug for Host {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Host").finish_non_exhaustive()
-    }
-}
-
 /// Where the root component leaves the [`Host`] for [`run_with`].
 type HostSlot = Arc<Mutex<Option<Host>>>;
 
@@ -422,6 +329,7 @@ struct HostedProps {
     /// Whether the window starts hidden.
     hidden: bool,
     hold_shape: Option<HoldShape>,
+    change_full_screen: Option<ChangeFullScreen>,
     host: HostSlot,
 }
 
@@ -490,6 +398,7 @@ impl Component for Hosted {
             window,
             wake,
             hidden: Arc::new(AtomicBool::new(props.hidden)),
+            change_full_screen: props.change_full_screen,
         });
         Self {
             _wake: timer,
@@ -529,6 +438,7 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
             on_link: options.on_link,
             hidden: options.hidden,
             hold_shape: options.hold_shape,
+            change_full_screen: options.change_full_screen,
             host: Arc::clone(&slot),
         },
     );
@@ -536,8 +446,7 @@ pub fn run_with(model: ShellModel, options: StartOptions) {
     let host = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     #[cfg(feature = "mcp")]
     if let Some(mcp) = options.mcp {
-        let window = host.as_ref().map(|host| host.window.clone());
-        let handle = crate::mcp::enable(&mut tree, &tree_model, window, mcp);
+        let handle = crate::mcp::enable(&mut tree, &tree_model, host.clone(), mcp);
         if handle.port() == 0 {
             eprintln!("parties: the MCP endpoint could not start");
         }

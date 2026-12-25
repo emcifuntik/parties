@@ -43,11 +43,11 @@ mod state;
 use std::sync::Arc;
 
 use lurq::app::Tree;
-use lurq::app::window::WindowHandle;
 use lurq::mcp::{McpConfig, McpHandle, McpTool, Scope};
 use serde_json::Value;
 
 use crate::ShellModel;
+use crate::window::Host;
 
 pub use frames::{
     DEFAULT_FRAME_WIDTH, DEFAULT_FRAMES, DEFAULT_WAIT, FRAMES_BUDGET, MAX_FRAMES, MAX_WAIT,
@@ -106,11 +106,12 @@ pub(crate) fn text<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 /// Starts lurq's MCP server on `tree`, the tree of the main window, with
-/// the tools of this module and of the host. `window` is the main window.
+/// the tools of this module and of the host. `window` is the main window as
+/// the host holds it.
 pub(crate) fn enable(
     tree: &mut Tree,
     model: &ShellModel,
-    window: Option<WindowHandle>,
+    window: Option<Host>,
     options: McpOptions,
 ) -> McpHandle {
     let recorder = frames::Recorder::new(tree.profiling_handle());

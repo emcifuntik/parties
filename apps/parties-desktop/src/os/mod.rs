@@ -16,32 +16,36 @@
 //! three of macOS: what it starts at sign-in and how it installs an update,
 //! which work on files, and their tests give them files of their own; and
 //! the window of a popped-out stream, whose test (`tests/stream_window.rs`)
-//! puts windows of its own on the desktop, wholly transparent.
+//! puts windows of its own on the desktop, wholly transparent. And one of
+//! Windows: the client's window in full screen, whose test
+//! (`tests/full_screen.rs`) has a desktop of its own for it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use parties_audio::device::cpal_backend::CpalBackend;
-use parties_audio::sounds::Cue;
 use parties_ui::live::authenticator::Authenticator;
 #[cfg(windows)]
 use parties_ui::window::NativeWindow;
-use parties_ui::window::{HoldShape, Host, open_url};
+use parties_ui::window::{ChangeFullScreen, HoldShape, Host, open_url};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::l10n::msg;
 use crate::policy::Awake;
 use crate::services::{
-    Autostart, Browser, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification,
-    Notifier, ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
+    Autostart, Browser, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notifier,
+    ServiceError, Services, TimeZone, Wakefulness, WindowControl, suggested_file_name,
 };
-use crate::updates::{Installer, MayEnd, StartError, Update};
+use crate::updates::Installer;
 
+mod absent;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod tray;
 #[cfg(windows)]
 pub mod windows;
+
+pub use self::absent::{NoCues, NoNotifications, Unsupported};
 
 /// The clipboard of the system, through `arboard`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -261,11 +265,11 @@ impl WindowControl for SystemWindow {
         }
     }
 
-    fn set_full_screen(&self, full_screen: bool) {
+    fn set_full_screen(&self, full_screen: bool, carried_out: Box<dyn Fn() + Send>) {
         // lurq's borderless full screen on the monitor the window is on;
         // leaving it puts the window back where the system remembers it.
         if let Some(host) = self.host() {
-            host.set_full_screen(full_screen);
+            host.set_full_screen_and(full_screen, move |_| carried_out());
         }
     }
 
@@ -324,57 +328,22 @@ pub fn hold_shape() -> Option<HoldShape> {
     }
 }
 
-/// Cues that are not played: `--audio none`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoCues;
-
-impl CueSink for NoCues {
-    fn play(&self, _cue: Cue, _volume: f32) {}
-}
-
-/// Notifications that are not shown: `--no-notifications`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoNotifications;
-
-impl Notifier for NoNotifications {
-    fn notify(&self, _notification: &Notification) -> Result<(), ServiceError> {
-        Ok(())
+/// When the main window changes its full screen, and what has to be done to
+/// it so that it fills its monitor, where the toolkit falls short: on
+/// Windows.
+#[must_use]
+pub fn change_full_screen() -> Option<ChangeFullScreen> {
+    #[cfg(windows)]
+    {
+        Some(Arc::new(|window, ask| {
+            if !windows::win32::full_screen::change(window, ask) {
+                tracing::warn!("a maximised window may end at the taskbar in full screen");
+            }
+        }))
     }
-}
-
-/// A service this system has no implementation of yet.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Unsupported;
-
-impl Autostart for Unsupported {
-    fn is_enabled(&self) -> Result<bool, ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-
-    fn set_enabled(&self, _enabled: bool) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-}
-
-impl LinkHandler for Unsupported {
-    fn register(&self) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-}
-
-impl Installer for Unsupported {
-    fn is_signed_by(&self, _file: &std::fs::File, _path: &Path, _publisher: &str) -> bool {
-        false
-    }
-
-    fn start(&self, _update: &Update<'_>, _may_end: MayEnd<'_>) -> Result<(), StartError> {
-        Err(ServiceError::Unsupported.into())
-    }
-}
-
-impl Notifier for Unsupported {
-    fn notify(&self, _notification: &Notification) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    #[cfg(not(windows))]
+    {
+        None
     }
 }
 
@@ -547,24 +516,6 @@ mod tests {
         for awake in [Awake::System, Awake::Screen, Awake::System, Awake::No] {
             assert_eq!(system.stay(awake), Ok(()), "{awake:?}");
         }
-    }
-
-    #[test]
-    fn what_a_system_lacks_says_so() {
-        assert_eq!(Unsupported.is_enabled(), Err(ServiceError::Unsupported));
-        assert_eq!(
-            Unsupported.set_enabled(true),
-            Err(ServiceError::Unsupported)
-        );
-        assert_eq!(Unsupported.register(), Err(ServiceError::Unsupported));
-        let notification = Notification {
-            title: String::new(),
-            body: String::new(),
-        };
-        assert_eq!(
-            Notifier::notify(&Unsupported, &notification),
-            Err(ServiceError::Unsupported)
-        );
     }
 
     #[test]
