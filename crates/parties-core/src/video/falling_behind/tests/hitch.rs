@@ -1,12 +1,14 @@
-//! A hitch of the graphics card, and what the hardware encoders keep
-//! inside after it, in made-up time: their loops with the real queue
-//! behind them, the measure of the pipeline and the watch.
+//! A hitch of the graphics card and how the share catches up after it, in
+//! made-up time: the loops of the hardware encoders with the real queue
+//! behind them, the turns of the encode thread, the measure of the pipeline
+//! and the watch.
 
 use std::collections::VecDeque;
 
 use parties_encdec::EncodedFrame;
 use parties_encdec::backends::media_foundation::{MAX_QUEUED_INPUTS, OutputQueue};
 use parties_video::handover::HandoverMeter;
+use parties_video::limits::ENCODE_TICK;
 
 use super::*;
 
@@ -85,6 +87,26 @@ impl Encoder {
         }
     }
 
+    /// Without a frame, at `now_us`: the card is asked by AMF, with one
+    /// query. Returns when the call was done.
+    fn ask(&mut self, now_us: i64) -> i64 {
+        let answered_us = match (self.how, self.next_done_us()) {
+            (Loop::Collects, Some(done_us)) => done_us.clamp(now_us, now_us + QUERY_US),
+            _ => now_us,
+        };
+        self.collect(answered_us);
+        answered_us
+    }
+
+    /// The oldest unit that is done at `now_us`: when it was captured.
+    /// Media Foundation puts them into the queue on its own.
+    fn take_finished(&mut self, now_us: i64) -> Option<i64> {
+        if matches!(self.how, Loop::TakesOne) {
+            self.collect(now_us);
+        }
+        self.outputs.pop().map(|unit| unit.timestamp)
+    }
+
     /// Encodes the frame captured at `capture_us`, from `now_us`. Returns
     /// when the call was done, and when the frame it gave was captured.
     fn encode(&mut self, now_us: i64, capture_us: i64) -> (i64, Option<i64>) {
@@ -130,22 +152,63 @@ impl Encoder {
     }
 }
 
-/// The frame captured at `capture_us` goes into the encoder at `taken_us`,
-/// and what comes out to the transport. Returns when the call was done.
-fn pass(encoder: &mut Encoder, meter: &mut HandoverMeter, taken_us: i64, capture_us: i64) -> i64 {
-    let (done_us, out) = encoder.encode(taken_us, capture_us);
-    meter.on_encoded(capture_us, taken_us, done_us, out.is_none());
-    if let Some(out_us) = out {
-        meter.add(done_us, out_us);
-    }
-    done_us
+/// The encode thread: the encoder, and what came out of it.
+struct EncodeThread {
+    encoder: Encoder,
+    meter: HandoverMeter,
+    /// For each frame, when it was captured and when it was handed over.
+    sent: Vec<(i64, i64)>,
 }
 
-/// `seconds` of a source of `fps` a second through `encoder`. Also returns
-/// how many frames were inside it in the end.
-fn share_through(mut encoder: Encoder, fps: i64, seconds: i64) -> (Shared, usize) {
+impl EncodeThread {
+    fn send(&mut self, now_us: i64, capture_us: i64) {
+        self.meter.add(now_us, capture_us);
+        self.sent.push((capture_us, now_us));
+    }
+
+    fn send_finished(&mut self, now_us: i64) {
+        while let Some(capture_us) = self.encoder.take_finished(now_us) {
+            self.send(now_us, capture_us);
+        }
+    }
+
+    /// The frame captured at `capture_us` goes into the encoder at
+    /// `taken_us`, and what comes out to the transport. Returns when the
+    /// thread was done with it.
+    fn pass(&mut self, taken_us: i64, capture_us: i64) -> i64 {
+        self.send_finished(taken_us);
+        let (done_us, out) = self.encoder.encode(taken_us, capture_us);
+        self.meter
+            .on_encoded(capture_us, taken_us, done_us, out.is_none());
+        if let Some(out_us) = out {
+            self.send(done_us, out_us);
+        }
+        self.send_finished(done_us);
+        done_us
+    }
+
+    /// No frame comes from `from_us` to `until_us`. Returns when the thread
+    /// is free then: a query that runs is waited for.
+    fn idle(&mut self, from_us: i64, until_us: i64) -> i64 {
+        let tick_us = i64::try_from(ENCODE_TICK.as_micros()).unwrap();
+        let mut free_us = from_us;
+        while free_us + tick_us < until_us {
+            free_us = self.encoder.ask(free_us + tick_us);
+            self.send_finished(free_us);
+        }
+        free_us
+    }
+}
+
+/// `seconds` of a source of `fps` a second through `encoder`, and a second
+/// in which it stands still.
+fn share_through(encoder: Encoder, fps: i64, seconds: i64) -> (Shared, EncodeThread) {
     let mut shared = Shared::starts(ShareKind::Screen);
-    let mut meter = HandoverMeter::default();
+    let mut thread = EncodeThread {
+        encoder,
+        meter: HandoverMeter::default(),
+        sent: Vec::new(),
+    };
     let mut idle_from_us = 0;
     let mut published_us = 0;
     let mut waiting: Option<i64> = None;
@@ -155,15 +218,16 @@ fn share_through(mut encoder: Encoder, fps: i64, seconds: i64) -> (Shared, usize
         if let Some(before_us) = waiting.take() {
             if idle_from_us <= capture_us {
                 shared.stats.frames_submitted += 1;
-                idle_from_us = pass(&mut encoder, &mut meter, idle_from_us, before_us);
+                idle_from_us = thread.pass(idle_from_us, before_us);
             } else {
                 shared.stats.drops.add_n(SendDrop::Superseded, 1);
             }
         }
         shared.stats.frames_paced += 1;
+        idle_from_us = thread.idle(idle_from_us, capture_us);
         if idle_from_us <= capture_us {
             shared.stats.frames_submitted += 1;
-            idle_from_us = pass(&mut encoder, &mut meter, capture_us, capture_us);
+            idle_from_us = thread.pass(capture_us, capture_us);
         } else {
             waiting = Some(capture_us);
         }
@@ -171,18 +235,28 @@ fn share_through(mut encoder: Encoder, fps: i64, seconds: i64) -> (Shared, usize
         if capture_us - published_us >= STATS_INTERVAL_US {
             published_us = capture_us;
             shared.stats.at_us = capture_us;
-            shared.stats.handover = meter.stats(capture_us);
+            shared.stats.handover = thread.meter.stats(capture_us);
         }
         shared.ask();
     }
-    (shared, encoder.inside())
+    let end_us = idle_from_us.max(shared.now_us);
+    thread.idle(end_us, end_us + SECOND_US);
+    (shared, thread)
 }
+
+/// The most frames a hitch leaves on the card: what AMF takes, without
+/// B-frames.
+const MAX_LEFT: i64 = 16;
+
+/// What a frame is late by besides its encode: nothing, but for the rounding
+/// of the made-up times.
+const KEPT_US: i64 = 1;
 
 /// When the hitch of a test begins.
 const HITCH_US: i64 = 10 * SECOND_US;
 
 #[test]
-fn a_hitch_whose_frames_stay_in_the_encoder_does_not_last() {
+fn a_share_catches_up_after_a_hitch_and_nothing_is_told() {
     for how in [Loop::Collects, Loop::TakesOne] {
         for fps in [15, 20, 30, 60] {
             for hitch_us in [400_000, SECOND_US] {
@@ -190,10 +264,23 @@ fn a_hitch_whose_frames_stay_in_the_encoder_does_not_last() {
                     let what = format!("{how:?}, {fps}, {hitch_us}, {encode_us}");
                     let over_us = HITCH_US + hitch_us;
                     let encoder = Encoder::new(how, encode_us, (HITCH_US, over_us));
-                    let (shared, inside) = share_through(encoder, fps, 30);
-                    assert!((3..=8).contains(&inside), "{what}: {inside} inside");
-                    // A hitch of a second is not told by itself, and what
-                    // stays inside after it is not either.
+                    let (shared, thread) = share_through(encoder, fps, 30);
+                    assert_eq!(thread.encoder.inside(), 0, "{what}");
+                    let sent = &thread.sent;
+                    assert!(sent.is_sorted_by(|(a, _), (b, _)| a < b), "{what}");
+                    // What was captured in the hitch comes when the card is
+                    // done with it; the frames after that are as late as
+                    // those before the hitch, and wait for no other frame.
+                    let caught_up_us = over_us + 2 * MAX_LEFT * encode_us;
+                    let latest = |from_us: i64, to_us: i64| {
+                        let sent = sent.iter().filter(|(at, _)| (from_us..to_us).contains(at));
+                        sent.map(|(at, out)| out - at).max()
+                    };
+                    let before = latest(0, HITCH_US - SECOND_US);
+                    assert!(before <= Some(encode_us + KEPT_US), "{what}: {before:?}");
+                    let after = latest(caught_up_us, i64::MAX);
+                    assert!(after <= before, "{what}: {after:?}, {before:?}");
+                    // A hitch of a second is not told by itself.
                     assert!(shared.turns.is_empty(), "{what}: {:?}", shared.turns);
                     assert_eq!(shared.watch.state(), KeepingUp::default(), "{what}");
                     assert_eq!(shared.stats.handover.stalls, 0, "{what}");
@@ -209,8 +296,7 @@ fn a_card_that_stays_busy_is_told_and_is_over_ten_good_seconds_later() {
         for fps in [15, 20, 30, 60] {
             let over_us = HITCH_US + 6 * SECOND_US;
             let encoder = Encoder::new(how, 4_000, (HITCH_US, over_us));
-            let (shared, inside) = share_through(encoder, fps, 30);
-            assert!(inside >= 3, "{how:?}, {fps}: {inside} inside");
+            let (shared, _) = share_through(encoder, fps, 30);
             let [(began_us, Turn::Began), (ended_us, Turn::Ended)] = shared.turns[..] else {
                 panic!("{how:?}, {fps}: {:?}", shared.turns);
             };

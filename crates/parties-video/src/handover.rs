@@ -13,20 +13,24 @@
 //!
 //! # What waiting for the source is not
 //!
-//! An encoder may hold frames
+//! An encoder may hold frames by itself
 //! ([`VideoEncoder::encode`](parties_encdec::VideoEncoder::encode)) and
-//! give one only when the next goes in. After one hitch of the graphics
-//! card a hardware encoder does so for good, with up to
-//! [`ENCODER_HELD_FRAMES`]. What a frame inside waits for then is the
-//! source, however idle the computer is: 66 ms a frame from a source of 15
-//! a second, and minutes in front of a window that stands still. So the
-//! encode thread says when it took each frame and when the encoder was
+//! give one only when the next goes in. What a frame inside waits for then
+//! is the source, however idle the computer is: 66 ms a frame from a source
+//! of 15 a second, and minutes in front of a window that stands still. So
+//! the encode thread says when it took each frame and when the encoder was
 //! done with it ([`HandoverMeter::on_encoded`]), and the time in between,
 //! in which it had nothing to do, is left out of the time of a frame that
 //! was inside the encoder
 //!
 //! - up to the [`ENCODER_HELD_FRAMES`]th frame that followed it, and
 //! - whenever the source stood still, for more than [`STILL_GAP_US`].
+//!
+//! So is the time from the last call to a hand-over that no call gave: the
+//! encode thread takes what the encoder finished without a frame too
+//! ([`VideoEncoder::take_finished`](parties_encdec::VideoEncoder::take_finished)).
+//! It is no longer than it would be with the next frame, which is what the
+//! limits of the watch were set by.
 //!
 //! A call that gives nothing says that no frame inside was ready then. What
 //! those had waited until then, they waited for the encoder, and only the
@@ -92,14 +96,21 @@ impl HandoverStats {
 #[derive(Clone, Copy, Debug)]
 struct Inside {
     capture_us: i64,
-    /// How long the encode thread had waited for it: from the end of the
-    /// encode before it to when it was taken.
-    awaited_us: i64,
-    /// The same, and the encode before it too if that kept step with the
-    /// source ([`KEPT_STEP_US`]).
-    step_us: i64,
+    /// Until it was taken.
+    since_last: SinceLast,
     /// The encoder gave nothing when it was given this one.
     nothing_ready: bool,
+}
+
+/// What passed from the last call of the encoder to a later moment.
+#[derive(Clone, Copy, Debug)]
+struct SinceLast {
+    /// How long the encode thread had nothing to encode: from the end of
+    /// that call.
+    awaited_us: i64,
+    /// The same, and the call too if it kept step with the source
+    /// ([`KEPT_STEP_US`]).
+    step_us: i64,
 }
 
 /// A call of the encoder.
@@ -134,30 +145,38 @@ impl HandoverMeter {
         done_us: i64,
         nothing_ready: bool,
     ) {
-        let before = self.last.replace(Call { taken_us, done_us });
-        let since = |from_us: i64| taken_us.saturating_sub(from_us).max(0);
-        let awaited_us = before.map_or(0, |call| since(call.done_us));
-        let step_us = if awaited_us >= KEPT_STEP_US {
-            before.map_or(0, |call| since(call.taken_us))
-        } else {
-            awaited_us
-        };
+        let since_last = self.since_last(taken_us);
+        self.last = Some(Call { taken_us, done_us });
         if self.inside.len() >= MAX_ENCODED_KEPT {
             self.inside.pop_front();
         }
         self.inside.push_back(Inside {
             capture_us,
-            awaited_us,
-            step_us,
+            since_last,
             nothing_ready,
         });
+    }
+
+    /// What passed from the last call of the encoder to `now_us`.
+    fn since_last(&self, now_us: i64) -> SinceLast {
+        let since = |from_us: i64| now_us.saturating_sub(from_us).max(0);
+        let awaited_us = self.last.map_or(0, |call| since(call.done_us));
+        let step_us = if awaited_us >= KEPT_STEP_US {
+            self.last.map_or(0, |call| since(call.taken_us))
+        } else {
+            awaited_us
+        };
+        SinceLast {
+            awaited_us,
+            step_us,
+        }
     }
 
     /// The frame captured at `capture_us` is handed over at `now_us`.
     pub fn add(&mut self, now_us: i64, capture_us: i64) {
         let took_us = now_us
             .saturating_sub(capture_us)
-            .saturating_sub(self.awaited_since(capture_us))
+            .saturating_sub(self.awaited_since(capture_us, now_us))
             .max(0);
         self.window.add(now_us, took_us);
         self.frames = self.frames.saturating_add(1);
@@ -168,10 +187,10 @@ impl HandoverMeter {
     }
 
     /// How long the frame captured at `capture_us`, which leaves the
-    /// encoder, waited in it for the source alone. The frames before it
-    /// are forgotten: an encoder gives frames in the order it got them,
-    /// and one it skipped does not come.
-    fn awaited_since(&mut self, capture_us: i64) -> i64 {
+    /// encoder at `now_us`, waited in it for the source alone. The frames
+    /// before it are forgotten: an encoder gives frames in the order it got
+    /// them, and one it skipped does not come.
+    fn awaited_since(&mut self, capture_us: i64, now_us: i64) -> i64 {
         let place = self
             .inside
             .iter()
@@ -188,15 +207,18 @@ impl HandoverMeter {
             .iter()
             .rposition(|frame| frame.nothing_ready)
             .map_or(0, |last| last + 1);
-        let waits = self.inside.iter().enumerate().map(|(later, frame)| {
+        let followed = self.inside.iter().map(|frame| frame.since_last);
+        // The next frame did not come yet.
+        let since = followed.chain([self.since_last(now_us)]);
+        let waits = since.enumerate().map(|(later, wait)| {
             if (first..ENCODER_HELD_FRAMES).contains(&later) {
                 if later == first {
-                    frame.awaited_us
+                    wait.awaited_us
                 } else {
-                    frame.step_us
+                    wait.step_us
                 }
-            } else if frame.awaited_us > STILL_GAP_US {
-                frame.awaited_us
+            } else if wait.awaited_us > STILL_GAP_US {
+                wait.awaited_us
             } else {
                 0
             }
@@ -339,6 +361,27 @@ mod tests {
             assert_eq!(stats.stalls, 0, "{held}");
             assert!(stats.max_us < 150_000, "{held}: {stats:?}");
         }
+    }
+
+    #[test]
+    fn what_comes_out_while_the_source_stands_still_is_no_later_than_with_a_frame() {
+        // The encoder held one back, and it is taken six seconds later:
+        // without a frame, or as the unit of the next one.
+        let still_us = 6_000_000;
+        let longest = |takes_a_frame: bool| {
+            let mut share = Holding::new(1, ENCODE_US);
+            let _ = share.frames(0, 16_667, 60);
+            let at_us = share.done_us + still_us;
+            if takes_a_frame {
+                let _ = share.frames(at_us, 16_667, 1);
+            } else {
+                share.meter.add(at_us, share.captures[59]);
+            }
+            let stats = share.meter.stats(at_us + 2 * RATE_WINDOW_US);
+            assert_eq!(stats.stalls, 0);
+            stats.max_us
+        };
+        assert!(longest(false) <= longest(true));
     }
 
     #[test]

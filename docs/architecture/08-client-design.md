@@ -843,15 +843,8 @@ to the transport (`parties_video::handover`: the mean and the longest of
 the last second, and how many frames took over 2 s). The network is not in
 it: the transport takes a frame without waiting, and a frame the controller
 does not admit is never encoded. Neither is what a frame inside the encoder
-waits for the source. An encoder may hold frames and give each only with a
-later one, and by their code AMF and Media Foundation do so after a hitch:
-the access units that came late, several at once, are in a queue of 8
-(`parties_encdec::limits::MAX_QUEUED_OUTPUTS`), and each call puts one in
-and takes one out until the encoder is made anew. A frame then comes out
-with the seventh after it (AMF), or with the eighth, because Media
-Foundation's encoder does not wait for the frame it was just given. At 15
-frames a second that is half a second on an idle computer, and in front of
-a window that stands still it is until the window moves again. So the time
+waits for the source: an encoder may hold frames and give each only with a
+later one. So the time
 the encode thread had nothing to do is left out of the time of a frame
 inside, up to the eighth frame after it and whenever the source gave
 nothing for more than 100 ms; with it go the encodes in between that were
@@ -860,11 +853,30 @@ the one it comes out with, an encode the next frame had to wait for, and
 what a frame waited until the last call that gave nothing, because no frame
 was ready then: that is an encoder slower than its source. A frame that is
 kept while more than eight follow is late, also from an encoder that
-answers every call at once. (The queue itself still delays the picture of
-such a share by up to seven or eight frames; that is not taken care of
-here.) One thing cannot be told apart: on AMF, with a source of about 12 to
-20 frames a second in a share set to 60, a lag of a few frame intervals
-that stays steady looks the same as an idle encoder with such a backlog.
+answers every call at once.
+
+**After a hitch the share catches up.** While something else holds the
+card, frames stay in the encoder, and then several are done at once. They
+wait in a queue of 8 (`parties_encdec::limits::MAX_QUEUED_OUTPUTS`), and
+the encode thread hands all of them over, the oldest first, before and
+after each frame it encodes and on every turn without one (10 ms,
+`ENCODE_TICK`; `VideoEncoder::take_finished`). No unit waits for a later
+frame, so the last pictures of a window that stops in a hitch arrive too:
+
+| Encoder | How a unit that is late is heard of while no frame comes |
+|---|---|
+| Media Foundation | Its event loop puts the unit into the queue; the next turn takes it |
+| AMF | It has to be asked (`ask_finished`): one `QueryOutput` a turn, which waits about a frame interval when nothing is done (set to 17 ms, one took 23 ms, measured once), for a second after the last frame went in or came out, and every 250 ms after that. Nothing is asked while no frame is inside |
+| NVENC, VideoToolbox, OpenH264 | They give the unit of a frame in the call that takes it; there is nothing to take later |
+
+A hitch that leaves more than 8 still drops the oldest and makes the next
+frame a keyframe; if the source stands still, its last picture is sent
+again for that. Late units keep their capture times and take their frame
+numbers in order, are not asked admission again (the frames after them
+build on them), and count as encoded and no longer as skipped. During the
+hold after a refusal they are not sent, and their numbers stay unused. For
+the viewer they are a clump: the playout delay goes up to at most 300 ms
+and comes down again by 100 ms a second, and nothing is taken for lost.
 
 `parties_core::video::falling_behind` decides, from those times and the
 frames dropped by reason, a second at a time:
@@ -1613,6 +1625,9 @@ is ported on top of them.
 ```rust
 pub trait VideoEncoder: Send {
     fn encode(&mut self, frame: &GpuFrame, force_keyframe: bool) -> Result<Option<EncodedFrame>>;
+    fn take_finished(&mut self) -> Option<EncodedFrame>;
+    fn ask_finished(&mut self) -> Result<()>;
+    fn owes_keyframe(&self) -> bool;
     fn set_bitrate(&mut self, bits_per_second: u32);
 }
 pub trait VideoDecoder: Send {

@@ -508,18 +508,18 @@ impl Encoder {
         }
     }
 
-    /// Collects encoded frames that are ready without submitting a frame.
-    /// Returns a failure of `QueryOutput`, if it failed.
+    /// Collects encoded frames that are ready without submitting a frame:
+    /// asks until the first empty answer, which takes a frame interval, and
+    /// not at all while none is owed. Returns a failure of `QueryOutput`.
     pub fn poll(&mut self, mut sink: impl FnMut(EncodedFrame)) -> Option<AmfResult> {
-        let codec = self.config.codec;
         // The port needs an input only for `submit`, which `collect_owed`
         // never calls.
         let mut port = OutputPort {
             component: &self.component,
-            codec,
+            codec: self.config.codec,
             sink: &mut sink,
         };
-        pump::collect_owed(&mut port, &mut self.ledger)
+        pump::collect_owed(&mut port, &mut self.ledger, pump::MAX_EMPTY_POLLS)
     }
 
     /// Ends the stream: tells the encoder that no input follows and collects
