@@ -122,7 +122,7 @@ Not covered, and why:
 
 | Input | Reason |
 |---|---|
-| Texts on their way to the screen: directions, graphemes, line breaks, fonts | It takes the interface and the fonts of the machine. Random texts go through it in the tests of the interface instead (`crates/parties-ui/tests/hostile_texts.rs`) |
+| Texts on their way to the screen: directions, graphemes, line breaks, fonts | It takes the interface and the fonts of the machine. Random texts go through it in the tests of the interface instead (`crates/parties-ui/tests/hostile_texts.rs`), and pages of the slowest kinds are timed (`hostile_pages.rs`) |
 | Hardware decoders (NVDEC, AMF, Media Foundation, VideoToolbox) | Code of the driver; a crash there can take the display of the machine with it. For a test machine with nothing else to do |
 | QUIC, TLS, certificates | `quinn`, `rustls` and `ring`, which are fuzzed by their projects. `parties-load beyond` sends noise at the port |
 | The databases | SQLite, files of our own directory; who can write there can do more |

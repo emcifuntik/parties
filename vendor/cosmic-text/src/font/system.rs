@@ -14,6 +14,7 @@ use skrifa::MetadataProvider;
 pub use fontdb;
 pub use harfrust;
 
+use super::coverage::Coverage;
 use super::fallback::{Fallback, Fallbacks, MonospaceFallbackInfo, PlatformFallback};
 
 // The fields are used in the derived Ord implementation for sorting fallback candidates.
@@ -153,6 +154,10 @@ pub struct FontSystem {
     /// Cache for font matches.
     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
+    /// Changed by Parties (see the root Cargo.toml): what all the fonts have,
+    /// once a text needed something that the fonts to ask first have not.
+    pub(crate) coverage: Option<Coverage>,
+
     /// Scratch buffer for shaping and laying out.
     pub(crate) shape_buffer: ShapeBuffer,
 
@@ -266,6 +271,7 @@ impl FontSystem {
             monospace_fallbacks_buffer: BTreeSet::default(),
             #[cfg(feature = "shape-run-cache")]
             shape_run_cache: crate::ShapeRunCache::default(),
+            coverage: None,
             shape_buffer: ShapeBuffer::default(),
             dyn_fallback: Box::new(impl_fallback),
             fallbacks,
@@ -290,6 +296,7 @@ impl FontSystem {
     /// Get a mutable reference to the database.
     pub fn db_mut(&mut self) -> &mut fontdb::Database {
         self.font_matches_cache.clear();
+        self.coverage = None;
         &mut self.db
     }
 

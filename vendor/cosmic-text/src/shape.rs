@@ -125,7 +125,7 @@ fn shape_fallback(
     start_run: usize,
     end_run: usize,
     span_rtl: bool,
-) -> Vec<usize> {
+) -> Vec<Range<usize>> {
     let run = &line[start_run..end_run];
 
     let font_scale = font.metrics().units_per_em as f32;
@@ -202,15 +202,10 @@ fn shape_fallback(
     let glyph_infos = glyph_buffer.glyph_infos();
     let glyph_positions = glyph_buffer.glyph_positions();
 
-    let mut missing = Vec::new();
     glyphs.reserve(glyph_infos.len());
     let glyph_start = glyphs.len();
     for (info, pos) in glyph_infos.iter().zip(glyph_positions.iter()) {
         let start_glyph = start_run + info.cluster as usize;
-
-        if info.glyph_id == 0 {
-            missing.push(start_glyph);
-        }
 
         let attrs = attrs_list.get_span(start_glyph);
         let x_advance = pos.x_advance as f32 / font_scale
@@ -268,7 +263,97 @@ fn shape_fallback(
     // Restore the buffer to save an allocation.
     scratch.harfrust_buffer = Some(glyph_buffer.clear());
 
+    // Changed by Parties (see the root Cargo.toml): whole clusters and in the
+    // order of the text, whatever its direction, so that one can be looked up.
+    let without = glyphs[glyph_start..]
+        .iter()
+        .filter(|glyph| glyph.glyph_id == 0);
+    let mut missing: Vec<_> = without.map(|glyph| glyph.start..glyph.end).collect();
+    missing.sort_unstable_by_key(|cluster| cluster.start);
+    missing.dedup();
     missing
+}
+
+/// Changed by Parties (see the root Cargo.toml): the clusters that a fallback
+/// font has and that were `missing` take the place of the glyphs that stood for
+/// them from `glyph_start` on. Every list is gone through once: each glyph was
+/// looked for in both lists and moved by itself, which took a long run of what
+/// the default font has not the square of its length.
+fn take_from_fallback(
+    glyphs: &mut Vec<ShapeGlyph>,
+    glyph_start: usize,
+    fallback: &[ShapeGlyph],
+    missing: &mut Vec<Range<usize>>,
+    fallback_missing: &[Range<usize>],
+) {
+    let among = |clusters: &[Range<usize>], start: usize| {
+        let found = clusters.binary_search_by_key(&start, |cluster| cluster.start);
+        found.is_ok()
+    };
+    // The clusters to take: where each is in the text, and its glyphs.
+    let mut taken: Vec<(Range<usize>, &[ShapeGlyph])> = fallback
+        .chunk_by(|one, next| (one.start, one.end) == (next.start, next.end))
+        .map(|cluster| (cluster[0].start..cluster[0].end, cluster))
+        .filter(|(place, _)| among(missing, place.start) && !among(fallback_missing, place.start))
+        .collect();
+    taken.sort_unstable_by_key(|(place, _)| place.start);
+    // The one of them that a place in the text is in.
+    let around = |start: usize| {
+        let after = taken.partition_point(|(place, _)| place.start <= start);
+        let last = after.checked_sub(1)?;
+        (start < taken[last].0.end).then_some(last)
+    };
+
+    missing.retain(|cluster| around(cluster.start).is_none());
+    let mut placed = vec![false; taken.len()];
+    for glyph in glyphs.split_off(glyph_start) {
+        match around(glyph.start).filter(|&place| glyph.end <= taken[place].0.end) {
+            None => glyphs.push(glyph),
+            Some(place) => {
+                if !mem::replace(&mut placed[place], true) {
+                    glyphs.extend_from_slice(taken[place].1);
+                }
+            }
+        }
+    }
+    // A cluster of the fallback font within a larger one of the other font.
+    for ((_, cluster), placed) in taken.iter().zip(placed) {
+        if !placed {
+            glyphs.extend_from_slice(cluster);
+        }
+    }
+}
+
+/// The most characters of a cluster for which each of its glyphs stands for all
+/// of it. The longest sequences of emoji have about ten, a letter with every
+/// mark a script knows fewer.
+const MAX_WHOLE_CLUSTER_CHARS: usize = 32;
+
+/// Changed by Parties (see the root Cargo.toml): the glyphs of a longer cluster
+/// share its characters out among them. What asks each glyph for the places
+/// within its cluster (the carets of a text, a hit, a selection) went through
+/// all of it for each, the square of the length of a letter with four thousand
+/// accents. Only places are given: what is drawn, and where, stays.
+fn share_long_clusters(glyphs: &mut [ShapeGlyph], line: &str, rtl: bool) {
+    for cluster in glyphs.chunk_by_mut(|one, next| (one.start, one.end) == (next.start, next.end)) {
+        let (start, end) = (cluster[0].start, cluster[0].end);
+        let text = &line[start..end];
+        let count = cluster.len();
+        if count == 1 || text.chars().nth(MAX_WHOLE_CLUSTER_CHARS).is_none() {
+            continue;
+        }
+        let places: Vec<usize> = text
+            .char_indices()
+            .map(|(place, _)| start + place)
+            .collect();
+        for (index, glyph) in cluster.iter_mut().enumerate() {
+            let index = if rtl { count - 1 - index } else { index };
+            let first = index * places.len() / count;
+            let next = ((index + 1) * places.len() / count).max(first + 1);
+            glyph.start = places[first];
+            glyph.end = places.get(next).copied().unwrap_or(end);
+        }
+    }
 }
 
 fn shape_run(
@@ -323,12 +408,7 @@ fn shape_run(
         )
     };
 
-    //TODO: improve performance!
-    while !missing.is_empty() {
-        let Some(font) = font_iter.next() else {
-            break;
-        };
-
+    while let Some(font) = font_iter.next_for(line, &mut missing) {
         log::trace!(
             "Evaluating fallback with font '{}'",
             font_iter.face_name(font.id())
@@ -345,60 +425,9 @@ fn shape_run(
             end_run,
             span_rtl,
         );
-
-        // Insert all matching glyphs
-        let mut fb_i = 0;
-        while fb_i < fb_glyphs.len() {
-            let start = fb_glyphs[fb_i].start;
-            let end = fb_glyphs[fb_i].end;
-
-            // Skip clusters that are not missing, or where the fallback font is missing
-            if !missing.contains(&start) || fb_missing.contains(&start) {
-                fb_i += 1;
-                continue;
-            }
-
-            let mut missing_i = 0;
-            while missing_i < missing.len() {
-                if missing[missing_i] >= start && missing[missing_i] < end {
-                    // println!("No longer missing {}", missing[missing_i]);
-                    missing.remove(missing_i);
-                } else {
-                    missing_i += 1;
-                }
-            }
-
-            // Find prior glyphs
-            let mut i = glyph_start;
-            while i < glyphs.len() {
-                if glyphs[i].start >= start && glyphs[i].end <= end {
-                    break;
-                }
-                i += 1;
-            }
-
-            // Remove prior glyphs
-            while i < glyphs.len() {
-                if glyphs[i].start >= start && glyphs[i].end <= end {
-                    let _glyph = glyphs.remove(i);
-                    // log::trace!("Removed {},{} from {}", _glyph.start, _glyph.end, i);
-                } else {
-                    break;
-                }
-            }
-
-            while fb_i < fb_glyphs.len() {
-                if fb_glyphs[fb_i].start >= start && fb_glyphs[fb_i].end <= end {
-                    let fb_glyph = fb_glyphs.remove(fb_i);
-                    // log::trace!("Insert {},{} from font {} at {}", fb_glyph.start, fb_glyph.end, font_i, i);
-                    glyphs.insert(i, fb_glyph);
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-        }
+        take_from_fallback(glyphs, glyph_start, &fb_glyphs, &mut missing, &fb_missing);
     }
+    share_long_clusters(&mut glyphs[glyph_start..], line, span_rtl);
 
     // Debug missing font fallbacks
     font_iter.check_missing(&line[start_run..end_run]);

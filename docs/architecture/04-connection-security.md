@@ -356,11 +356,29 @@ memory limits, downloads are never opened automatically, and a
 
 A malicious server sends texts that break the rules of the table, a message may
 hold any character but NUL, and people paste what they like. So no text that is
-only drawn may do harm, whatever is in it. That rule has one home, the place
-where all of the client's texts become lines: the copy of cosmic-text the
-workspace builds ([08](08-client-design.md), "Texts that ended the client").
-No component checks a text before it shows it, and the server refuses no
-character for the sake of the client's drawing.
+only drawn may end the client or freeze it, whatever is in it. Two things hold
+that, each in one place:
+
+- **What is in a text** is the matter of the place where all of the client's
+  texts become lines: the copy of cosmic-text the workspace builds
+  ([08](08-client-design.md), "Texts that ended or froze the client"). There no
+  text ends the program, and the time for a text grows with its length and not
+  with the square of it. No component checks a text before it shows it, and the
+  server refuses no character for the sake of the client's drawing.
+- **How long a text is** is bounded where it comes in. The client cuts the
+  names, topics, descriptions, reasons and labels of a server to the lengths
+  above (`parties_core::state::texts`); it refuses none, since nothing else is
+  wrong with the channel such a name belongs to. A message that is too long, or
+  has a file whose name is, does not become a row
+  (`parties_core::chat::validate`).
+
+What remains is a page of messages that costs more than one of words. In an
+optimised build 50 messages of the default 4,000 characters open in 0.19 s when
+they are words and in at most 0.62 s when they are not (rare ideographs, each
+another one; joined emoji 0.50 s). At 8,000 characters, the most a server can
+allow, that is 0.33 s and 1.6 s. Measured on one Windows computer, 2026-12-25,
+with 18 kinds of hostile text; a kind nobody thought of may take longer. The
+tests hold the ratio (`crates/parties-ui/tests/hostile_pages.rs`).
 
 ## 8. Resource limits
 

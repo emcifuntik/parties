@@ -135,6 +135,11 @@ somebody looks. What the documents left open and the crate settles:
   [03](03-protocol-v2.md) does not say how a client learns that it may no
   longer view a channel; the mirror is ready for `ChannelDeleted` to be
   that.
+- **Texts of the server are cut to the length they may have**
+  (`state::texts`): names, topics, descriptions, reasons and labels, to the
+  lengths of [03](03-protocol-v2.md) section 9, in the greeting, the snapshot,
+  events and results of requests alike. An address or a version of the server,
+  for which the protocol names no length, to 260 characters.
 - **Former members.** A session keeps the names of people who are no longer
   members (`SessionState::former`): what the server sends beside messages,
   join codes, bans and audit entries ([03](03-protocol-v2.md) section 5.6),
@@ -2316,7 +2321,7 @@ that has the correction
 ([pull request 153](https://github.com/dfrg/swash/pull/153), open as of
 2026-12-24).
 
-#### Texts that ended the client
+#### Texts that ended or froze the client
 
 lurq lays out every text with cosmic-text: plain and rich text, what is typed
 into a field, and what is only measured. In 0.19.0 two kinds of text ended the
@@ -2334,6 +2339,18 @@ channel:
   words at level 126, the last there is. When they wrapped, the order of a row
   was worked out from the next odd level, which does not exist.
 
+Two more froze it. A page of 50 messages of 4,000 characters, the default
+limit, took 0.2 to 0.3 s for words, but in the same optimised build:
+
+- **What no font has.** Every font of the system, 177 on the computer this was
+  measured on, shaped the whole run, and the glyphs that came out of it were
+  compared each with each. 57 s for U+0001, 55 s for U+10FFFF, 44 s for
+  hieroglyphs of a late block.
+- **One cluster without end.** A letter with thousands of accents or joiners is
+  one cluster, and each of its glyphs stands for all of it. For the places a
+  caret may be at, lurq goes through the cluster once for each glyph. 25 s for
+  U+0301, 39 s for joined emoji.
+
 The workspace builds a copy of cosmic-text 0.19.0 with neither
 (`vendor/cosmic-text`, selected in the root `Cargo.toml`; its changes are marked
 "Changed by Parties"). Where a line takes its text it puts a space in the place
@@ -2344,11 +2361,26 @@ is not touched: what is copied is what was sent. Rich text was cut at the
 separators and counted one byte for each, whatever it had, so a selection behind
 one was off; it is cut where plain text is.
 
+A font is asked to shape a text only when its character map may have something
+that is still missing. Once a text gets beyond the few fonts that are asked
+first, the copy also knows what all the fonts have together, and what none has
+is not looked for: it stays the empty box it was. The glyphs of a cluster of
+more than 32 characters (`MAX_WHOLE_CLUSTER_CHARS`) share its characters among
+them; the longest emoji have about ten. Only a caret or the end of a selection
+within such a cluster comes to stand elsewhere. Both change nothing of what is
+drawn: each character of the blocks in use, alone and between a letter and an
+accent, and 62,000 random texts gave the same glyphs, fonts and places as
+cosmic-text 0.19.0 did (Windows, 2026-12-25; the program that compared them is
+not in the repository). No page of those messages takes four
+times as long as words now; the figures are in
+[04](04-connection-security.md) section 7.
+
 This is the one home of the rule because it cannot be passed by: lurq draws and
-measures nothing but such lines. `crates/parties-ui/tests/hostile_texts.rs`
-holds it to that, with separators wherever the chat shows a text, and with
-random texts made of what the rules of directions, graphemes and fonts treat in
-a way of its own. The copy goes with the first release of cosmic-text that
+measures nothing but such lines. `crates/parties-ui/tests/hostile_pages.rs`
+opens a page of each kind of slow message and compares it with one of words.
+`hostile_texts.rs` next to it holds the rest, with separators wherever the chat
+shows a text, and with random texts made of what the rules of directions,
+graphemes and fonts treat in a way of its own. The copy goes with the first release of cosmic-text that
 passes those tests; the faults have not been reported to its authors yet.
 
 Pictures on the graphics card are drawn through `CardFrames`, pictures in

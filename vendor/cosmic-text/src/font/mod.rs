@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 use fontdb::Style;
 use self_cell::self_cell;
 
+pub(crate) mod coverage;
 pub mod fallback;
 pub use fallback::{Fallback, PlatformFallback};
 

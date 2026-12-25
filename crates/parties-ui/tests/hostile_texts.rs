@@ -191,16 +191,18 @@ fn a_separator_typed_or_pasted_into_the_composer_stays_in_the_draft() {
     }
 }
 
-/// The longest message there is, of nothing but separators, freezes no
-/// window: it takes about as long as one of spaces. The toolkit went
-/// through all of the text once for each of them, which was some two hundred
-/// times as long.
+/// The longest message there is, of nothing but separators or of what no
+/// font has, freezes no window: it takes about as long as one of spaces. The
+/// toolkit went through all of the text once for each of them, which was
+/// some two hundred times as long. A page of such messages is in
+/// `hostile_pages.rs`.
 #[test]
-fn a_message_of_separators_is_laid_out_as_fast_as_one_of_spaces() {
+fn a_message_of_nothing_to_draw_is_laid_out_as_fast_as_one_of_spaces() {
     let mut app = App::new();
     theme::install(&mut app);
     let style = TextRole::Body.style();
-    app.measure_text("\u{5d0} a", &style);
+    // The fonts are read once.
+    app.measure_text("\u{5d0} a\u{1}", &style);
     let characters = usize::try_from(MAX_MESSAGE_CHARS_CEILING).expect("a length");
     let time = |piece: &str| {
         let words = format!("\u{5d0}{}", piece.repeat(characters - 1));
@@ -209,11 +211,12 @@ fn a_message_of_separators_is_laid_out_as_fast_as_one_of_spaces() {
         begun.elapsed()
     };
     let spaces = time(" ");
-    for (separator, _) in SEPARATORS {
-        let separators = time(separator);
+    let separators = SEPARATORS.into_iter().map(|(separator, _)| separator);
+    for piece in separators.chain(["\u{1}", "\u{10ffff}"]) {
+        let hostile = time(piece);
         assert!(
-            separators < spaces * 20,
-            "{separator:?}: {separators:?}, spaces: {spaces:?}"
+            hostile < spaces * 20,
+            "{piece:?}: {hostile:?}, spaces: {spaces:?}"
         );
     }
 }
@@ -456,6 +459,13 @@ const MEAN: &[&str] = &[
     "\u{fe0f}",
     "\u{3164}",
     "\u{e0067}",
+    // A letter with more marks than one cluster keeps for each of its glyphs.
+    concat!(
+        "e",
+        "\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}",
+        "\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}",
+        "\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}",
+    ),
     // Brackets that pair, what fonts join, emoji, and code points of nobody.
     "(",
     ")",

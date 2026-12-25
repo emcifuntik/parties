@@ -8,6 +8,7 @@ use core::{mem, ops::Range};
 use fontdb::Family;
 use unicode_script::Script;
 
+use super::coverage::{distinct, may_draw_any, Coverage};
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
 #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
@@ -222,6 +223,49 @@ impl<'a> FontFallbackIter<'a> {
             end: false,
             ideal_weight,
         }
+    }
+
+    /// Changed by Parties (see the root Cargo.toml): the next font that may
+    /// draw one of `missing`, which are clusters of `line`. Every font was
+    /// asked for every one of them. Those that no font has are taken out of
+    /// `missing`: they stay as the default font drew them.
+    pub(crate) fn next_for(
+        &mut self,
+        line: &str,
+        missing: &mut Vec<Range<usize>>,
+    ) -> Option<Arc<Font>> {
+        self.leave_out_what_no_font_has(line, missing);
+        let mut texts = distinct(line, missing);
+        while !texts.is_empty() {
+            let font = self.next()?;
+            if self.other_i > 0 && self.font_system.coverage.is_none() {
+                self.learn_coverage();
+                self.leave_out_what_no_font_has(line, missing);
+                texts = distinct(line, missing);
+            }
+            if may_draw_any(&font, &texts) {
+                return Some(font);
+            }
+        }
+        None
+    }
+
+    /// Does nothing until a text got beyond the fonts to ask first, so that
+    /// not every client has to read the tables of all of its fonts.
+    fn leave_out_what_no_font_has(&self, line: &str, missing: &mut Vec<Range<usize>>) {
+        if let Some(coverage) = &self.font_system.coverage {
+            missing.retain(|cluster| coverage.may_draw(&line[cluster.clone()]));
+        }
+    }
+
+    fn learn_coverage(&mut self) {
+        let mut coverage = Coverage::new();
+        for key in self.font_match_keys {
+            if let Some(font) = self.font_system.get_font(key.id, self.ideal_weight) {
+                coverage.add(&font);
+            }
+        }
+        self.font_system.coverage = Some(coverage);
     }
 
     pub fn check_missing(&self, word: &str) {
