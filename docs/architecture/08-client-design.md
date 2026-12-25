@@ -135,6 +135,11 @@ somebody looks. What the documents left open and the crate settles:
   [03](03-protocol-v2.md) does not say how a client learns that it may no
   longer view a channel; the mirror is ready for `ChannelDeleted` to be
   that.
+- **Texts of the server are cut to the length they may have**
+  (`state::texts`): names, topics, descriptions, reasons and labels, to the
+  lengths of [03](03-protocol-v2.md) section 9, in the greeting, the snapshot,
+  events and results of requests alike. An address or a version of the server,
+  for which the protocol names no length, to 260 characters.
 - **Former members.** A session keeps the names of people who are no longer
   members (`SessionState::former`): what the server sends beside messages,
   join codes, bans and audit entries ([03](03-protocol-v2.md) section 5.6),
@@ -2121,18 +2126,21 @@ was begun on, with its ring; after one that the mouse began nothing has the
 keyboard, and no ring shows (`room_members::OwnRename`). The card of a member
 opens with the right button from every place the window draws one: a row
 under a voice room, a row of the members panel, a tile of the room or of the
-strip under a watched stream. On the rows of others the left button opens it
-as well; on the user's own row under a room that one renames. The menu key
-opens it on the rows of both panels, and on the tile of a stream in the
-strip. The tiles of people are no stops of the
+strip under a watched stream. On the rows of others under a room the left
+button opens it as well; on the user's own row there that one renames. In the
+members panel the left button of a mouse only holds a member (see "Moving a
+member"), and the tap of a finger opens the card as it does in the left panel
+(`card_place::toggles_card`, `toggles_card_without_mouse`). Enter and the menu key open it on the rows of both panels, and the menu
+key on the tile of a stream in the strip. The tiles of people are no stops of the
 keyboard: whoever has a tile has a row under the room in the left panel,
 which is the way to their card without the mouse. The card
 stands beside what it was opened from and level with it, and is moved as far
 as it takes to lie wholly inside the window (`components::card_place`). It
 says who they are in the party, and holds their volume for the user and
 "Mute for me" (kept per member), the volume and the mute of their music
-while they share some (section 5.7), and for a moderator the server mute
-over the whole width with kick and ban under it in two equal halves; what
+while they share some (section 5.7), and for a moderator the server mute and
+"Move to another room" over the whole width with kick and ban under them in
+two equal halves; what
 the user may not do is left out and leaves no hole. The card is a layer of the shell and not
 a lurq popup: a picture inside a popup was not drawn (lurq 0.61; seen once,
 not investigated, to be reported upstream). A reconnect is announced by
@@ -2176,9 +2184,65 @@ Keys page opens a dialog with the twelve words, "Copy" and "Save as file":
 the core hands the words over only after whatever unlock the key needs, and
 the window's state holds them only while the dialog is open.
 
+**Moving a member** (the look is in
+[the spec](../design/specs/move-members.md)). Whoever may move a member holds
+their row, in either panel, with the left button and lets go over another
+voice room: over its row, over anybody in it or anywhere in its block. The
+user's own row goes the same way and is then the same command as a click on
+the room, `JoinRoom`; everybody else is `AdminCommand::MoveMember`. The card
+has "Move to another room" with a list of the rooms, which is the way for the
+keyboard and sends the same command.
+
+- **One rule.** Who can be held and what each room answers is worked out once
+  with the state of the party (`live::project::moves`), by the functions of
+  `parties_perm::moves` the server's gate calls
+  ([05](05-permissions-and-roles.md) section 7.2), and lies in
+  `ShellState::moves`. A row, the light of a room, the list of the card and
+  the command itself ask that one answer (`Movable::taken_by`).
+- **A hold is no drag of the toolkit** (lurq 0.85). There a press of the left
+  button selects text when text that can be selected lies level with it,
+  wherever in the window, and then starts no drag: the chat has such text
+  beside most rows. So the row of a member who can be held keeps its press
+  from the toolkit; the root of the view hears the pointer until it is 4 px
+  away (less is a click), and from then on a layer over the view does, so
+  that nothing under it does. `view_model::holding` has the state. Escape,
+  the right button, a window that loses the keyboard, a pointer that leaves
+  the view (nobody would hear that the button went up), a member who leaves,
+  goes to another room or can no longer be moved, a lost connection, a
+  window that goes to another view, to another party or to the settings of
+  this one, a stream that fills the window and a picture that opens at its
+  full size end the hold, and what the pointer does until the button is up
+  does nothing. A press that became a hold is neither a click nor the first press
+  of a double click.
+- **Where the pointer is** is heard by the layer that follows it alone
+  (`components::member_hold`); a room is told only when its own look changes.
+  Within 24 px of its upper and lower edge the list scrolls by itself, faster
+  the nearer the edge, and what is under the pointer is asked anew with each
+  frame. The wheel scrolls that list too, wherever the pointer is.
+- **The grip** lies over the whole row, clear until the pointer is on it. It
+  has a hover of its own: what lurq lights by the hover of a group
+  (`within_hovered_style`) stays dark inside a glass panel, whose grid takes no
+  pointer (`surface::glass`), for lurq 0.85 looks for groups no deeper than an
+  element that is not hovered.
+- **The window waits for the party.** The row stays where it is and looks
+  held until the server says that the member is in the other room; after
+  300 ms the room says "Moving". A refusal is a notice with its reason, a
+  room that is known to refuse gives the notice without asking the party. A
+  move that finds no place in the queue of the driver is over at once
+  (`ViewState::not_asked`). Each move has a number, so that an answer that
+  comes late settles the move it answers and not the next one of that member.
+  A connection that is lost meanwhile gives no notice: its banner says it. At
+  most `MAX_MOVING_MEMBERS` are on the way at once.
+- **Who is moved** hears and sees the new room as if they had gone there: the
+  microphone, the streams they watch and the middle of the window follow the
+  session, "Share your screen" and the camera menu close, and a short notice
+  says where they are now. The event names nobody who did it, so the notice
+  does not either.
+
 In the chat a press of the right button on a message opens its menu:
 reply, the two quick reactions and "Add reaction" (any emoji, from the
-picker), copy, and for those who may: edit (one's own),
+picker), copy, on a link also "Copy link" and "Open link" for the one under
+the pointer or with the keyboard, and for those who may: edit (one's own),
 pin and delete (one's own, or any for a moderator; deleting asks first).
 The smiley of the composer opens the emoji picker above itself: the emoji
 used lately (kept in the client database, 27 at most), the nine groups of
@@ -2311,11 +2375,114 @@ user has seen in every size. To bound it lurq has to let go of glyphs.
 An emoji of Windows is a pile of coloured outlines, which `swash` puts
 together. Its picture began a row above the lowest pixels, so nearly every
 emoji lacked its lowest row, and some their right column. The workspace
-builds a copy of swash 0.2.10 with that one place corrected (`vendor/swash`,
-selected in the root `Cargo.toml`). It goes with the first release of swash
-that has the correction
-([pull request 153](https://github.com/dfrg/swash/pull/153), open as of
-2026-12-24).
+builds a copy of swash 0.2.10 with that corrected (`vendor/swash`, selected in
+the root `Cargo.toml`), and with a second place, where it joins letters of
+Hangul (below). It goes with the first release of swash that has both
+corrections: the first is
+[pull request 153](https://github.com/dfrg/swash/pull/153), open as of
+2026-12-24, the second has not been reported yet.
+
+#### Texts that ended or froze the client
+
+lurq lays out every text with cosmic-text: plain and rich text, what is typed
+into a field, and what is only measured. In 0.19.0 two kinds of text ended the
+program there, and one message was enough to do it to everybody who opened the
+channel:
+
+- **A paragraph separator between two directions.** For the rules of the
+  directions a paragraph ends at U+2029, U+0085 and U+001C to U+001E as it does
+  at a line break. cosmic-text cuts plain text and the text of a field only at
+  `\r` and `\n`, and asserted that all the paragraphs of a line run the same way:
+  a Hebrew letter, U+2029 and "abc" are two that do not. Where they do, it and
+  lurq go through the whole line once for each of them: 64 KB of U+001E kept an
+  optimised build busy for 48 s (one run on one computer, 2026-12-25).
+- **A row all at the deepest level.** 125 embeddings before a few words put the
+  words at level 126, the last there is. When they wrapped, the order of a row
+  was worked out from the next odd level, which does not exist.
+
+Two more froze it. A page of 50 messages of 4,000 characters, the default
+limit, took 0.2 to 0.3 s for words, but in the same optimised build:
+
+- **What no font has.** Every font of the system, 177 on the computer this was
+  measured on, shaped the whole run, and the glyphs that came out of it were
+  compared each with each. 57 s for U+0001, 55 s for U+10FFFF, 44 s for
+  hieroglyphs of a late block.
+- **One cluster without end.** A letter with thousands of accents or joiners is
+  one cluster, and each of its glyphs stands for all of it. For the places a
+  caret may be at, lurq goes through the cluster once for each glyph. 25 s for
+  U+0301, 39 s for joined emoji.
+
+The workspace builds a copy of cosmic-text 0.19.0 with neither
+(`vendor/cosmic-text`, selected in the root `Cargo.toml`; its changes are marked
+"Changed by Parties"). Where a line takes its text it puts a space in the place
+of each separator, one of as many bytes. So a line is one paragraph for
+everything that reads it, a separator is drawn as a space, and every place in
+the line is the place in the text. The text itself, in the model and in a field,
+is not touched: what is copied is what was sent. Rich text was cut at the
+separators and counted one byte for each, whatever it had, so a selection behind
+one was off; it is cut where plain text is.
+
+A font is asked to shape a text only when its character map may have something
+that is still missing. Once a text gets beyond the few fonts that are asked
+first, the copy also knows which characters the fonts have together, and for
+each 64 characters which fonts have one of them. What no font has is not looked
+for: it stays the empty box it was. For the rest it goes straight to the fonts
+that may have it. The maps are read in every form that harfrust, which
+shapes the text, reads. harfrust also draws characters a font lacks out of
+others: a letter with its accent taken apart or joined, a space of another
+width, a mirrored bracket, old forms of Hebrew, Thai and Lao. The filter
+follows the rules we know of, and where it cannot tell it asks. It goes by what
+it knows of the characters, so a font that harfrust would have drawn a cluster
+with may be passed over (below).
+
+To join characters it uses `char::compose` of swash, which made an invalid
+character of a consonant of Hangul and an old vowel (U+1112 U+119E). That is
+undefined behaviour, and the end of a build with debug assertions. Our copy
+joins what the Unicode Standard joins; `crates/parties-ui/tests/composing.rs`
+holds it to that for every character and every pair that can join.
+
+The glyphs of a cluster of more than 32 characters
+(`MAX_WHOLE_CLUSTER_CHARS`) share its characters among them; the longest emoji
+have about ten. Only a caret or the end of a selection within such a cluster
+comes to stand elsewhere. For the same reason more than 32
+vowels AM of Thai or Lao one after another, with or without marks between, stay
+clusters of their own: harfrust joined each to all before it, and went through
+them for each.
+
+What is drawn stays the same, but for the exceptions below. Each character of
+the blocks in use, alone and between a letter and an accent, letters and
+syllables of Hangul in all orders, and 340,000 random texts of many scripts gave
+the same glyphs, fonts and places as cosmic-text 0.19.0 did, with all fonts of a
+Windows computer and with twelve random sixths of them (2026-12-25; the program
+that compared them is not in the repository; macOS and Linux were not compared).
+The exceptions we know:
+
+- In a chain of more than 32 vowels AM with other marks between, each part takes
+  the font that has it, and not all of them one. No text had more empty boxes for
+  it.
+- With a font that has only a map of Mac Roman, harfrust draws some characters
+  beyond U+FFFF as an unrelated letter. Here they stay an empty box.
+- Marks that are not in the order of Unicode are followed up to 33 characters in
+  a cluster, about as far as harfrust orders them. A letter with more of them may
+  be an empty box where a font has the joined letter only.
+- Of 25,000 further random texts of mixed scripts two were drawn otherwise. An
+  Arabic letter with a vowel sign of Gurmukhi became an empty box where a font
+  would have drawn the letter and a dotted circle, without the sign. And a mark of
+  Syriac is no longer drawn a second time beside the empty boxes of its cluster,
+  from a font that has the mark and not the rest.
+
+What a page of messages takes now is in
+[04](04-connection-security.md) section 7.
+
+This is the one home of the rule because it cannot be passed by: lurq draws and
+measures nothing but such lines. `crates/parties-ui/tests/hostile_pages.rs`
+opens a page of each kind of slow message and compares it with one of words.
+It also holds that the time for one long word grows with its length.
+`hostile_texts.rs` next to it holds the rest, with separators wherever the chat
+shows a text, and with random texts made of what the rules of directions,
+graphemes and fonts treat in a way of its own. The copy goes with the first
+release of cosmic-text that passes those tests; the faults have not been reported
+to its authors yet.
 
 Pictures on the graphics card are drawn through `CardFrames`, pictures in
 memory through `StreamingImage` (section 6.4).
@@ -2538,6 +2705,28 @@ has four parts, three of them pure:
 - **Typing** costs no turn: an effect of the toolkit reads the composer's
   text and wakes the task that keeps the chat open, at most every three
   seconds.
+- **Links in messages** (`components::message_text`). Every address with
+  `http://` or `https://` in the text of a message is a link: in the tint of
+  the accent, underlined under the pointer and with the keyboard, which
+  reaches it as it reaches the reactions and the files. A click or Enter
+  opens it in the browser of the system. The text always shows the whole
+  address, nothing is a link that only looks like one (`example.org`), and
+  nothing is asked of the address before the click: there are no previews.
+  Which part of a text is an address is one function
+  (`parties_proto::links`), for every client; it finds 16 in one message at
+  most, and what comes after them stays text. The bound is for a flood: when
+  the colours change, 100 of the longest messages take 105 to 137 ms with 16
+  links in each, 275 ms with 64 and 8 ms with none (on one machine,
+  optimized). Opening is the command `OpenLink`, which looks at the address
+  again and sends nothing but one whole address to the browser
+  ([04](04-connection-security.md) section 7, which also says which lines
+  have no links). A message without a link is drawn as any paragraph is. One
+  with links is lurq's styled text, drawn without its editor and given as
+  text with ranges, never as Markdown: it is selected, copied and wrapped as
+  one text, and built when its message or the colours change, not in a
+  frame. Line breaks at the end of a message are drawn in neither. Topics,
+  descriptions, names and the list of pinned messages show addresses as
+  text.
 - **Pasting into the chat** (`model::paste`). The clipboard often holds one
   thing in several forms, and one rule says what a paste is. Files that were
   copied in a file manager are attached, whatever lies beside them. A picture

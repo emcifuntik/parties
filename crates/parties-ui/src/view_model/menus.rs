@@ -11,7 +11,8 @@
 //!   and a press of the left on them closes it like one anywhere else.
 //! - It closes nothing for the right button.
 //! - It closes nothing for a press that somebody kept from it, which every
-//!   control of the title bar does so that the press drags no window.
+//!   control of the title bar does so that the press drags no window, and
+//!   the row of a member who can be held so that it selects no text.
 //!
 //! The card of a member and the list that hangs from the header of the
 //! chat are layers of the window and no menus of the toolkit; they close
@@ -36,6 +37,8 @@ use crate::{
     model::{EmojiPicker, EmojiTarget, Popup, UserId},
 };
 
+mod links;
+
 /// The menus of the right button.
 const OF_RIGHT_BUTTON: [Popup; 3] = [Popup::MessageMenu, Popup::PictureMenu, Popup::ChannelMenu];
 
@@ -47,6 +50,8 @@ pub(super) struct Presses {
     /// It is on the list that hangs from the header of the chat, or on a
     /// button of the header that opens and closes one by itself.
     on_chat_drawer: AtomicBool,
+    /// The link it is on, for the menu of its message.
+    link: links::MenuLink,
 }
 
 impl ShellModel {
@@ -55,10 +60,13 @@ impl ShellModel {
     pub(crate) fn press_on_view(&self, event: &MouseEvent) {
         self.pressed(event);
         self.note_side_button(event);
+        self.forget_pressed_link();
         let toggles = self.take_card_toggle();
         let presses = &self.inner.presses;
         let on_list = presses.on_chat_drawer.swap(false, Ordering::Relaxed);
         match event.button {
+            // A row that can be held kept its press from the toolkit.
+            MouseButton::Left if event.default_prevented() => self.close_popups(),
             MouseButton::Left => {
                 for popup in OF_RIGHT_BUTTON {
                     set_if_changed(self.popup_signal(popup), false);

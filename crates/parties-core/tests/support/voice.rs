@@ -5,7 +5,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use parties_audio::device::virtual_device::VirtualBackend;
-use parties_core::{AudioControl, SessionId, SessionState, VoiceDiagnostics};
+use parties_core::{AudioControl, Connect, ServerRef, SessionId, SessionState, VoiceDiagnostics};
 
 use super::room::RoomServer;
 use super::sound::{HEARD, SILENT, amplitude, peak, tone};
@@ -50,6 +50,28 @@ impl Voice {
     pub async fn connect(seed: u8, server: &RoomServer) -> Self {
         let (client, devices, audio) = Self::engine(seed);
         let session = client.join_link(&server.link()).await;
+        let user_id = client.state(session).user_id;
+        Self {
+            client,
+            devices,
+            audio,
+            session,
+            user_id,
+        }
+    }
+
+    /// Signs an engine with the identity of `seed` in to the party of
+    /// `reference`, whose link vouches for its key.
+    pub async fn signed_in(seed: u8, reference: ServerRef) -> Self {
+        let (client, devices, audio) = Self::engine(seed);
+        let connected = soon(client.engine.connect(reference))
+            .await
+            .expect("the server admits the session");
+        let Connect::Connected(session) = connected else {
+            panic!("a link vouches for the key");
+        };
+        let mut reader = client.reader(session);
+        wait_for(&mut reader, |state| state.connection.is_connected()).await;
         let user_id = client.state(session).user_id;
         Self {
             client,

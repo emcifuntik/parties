@@ -151,12 +151,12 @@ use super::authenticator::{
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
     ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Lookup, Outcome, Page,
-    PageKind, Rows, ShownStream, StreamKey,
+    PageKind, ShownStream, StreamKey,
 };
 use super::limits::{
-    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
-    LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES,
-    MEMBER_PAGE, PICTURE_ASK_INTERVAL, TYPING_NOTICE_INTERVAL,
+    DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE, LINK_REPORT_TIMEOUT, LOOKUP_STILL,
+    MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES, PICTURE_ASK_INTERVAL,
+    TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::pictures::{FullNews, WantedFull, WantedPreview};
@@ -164,10 +164,10 @@ use super::project::{NoteBasis, note_basis, project};
 use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
     capture_upkeep, chat_changed, chat_upkeep, diagnostics_in_view, full_news, full_screen,
-    join_upkeep, kept_in_view, meter_effect, note_place, pages_upkeep, route, sessions_changed,
-    settle, shown_streams, slider_settings, stats_in_view, stream_upkeep, stream_wish,
-    updates_told, wanted_chat, wanted_full, wanted_lookup, wanted_previews, wanted_stills,
-    watch_effect, watch_steps, write_through,
+    join_upkeep, kept_in_view, meter_effect, moves_upkeep, note_place, pages_upkeep, route,
+    sessions_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
+    stream_wish, updates_told, wanted_chat, wanted_full, wanted_lookup, wanted_previews,
+    wanted_stills, watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, Still,
@@ -188,6 +188,7 @@ use lurq::images::ImageData;
 mod attach;
 mod full_picture;
 mod lookup;
+mod outside;
 mod pictures;
 mod previews;
 mod requests;
@@ -951,6 +952,7 @@ impl Shared {
         // received and copied only while the room is in view. Its sound
         // goes on meanwhile.
         stream_upkeep(&mut core.view, &core.sources);
+        moves_upkeep(&mut core.view, &core.sources, now_ms);
         let wanted = stream_wish(&core.view, &core.sources);
         self.stream_wanted.send_if_modified(|watched| {
             let changed = *watched != wanted;
@@ -1883,57 +1885,6 @@ impl Shared {
                 .session(session)
                 .and_then(|summary| summary.party)
                 .and_then(party_id),
-        }
-    }
-
-    /// Runs a bulk request.
-    async fn fetch(engine: &Engine, session: SessionKey, page: Page) -> Result<Rows, RequestError> {
-        let session = Self::session_id(engine, session).ok_or(RequestError::NoSuchSession)?;
-        match page {
-            Page::Members { after } => engine
-                .fetch(
-                    session,
-                    v2::ListMembers {
-                        after_id: after,
-                        limit: MEMBER_PAGE,
-                        ..v2::ListMembers::default()
-                    },
-                )
-                .await
-                .map(|page| Rows::Members { after, page }),
-            Page::JoinCodes => engine
-                .fetch(
-                    session,
-                    v2::ListJoinCodes {
-                        limit: CODE_PAGE,
-                        include_inactive: true,
-                        ..v2::ListJoinCodes::default()
-                    },
-                )
-                .await
-                .map(Rows::JoinCodes),
-            Page::Bans => engine
-                .fetch(
-                    session,
-                    v2::ListBans {
-                        limit: BAN_PAGE,
-                        ..v2::ListBans::default()
-                    },
-                )
-                .await
-                .map(Rows::Bans),
-            Page::Audit { before } => engine
-                .fetch(
-                    session,
-                    v2::FetchAuditLog {
-                        anchor: (before != 0)
-                            .then_some(v2::fetch_audit_log::Anchor::BeforeId(before)),
-                        limit: AUDIT_PAGE,
-                        ..v2::FetchAuditLog::default()
-                    },
-                )
-                .await
-                .map(|page| Rows::Audit { before, page }),
         }
     }
 
@@ -3060,11 +3011,8 @@ impl Shared {
                     result.map_err(|error| text::store_error_text(&error)),
                 ))
             }
-            Effect::Copy { text, said } => {
-                let clipboard = self.options.clipboard.as_ref()?;
-                clipboard(&text);
-                Some(Outcome::Copied { said })
-            }
+            Effect::Copy { text, said } => self.copy(&text, said),
+            Effect::OpenLink { address } => self.open_link(model, address).await,
             Effect::Chat(ask) => self.chat(&engine, *ask).await,
             Effect::ChoosePicture => {
                 let files = self.options.files.clone()?;

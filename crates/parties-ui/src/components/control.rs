@@ -480,6 +480,20 @@ impl Off for Button {
     }
 }
 
+/// A control that waits for the end of what it began.
+pub(crate) trait Waits {
+    /// Does nothing now, and keeps the keyboard: what took it away would
+    /// send whoever pressed the control elsewhere. The caller gives it no
+    /// `on_click`.
+    fn waits(self) -> Self;
+}
+
+impl Waits for Button {
+    fn waits(self) -> Self {
+        self.describe("a11y_disabled", "true").class("inert")
+    }
+}
+
 /// The end of the chain of a control that shows no text.
 pub(crate) trait Named: Sized {
     /// Calls it `name`, and shows the name as a tooltip.

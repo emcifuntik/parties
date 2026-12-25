@@ -28,6 +28,8 @@
 //! all: a frame is not state, and has its own way to the screen
 //! ([`super::video`]).
 
+mod ranks;
+
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -48,8 +50,8 @@ use parties_store::{
 
 use super::diagnostics::DiagnosticsData;
 use crate::model::{
-    Avatar, KeyEntry, KeyKind, KeyStorage, MemberActions, Onboarding, PartyIcon, PartySettingsPage,
-    Picture, RestoreIdentity,
+    Avatar, KeyEntry, KeyKind, KeyStorage, Onboarding, PartyIcon, PartySettingsPage, Picture,
+    RestoreIdentity,
 };
 use crate::msg;
 
@@ -788,45 +790,6 @@ impl PartyData {
     /// Whether the user is the owner of the party.
     pub fn owned(&self) -> bool {
         self.owner_id != 0 && self.owner_id == self.user_id
-    }
-
-    /// The rank of a member among those who are not the owner: the highest
-    /// position among their roles, 0 with only `everyone`.
-    fn rank(&self, member: Option<&v2::Member>) -> u32 {
-        member
-            .and_then(|member| self.top_role(member))
-            .map_or(0, |role| role.position)
-    }
-
-    /// Whether the user outranks `member` (rules H1, H5 and H7 of the
-    /// permissions): nobody outranks the owner or themselves, the owner
-    /// outranks everybody else, and anybody else needs a strictly higher
-    /// rank. Administrators are bound by it too.
-    pub fn outranks(&self, member: &v2::Member) -> bool {
-        if member.user_id == self.owner_id || member.user_id == self.user_id {
-            return false;
-        }
-        self.owned() || self.rank(self.member(self.user_id)) > self.rank(Some(member))
-    }
-
-    /// What the user may do to `member`, as far as the session can tell:
-    /// to themselves, change their own nickname; to anybody they outrank,
-    /// what their permissions allow. The party checks again.
-    pub fn actions_on(&self, member: &v2::Member) -> MemberActions {
-        if member.user_id == self.user_id {
-            return MemberActions {
-                nickname: self.may(Permissions::CHANGE_NICKNAME),
-                ..MemberActions::default()
-            };
-        }
-        let below = self.outranks(member);
-        MemberActions {
-            roles: below && self.may(Permissions::MANAGE_ROLES),
-            nickname: below && self.may(Permissions::MANAGE_NICKNAMES),
-            mute: below && self.may(Permissions::MUTE_MEMBERS),
-            kick: below && self.may(Permissions::KICK_MEMBERS),
-            ban: below && self.may(Permissions::BAN_MEMBERS),
-        }
     }
 
     /// The pages of the party settings the user may open: each needs the

@@ -7,7 +7,7 @@
 //! the card beside it, wholly inside the window.
 
 use lurq::{
-    app::events::{KeyboardEvent, MouseButton, MouseEvent},
+    app::events::{KeyboardEvent, MouseButton, MouseEvent, PointerKind},
     components::{Button, Column, Row},
     core::ElementRef,
 };
@@ -47,6 +47,11 @@ pub(crate) trait OpensCard: Sized {
     /// The same for the row of a member, whose click opens their card and
     /// closes it again.
     fn toggles_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
+
+    /// The same for a row on which the left button of a mouse is for
+    /// something else: the tap of a finger opens the card and closes it, and
+    /// so do Enter and Space.
+    fn toggles_card_without_mouse(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
 }
 
 macro_rules! opens_card {
@@ -78,13 +83,43 @@ macro_rules! opens_card {
 
             fn toggles_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self {
                 let pressed = model.clone();
-                self.on_click(model.command(Command::ToggleProfileCard(user)))
-                    .on_mouse_down(move |event: MouseEvent| {
-                        if event.button == MouseButton::Left {
-                            pressed.note_card_toggle(user);
-                        }
-                    })
-                    .opens_card(model, user, side)
+                let clicked = model.clone();
+                let toggle = model.command(Command::ToggleProfileCard(user));
+                self.on_click(move |event: MouseEvent| {
+                    if clicked.click_was_hold(&event) {
+                        event.stop_propagation();
+                    } else {
+                        toggle(event);
+                    }
+                })
+                .on_mouse_down(move |event: MouseEvent| {
+                    if event.button == MouseButton::Left {
+                        pressed.note_card_toggle(user);
+                    }
+                })
+                .opens_card(model, user, side)
+            }
+
+            fn toggles_card_without_mouse(
+                self,
+                model: &ShellModel,
+                user: UserId,
+                side: CardSide,
+            ) -> Self {
+                let pressed = model.clone();
+                let toggle = model.command(Command::ToggleProfileCard(user));
+                self.on_click(move |event: MouseEvent| {
+                    if event.from_keyboard || event.pointer_kind != PointerKind::Mouse {
+                        toggle(event);
+                    }
+                })
+                .on_mouse_down(move |event: MouseEvent| {
+                    if event.button == MouseButton::Left && event.pointer_kind != PointerKind::Mouse
+                    {
+                        pressed.note_card_toggle(user);
+                    }
+                })
+                .opens_card(model, user, side)
             }
         }
     )*};

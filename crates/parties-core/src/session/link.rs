@@ -21,7 +21,7 @@ use crate::reconnect::{
     Verdict, verdict_of_connect_error, verdict_of_handshake_error, verdict_of_refusal,
 };
 use crate::resolve;
-use crate::state::DisconnectReason;
+use crate::state::{DisconnectReason, texts};
 
 /// What a new identity presents to become a member
 /// (`docs/architecture/04-connection-security.md` section 5.3). It is used
@@ -380,7 +380,7 @@ pub(crate) async fn sign_in(
         identity_level_counter: 0,
         join,
     };
-    let server_greeting = greeted.server().clone();
+    let server_greeting = texts::of_greeting(greeted.server().clone());
     match greeted
         .authenticate(&identity.signing_key, &login)
         .await

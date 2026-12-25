@@ -68,14 +68,18 @@ fn the_users_own_row_renames_on_the_left_button_and_opens_their_card_on_the_righ
 }
 
 #[test]
-fn the_right_button_on_a_row_of_the_members_panel_opens_the_card_as_the_left_one_does() {
+fn the_right_button_on_a_row_of_the_members_panel_opens_the_card_and_closes_it() {
     let mut shell = Harness::new();
     shell.right_click("member-3");
     assert_eq!(card_of(&shell), Some(UserId(3)));
-    let by_right = shell.bounds("profile-card");
-    shell.click_between_panels();
+    assert!(shell.has_class("member-3", "open"));
+    shell.right_click("member-3");
+    assert_eq!(card_of(&shell), None);
+    // The left one is for nothing but holding a member (`move_members`),
+    // and closes the card like a press on anything else beside it.
+    shell.right_click("member-3");
     shell.click("member-3");
-    assert_eq!(shell.bounds("profile-card"), by_right);
+    assert_eq!(card_of(&shell), None);
 }
 
 #[test]

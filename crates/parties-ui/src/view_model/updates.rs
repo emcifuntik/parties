@@ -96,6 +96,7 @@ impl ShellModel {
         let had = &self.inner.updates.has_keyboard;
         if had.swap(has, Ordering::Relaxed) && !has {
             self.hold_features_key(false);
+            self.end_hold();
         }
     }
 

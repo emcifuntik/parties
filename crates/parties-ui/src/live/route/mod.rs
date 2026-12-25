@@ -19,6 +19,8 @@ mod devices;
 mod history;
 mod lookup;
 mod names;
+mod open_lists;
+mod outside;
 mod pages;
 mod picks;
 mod pictures;
@@ -37,6 +39,7 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
+pub use self::admin::moves_upkeep;
 pub use self::chat::{chat_changed, kept_mentions, wanted_chat, written};
 pub use self::devices::{
     camera_preview_changed, chosen_camera, devices_upkeep, follow_preview, video_page_in_view,
@@ -44,6 +47,7 @@ pub use self::devices::{
 pub use self::history::note_place;
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 use self::names::{ask_own_name, set_nickname};
+use self::outside::copy;
 pub use self::pages::{capture_upkeep, pages_upkeep};
 pub use self::pictures::{full_news, wanted_full, wanted_previews};
 pub use self::reading::{chat_upkeep, in_view};
@@ -69,7 +73,7 @@ use crate::commands::Command;
 use crate::model::{
     AdminChannel, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction, CreateChannel,
     CreateIdentity, Direction, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
-    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Onboarding,
+    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, NewJoinCode, Onboarding,
     PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel,
     RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View,
     VoiceBlockMenu,
@@ -1174,19 +1178,6 @@ fn restore_identity(view: &mut ViewState) -> Vec<Effect> {
     }]
 }
 
-/// The text a "copy" command puts on the clipboard, with the notice that
-/// says so.
-fn copy(text: impl Into<String>, said: &str) -> Vec<Effect> {
-    let text = text.into();
-    if text.is_empty() {
-        return Vec::new();
-    }
-    vec![Effect::Copy {
-        text,
-        said: said.to_owned(),
-    }]
-}
-
 /// Applies `command` to the view state and returns what it asks of the
 /// engine and of the client database.
 pub fn route(
@@ -1537,22 +1528,8 @@ pub fn route(
             view.crop = None;
             Vec::new()
         }
-        Command::OpenList(field) => {
-            view.close_menus();
-            // A list with nothing to choose from does not open.
-            if lists::listed(field, sources, view).is_some() {
-                view.open_list = Some(field);
-            }
-            // The devices are read again for the next time: one that was
-            // plugged in since shows up. So are the cameras, and their
-            // list follows while it is open.
-            match field {
-                ListField::InputDevice | ListField::OutputDevice => vec![Effect::RefreshDevices],
-                ListField::Camera => devices::camera_list_opened(view),
-                _ => Vec::new(),
-            }
-        }
-        Command::ChooseListOption(index) => lists::choose(view, sources, index),
+        Command::OpenList(field) => open_lists::open(view, sources, field, now_ms),
+        Command::ChooseListOption(index) => open_lists::choose(view, sources, index, now_ms),
         Command::Pick(id) => match front(view, sources) {
             Some((party, session)) => picks::pick(view, party, session, id),
             None => Vec::new(),
@@ -1570,6 +1547,8 @@ pub fn route(
                 _ => vec![Effect::ReadRecoveryPhrase],
             }
         }
+        Command::OpenLink(address) => outside::open_link(view, address),
+        Command::CopyLink(address) => outside::copy_link(view, address),
         // The chat: its lists, its messages, the draft and its files.
         Command::TogglePinned
         | Command::ToggleSearch

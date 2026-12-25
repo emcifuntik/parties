@@ -6,22 +6,27 @@
 //! same [`ShellState`] and this module stays for tests and screenshots.
 
 pub mod app;
+mod chat;
 mod chat_behind;
 mod core;
 pub mod diagnostics;
 mod long_names;
 mod music;
+mod notices;
 mod party_admin;
 mod people;
 mod strip;
 
 use std::path::{Path, PathBuf};
 
+use self::chat::clips_chat;
 pub use self::{
+    chat::glass_links,
     chat_behind::glass_chat_behind,
     core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
     long_names::with_long_names,
     music::{glass_music, glass_music_menu},
+    notices::glass_notices,
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
     people::{glass_people, glass_quiet_members},
     strip::glass_strip,
@@ -29,18 +34,17 @@ pub use self::{
 use crate::msg;
 use crate::{
     model::{
-        Access, AppSwitch, Attachment, Avatar, BackupPhrase, CameraChoice, CameraInset, CameraMenu,
-        CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner, CreateIdentity, Delivery,
-        FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode,
-        JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState,
-        KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message,
-        MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
-        PartyLinkLine, PartyName, PartyProfile, PartySettingsPage, PartyTab, Picture, PictureCrop,
-        Presence, Profile, Reaction, Reconnecting, ReplyReference, RestoreIdentity, RoomActivity,
-        RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind,
-        SharePicker, ShareSource, ShellState, StorageSettings, StreamSource, StreamStats,
-        StreamView, Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer,
-        TrustDialog, TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        Access, AppSwitch, Avatar, BackupPhrase, CameraChoice, CameraInset, CameraMenu, CenterView,
+        ChannelId, CodecChoice, Corner, CreateIdentity, HardwareKeyName, Home, HotkeyAction,
+        Hotkeys, IdentityCard, InputMode, JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry,
+        KeyHome, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member,
+        MemberGroup, MemberList, MemberMoves, MessageId, Onboarding, PHRASE_WORDS, PartyCard,
+        PartyHeader, PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartyProfile,
+        PartySettingsPage, PartyTab, Picture, PictureCrop, Presence, Profile, RestoreIdentity,
+        RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState,
+        SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
+        StreamSource, StreamStats, StreamView, Switcher, TextChannel, TrustDialog, TrustKind,
+        UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -134,7 +138,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         speaking: false,
     };
 
-    ShellState {
+    let mut state = ShellState {
         light: LightId::Night,
         backdrop_blur: true,
         show_chat_images: true,
@@ -464,6 +468,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         member_search: String::new(),
         mention: None,
         members_panel_open: true,
+        moves: MemberMoves::default(),
         me: SelfState {
             room: Some(RoomRef::new(ROOM_GENERAL, "General")),
             latency_ms: Some(24),
@@ -488,7 +493,9 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         diagnostics: diagnostics::none(),
         recent_emoji: Vec::new(),
         emoji_picker: None,
-    }
+    };
+    core::moves::follow(&mut state);
+    state
 }
 
 /// The Home view of the Glass design: the same state on the Home view.
@@ -1054,34 +1061,6 @@ pub fn glass_share(pictures: &Pictures) -> ShellState {
     state
 }
 
-/// What the window says without being asked, as the sheet of system states
-/// of the Glass design draws it: the banner of a reconnect and the three
-/// kinds of short notice.
-pub fn glass_notices(pictures: &Pictures) -> ShellState {
-    let mut state = glass_shell(pictures);
-    state.reconnecting = Some(Reconnecting {
-        party: "Night Shift".to_owned(),
-        attempt: 2,
-        next_try: msg::in_seconds(4),
-        rejoin: Some("General".to_owned()),
-    });
-    let toast = |id, kind, text: &str| Toast {
-        id,
-        kind,
-        text: text.to_owned(),
-    };
-    state.toasts = vec![
-        toast(1, ToastKind::Done, msg::copied_join_code()),
-        toast(
-            2,
-            ToastKind::Member(Avatar::monogram("Nadia")),
-            "Nadia joined with your join code",
-        ),
-        toast(3, ToastKind::Failed, "Could not reach night.example.org"),
-    ];
-    state
-}
-
 /// The address of the party the fixture's join flow ends in.
 pub(crate) const FIXTURE_PARTY_ADDRESS: &str = "night.example.org:7800";
 
@@ -1179,164 +1158,6 @@ fn text_channel(id: ChannelId, name: &str, unread: bool) -> TextChannel {
         name: name.to_owned(),
         unread,
         mentions: 0,
-    }
-}
-
-fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Message {
-    Message {
-        id: MessageId(id),
-        author: author.to_owned(),
-        avatar: avatar.clone(),
-        time: time.to_owned(),
-        text: text.to_owned(),
-        reply_to: None,
-        attachments: Vec::new(),
-        reactions: Vec::new(),
-        // The user of the fixture is tuxick.
-        mine: author == "tuxick",
-        edited: false,
-        pinned: false,
-        delivery: Delivery::Sent,
-        failure: String::new(),
-        mentions_me: false,
-    }
-}
-
-fn clips_chat(
-    pictures: &Pictures,
-    ice_troll: &Avatar,
-    ivan: &Avatar,
-    sara: &Avatar,
-    maks: &Avatar,
-    maya: &Avatar,
-) -> Chat {
-    let scoreboard = "Final scoreboard from last night. The 1v3 at the end still makes no sense.";
-    let items = vec![
-        ChatItem::DayDivider(msg::day_today().to_owned()),
-        ChatItem::from(Message {
-            pinned: true,
-            attachments: vec![Attachment::Image {
-                id: ATTACHMENT_SCOREBOARD,
-                name: "scoreboard-final.png".to_owned(),
-                size: "1.4 MB".to_owned(),
-                picture: pictures.load("graphite-scoreboard.png"),
-                download: Transfer::Idle,
-            }],
-            ..message(1, "IceTroll", ice_troll, "18:41", scoreboard)
-        }),
-        ChatItem::from(Message {
-            reply_to: Some(ReplyReference {
-                author: "IceTroll".to_owned(),
-                avatar: ice_troll.clone(),
-                excerpt: scoreboard.to_owned(),
-            }),
-            pinned: true,
-            attachments: vec![Attachment::File {
-                id: ATTACHMENT_CAPTURE,
-                name: "capture-1440p60-av1.json".to_owned(),
-                size: "4.2 KB".to_owned(),
-                download: Transfer::Idle,
-                kind: FileKind::Code,
-                can_show: false,
-            }],
-            ..message(
-                2,
-                "ivan",
-                ivan,
-                "18:43",
-                "Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps.",
-            )
-        }),
-        ChatItem::from(Message {
-            reactions: vec![
-                Reaction {
-                    emoji: Reaction::THUMBS_UP.to_owned(),
-                    count: 4,
-                    mine: true,
-                },
-                Reaction {
-                    emoji: Reaction::FIRE.to_owned(),
-                    count: 2,
-                    mine: false,
-                },
-            ],
-            ..message(
-                MESSAGE_SARA.0,
-                "Sara",
-                sara,
-                "18:44",
-                "Pinned both so they do not get buried. Keep them coming.",
-            )
-        }),
-        ChatItem::System(SystemLine {
-            parts: vec![
-                SystemPart::Name("Nadia".to_owned()),
-                SystemPart::Text("joined with a join code from".to_owned()),
-                SystemPart::Name("Sara".to_owned()),
-            ],
-            time: "19:02".to_owned(),
-        }),
-        ChatItem::NewMessages,
-        ChatItem::from(message(
-            4,
-            "Maks",
-            maks,
-            "21:14",
-            "Welcome, Nadia. Voice is in General whenever you want to drop in.",
-        )),
-        ChatItem::from(message(
-            5,
-            "Maya",
-            maya,
-            "21:16",
-            "Adding the map callouts here too, so everything lives in one place.",
-        )),
-    ];
-    Chat {
-        // The user owns the party: every message is theirs to pin or
-        // delete.
-        can_moderate: true,
-        has_older: true,
-        ..Chat::new(
-            CHANNEL_CLIPS,
-            "clips-and-links",
-            "Clips, screenshots and links worth keeping.",
-            items,
-        )
-    }
-}
-
-/// The chats of the channels the design does not draw: short, so that
-/// selecting a channel visibly changes the chat panel.
-fn other_chat(channel: &TextChannel) -> Chat {
-    let (topic, line) = match channel.id {
-        CHANNEL_GENERAL => (
-            "Everything that has no better place.",
-            "Server restart went fine, everyone is back.",
-        ),
-        CHANNEL_OFF_TOPIC => (
-            "Anything goes, within reason.",
-            "Who left the kettle on again?",
-        ),
-        _ => ("", "Nothing here yet."),
-    };
-    Chat {
-        can_moderate: true,
-        ..Chat::new(
-            channel.id,
-            &channel.name,
-            topic,
-            vec![
-                ChatItem::DayDivider(msg::day_today().to_owned()),
-                ChatItem::from(message(
-                    100 + channel.id.0,
-                    "Sara",
-                    &Avatar::monogram("Sara"),
-                    "17:20",
-                    line,
-                )),
-            ],
-        )
     }
 }
 

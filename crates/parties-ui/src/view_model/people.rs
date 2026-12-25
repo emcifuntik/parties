@@ -101,6 +101,11 @@ impl ShellModel {
             .with(|card: &Option<ProfileCard>| card.as_ref().map(|card| card.user))
     }
 
+    /// Whether the open list hangs from the card of a member.
+    pub(crate) fn list_is_of_card(&self) -> bool {
+        self.list_shown() && !self.dialog_open() && self.profile_card_user().is_some()
+    }
+
     /// The volume of the member of the open card, in percent. The slider
     /// edits it in place.
     pub fn card_volume_signal(&self) -> Signal<i32> {

@@ -88,11 +88,13 @@ fn the_card_of_a_member_offers_only_what_the_user_may() {
         card.map(|card| card.actions),
         Some(MemberActions {
             mute: true,
+            moves: true,
             kick: true,
             ..MemberActions::default()
         })
     );
     assert!(shell.exists("profile-card-kick"));
+    assert!(shell.exists("profile-card-move"));
     assert!(!shell.exists("profile-card-ban"));
 
     // Nothing at all on the owner.
