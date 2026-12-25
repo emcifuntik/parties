@@ -17,9 +17,9 @@
 ## 1. In short
 
 - The engine builds for Android with its C code and without a change; 183 of its tests pass in the emulator, a real server among them.
-- lurq as published does not support Android. What it lacked is a shell for the system, not a renderer or a layout. We wrote it, and
-  lurq's author took it as experimental (section 3). It is in lurq since 0.86.0, and Parties is on 0.87.0. The Android client builds on
-  a fork still, for what section 3 names as not merged.
+- lurq did not support Android. What it lacked is a shell for the system, not a renderer or a layout. We wrote it, and
+  lurq's author took it as experimental (section 3). It is in lurq since 0.86.0, and the frames of a decoder without a copy since 0.88.0,
+  which every client of Parties is built on. No fork is used any more.
 - Our window opens, draws, turns, comes back from the background and takes text and emoji from a software keyboard in the emulator, on a
   patched lurq and winit.
 - The phone layout is one for both phones and belongs to the iOS work ([18](18-ios-client.md)).
@@ -36,7 +36,7 @@
 | `parties-encdec` | `Platform::Android`: MediaCodec decodes H.264, H.265 and AV1 as far as the phone has them in hardware, then H.264 and AV1 on the processor. Its pictures are in hardware buffers where the window draws those, in memory otherwise. Run: they are those of the software decoders. Section 4, "Watching" | A phone. Encoding with MediaCodec, which only the camera and the screen need |
 | `parties-video` | Checked; pipelines and test patterns | The camera, and the screen through MediaProjection |
 | `parties-core` | Checked. `PlatformServices` has a seam for the keystore, the devices and the video (seen) | In `apps/parties-android` the keystore, the sound and the decoders of the phone are connected; what is shared is the test pattern of the engine, and the layout offers no share. The interface sounds (`cues`) are not played |
-| `parties-ui` | Builds with its window, on the fork of lurq (section 4); `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
+| `parties-ui` | Builds with its window; `window::run_in` opens it in an activity, with `StartOptions::form` a phone's | The pages of the phone layout that are still empty |
 | `parties-desktop` | Not for a phone. The composition of engine, store and window lives in it (seen) | Nothing. The part both phones need is in `parties-phone` ([18](18-ios-client.md) section 2), and what every client needs, the rules for notifications, links and names of files, in `parties-shell` |
 | `parties-update` | `PLATFORM` is not one a package exists for | Section 6 |
 
@@ -58,7 +58,7 @@ What lurq needs, from the trial and from its source:
 | Clipboard, links, files and photos | Not in lurq's shell. The client has them by itself, through Java (section 4); lurq takes the clipboard from it |
 | Haptics, the settings of the system | Not written; each is a call into Java |
 | The window opened again while the process lives | With winit as published the application hangs once Android ends its activity, on the Back button for one. Three lines in winit mend it; run. The patch is not carried: the Back key goes to the application, and where Android ends the activity we close the window ourselves and then end the process (section 4; run) |
-| Pictures of a hardware decoder without a copy | lurq 0.87.0 shares textures by handle on Windows and Apple only (seen). Our fork has `AHardwareBuffer` in Vulkan. The client uses it where lurq says that it draws them, and memory otherwise |
+| Pictures of a hardware decoder without a copy | In lurq since 0.88.0, from us: `AHardwareBuffer` in Vulkan. The client uses it where lurq says that it draws them, and memory otherwise |
 | Screen readers | Nothing in lurq for Android, as on iOS |
 
 The choices:
@@ -110,11 +110,10 @@ pwsh apps/parties-android/build.ps1 -Target x86_64-linux-android   # the emulato
 cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- **It is a workspace of its own, on our fork of lurq.** Its `Cargo.toml` replaces lurq with one commit of
-  `emcifuntik/lurq` (the owner, 2026-12-23): lurq 0.87.0 with the pull requests of section 3 that are not merged, the hardware
-  buffers and the page that follows a video. A patch counts for a
-  whole workspace, so inside the main one Windows and macOS would be built on the fork too. The price is a second `Cargo.lock`, which has
-  to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
+- **It is a workspace of its own.** Until lurq 0.88.0 it was built on our fork of lurq (the owner, 2026-12-23), and a patch counts for a
+  whole workspace, so inside the main one Windows and macOS would have been built on the fork too. That reason is gone since
+  2026-12-25; whether the crate joins the main workspace is open. The price is a second `Cargo.lock` and a second list of patches, which
+  have to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
   Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-encdec`, `parties-phone`, `parties-store` or
   `parties-ui`, whose code for Android is compiled nowhere else. `parties-encdec` is linted there too, with the test of its decoder; of the
   other four it finds what does not compile, and no lint. GitHub's workflows do not know the crate yet.
@@ -522,7 +521,7 @@ Later, before step 9: an image of the oldest Android we promise; the one of Andr
 | 4 | The way to people | An APK in the release first, Google Play after it |
 | 5 | What version one can do with pictures | Watch only, as on the iPhone |
 | 6 | May lurq's author be asked about Android, and may our shell be offered to him? | **Answered 2026-12-23: yes, as pull requests** |
-| 7 | What do we build on until lurq and winit have released it? | **Answered 2026-12-23: our fork of lurq, by commit, until lurq has the support itself.** The patch of winit is not taken: with the Back key given to the application the activity does not end that way, and where Android ends it the window is closed from our side |
+| 7 | What do we build on until lurq and winit have released it? | **Answered 2026-12-23: our fork of lurq, by commit, until lurq has the support itself.** It has since 0.88.0. The patch of winit is not taken: with the Back key given to the application the activity does not end that way, and where Android ends it the window is closed from our side |
 
 ## 9. Risks
 

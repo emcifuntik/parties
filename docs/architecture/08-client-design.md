@@ -1896,8 +1896,8 @@ most of them in lurq itself:
 | Windows 11 snap layouts on the maximise button | The flyout needs non-client hit testing, which lurq does not do; the window buttons are ordinary elements | Upstream, or in the Windows shell |
 | Draw-call batching | The chat window takes 251 to 301 draw calls, about one per quad, icon and picture | Texts that follow one another now share a draw (see "Text rendering" below): 316 to 280 on this window. The rest are quads, icons and pictures that sit between the texts; batching those is the next step, upstream |
 
-`parties-ui` builds against lurq 0.87 from crates.io (0.61 until
-2026-12-21, 0.85 until 2026-12-25; the move to 0.87 needed no change in the
+`parties-ui` builds against lurq 0.88 from crates.io (0.61 until
+2026-12-21, 0.85 until 2026-12-25; the move to 0.88 needed no change in the
 crate). Moving to 0.61 from the clone of lurq's master that the first
 window was developed on needed no change in the crate, and the captures of
 the window stayed the same within 1/255 on both renderers. The move to 0.85

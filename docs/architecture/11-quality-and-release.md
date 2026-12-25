@@ -528,7 +528,7 @@ one; the tray has drawings of its own for 20 and 24 pixels.
 Before a build on a Mac, run `sh packaging/macos/patch-lurq.sh` once. In lurq
 0.85.0 a window that another one covers (or that is closed to the menu bar)
 used a whole core: the frame nobody could see was asked for again without
-end. The same lines are in 0.87.0, which the script now mends; it was not
+end. The same lines are in 0.88.0, which the script now mends; it was not
 measured again there. Measured on an Apple
 M5 on 2026-12-22 with the window behind another: 98 % of a core before, 0 to
 5 % after. A stream in a window of its own took a whole core as well, and
