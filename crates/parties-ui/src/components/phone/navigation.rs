@@ -18,7 +18,6 @@ use lurq::{
 };
 
 use super::{
-    chat::{OpenImage, ShownImage},
     connection_lost::lost_in_front,
     own_room::{can_fill, is_filled},
     places::{self, Place, Shown, Tab},
@@ -46,8 +45,6 @@ pub(super) struct Navigation {
     seen: Arc<Mutex<Option<Shown>>>,
     /// The channel whose page was in the tab of the chat then.
     channel: Arc<Mutex<Option<ChannelId>>>,
-    /// The image of a message that fills the phone.
-    image: Signal<Option<OpenImage>>,
     /// The page of the whole window that was in front then.
     whole: Arc<Mutex<Option<Whole>>>,
     /// What tells the sheet that is up from any other, once it was brought up:
@@ -94,7 +91,6 @@ impl Navigation {
             keyboard_away: Signal::new(0),
             seen: Arc::default(),
             channel: Arc::default(),
-            image: Signal::new(None),
             whole: Arc::default(),
             sheet: Signal::new(None),
             lost: Arc::default(),
@@ -222,26 +218,10 @@ impl Navigation {
         whole.leave(&self.model)
     }
 
-    /// The image that fills the phone, if one was asked to. A render that
-    /// asks follows it. Whether it is still there says
-    /// [`ShownImage::of`](super::chat::ShownImage::of).
-    pub(super) fn open_image(&self) -> Option<OpenImage> {
-        self.image.get()
-    }
-
-    /// Fills the phone with `image`.
-    pub(super) fn fill_with(&self, image: OpenImage) {
+    /// Opens a picture of a message at its full size.
+    pub(super) fn look_at(&self, attachment: u64) {
         self.put_keyboard_away();
-        self.image.set(Some(image));
-    }
-
-    /// Goes back from the image to the page. Whether there was one.
-    pub(super) fn close_image(&self) -> bool {
-        let was_open = self.image.get_untracked().is_some();
-        if was_open {
-            self.image.set(None);
-        }
-        was_open
+        self.model.dispatch(Command::OpenPicture(attachment));
     }
 
     /// A tap on a tab: another one comes to the front with its pages as
@@ -329,10 +309,6 @@ impl Navigation {
         // A question comes over an open menu, which the state has as the
         // higher of the two.
         let sheet = Shows::of(&self.model).and_then(|shows| shows.top_layer());
-        // The image is over the page and under every sheet.
-        if sheet.is_none() && self.close_image() {
-            return true;
-        }
         let seen = sheet.or_else(|| {
             let mut layers = state.layers().into_iter();
             layers.find(|layer| place.shows(*layer) && self.is_seen(*layer))
@@ -407,14 +383,6 @@ impl Navigation {
             *opened = Some(selected);
         }
         has_left
-    }
-
-    /// Lets go of an image that is no longer there: it would fill the phone
-    /// again once its page is in front.
-    fn follow_image(&self) {
-        if self.open_image().is_some() && ShownImage::of(self).is_none() {
-            self.close_image();
-        }
     }
 
     /// Sends the keyboard away that was up over another page than the one that
@@ -512,7 +480,6 @@ impl Navigation {
             if has_left_channel {
                 self.tell(shown.party);
             }
-            self.follow_image();
             return;
         }
         let party = before.and_then(|before| before.party);
@@ -531,7 +498,6 @@ impl Navigation {
             self.router(Tab::Parties).push(Place::Party.path());
         }
         self.tell(shown.party);
-        self.follow_image();
     }
 
     /// The pages over the roots were of the party that was in front.

@@ -18,6 +18,7 @@ use jni::{EnvUnowned, Outcome, jni_sig, jni_str};
 use parties_audio::device::aaudio_backend::AaudioBackend;
 use parties_core::audio::AudioHost;
 use parties_encdec::{Registry, RegistryError};
+use parties_phone::choices::{Answer, Choices};
 use parties_phone::client::{Application, Client, Displays, Services, StartError};
 use parties_phone::links::Links;
 use parties_phone::orders::{Attention, Line};
@@ -27,7 +28,6 @@ use parties_ui::window::{self, AndroidApp, Form, StartOptions};
 
 use crate::call_audio::PhoneCallAudio;
 use crate::call_notification::CallNotification;
-use crate::choices::{Answer, Choices};
 use crate::files::{Access, Files};
 use crate::java::{Activity, JavaError, with_java};
 use crate::keys::Keys;

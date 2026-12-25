@@ -5,14 +5,12 @@
 //! whole, in its own shape.
 
 use lurq::{
-    components::{Button, Column, Row, Stack, Svg},
+    components::{Button, Column, Row, Stack},
     layout::Alignment,
-    node::{Element, color::Color},
-    svg::SvgData,
+    node::Element,
     ui::PictureFit,
 };
 
-use super::image::OpenImage;
 use crate::{
     commands::Command,
     components::{
@@ -24,11 +22,12 @@ use crate::{
         phone::{
             frame::{ICON, MARGIN, TARGET},
             navigation::Navigation,
+            ring::{RING, ring},
         },
         picture::picture as pictured,
         surface::{FILL, surfaced},
     },
-    model::{Attachment, ChannelId, FileKind, MessageId, Picture, Transfer},
+    model::{Attachment, FileKind, Picture, Transfer},
     msg,
     theme::{
         Surface, TextRole, Tokens,
@@ -41,28 +40,17 @@ use crate::{
 pub(super) const FRAME: (f32, f32) = (248.0, 140.0);
 /// Height of the card of a file.
 pub(super) const CARD: f32 = 56.0;
-/// The ring around the cross while a file is on its way, and its line.
-const RING: f32 = 30.0;
-const RING_LINE: f32 = 2.0;
 
 /// What a message was sent with, under its text.
 pub(super) fn attachment(
     tokens: &Tokens,
     navigation: &Navigation,
-    (channel, message): (ChannelId, MessageId),
     attachment: &Attachment,
 ) -> Element {
     match attachment {
         Attachment::Image {
             id, name, picture, ..
-        } => {
-            let image = OpenImage {
-                channel,
-                message,
-                file: *id,
-            };
-            framed(tokens, navigation, image, name, picture.as_ref())
-        }
+        } => framed(tokens, navigation, *id, name, picture.as_ref()),
         Attachment::File {
             id,
             name,
@@ -82,34 +70,38 @@ pub(super) fn attachment(
     }
 }
 
-/// An image. A tap fills the phone with it once it is here.
+/// An image. A tap looks at it at its full size, also before its small copy
+/// is here; it is saved from there.
 fn framed(
     tokens: &Tokens,
     navigation: &Navigation,
-    image: OpenImage,
+    id: u64,
     name: &str,
     picture: Option<&Picture>,
 ) -> Element {
     let (width, height) = FRAME;
-    let id = format!("attachment-{}", image.file);
     let well = Surface {
         radius: RADIUS_CONTROL,
         ..tokens.well
     };
-    let Some(picture) = picture else {
-        let frame = Stack::new().size(width, height).max_width(FILL);
-        return surfaced!(frame, well).id(id).called(name).into();
-    };
-    let picture = pictured(picture)
-        .fit(PictureFit::Contain)
-        .size_px(width, height);
     let frame = control(tokens).size(width, height).max_width(FILL).clip();
-    surfaced!(frame, well)
-        .id(id)
-        .called(name)
-        .on_click(navigation.on_press(move |navigation| navigation.fill_with(image)))
-        .child(picture)
-        .into()
+    let mut frame = surfaced!(frame, well)
+        .id(format!("attachment-{id}"))
+        .called(&msg::control_open_picture(name))
+        .on_click(navigation.on_press(move |navigation| navigation.look_at(id)));
+    // The keyboard goes back to it once the viewer closed.
+    let (origin, element) = navigation.model().picture_origin();
+    if origin == Some(id) {
+        frame = frame.ref_element(element);
+    }
+    if let Some(picture) = picture {
+        frame = frame.child(
+            pictured(picture)
+                .fit(PictureFit::Contain)
+                .size_px(width, height),
+        );
+    }
+    frame.into()
 }
 
 /// A file: what it is, and the button that saves it to this device. An image
@@ -163,19 +155,7 @@ fn file_card(
             .child(words)
             .into()
     };
-    let on_card = |color, glyph| {
-        icon_button(
-            tokens,
-            glyph,
-            ICON,
-            color,
-            (TARGET, TARGET),
-            RADIUS_CONTROL,
-            tokens.row_hover.fill,
-        )
-    };
-    let button = save_button(tokens, tokens.text_secondary, download, on_card)
-        .id(format!("attachment-{id}-download"));
+    let button = save_button(tokens, download).id(format!("attachment-{id}-download"));
     let button: Element = match saving.press {
         Some(command) => button
             .on_click(model.command(command))
@@ -197,15 +177,20 @@ fn file_card(
     surfaced!(card, surface).child(about).child(button)
 }
 
-/// The button that saves a file, or stops that, as far as it got: `button`
-/// makes one that shows a sign in a colour, which is `plain` where there is
-/// nothing to say.
-pub(super) fn save_button(
-    tokens: &Tokens,
-    plain: Color,
-    download: Transfer,
-    button: impl Fn(Color, Icon) -> Button,
-) -> Button {
+/// The button that saves a file, or stops that, as far as it got.
+fn save_button(tokens: &Tokens, download: Transfer) -> Button {
+    let plain = tokens.text_secondary;
+    let button = |color, glyph| {
+        icon_button(
+            tokens,
+            glyph,
+            ICON,
+            color,
+            (TARGET, TARGET),
+            RADIUS_CONTROL,
+            tokens.row_hover.fill,
+        )
+    };
     match download {
         Transfer::Idle => button(plain, Icon::Download),
         Transfer::Running(percent) => {
@@ -219,69 +204,5 @@ pub(super) fn save_button(
         }
         Transfer::Done => button(tokens.accent, Icon::Check).class("done"),
         Transfer::Failed => button(tokens.danger_icon, Icon::Retry).class("failed"),
-    }
-}
-
-/// A ring that is closed in `lit` as far as `percent` says, from its top on.
-fn ring(percent: u8, unlit: Color, lit: Color) -> Svg {
-    Svg::new(SvgData::from_str(&ring_source(percent, unlit, lit))).size(RING, RING)
-}
-
-fn ring_source(percent: u8, unlit: Color, lit: Color) -> String {
-    let middle = RING / 2.0;
-    let radius = middle - RING_LINE / 2.0;
-    let line = |color: Color| {
-        format!(
-            r##"fill="none" stroke-width="{RING_LINE}" stroke="#{:02x}{:02x}{:02x}" stroke-opacity="{:.3}""##,
-            color.r(),
-            color.g(),
-            color.b(),
-            f32::from(color.a()) / 255.0
-        )
-    };
-    // An arc that ends where it begins is none: the last percent stays open.
-    let share = f32::from(percent.min(99)) / 100.0;
-    let (sin, cos) = (share * std::f32::consts::TAU).sin_cos();
-    let (x, y) = (middle + radius * sin, middle - radius * cos);
-    let long = u8::from(share > 0.5);
-    let top = middle - radius;
-    format!(
-        concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}">"#,
-            r#"<circle cx="{middle}" cy="{middle}" r="{radius}" {unlit}/>"#,
-            r#"<path d="M{middle} {top}A{radius} {radius} 0 {long} 1 {x:.2} {y:.2}" {lit}/></svg>"#,
-        ),
-        size = RING,
-        middle = middle,
-        radius = radius,
-        unlit = line(unlit),
-        top = top,
-        long = long,
-        x = x,
-        y = y,
-        lit = line(lit),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const WHITE: Color = Color::new(255, 255, 255, 255);
-
-    /// The end of the arc, and whether it goes the long way round.
-    fn arc(percent: u8) -> String {
-        let source = ring_source(percent, WHITE, WHITE);
-        let arc = source.split(" 0 ").last().unwrap();
-        arc.split('"').next().unwrap().to_owned()
-    }
-
-    #[test]
-    fn the_ring_closes_as_the_file_comes() {
-        assert_eq!(arc(25), "0 1 29.00 15.00");
-        assert_eq!(arc(50), "0 1 15.00 29.00");
-        assert_eq!(arc(75), "1 1 1.00 15.00");
-        // Whole it would be nothing.
-        assert_eq!(arc(100), arc(99));
     }
 }

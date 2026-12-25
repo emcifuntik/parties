@@ -10,7 +10,7 @@ use parties_ui::{
     },
 };
 
-use super::held::Pose;
+use super::{held::Pose, viewer};
 
 /// The keys of two parties that are none.
 const KEY: &str = "amber vessel orbit lunar candle river";
@@ -31,6 +31,12 @@ pub enum View {
     ChatWriting,
     ChatSheet,
     ChatEmpty,
+    Picture,
+    PictureOfSeveral,
+    PictureLoading,
+    PictureNotLoaded,
+    PictureSaving,
+    PictureTurned,
     Members,
     Member,
     You,
@@ -55,7 +61,7 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 40] = [
         Self::Parties,
         Self::NoParties,
         Self::Party,
@@ -69,6 +75,12 @@ impl View {
         Self::ChatWriting,
         Self::ChatSheet,
         Self::ChatEmpty,
+        Self::Picture,
+        Self::PictureOfSeveral,
+        Self::PictureLoading,
+        Self::PictureNotLoaded,
+        Self::PictureSaving,
+        Self::PictureTurned,
         Self::Members,
         Self::Member,
         Self::You,
@@ -107,6 +119,12 @@ impl View {
             Self::ChatWriting => "chat-writing",
             Self::ChatSheet => "chat-sheet",
             Self::ChatEmpty => "chat-empty",
+            Self::Picture => "picture",
+            Self::PictureOfSeveral => "picture-of-several",
+            Self::PictureLoading => "picture-loading",
+            Self::PictureNotLoaded => "picture-not-loaded",
+            Self::PictureSaving => "picture-saving",
+            Self::PictureTurned => "picture-turned",
             Self::Members => "members",
             Self::Member => "member",
             Self::You => "you",
@@ -188,6 +206,7 @@ impl View {
                 state.chat.items.clear();
                 state.chat.has_older = false;
             }
+            Self::PictureOfSeveral => viewer::give_several(&mut state),
             _ => {}
         }
         state
@@ -245,7 +264,15 @@ impl View {
             Self::WatchingFilled => &["phone-tab-room", "phone-stream-fill"],
             Self::Channels => &["phone-tab-chat"],
             // The channel the fixture has open.
-            Self::Chat | Self::ChatSheet | Self::ChatEmpty => &["phone-tab-chat", "phone-chat-2"],
+            Self::Chat
+            | Self::ChatSheet
+            | Self::ChatEmpty
+            | Self::Picture
+            | Self::PictureOfSeveral
+            | Self::PictureLoading
+            | Self::PictureNotLoaded
+            | Self::PictureSaving
+            | Self::PictureTurned => &["phone-tab-chat", "phone-chat-2"],
             Self::ChatWriting => &["phone-tab-chat", "phone-chat-2", "phone-composer-input"],
             Self::Members => &["phone-open-members"],
             Self::Member => &["phone-open-members", "phone-member-4"],
@@ -280,6 +307,12 @@ impl View {
             Self::Chat | Self::ChatWriting => "phone-messages",
             Self::ChatSheet => "phone-message-sheet",
             Self::ChatEmpty => "phone-chat-empty",
+            // It goes by itself after three seconds: a picture without what
+            // lies over the picture is none of this view.
+            Self::Picture | Self::PictureSaving | Self::PictureTurned => "phone-viewer-save",
+            Self::PictureOfSeveral => "phone-viewer-steps",
+            Self::PictureLoading => "phone-viewer-loading",
+            Self::PictureNotLoaded => "phone-viewer-problem",
             Self::Members => "phone-member-list",
             Self::Member => "phone-member",
             Self::You => "phone-you-rows",
@@ -314,7 +347,7 @@ impl View {
     /// How the phone is held once it is there.
     pub const fn pose(self) -> Pose {
         match self {
-            Self::WatchingTurned => Pose::Turned,
+            Self::WatchingTurned | Self::PictureTurned => Pose::Turned,
             Self::ChatWriting | Self::Join => Pose::Writing,
             _ => Pose::Upright,
         }

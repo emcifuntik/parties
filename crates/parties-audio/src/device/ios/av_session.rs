@@ -12,6 +12,7 @@
 #![allow(unsafe_code)]
 
 use core::ptr::NonNull;
+use std::sync::Arc;
 use std::time::Instant;
 
 use block2::RcBlock;
@@ -33,6 +34,7 @@ use objc2_foundation::{
     NSArray, NSError, NSNotification, NSNotificationCenter, NSNumber, NSString,
 };
 
+use super::OnAnswer;
 use super::events::{Event, SharedLog};
 use super::ports::{NamedPort, Port, Ports};
 use super::refusal::refusal;
@@ -68,13 +70,15 @@ fn checked(what: &str, answer: Result<(), Retained<NSError>>) -> Result<(), Devi
 /// notifications any more.
 pub(super) struct AvSession {
     _observers: Observers,
+    microphone_answered: OnAnswer,
 }
 
 impl AvSession {
     /// Listens to the session from now on, and writes to `log`.
-    pub(super) fn new(log: SharedLog) -> Self {
+    pub(super) fn new(log: SharedLog, microphone_answered: OnAnswer) -> Self {
         Self {
             _observers: autoreleasepool(|_| Observers::new(log)),
+            microphone_answered,
         }
     }
 }
@@ -124,7 +128,8 @@ fn available_inputs() -> Option<Retained<NSArray<AVAudioSessionPortDescription>>
 
 impl SystemSession for AvSession {
     fn microphone(&self) -> MicrophoneAccess {
-        autoreleasepool(|_| permission::access())
+        let answered = Arc::clone(&self.microphone_answered);
+        autoreleasepool(|_| permission::access(move || answered()))
     }
 
     fn set_category(&self, default_to_speaker: bool) -> Result<(), DeviceError> {

@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use parties_ui::live::FileRequest;
 use tokio::sync::mpsc;
 
+use crate::l10n::msg;
+
 /// How many words wait to be shown.
 pub const MAX_WORDS: usize = 8;
 
@@ -37,6 +39,38 @@ impl Words {
         // Full, the user has more to read already than anybody does.
         let _ = self.0.try_send(Word { failed, text });
     }
+}
+
+/// What the user is asked to choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// Files, photos and videos: at most so many.
+    Files { most: usize },
+    /// One picture.
+    Picture,
+}
+
+impl Wanted {
+    /// How many of them.
+    #[must_use]
+    pub fn most(self) -> usize {
+        match self {
+            Self::Files { most } => most,
+            Self::Picture => 1,
+        }
+    }
+}
+
+/// The word about `count` files that the user chose and that could not be read.
+#[must_use]
+pub fn files_unread(count: usize) -> String {
+    msg::files_unread(count)
+}
+
+/// The word about a file of a message for which the phone has no place.
+#[must_use]
+pub fn file_not_saved() -> &'static str {
+    msg::files_not_saved()
 }
 
 /// The files of the phone, as the feed of the window asks for them.

@@ -43,7 +43,8 @@ pub(super) const MOST_LEFT_BEHIND: u32 = 3;
 /// What a try depends on, as far as the client is told.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Surroundings {
-    /// How often an interruption or the media services began or ended.
+    /// How often an interruption or the media services began or ended, or the
+    /// application came to the front.
     pub(super) changes: u64,
     /// The devices of a call, in the order of their identifiers.
     pub(super) devices: Vec<DeviceId>,

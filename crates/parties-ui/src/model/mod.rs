@@ -87,7 +87,7 @@ pub use self::{
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
     picture_crop::{CropRegion, PictureCrop},
-    picture_viewer::{FullPicture, PictureStep, PictureViewer},
+    picture_viewer::{FullPicture, PicturePage, PictureStep, PictureViewer},
     pop_out::{Edge, PopOutPlace, Proportions},
     profile_card::ProfileCard,
     prompt::{

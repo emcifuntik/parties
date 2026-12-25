@@ -270,11 +270,10 @@ fn an_image_keeps_its_frame_when_its_picture_comes() {
     // Only its files are there: the first stands where the text would.
     let row = format!("message-{IMAGES}");
     assert!(!phone.exists(&format!("{row}-text")));
+    // It is looked at before its small copy is here, and is where it was after.
     phone.press("attachment-71");
-    assert!(
-        !phone.exists("phone-image"),
-        "there is nothing to fill it with"
-    );
+    assert!(phone.exists("phone-viewer"));
+    assert!(phone.back());
     phone.change(|state| {
         let entry = state.chat.message_mut(MessageId(IMAGES)).unwrap();
         let Attachment::Image { picture, .. } = &mut entry.attachments[0] else {
@@ -290,7 +289,7 @@ fn an_image_keeps_its_frame_when_its_picture_comes() {
         RADIUS_CONTROL
     ));
     phone.press("attachment-71");
-    assert!(phone.exists("phone-image"));
+    assert!(phone.exists("phone-viewer"));
 }
 
 #[test]

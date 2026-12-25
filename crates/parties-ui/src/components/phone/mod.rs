@@ -12,14 +12,15 @@
 //! - [`parties`], [`party`], [`room`], [`no_room`]: what the pages show, and
 //!   [`connection_lost`], which stands over those of a lost party.
 //! - [`chat`]: the channels, a channel with its messages and what is written
-//!   into it, and an image of a message that has the phone for itself.
+//!   into it. [`viewer`]: a picture of a message at its full size, over it.
 //! - [`stage`], [`tiles`]: the streams and the people of the room, which
 //!   [`own_room`] finds in the state, and [`controls`], which stand under
 //!   them in the place of the strip.
 //! - [`filled`], [`speaker`]: a stream that has the phone for itself.
 //!   [`turning`] says when a phone that is turned gives it that.
 //!   [`over_picture`], [`camera_inset`]: what lies on a picture, there and on
-//!   the stage. [`parts`]: that it goes by itself, over a stream and an image.
+//!   the stage. [`parts`]: that it goes by itself, over a stream and in the
+//!   viewer.
 //! - [`members`]: the people of the party, which [`held_rows`] keeps in
 //!   place while others come and go, and [`member`], the sheet of one.
 //! - [`you`]: the user, and their pages, which [`own_pages`] lists.
@@ -74,6 +75,7 @@ mod phrase;
 mod picture;
 mod places;
 mod question;
+mod ring;
 mod room;
 mod rows;
 mod setting_rows;
@@ -86,6 +88,7 @@ mod stage;
 mod tabs;
 mod tiles;
 mod turning;
+mod viewer;
 mod voice_strip;
 mod whole;
 mod whole_page;
@@ -107,7 +110,6 @@ use lurq::{
 };
 
 use self::{
-    chat::{FilledImage, ShownImage},
     controls::{Controls, held_line},
     filled::PhoneStream,
     frame::{BAR_HEIGHT, Frame, GAP, MARGIN},
@@ -119,6 +121,7 @@ use self::{
     sheets::Sheets,
     tabs::TabBar,
     turning::Turning,
+    viewer::ViewerLayer,
     voice_strip::VoiceStrip,
     whole::Whole,
 };
@@ -148,8 +151,8 @@ struct Ways(Mutex<Option<(&'static str, Over, Enter)>>);
 enum Over {
     /// The pages with their bars: over them there is nothing.
     Nothing,
-    /// A stream or an image alone.
-    Picture,
+    /// A stream alone.
+    Stream,
     /// A page of the whole window.
     Page,
     /// The same, before there is anything it could lie over.
@@ -157,17 +160,17 @@ enum Over {
 }
 
 impl Ways {
-    /// How `view` comes in over what was there before it: a stream or an image
-    /// that fills the phone fades where it is, and so does what is there again
-    /// once something that lay over it is gone. The answer is the same until
-    /// another view is there.
+    /// How `view` comes in over what was there before it: a stream that fills
+    /// the phone fades where it is, and so does what is there again once
+    /// something that lay over it is gone. The answer is the same until another
+    /// view is there.
     fn enter(&self, view: &'static str, over: Over) -> Enter {
         let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let enter = match *last {
             Some((before, _, enter)) if before == view => enter,
-            _ if over == Over::Picture => Enter::Fade,
+            _ if over == Over::Stream => Enter::Fade,
             Some(_) if matches!(over, Over::Page | Over::FirstStart) => Enter::Page,
-            Some((_, Over::Picture | Over::Page, _)) => Enter::Fade,
+            Some((_, Over::Stream | Over::Page, _)) => Enter::Fade,
             _ => Enter::View,
         };
         *last = Some((view, over, enter));
@@ -200,14 +203,13 @@ impl Component for PhoneShell {
         // First, so that what it moves is drawn in the same pass.
         let steps = ctx.mount::<InStep>(navigation.clone());
 
-        // A page of the whole window, and a stream or an image on the whole
-        // screen, have no tabs and no strip: they take the place of all of it.
-        // Behind them the pages are kept as they are, each with its scroll,
-        // and are not drawn. Before there is a user there are none.
+        // A page of the whole window, and a stream on the whole screen, have
+        // no tabs and no strip: they take the place of all of it. Behind them
+        // the pages are kept as they are, each with its scroll, and are not
+        // drawn. Before there is a user there are none.
         let (first_run, whole) = (model.onboarding_shown(), Whole::of(&model));
         let fills = whole.is_none() && is_filled(&model);
-        let has_image = whole.is_none() && !fills && ShownImage::of(navigation).is_some();
-        let is_seen = whole.is_none() && !fills && !has_image;
+        let is_seen = whole.is_none() && !fills;
         let pages = if first_run {
             Element::new()
         } else {
@@ -222,14 +224,16 @@ impl Component for PhoneShell {
             (whole.key(), over, whole.mount(ctx, navigation))
         } else if fills {
             let stream = ctx.mount::<PhoneStream>(model.clone());
-            ("phone-stream", Over::Picture, stream)
-        } else if has_image {
-            let image = ctx.mount::<FilledImage>(navigation.clone());
-            ("phone-image", Over::Picture, image)
+            ("phone-stream", Over::Stream, stream)
         } else {
             ("phone-frame", Over::Nothing, pages)
         };
         let view = swapped_as(tokens.motion, (id, id), self.ways.enter(id, over), view);
+        // The viewer is over the page and under every sheet.
+        let view = Stack::new()
+            .size(FILL, FILL)
+            .child(view)
+            .child(ctx.mount_keyed::<ViewerLayer>("viewer", navigation.clone()));
 
         let (keys, back, press) = (navigation.clone(), navigation.clone(), model.clone());
         // What lies over the view has keys: the view mounts more or fewer

@@ -9,6 +9,7 @@
 
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
 
+pub mod at_rest;
 pub mod audit;
 pub mod chat;
 pub mod entrance;
@@ -18,6 +19,7 @@ pub mod people;
 pub mod phone;
 pub mod room;
 pub mod screens;
+pub mod viewer;
 
 use std::time::{Duration, Instant};
 

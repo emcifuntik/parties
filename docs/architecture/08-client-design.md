@@ -2290,6 +2290,21 @@ decides when the message arrives. A third, `has_newer`, says that the
 messages are an older part of the chat, which gets nothing that comes: the
 phone offers the way to the newest while it is set.
 
+A picture of a message at its full size is the viewer of the state on both
+roots. The phone has a layout of its own for it (`phone/viewer.rs`,
+`docs/design/specs/phone-picture-viewer.md`), as a layer over the page of the
+channel, and turns the pictures of a message as pages. For the pages beside
+the one that is looked at `PictureViewer::pages` has the small copy and the
+stated size of each picture; the desktop does not read it. A page a finger
+turned becomes one `StepPicture`, and a step the state took turns the page
+(`phone/viewer/steps.rs`): the state decides which picture is looked at.
+Whenever nothing moves and no step is unanswered, the page in the window is
+the picture of the state. A step without an answer is given up after two
+seconds. The pages are a list of their own (`phone/viewer/strip.rs`) and not
+the toolkit's `Pager`, which loses a page it is given while a finger's throw
+still glides. What the two viewers share is in
+`components/picture_viewing.rs`.
+
 The members of a party, the sheet of one, and the user's own pages
 (`phone/members.rs`, `phone/member.rs`, `phone/you/`) are in
 `docs/design/specs/phone-people-and-you.md`. Which members a search finds and
@@ -3738,7 +3753,7 @@ at 200%.
 
 | Concern | Windows | macOS | iOS |
 |---|---|---|---|
-| Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Xcode project with a small Swift host linking the Rust static library, on the custom lurq shell |
+| Host | Rust executable on lurq's desktop shell | Rust executable in an app bundle, same shell | Rust executable in an app bundle, same shell ([18](18-ios-client.md) section 2) |
 | Tray / status item, menus | Yes. The icon is the mark on its square, in the size the taskbar draws at its scaling when the client starts | Yes. The icon is the mark alone, as a template picture: the system gives it the colour of the menu bar | — |
 | Global hotkeys and push-to-talk | The state of the keys, polled every 8 ms as the C++ client does (`GetAsyncKeyState`): it gives key-up and bare keys, and works while a full-screen game has the focus | The state of the keys, polled in the same way (`CGEventSource`); while another application is in front it needs the Input Monitoring permission, asked for when the user chooses push to talk or a shortcut of their own | — |
 | Deep links (`parties://`) | Registry registration | Bundle URL scheme | URL scheme and universal links |

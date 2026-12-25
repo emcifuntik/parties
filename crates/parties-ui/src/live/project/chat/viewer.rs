@@ -5,7 +5,7 @@ use super::super::super::picture::size_of;
 use super::super::super::pictures::PicturesView;
 use super::super::super::source::{ChatData, PartyData};
 use super::images::{ImagePolicy, is_picture, pictures_with};
-use crate::model::{Chat, PictureViewer};
+use crate::model::{Chat, Picture, PicturePage, PictureViewer};
 
 /// Puts the viewer and the menu into `chat`, whose rows are there: both are
 /// about a picture one of the messages of `window` has.
@@ -26,15 +26,22 @@ pub(super) fn show(
             PictureViewer::among(chat, chat.message(message)?, &files, looked_at.attachment)
         });
     chat.viewer = viewer.map(|viewer| {
-        let pixels = looked_at
-            .pixels
-            .or_else(|| stated_size(window, looked_at.attachment))
-            // Nobody says how large it is: it stands as its small copy
-            // does.
-            .or_else(|| size_of(&viewer.preview.as_ref()?.bytes).ok());
+        let said = |attachment, preview: Option<&Picture>| {
+            stated_size(window, attachment)
+                // Nobody says how large it is: it stands as its small copy
+                // does.
+                .or_else(|| size_of(&preview?.bytes).ok())
+        };
+        let pages = viewer.pages.into_iter().map(|page| PicturePage {
+            pixels: said(page.attachment, page.preview.as_ref()),
+            ..page
+        });
         PictureViewer {
             full: looked_at.full,
-            pixels,
+            pixels: looked_at
+                .pixels
+                .or_else(|| said(viewer.attachment, viewer.preview.as_ref())),
+            pages: pages.collect(),
             ..viewer
         }
     });

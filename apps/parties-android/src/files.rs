@@ -4,32 +4,32 @@
 //! The feed of the window asks on a thread that may block, and gets paths
 //! ([`ChooseFiles`](parties_ui::live::ChooseFiles)). What is chosen is copied
 //! first ([`crate::copies`]), and a download goes into a folder of the phone
-//! without a question ([`crate::downloads`]). What came of it, where nothing
+//! without a question ([`Downloads`]). What came of it, where nothing
 //! shows it, is a word to the user.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use parties_phone::files::{FileService, Words};
+use parties_phone::choices::Choices;
+use parties_phone::downloads::Downloads;
+use parties_phone::files::{FileService, Wanted, Words, file_not_saved, files_unread};
 use parties_ui::live::{FileRequest, files_left_out};
 
-use crate::choices::Choices;
 use crate::copies::{Copies, NotCopied, Provider};
-use crate::downloads::{Downloads, Folder};
 use crate::l10n::msg;
 
 /// The one kind of address that is read. The answer of a choice comes from
 /// another application, and `file:` could name what is only ours to read.
 const ADDRESS: &str = "content://";
 
-/// What the user is asked to choose.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wanted {
-    /// Files, photos and videos: at most so many.
-    Files { most: usize },
-    /// One picture.
-    Picture,
+/// The folder of the downloads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder {
+    pub path: PathBuf,
+    /// It is the one all applications share. The other one belongs to this
+    /// application, and goes with it.
+    pub shared: bool,
 }
 
 /// The files of the phone, as the system has them.
@@ -86,10 +86,7 @@ impl Files {
             words.say(true, msg::files_no_choice().to_owned());
             return Vec::new();
         };
-        let most = match wanted {
-            Wanted::Files { most } => most,
-            Wanted::Picture => 1,
-        };
+        let most = wanted.most();
         let provider = Arc::clone(&self.phone) as Arc<dyn Provider>;
         let mut paths = Vec::new();
         let (mut unread, mut no_room) = (0_usize, false);
@@ -115,7 +112,7 @@ impl Files {
             words.say(true, files_left_out(most));
         }
         if unread > 0 {
-            words.say(true, msg::files_unread(unread));
+            words.say(true, files_unread(unread));
         }
         if no_room {
             words.say(true, msg::files_no_room().to_owned());
@@ -127,13 +124,11 @@ impl Files {
     fn saved_as(&self, name: &str, earlier: Option<&Path>, words: &Words) -> Option<PathBuf> {
         let folder = self.phone.downloads();
         let place = folder.as_ref().and_then(|folder| {
-            let path = earlier
-                .and_then(|earlier| self.downloads.again(&folder.path, earlier))
-                .or_else(|| self.downloads.place(&folder.path, name))?;
+            let path = self.downloads.path(&folder.path, name, earlier)?;
             Some((folder, path))
         });
         let Some((folder, path)) = place else {
-            words.say(true, msg::files_not_saved().to_owned());
+            words.say(true, file_not_saved().to_owned());
             return None;
         };
         // Once in a run: the files are where the last ones went.

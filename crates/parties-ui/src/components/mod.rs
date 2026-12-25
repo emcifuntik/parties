@@ -102,6 +102,7 @@ mod picture_caption;
 pub mod picture_crop;
 mod picture_menu;
 pub mod picture_viewer;
+mod picture_viewing;
 pub mod pop_out;
 pub mod profile_card;
 pub mod prompts;

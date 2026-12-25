@@ -17,15 +17,6 @@ pub const MAX_NAMES: u32 = 100;
 /// for its turn has no file yet, and its name must not go to a second one.
 const MAX_GIVEN: usize = 64;
 
-/// The folder of the downloads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Folder {
-    pub path: PathBuf,
-    /// It is the one all applications share. The other one belongs to this
-    /// application, and goes with it.
-    pub shared: bool,
-}
-
 /// The paths that were given to downloads.
 #[derive(Debug, Default)]
 pub struct Downloads {
@@ -34,10 +25,19 @@ pub struct Downloads {
 }
 
 impl Downloads {
+    /// The path in `folder` for a file another member calls `name`: that of the
+    /// try that failed, `earlier`, where it can be had again, and a new one
+    /// otherwise. `None` when the folder takes none.
+    pub fn path(&self, folder: &Path, name: &str, earlier: Option<&Path>) -> Option<PathBuf> {
+        earlier
+            .and_then(|earlier| self.again(folder, earlier))
+            .or_else(|| self.place(folder, name))
+    }
+
     /// A path in `folder` for a file another member calls `name`, that no file
     /// has and that was given to no other download. `None` when the folder
     /// takes none.
-    pub fn place(&self, folder: &Path, name: &str) -> Option<PathBuf> {
+    fn place(&self, folder: &Path, name: &str) -> Option<PathBuf> {
         if let Err(error) = fs::create_dir_all(folder) {
             tracing::warn!(kind = ?error.kind(), "there is no folder for a download");
             return None;
@@ -66,7 +66,7 @@ impl Downloads {
     /// The path `earlier` once more, for a second try of the download it was
     /// given to: what that one got is beside it. `None` when it is not in
     /// `folder` any more, or a file has the name now.
-    pub fn again(&self, folder: &Path, earlier: &Path) -> Option<PathBuf> {
+    fn again(&self, folder: &Path, earlier: &Path) -> Option<PathBuf> {
         let name = earlier.file_name()?.to_str()?;
         if earlier.parent() != Some(folder) || !may_have(earlier) {
             return None;

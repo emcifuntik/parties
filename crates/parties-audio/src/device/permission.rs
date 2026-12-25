@@ -29,7 +29,7 @@ pub(super) fn microphone() -> Result<(), DeviceError> {
     if objc2::runtime::AnyClass::get(c"AVAudioApplication").is_none() {
         return Ok(());
     }
-    match access() {
+    match access(|| {}) {
         MicrophoneAccess::Granted => Ok(()),
         MicrophoneAccess::Refused => Err(DeviceError::NotAllowed),
         MicrophoneAccess::BeingAsked => Err(DeviceError::NotAnswered),
@@ -38,6 +38,8 @@ pub(super) fn microphone() -> Result<(), DeviceError> {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(super) use apple::access;
+#[cfg(target_os = "ios")]
+pub(super) use apple::is_answered;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[allow(unsafe_code)]
@@ -54,9 +56,10 @@ mod apple {
     static ASKED: AtomicBool = AtomicBool::new(false);
 
     /// Whether the program may hear the microphone. The first call that
-    /// finds the user was never asked makes the system ask them. Needs
+    /// finds the user was never asked makes the system ask them, and
+    /// `answered` is called when its question is gone, on any thread. Needs
     /// macOS 14 or iOS 17, where the class came.
-    pub(crate) fn access() -> MicrophoneAccess {
+    pub(crate) fn access(answered: impl Fn() + Send + Sync + 'static) -> MicrophoneAccess {
         // SAFETY: the class is there, as the caller made sure; both calls
         // take nothing and may come from any thread.
         let permission = unsafe { AVAudioApplication::sharedInstance().recordPermission() };
@@ -68,14 +71,22 @@ mod apple {
         }
         if !ASKED.swap(true, Ordering::Relaxed) {
             // The answer is read with the permission the next time.
-            let answered = RcBlock::new(|_: Bool| {});
-            // SAFETY: the block takes the one argument the method gives it
-            // and holds nothing; the system keeps its own reference to it
-            // until it has called it.
+            let answered = RcBlock::new(move |_: Bool| answered());
+            // SAFETY: the block takes the one argument the method gives it,
+            // and what it holds may be used on any thread; the system keeps
+            // its own reference to it until it has called it.
             unsafe {
                 AVAudioApplication::requestRecordPermissionWithCompletionHandler(&answered);
             }
         }
         MicrophoneAccess::BeingAsked
+    }
+
+    /// Whether the user has answered, now or in an earlier run. Asks nothing.
+    #[cfg(target_os = "ios")]
+    pub(crate) fn is_answered() -> bool {
+        // SAFETY: as in `access`.
+        let permission = unsafe { AVAudioApplication::sharedInstance().recordPermission() };
+        permission == Permission::Granted || permission == Permission::Denied
     }
 }

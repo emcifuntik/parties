@@ -3,8 +3,9 @@
 //! before it were, or the tabs and the controls of a room: the second tap of
 //! two, which was meant for what stood there before, would press them. The same
 //! holds of a sheet, whose "Kick" gives way to the question about it, of the
-//! page under a sheet that was put away, and of a page that opens over the one
-//! with the row that leads to it.
+//! page under a sheet that was put away, of a page that opens over the one
+//! with the row that leads to it, and of the viewer of a picture both ways:
+//! its cross stands where the page under it has a button.
 //!
 //! There are two ways to be deaf. A page is made so itself ([`Hearing`]), and
 //! a finger that scrolls it goes on doing that: the toolkit scrolls what is in
@@ -32,7 +33,9 @@ use lurq::{
     node::Element,
 };
 
-use super::{frame::Frame, navigation::Navigation, places::Place, shows::Shows, whole::Whole};
+use super::{
+    frame::Frame, navigation::Navigation, places::Place, shows::Shows, viewer, whole::Whole,
+};
 use crate::{
     components::surface::FILL,
     model::{JoinHolds, JoinServer, TrustDialog},
@@ -50,6 +53,8 @@ struct Front {
     sheet: Option<String>,
     is_up: bool,
     whole: Option<Whole>,
+    /// The viewer of a picture lies over the pages.
+    has_viewer: bool,
     /// What the page asks about, or else what it asked about last.
     about: Option<About>,
 }
@@ -85,6 +90,7 @@ impl Front {
             is_up: sheet.is_some() && navigation.sheet_up() == sheet,
             sheet,
             whole,
+            has_viewer: viewer::is_open(navigation),
             about,
         }
     }
@@ -93,7 +99,7 @@ impl Front {
     /// about nothing for now is the one it was, and so it is when it asks
     /// about the same again: a join with the code of a link failed.
     fn took_the_place_of(&mut self, before: Self) -> bool {
-        if self.whole != before.whole {
+        if self.whole != before.whole || self.has_viewer != before.has_viewer {
             return true;
         }
         // A sheet that waited for another one to go came only now.

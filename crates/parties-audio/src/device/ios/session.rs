@@ -183,7 +183,7 @@ impl<S: SystemSession> PhoneSession<S> {
         ports
     }
 
-    /// How often an interruption or the media services began or ended.
+    /// See [`SessionLog::changes`](super::events::SessionLog::changes).
     pub(super) fn changes(&self) -> u64 {
         self.log.lock().changes()
     }

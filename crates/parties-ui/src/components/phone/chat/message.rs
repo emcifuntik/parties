@@ -328,7 +328,7 @@ fn words(tokens: &Tokens, props: &ChatLineProps, entry: &Message) -> Column {
         );
     }
     for file in &entry.attachments {
-        let file = attachment(tokens, navigation, (props.channel, entry.id), file);
+        let file = attachment(tokens, navigation, file);
         words = words.child(Column::new().width(FILL).padding_top(REACH).child(file));
     }
     if !entry.reactions.is_empty() {

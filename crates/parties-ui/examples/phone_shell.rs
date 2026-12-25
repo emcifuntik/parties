@@ -29,12 +29,16 @@
 //!   side. `chat` is a channel, `chat-writing` the same with a message begun
 //!   over the space a keyboard takes (nothing draws the keyboard),
 //!   `chat-sheet` with the sheet of a message, and `chat-empty` a channel
-//!   nobody wrote in. `members` are those of a party and `member` the sheet
-//!   of one, `keys`, `voice` and `appearance` pages of the tab `you`. The
-//!   pages of the whole window are `join`, just opened and over the space of
-//!   the keyboard, `join-found` with the party of its code, `trust` and
-//!   `key-changed` about the key of a party, and `first-start`, `backup` and
-//!   `restore` of the first run.
+//!   nobody wrote in. `picture` is a picture of a message at its full size,
+//!   `picture-of-several` the second of four, `picture-loading` one that is on
+//!   its way over its small copy, `picture-not-loaded` one that did not come,
+//!   `picture-saving` one that is being saved, and `picture-turned` the first
+//!   after the window was turned on its side. `members` are those of a party
+//!   and `member` the sheet of one, `keys`, `voice` and `appearance` pages of
+//!   the tab `you`. The pages of the whole window are `join`, just opened and
+//!   over the space of the keyboard, `join-found` with the party of its code,
+//!   `trust` and `key-changed` about the key of a party, and `first-start`,
+//!   `backup` and `restore` of the first run.
 //! - `--size <width>x<height>`: the window in logical pixels (390x844 when
 //!   omitted).
 //! - `--safe-area <top>x<bottom>`: what the system covers at the upper and
@@ -67,11 +71,15 @@ use parties_ui::{
     window,
 };
 
-/// Shared with the example of the desktop.
+/// These two are shared with the example of the desktop.
 #[path = "shared/capture.rs"]
 mod capture;
+#[path = "shared/drawing.rs"]
+mod drawing;
 #[path = "phone_shell/held.rs"]
 mod held;
+#[path = "phone_shell/viewer.rs"]
+mod viewer;
 #[path = "phone_shell/views.rs"]
 mod views;
 
@@ -302,6 +310,7 @@ impl Walk {
         if let Some(command) = view.rests_on() {
             self.model.dispatch(command);
         }
+        viewer::open(&self.model, view);
         if view.pose() != Pose::Upright {
             self.held.hold(tree, window, view.pose());
         }

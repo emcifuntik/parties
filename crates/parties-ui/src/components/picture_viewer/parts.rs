@@ -3,10 +3,10 @@
 //! is on its way or did not come.
 
 use lurq::{
-    components::{Button, Column, Rect, Row, Stack},
+    components::{Button, Column, Row},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify, text_style::TextAlign},
-    node::{Element, color::Color, dimension::Dimension},
+    node::{Element, color::Color},
 };
 
 use super::{
@@ -16,6 +16,7 @@ use super::{
         file_name::file_name,
         icon::{Icon, icon},
         message_facts::file_detail,
+        picture_viewing::progress_line,
         surface::{FILL, surfaced},
     },
     stage::{BAR, BUTTON},
@@ -38,8 +39,6 @@ const AVATAR: f32 = 28.0;
 const SAVE_LEAST: f32 = 84.0;
 const LOADING: f32 = 200.0;
 const PROBLEM: f32 = 340.0;
-/// Height of the line that fills while a picture comes.
-const LINE: f32 = 3.0;
 
 fn panel(tokens: &Tokens) -> Surface {
     Surface {
@@ -169,16 +168,6 @@ pub(super) fn loading(tokens: &Tokens, percent: u8) -> Column {
             )
             .id("viewer-percent"),
         );
-    let line = Stack::new()
-        .width(FILL)
-        .height(LINE)
-        .rounded(LINE / 2.0)
-        .background(tokens.switch_track)
-        .child(
-            Rect::new(Dimension::Pct(f32::from(percent)), LINE)
-                .rounded(LINE / 2.0)
-                .background(tokens.accent),
-        );
     surfaced!(
         Column::new().id("viewer-loading").width(LOADING),
         panel(tokens)
@@ -186,7 +175,7 @@ pub(super) fn loading(tokens: &Tokens, percent: u8) -> Column {
     .padding(12.0)
     .spacing(10.0)
     .child(words)
-    .child(line)
+    .child(progress_line(tokens, percent))
 }
 
 /// Says that the picture did not come, with a button that asks for it

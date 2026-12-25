@@ -48,7 +48,8 @@ impl Kind {
     }
 
     /// What a locked screen shows in place of the names.
-    fn hidden(self) -> &'static str {
+    #[must_use]
+    pub fn hidden(self) -> &'static str {
         match self {
             Self::Mention => msg::notice_hidden_mention(),
             Self::Joined => msg::notice_hidden_joined(),
