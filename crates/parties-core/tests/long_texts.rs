@@ -4,6 +4,7 @@
 
 mod support;
 
+use parties_core::{ConnectError, ServerRef};
 use parties_proto::bulk;
 use parties_proto::limits::{
     MAX_DESCRIPTION_CHARS, MAX_DISPLAY_NAME_CHARS, MAX_NAME_CHARS, MAX_TOPIC_CHARS,
@@ -11,7 +12,8 @@ use parties_proto::limits::{
 use parties_proto::v2::client_frame::Body;
 use parties_proto::v2::response::Payload;
 use parties_proto::v2::{self, event};
-use support::{Client, GENERAL, TestServer, snapshot, wait_for};
+use parties_transport::Refusal;
+use support::{Client, GENERAL, TestServer, snapshot, soon, wait_for};
 
 /// Ten thousand characters of more than one byte.
 fn long(first: char) -> String {
@@ -105,4 +107,21 @@ async fn what_a_server_says_is_held_to_the_length_it_may_have() {
     let page = answer.expect("a page");
     let name = &page.members[0].display_name;
     assert_eq!(*name, kept('p', MAX_DISPLAY_NAME_CHARS));
+}
+
+/// A server says its name before it knows who connects. One that then refuses
+/// is asked about in the window that offers to join it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_name_of_a_server_that_refuses_is_held_to_its_length_too() {
+    let name = long('s').chars().take(400).collect::<String>();
+    let server = TestServer::start(1, snapshot(&name));
+    server.script(|script| script.refusal = Some(Refusal::JoinRequired));
+    let client = Client::new(9);
+
+    let link = ServerRef::link(&server.link(None)).expect("a link");
+    let refused = soon(client.engine.connect(link)).await;
+    let Err(ConnectError::Refused { server, .. }) = refused else {
+        panic!("the server refuses: {refused:?}");
+    };
+    assert_eq!(server.server_name, kept('s', MAX_NAME_CHARS));
 }

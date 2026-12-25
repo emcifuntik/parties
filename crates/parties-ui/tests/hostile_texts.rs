@@ -164,6 +164,29 @@ fn a_separator_between_two_directions_shows_wherever_somebody_else_writes() {
     }
 }
 
+/// Letters of Hangul that Unicode does not join to a syllable, side by side:
+/// an old vowel behind a consonant, and a vowel behind a syllable. What asks
+/// the fonts for the syllable took them for a pair, and made a character of
+/// them that is none.
+#[test]
+fn letters_of_hangul_that_make_no_syllable_show() {
+    for words in [
+        "\u{1112}\u{119e}",
+        "\u{1112}\u{119e}\u{11ab}\u{ae00}",
+        "\u{1110}\u{11a7}",
+        "\u{ac00}\u{1161}",
+        "\u{ac01}\u{11a8}",
+        "\u{a960}\u{d7b0}\u{d7cb}",
+    ] {
+        let mut shell = Harness::with(chat_of(words));
+        let mut state = shell.model.snapshot();
+        let message = format!("message-text-{}", first_message(&mut state).id.0);
+        let (.., width, height) = shell.bounds(&message);
+        assert!(width > 0.0 && height > 0.0, "{words:?}");
+        assert_eq!(shell.text(&message), words);
+    }
+}
+
 #[test]
 fn a_separator_typed_or_pasted_into_the_composer_stays_in_the_draft() {
     for words in turning_texts() {
@@ -410,6 +433,18 @@ const MEAN: &[&str] = &[
     "\u{6f1}",
     "\u{5199}",
     "\u{915}\u{94d}\u{937}",
+    "\u{e33}",
+    // Letters of Hangul, today's and old ones, and syllables with and without
+    // a final consonant.
+    "\u{1112}",
+    "\u{1161}",
+    "\u{119e}",
+    "\u{11ab}",
+    "\u{a960}",
+    "\u{d7b0}",
+    "\u{d7cb}",
+    "\u{ac00}",
+    "\u{ae00}",
     " ",
     "  ",
     // What ends a paragraph or a segment, and other controls.

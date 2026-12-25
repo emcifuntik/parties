@@ -11,10 +11,12 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::Harness;
+use lurq::app::App;
 use parties_proto::limits::{DEFAULT_MAX_MESSAGE_CHARS, HISTORY_PAGE};
 use parties_ui::{
     fixtures::{self, Pictures},
     model::{ChatItem, Message, MessageId, ShellState},
+    theme::{self, TextRole},
 };
 
 /// How many times as long as a page of ordinary words another page may take.
@@ -37,6 +39,11 @@ const REPEATED: [&str; 7] = [
     "\u{1f468}\u{200d}",
     "\u{1780}\u{17d2}",
 ];
+
+/// What makes one word without end that another font than that of the interface
+/// draws: letters from right to left and from left to right, and the vowel AM
+/// of Thai, which joins what is before it, itself too.
+const OTHER_FONTS: [&str; 3] = ["\u{645}", "\u{915}", "\u{e33}"];
 
 /// Where characters begin of which a message has each but once, and how many
 /// there are: hieroglyphs, ideographs that only a rare font has, and code
@@ -125,5 +132,31 @@ fn a_page_of_hostile_messages_opens_about_as_fast_as_one_of_ordinary_words() {
             hostile < words * SLOWER_AT_MOST,
             "from U+{first:X}: {hostile:?}, words: {words:?}"
         );
+    }
+}
+
+/// The time for a word grows with its length and not with the square of it:
+/// eight times the letters take about eight times as long. It was sixty times
+/// and more when the glyphs of a fallback font were looked for one by one.
+#[test]
+fn a_word_of_another_font_takes_as_long_as_it_is() {
+    let mut app = App::new();
+    theme::install(&mut app);
+    let style = TextRole::Body.style();
+    // The fonts are read once.
+    app.measure_text(&OTHER_FONTS.concat(), &style);
+    for letter in OTHER_FONTS {
+        // Each another length: what was laid out before is not laid out again.
+        let time = |characters: usize| {
+            let tries = (0..3).map(|shorter| {
+                let word = letter.repeat(characters - shorter);
+                let begun = Instant::now();
+                app.measure_text(&word, &style);
+                begun.elapsed()
+            });
+            tries.min().expect("a time")
+        };
+        let (short, long) = (time(4000), time(32_000));
+        assert!(long < short * 20, "{letter:?}: {short:?}, then {long:?}");
     }
 }

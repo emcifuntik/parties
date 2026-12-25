@@ -3,6 +3,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::fallback::FontFallbackIter;
+use crate::font::coverage::{is_above_vowel_am, is_vowel_am};
 use crate::{
     math, Align, Attrs, AttrsList, CacheKeyFlags, Color, DecorationMetrics, DecorationSpan,
     Ellipsize, EllipsizeHeightLimit, Family, Font, FontSystem, GlyphDecorationData, Hinting,
@@ -148,6 +149,9 @@ fn shape_fallback(
         buffer.push_str(run);
     }
     buffer.guess_segment_properties();
+    if chains_vowels_am(run) {
+        buffer.set_cluster_level(harfrust::BufferClusterLevel::MonotoneCharacters);
+    }
 
     let rtl = matches!(buffer.direction(), harfrust::Direction::RightToLeft);
     assert_eq!(rtl, span_rtl);
@@ -322,6 +326,23 @@ fn take_from_fallback(
             glyphs.extend_from_slice(cluster);
         }
     }
+}
+
+/// Changed by Parties (see the root Cargo.toml): whether more of the vowels AM
+/// of Thai or Lao follow one another than a cluster may keep whole. harfrust
+/// makes each of them one cluster with the character before, so that all of them
+/// become one, and goes through that for each. For these it is to leave every
+/// character a cluster of its own.
+fn chains_vowels_am(run: &str) -> bool {
+    let mut chained = 0;
+    run.chars().any(|character| {
+        if is_vowel_am(character) {
+            chained += 1;
+        } else if !is_above_vowel_am(character) {
+            chained = 0;
+        }
+        chained > MAX_WHOLE_CLUSTER_CHARS
+    })
 }
 
 /// The most characters of a cluster for which each of its glyphs stands for all

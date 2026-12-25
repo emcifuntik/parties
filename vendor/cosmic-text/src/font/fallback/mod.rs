@@ -8,7 +8,7 @@ use core::{mem, ops::Range};
 use fontdb::Family;
 use unicode_script::Script;
 
-use super::coverage::{distinct, may_draw_any, Coverage};
+use super::coverage::{distinct, may_draw_any, Cluster, Coverage};
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
 #[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
@@ -228,7 +228,9 @@ impl<'a> FontFallbackIter<'a> {
     /// Changed by Parties (see the root Cargo.toml): the next font that may
     /// draw one of `missing`, which are clusters of `line`. Every font was
     /// asked for every one of them. Those that no font has are taken out of
-    /// `missing`: they stay as the default font drew them.
+    /// `missing`: they stay as the default font drew them. What the fonts have
+    /// is learned when a text gets beyond the fonts to ask first, so that not
+    /// every client has to read the tables of all of its fonts.
     pub(crate) fn next_for(
         &mut self,
         line: &str,
@@ -237,12 +239,15 @@ impl<'a> FontFallbackIter<'a> {
         self.leave_out_what_no_font_has(line, missing);
         let mut texts = distinct(line, missing);
         while !texts.is_empty() {
-            let font = self.next()?;
-            if self.other_i > 0 && self.font_system.coverage.is_none() {
-                self.learn_coverage();
-                self.leave_out_what_no_font_has(line, missing);
-                texts = distinct(line, missing);
+            if self.other_i > 0 {
+                if self.font_system.coverage.is_none() {
+                    self.learn_coverage();
+                    self.leave_out_what_no_font_has(line, missing);
+                    texts = distinct(line, missing);
+                }
+                self.skip_to_a_candidate(&texts);
             }
+            let font = self.next()?;
             if may_draw_any(&font, &texts) {
                 return Some(font);
             }
@@ -250,22 +255,30 @@ impl<'a> FontFallbackIter<'a> {
         None
     }
 
-    /// Does nothing until a text got beyond the fonts to ask first, so that
-    /// not every client has to read the tables of all of its fonts.
     fn leave_out_what_no_font_has(&self, line: &str, missing: &mut Vec<Range<usize>>) {
         if let Some(coverage) = &self.font_system.coverage {
-            missing.retain(|cluster| coverage.may_draw(&line[cluster.clone()]));
+            missing.retain(|cluster| coverage.may_draw(&Cluster::of(&line[cluster.clone()])));
         }
     }
 
+    /// Goes to the next of the other fonts that is worth asking for one of
+    /// `texts`. To go through all of them for each word took a page of words
+    /// that only a late one has seconds.
+    fn skip_to_a_candidate(&mut self, texts: &[Cluster]) {
+        let Some(coverage) = &self.font_system.coverage else {
+            return;
+        };
+        let candidates = coverage.candidates(texts);
+        let rest = &self.font_match_keys[self.other_i..];
+        let skipped = rest.iter().take_while(|key| !candidates.contain(key.id));
+        self.other_i += skipped.count();
+    }
+
     fn learn_coverage(&mut self) {
-        let mut coverage = Coverage::new();
-        for key in self.font_match_keys {
-            if let Some(font) = self.font_system.get_font(key.id, self.ideal_weight) {
-                coverage.add(&font);
-            }
-        }
-        self.font_system.coverage = Some(coverage);
+        let keys = self.font_match_keys.iter();
+        let fonts = keys.filter_map(|key| self.font_system.get_font(key.id, self.ideal_weight));
+        let fonts: Vec<_> = fonts.collect();
+        self.font_system.coverage = Some(Coverage::new(&fonts));
     }
 
     pub fn check_missing(&self, word: &str) {

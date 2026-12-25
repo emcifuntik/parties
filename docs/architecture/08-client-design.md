@@ -2315,11 +2315,12 @@ user has seen in every size. To bound it lurq has to let go of glyphs.
 An emoji of Windows is a pile of coloured outlines, which `swash` puts
 together. Its picture began a row above the lowest pixels, so nearly every
 emoji lacked its lowest row, and some their right column. The workspace
-builds a copy of swash 0.2.10 with that one place corrected (`vendor/swash`,
-selected in the root `Cargo.toml`). It goes with the first release of swash
-that has the correction
-([pull request 153](https://github.com/dfrg/swash/pull/153), open as of
-2026-12-24).
+builds a copy of swash 0.2.10 with that corrected (`vendor/swash`, selected in
+the root `Cargo.toml`), and with a second place, where it joins letters of
+Hangul (below). It goes with the first release of swash that has both
+corrections: the first is
+[pull request 153](https://github.com/dfrg/swash/pull/153), open as of
+2026-12-24, the second has not been reported yet.
 
 #### Texts that ended or froze the client
 
@@ -2363,25 +2364,47 @@ one was off; it is cut where plain text is.
 
 A font is asked to shape a text only when its character map may have something
 that is still missing. Once a text gets beyond the few fonts that are asked
-first, the copy also knows what all the fonts have together, and what none has
-is not looked for: it stays the empty box it was. The glyphs of a cluster of
+first, the copy also knows which characters the fonts have together, and for
+each 64 characters which fonts have one of them. What no font has is not looked
+for: it stays the empty box it was. For the rest it goes straight to the fonts
+that are worth asking. The maps are read in every form that harfrust, which
+shapes the text, reads. harfrust also draws characters a font lacks out of
+others: a letter with its accent taken apart or joined, a space of another
+width, a mirrored bracket, old forms of Hebrew, Thai and Lao. The filter follows
+those rules and asks wherever only the shaping can tell.
+
+To join characters it uses `char::compose` of swash, which made an invalid
+character of a consonant of Hangul and an old vowel (U+1112 U+119E). That is
+undefined behaviour, and the end of a build with debug assertions. Our copy
+joins what the Unicode Standard joins; `crates/parties-ui/tests/composing.rs`
+holds it to that for every character and every pair that can join.
+
+The glyphs of a cluster of
 more than 32 characters (`MAX_WHOLE_CLUSTER_CHARS`) share its characters among
 them; the longest emoji have about ten. Only a caret or the end of a selection
-within such a cluster comes to stand elsewhere. Both change nothing of what is
-drawn: each character of the blocks in use, alone and between a letter and an
-accent, and 62,000 random texts gave the same glyphs, fonts and places as
-cosmic-text 0.19.0 did (Windows, 2026-12-25; the program that compared them is
-not in the repository). No page of those messages takes four
-times as long as words now; the figures are in
+within such a cluster comes to stand elsewhere. For the same reason more than 32
+vowels AM of Thai or Lao one after another stay clusters of their own: harfrust
+joined each to all before it, and went through them for each.
+
+None of this changes what is drawn. Each character of the blocks in use, alone
+and between a letter and an accent, letters and syllables of Hangul in all
+orders, and 340,000 random texts of many scripts gave the same glyphs, fonts and
+places as cosmic-text 0.19.0 did, with all fonts of a Windows computer and with
+twelve random sixths of them (2026-12-25; the program that compared them is not
+in the repository; macOS and Linux were not compared). One difference is known
+and meant: with a font that has only a map of Mac Roman, harfrust draws some
+characters beyond U+FFFF as an unrelated letter, and here they stay an empty
+box. What a page of messages takes now is in
 [04](04-connection-security.md) section 7.
 
 This is the one home of the rule because it cannot be passed by: lurq draws and
 measures nothing but such lines. `crates/parties-ui/tests/hostile_pages.rs`
 opens a page of each kind of slow message and compares it with one of words.
+It also holds that the time for one long word grows with its length.
 `hostile_texts.rs` next to it holds the rest, with separators wherever the chat
 shows a text, and with random texts made of what the rules of directions,
-graphemes and fonts treat in a way of its own. The copy goes with the first release of cosmic-text that
-passes those tests; the faults have not been reported to its authors yet.
+graphemes and fonts treat in a way of its own. The copy goes with the first
+release of cosmic-text that passes those tests; the faults have not been reported to its authors yet.
 
 Pictures on the graphics card are drawn through `CardFrames`, pictures in
 memory through `StreamingImage` (section 6.4).

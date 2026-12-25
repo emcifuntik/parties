@@ -373,12 +373,23 @@ that, each in one place:
   (`parties_core::chat::validate`).
 
 What remains is a page of messages that costs more than one of words. In an
-optimised build 50 messages of the default 4,000 characters open in 0.19 s when
-they are words and in at most 0.62 s when they are not (rare ideographs, each
-another one; joined emoji 0.50 s). At 8,000 characters, the most a server can
-allow, that is 0.33 s and 1.6 s. Measured on one Windows computer, 2026-12-25,
-with 18 kinds of hostile text; a kind nobody thought of may take longer. The
-tests hold the ratio (`crates/parties-ui/tests/hostile_pages.rs`).
+optimised build 50 messages of the default 4,000 characters open in 0.31 s when
+they are words, and all other kinds but the two below in less than 1 s (the
+vowel AM of Thai alone 0.96 s, joined emoji 0.89 s, rare ideographs 0.55 s). At
+8,000 characters, the most a server can allow, that is 0.39 s and at most 1.6 s.
+
+**Open:** a page of long words in a script that a font shapes slowly still keeps
+the window busy. For Grantha, which "Sans Serif Collection" of Windows 11 draws,
+harfrust takes some 50 µs a letter: 11 s for the page at 4,000 characters and
+21 s at 8,000, for Balinese 2.9 s and 5.1 s. That is the font and the shaping of
+it, not the search for a font, and grows with the length; cosmic-text 0.19.0 took
+longer. A cure is to lay out only what is in view, or not on the thread of the
+window.
+
+Measured on one Windows computer with other work running, 2026-12-25, with 20
+kinds of hostile text; a kind nobody thought of may take longer. The tests hold
+the ratio of seven kinds that repeat and three that do not, and that the time for
+one long word grows with its length (`crates/parties-ui/tests/hostile_pages.rs`).
 
 ## 8. Resource limits
 
