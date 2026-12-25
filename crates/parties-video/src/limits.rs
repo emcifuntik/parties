@@ -240,13 +240,11 @@ pub const HANDOVER_STALL_US: i64 = 2_000_000;
 /// encoder holds
 /// ([`MAX_QUEUED_OUTPUTS`](parties_encdec::limits::MAX_QUEUED_OUTPUTS)).
 ///
-/// One hitch fills that queue, and from then on each call takes a frame
-/// and gives the oldest unit, however idle the encoder is. When the unit
-/// of a frame joins seven others within its own call (AMF), it comes out
-/// with the seventh frame after it. When the call gives a unit that was
-/// ready and leaves the frame in the driver (Media Foundation), it comes
-/// out with the eighth: seven are for those in the queue, one for the
-/// driver. The other encoders give the unit of a frame with the frame.
+/// It is for an encoder that holds frames by itself. None of ours does for
+/// long: what a hitch left in that queue is taken at once
+/// ([`take_finished`](parties_encdec::VideoEncoder::take_finished)). The
+/// number stays what the limits of the watch on a share were set with; a
+/// smaller one would call a share late that is not told today.
 pub const ENCODER_HELD_FRAMES: usize = parties_encdec::limits::MAX_QUEUED_OUTPUTS;
 
 /// The most frames inside the encoder whose times are kept: over four

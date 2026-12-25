@@ -2,6 +2,7 @@
 //! does.
 
 use core::fmt;
+use std::time::Instant;
 
 use parties_amf::{
     AmfResult, Context, DxVersion, EncodeOutcome, Error as AmfError, MemoryType, PlaneType, Rate,
@@ -16,7 +17,8 @@ use crate::backends::d3d11::{
 };
 use crate::backends::media_foundation::OutputQueue;
 use crate::backends::vendor::{
-    Failure, InputRegistry, InputRoute, KeyframeLatch, check_memory_input, check_texture_input,
+    AskPace, Failure, InputRegistry, InputRoute, KeyframeLatch, check_memory_input,
+    check_texture_input,
 };
 use crate::codec::{Backend, Codec, CodecSet};
 use crate::config::EncoderConfig;
@@ -85,6 +87,16 @@ pub fn classify(error: &AmfError) -> Failure {
     }
 }
 
+/// The access unit of an encoded frame.
+fn access_unit(codec: Codec, unit: &parties_amf::EncodedFrame) -> EncodedFrame {
+    EncodedFrame {
+        codec,
+        keyframe: unit.is_keyframe(),
+        timestamp: unit.pts(),
+        data: unit.data().to_vec(),
+    }
+}
+
 /// A failure, with the device asked first.
 fn failure_on(device: &ID3D11Device, failure: Failure) -> Failure {
     if d3d11::is_removed(device) {
@@ -105,6 +117,7 @@ pub struct AmfEncoder {
     d3d_context: ID3D11DeviceContext,
     device: ID3D11Device,
     outputs: OutputQueue,
+    ask_pace: AskPace,
     info: EncoderInfo,
     fps: u32,
     bitrate: u32,
@@ -167,6 +180,7 @@ impl AmfEncoder {
             d3d_context,
             device,
             outputs: OutputQueue::new(),
+            ask_pace: AskPace::new(Instant::now()),
             info: EncoderInfo {
                 backend: BACKEND,
                 codec,
@@ -320,17 +334,18 @@ impl AmfEncoder {
         let codec = self.info.codec;
         let outputs = &mut self.outputs;
         let outcome = self.encoder.encode(&surface, keyframe, |unit| {
-            outputs.push(EncodedFrame {
-                codec,
-                keyframe: unit.is_keyframe(),
-                timestamp: unit.pts(),
-                data: unit.data().to_vec(),
-            });
+            outputs.push(access_unit(codec, &unit));
         });
+        self.ask_pace.moved(Instant::now());
         match outcome {
             Ok(EncodeOutcome::Submitted { output_failure }) => {
-                if output_failure.is_some() && d3d11::is_removed(&self.device) {
-                    return Err(Failure::DeviceLost);
+                if output_failure.is_some() {
+                    if d3d11::is_removed(&self.device) {
+                        return Err(Failure::DeviceLost);
+                    }
+                    // What was inside will not come: the frames after it
+                    // need it.
+                    self.keyframe.request();
                 }
                 Ok(())
             }
@@ -341,6 +356,24 @@ impl AmfEncoder {
                 Ok(())
             }
             Err(e) => Err(failure_on(&self.device, classify(&e))),
+        }
+    }
+
+    /// The error of a failure. A lost device ends the encoder.
+    fn fail(&mut self, failure: Failure) -> EncodeError {
+        let error = failure.encode_error(BACKEND);
+        if error.is_device_lost() {
+            self.lost = true;
+            self.context.abandon();
+        }
+        error
+    }
+
+    /// An access unit dropped from a full queue breaks the stream until the
+    /// next keyframe.
+    fn note_dropped_output(&mut self) {
+        if self.outputs.take_keyframe_needed() {
+            self.keyframe.request();
         }
     }
 }
@@ -376,19 +409,45 @@ impl VideoEncoder for AmfEncoder {
         let keyframe = self.keyframe.take(force_keyframe);
         if let Err(failure) = self.submit(frame, keyframe) {
             self.keyframe.missed(keyframe);
-            let error = failure.encode_error(BACKEND);
-            if error.is_device_lost() {
-                self.lost = true;
-                self.context.abandon();
-            }
-            return Err(error);
+            return Err(self.fail(failure));
         }
-        // An access unit dropped from a full queue breaks the stream until
-        // the next keyframe.
-        if self.outputs.take_keyframe_needed() {
+        self.note_dropped_output();
+        Ok(self.outputs.pop())
+    }
+
+    fn take_finished(&mut self) -> Option<EncodedFrame> {
+        self.outputs.pop()
+    }
+
+    fn ask_finished(&mut self) -> Result<(), EncodeError> {
+        if self.lost {
+            return Err(EncodeError::DeviceLost { backend: BACKEND });
+        }
+        let inside = self.encoder.outstanding();
+        if inside == 0 || !self.ask_pace.is_due(Instant::now()) {
+            return Ok(());
+        }
+        let codec = self.info.codec;
+        let outputs = &mut self.outputs;
+        let failure = self
+            .encoder
+            .poll(|unit| outputs.push(access_unit(codec, &unit)));
+        self.note_dropped_output();
+        if self.encoder.outstanding() < inside {
+            self.ask_pace.moved(Instant::now());
+        }
+        if failure.is_some() {
+            if d3d11::is_removed(&self.device) {
+                return Err(self.fail(Failure::DeviceLost));
+            }
+            // As after a query with a frame (`submit`).
             self.keyframe.request();
         }
-        Ok(self.outputs.pop())
+        Ok(())
+    }
+
+    fn owes_keyframe(&self) -> bool {
+        self.keyframe.is_owed()
     }
 
     fn set_bitrate(&mut self, bits_per_second: u32) {

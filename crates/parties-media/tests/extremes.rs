@@ -314,7 +314,7 @@ fn video_send_controller() {
         for (a, b) in time_pairs() {
             let mut controller = VideoSendController::new(cfg);
             controller.on_enqueued(usize::MAX);
-            controller.on_enqueued(usize::MAX);
+            controller.on_burst_enqueued(usize::MAX);
             let _ = controller.admit_frame();
             controller.tick(a);
             controller.on_connection_stats(

@@ -60,6 +60,13 @@
 //!   new encoder at the new size; so do frame-rate changes, because the
 //!   encoder interface has no way to change the rate in place and the rate
 //!   control sizes its buffer in frame intervals.
+//! - **Everything the encoder finished** goes to the transport as soon as the
+//!   encode thread can take it, not one unit for each frame that goes in
+//!   (the module `finished`): after a hitch of the graphics card the share
+//!   catches up, also when the source gives no further frame. Those units
+//!   are not asked admission again: the frames after them build on them.
+//!   Neither is the frame after them refused because of them
+//!   ([`VideoSendController::on_burst_enqueued`]).
 //! - **A lost device** makes the next encoder come from the software codecs
 //!   ([`crate::codecs`]); so do [`MAX_CONSECUTIVE_ENCODE_FAILURES`] failures
 //!   in a row, and an encoder that cannot take the frames the source gives.
@@ -87,20 +94,18 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use bytes::Bytes;
 use parties_encdec::{
-    BackendKind, Codec, CodecSet, EncodeError, EncodedFrame, EncoderConfig, EncoderInfo, GpuFrame,
-    NativeHandle, Surface, VideoEncoder,
+    BackendKind, Codec, CodecSet, EncodeError, EncoderConfig, EncoderInfo, GpuFrame, NativeHandle,
+    Surface, VideoEncoder,
 };
 use parties_media::{
     ConnectionStatsSample, VIDEO_ADAPT_MIN_BITRATE, VIDEO_DEFAULT_BITRATE, VIDEO_MAX_BITRATE,
     VIDEO_MIN_BITRATE, VideoSendController, VideoSendControllerConfig,
 };
 use parties_proto::ids::TrackId;
-use parties_proto::media::{VideoCodecId, VideoFlags, VideoFrameHeader, VideoLayer};
 use thiserror::Error;
 
-use crate::clock::{now_us, wire_ms};
+use crate::clock::now_us;
 use crate::codecs::Codecs;
 use crate::delivery::DeliveryMeter;
 use crate::given_up;
@@ -109,7 +114,6 @@ use crate::keyframe::{KeyframeDecision, KeyframeRequestGate};
 use crate::limits::{
     ENCODE_TICK, ENCODER_REINIT_MIN_INTERVAL_US, ENCODER_RETRY_INTERVAL_US,
     MAX_CONSECUTIVE_ENCODE_FAILURES, MAX_FPS, MAX_SOURCE_WAIT, MIN_ENCODE_DIMENSION, MIN_FPS,
-    STATS_INTERVAL_US,
 };
 use crate::meter::{DurationMeter, RateMeter};
 use crate::pacing::{FramePacer, Paced};
@@ -117,12 +121,13 @@ use crate::refusal::{HoldDecision, RefusalHold};
 use crate::scale::{GpuScaler, MAX_CONSECUTIVE_SCALE_FAILURES, ScaleError, ScalerFactory, fits};
 use crate::sizing::{Scale, encode_size, even, scale_i420};
 use crate::source::{CapturedFrame, SourceError, SourceRequest, VideoSource};
-use crate::source_rates::{SourceCounts, SourceRates};
+use crate::source_rates::SourceRates;
 use crate::stats::{SendDrop, SendDrops, SendStats};
 use crate::sync::{LatestSlot, lock, spawn_counted};
-use crate::transport::{
-    CompletionCounters, FrameCompletion, FrameTransport, NewestSeq, OutgoingFrame, pack_prefix,
-};
+use crate::transport::{CompletionCounters, FrameTransport, NewestSeq};
+
+mod finished;
+mod statistics;
 
 /// The floor of a camera's adapted bitrate: a webcam stays watchable far below
 /// the screen-share floor (no text to read), so congestion may push it lower
@@ -667,9 +672,13 @@ fn encode_loop(shared: &SendShared, mut core: SendCore) {
         if shared.stop.load(Ordering::Acquire) {
             break;
         }
+        let waited_in_vain = frame.is_none();
+        if waited_in_vain {
+            core.ask_encoder();
+        }
+        core.send_finished(shared);
         let now = now_us();
         core.feedback(shared, now);
-        let waited_in_vain = frame.is_none();
         if let Some(frame) = frame {
             core.process(shared, frame, now);
         }
@@ -738,11 +747,17 @@ struct SendCore {
     consecutive_failures: u32,
     /// The next encoded frame must be a keyframe.
     force_keyframe: bool,
+    /// The keyframe asked for with the frame of this timestamp did not come
+    /// out yet: the next frame is one too, unless it comes before.
+    keyframe_awaited: Option<i64>,
     /// The bitrate the encoder runs at, as last published by the controller.
     bitrate_bps: u32,
     /// The ceiling the controller adapts below, as last asked for.
     target_bps: u32,
     frame_seq: u32,
+    /// Units handed over since the controller was last asked for admission:
+    /// more than one is a burst.
+    units_since_asked: u32,
     /// The answer to frames the server refused for a limit.
     refusal: RefusalHold,
 
@@ -795,9 +810,11 @@ impl SendCore {
             last_reinit_us: None,
             consecutive_failures: 0,
             force_keyframe: true,
+            keyframe_awaited: None,
             bitrate_bps,
             target_bps: controller_config.target_bitrate_bps,
             frame_seq: 0,
+            units_since_asked: 0,
             refusal: RefusalHold::new(),
             drops: SendDrops::default(),
             frames_submitted: 0,
@@ -895,19 +912,28 @@ impl SendCore {
         {
             self.last_reinit_us = Some(now);
             self.encoder = None;
+            // The pictures inside it went with it: a window that stands
+            // still gives its last one again for this.
+            self.force_keyframe = true;
         }
     }
 
-    /// One captured frame, from admission to the transport.
     /// Whether a keyframe is owed that the next frame is to be: for a new
-    /// encoder, after a loss on this side, after a hold.
+    /// encoder, after a loss on this side or inside the encoder, after a
+    /// hold.
     fn owes_keyframe(&mut self) -> bool {
         if self.controller.take_keyframe_request() {
             self.force_keyframe = true;
         }
         self.force_keyframe
+            || self.keyframe_awaited.is_some()
+            || self
+                .encoder
+                .as_ref()
+                .is_some_and(|active| active.encoder.owes_keyframe())
     }
 
+    /// One captured frame, from admission to the transport.
     fn process(&mut self, shared: &SendShared, captured: CapturedFrame, now: i64) {
         // After a refusal nothing is encoded until the hold is over: the
         // server would refuse it, and the first frame after the hold is a
@@ -922,6 +948,7 @@ impl SendCore {
             HoldDecision::Keyframe => self.force_keyframe = true,
             HoldDecision::Send => {}
         }
+        self.units_since_asked = 0;
         if !self.controller.admit_frame() {
             self.drops.add(SendDrop::Admission);
             return;
@@ -972,9 +999,11 @@ impl SendCore {
             return;
         };
 
-        let force = core::mem::take(&mut self.force_keyframe)
+        let asked = core::mem::take(&mut self.force_keyframe)
             | self.controller.take_keyframe_request()
             | shared.keyframe_wanted.swap(false, Ordering::AcqRel);
+        let awaited = self.keyframe_awaited.take();
+        let force = asked || awaited.is_some();
         let Some(active) = &mut self.encoder else {
             return;
         };
@@ -991,15 +1020,9 @@ impl SendCore {
         match result {
             Ok(Some(encoded)) => {
                 self.consecutive_failures = 0;
-                self.frames_encoded = self.frames_encoded.saturating_add(1);
                 let info = active.info;
-                if let Some(keyframe_seq) = self.send(encoded, info, finished)
-                    && self.refusal.on_keyframe_sent(keyframe_seq, finished)
-                {
-                    // The keyframe of a hold answers the viewers' requests
-                    // of this second as well.
-                    lock(&shared.keyframe_gate).note_forced(finished);
-                }
+                self.hand_over(shared, encoded, info, finished);
+                self.send_finished(shared);
             }
             Ok(None) => {
                 self.consecutive_failures = 0;
@@ -1007,7 +1030,7 @@ impl SendCore {
                 // in the encoder), or the encoder holds it. A keyframe that
                 // was asked for is still owed: asked for again, it is made
                 // of the next frame, also one that is sent a second time.
-                self.force_keyframe |= force;
+                self.keyframe_awaited = asked.then_some(input.timestamp).or(awaited);
                 self.drops.add(SendDrop::EncoderSkipped);
             }
             Err(error) => self.on_encode_error(&error),
@@ -1188,147 +1211,6 @@ impl SendCore {
             given_up::encoder(active.info.backend, active.info.codec);
         }
         self.use_software = true;
-    }
-
-    /// Packs an encoded frame into its stream and hands it over. Returns
-    /// the sequence number of a keyframe that was handed over.
-    fn send(&mut self, encoded: EncodedFrame, info: EncoderInfo, now: i64) -> Option<u32> {
-        let frame_seq = self.frame_seq;
-        // Stamped after encode; a frame that cannot be sent keeps its
-        // number, so that viewers see the gap.
-        self.frame_seq = self.frame_seq.wrapping_add(1);
-        // The encoder carried the capture time in units of 100 ns.
-        let capture_us = encoded.timestamp.div_euclid(10);
-        let header = VideoFrameHeader {
-            frame_seq,
-            capture_ts_ms: wire_ms(capture_us),
-            flags: if encoded.keyframe {
-                VideoFlags::KEYFRAME
-            } else {
-                VideoFlags::EMPTY
-            },
-            layer: VideoLayer::BASE,
-            codec: VideoCodecId::from(encoded.codec),
-            width: u16::try_from(info.width).unwrap_or(u16::MAX),
-            height: u16::try_from(info.height).unwrap_or(u16::MAX),
-        };
-        let prefix = match pack_prefix(self.track, &header, encoded.data.len()) {
-            Ok(prefix) => prefix,
-            Err(_) => {
-                self.drops.add(SendDrop::TooLarge);
-                self.controller.on_encoder_drop();
-                self.force_keyframe = true;
-                return None;
-            }
-        };
-        let keyframe = encoded.keyframe;
-        // The encoder's buffer becomes the payload without a copy.
-        let payload = Bytes::from(encoded.data);
-        let len = prefix.len() + payload.len();
-        self.controller.on_enqueued(len);
-        self.peak_outstanding = self
-            .peak_outstanding
-            .max(self.controller.outstanding_bytes());
-        let completion = FrameCompletion::new(Arc::clone(&self.counters), len as u64, frame_seq);
-        self.handover.add(now, capture_us);
-        self.transport.send_frame(OutgoingFrame {
-            track: self.track,
-            header,
-            prefix,
-            payload,
-            completion,
-        });
-        self.frames_sent = self.frames_sent.saturating_add(1);
-        if keyframe {
-            self.keyframes_sent = self.keyframes_sent.saturating_add(1);
-        }
-        self.sent.add(now, len);
-        keyframe.then_some(frame_seq)
-    }
-
-    fn publish_stats(&mut self, shared: &SendShared, now: i64, force: bool) {
-        if !force
-            && self
-                .last_stats_us
-                .is_some_and(|last| now.saturating_sub(last) < STATS_INTERVAL_US)
-        {
-            return;
-        }
-        self.last_stats_us = Some(now);
-        self.sent.roll(now);
-        self.encode_time.roll(now);
-        let paced = shared.frames_paced.load(Ordering::Acquire);
-        let delivered = shared.frames_delivered.load(Ordering::Acquire);
-        let delivery = lock(&shared.delivery).stats(now);
-        self.source_rates.roll(
-            now,
-            SourceCounts {
-                paced,
-                delivered,
-                still_us: delivery.still_us,
-            },
-        );
-        let mut drops = self.drops;
-        drops.add_n(
-            SendDrop::Pacing,
-            shared.drops_pacing.load(Ordering::Acquire),
-        );
-        drops.add_n(
-            SendDrop::TooSmall,
-            shared.drops_too_small.load(Ordering::Acquire),
-        );
-        drops.add_n(
-            SendDrop::Superseded,
-            shared.drops_superseded.load(Ordering::Acquire),
-        );
-        let (width, height) = self
-            .encoder
-            .as_ref()
-            .map_or((0, 0), |active| (active.info.width, active.info.height));
-        let stats = SendStats {
-            at_us: now,
-            width,
-            height,
-            target_fps: shared.fps.load(Ordering::Acquire),
-            target_bitrate_bps: self.target_bps,
-            fps_delivered: self.source_rates.fps_delivered,
-            fps_captured: self.source_rates.fps_captured,
-            fps_moving: self.source_rates.fps_moving,
-            moving_share: self.source_rates.moving_share,
-            delivery,
-            fps_sent: self.sent.events_per_s(),
-            bitrate_sent_bps: self.sent.bits_per_s(),
-            encoder: self.encoder.as_ref().map(|active| active.info),
-            software_fallback: self.use_software,
-            encoders_created: self.encoders_created,
-            frames_delivered: delivered,
-            frames_paced: paced,
-            frames_repeated: shared.frames_repeated.load(Ordering::Acquire),
-            frames_held: shared.frames_held.load(Ordering::Acquire),
-            pacer_stalls: shared.pacer_stalls.load(Ordering::Acquire),
-            frames_submitted: self.frames_submitted,
-            frames_encoded: self.frames_encoded,
-            frames_sent: self.frames_sent,
-            keyframes_sent: self.keyframes_sent,
-            keyframe_requests: shared.keyframe_requests.load(Ordering::Acquire),
-            keyframe_requests_coalesced: shared.keyframe_requests_coalesced.load(Ordering::Acquire),
-            refusal_episodes: shared.refusal_episodes.load(Ordering::Acquire),
-            holding: self.refusal.holding(),
-            drops,
-            encode_mean_us: self.encode_time.mean_us(),
-            encode_max_us: self.encode_time.max_us(),
-            handover: self.handover.stats(now),
-            controller: self.controller.stats(),
-            peak_outstanding_bytes: self.peak_outstanding,
-            gpu_frames_scaled: self.gpu_scaled,
-            scaler_memory_bytes: match &self.scaler {
-                ScalerState::Ready(scaler) => scaler.memory_bytes(),
-                ScalerState::Idle | ScalerState::Unavailable => 0,
-            },
-            scaler_given_up: self.scaler_factory.is_some()
-                && matches!(self.scaler, ScalerState::Unavailable),
-        };
-        *lock(&shared.stats) = stats;
     }
 }
 

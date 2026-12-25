@@ -848,15 +848,8 @@ to the transport (`parties_video::handover`: the mean and the longest of
 the last second, and how many frames took over 2 s). The network is not in
 it: the transport takes a frame without waiting, and a frame the controller
 does not admit is never encoded. Neither is what a frame inside the encoder
-waits for the source. An encoder may hold frames and give each only with a
-later one, and by their code AMF and Media Foundation do so after a hitch:
-the access units that came late, several at once, are in a queue of 8
-(`parties_encdec::limits::MAX_QUEUED_OUTPUTS`), and each call puts one in
-and takes one out until the encoder is made anew. A frame then comes out
-with the seventh after it (AMF), or with the eighth, because Media
-Foundation's encoder does not wait for the frame it was just given. At 15
-frames a second that is half a second on an idle computer, and in front of
-a window that stands still it is until the window moves again. So the time
+waits for the source: an encoder may hold frames and give each only with a
+later one. So the time
 the encode thread had nothing to do is left out of the time of a frame
 inside, up to the eighth frame after it and whenever the source gave
 nothing for more than 100 ms; with it go the encodes in between that were
@@ -865,11 +858,45 @@ the one it comes out with, an encode the next frame had to wait for, and
 what a frame waited until the last call that gave nothing, because no frame
 was ready then: that is an encoder slower than its source. A frame that is
 kept while more than eight follow is late, also from an encoder that
-answers every call at once. (The queue itself still delays the picture of
-such a share by up to seven or eight frames; that is not taken care of
-here.) One thing cannot be told apart: on AMF, with a source of about 12 to
-20 frames a second in a share set to 60, a lag of a few frame intervals
-that stays steady looks the same as an idle encoder with such a backlog.
+answers every call at once.
+
+**After a hitch the share catches up.** While something else holds the
+card, frames stay in the encoder, and then several are done at once. They
+wait in a queue of 8 (`parties_encdec::limits::MAX_QUEUED_OUTPUTS`), and
+the encode thread hands all of them over, the oldest first, before and
+after each frame it encodes and on every turn without one (10 ms,
+`ENCODE_TICK`; `VideoEncoder::take_finished`). No unit waits for a later
+frame, so the last pictures of a window that stops in a hitch arrive too:
+
+| Encoder | How a unit that is late is heard of while no frame comes |
+|---|---|
+| Media Foundation | Its event loop puts the unit into the queue; the next turn takes it |
+| AMF | It has to be asked (`ask_finished`): one `QueryOutput` a turn, which waits about a frame interval when nothing is done, for a second after the last frame went in or came out, and every 250 ms after that. Nothing is asked while no frame is inside. That it answers without another frame was seen once, on one graphics unit ([spike 018](../spikes/018-amf-late-outputs.md)) |
+| NVENC, VideoToolbox, OpenH264 | They give the unit of a frame in the call that takes it; there is nothing to take later |
+
+A hitch that leaves more than 8 still drops the oldest and makes the next
+frame a keyframe; if the source stands still, its last picture is sent
+again for that. Late units keep their capture times and take their frame
+numbers in order, are not asked admission again (the frames after them
+build on them), and count as encoded and no longer as skipped. Neither do
+they keep the next frame out, which is asked for before any of them can be
+acknowledged: what is handed over beyond one frame for each that was
+admitted is a burst (`VideoSendController::on_burst_enqueued`), and
+admission leaves it out for a round trip and from then on less and less, at
+half the pace of the bitrate. A link that carries one and a half times the
+bitrate is done with it by then; on a slower one it counts as the queue it
+is. At most 600 ms of the bitrate are left out (`SEND_BURST_MS`), and less
+as soon as the bitrate falls, so a frame is admitted only while no more than
+the in-flight time (a round trip, more under loss) and 720 ms of the bitrate
+are outstanding. During the hold after a refusal they are not sent, and
+their numbers stay unused. For the viewer they are a clump: the playout
+delay goes up to at most 300 ms and comes down again by 100 ms a second, and
+nothing is taken for lost.
+
+That burst also decides whether a busy card is told, below. Over a link of
+about one and a half times the bitrate or more it keeps no frame out. Over a
+slower one admission may refuse frames after it, which excuses the second:
+a share on a card that is busy in bursts is then not always told.
 
 `parties_core::video::falling_behind` decides, from those times and the
 frames dropped by reason, a second at a time:
@@ -1618,6 +1645,9 @@ is ported on top of them.
 ```rust
 pub trait VideoEncoder: Send {
     fn encode(&mut self, frame: &GpuFrame, force_keyframe: bool) -> Result<Option<EncodedFrame>>;
+    fn take_finished(&mut self) -> Option<EncodedFrame>;
+    fn ask_finished(&mut self) -> Result<()>;
+    fn owes_keyframe(&self) -> bool;
     fn set_bitrate(&mut self, bits_per_second: u32);
 }
 pub trait VideoDecoder: Send {
@@ -1960,8 +1990,9 @@ most of them in lurq itself:
 | Windows 11 snap layouts on the maximise button | The flyout needs non-client hit testing, which lurq does not do; the window buttons are ordinary elements | Upstream, or in the Windows shell |
 | Draw-call batching | The chat window takes 251 to 301 draw calls, about one per quad, icon and picture | Texts that follow one another now share a draw (see "Text rendering" below): 316 to 280 on this window. The rest are quads, icons and pictures that sit between the texts; batching those is the next step, upstream |
 
-`parties-ui` builds against lurq 0.85 from crates.io (0.61 until
-2026-12-21). Moving to 0.61 from the clone of lurq's master that the first
+`parties-ui` builds against lurq 0.88 from crates.io (0.61 until
+2026-12-21, 0.85 until 2026-12-25; the move to 0.88 needed no change in the
+crate). Moving to 0.61 from the clone of lurq's master that the first
 window was developed on needed no change in the crate, and the captures of
 the window stayed the same within 1/255 on both renderers. The move to 0.85
 took the pictures to `lurq::ui::Picture` (`components/picture.rs`, the old
