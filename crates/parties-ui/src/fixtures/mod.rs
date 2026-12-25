@@ -10,6 +10,7 @@ mod chat;
 mod chat_behind;
 mod core;
 pub mod diagnostics;
+mod keys;
 mod long_names;
 mod music;
 mod notices;
@@ -24,6 +25,7 @@ pub use self::{
     chat::glass_links,
     chat_behind::glass_chat_behind,
     core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
+    keys::{KEY_DIALOGS, glass_key_dialog},
     long_names::with_long_names,
     music::{glass_music, glass_music_menu},
     notices::glass_notices,
@@ -35,16 +37,15 @@ use crate::msg;
 use crate::{
     model::{
         Access, AppSwitch, Avatar, BackupPhrase, CameraChoice, CameraInset, CameraMenu, CenterView,
-        ChannelId, CodecChoice, Corner, CreateIdentity, HardwareKeyName, Home, HotkeyAction,
-        Hotkeys, IdentityCard, InputMode, JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry,
-        KeyHome, KeyKind, KeyLinkState, KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member,
-        MemberGroup, MemberList, MemberMoves, MessageId, Onboarding, PHRASE_WORDS, PartyCard,
-        PartyHeader, PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartyProfile,
-        PartySettingsPage, PartyTab, Picture, PictureCrop, Presence, Profile, RestoreIdentity,
-        RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState,
-        SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
-        StreamSource, StreamStats, StreamView, Switcher, TextChannel, TrustDialog, TrustKind,
-        UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        ChannelId, CodecChoice, Corner, CreateIdentity, Home, HotkeyAction, Hotkeys, IdentityCard,
+        InputMode, JoinDialog, JoinHolds, JoinServer, KeyEntry, KeyHome, KeyKind, KeyLinkState,
+        KeyOffer, KeyStorage, Keys, Member, MemberGroup, MemberList, MemberMoves, MessageId,
+        Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
+        PartyLinkLine, PartyName, PartyProfile, PartySettingsPage, PartyTab, Picture, PictureCrop,
+        Presence, Profile, RestoreIdentity, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef,
+        RoomStream, SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState,
+        StorageSettings, StreamSource, StreamStats, StreamView, Switcher, TextChannel, TrustDialog,
+        TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -268,6 +269,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
                     detail: "Added 2 Nov 2026 \u{b7} last used yesterday".to_owned(),
                 },
             ],
+            offer: KeyOffer::ALL,
         },
         voice: VoiceSettings {
             input_device: "Microphone (fifine SC3)".to_owned(),
@@ -900,28 +902,6 @@ pub(crate) fn passkey_links() -> Vec<PartyLinkLine> {
     .collect()
 }
 
-/// The passkey being asked for, as its frame draws it.
-pub(crate) fn passkey_wait() -> KeyWait {
-    KeyWait {
-        kind: KeyKind::Passkey,
-        title: msg::key_wait_unlock_passkey().to_owned(),
-        line: "Windows Hello is asking for your face, fingerprint or PIN".to_owned(),
-        note: "Needed once on this computer".to_owned(),
-        another_key: true,
-    }
-}
-
-/// The hardware key being asked for a touch, as its frame draws it.
-pub(crate) fn hardware_key_wait() -> KeyWait {
-    KeyWait {
-        kind: KeyKind::HardwareKey,
-        title: msg::key_wait_touch().to_owned(),
-        line: "YubiKey 5C NFC is blinking".to_owned(),
-        note: "Signing in to Night Shift".to_owned(),
-        another_key: false,
-    }
-}
-
 /// A picture that is always there, pictures folder or not: a low sun in
 /// a night sky, wider than tall, so that a crop of it has something to
 /// leave out.
@@ -969,33 +949,6 @@ pub fn glass_crop(pictures: &Pictures) -> ShellState {
         .unwrap_or_else(sample_picture);
     state.crop = Some(crop_of(source).at(160, (0.5, 0.45)));
     state
-}
-
-/// One of the dialogs about keys of the Glass design over Home, by the
-/// name of its frame: unlock, intro, linked, problem (a passkey), touch,
-/// pin, name, no-key (a hardware key). `None` for another name.
-pub fn glass_key_dialog(pictures: &Pictures, name: &str) -> Option<ShellState> {
-    let dialog = match name {
-        "unlock" => KeyDialog::Waiting(passkey_wait()),
-        "intro" => KeyDialog::PasskeyIntro,
-        "linked" => KeyDialog::PasskeyLinked(passkey_links()),
-        "problem" => KeyDialog::Problem(KeyProblem::PASSKEY_UNSUPPORTED),
-        "touch" => KeyDialog::Waiting(hardware_key_wait()),
-        "pin" => KeyDialog::Pin(KeyPin {
-            party: "Night Shift".to_owned(),
-            pin: "482913".to_owned(),
-            shown: false,
-            attempts_left: 3,
-        }),
-        "name" => KeyDialog::NameHardwareKey(HardwareKeyName {
-            name: "YubiKey 5C NFC".to_owned(),
-        }),
-        "no-key" => KeyDialog::Problem(KeyProblem::NO_HARDWARE_KEY),
-        _ => return None,
-    };
-    let mut state = glass_home(pictures);
-    state.key_dialog = Some(dialog);
-    Some(state)
 }
 
 /// What the fixture can share: six windows and two screens. The dialog

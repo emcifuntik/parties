@@ -11,6 +11,7 @@
 
 pub mod audit;
 pub mod chat;
+pub mod key;
 pub mod links;
 pub mod screens;
 pub mod strip;

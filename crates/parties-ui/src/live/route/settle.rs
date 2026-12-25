@@ -11,7 +11,7 @@ use parties_identity::{JoinLink, KeyHash};
 use parties_perm::Permissions;
 use parties_proto::v2;
 
-use super::super::effect::{Connected, Effect, KeyFailure, Outcome, Page, PageKind, Rows};
+use super::super::effect::{Connected, Effect, Outcome, Page, PageKind, Rows};
 use super::super::lists::lifetime_label;
 use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
@@ -22,25 +22,17 @@ use super::signed_in::signed_in;
 use super::{chat, devices, lookup, show_party, stream_on_show, video};
 use crate::l10n::sentences;
 use crate::model::{
-    CheckedPhrase, CodeEnds, HardwareKeyName, JoinDialog, JoinHolds, JoinServer, KeyDialog,
-    KeyFault, KeyKind, KeyProblem, NewJoinCode, Onboarding, PartyId, Role, RoleId, RoleKind,
-    TrustDialog, TrustKind, View,
+    CheckedPhrase, CodeEnds, JoinDialog, JoinHolds, JoinServer, KeyDialog, NewJoinCode, Onboarding,
+    PartyId, Role, RoleId, RoleKind, TrustDialog, TrustKind, View,
 };
 use crate::msg;
 
+mod keys;
 mod left_room;
 mod requested;
 
 use self::left_room::left_room;
 use self::requested::requested;
-
-/// Closes the dialog that waits for the system's dialog, when it is the
-/// one that is open: the request it waited for has ended.
-fn close_key_wait(view: &mut ViewState) {
-    if matches!(view.key_dialog, Some(KeyDialog::Waiting(_))) {
-        view.key_dialog = None;
-    }
-}
 
 /// The first page of a list.
 const fn first_page(kind: PageKind) -> Page {
@@ -462,7 +454,7 @@ pub fn settle(
         Outcome::KeyIdentityCreated { words: Some(words) } => {
             view.display_name
                 .clone_from(&sources.client.settings.account.display_name);
-            close_key_wait(view);
+            view.end_key_request();
             view.onboarding = Some(Onboarding::Backup(crate::model::BackupPhrase {
                 words,
                 written: false,
@@ -476,7 +468,11 @@ pub fn settle(
             view.onboarding = None;
             view.view = View::Home;
             // The passkey or the hardware key answered: the wait is over.
-            close_key_wait(view);
+            view.end_key_request();
+            Vec::new()
+        }
+        Outcome::KeyStep(step) => {
+            view.key_step(step, now_ms);
             Vec::new()
         }
         Outcome::KeyFailed {
@@ -484,43 +480,11 @@ pub fn settle(
             task,
             failure,
         } => {
-            close_key_wait(view);
-            let cancelled = core::mem::take(&mut view.key_cancelled);
-            let fault = match failure {
-                KeyFailure::Asked(error) => match error.fault() {
-                    Some(fault) => fault,
-                    // The user closed the system's dialog. When they closed
-                    // the window's own instead, they know.
-                    None => {
-                        if !cancelled {
-                            view.failed(text::key_cancelled(task), now_ms);
-                        }
-                        return Vec::new();
-                    }
-                },
-                KeyFailure::WrongKey => KeyFault::WrongKey,
-                KeyFailure::NotKept(text) => {
-                    view.failed(text, now_ms);
-                    return Vec::new();
-                }
-            };
-            view.key_dialog = Some(KeyDialog::Problem(KeyProblem::new(fault, kind, task)));
+            keys::key_failed(view, kind, task, failure, now_ms);
             Vec::new()
         }
         Outcome::KeyAdded { kind, key, links } => {
-            close_key_wait(view);
-            view.key_cancelled = false;
-            match kind {
-                KeyKind::Passkey => view.key_dialog = Some(KeyDialog::PasskeyLinked(links)),
-                // The key is stored under a name of its kind; its last
-                // step asks for the user's own.
-                KeyKind::HardwareKey => {
-                    view.key_named = Some(key);
-                    view.key_dialog = Some(KeyDialog::NameHardwareKey(HardwareKeyName {
-                        name: String::new(),
-                    }));
-                }
-            }
+            keys::key_added(view, kind, key, links);
             Vec::new()
         }
         Outcome::KeyRemoved(removed) => {
@@ -596,7 +560,7 @@ pub fn settle(
         }
         Outcome::RecoveryPhrase(read) => {
             // The passkey answered, when it was asked.
-            close_key_wait(view);
+            view.end_key_request();
             match read {
                 Ok(words) => view.key_dialog = Some(KeyDialog::RecoveryPhrase(words)),
                 Err(text) => view.failed(text, now_ms),
@@ -742,6 +706,7 @@ pub fn settle(
         Outcome::Tick => {
             view.expire_toasts(now_ms);
             view.moving.tick(now_ms);
+            view.key_request_tick(now_ms);
             Vec::new()
         }
     }

@@ -452,10 +452,11 @@ fn key_row(tokens: &Tokens, model: &ShellModel, key: &KeyEntry) -> Row {
 
 /// "Your keys": the keys, the ways to add one, and the hardware key rule.
 fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
-    let add: Element = Row::new()
-        .spacing(8.0)
-        .child(
-            // As tall as the line of the card's title, which clips them.
+    let offer = keys.offer;
+    let mut add = Row::new().spacing(8.0);
+    if offer.passkeys {
+        // As tall as the line of the card's title, which clips them.
+        add = add.child(
             filled(tokens)
                 .id("keys-add-passkey")
                 .height(HEAD_BUTTON)
@@ -470,14 +471,17 @@ fn keys_card(tokens: &Tokens, model: &ShellModel, keys: &Keys) -> Stack {
                     tokens.on_accent,
                     msg::keys_add_passkey(),
                 )),
-        )
-        .child(
+        );
+    }
+    if offer.hardware_keys {
+        add = add.child(
             icon_text_button(tokens, Icon::Plus, msg::keys_add_hardware())
                 .id("keys-add-hardware-key")
                 .height(HEAD_BUTTON)
                 .on_click(model.command(Command::AddHardwareKey)),
-        )
-        .into();
+        );
+    }
+    let add: Element = add.into();
 
     let rows: Vec<Row> = keys
         .keys

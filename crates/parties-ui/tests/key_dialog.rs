@@ -6,7 +6,10 @@ use common::{Harness, close};
 use parties_ui::{
     Command,
     fixtures::{self, Pictures, WRONG_PIN},
-    model::{KeyDialog, KeyKind, KeyLinkState, KeyProblem, Prompt, SettingsPage, ToastKind},
+    model::{
+        KeyDialog, KeyHome, KeyKind, KeyLinkState, KeyOffer, KeyProblem, PinField, Prompt,
+        RestoreMethod, SettingsPage, ShellState, ToastKind,
+    },
 };
 
 fn dialog_of(name: &str) -> Harness {
@@ -155,26 +158,27 @@ fn a_wrong_pin_costs_an_attempt() {
     shell.click("key-pin-show");
     assert!(shell.has_class("key-pin-show", "on"));
 
-    shell
-        .model
-        .key_dialog_text_signal()
-        .set(WRONG_PIN.to_owned());
+    let field = shell.model.pin_field(PinField::First);
+    field.set(WRONG_PIN.to_owned());
+    shell.pass();
     shell.click("key-dialog-accept");
     let Some(KeyDialog::Pin(pin)) = open(&shell) else {
         panic!("the dialog stays for another try");
     };
     assert_eq!(pin.attempts_left, 2);
-    assert!(pin.pin.is_empty(), "the wrong PIN is cleared");
-    assert_eq!(shell.text("key-pin-attempts"), "2 attempts left");
+    assert!(!pin.typed, "the wrong PIN is cleared");
+    assert_eq!(field.get_untracked(), "");
+    assert_eq!(
+        shell.text("key-pin-attempts"),
+        "Wrong PIN. 2 attempts left."
+    );
 
     // Nothing typed, nothing sent.
     shell.click("key-dialog-accept");
     assert!(matches!(open(&shell), Some(KeyDialog::Pin(pin)) if pin.attempts_left == 2));
 
-    shell
-        .model
-        .key_dialog_text_signal()
-        .set("482913".to_owned());
+    field.set("482913".to_owned());
+    shell.pass();
     shell.click("key-dialog-accept");
     assert_eq!(open(&shell), None);
 }
@@ -267,4 +271,50 @@ fn the_keys_page_shows_the_recovery_phrase_while_its_dialog_is_open() {
     shell.pass();
     shell.model.dispatch(Command::KeyDialogCancel);
     assert_eq!(open(&shell), None);
+}
+
+/// Every card and button that asks for a passkey or a hardware key, on a
+/// system that has what `offer` says: the first run, the way back in and
+/// the Keys page. Returns which of the two are on show there.
+fn offered_everywhere(offer: KeyOffer) -> [(bool, bool); 3] {
+    let with = |mut state: ShellState| {
+        state.keys.offer = offer;
+        Harness::with(state)
+    };
+    let pictures = Pictures::none();
+    let mut create = with(fixtures::glass_welcome(&pictures));
+    let mut restore = with(fixtures::glass_restore(&pictures));
+    let mut settings = with(fixtures::glass_settings(&pictures, SettingsPage::Keys));
+    let home = |home: KeyHome| format!("key-home-{}", home.slug());
+    let way = |method: RestoreMethod| format!("restore-{}", method.slug());
+    // What needs nothing of the system stays.
+    assert!(create.exists(&home(KeyHome::Device)));
+    assert!(restore.exists(&way(RestoreMethod::Phrase)));
+    [
+        (
+            create.exists(&home(KeyHome::Passkey)),
+            create.exists(&home(KeyHome::HardwareKey)),
+        ),
+        (
+            restore.exists(&way(RestoreMethod::Passkey)),
+            restore.exists(&way(RestoreMethod::HardwareKey)),
+        ),
+        (
+            settings.exists("keys-add-passkey"),
+            settings.exists("keys-add-hardware-key"),
+        ),
+    ]
+}
+
+/// A Mac has no passkeys so far, and no hardware keys either until the
+/// client can speak with one.
+#[test]
+fn a_key_the_system_cannot_be_asked_for_is_offered_nowhere() {
+    let hardware_only = KeyOffer {
+        passkeys: false,
+        hardware_keys: true,
+    };
+    assert_eq!(offered_everywhere(KeyOffer::NONE), [(false, false); 3]);
+    assert_eq!(offered_everywhere(hardware_only), [(false, true); 3]);
+    assert_eq!(offered_everywhere(KeyOffer::ALL), [(true, true); 3]);
 }

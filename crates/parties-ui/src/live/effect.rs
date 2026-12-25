@@ -11,9 +11,9 @@ use parties_core::{
 use parties_identity::{Fingerprint, KeyHash, PublicKey};
 use parties_store::{PartyAddress, Settings};
 
-use super::authenticator::AuthenticatorError;
+use super::authenticator::KeyFailure;
 use super::source::SessionKey;
-use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop};
+use crate::model::{KeyKind, KeyReply, KeyStep, KeyTask, PartyLinkLine, Picture, PictureCrop};
 
 mod answer;
 mod chat;
@@ -113,7 +113,9 @@ pub enum Effect {
     /// Make one more key of the identity in a passkey or on a hardware
     /// key, and link it to the parties that are connected.
     AddKey { kind: KeyKind },
-    /// End the request the system's dialog is open for.
+    /// Give the key that is being asked what the user answered it.
+    AnswerKey(KeyReply),
+    /// End the request a key is being asked for, whatever it waits for.
     CancelKey,
     /// The client is signed in to a party: link the keys of the identity it does
     /// not hold yet.
@@ -317,17 +319,6 @@ impl Effect {
     }
 }
 
-/// Why a passkey or a hardware key was of no use.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum KeyFailure {
-    /// The system or the authenticator said no, or the user did.
-    Asked(AuthenticatorError),
-    /// The key it gave is not the key of the identity on record.
-    WrongKey,
-    /// It gave a key and the client could not keep it, as a sentence.
-    NotKept(String),
-}
-
 /// What the join dialog joins with.
 #[derive(Clone, PartialEq, Eq)]
 pub struct JoinTarget {
@@ -508,6 +499,8 @@ pub enum Outcome {
     /// passkey just gave and the user writes down next; `None` for a
     /// hardware key, whose key has no phrase (doc 13, 6.7).
     KeyIdentityCreated { words: Option<Vec<String>> },
+    /// What the key that is being asked waits for, where the window says so.
+    KeyStep(KeyStep),
     /// A passkey or a hardware key did not do what it was asked for.
     KeyFailed {
         kind: KeyKind,

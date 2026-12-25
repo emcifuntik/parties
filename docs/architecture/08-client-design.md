@@ -2104,16 +2104,33 @@ this device, which lets the user on only after "I wrote it down". The
 fixture knows one phrase. The dialogs around keys are built as dialogs over
 the scrim: a passkey being asked for, explained before it is made, and the
 parties it is then linked to; a hardware key being touched, unlocked with its
-PIN (masked, with the tries the key still allows) and named; and the two
-problems, each with "Try again" and a way around. "Add passkey" and "Add
+PIN (masked, with the tries the key still allows) and named; and what went
+wrong, each with "Try again" and a way around. "Add passkey" and "Add
 hardware key" on the Keys page open them, and so do the first run and
 "Restore your identity" when the key lives in a passkey or on a hardware key.
+Each of these is offered only where the system can be asked for such a key.
 With the live core they ask the system (on Windows, `webauthn.dll`): the wait
 is shown while the system's dialog is open, each failure has its own words,
 and an identity whose key is not at hand opens "Unlock with your passkey" or
 "Unlock with your hardware key" at the start
-([13](13-profiles-access-and-hardware-keys.md) sections 6.7 and 7.5). The
-PIN dialog is drawn and never opened: the system asks for the PIN itself.
+([13](13-profiles-access-and-hardware-keys.md) sections 6.7 and 7.5).
+
+Where the system has no dialog for a security key, as a Mac, the same dialog
+asks itself and follows the key step by step: plug it in, choose one of
+several, its PIN, a PIN for a key that has none, take it out and put it back
+after three wrong ones, a finger, a touch, and one touch more for a new key.
+The authenticator tells the steps over the seam of
+[13](13-profiles-access-and-hardware-keys.md) section 7.5
+(`live/authenticator.rs`), the core turns each into a dialog
+(`model/key_steps.rs`, `live/view/key_request.rs`), and time adds two things:
+"Plug in your security key" comes when no key was seen for 300 ms, and after
+15 seconds its note says to take the key out and put it in again. The PIN is in the
+fields and in no state (`view_model/key_fields.rs`), and a one-time code that
+a key types itself is taken back and never sent as a PIN. **The part that talks to a
+key over USB is not there yet:** on a Mac the core has no authenticator, the
+client offers no hardware keys, and these steps open in tests and in the
+fixtures only.
+
 Choosing a key file needs the system's file dialog. The "Screen" and "Camera" rows of the Stream menu open "Share your
 screen" before anything goes out: screens, windows and cameras in tabs, the
 source to share, and how (resolution, frame rate, codec and whose sound);
@@ -4099,7 +4116,7 @@ at 200%.
 | Notifications | Toasts | User notifications | Local now; push after launch through a relay (see [09](09-feature-parity.md)) |
 | Updates | An installer the client starts; see [11](11-quality-and-release.md) | The client puts the new bundle in its own place; see [11](11-quality-and-release.md) section 6.1 | App Store / TestFlight |
 | Secrets | DPAPI-backed credential | Login keychain | Keychain |
-| Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
+| Passkeys and hardware keys | System WebAuthn interface (`webauthn.dll`) | Hardware keys: over USB, asked by the client's own dialogs (the USB part is not written yet). Passkeys: later, through AuthenticationServices; the bundle is associated with the product's domain | AuthenticationServices; associated domain |
 
 `apps/parties-desktop` is the Windows column, without sleep inhibit, and of
 the macOS column what `src/os/macos` has: the menu bar icon, the keys, the

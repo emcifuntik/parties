@@ -320,9 +320,7 @@ pub fn screens() -> Vec<Screen> {
             admin(page),
         ));
     }
-    for name in [
-        "unlock", "intro", "linked", "problem", "touch", "pin", "name", "no-key",
-    ] {
+    for name in fixtures::KEY_DIALOGS {
         if let Some(state) = fixtures::glass_key_dialog(&none, name) {
             all.push(screen(&format!("key dialog / {name}"), state));
         }

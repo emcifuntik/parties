@@ -18,6 +18,10 @@ mod home;
 mod hotkeys;
 mod inset;
 mod key_dialog;
+mod key_offer;
+mod key_pin;
+mod key_problem;
+mod key_steps;
 mod layer;
 mod list;
 mod me;
@@ -70,9 +74,15 @@ pub use self::{
     hotkeys::{HotkeyAction, HotkeyClash, Hotkeys, KeyChord, KeyName, Shortcut},
     inset::{CameraInset, Corner, InsetFrame, InsetMargins},
     key_dialog::{
-        HardwareKeyName, KEY_INTERFACE_NEEDED, KeyDialog, KeyFault, KeyLinkState, KeyPin,
-        KeyProblem, KeyTask, KeyWait, PartyLinkLine,
+        HardwareKeyName, KeyDialog, KeyLinkState, KeyTask, KeyWait, PartyLinkLine, WaitInstead,
+        WaitSign,
     },
+    key_offer::KeyOffer,
+    key_pin::{
+        KeyPin, KeyReply, NewKeyPin, NewPinCheck, PinField, PinRow, TypedPin, typed_by_a_key,
+    },
+    key_problem::{KEY_INTERFACE_NEEDED, KeyAsker, KeyFault, KeyProblem},
+    key_steps::{KeyReplug, KeyStep, PinAsked, SHOWN_ATTEMPTS, SHOWN_KEYS},
     layer::{Dialog, Layer, Popup, WayOut, shown_once},
     list::{ListField, ListOption, OpenList},
     me::{RoomRef, SelfState},

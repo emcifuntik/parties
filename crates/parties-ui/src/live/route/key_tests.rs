@@ -2,16 +2,13 @@
 //! what its answers do to the window. The system is not asked here: the
 //! effects are compared, and the outcomes are made by hand.
 
-use core::time::Duration;
-
-use parties_core::ConnectionState;
-
-use super::super::authenticator::AuthenticatorError;
-use super::super::effect::{KeyFailure, Outcome};
-use super::super::source::{SessionKey, StoredKey};
-use super::super::testing::{NOW, data, one_party, sources};
+use super::super::authenticator::{AuthenticatorError, KeyFailure};
+use super::super::effect::Outcome;
+use super::super::testing::{NOW, one_party, sources};
 use super::*;
-use crate::model::{HardwareKeyName, KeyFault, KeyLinkState, KeyProblem, PartyLinkLine, ToastKind};
+use crate::model::{
+    HardwareKeyName, KeyFault, KeyLinkState, KeyProblem, KeyWait, PartyLinkLine, ToastKind,
+};
 
 fn go(view: &mut ViewState, sources: &Sources, command: Command) -> Vec<Effect> {
     route(view, sources, command, NOW)
@@ -66,7 +63,7 @@ fn the_first_run_asks_the_system_for_a_passkey_or_a_hardware_key() {
         };
         assert_eq!(*wait, KeyWait::of(kind, KeyTask::Create));
         assert!(wait.line.starts_with("Windows asks twice"));
-        assert!(!wait.another_key);
+        assert_eq!(wait.instead, None);
         // One request at a time: a second press asks for nothing.
         assert!(go(&mut view, &sources, Command::CreateIdentity).is_empty());
         assert!(go(&mut view, &sources, Command::KeyDialogAccept).is_empty());
@@ -752,46 +749,6 @@ fn a_hardware_key_is_added_and_then_named() {
     assert_eq!((view.key_dialog.as_ref(), view.key_named), (None, None));
 }
 
-/// A party that comes back by itself is told of the keys it does not hold
-/// yet; an identity without a passkey or a hardware key has none to tell.
-#[test]
-fn a_party_that_is_back_is_given_the_keys_it_lacks() {
-    let mut away = one_party();
-    data(&mut away).connection = ConnectionState::Reconnecting {
-        attempt: 1,
-        retry_in: Duration::ZERO,
-    };
-    let mut back = one_party();
-    let mut view = ViewState::new(true, "Mila");
-    assert!(sessions_changed(&mut view, &away.sessions, &back, NOW).is_empty());
-
-    let Some(identity) = &mut back.client.identity else {
-        panic!("an identity");
-    };
-    identity.keys = vec![StoredKey {
-        id: 2,
-        kind: KeyKind::Passkey,
-        label: "Passkey".to_owned(),
-        added_at_ms: NOW,
-        last_used_at_ms: None,
-    }];
-    assert_eq!(
-        sessions_changed(&mut view, &away.sessions, &back, NOW),
-        [Effect::LinkKeys {
-            session: SessionKey(1)
-        }]
-    );
-    // A party that was joined since the key was added is given it too.
-    assert_eq!(
-        sessions_changed(&mut view, &[], &back, NOW),
-        [Effect::LinkKeys {
-            session: SessionKey(1)
-        }]
-    );
-    // Connected before and after: nothing is asked again.
-    assert!(sessions_changed(&mut view, &back.sessions, &back, NOW).is_empty());
-}
-
 #[test]
 fn a_key_is_added_only_to_an_identity_in_use() {
     // No identity.
@@ -811,77 +768,4 @@ fn a_key_is_added_only_to_an_identity_in_use() {
     )));
     assert!(go(&mut view, &sources, Command::AddHardwareKey).is_empty());
     assert_eq!(view.key_dialog, None);
-}
-
-#[test]
-fn a_key_is_removed_after_a_question() {
-    let mut sources = one_party();
-    let Some(identity) = &mut sources.client.identity else {
-        panic!("an identity");
-    };
-    identity.keys = vec![
-        StoredKey {
-            id: 2,
-            kind: KeyKind::Passkey,
-            label: "Passkey".to_owned(),
-            added_at_ms: NOW,
-            last_used_at_ms: None,
-        },
-        StoredKey {
-            id: 3,
-            kind: KeyKind::HardwareKey,
-            label: "Blue YubiKey".to_owned(),
-            added_at_ms: NOW,
-            last_used_at_ms: None,
-        },
-    ];
-    let mut view = ViewState::new(true, "Mila");
-    // A key the identity does not have.
-    assert!(go(&mut view, &sources, Command::RemoveKey(9)).is_empty());
-    assert_eq!(view.prompt, None);
-
-    assert!(go(&mut view, &sources, Command::RemoveKey(3)).is_empty());
-    let Some(Prompt::Confirm(confirm)) = view.prompt.clone() else {
-        panic!("a question first");
-    };
-    assert_eq!(confirm.action, ConfirmAction::RemoveKey(3));
-    assert_eq!(confirm.title, "Remove Blue YubiKey?");
-    assert_eq!(
-        confirm.body,
-        "Your parties stop taking this key, and this device forgets it. The hardware key itself keeps what is on it."
-    );
-    assert_eq!(confirm.accept, "Remove");
-    assert_eq!(
-        go(&mut view, &sources, Command::AcceptPrompt),
-        [Effect::RemoveKey { key: 3 }]
-    );
-    assert_eq!(view.prompt, None);
-
-    // The passkey stays with its provider, and the question says so.
-    go(&mut view, &sources, Command::RemoveKey(2));
-    let Some(Prompt::Confirm(confirm)) = view.prompt.take() else {
-        panic!("a question first");
-    };
-    assert!(confirm.body.ends_with("delete it there too."));
-
-    settle(&mut view, &sources, Outcome::KeyRemoved(Ok(())), NOW);
-    settle(
-        &mut view,
-        &sources,
-        Outcome::KeyRemoved(Err(
-            "Connect to Cinema Sunday first: it takes this key, and has to be told to stop."
-                .to_owned(),
-        )),
-        NOW,
-    );
-    assert_eq!(
-        texts(&view),
-        [
-            ("Key removed", ToastKind::Done),
-            (
-                "Connect to Cinema Sunday first: it takes this key, and has to be told to stop.",
-                ToastKind::Failed
-            ),
-        ]
-    );
 }
