@@ -1,0 +1,406 @@
+{"mazok":1}
+{"t":"file","name":"chat-to-newest","widths":[864,412],"phase":"review"}
+{"t":"brief","idea":"The chat no longer scrolls by itself while one reads further up. A small button at the bottom of the chat, over the messages and above the composer, says how many new messages came, and a click goes to the newest one.","preferences":"Calm, close to what Apple makes. Without new messages quieter than with them. The widths are those of the chat panel, given with the task: 412 and the 864 of a window of 1440.","direction":"Part of the chat as it is: the glass of its menus, the count of the channel list, Inter in the roles of the type scale. The smallest thing that does the job. To avoid: a bar over the whole width, words where a number is enough, a new colour, glow.","platform":"desktop","inputs":["pointer","keyboard"],"screens":["New messages came","Nothing new","At the end","Narrow","Parts and states"],"inventory":["To the newest"]}
+{"t":"token","id":"color/accent","kind":"color","value":"#8FDCFF","description":"accent of the light Night."}
+{"t":"token","id":"color/card","kind":"color","value":"#FFFFFF0F","description":"card.fill."}
+{"t":"token","id":"color/composer","kind":"color","value":"#FFFFFF0F","description":"composer.fill."}
+{"t":"token","id":"color/composer_line","kind":"color","value":"#FFFFFF24","description":"composer.border."}
+{"t":"token","id":"color/ground","kind":"color","value":"#14171C","description":"Drawing only: the glass of the middle panel, flattened."}
+{"t":"token","id":"color/hairline","kind":"color","value":"#FFFFFF14","description":"hairline."}
+{"t":"token","id":"color/menu","kind":"color","value":"#1B2028F2","description":"menu: the glass of what floats over the window, with its sheen, flattened."}
+{"t":"token","id":"color/menu_hover","kind":"color","value":"#30353CF5","description":"Drawing only: control_hover.fill over menu."}
+{"t":"token","id":"color/menu_line","kind":"color","value":"#FFFFFF29","description":"menu: its edge."}
+{"t":"token","id":"color/on_accent","kind":"color","value":"#0A0A0C","description":"on_accent."}
+{"t":"token","id":"color/panel_line","kind":"color","value":"#FFFFFF1A","description":"Drawing only: the edge of the panel."}
+{"t":"token","id":"color/row_selected","kind":"color","value":"#8FDCFF1F","description":"row_selected.fill, chip_mine.fill."}
+{"t":"token","id":"color/text","kind":"color","value":"#F4F4F6","description":"text."}
+{"t":"token","id":"color/text_body","kind":"color","value":"#E6E6E9","description":"text_body."}
+{"t":"token","id":"color/text_muted","kind":"color","value":"#A8A8AD","description":"text_muted."}
+{"t":"token","id":"color/text_secondary","kind":"color","value":"#CDCDD0","description":"text_secondary."}
+{"t":"token","id":"font/text","kind":"font","value":"Inter","description":"The font of the interface."}
+{"t":"token","id":"radius/chip","kind":"number","value":8,"description":"RADIUS_CHIP.","role":"radius"}
+{"t":"token","id":"radius/control","kind":"number","value":12,"description":"RADIUS_CONTROL.","role":"radius"}
+{"t":"token","id":"radius/menu","kind":"number","value":16,"description":"RADIUS_MENU: half of 32, so the button is round.","role":"radius"}
+{"t":"token","id":"radius/panel","kind":"number","value":20,"description":"RADIUS_PANEL.","role":"radius"}
+{"t":"token","id":"radius/round","kind":"number","value":999,"description":"Round.","role":"radius"}
+{"t":"token","id":"shadow/focus","kind":"shadow","value":{"blur":0,"color":"#A9E4FF","inset":true,"spread":2,"x":0,"y":0},"description":"focus_ring, 2 px, inside the edge."}
+{"t":"token","id":"shadow/menu","kind":"shadow","value":{"blur":24,"color":"#00000066","inset":false,"spread":0,"x":0,"y":8},"description":"menu: its shadow."}
+{"t":"section","id":"chat","name":"Chat","order":"a1"}
+{"t":"section","id":"ui-kit","name":"UI kit","order":"a0","role":"kit"}
+{"t":"page","id":"pu3eo5","section":"chat","name":"Chat","order":"a0"}
+{"t":"page","id":"v3a65l","section":"chat","name":"Narrow","order":"a1"}
+{"t":"page","id":"m9vt76","section":"chat","name":"Parts","order":"a2"}
+{"t":"set","id":"Behind / Field","description":"The field of the composer as it is. Drawn only to place the button above it; nothing in it changes.","kind":"display","group":"containers","specimen":412}
+{"t":"set","id":"Behind / Header","description":"The header of the chat as it is, in outline. Drawn only to place the messages under it.","kind":"display","group":"containers","specimen":412}
+{"t":"set","id":"Behind / Message","description":"A message of the chat as it is today. Drawn only to show what lies under the button; it is no design of a message.","kind":"display","group":"containers","specimen":412}
+{"t":"set","id":"To the newest","description":"Leads down to the newest message of a chat whose end is out of view, and says how many came meanwhile. Not for a chat whose end is in view: there new messages follow by themselves.","kind":"button","axes":[{"key":"news","role":"other","values":["none","count","unknown"]},{"key":"state","role":"state","values":["default","hover","focus","pressed"]}],"notes":["Quiet with nothing new: the arrow is fainter and there is no count.","The count is the one the list of channels has for mentions, up to 99+. A dot stands for new messages whose number is not known."],"without":[{"key":"state","value":"disabled","reason":"Where it has nothing to do it is not there."}],"motion":[{"from":"default","to":"hover","props":["fill"],"duration":140,"easing":"linear"},{"from":"*","to":"pressed","props":["opacity"],"duration":140,"easing":"linear"}],"group":"navigation"}
+{"t":"node","id":"0q5v6x","section":"chat","parent":"ymmeb4","order":"a1","kind":"instance","name":"4","component":"c1u205","overrides":{"3ud2wy":{"text":"19:02"},"5rx68a":{"text":"Maks"},"ssvklb":{"text":"Can somebody say what the second callout means? I looked for it on the map and in the notes of last week."},"yx5vt1":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"}}}
+{"t":"node","id":"0rs0d2","section":"chat","parent":"l7eu7h","order":"a5","kind":"instance","name":"9","component":"c1u205","overrides":{"3ud2wy":{"text":"21:17"},"ssvklb":{"text":"Second round starts at 22:00, who is in?"}}}
+{"t":"node","id":"0ykyxi","section":"chat","parent":"gbq8oo","order":"a2","kind":"instance","name":"3","component":"c1u205","overrides":{"3ud2wy":{"text":"18:44"},"5rx68a":{"text":"Sara"},"ssvklb":{"text":"Pinned both so they do not get buried. Keep them coming."},"yx5vt1":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"1nxxii","section":"chat","parent":"272yng","order":"a0","kind":"instance","name":"Field","component":"vrzq7s"}
+{"t":"node","id":"1ozuuy","section":"chat","parent":"o2km6u","order":"a1","kind":"instance","name":"Hover","component":"wvlbp2"}
+{"t":"node","id":"1tugb1","section":"chat","parent":"4ksu9z","order":"ZzV","kind":"instance","name":"2","component":"c1u205","overrides":{"3ud2wy":{"text":"18:43"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"272yng","section":"chat","parent":"qab9fg","order":"a2","kind":"frame","name":"Composer","style":{"padding":[2,16,16,16]}}
+{"t":"node","id":"2jh2l2","section":"chat","parent":"lcf82c","order":"a1","kind":"frame","name":"Row 1","style":{"display":"flex","gap":32}}
+{"t":"node","id":"2kjxj3","section":"chat","parent":"l7eu7h","order":"a4","kind":"instance","name":"8","component":"c1u205","overrides":{"3ud2wy":{"text":"21:16"},"5rx68a":{"text":"Maks"},"ssvklb":{"text":"Same. Voice is in General."},"yx5vt1":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"}}}
+{"t":"node","id":"4a2o0n","section":"chat","parent":"l7eu7h","order":"a1","kind":"instance","name":"5","component":"c1u205","overrides":{"3ud2wy":{"text":"19:05"},"ssvklb":{"text":"It is the yard with the two cars. We named it before the map changed, so nobody new can know it."}}}
+{"t":"node","id":"4ksu9z","section":"chat","parent":"fgft7w","order":"a0","kind":"frame","name":"Rows","style":{"bottom":-14,"display":"flex","flex-direction":"column","gap":12,"left":20,"position":"absolute","width":372}}
+{"t":"node","id":"64w4gc","section":"chat","parent":"6sl76j","order":"a0","kind":"frame","name":"Rows","style":{"bottom":-26,"display":"flex","flex-direction":"column","gap":12,"left":20,"position":"absolute","width":824}}
+{"t":"node","id":"677x0f","section":"chat","parent":"mncmha","order":"a0","kind":"frame","name":"Name 1","style":{"align-items":"center","background":[{"color":"$color/row_selected"}],"border-radius":"$radius/control","display":"flex","gap":10,"height":36,"padding":[0,8]}}
+{"t":"node","id":"6sl76j","section":"chat","parent":"jtxthf","order":"a1","kind":"frame","name":"Messages","style":{"flex-grow":1,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"7cisae","section":"chat","parent":"ymmeb4","order":"a2","kind":"instance","name":"5","component":"c1u205","overrides":{"3ud2wy":{"text":"19:05"},"ssvklb":{"text":"It is the yard with the two cars. We named it before the map changed, so nobody new can know it."}},"waive":{"ssvklb:contrast":"The words lie under the emoji picker, which covers them as today.","ssvklb:text-clipped":"Cut by the edge of the list, which scrolls."}}
+{"t":"node","id":"7d1fy5","section":"chat","parent":"smqgja","order":"a1","kind":"instance","name":"4","component":"c1u205","overrides":{"3ud2wy":{"text":"19:02"},"5rx68a":{"text":"Maks"},"ssvklb":{"text":"Can somebody say what the second callout means? I looked for it on the map and in the notes of last week."},"yx5vt1":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"}}}
+{"t":"node","id":"7ig1l6","section":"chat","parent":"rjxroq","order":"a0","kind":"text","name":"To whom","style":{"color":"$color/text_secondary","font-family":"$font/text","font-size":12,"font-weight":600,"line-height":"16px"},"text":"Replying to IceTroll"}
+{"t":"node","id":"7nz89y","section":"chat","parent":"bnuvs7","order":"a0","kind":"instance","name":"Field","component":"vrzq7s"}
+{"t":"node","id":"7xth5u","section":"chat","parent":"ymmeb4","order":"a0","kind":"instance","name":"3","component":"c1u205","overrides":{"3ud2wy":{"text":"18:44"},"5rx68a":{"text":"Sara"},"ssvklb":{"text":"Pinned both so they do not get buried. Keep them coming."},"yx5vt1":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"8diiwd","section":"chat","parent":"gwjl2z","order":"a1","kind":"text","name":"Who","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"letter-spacing":0.1,"line-height":"17px"},"text":"ivan"}
+{"t":"node","id":"8swq90","section":"chat","parent":"casyj4","order":"a0","kind":"instance","name":"Header","component":"vaf58m"}
+{"t":"node","id":"934ugs","section":"chat","parent":"ymmeb4","order":"ZzV","kind":"instance","name":"2","component":"c1u205","overrides":{"3ud2wy":{"text":"18:43"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"9fi68c","section":"chat","parent":"qab9fg","order":"a0","kind":"instance","name":"Header","component":"vaf58m"}
+{"t":"node","id":"9znmye","section":"chat","parent":"i8zvh8","order":"a0","kind":"image","name":"Face","style":{"border-radius":"$radius/round","height":24,"width":24},"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056","alt":""}
+{"t":"node","id":"a9emun","section":"chat","parent":"l7eu7h","order":"a0","kind":"instance","name":"4","component":"c1u205","overrides":{"3ud2wy":{"text":"19:02"},"5rx68a":{"text":"Maks"},"ssvklb":{"text":"Can somebody say what the second callout means? I looked for it on the map and in the notes of last week, and the name is on neither of them. If it is the stairs behind the diner, we should call them that."},"yx5vt1":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"}},"waive":{"3ud2wy:text-clipped":"Cut by the edge of the list, which scrolls.","5rx68a:text-clipped":"Cut by the edge of the list, which scrolls.","ssvklb:text-clipped":"Cut by the edge of the list, which scrolls."}}
+{"t":"node","id":"ae3igc","section":"chat","parent":"l7eu7h","order":"a2","kind":"instance","name":"6","component":"c1u205","overrides":{"3ud2wy":{"text":"19:06"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"I will write the names on a picture of the map and pin it, then this is settled."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"b3o236","section":"chat","parent":"2jh2l2","order":"a3","kind":"instance","name":"Pressed","component":"qd0lma"}
+{"t":"node","id":"blbo2f","section":"chat","parent":"4ksu9z","order":"a2","kind":"instance","name":"5","component":"c1u205","overrides":{"3ud2wy":{"text":"19:05"},"ssvklb":{"text":"It is the yard with the two cars. We named it before the map changed, so nobody new can know it."}},"waive":{"ssvklb:contrast":"The words lie under the list of names, which covers them as today.","ssvklb:text-clipped":"Cut by the edge of the list, which scrolls."}}
+{"t":"node","id":"bnuvs7","section":"chat","parent":"r5s98i","order":"a2","kind":"frame","name":"Composer","style":{"padding":[2,16,16,16]}}
+{"t":"node","id":"c0y4r8","section":"chat","parent":"2jh2l2","order":"a0","kind":"instance","name":"Rest","component":"s5dq5f"}
+{"t":"node","id":"casyj4","section":"chat","page":"v3a65l","order":"a3","kind":"frame","name":"Narrow, list of names / 412","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","height":560,"width":412}}
+{"t":"node","id":"cmc3ie","section":"chat","parent":"jtxthf","order":"a0","kind":"instance","name":"Header","component":"vaf58m"}
+{"t":"node","id":"cphf3k","section":"chat","parent":"l7eu7h","order":"a3","kind":"instance","name":"7","component":"c1u205","overrides":{"3ud2wy":{"text":"21:14"},"5rx68a":{"text":"Sara"},"ssvklb":{"text":"Do that. I will be here at ten."},"yx5vt1":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"cwufxa","section":"chat","parent":"2jh2l2","order":"a2","kind":"instance","name":"Focus","component":"eqrvbo"}
+{"t":"node","id":"d7d2az","section":"chat","parent":"srwr80","order":"a0","kind":"instance","name":"Field","component":"vrzq7s"}
+{"t":"node","id":"dsekmr","section":"chat","parent":"ymmeb4","order":"Zz","kind":"instance","name":"1","component":"c1u205"}
+{"t":"node","id":"ecw42o","section":"chat","parent":"smqgja","order":"Zz","kind":"instance","name":"1","component":"c1u205","waive":{"3ud2wy:text-clipped":"Cut by the edge of the list, which scrolls.","5rx68a:text-clipped":"Cut by the edge of the list, which scrolls.","ssvklb:text-clipped":"Cut by the edge of the list, which scrolls."}}
+{"t":"node","id":"ehgv8j","section":"chat","parent":"64w4gc","order":"a0","kind":"instance","name":"1","component":"c1u205"}
+{"t":"node","id":"esaeqo","section":"chat","parent":"677x0f","order":"a0","kind":"image","name":"Face","style":{"border-radius":"$radius/round","height":24,"width":24},"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80","alt":""}
+{"t":"node","id":"eyxa37","section":"chat","parent":"gwjl2z","order":"a0","kind":"image","name":"Face","style":{"border-radius":"$radius/round","height":24,"width":24},"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1","alt":""}
+{"t":"node","id":"f1j9r9","section":"chat","parent":"64w4gc","order":"a3","kind":"instance","name":"4","component":"c1u205","overrides":{"3ud2wy":{"text":"19:02"},"5rx68a":{"text":"Maks"},"ssvklb":{"text":"Can somebody say what the second callout means? I looked for it on the map and in the notes of last week, and the name is on neither of them. If it is the stairs behind the diner, we should call them that."},"yx5vt1":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"}}}
+{"t":"node","id":"fgft7w","section":"chat","parent":"casyj4","order":"a1","kind":"frame","name":"Messages","style":{"flex-grow":1,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"gazdpz","section":"chat","parent":"h08av9","order":"a1","kind":"frame","name":"Messages","style":{"flex-grow":1,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"gbq8oo","section":"chat","parent":"hpycyw","order":"a0","kind":"frame","name":"Rows","style":{"bottom":-26,"display":"flex","flex-direction":"column","gap":12,"left":20,"position":"absolute","width":824}}
+{"t":"node","id":"gwjl2z","section":"chat","parent":"mncmha","order":"a2","kind":"frame","name":"Name 3","style":{"align-items":"center","display":"flex","gap":10,"height":36,"padding":[0,8]}}
+{"t":"node","id":"h08av9","section":"chat","page":"v3a65l","order":"a4","kind":"frame","name":"Narrow, typing, reply and files / 412","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","height":560,"width":412}}
+{"t":"node","id":"h6n73g","section":"chat","parent":"lcf82c","order":"a4","kind":"text","name":"Head 3","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"Nothing new, a height of the panel or more from the end: at rest, under the pointer"}
+{"t":"node","id":"hdqlvg","section":"chat","parent":"wgrywd","order":"a2","kind":"instance","name":"Field","component":"vrzq7s"}
+{"t":"node","id":"hfepin","section":"chat","parent":"i8zvh8","order":"a1","kind":"text","name":"Who","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"letter-spacing":0.1,"line-height":"17px"},"text":"Sara"}
+{"t":"node","id":"hpycyw","section":"chat","parent":"r5s98i","order":"a1","kind":"frame","name":"Messages","style":{"flex-grow":1,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"i36g6v","section":"chat","parent":"677x0f","order":"a1","kind":"text","name":"Who","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"letter-spacing":0.1,"line-height":"17px"},"text":"Maks"}
+{"t":"node","id":"i7jyyp","section":"chat","parent":"o2km6u","order":"a0","kind":"instance","name":"Rest","component":"qcokwb"}
+{"t":"node","id":"i8zvh8","section":"chat","parent":"mncmha","order":"a1","kind":"frame","name":"Name 2","style":{"align-items":"center","display":"flex","gap":10,"height":36,"padding":[0,8]}}
+{"t":"node","id":"iy9kg6","section":"chat","page":"v3a65l","order":"a5","kind":"frame","name":"Narrow, emoji / 412","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","height":560,"width":412}}
+{"t":"node","id":"jtxthf","section":"chat","order":"a0","kind":"frame","name":"New messages came / 864","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","height":424,"width":864}}
+{"t":"node","id":"k7v34n","section":"chat","parent":"jtxthf","order":"a2","kind":"frame","name":"Composer","style":{"padding":[2,16,16,16]}}
+{"t":"node","id":"klj2gm","section":"chat","parent":"gbq8oo","order":"a3","kind":"instance","name":"4","component":"c1u205","overrides":{"3ud2wy":{"text":"19:02"},"5rx68a":{"text":"Maks"},"ssvklb":{"text":"Can somebody say what the second callout means? I looked for it on the map and in the notes of last week, and the name is on neither of them. If it is the stairs behind the diner, we should call them that."},"yx5vt1":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"}}}
+{"t":"node","id":"l7eu7h","section":"chat","parent":"y6c1bc","order":"a0","kind":"frame","name":"Rows","style":{"bottom":10,"display":"flex","flex-direction":"column","gap":12,"left":20,"position":"absolute","width":824}}
+{"t":"node","id":"lcf82c","section":"chat","page":"m9vt76","order":"a6","kind":"frame","name":"Parts and states","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","gap":28,"padding":40,"width":864}}
+{"t":"node","id":"lgnfrl","section":"chat","parent":"64w4gc","order":"a5","kind":"instance","name":"6","component":"c1u205","overrides":{"3ud2wy":{"text":"19:06"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"I will write the names on a picture of the map and pin it, then this is settled."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}},"waive":{"3ud2wy:text-clipped":"Cut by the edge of the list, which scrolls.","5rx68a:text-clipped":"Cut by the edge of the list, which scrolls.","ssvklb:text-clipped":"Cut by the edge of the list, which scrolls."}}
+{"t":"node","id":"ll00gv","section":"chat","parent":"fgft7w","order":"a1","kind":"instance","name":"To the newest","style":{"bottom":8,"position":"absolute","right":20},"component":"s5dq5f","overrides":{"hkx70z":{"text":"99+"}}}
+{"t":"node","id":"mncmha","section":"chat","parent":"fgft7w","order":"a2","kind":"frame","name":"Names","style":{"background":[{"color":"$color/menu"}],"border-radius":"$radius/menu","bottom":2,"box-shadow":["$shadow/menu"],"display":"flex","flex-direction":"column","height":120,"left":16,"padding":6,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"width":320}}
+{"t":"node","id":"mseh8k","section":"chat","parent":"64w4gc","order":"a2","kind":"instance","name":"3","component":"c1u205","overrides":{"3ud2wy":{"text":"18:44"},"5rx68a":{"text":"Sara"},"ssvklb":{"text":"Pinned both so they do not get buried. Keep them coming."},"yx5vt1":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"mzznph","section":"chat","parent":"yjjey7","order":"a1","kind":"instance","name":"Twelve","component":"s5dq5f","overrides":{"hkx70z":{"text":"12"}}}
+{"t":"node","id":"n9xt6o","section":"chat","parent":"smqgja","order":"ZzV","kind":"instance","name":"2","component":"c1u205","overrides":{"3ud2wy":{"text":"18:43"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"ndl45i","section":"chat","parent":"4ksu9z","order":"a1","kind":"instance","name":"4","component":"c1u205","overrides":{"3ud2wy":{"text":"19:02"},"5rx68a":{"text":"Maks"},"ssvklb":{"text":"Can somebody say what the second callout means? I looked for it on the map and in the notes of last week."},"yx5vt1":{"asset":"9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80"}}}
+{"t":"node","id":"ntpsgs","section":"chat","parent":"gbq8oo","order":"a1","kind":"instance","name":"2","component":"c1u205","overrides":{"3ud2wy":{"text":"18:43"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"nwtsgk","section":"chat","parent":"iy9kg6","order":"a0","kind":"instance","name":"Header","component":"vaf58m"}
+{"t":"node","id":"nxj5o9","section":"chat","parent":"r5s98i","order":"a0","kind":"instance","name":"Header","component":"vaf58m"}
+{"t":"node","id":"o1fcg8","section":"chat","parent":"gbq8oo","order":"a0","kind":"instance","name":"1","component":"c1u205"}
+{"t":"node","id":"o2km6u","section":"chat","parent":"lcf82c","order":"a5","kind":"frame","name":"Row 3","style":{"display":"flex","gap":32}}
+{"t":"node","id":"o4pd9n","section":"chat","parent":"h08av9","order":"a2","kind":"frame","name":"Typing","style":{"align-items":"center","display":"flex","height":20,"padding":[0,22]}}
+{"t":"node","id":"od9aqo","section":"chat","parent":"4ksu9z","order":"a0","kind":"instance","name":"3","component":"c1u205","overrides":{"3ud2wy":{"text":"18:44"},"5rx68a":{"text":"Sara"},"ssvklb":{"text":"Pinned both so they do not get buried. Keep them coming."},"yx5vt1":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"qab9fg","section":"chat","order":"a2","kind":"frame","name":"At the end / 864","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","height":424,"width":864}}
+{"t":"node","id":"qmjjwl","section":"chat","parent":"lcf82c","order":"a0","kind":"text","name":"Head 1","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"New messages: at rest, under the pointer, with the keyboard, pressed"}
+{"t":"node","id":"qwf6cn","section":"chat","parent":"k7v34n","order":"a0","kind":"instance","name":"Field","component":"vrzq7s"}
+{"t":"node","id":"qyxneu","section":"chat","parent":"u97q36","order":"a2","kind":"frame","name":"Picker","style":{"align-items":"center","background":[{"color":"$color/menu"}],"border-radius":"$radius/menu","bottom":6,"box-shadow":["$shadow/menu"],"display":"flex","height":322,"justify-content":"center","left":18,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"width":332}}
+{"t":"node","id":"r5s98i","section":"chat","order":"a1","kind":"frame","name":"Nothing new, a panel up / 864","style":{"background":[{"color":"$color/ground"}],"display":"flex","flex-direction":"column","height":424,"width":864}}
+{"t":"node","id":"rb1xjt","section":"chat","parent":"2jh2l2","order":"a1","kind":"instance","name":"Hover","component":"p9tzod"}
+{"t":"node","id":"rf00ov","section":"chat","parent":"smqgja","order":"a0","kind":"instance","name":"3","component":"c1u205","overrides":{"3ud2wy":{"text":"18:44"},"5rx68a":{"text":"Sara"},"ssvklb":{"text":"Pinned both so they do not get buried. Keep them coming."},"yx5vt1":{"asset":"73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056"}}}
+{"t":"node","id":"rjxroq","section":"chat","parent":"wgrywd","order":"a0","kind":"frame","name":"Reply","style":{"align-items":"center","display":"flex","height":30,"padding":[0,12]}}
+{"t":"node","id":"rverd4","section":"chat","parent":"yjjey7","order":"a0","kind":"instance","name":"One","component":"s5dq5f","overrides":{"hkx70z":{"text":"1"}}}
+{"t":"node","id":"sj3xwb","section":"chat","parent":"gbq8oo","order":"a5","kind":"instance","name":"6","component":"c1u205","overrides":{"3ud2wy":{"text":"19:06"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"I will write the names on a picture of the map and pin it, then this is settled."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}},"waive":{"3ud2wy:text-clipped":"Cut by the edge of the list, which scrolls.","5rx68a:text-clipped":"Cut by the edge of the list, which scrolls.","ssvklb:text-clipped":"Cut by the edge of the list, which scrolls."}}
+{"t":"node","id":"smqgja","section":"chat","parent":"gazdpz","order":"a0","kind":"frame","name":"Rows","style":{"bottom":-14,"display":"flex","flex-direction":"column","gap":12,"left":20,"position":"absolute","width":372}}
+{"t":"node","id":"srwr80","section":"chat","parent":"iy9kg6","order":"a2","kind":"frame","name":"Composer","style":{"padding":[2,16,16,16]}}
+{"t":"node","id":"surut8","section":"chat","parent":"u97q36","order":"a1","kind":"instance","name":"To the newest","style":{"bottom":8,"position":"absolute","right":20},"component":"s5dq5f"}
+{"t":"node","id":"tmxeyz","section":"chat","parent":"w9p15x","order":"a0","kind":"text","name":"Name","style":{"color":"$color/text","font-family":"$font/text","font-size":13,"font-weight":500,"letter-spacing":0.1,"line-height":"17px"},"text":"map-callouts.png"}
+{"t":"node","id":"u97q36","section":"chat","parent":"iy9kg6","order":"a1","kind":"frame","name":"Messages","style":{"flex-grow":1,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"uvxhqs","section":"chat","parent":"hpycyw","order":"a1","kind":"instance","name":"To the newest","style":{"bottom":8,"position":"absolute","right":20},"component":"qcokwb"}
+{"t":"node","id":"v2goe7","section":"chat","parent":"64w4gc","order":"a1","kind":"instance","name":"2","component":"c1u205","overrides":{"3ud2wy":{"text":"18:43"},"5rx68a":{"text":"ivan"},"ssvklb":{"text":"Recorded the whole thing. These are the capture settings I used for 1440p at 60 fps."},"yx5vt1":{"asset":"6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1"}}}
+{"t":"node","id":"vehpnj","section":"chat","parent":"casyj4","order":"a2","kind":"frame","name":"Composer","style":{"padding":[2,16,16,16]}}
+{"t":"node","id":"vki4im","section":"chat","parent":"4ksu9z","order":"Zz","kind":"instance","name":"1","component":"c1u205"}
+{"t":"node","id":"vxlu8x","section":"chat","parent":"gbq8oo","order":"a4","kind":"instance","name":"5","component":"c1u205","overrides":{"3ud2wy":{"text":"19:05"},"ssvklb":{"text":"It is the yard with the two cars. We named it before the map changed, so nobody new can know it."}}}
+{"t":"node","id":"vzsw9d","section":"chat","parent":"o4pd9n","order":"a0","kind":"text","name":"Who types","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":12,"font-weight":400,"letter-spacing":0.1,"line-height":"16px"},"text":"Sara is typing…"}
+{"t":"node","id":"w9p15x","section":"chat","parent":"wgrywd","order":"a1","kind":"frame","name":"File","style":{"align-items":"center","background":[{"color":"$color/card"}],"border-radius":"$radius/chip","display":"flex","height":34,"margin":[0,0,8,0],"padding":[0,10],"width":"hug"}}
+{"t":"node","id":"wa6q7b","section":"chat","parent":"h08av9","order":"a0","kind":"instance","name":"Header","component":"vaf58m"}
+{"t":"node","id":"wbr5ew","section":"chat","parent":"yjjey7","order":"a3","kind":"instance","name":"Unknown","component":"dqr6gh"}
+{"t":"node","id":"we39pg","section":"chat","parent":"vehpnj","order":"a0","kind":"instance","name":"Field","component":"vrzq7s","overrides":{"m8qz1h":{"style":{"color":"$color/text"},"text":"@"}}}
+{"t":"node","id":"wgrywd","section":"chat","parent":"h08av9","order":"a3","kind":"frame","name":"Composer","style":{"display":"flex","flex-direction":"column","padding":[2,16,16,16]}}
+{"t":"node","id":"x0mh71","section":"chat","parent":"yjjey7","order":"a2","kind":"instance","name":"Many","component":"s5dq5f","overrides":{"hkx70z":{"text":"99+"}}}
+{"t":"node","id":"x29yn4","section":"chat","parent":"smqgja","order":"a2","kind":"instance","name":"5","component":"c1u205","overrides":{"3ud2wy":{"text":"19:05"},"ssvklb":{"text":"It is the yard with the two cars. We named it before the map changed, so nobody new can know it."}},"waive":{"ssvklb:text-clipped":"Cut by the edge of the list, which scrolls."}}
+{"t":"node","id":"x4ey1j","section":"chat","parent":"6sl76j","order":"a1","kind":"instance","name":"To the newest","style":{"bottom":8,"position":"absolute","right":20},"component":"s5dq5f"}
+{"t":"node","id":"y6c1bc","section":"chat","parent":"qab9fg","order":"a1","kind":"frame","name":"Messages","style":{"flex-grow":1,"overflow":"hidden","position":"relative"}}
+{"t":"node","id":"ye1e2n","section":"chat","parent":"qyxneu","order":"a0","kind":"text","name":"What","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":13,"font-weight":400,"letter-spacing":0.1,"line-height":"17px"},"text":"The emoji picker, 332 by 322"}
+{"t":"node","id":"yjjey7","section":"chat","parent":"lcf82c","order":"a3","kind":"frame","name":"Row 2","style":{"display":"flex","gap":32}}
+{"t":"node","id":"ymmeb4","section":"chat","parent":"u97q36","order":"a0","kind":"frame","name":"Rows","style":{"bottom":-14,"display":"flex","flex-direction":"column","gap":12,"left":20,"position":"absolute","width":372}}
+{"t":"node","id":"ytsplk","section":"chat","parent":"64w4gc","order":"a4","kind":"instance","name":"5","component":"c1u205","overrides":{"3ud2wy":{"text":"19:05"},"ssvklb":{"text":"It is the yard with the two cars. We named it before the map changed, so nobody new can know it."}}}
+{"t":"node","id":"zavhc4","section":"chat","parent":"gazdpz","order":"a1","kind":"instance","name":"To the newest","style":{"bottom":8,"position":"absolute","right":20},"component":"s5dq5f","overrides":{"hkx70z":{"text":"12"}}}
+{"t":"node","id":"zc6k90","section":"chat","parent":"lcf82c","order":"a2","kind":"text","name":"Head 2","style":{"color":"$color/text","font-family":"$font/text","font-size":15,"font-weight":600,"line-height":"20px"},"text":"The count: one, twelve, over ninety-nine, new ones whose number is not known"}
+{"t":"node","id":"06dgm8","section":"ui-kit","parent":"qd0lma","order":"a0","kind":"frame","name":"Disc","style":{"align-items":"center","background":[{"color":"$color/menu_hover"}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","height":32,"justify-content":"center","left":0,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"top":12,"width":32}}
+{"t":"node","id":"0iiwme","section":"ui-kit","parent":"q5mdpv","order":"a0","kind":"image","name":"Plane","style":{"color":"$color/on_accent","height":16,"width":16},"asset":"a8e6f3a92755f1bc79bcfd691e794709bec6b13d68b948adc1eb035a2ddd8fff","alt":""}
+{"t":"node","id":"0mun3e","section":"ui-kit","parent":"srbs04","order":"a0","kind":"image","name":"Arrow","style":{"color":"$color/text_muted","height":16,"width":16},"asset":"cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5","alt":""}
+{"t":"node","id":"2jkurx","section":"ui-kit","parent":"eqrvbo","order":"a1","kind":"frame","name":"Top","style":{"display":"flex","height":18,"justify-content":"center","left":0,"position":"absolute","top":0,"width":32}}
+{"t":"node","id":"3ud2wy","section":"ui-kit","parent":"nr5u0q","order":"a1","kind":"text","name":"Time","style":{"color":"$color/text_muted","font-family":"$font/text","font-size":11,"font-weight":400,"letter-spacing":0.2,"line-height":"14px","white-space":"nowrap"},"text":"18:41","waive":{"text-size":"Micro of the application, as the time of a message has it."}}
+{"t":"node","id":"4twqwy","section":"ui-kit","parent":"nkbvwg","order":"a0","kind":"frame","name":"Badge","style":{"align-items":"center","background":[{"color":"$color/accent"}],"border-radius":"$radius/round","display":"flex","height":18,"justify-content":"center","min-width":18,"padding":[0,5],"width":"hug"}}
+{"t":"node","id":"5rx68a","section":"ui-kit","parent":"nr5u0q","order":"a0","kind":"text","name":"Author","style":{"color":"$color/text","font-family":"$font/text","font-size":14,"font-weight":600,"line-height":"18px","white-space":"nowrap"},"text":"IceTroll"}
+{"t":"node","id":"5vgqw1","section":"ui-kit","parent":"dh3lj2","order":"a0","kind":"image","name":"Arrow","style":{"color":"$color/text","height":16,"width":16},"asset":"cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5","alt":""}
+{"t":"node","id":"60174i","section":"ui-kit","parent":"wvlbp2","order":"a0","kind":"frame","name":"Disc","style":{"align-items":"center","background":[{"color":"$color/menu_hover"}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","height":32,"justify-content":"center","left":0,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"top":12,"width":32}}
+{"t":"node","id":"6843bt","section":"ui-kit","parent":"vrzq7s","order":"a0","kind":"image","name":"Attach","style":{"color":"$color/text_secondary","height":18,"width":18},"asset":"b60210f558fb4693a083ed563af191709a7cafcbc8fb0d1d083db9ef9c2412ac","alt":""}
+{"t":"node","id":"6elev2","section":"ui-kit","parent":"a8vxny","order":"a0","kind":"image","name":"Arrow","style":{"color":"$color/text","height":16,"width":16},"asset":"cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5","alt":""}
+{"t":"node","id":"a8vxny","section":"ui-kit","parent":"dqr6gh","order":"a0","kind":"frame","name":"Disc","style":{"align-items":"center","background":[{"color":"$color/menu"}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","height":32,"justify-content":"center","left":0,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"top":12,"width":32}}
+{"t":"node","id":"abmelm","section":"ui-kit","parent":"m95yf5","order":"a0","kind":"image","name":"Arrow","style":{"color":"$color/text","height":16,"width":16},"asset":"cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5","alt":""}
+{"t":"node","id":"c1u205","section":"ui-kit","order":"a7","kind":"component","name":"Behind / Message","style":{"background":[{"color":"$color/ground"}],"display":"flex","gap":12,"width":"fill"}}
+{"t":"node","id":"ci6ymz","section":"ui-kit","parent":"c1u205","order":"a1","kind":"frame","name":"Body","style":{"display":"flex","flex-basis":0,"flex-direction":"column","flex-grow":1,"gap":3,"min-width":0}}
+{"t":"node","id":"cow1fj","section":"ui-kit","parent":"eqrvbo","order":"a0","kind":"frame","name":"Disc","style":{"align-items":"center","background":[{"color":"$color/menu"}],"border-radius":"$radius/menu","box-shadow":["$shadow/focus"],"display":"flex","height":32,"justify-content":"center","left":0,"position":"absolute","top":12,"width":32}}
+{"t":"node","id":"dh3lj2","section":"ui-kit","parent":"s5dq5f","order":"a0","kind":"frame","name":"Disc","style":{"align-items":"center","background":[{"color":"$color/menu"}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","height":32,"justify-content":"center","left":0,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"top":12,"width":32}}
+{"t":"node","id":"dqr6gh","section":"ui-kit","order":"a6","kind":"component","name":"Newest / Unknown","style":{"height":44,"position":"relative","width":32},"variant":{"news":"unknown","state":"default"},"set":"To the newest"}
+{"t":"node","id":"eqrvbo","section":"ui-kit","order":"a4","kind":"component","name":"Newest / Count / Focus","style":{"height":44,"position":"relative","width":32},"variant":{"news":"count","state":"focus"},"set":"To the newest"}
+{"t":"node","id":"hkx70z","section":"ui-kit","parent":"n9zwp9","order":"a0","kind":"text","name":"Number","style":{"color":"$color/on_accent","font-family":"$font/text","font-size":11,"font-weight":600,"letter-spacing":0.2,"line-height":"14px","white-space":"nowrap"},"text":"3","waive":{"text-size":"MicroStrong of the application, as in the count of the list of channels."}}
+{"t":"node","id":"hnfn1k","section":"ui-kit","parent":"yq2bnt","order":"a0","kind":"text","name":"Number","style":{"color":"$color/on_accent","font-family":"$font/text","font-size":11,"font-weight":600,"letter-spacing":0.2,"line-height":"14px","white-space":"nowrap"},"text":"3","waive":{"text-size":"MicroStrong of the application, as in the count of the list of channels."}}
+{"t":"node","id":"l56jh2","section":"ui-kit","parent":"qd0lma","order":"a1","kind":"frame","name":"Top","style":{"display":"flex","height":18,"justify-content":"center","left":0,"position":"absolute","top":0,"width":32}}
+{"t":"node","id":"m8qz1h","section":"ui-kit","parent":"vrzq7s","order":"a1","kind":"text","name":"Draft","style":{"color":"$color/text_muted","flex-grow":1,"font-family":"$font/text","font-size":14,"font-weight":400,"line-height":"20px","min-width":0,"white-space":"nowrap"},"text":"Write a message"}
+{"t":"node","id":"m95yf5","section":"ui-kit","parent":"p9tzod","order":"a0","kind":"frame","name":"Disc","style":{"align-items":"center","background":[{"color":"$color/menu_hover"}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","height":32,"justify-content":"center","left":0,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"top":12,"width":32}}
+{"t":"node","id":"muto8e","section":"ui-kit","parent":"cow1fj","order":"a0","kind":"image","name":"Arrow","style":{"color":"$color/text","height":16,"width":16},"asset":"cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5","alt":""}
+{"t":"node","id":"mvs6rf","section":"ui-kit","parent":"4twqwy","order":"a0","kind":"text","name":"Number","style":{"color":"$color/on_accent","font-family":"$font/text","font-size":11,"font-weight":600,"letter-spacing":0.2,"line-height":"14px","white-space":"nowrap"},"text":"3","waive":{"text-size":"MicroStrong of the application, as in the count of the list of channels."}}
+{"t":"node","id":"n9zwp9","section":"ui-kit","parent":"nristu","order":"a0","kind":"frame","name":"Badge","style":{"align-items":"center","background":[{"color":"$color/accent"}],"border-radius":"$radius/round","display":"flex","height":18,"justify-content":"center","min-width":18,"padding":[0,5],"width":"hug"}}
+{"t":"node","id":"nkbvwg","section":"ui-kit","parent":"p9tzod","order":"a1","kind":"frame","name":"Top","style":{"display":"flex","height":18,"justify-content":"center","left":0,"position":"absolute","top":0,"width":32}}
+{"t":"node","id":"nr5u0q","section":"ui-kit","parent":"ci6ymz","order":"a0","kind":"frame","name":"Heading","style":{"align-items":"center","display":"flex","gap":8}}
+{"t":"node","id":"nristu","section":"ui-kit","parent":"s5dq5f","order":"a1","kind":"frame","name":"Top","style":{"display":"flex","height":18,"justify-content":"center","left":0,"position":"absolute","top":0,"width":32}}
+{"t":"node","id":"ozuaec","section":"ui-kit","parent":"vrzq7s","order":"a2","kind":"image","name":"Emoji","style":{"color":"$color/text_secondary","height":18,"width":18},"asset":"9486a397f921e6a6472ae4655002a468b9d4475d1ff44dc639aa95fd830b7d60","alt":""}
+{"t":"node","id":"p9tzod","section":"ui-kit","order":"a3","kind":"component","name":"Newest / Count / Hover","style":{"height":44,"position":"relative","width":32},"variant":{"news":"count","state":"hover"},"set":"To the newest"}
+{"t":"node","id":"pilk8j","section":"ui-kit","parent":"l56jh2","order":"a0","kind":"frame","name":"Badge","style":{"align-items":"center","background":[{"color":"$color/accent"}],"border-radius":"$radius/round","display":"flex","height":18,"justify-content":"center","min-width":18,"padding":[0,5],"width":"hug"}}
+{"t":"node","id":"q5mdpv","section":"ui-kit","parent":"vrzq7s","order":"a3","kind":"frame","name":"Send","style":{"align-items":"center","background":[{"color":"$color/accent"}],"border-radius":"$radius/chip","display":"flex","height":32,"justify-content":"center","width":32}}
+{"t":"node","id":"qcokwb","section":"ui-kit","order":"a0","kind":"component","name":"Newest / Quiet","style":{"height":44,"position":"relative","width":32},"variant":{"news":"none","state":"default"},"set":"To the newest"}
+{"t":"node","id":"qd0lma","section":"ui-kit","order":"a5","kind":"component","name":"Newest / Count / Pressed","style":{"height":44,"opacity":0.72,"position":"relative","width":32},"variant":{"news":"count","state":"pressed"},"set":"To the newest"}
+{"t":"node","id":"s5dq5f","section":"ui-kit","order":"a2","kind":"component","name":"Newest / Count","style":{"height":44,"position":"relative","width":32},"variant":{"news":"count","state":"default"},"set":"To the newest"}
+{"t":"node","id":"s6zw0o","section":"ui-kit","parent":"vaf58m","order":"a0","kind":"image","name":"Sign","style":{"color":"$color/text_muted","height":18,"width":18},"asset":"d4bbccddbcd96657fdc42f1c2e4fe50d5fd6a6ab7fdc4321a95b577060b7c745","alt":""}
+{"t":"node","id":"srbs04","section":"ui-kit","parent":"qcokwb","order":"a0","kind":"frame","name":"Disc","style":{"align-items":"center","background":[{"color":"$color/menu"}],"border-radius":"$radius/menu","box-shadow":["$shadow/menu"],"display":"flex","height":32,"justify-content":"center","left":0,"position":"absolute","stroke":{"color":"$color/menu_line","width":1},"top":12,"width":32}}
+{"t":"node","id":"ssvklb","section":"ui-kit","parent":"ci6ymz","order":"a1","kind":"text","name":"Words","style":{"color":"$color/text_body","font-family":"$font/text","font-size":14,"font-weight":400,"line-height":"20px"},"text":"Final scoreboard from last night. The 1v3 at the end still makes no sense."}
+{"t":"node","id":"u6hs01","section":"ui-kit","parent":"vaf58m","order":"a1","kind":"text","name":"Channel","style":{"color":"$color/text","font-family":"$font/text","font-size":17,"font-weight":600,"line-height":"20px","white-space":"nowrap"},"text":"clips-and-links"}
+{"t":"node","id":"vaf58m","section":"ui-kit","order":"a8","kind":"component","name":"Behind / Header","style":{"align-items":"center","background":[{"color":"$color/ground"}],"border-radius":"$radius/panel","display":"flex","flex-shrink":0,"gap":10,"height":52,"padding":[0,18],"width":"fill"}}
+{"t":"node","id":"vrzq7s","section":"ui-kit","order":"a9","kind":"component","name":"Behind / Field","style":{"align-items":"center","background":[{"color":"$color/ground"},{"color":"$color/composer"}],"border-radius":"$radius/control","display":"flex","flex-shrink":0,"gap":12,"height":48,"padding":[0,8,0,14],"stroke":{"color":"$color/composer_line","width":1},"width":"fill"}}
+{"t":"node","id":"wlidd2","section":"ui-kit","parent":"dqr6gh","order":"a1","kind":"frame","name":"Dot","style":{"background":[{"color":"$color/accent"}],"border-radius":"$radius/round","height":8,"left":12,"position":"absolute","top":8,"width":8}}
+{"t":"node","id":"wvlbp2","section":"ui-kit","order":"a1","kind":"component","name":"Newest / Quiet / Hover","style":{"height":44,"position":"relative","width":32},"variant":{"news":"none","state":"hover"},"set":"To the newest"}
+{"t":"node","id":"y94zmp","section":"ui-kit","parent":"pilk8j","order":"a0","kind":"text","name":"Number","style":{"color":"$color/on_accent","font-family":"$font/text","font-size":11,"font-weight":600,"letter-spacing":0.2,"line-height":"14px","white-space":"nowrap"},"text":"3","waive":{"text-size":"MicroStrong of the application, as in the count of the list of channels."}}
+{"t":"node","id":"yh54no","section":"ui-kit","parent":"60174i","order":"a0","kind":"image","name":"Arrow","style":{"color":"$color/text_muted","height":16,"width":16},"asset":"cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5","alt":""}
+{"t":"node","id":"yq2bnt","section":"ui-kit","parent":"2jkurx","order":"a0","kind":"frame","name":"Badge","style":{"align-items":"center","background":[{"color":"$color/accent"}],"border-radius":"$radius/round","display":"flex","height":18,"justify-content":"center","min-width":18,"padding":[0,5],"width":"hug"}}
+{"t":"node","id":"yx5vt1","section":"ui-kit","parent":"c1u205","order":"a0","kind":"image","name":"Face","style":{"border-radius":"$radius/round","flex-shrink":0,"height":36,"width":36},"asset":"10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932","alt":""}
+{"t":"node","id":"yzqa3n","section":"ui-kit","parent":"06dgm8","order":"a0","kind":"image","name":"Arrow","style":{"color":"$color/text","height":16,"width":16},"asset":"cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5","alt":""}
+#assets
+#asset 10cec6c5aeded073a2862e036a9bde1be0b82c19b4b39c935786bb4e3e391932 image/webp 3254
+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
+G1gkAAA=
+#asset 6b645ec6b6eca99efb44e909d8857853764db7e98311e05d229a5fa5075e71a1 image/webp 1576
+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
+#asset 73866189404ff265e51ebad968382d4312a5a1b5d1841b6fca3b71e7cfb96056 image/webp 1670
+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
+66eSx5nuJj9BRA5y/6Hi4AA=
+#asset 9486a397f921e6a6472ae4655002a468b9d4475d1ff44dc639aa95fd830b7d60 image/svg+xml 440
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0xMjgsMjRBMTA0LDEwNCwwLDEsMCwy
+MzIsMTI4LDEwNC4xMSwxMDQuMTEsMCwwLDAsMTI4LDI0Wm0wLDE5MmE4OCw4OCwwLDEsMSw4OC04
+OEE4OC4xLDg4LjEsMCwwLDEsMTI4LDIxNlpNODAsMTA4YTEyLDEyLDAsMSwxLDEyLDEyQTEyLDEy
+LDAsMCwxLDgwLDEwOFptOTYsMGExMiwxMiwwLDEsMS0xMi0xMkExMiwxMiwwLDAsMSwxNzYsMTA4
+Wm0tMS4wNyw0OGMtMTAuMjksMTcuNzktMjcuNCwyOC00Ni45MywyOHMtMzYuNjMtMTAuMi00Ni45
+Mi0yOGE4LDgsMCwxLDEsMTMuODQtOGM3LjQ3LDEyLjkxLDE5LjIxLDIwLDMzLjA4LDIwczI1LjYx
+LTcuMSwzMy4wNy0yMGE4LDgsMCwwLDEsMTMuODYsOFoiLz48L3N2Zz4=
+#asset 9ee13e1f971a2c7b9017f1f8478bbd7e8d4249305c35b087a7bbda9943951b80 image/webp 2744
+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
+IDZNFkAAAAA=
+#asset a8e6f3a92755f1bc79bcfd691e794709bec6b13d68b948adc1eb035a2ddd8fff image/svg+xml 356
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yNDAsMTI3Ljg5YTE2LDE2LDAsMCwx
+LTguMTgsMTRMNjMuOSwyMzcuOUExNi4xNSwxNi4xNSwwLDAsMSw1NiwyNDBhMTYsMTYsMCwwLDEt
+MTUtMjEuMzNsMjctNzkuOTVBNCw0LDAsMCwxLDcxLjcyLDEzNkgxNDRhOCw4LDAsMCwwLDgtOC41
+Myw4LjE5LDguMTksMCwwLDAtOC4yNi03LjQ3aC03MmE0LDQsMCwwLDEtMy43OS0yLjcybC0yNy03
+OS45NEExNiwxNiwwLDAsMSw2My44NCwxOC4wN2wxNjgsOTUuODlBMTYsMTYsMCwwLDEsMjQwLDEy
+Ny44OVoiLz48L3N2Zz4=
+#asset b60210f558fb4693a083ed563af191709a7cafcbc8fb0d1d083db9ef9c2412ac image/svg+xml 397
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMDkuNjYsMTIyLjM0YTgsOCwwLDAs
+MSwwLDExLjMybC04Mi4wNSw4MmE1Niw1NiwwLDAsMS03OS4yLTc5LjIxTDE0Ny42NywzNS43M2E0
+MCw0MCwwLDEsMSw1Ni42MSw1Ni41NUwxMDUsMTkzQTI0LDI0LDAsMSwxLDcxLDE1OUwxNTQuMyw3
+NC4zOEE4LDgsMCwxLDEsMTY1LjcsODUuNkw4Mi4zOSwxNzAuMzFhOCw4LDAsMSwwLDExLjI3LDEx
+LjM2TDE5Mi45Myw4MUEyNCwyNCwwLDEsMCwxNTksNDdMNTkuNzYsMTQ3LjY4YTQwLDQwLDAsMSww
+LDU2LjUzLDU2LjYybDgyLjA2LTgyQTgsOCwwLDAsMSwyMDkuNjYsMTIyLjM0WiIvPjwvc3ZnPg==
+#asset cc6416ae83e20660f14b11f5525c6d05ee679c3f26cee41b696cb37aa905d4f5 image/svg+xml 239
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMDUuNjYsMTQ5LjY2bC03Miw3MmE4
+LDgsMCwwLDEtMTEuMzIsMGwtNzItNzJhOCw4LDAsMCwxLDExLjMyLTExLjMyTDEyMCwxOTYuNjlW
+NDBhOCw4LDAsMCwxLDE2LDBWMTk2LjY5bDU4LjM0LTU4LjM1YTgsOCwwLDAsMSwxMS4zMiwxMS4z
+MloiLz48L3N2Zz4=
+#asset d4bbccddbcd96657fdc42f1c2e4fe50d5fd6a6ab7fdc4321a95b577060b7c745 image/svg+xml 512
+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYg
+MjU2IiBmaWxsPSJjdXJyZW50Q29sb3IiPjxwYXRoIGQ9Ik0yMjQsODhIMTc1LjRsOC40Ny00Ni41
+N2E4LDgsMCwwLDAtMTUuNzQtMi44NmwtOSw0OS40M0gxMTEuNGw4LjQ3LTQ2LjU3YTgsOCwwLDAs
+MC0xNS43NC0yLjg2TDk1LjE0LDg4SDQ4YTgsOCwwLDAsMCwwLDE2SDkyLjIzTDgzLjUsMTUySDMy
+YTgsOCwwLDAsMCwwLDE2SDgwLjZsLTguNDcsNDYuNTdhOCw4LDAsMCwwLDYuNDQsOS4zQTcuNzks
+Ny43OSwwLDAsMCw4MCwyMjRhOCw4LDAsMCwwLDcuODYtNi41N2w5LTQ5LjQzSDE0NC42bC04LjQ3
+LDQ2LjU3YTgsOCwwLDAsMCw2LjQ0LDkuM0E3Ljc5LDcuNzksMCwwLDAsMTQ0LDIyNGE4LDgsMCww
+LDAsNy44Ni02LjU3bDktNDkuNDNIMjA4YTgsOCwwLDAsMCwwLTE2SDE2My43N2w4LjczLTQ4SDIy
+NGE4LDgsMCwwLDAsMC0xNlptLTc2LjUsNjRIOTkuNzdsOC43My00OGg0Ny43M1oiLz48L3N2Zz4=

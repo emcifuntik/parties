@@ -301,10 +301,10 @@ async fn who_does_not_watch_a_stream_gets_its_preview_and_each_new_one() {
     assert!(took < Duration::from_secs(5), "the first took {took:?}");
     assert_eq!(size_of(&first), (320, 180));
     assert!(first.version >= 1);
-    // The sharer sees her own stream as it was captured, not a preview.
-    let own = mila.handle.state();
-    let own = own.streams.get(track).expect("her own row");
-    assert!(own.own && own.preview.is_none());
+    // The sharer has the picture she sent, and fetched nothing for it.
+    let own = mila.preview(track, |_| true).await;
+    assert_eq!(size_of(&own), (320, 180));
+    assert_eq!(mila.counters().previews_fetched, 0);
 
     // A new one an interval later: another version, another picture (the
     // pattern moves).

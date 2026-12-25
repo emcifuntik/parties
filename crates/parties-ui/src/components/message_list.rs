@@ -128,7 +128,7 @@ pub(crate) fn message_list(
     // longer fit.
     Column::new()
         .width(FILL)
-        .flex(1.0)
+        .height(FILL)
         .child(Spacer::new().flex(1.0))
         .child(
             scroll

@@ -141,6 +141,9 @@ pub enum ChatDone {
     Opened(Result<(), ChatError>),
     /// A call was refused: "load older messages", and why.
     Refused { failed: String, error: ChatError },
+    /// The newest messages could not be fetched: the window of the chat
+    /// stays where it was.
+    NotAtNewest(ChatError),
     /// A message was not taken: nothing was queued, and no row was made.
     /// What the composer held goes back to it.
     NotSent {

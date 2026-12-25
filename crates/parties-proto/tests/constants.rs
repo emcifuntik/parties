@@ -507,6 +507,7 @@ fn chat_and_text_limits_are_pinned() {
     assert_eq!(limits::MAX_MESSAGE_CHARS_CEILING, 8000);
     assert_eq!(limits::MAX_TOPIC_CHARS, 1024);
     assert_eq!(limits::MAX_DESCRIPTION_CHARS, 1024);
+    assert_eq!(limits::MAX_DESCRIPTION_LINES, 32);
     assert_eq!(limits::MAX_REASON_CHARS, 512);
     assert_eq!(limits::MAX_LABEL_CHARS, 64);
     assert_eq!(limits::MAX_SEARCH_QUERY_CHARS, 256);

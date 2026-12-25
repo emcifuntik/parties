@@ -22,12 +22,17 @@
 //!
 //! [`Command::ChatEndInView`]: crate::Command
 
-use super::super::effect::{ChatCall, Effect};
+use parties_core::ChatError;
+
+use super::super::effect::{ChatCall, ChatKey, Effect};
 use super::super::source::{PartyData, Sources};
-use super::super::view::{ChatSeen, ViewState};
+use super::super::text;
+use super::super::view::{ChatSeen, Fetching, ViewState};
 use super::chat::{call, shown, wanted_chat};
 use super::pictures;
+use crate::commands::Command;
 use crate::model::{CenterView, ChannelId, PartyId, View};
+use crate::msg;
 
 /// Whether the chat of the party in front is what the user looks at: the
 /// window is on the party, on its chat and not on its settings or a room,
@@ -70,6 +75,7 @@ pub fn chat_upkeep(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
     };
     let looked_at = in_view(view, &session.data);
     let on_the_chat = drawn(view, &session.data);
+    let window = window.filter(|window| window.loaded);
     let Some(seen) = &mut view.chat_seen else {
         return Vec::new();
     };
@@ -77,12 +83,18 @@ pub fn chat_upkeep(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
         // The panel is gone, and comes back at its end.
         seen.end.in_view = true;
     }
+    if let Some(window) = window {
+        seen.follow(window);
+        if seen.asks(window) {
+            return vec![call(chat, ChatCall::JumpToLatest)];
+        }
+    }
     if !looked_at {
         // What arrives now is new when the user comes back.
         seen.arrived = false;
         return Vec::new();
     }
-    let Some(window) = window.filter(|window| window.loaded) else {
+    let Some(window) = window else {
         return Vec::new();
     };
     let read = session
@@ -110,9 +122,62 @@ pub fn chat_upkeep(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
     vec![call(chat, ChatCall::MarkRead(newest))]
 }
 
+/// What a command of the chat has to do with where the user reads. `None`
+/// for one that is about something else.
+pub(super) fn route(
+    view: &mut ViewState,
+    sources: &Sources,
+    command: &Command,
+) -> Option<Vec<Effect>> {
+    match command {
+        Command::ChatEndInView { channel, in_view } => {
+            end_in_view(view, *channel, *in_view);
+            Some(Vec::new())
+        }
+        Command::ShowNewestMessages => {
+            show_newest(view, sources);
+            Some(Vec::new())
+        }
+        Command::JumpToMessage(_) => {
+            // The user goes somewhere else now.
+            if let Some(seen) = &mut view.chat_seen {
+                seen.fetching = Fetching::No;
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// The user goes to the newest message from where they read. Where the
+/// window of the chat does not reach it, it is fetched first
+/// ([`chat_upkeep`]), and the list stays where it is until then.
+fn show_newest(view: &mut ViewState, sources: &Sources) {
+    let far = shown(view, sources)
+        .and_then(|(_, _, window)| window)
+        .is_some_and(|window| window.has_newer);
+    let Some(seen) = &mut view.chat_seen else {
+        return;
+    };
+    if !far {
+        view.highlighted = None;
+        seen.end.go_there();
+    } else if seen.fetching == Fetching::No {
+        seen.fetching = Fetching::Wanted;
+    }
+}
+
+/// The newest messages could not be fetched: the list stays where it is.
+pub(super) fn stays_back(view: &mut ViewState, chat: ChatKey, error: &ChatError, now_ms: i64) {
+    if let Some(seen) = view.chat_seen.as_mut().filter(|seen| seen.chat == chat) {
+        seen.fetching = Fetching::No;
+    }
+    view.failed(text::chat_refused(msg::failed_go_newest(), error), now_ms);
+}
+
 /// The end of the chat came into the view of the panel, or left it. What a
 /// panel says of a channel that is no longer on show is about nothing.
-pub(super) fn end_in_view(view: &mut ViewState, channel: ChannelId, in_view: bool) {
+fn end_in_view(view: &mut ViewState, channel: ChannelId, in_view: bool) {
     if let Some(seen) = &mut view.chat_seen
         && seen.chat.channel == channel.0
     {

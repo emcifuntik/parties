@@ -10,8 +10,10 @@
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
 
 pub mod audit;
+pub mod chat;
 pub mod links;
 pub mod screens;
+pub mod strip;
 
 use std::time::{Duration, Instant};
 

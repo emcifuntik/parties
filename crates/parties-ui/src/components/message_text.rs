@@ -64,7 +64,7 @@ use crate::{
     commands::Command,
     model::{Message, MessageId},
     msg,
-    theme::{TextRole, Tokens, motion::FOCUS_RING, typography::paragraph},
+    theme::{TextRole, Tokens, motion::animated::FOCUS_RING, typography::paragraph},
     view_model::ShellModel,
 };
 

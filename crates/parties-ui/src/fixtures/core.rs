@@ -531,10 +531,9 @@ impl FixtureCore {
             Command::RetryMessage(message) => chat::retry(state, message),
             Command::LoadOlderMessages => chat::load_older(state),
             Command::ChatEndInView { channel, in_view } => {
-                if state.chat.channel == channel {
-                    state.chat.end.in_view = in_view;
-                }
+                chat::end_in_view(&mut state.chat, channel, in_view);
             }
+            Command::ShowNewestMessages => chat::show_newest(&mut state.chat),
             Command::TogglePinned => chat::toggle_pinned(state),
             Command::ToggleSearch => chat::toggle_search(state),
             Command::RunSearch => chat::run_search(state),
@@ -617,7 +616,7 @@ impl FixtureCore {
         state.selected_channel = channel;
         state.center = CenterView::Chat;
         if state.chat.channel == channel {
-            state.chat.end.go_there();
+            chat::show_newest(&mut state.chat);
             return;
         }
         let next = self

@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use super::toast;
 use crate::model::{
-    Attachment, Avatar, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction, Delivery,
-    FileKind, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId,
+    Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction,
+    Delivery, FileKind, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId,
     MessageSummary, Pasted, Picture, Prompt, Reaction, ReplyDraft, ReplyReference, ShellState,
-    ToastKind, Transfer, Upload, mention_order, name_matches,
+    ToastKind, Transfer, Unseen, Upload, mention_order, name_matches,
 };
 use crate::msg;
 
@@ -105,7 +105,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         failure: String::new(),
         mentions_me: false,
     }));
-    state.chat.end.go_there();
+    show_newest(&mut state.chat);
     true
 }
 
@@ -212,6 +212,24 @@ pub(super) fn retry(state: &mut ShellState, message: MessageId) {
     {
         entry.delivery = Delivery::Sent;
         entry.failure.clear();
+    }
+}
+
+/// Goes to the end of the chat. The fixture has every message there is.
+pub(super) fn show_newest(chat: &mut Chat) {
+    chat.has_newer = false;
+    chat.unseen = Unseen::Nothing;
+    chat.end.go_there();
+}
+
+/// The panel says that the end of the chat came into view, or left it.
+pub(super) fn end_in_view(chat: &mut Chat, channel: ChannelId, in_view: bool) {
+    if chat.channel != channel {
+        return;
+    }
+    chat.end.in_view = in_view;
+    if in_view && !chat.has_newer {
+        chat.unseen = Unseen::Nothing;
     }
 }
 

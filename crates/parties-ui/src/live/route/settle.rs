@@ -11,9 +11,7 @@ use parties_identity::{JoinLink, KeyHash};
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 
-use super::super::effect::{
-    Answer, Connected, Effect, KeyFailure, Outcome, Page, PageKind, Rows, Then,
-};
+use super::super::effect::{Connected, Effect, KeyFailure, Outcome, Page, PageKind, Rows};
 use super::super::lists::lifetime_label;
 use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
@@ -24,11 +22,15 @@ use super::signed_in::signed_in;
 use super::{chat, devices, lookup, show_party, stream_on_show, video};
 use crate::l10n::sentences;
 use crate::model::{
-    AdminChannel, ChannelId, CheckedPhrase, CodeEnds, HardwareKeyName, JoinDialog, JoinHolds,
-    JoinServer, KeyDialog, KeyFault, KeyKind, KeyProblem, NewJoinCode, Onboarding, PartyId, Prompt,
-    Role, RoleId, RoleKind, RoomId, TrustDialog, TrustKind, View,
+    CheckedPhrase, CodeEnds, HardwareKeyName, JoinDialog, JoinHolds, JoinServer, KeyDialog,
+    KeyFault, KeyKind, KeyProblem, NewJoinCode, Onboarding, PartyId, Role, RoleId, RoleKind,
+    TrustDialog, TrustKind, View,
 };
 use crate::msg;
+
+mod requested;
+
+use self::requested::requested;
 
 /// Closes the dialog that waits for the system's dialog, when it is the
 /// one that is open: the request it waited for has ended.
@@ -110,82 +112,6 @@ fn edited_role(data: &PartyData, role: &v2::Role) -> Role {
         mentionable: role.mentionable,
         permissions: Permissions::from_bits_truncate(role.permissions),
         holders: Vec::new(),
-    }
-}
-
-/// The request was answered: what the window does about it.
-fn answered(
-    view: &mut ViewState,
-    sources: &Sources,
-    party: u64,
-    then: Then,
-    answer: Answer,
-    now_ms: i64,
-) -> Vec<Effect> {
-    let Some(session) = sources.session_of(party) else {
-        return Vec::new();
-    };
-    let data = &session.data;
-    let fetch = |kind| Effect::Fetch {
-        session: session.key,
-        party,
-        page: first_page(kind),
-    };
-    match (then, answer) {
-        (Then::ShowCodeInPrompt, Answer::JoinCode(result)) => {
-            let pages = view.admin.pages.entry(party).or_default();
-            let listed = pages.codes_loaded;
-            // The code is in the list of the Join codes page from now on;
-            // its full text is in the dialog and nowhere else.
-            if let Some(code) = new_code(data, pages, &result, now_ms)
-                && view.front == Some(party)
-            {
-                view.prompt = Some(Prompt::JoinCode(code));
-            }
-            if listed {
-                vec![fetch(PageKind::JoinCodes)]
-            } else {
-                Vec::new()
-            }
-        }
-        (Then::ShowCodeOnPage, Answer::JoinCode(result)) => {
-            let pages = view.admin.pages.entry(party).or_default();
-            if let Some(code) = new_code(data, pages, &result, now_ms)
-                && view.front == Some(party)
-            {
-                view.admin.created = Some(code);
-            }
-            vec![fetch(PageKind::JoinCodes)]
-        }
-        (Then::EditNewRole, Answer::Role(role)) => {
-            if view.front == Some(party) {
-                view.admin.role_draft = Some(edited_role(data, &role));
-                view.admin.role_name_typed = None;
-            }
-            Vec::new()
-        }
-        (Then::NewChannel, Answer::Channel(channel)) => {
-            if view.front == Some(party) {
-                let created = if channel.kind == ChannelKind::Voice as i32 {
-                    AdminChannel::Voice(RoomId(channel.id))
-                } else {
-                    AdminChannel::Text(ChannelId(channel.id))
-                };
-                view.admin.channel = Some(created);
-                view.admin.override_target = None;
-                view.admin.extra_overrides.clear();
-                view.admin.channel_name.clone_from(&channel.name);
-                view.admin.channel_topic.clone_from(&channel.topic);
-            }
-            Vec::new()
-        }
-        (Then::KeepStats, Answer::Stats(stats)) => {
-            view.admin.pages.entry(party).or_default().stats = Some(stats);
-            Vec::new()
-        }
-        (Then::Refetch(kind), _) => vec![fetch(kind)],
-        (Then::KeepNickname(nickname), _) => vec![Effect::SaveNickname { party, nickname }],
-        _ => Vec::new(),
     }
 }
 
@@ -480,25 +406,7 @@ pub fn settle(
             failed,
             then,
             result,
-        } => match result {
-            Ok(answer) => answered(view, sources, party, then, answer, now_ms),
-            // A page that only refreshes what it shows says nothing.
-            Err(_) if then == Then::KeepStats => Vec::new(),
-            // A party makes join codes only once its host told it the
-            // address people reach it at. The status says that the party
-            // cannot, and of the things a member can run into this is the
-            // one: the sentence names it, and what the host has to do.
-            Err(RequestError::FailedPrecondition { .. })
-                if matches!(then, Then::ShowCodeInPrompt | Then::ShowCodeOnPage) =>
-            {
-                view.failed(text::no_join_codes().to_owned(), now_ms);
-                Vec::new()
-            }
-            Err(error) => {
-                view.failed(text::refused(&failed, &error), now_ms);
-                Vec::new()
-            }
-        },
+        } => requested(view, sources, party, &failed, then, result, now_ms),
         Outcome::Fetched {
             party,
             kind,

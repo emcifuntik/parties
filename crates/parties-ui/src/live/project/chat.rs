@@ -24,6 +24,7 @@
 
 mod images;
 mod permissions;
+mod reach;
 mod transfers;
 mod viewer;
 
@@ -37,6 +38,7 @@ pub(in crate::live) use self::images::{
 };
 use self::permissions::timed_out;
 pub(in crate::live) use self::permissions::{chat_permissions, why_not_attach};
+use self::reach::reach;
 pub(in crate::live) use self::transfers::{download_of, uploads};
 use super::super::effect::Draft;
 use super::super::source::{ChatData, PartyData, Sources};
@@ -46,9 +48,9 @@ use super::admin::resolve;
 use super::party::PartyView;
 use crate::l10n::{Part, split_stressed, stressed};
 use crate::model::{
-    Avatar, ChannelId, Chat, ChatDrawer, ChatEnd, ChatItem, ChatSearch, Delivery, MentionPicker,
-    MentionRow, MentionTarget, Message, MessageId, MessageSummary, Reaction, ReplyDraft,
-    ReplyReference, RoleId, SystemLine, SystemPart, UserId, mention_order, name_matches,
+    Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionRow,
+    MentionTarget, Message, MessageId, MessageSummary, Reaction, ReplyDraft, ReplyReference,
+    RoleId, SystemLine, SystemPart, UserId, mention_order, name_matches,
 };
 use crate::msg;
 
@@ -536,9 +538,8 @@ impl PartyView<'_> {
                 items(data, window, &images, read_line, self.now_ms)
             }),
         );
-        chat.end = seen.map_or_else(ChatEnd::default, |seen| seen.end);
         if let (Some(channel), Some(window)) = (channel, window) {
-            chat.has_older = window.has_older;
+            reach(&mut chat, seen, window, data);
             chat.typing = window
                 .typing
                 .iter()

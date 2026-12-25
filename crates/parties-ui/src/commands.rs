@@ -80,6 +80,9 @@ pub enum Command {
         channel: ChannelId,
         in_view: bool,
     },
+    /// Go to the end of the chat, where its newest message is, from
+    /// wherever the user reads.
+    ShowNewestMessages,
     /// Go to a message a list of the header shows.
     JumpToMessage(MessageId),
     /// Choose a file to attach to the message being written.
@@ -456,8 +459,11 @@ pub enum AdminCommand {
     RemovePartyPicture,
     /// Copy the fingerprint of the party's key.
     CopyPartyKey,
-    /// Take the party name and description fields as the party's.
+    /// Take the party name and description fields as the party's. Nothing
+    /// happens while the party would refuse one of them: the page says why.
     CommitPartyProfile,
+    /// Put the name and the description back as the party has them.
+    ResetPartyProfile,
     /// Copy the address of the party.
     CopyPartyAddress,
     /// Put a role into the role editor. Unsaved changes of the role that
@@ -545,4 +551,17 @@ pub enum AdminCommand {
     AddOverrideRole,
     /// Choose the member whose permission the Channels page explains.
     PickEffectiveMember,
+}
+
+impl Command {
+    /// Whether the user goes on typing after it, wherever they gave it.
+    pub(crate) const fn typing_goes_on(&self) -> bool {
+        matches!(
+            self,
+            Self::SendDraft
+                | Self::PickMention(_)
+                | Self::RetryMessage(_)
+                | Self::ShowNewestMessages
+        )
+    }
 }

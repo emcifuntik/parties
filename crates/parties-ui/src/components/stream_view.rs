@@ -1,7 +1,8 @@
 //! Watching a stream: the stream fills the middle panel, with who shares it
 //! and its format at the top left, the diagnostics card at the top right
-//! ([`super::diagnostics`]), a bar of controls along the bottom, and the
-//! people of the room in a strip under it.
+//! ([`super::diagnostics`]), a bar of controls along the bottom, and a strip
+//! of the other streams and the people of the room under it
+//! ([`super::stream_strip`]).
 //!
 //! The picture is the live picture of the stream while it has one
 //! ([`stream_picture`]), else the preview picture the room has of it. A stream
@@ -16,7 +17,7 @@
 //! button of the bar puts it away and brings it back.
 //!
 //! On the whole screen ([`StreamFullscreen`]) the stream is all the window
-//! draws: no title bar, no lists, no strip of people. What lies on the
+//! draws: no title bar, no lists, no strip. What lies on the
 //! picture (who shares it, the bar of controls) fades in when the pointer
 //! moves and fades out [`FULLSCREEN_BAR_LINGER`] after it stopped, and the
 //! pointer of the mouse is hidden with it; Escape and the button of the
@@ -56,27 +57,25 @@ use lurq::{
         CursorIcon, Element, HitTestBehavior,
         border::{Border, BorderPlacement},
     },
-    ui::{Length, PictureFit},
 };
 
 use super::{
     avatar::{AvatarLook, avatar},
-    card_place::OpensCard,
     control::{Named, Off, Said, control, dragged},
     icon::{Icon, icon},
     icon_button,
     party_settings::primary_button,
-    person_tile::strip_tile,
-    picture::picture as pictured,
     slider::slider,
+    stream_still::stream_still,
+    stream_strip::{GAP, STRIP, StreamStrip, StreamStripProps},
     surface::{FILL, surfaced, throwing},
     tokens,
 };
 use crate::{
     commands::Command,
     model::{
-        CameraInset, InsetFrame, InsetMargins, Picture, RoomMember, RoomStream, StreamSource,
-        StreamView, UserId, VoiceRoom,
+        CameraInset, InsetFrame, InsetMargins, RoomMember, RoomStream, StreamSource, StreamView,
+        UserId, VoiceRoom,
     },
     msg,
     theme::{
@@ -84,13 +83,9 @@ use crate::{
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
         typography::{figures, fixed, paragraph, text},
     },
-    view_model::{CardSide, ShellModel},
+    view_model::ShellModel,
 };
 
-/// The gap between the stream and the strip, and between tiles of the strip.
-const GAP: f32 = 12.0;
-/// Height of the strip of people under the stream.
-const STRIP: f32 = 116.0;
 /// Distance of the overlays from the edge of the picture.
 const INSET: f32 = 12.0;
 /// Height of the chip at the top left and of the bar along the bottom.
@@ -155,16 +150,7 @@ pub(crate) struct Parking {
 /// in the proportions of its box fills it.
 ///
 /// The still follows the other rule, in both places: it fills its box and
-/// is never squeezed. It is scaled the same in both directions until it
-/// covers the box, and what reaches past the box is cut off, the same on
-/// both sides ([`cover`](crate::model::cover) says which part is drawn;
-/// the toolkit's `PictureFit::Cover` draws that part). A preview twice as
-/// wide as its tile loses its left and its right quarter. The toolkit
-/// decodes a picture on a thread of its own and draws nothing of it until
-/// then, so a still that takes the place of another is drawn over the one
-/// before it ([`RoomStream::preview_before`]), which stays until the new
-/// one is decoded: a tile does not go empty whenever its still changes
-/// ([`Still`]).
+/// is never squeezed ([`super::stream_still`]).
 ///
 /// The live picture is lurq's `Video` node: the toolkit draws the main
 /// window again when the picture has a frame it has not drawn, and takes the
@@ -182,63 +168,7 @@ pub(crate) fn stream_picture(model: &ShellModel, stream: &RoomStream) -> Option<
                 .into(),
         );
     }
-    Some(Element::component::<Still>(StillProps {
-        id: format!("stream-still-{}-{slug}", stream.owner.0),
-        shown: stream.preview.clone()?,
-        before: stream.preview_before.clone(),
-    }))
-}
-
-/// The still of a stream, covering its box: the one from before under it
-/// until it is decoded, and then it alone.
-struct Still {
-    /// Counted on when the still's pixels come: what has the one from
-    /// before taken away.
-    loaded: Signal<u64>,
-}
-
-#[derive(Clone, PartialEq)]
-struct StillProps {
-    id: String,
-    shown: Picture,
-    before: Option<Picture>,
-}
-
-impl Component for Still {
-    type Props = StillProps;
-
-    fn create(ctx: &mut Ctx) -> Self {
-        Self {
-            loaded: ctx.signal(0),
-        }
-    }
-
-    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        let props = ctx.props::<StillProps>().clone();
-        let _loaded = self.loaded.get();
-        // Keyed by the picture: the still that becomes the one from before
-        // keeps its pixels.
-        let still = |picture: &Picture| {
-            pictured(picture)
-                .key(picture.key.to_string())
-                .fit(PictureFit::Cover)
-                .width(Length::Fill)
-                .height(Length::Fill)
-        };
-        let loaded = self.loaded.clone();
-        let shown =
-            still(&props.shown).on_load(move || loaded.set(loaded.get_untracked().wrapping_add(1)));
-        let before = props
-            .before
-            .as_ref()
-            .filter(|_| shown.pixels().is_none())
-            .map(still);
-        let mut layers = Stack::new().id(props.id).width(FILL).height(FILL);
-        if let Some(before) = before {
-            layers = layers.child(before);
-        }
-        layers.child(shown)
-    }
+    stream_still("stream", stream)
 }
 
 /// The middle panel while a stream is watched: the stream and the strip,
@@ -255,11 +185,17 @@ pub(crate) fn stream_view(
         .members
         .iter()
         .find(|member| member.user == stream.owner);
-    let mut strip = Row::new().width(FILL).height(STRIP).spacing(GAP);
-    for member in room.people_without(|user| user == stream.owner) {
-        let tile = strip_tile(tokens, member, member.user == me);
-        strip = strip.child(tile.opens_card(model, member.user, CardSide::Tile));
-    }
+    let strip = StreamStripProps {
+        model: model.clone(),
+        me,
+        room: room.clone(),
+        on_show: (stream.owner, stream.source),
+        popped_out: view.popped_out,
+        width: size.0,
+    };
+    // Named, or it would be another strip whenever the picture above has a
+    // component more or less: scrolled back, and without the keyboard.
+    let strip = Element::component_keyed::<StreamStrip>("stream-strip", strip);
     Column::new()
         .width(FILL)
         .flex(1.0)

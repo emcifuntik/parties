@@ -7,7 +7,7 @@ use parties_ui::{
     fixtures::{self, ATTACHMENT_SCOREBOARD, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
     model::{
         AdminChannel, AppSwitch, FullPicture, ListField, PartySettingsPage, Pasted, SettingsPage,
-        ShellState, UserId, VoiceBlockMenu,
+        ShellState, Unseen, UserId, VoiceBlockMenu,
     },
     theme::{
         self,
@@ -157,6 +157,8 @@ pub fn screens() -> Vec<Screen> {
         screen("stream previews", fixtures::glass_stream_previews(&none)),
         screen("stream", fixtures::glass_stream(&none)),
         screen("stream with a camera", fixtures::glass_stream_camera(&none)),
+        screen("streams in the strip", fixtures::glass_strip(&none, 3, 2)),
+        screen("many in the strip", fixtures::glass_strip(&none, 8, 20)),
         screen("popped out", fixtures::glass_pop_out(&none)),
         screen("share", fixtures::glass_share(&none)),
         screen("camera menu", fixtures::glass_camera_menu(&none)),
@@ -240,6 +242,14 @@ pub fn screens() -> Vec<Screen> {
             "picture viewer, its menu",
             viewing(party(), FullPicture::Ready),
             [Command::OpenPictureMenu(ATTACHMENT_SCOREBOARD)],
+        ),
+        screen(
+            "new messages further down",
+            fixtures::glass_chat_behind(&none, Unseen::Count(120)),
+        ),
+        screen(
+            "newer messages than the list has",
+            fixtures::glass_chat_behind(&none, Unseen::Unknown),
         ),
         opened("pinned", party(), [Command::TogglePinned]),
         opened("search", party(), [Command::ToggleSearch]),
@@ -326,6 +336,7 @@ pub fn screens() -> Vec<Screen> {
             screen("streams", fixtures::glass_streams(&none)),
             screen("stream", fixtures::glass_stream(&none)),
             screen("stream with a camera", fixtures::glass_stream_camera(&none)),
+            screen("streams in the strip", fixtures::glass_strip(&none, 3, 2)),
             screen("share", fixtures::glass_share(&none)),
             opened("party menu", party(), [Command::TogglePartyMenu]),
             opened(
