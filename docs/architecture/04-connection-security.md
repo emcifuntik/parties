@@ -356,15 +356,16 @@ memory limits, downloads are never opened automatically, and a
 
 A malicious server sends texts that break the rules of the table, a message may
 hold any character but NUL, and people paste what they like. So no text that is
-only drawn may end the client or freeze it, whatever is in it. Two things hold
-that, each in one place:
+only drawn may end the client, whatever is in it, and none should freeze it. Two
+things work for that, each in one place, and some texts are still slow (below):
 
 - **What is in a text** is the matter of the place where all of the client's
   texts become lines: the copy of cosmic-text the workspace builds
-  ([08](08-client-design.md), "Texts that ended or froze the client"). There no
-  text ends the program, and the time for a text grows with its length and not
-  with the square of it. No component checks a text before it shows it, and the
-  server refuses no character for the sake of the client's drawing.
+  ([08](08-client-design.md), "Texts that ended or froze the client"). No text we
+  tried ends the program there, and for every kind we timed the time grows with
+  the length of the text and not with the square of it. No component checks a
+  text before it shows it, and the server refuses no character for the sake of
+  the client's drawing.
 - **How long a text is** is bounded where it comes in. The client cuts the
   names, topics, descriptions, reasons and labels of a server to the lengths
   above (`parties_core::state::texts`); it refuses none, since nothing else is
@@ -373,23 +374,34 @@ that, each in one place:
   (`parties_core::chat::validate`).
 
 What remains is a page of messages that costs more than one of words. In an
-optimised build 50 messages of the default 4,000 characters open in 0.31 s when
-they are words, and all other kinds but the two below in less than 1 s (the
-vowel AM of Thai alone 0.96 s, joined emoji 0.89 s, rare ideographs 0.55 s). At
-8,000 characters, the most a server can allow, that is 0.39 s and at most 1.6 s.
+optimised build 50 messages of the default 4,000 characters opened in 0.31 s when
+they were words. Of 20 kinds of hostile text 18 took less than 1 s (the vowel AM
+of Thai alone 0.96 s, joined emoji 0.89 s, rare ideographs 0.55 s). At 8,000
+characters, the most a server can allow, that was 0.39 s and at most 1.6 s.
 
-**Open:** a page of long words in a script that a font shapes slowly still keeps
-the window busy. For Grantha, which "Sans Serif Collection" of Windows 11 draws,
-harfrust takes some 50 µs a letter: 11 s for the page at 4,000 characters and
-21 s at 8,000, for Balinese 2.9 s and 5.1 s. That is the font and the shaping of
-it, not the search for a font, and grows with the length; cosmic-text 0.19.0 took
-longer. A cure is to lay out only what is in view, or not on the thread of the
-window.
+**Open:** these pages still keep the window busy for seconds.
 
-Measured on one Windows computer with other work running, 2026-12-25, with 20
-kinds of hostile text; a kind nobody thought of may take longer. The tests hold
-the ratio of seven kinds that repeat and three that do not, and that the time for
-one long word grows with its length (`crates/parties-ui/tests/hostile_pages.rs`).
+| A page of 50 messages | 4,000 characters | 8,000 characters |
+|---|---|---|
+| Grantha without a space | 11 s | 21 s |
+| Balinese without a space | 2.9 s | 5.1 s |
+| A random mix of U+FE10 to U+FE3F | 4.2 to 4.7 s | 9.1 to 9.4 s |
+| A random mix of U+FE00 to U+FE3F | 3.3 s | 8.0 s |
+| Half marks with other accents and U+FE30 to U+FE3F | 2.4 s | 4.8 s |
+| A random mix of U+0080 to U+00BF | 1.2 to 1.4 s | 1.9 to 2.1 s |
+
+For the first two it is the shaping: harfrust takes some 50 µs a letter with
+"Sans Serif Collection" of Windows 11, which draws both. One such text took
+cosmic-text 0.19.0 longer. For the mixes it is the search for a font: many fonts
+have some of the characters, and a word took about 250 µs where another takes 25.
+cosmic-text 0.19.0 took 13 to 19 times as long as the copy for these. A cure for
+all of them is to lay out only what is in view, or not on the thread of the window.
+
+Measured on one Windows computer with other work running, 2026-12-25; a kind
+nobody thought of may take longer still. The tests hold the ratio of seven kinds
+that repeat and three that do not, none of them in the table, and that the time
+for one long word of five kinds grows with its length
+(`crates/parties-ui/tests/hostile_pages.rs`).
 
 ## 8. Resource limits
 

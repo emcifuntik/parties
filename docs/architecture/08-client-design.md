@@ -2367,11 +2367,13 @@ that is still missing. Once a text gets beyond the few fonts that are asked
 first, the copy also knows which characters the fonts have together, and for
 each 64 characters which fonts have one of them. What no font has is not looked
 for: it stays the empty box it was. For the rest it goes straight to the fonts
-that are worth asking. The maps are read in every form that harfrust, which
+that may have it. The maps are read in every form that harfrust, which
 shapes the text, reads. harfrust also draws characters a font lacks out of
 others: a letter with its accent taken apart or joined, a space of another
-width, a mirrored bracket, old forms of Hebrew, Thai and Lao. The filter follows
-those rules and asks wherever only the shaping can tell.
+width, a mirrored bracket, old forms of Hebrew, Thai and Lao. The filter
+follows the rules we know of, and where it cannot tell it asks. It goes by what
+it knows of the characters, so a font that harfrust would have drawn a cluster
+with may be passed over (below).
 
 To join characters it uses `char::compose` of swash, which made an invalid
 character of a consonant of Hangul and an old vowel (U+1112 U+119E). That is
@@ -2379,22 +2381,37 @@ undefined behaviour, and the end of a build with debug assertions. Our copy
 joins what the Unicode Standard joins; `crates/parties-ui/tests/composing.rs`
 holds it to that for every character and every pair that can join.
 
-The glyphs of a cluster of
-more than 32 characters (`MAX_WHOLE_CLUSTER_CHARS`) share its characters among
-them; the longest emoji have about ten. Only a caret or the end of a selection
-within such a cluster comes to stand elsewhere. For the same reason more than 32
-vowels AM of Thai or Lao one after another stay clusters of their own: harfrust
-joined each to all before it, and went through them for each.
+The glyphs of a cluster of more than 32 characters
+(`MAX_WHOLE_CLUSTER_CHARS`) share its characters among them; the longest emoji
+have about ten. Only a caret or the end of a selection within such a cluster
+comes to stand elsewhere. For the same reason more than 32
+vowels AM of Thai or Lao one after another, with or without marks between, stay
+clusters of their own: harfrust joined each to all before it, and went through
+them for each.
 
-None of this changes what is drawn. Each character of the blocks in use, alone
-and between a letter and an accent, letters and syllables of Hangul in all
-orders, and 340,000 random texts of many scripts gave the same glyphs, fonts and
-places as cosmic-text 0.19.0 did, with all fonts of a Windows computer and with
-twelve random sixths of them (2026-12-25; the program that compared them is not
-in the repository; macOS and Linux were not compared). One difference is known
-and meant: with a font that has only a map of Mac Roman, harfrust draws some
-characters beyond U+FFFF as an unrelated letter, and here they stay an empty
-box. What a page of messages takes now is in
+What is drawn stays the same, but for the exceptions below. Each character of
+the blocks in use, alone and between a letter and an accent, letters and
+syllables of Hangul in all orders, and 340,000 random texts of many scripts gave
+the same glyphs, fonts and places as cosmic-text 0.19.0 did, with all fonts of a
+Windows computer and with twelve random sixths of them (2026-12-25; the program
+that compared them is not in the repository; macOS and Linux were not compared).
+The exceptions we know:
+
+- In a chain of more than 32 vowels AM with other marks between, each part takes
+  the font that has it, and not all of them one. No text had more empty boxes for
+  it.
+- With a font that has only a map of Mac Roman, harfrust draws some characters
+  beyond U+FFFF as an unrelated letter. Here they stay an empty box.
+- Marks that are not in the order of Unicode are followed up to 33 characters in
+  a cluster, about as far as harfrust orders them. A letter with more of them may
+  be an empty box where a font has the joined letter only.
+- Of 25,000 further random texts of mixed scripts two were drawn otherwise. An
+  Arabic letter with a vowel sign of Gurmukhi became an empty box where a font
+  would have drawn the letter and a dotted circle, without the sign. And a mark of
+  Syriac is no longer drawn a second time beside the empty boxes of its cluster,
+  from a font that has the mark and not the rest.
+
+What a page of messages takes now is in
 [04](04-connection-security.md) section 7.
 
 This is the one home of the rule because it cannot be passed by: lurq draws and
@@ -2404,7 +2421,8 @@ It also holds that the time for one long word grows with its length.
 `hostile_texts.rs` next to it holds the rest, with separators wherever the chat
 shows a text, and with random texts made of what the rules of directions,
 graphemes and fonts treat in a way of its own. The copy goes with the first
-release of cosmic-text that passes those tests; the faults have not been reported to its authors yet.
+release of cosmic-text that passes those tests; the faults have not been reported
+to its authors yet.
 
 Pictures on the graphics card are drawn through `CardFrames`, pictures in
 memory through `StreamingImage` (section 6.4).

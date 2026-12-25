@@ -66,7 +66,9 @@ swash = { path = "vendor/swash" }
 # of an endless cluster (a letter with thousands of accents) stood for all of
 # it, which lurq goes through for each glyph: those of a cluster of more than 32
 # characters now share them, and a chain of the vowel AM of Thai or Lao is no
-# such cluster any more (`src/shape.rs`). What is drawn stays the same.
+# such cluster any more (`src/shape.rs`). What is drawn stays the same but for
+# what docs/architecture/08-client-design.md lists. A damaged font that names a
+# glyph beyond the last there can be no longer ends the program (`src/shape.rs`).
 # The tests in `crates/parties-ui/tests/hostile_texts.rs` and
 # `hostile_pages.rs` hold it to all that, and the copy goes with the first
 # cosmic-text that passes them. Look at its advisories by hand, as for swash.

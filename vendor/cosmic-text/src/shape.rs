@@ -3,7 +3,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use crate::fallback::FontFallbackIter;
-use crate::font::coverage::{is_above_vowel_am, is_vowel_am};
+use crate::font::coverage::{is_mark, is_vowel_am};
 use crate::{
     math, Align, Attrs, AttrsList, CacheKeyFlags, Color, DecorationMetrics, DecorationSpan,
     Ellipsize, EllipsizeHeightLimit, Family, Font, FontSystem, GlyphDecorationData, Hinting,
@@ -230,7 +230,10 @@ fn shape_fallback(
             font_monospace_em_width: font.monospace_em_width(),
             font_id: font.id(),
             font_weight: attrs.weight,
-            glyph_id: info.glyph_id.try_into().expect("failed to cast glyph ID"),
+            // Changed by Parties (see the root Cargo.toml): a damaged font may
+            // name a glyph beyond the 65,536 that a font can have. It is drawn
+            // as a missing one; it ended the program.
+            glyph_id: info.glyph_id.try_into().unwrap_or(0),
             //TODO: color should not be related to shaping
             color_opt: attrs.color_opt,
             metadata: attrs.metadata,
@@ -329,18 +332,22 @@ fn take_from_fallback(
 }
 
 /// Changed by Parties (see the root Cargo.toml): whether more of the vowels AM
-/// of Thai or Lao follow one another than a cluster may keep whole. harfrust
-/// makes each of them one cluster with the character before, so that all of them
-/// become one, and goes through that for each. For these it is to leave every
-/// character a cluster of its own.
+/// of Thai or Lao, with whatever marks between them, follow one another than a
+/// cluster may keep whole. harfrust makes each of them one cluster with the
+/// character before, so that all of them become one, and goes through that for
+/// each. For these it is to leave every character a cluster of its own.
 fn chains_vowels_am(run: &str) -> bool {
+    if !run.contains(is_vowel_am) {
+        return false;
+    }
     let mut chained = 0;
-    run.chars().any(|character| {
-        if is_vowel_am(character) {
-            chained += 1;
-        } else if !is_above_vowel_am(character) {
+    run.graphemes(true).any(|grapheme| {
+        // Some marks are a grapheme of their own, and a part of the cluster
+        // before for harfrust.
+        if !grapheme.starts_with(is_mark) {
             chained = 0;
         }
+        chained += grapheme.chars().filter(|one| is_vowel_am(*one)).count();
         chained > MAX_WHOLE_CLUSTER_CHARS
     })
 }

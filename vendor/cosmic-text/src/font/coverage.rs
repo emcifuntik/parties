@@ -14,7 +14,7 @@ use skrifa::raw::tables::name::MacRomanMapping;
 use skrifa::raw::TableProvider;
 use skrifa::FontRef;
 
-use swash::text::Codepoint;
+use swash::text::{Category, Codepoint};
 
 use super::Font;
 use crate::HashMap;
@@ -24,6 +24,12 @@ type Fonts = u64;
 
 const NONE: Fonts = 0;
 const ALL: Fonts = Fonts::MAX;
+
+/// How many code points Unicode has.
+const CODE_POINTS: usize = 0x11_0000;
+
+/// The most marks of a letter that harfrust puts into their order.
+const MAX_SORTED_MARKS: usize = 32;
 
 /// Which characters the fonts of a system have.
 pub struct Coverage {
@@ -38,7 +44,7 @@ pub struct Coverage {
 }
 
 impl Coverage {
-    const BLOCKS: usize = 0x11_0000 / 64;
+    const BLOCKS: usize = CODE_POINTS / 64;
 
     pub fn new(fonts: &[Arc<Font>]) -> Self {
         let sets = fonts.len().div_ceil(64);
@@ -180,6 +186,8 @@ impl<'a> Characters<'a> {
                 _ => None,
             };
             let gone_through = array.is_none().then(|| map.iter_with_limits(self.limits));
+            // The groups of a damaged map may go back and forth without end.
+            let gone_through = gone_through.map(|codes| codes.take(CODE_POINTS));
             let gone_through = gone_through.into_iter().flatten().map(|(code, _)| code);
             array.into_iter().flatten().chain(gone_through)
         });
@@ -234,23 +242,37 @@ impl Cluster {
             let marks_may_go = cluster.chars().any(is_vowel_am);
             let mut whole = first;
             // A mark may join the letter, what became of the letter with the
-            // marks before, or the character before.
+            // marks before, the character before, or the bare letter: harfrust
+            // takes a letter with an accent apart first.
+            let mut letters: Vec<char> = first.decompose().chain([first]).collect();
+            let bare = letters.clone();
             let (mut letter, mut before) = (first, first);
             for character in rest {
                 if let Some(more) = char::compose(whole, character) {
                     becomes.push(more);
                     whole = more;
                 }
-                let mut bases = [letter, before, first].into_iter();
+                let mut bases = [letter, before].into_iter().chain(bare.iter().copied());
                 let joined = bases.find_map(|base| char::compose(base, character));
                 before = joined.unwrap_or(character);
                 letter = joined.unwrap_or(letter);
+                letters.extend(joined);
                 let needs_none = joined.is_some()
                     || joins_in_old_fonts(first, character)
                     || (marks_may_go && is_above_vowel_am(character));
                 if !needs_none {
                     others.push(character);
                 }
+            }
+            // It also puts the marks into their order, so one may join what the
+            // letter became with a mark behind it.
+            if cluster.chars().nth(MAX_SORTED_MARKS + 1).is_none() {
+                let joins = |mark: char| {
+                    letters
+                        .iter()
+                        .any(|one| char::compose(*one, mark).is_some())
+                };
+                others.retain(|mark| !joins(*mark));
             }
         }
         others.sort_unstable();
@@ -297,8 +319,18 @@ pub fn is_vowel_am(character: char) -> bool {
     matches!(character, '\u{e33}' | '\u{eb3}')
 }
 
+/// A mark, which harfrust makes a part of the cluster before it.
+pub fn is_mark(character: char) -> bool {
+    let marks = [
+        Category::NonspacingMark,
+        Category::SpacingMark,
+        Category::EnclosingMark,
+    ];
+    marks.contains(&character.category())
+}
+
 /// The marks above a letter of Thai or Lao that the ring of AM goes before.
-pub fn is_above_vowel_am(character: char) -> bool {
+fn is_above_vowel_am(character: char) -> bool {
     matches!(character,
         '\u{e31}' | '\u{e34}'..='\u{e37}' | '\u{e3b}' | '\u{e47}'..='\u{e4e}'
         | '\u{eb1}' | '\u{eb4}'..='\u{eb7}' | '\u{ebb}' | '\u{ec7}'..='\u{ece}')

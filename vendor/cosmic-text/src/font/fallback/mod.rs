@@ -262,8 +262,10 @@ impl<'a> FontFallbackIter<'a> {
     }
 
     /// Goes to the next of the other fonts that is worth asking for one of
-    /// `texts`. To go through all of them for each word took a page of words
-    /// that only a late one has seconds.
+    /// `texts`. Without it each word goes through all of them: 50 messages of
+    /// 4,000 characters, each another word of three letters of Linear A, took
+    /// 26 s and take 8 s with it (178 fonts, the unoptimised build of the
+    /// tests). No test holds this, since it depends on the fonts of the machine.
     fn skip_to_a_candidate(&mut self, texts: &[Cluster]) {
         let Some(coverage) = &self.font_system.coverage else {
             return;

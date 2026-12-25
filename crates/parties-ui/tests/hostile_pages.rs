@@ -42,8 +42,15 @@ const REPEATED: [&str; 7] = [
 
 /// What makes one word without end that another font than that of the interface
 /// draws: letters from right to left and from left to right, and the vowel AM
-/// of Thai, which joins what is before it, itself too.
-const OTHER_FONTS: [&str; 3] = ["\u{645}", "\u{915}", "\u{e33}"];
+/// of Thai, which joins what is before it, itself too: alone, and that of Thai
+/// and of Lao with a mark between.
+const OTHER_FONTS: [&str; 5] = [
+    "\u{645}",
+    "\u{915}",
+    "\u{e33}",
+    "\u{e33}\u{e38}",
+    "\u{eb3}\u{ebc}",
+];
 
 /// Where characters begin of which a message has each but once, and how many
 /// there are: hieroglyphs, ideographs that only a rare font has, and code
@@ -145,11 +152,12 @@ fn a_word_of_another_font_takes_as_long_as_it_is() {
     let style = TextRole::Body.style();
     // The fonts are read once.
     app.measure_text(&OTHER_FONTS.concat(), &style);
-    for letter in OTHER_FONTS {
+    for letters in OTHER_FONTS {
         // Each another length: what was laid out before is not laid out again.
         let time = |characters: usize| {
             let tries = (0..3).map(|shorter| {
-                let word = letter.repeat(characters - shorter);
+                let word = letters.chars().cycle().take(characters - shorter);
+                let word: String = word.collect();
                 let begun = Instant::now();
                 app.measure_text(&word, &style);
                 begun.elapsed()
@@ -157,6 +165,6 @@ fn a_word_of_another_font_takes_as_long_as_it_is() {
             tries.min().expect("a time")
         };
         let (short, long) = (time(4000), time(32_000));
-        assert!(long < short * 20, "{letter:?}: {short:?}, then {long:?}");
+        assert!(long < short * 20, "{letters:?}: {short:?}, then {long:?}");
     }
 }
