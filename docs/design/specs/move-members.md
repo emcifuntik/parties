@@ -130,7 +130,7 @@ Text roles: Label, Control, Caption, CaptionStrong, Detail, Body (rows of the li
 | Pointer | as today: a hand, on one's own row the arrow | **the arrow** |
 | Pressed | as today | **no change**: no dim, no fill |
 | Focused (keyboard) | as today, without the grip | as today, without the grip |
-| Held | fill `control`, all it holds at 0.45, no grip | the same |
+| Held | fill `control`, all it holds at 0.45 (in their own room, which is dimmed as a whole, once: as light as the rows beside it), no grip | the same, always at 0.45 |
 | Let go, not answered yet | stays as held; cannot be held again | the same |
 
 - A member is held once: their rows in **both** panels look held.

@@ -100,7 +100,7 @@ impl ViewState {
             };
             match ask.then {
                 Then::Saved(save) => self.admin.saves.failed(ask.party, save),
-                Then::Moved(user) => self.moving.failed(ask.party, user),
+                Then::Moved { number, .. } => self.moving.failed(number),
                 _ => {}
             }
         }

@@ -4,11 +4,10 @@
 use lurq::{
     components::Button,
     layout::{Alignment, layout_kind::Justify},
-    node::CursorIcon,
 };
 
 use super::{
-    control::{Off, control},
+    control::{Waits, control, stop},
     icon::{Icon, icon},
     list_popup::opens_list,
     member_hold::DIM,
@@ -37,8 +36,13 @@ pub(super) fn move_button(
     if way.is_none() && !card.actions.moves {
         return None;
     }
-    let button = surfaced!(
+    let pressable = if way.is_some() {
+        stop(tokens).waits()
+    } else {
         control(tokens)
+    };
+    let button = surfaced!(
+        pressable
             .id("profile-card-move")
             .width(FILL)
             .height(height)
@@ -57,8 +61,6 @@ pub(super) fn move_button(
         let name = to.map_or("", |room| room.name.as_str());
         return Some(
             button
-                .off()
-                .cursor(CursorIcon::Default)
                 .opacity(DIM)
                 .child(label(&msg::member_moving_to(name))),
         );

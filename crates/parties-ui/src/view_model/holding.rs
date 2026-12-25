@@ -31,7 +31,7 @@ use lurq::{
 use super::{ShellModel, set_if_changed};
 use crate::{
     commands::{AdminCommand, Command},
-    model::{Avatar, MemberMoves, Movable, MoveRefusal, RoomId, UserId, VoiceRoom},
+    model::{Avatar, MemberMoves, Movable, MoveRefusal, RoomId, UserId, View, VoiceRoom},
 };
 
 /// How far the pointer goes from where the button went down before the press
@@ -184,9 +184,14 @@ pub(super) struct Holding {
     over: Signal<Option<Over>>,
     /// Only the layer that follows the pointer reads it.
     pointer: Signal<(f32, f32)>,
+    /// What the window showed as the press began: a view, and whether the
+    /// settings of the party were in the place of its rooms.
+    shown: Mutex<Option<(View, bool)>>,
     /// The last press on a row began a hold, which may have ended since: it
     /// is no click any more.
     spent: AtomicBool,
+    /// The press on a row before the last one did.
+    spent_before: AtomicBool,
     /// For how many seconds yet the rooms may move under the pointer.
     settling: Mutex<f32>,
     rooms: Mutex<Option<Arc<RoomsPlace>>>,
@@ -199,7 +204,9 @@ impl Holding {
             held: Signal::new(None),
             over: Signal::new(None),
             pointer: Signal::new((0.0, 0.0)),
+            shown: Mutex::new(None),
             spent: AtomicBool::new(false),
+            spent_before: AtomicBool::new(false),
             settling: Mutex::new(0.0),
             rooms: Mutex::new(None),
         }
@@ -233,15 +240,30 @@ impl ShellModel {
         *lock(&self.inner.holding.rooms) = Some(place);
     }
 
-    /// The left button went down at `at` on the row of a member. Returns
-    /// whether it can become a hold of them.
+    /// Something went down on the row of a member: a button of the mouse or
+    /// a finger. The press that was on becomes no hold any more.
+    pub(crate) fn hold_new_press(&self) {
+        self.hold_not_begun();
+        let holding = &self.inner.holding;
+        let last = holding.spent.swap(false, Ordering::Relaxed);
+        holding.spent_before.store(last, Ordering::Relaxed);
+    }
+
+    /// Whether the press before this one was a hold: then the two are no
+    /// double click, however close.
+    pub(crate) fn press_after_hold(&self) -> bool {
+        self.inner.holding.spent_before.load(Ordering::Relaxed)
+    }
+
+    /// The left button of the mouse went down at `at` on the row of a
+    /// member. Returns whether it can become a hold of them.
     pub(crate) fn hold_pressed(
         &self,
         (user, name, avatar): (UserId, &str, &Avatar),
         at: (f32, f32),
     ) -> bool {
         let holding = &self.inner.holding;
-        holding.spent.store(false, Ordering::Relaxed);
+        *lock(&holding.shown) = Some(self.place_shown());
         let moves = &self.inner.signals.moves;
         let holds = moves.with_untracked(|moves: &MemberMoves| moves.movable(user).is_some());
         *lock(&holding.press) = holds.then(|| Press {
@@ -333,11 +355,25 @@ impl ShellModel {
         !event.from_keyboard && self.inner.holding.spent.load(Ordering::Relaxed)
     }
 
-    /// Takes who can be taken to another room now. A hold ends when the
-    /// member can be held no more or has gone to another room.
+    /// What the window shows, as far as a hold is about it.
+    fn place_shown(&self) -> (View, bool) {
+        let signals = &self.inner.signals;
+        (
+            signals.switcher.with_untracked(|switcher| switcher.view),
+            signals.party_settings.with_untracked(Option::is_some),
+        )
+    }
+
+    /// Takes who can be taken to another room now, once the window has the
+    /// rest of the state. A hold ends when the member can be held no more or
+    /// has gone to another room, and so does it, with a press that is none
+    /// yet, when the window shows something else.
     pub(super) fn take_moves(&self, moves: MemberMoves) {
         set_if_changed(&self.inner.signals.moves, moves);
         let holding = &self.inner.holding;
+        if *lock(&holding.shown) != Some(self.place_shown()) {
+            self.end_hold();
+        }
         let Some(held) = holding.held.get_untracked() else {
             return;
         };
@@ -350,6 +386,20 @@ impl ShellModel {
         } else {
             self.end_hold();
         }
+    }
+
+    /// The wheel turned by `by` logical pixels while somebody is held.
+    pub(crate) fn hold_scrolled(&self, by: f32) {
+        let holding = &self.inner.holding;
+        let Some(rooms) = lock(&holding.rooms).clone() else {
+            return;
+        };
+        let to = (rooms.scroll.scroll_y() + by).clamp(0.0, rooms.end());
+        rooms.scroll.set_scroll(0.0, to);
+        // The rooms are elsewhere once they are laid out: what follows the
+        // pointer is drawn again and looks under it for a while.
+        *lock(&holding.settling) = ROOMS_SETTLE;
+        holding.pointer.set(holding.pointer.get_untracked());
     }
 
     /// Works out what is under the pointer that holds somebody.

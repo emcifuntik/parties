@@ -1,6 +1,7 @@
 //! The user is out of a voice room without having asked for it here.
 
 use super::*;
+use crate::live::view::CameraPick;
 use crate::model::CenterView;
 
 #[test]
@@ -82,6 +83,7 @@ fn a_move_closes_what_asked_for_the_room_that_was_left() {
             Command::ChooseShare(StreamSource::Screen),
         );
         assert!(view.share.is_some());
+        view.camera = Some(CameraPick::default());
         settle(
             &mut view,
             &sources,
@@ -97,10 +99,12 @@ fn a_move_closes_what_asked_for_the_room_that_was_left() {
         view
     };
     let moved = after(LeaveCause::Moved);
-    assert!(moved.share.is_none());
+    assert!(moved.share.is_none() && moved.camera.is_none());
     assert_eq!(
         moved.center,
         CenterView::Room,
         "the room on show is the new one"
     );
+    let stayed = after(LeaveCause::Removed);
+    assert!(stayed.share.is_some() && stayed.camera.is_some());
 }

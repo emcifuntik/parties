@@ -4,6 +4,8 @@
 //! once for a state: the rooms that light up, a drop on one of them and the
 //! list of a card all read the answer. The party checks again.
 
+use std::collections::BTreeMap;
+
 use parties_perm::{ENTER_VOICE, Mover, Permissions, Seats, check_move_from, check_move_into};
 use parties_proto::v2::{self, ChannelKind};
 
@@ -23,15 +25,40 @@ struct Room<'a> {
     held: Permissions,
 }
 
+/// Who is in which voice room, read once for all of them.
+struct InVoice {
+    /// The rooms the sessions of each member are in, each once.
+    rooms_of: BTreeMap<u64, Vec<u64>>,
+    /// How many sessions are in each room.
+    sessions_in: BTreeMap<u64, usize>,
+}
+
+impl InVoice {
+    fn of(data: &PartyData) -> Self {
+        let mut in_voice = Self {
+            rooms_of: BTreeMap::new(),
+            sessions_in: BTreeMap::new(),
+        };
+        for state in data.voice_states.values() {
+            let rooms = in_voice.rooms_of.entry(state.user_id).or_default();
+            if !rooms.contains(&state.channel_id) {
+                rooms.push(state.channel_id);
+            }
+            *in_voice.sessions_in.entry(state.channel_id).or_default() += 1;
+        }
+        in_voice
+    }
+
+    fn is_in(&self, user: u64, room: u64) -> bool {
+        let rooms = self.rooms_of.get(&user);
+        rooms.is_some_and(|rooms| rooms.contains(&room))
+    }
+}
+
 /// The rooms the sessions of a member are in, each once.
 pub(in crate::live) fn rooms_of(data: &PartyData, user: u64) -> Vec<u64> {
-    let mut rooms = Vec::new();
-    for state in data.voice_states.values() {
-        if state.user_id == user && !rooms.contains(&state.channel_id) {
-            rooms.push(state.channel_id);
-        }
-    }
-    rooms
+    let mut in_voice = InVoice::of(data);
+    in_voice.rooms_of.remove(&user).unwrap_or_default()
 }
 
 /// Whether `room` takes `user`, by the rule the window shows; `None` when
@@ -88,7 +115,6 @@ impl PartyView<'_> {
         if !self.data.connection.is_connected() {
             return MemberMoves::default();
         }
-        let rules = PartyRules::of(self.data, self.now_ms);
         let rooms: Vec<Room<'_>> = self
             .data
             .channels_of(ChannelKind::Voice)
@@ -99,13 +125,18 @@ impl PartyView<'_> {
                 held: chat_permissions(self.data, channel.id, self.now_ms),
             })
             .collect();
-        let mut movable = vec![self.the_user(&rooms)];
-        let mut asked = vec![self.data.user_id];
-        for state in self.data.voice_states.values() {
-            if !asked.contains(&state.user_id) {
-                asked.push(state.user_id);
-                movable.extend(self.somebody(state.user_id, &rules, &rooms));
-            }
+        let in_voice = InVoice::of(self.data);
+        let mut movable = vec![self.the_user(&rooms, &in_voice)];
+        // Most people move nobody but themselves: nobody else is looked at.
+        let moves_from = |room: &Room<'_>| room.held.contains(Permissions::MOVE_MEMBERS);
+        if rooms.iter().any(moves_from) {
+            let rules = PartyRules::of(self.data, self.now_ms);
+            let others = in_voice.rooms_of.iter();
+            let others = others.filter(|(user, _)| **user != self.data.user_id);
+            movable.extend(
+                others
+                    .filter_map(|(user, sits_in)| self.somebody((*user, sits_in), &rules, &rooms)),
+            );
         }
         let under_way = self.view.moving.in_party(self.party);
         MemberMoves {
@@ -136,20 +167,15 @@ impl PartyView<'_> {
     }
 
     /// The user themself, who joins a room as by a click on it.
-    fn the_user(&self, rooms: &[Room<'_>]) -> Movable {
+    fn the_user(&self, rooms: &[Room<'_>], in_voice: &InVoice) -> Movable {
         let own = self.data.own_room();
         let refused = refused(rooms, |room| {
             let id = room.channel.id;
-            let sessions = || {
-                let states = self.data.voice_states.values();
-                states.filter(move |state| state.channel_id == id)
-            };
             // The party takes the seat of another device of the user for
             // the one that joins.
-            let own_seat = sessions().any(|state| state.user_id == self.data.user_id);
             let seats = Seats {
-                taken: sessions().count(),
-                limit: if own_seat {
+                taken: in_voice.sessions_in.get(&id).copied().unwrap_or(0),
+                limit: if in_voice.is_in(self.data.user_id, id) {
                     0
                 } else {
                     usize::try_from(room.channel.user_limit).unwrap_or(usize::MAX)
@@ -165,11 +191,15 @@ impl PartyView<'_> {
         }
     }
 
-    /// Another member in a voice room, when the user may take them out of
-    /// it.
-    fn somebody(&self, user: u64, rules: &PartyRules<'_>, rooms: &[Room<'_>]) -> Option<Movable> {
+    /// Another member, who is in the voice rooms `sits_in`, when the user may
+    /// take them out of all of those.
+    fn somebody(
+        &self,
+        (user, sits_in): (u64, &[u64]),
+        rules: &PartyRules<'_>,
+        rooms: &[Room<'_>],
+    ) -> Option<Movable> {
         let member = self.data.member(user)?;
-        let sits_in = rooms_of(self.data, user);
         // What the user holds in every room the member is in.
         let held = rooms
             .iter()
@@ -195,7 +225,7 @@ impl PartyView<'_> {
         Some(Movable {
             user: UserId(user),
             is_self: false,
-            rooms: sits_in.into_iter().map(RoomId).collect(),
+            rooms: sits_in.iter().copied().map(RoomId).collect(),
             refused,
         })
     }

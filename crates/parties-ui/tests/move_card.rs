@@ -3,9 +3,13 @@
 
 mod common;
 
+use std::sync::{Arc, Mutex};
+
 use common::Harness;
 use parties_ui::{
-    fixtures::{self, Pictures, ROOM_GENERAL, ROOM_LATE_NIGHT},
+    Command, ShellModel,
+    commands::AdminCommand,
+    fixtures::{self, FixtureCore, Pictures, ROOM_GENERAL, ROOM_LATE_NIGHT},
     model::{
         ListField, MemberActions, MoveRefusal, MoveUnderWay, RoomId, ShellState, UserId, VoiceRoom,
     },
@@ -151,7 +155,10 @@ fn a_member_on_the_way_says_where_to_and_takes_no_press() {
 
 /// The card opened with a key, and the keyboard on the button.
 fn on_button_by_key() -> Harness {
-    let mut shell = Harness::with(fixture());
+    on_button_of(Harness::with(fixture()))
+}
+
+fn on_button_of(mut shell: Harness) -> Harness {
     for id in [ROW, BUTTON] {
         if id == BUTTON {
             shell.key("Enter");
@@ -174,6 +181,59 @@ fn the_keyboard_opens_the_list_picks_a_room_and_comes_back_to_the_button() {
     assert_eq!(room_of(&shell, ICE_TROLL), Some(RoomId(3)));
     assert_eq!(listed(&shell), None);
     assert_eq!(shell.focused().as_deref(), Some(BUTTON));
+}
+
+/// A party that takes its time: a move is under way until it says more.
+fn slow_party() -> Harness {
+    let core = Mutex::new(FixtureCore::new());
+    let handler = move |model: &ShellModel, command: Command| {
+        let mut state = model.snapshot();
+        if let Command::Admin(AdminCommand::MoveMember { user, room }) = command {
+            state.open_list = None;
+            state.moves.under_way = vec![MoveUnderWay {
+                user,
+                to: room,
+                said: false,
+            }];
+        } else {
+            core.lock().unwrap().handle(&mut state, command);
+        }
+        model.apply(state);
+    };
+    let model = ShellModel::with_handler(fixture(), Arc::new(handler));
+    Harness::on_model(model, false)
+}
+
+#[test]
+fn the_keyboard_stays_on_the_button_while_the_member_is_on_the_way() {
+    let mut shell = on_button_of(slow_party());
+    shell.key("Enter");
+    shell.key("Enter");
+    let label = shell.text("profile-card-move-label");
+    assert_eq!(label, "Moving to Late night");
+    assert_eq!(shell.focused().as_deref(), Some(BUTTON));
+    assert!(shell.ringed());
+    // Another Enter does nothing.
+    shell.key("Enter");
+    assert_eq!(listed(&shell), None);
+    assert_eq!(shell.focused().as_deref(), Some(BUTTON));
+
+    // They are there: the button is itself again, and still has the keyboard.
+    let mut state = shell.model.snapshot();
+    let general = &mut state.voice_rooms[0].members;
+    let from = general.iter().position(|member| member.user == ICE_TROLL);
+    let member = general.remove(from.expect("in the first room"));
+    state.voice_rooms[1].members.push(member);
+    state.moves.under_way.clear();
+    let mut movable = state.moves.movable.iter_mut();
+    let movable = movable.find(|one| one.user == ICE_TROLL).expect("movable");
+    movable.rooms = vec![ROOM_LATE_NIGHT];
+    shell.model.apply(state);
+    shell.pass();
+    assert!(!shell.has_class(BUTTON, "inert"));
+    assert_eq!(shell.focused().as_deref(), Some(BUTTON));
+    shell.key("Enter");
+    assert_eq!(listed(&shell), Some(ListField::MoveTo));
 }
 
 #[test]

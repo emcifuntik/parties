@@ -4,6 +4,7 @@
 use parties_proto::v2;
 
 use super::PageKind;
+use crate::live::view::MoveNumber;
 use crate::model::RoleId;
 
 /// What a request returned.
@@ -48,6 +49,7 @@ pub enum Then {
     KeepNickname(Option<String>),
     /// The save is over ([`Saves`](crate::live::view::Saves)).
     Saved(SettingsSave),
-    /// The move of this member to another voice room was answered.
-    Moved(u64),
+    /// The move of a member to another voice room was answered
+    /// ([`MovingMembers`](crate::live::view::MovingMembers)).
+    Moved { user: u64, number: MoveNumber },
 }

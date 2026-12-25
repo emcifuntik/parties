@@ -6,12 +6,12 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{MouseButton, MouseEvent, PointerKind},
+        events::{MouseButton, MouseEvent, PointerKind, ScrollEvent},
     },
     components::{Button, Column, Row, Stack},
     core::ElementRef,
     layout::{Alignment, layout_kind::Justify},
-    node::{CursorIcon, Element, Style},
+    node::{CursorIcon, Element, padding::Padding},
 };
 
 use super::{
@@ -57,23 +57,23 @@ const AVATAR: f32 = 20.0;
 pub(super) fn holds(row: Button, model: &ShellModel, (user, name, face): Whom<'_>) -> Button {
     let pressed = model.clone();
     let (name, face) = (name.to_owned(), face.clone());
-    row.interaction_group(true)
-        .on_mouse_down(move |event: MouseEvent| {
-            if event.button != MouseButton::Left {
-                pressed.hold_not_begun();
-            } else if event.pointer_kind == PointerKind::Mouse
-                && pressed.hold_pressed((user, &name, &face), (event.x, event.y))
-            {
-                event.prevent_default();
-            }
-        })
+    row.on_mouse_down(move |event: MouseEvent| {
+        pressed.hold_new_press();
+        if event.button == MouseButton::Left
+            && event.pointer_kind == PointerKind::Mouse
+            && pressed.hold_pressed((user, &name, &face), (event.x, event.y))
+        {
+            event.prevent_default();
+        }
+    })
 }
 
 /// Lies over everything while somebody is held, so that nothing under it
 /// hears of the pointer. The right button ends the hold and does nothing
-/// else.
+/// else, and the wheel scrolls the rooms wherever the pointer is.
 fn takes_pointer(model: &ShellModel) -> Stack {
     let (moved, let_go, pressed) = (model.clone(), model.clone(), model.clone());
+    let turned = model.clone();
     Stack::new()
         .absolute(0.0, 0.0, FILL, FILL)
         .cursor(CursorIcon::Default)
@@ -93,20 +93,41 @@ fn takes_pointer(model: &ShellModel) -> Stack {
                 pressed.end_hold();
             }
         })
+        .on_wheel(move |event: ScrollEvent| {
+            event.prevent_default();
+            turned.hold_scrolled(-event.delta_y);
+        })
 }
 
 /// A member as their row draws them.
 pub(super) type Whom<'a> = (UserId, &'a str, &'a Avatar);
 
+/// Where in a row its grip stands.
+pub(super) enum GripAt {
+    /// So far from the left edge.
+    Left(f32),
+    /// So far from the right edge.
+    Right(f32),
+}
+
 /// The sign that the row it is in can be held: there while the pointer is on
-/// the row.
-pub(super) fn grip(tokens: &Tokens) -> Row {
+/// the row. It lies over the whole of it and so has the hover of the row.
+/// What the toolkit lights by the hover of a group stays dark in a panel:
+/// the grid of [`super::surface::glass`] takes no pointer, and the toolkit
+/// looks for groups no deeper than that.
+pub(super) fn grip(tokens: &Tokens, at: GripAt) -> Row {
+    let (justify, padding) = match at {
+        GripAt::Left(inset) => (Justify::Start, Padding::new().left(inset)),
+        GripAt::Right(inset) => (Justify::End, Padding::new().right(inset)),
+    };
     Row::new()
         .class("grip")
-        .size(GRIP, GRIP)
-        .pointer_events_none()
+        .absolute(0.0, 0.0, FILL, FILL)
+        .padding_custom(padding)
+        .justify(justify)
+        .align_items(Alignment::Center)
         .opacity(0.0)
-        .within_hovered_style(Style::new().opacity(1.0))
+        .hovered(|style| style.opacity(1.0))
         .transition(dim())
         .child(icon(Icon::Drag, GRIP, tokens.text_muted))
 }
@@ -115,6 +136,7 @@ pub(super) fn grip(tokens: &Tokens) -> Row {
 /// reaches out of the picture and is not cut.
 pub(super) fn dimmed(contents: Row, held: bool) -> Row {
     contents
+        .class(if held { "dim" } else { "whole" })
         .overflow_visible()
         .opacity(if held { DIM } else { 1.0 })
         .transition(dim())

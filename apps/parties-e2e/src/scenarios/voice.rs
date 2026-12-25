@@ -9,7 +9,7 @@ use crate::screen::{self, Screen};
 use crate::tree::{Layout, Rect};
 use crate::world::World;
 
-use super::{calm, members, open_party};
+use super::{calm, members, open_chat, open_party};
 
 /// The user id of the client's own member.
 pub fn user_of(client: &Client) -> Res<u64> {
@@ -238,6 +238,28 @@ fn rename(world: &World, a: &Client) -> Res<()> {
     Ok(())
 }
 
+/// The right button on a row of the members panel opens the card of the
+/// member, as it does from the row under a room.
+fn card_from_the_members_panel(world: &World, a: &Client, user: u64) -> Res<()> {
+    open_chat(a)?;
+    let row = a.reach(&format!("member-{user}"))?;
+    let (x, y) = row.rect.center();
+    a.right_click_at(x, y)?;
+    let opened = a.wait_id("profile-card").is_ok();
+    world.report.add(
+        "the right button on a member in the members panel opens their card",
+        if opened { Outcome::Pass } else { Outcome::Fail },
+        "",
+        None,
+        &a.shot_or_none("profile-card-from-the-members-panel"),
+    );
+    if opened {
+        a.escape()?;
+        a.wait_gone("profile-card")?;
+    }
+    Ok(())
+}
+
 pub fn voice(world: &mut World) -> Res<()> {
     let (a, b) = members(world)?;
     leave_room(&a)?;
@@ -390,6 +412,8 @@ pub fn voice(world: &mut World) -> Res<()> {
         );
     }
 
+    card_from_the_members_panel(world, &a, b_user)?;
+    join_room(&a)?;
     rename(world, &a)?;
 
     // What stands at the right edge of the header of a room stays there.

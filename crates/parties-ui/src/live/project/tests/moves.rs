@@ -145,6 +145,86 @@ fn a_full_room_takes_a_moved_member_and_not_the_user_themself() {
     assert!(moves.movable(UserId(ME)).unwrap().is_self);
 }
 
+/// Jonas with a session in the Lobby and one on the Stage.
+fn with_two_sessions(sources: &mut Sources) {
+    data(sources).voice_states = table(
+        vec![
+            voice_state(MY_SESSION, ME, LOBBY),
+            voice_state(80, JONAS, LOBBY),
+            voice_state(81, JONAS, STAGE),
+        ],
+        |state| state.session_id,
+    );
+}
+
+/// The user moves nobody in `room`.
+fn keeps_members_in(sources: &mut Sources, room: u64) {
+    let channels = &data(sources).channels;
+    let mut channels: Vec<v2::Channel> = channels.values().map(|row| (**row).clone()).collect();
+    let quiet = channels.iter_mut().find(|channel| channel.id == room);
+    let deny = overwrite(MODERATOR, Permissions::EMPTY, Permissions::MOVE_MEMBERS);
+    quiet.expect("the room").overwrites = vec![deny];
+    data(sources).channels = table(channels, |channel| channel.id);
+}
+
+#[test]
+fn whoever_is_in_two_rooms_is_taken_out_of_both_or_not_at_all() {
+    let mut sources = party(Permissions::MOVE_MEMBERS);
+    with_two_sessions(&mut sources);
+    // Each of the two rooms takes the session that is in the other.
+    let refused = Err(MoveRefusal::MemberMayNotEnter);
+    assert_eq!(for_jonas(&sources), Some([Ok(()), Ok(()), refused]));
+    let moves = moves(&sources);
+    let rooms = &moves.movable(UserId(JONAS)).unwrap().rooms;
+    assert_eq!(*rooms, [RoomId(LOBBY), RoomId(STAGE)]);
+
+    for room in [LOBBY, STAGE] {
+        let mut sources = party(Permissions::MOVE_MEMBERS);
+        with_two_sessions(&mut sources);
+        keeps_members_in(&mut sources, room);
+        assert_eq!(for_jonas(&sources), None, "he is in {room} too");
+    }
+}
+
+/// What a role gives that the session does not mirror is not known: the
+/// party is asked, and says so.
+#[test]
+fn a_member_of_an_unknown_role_is_taken_by_every_room() {
+    let mut sources = party(Permissions::MOVE_MEMBERS);
+    let party = data(&mut sources);
+    let mut mila = member(ME, "Mila");
+    mila.role_ids = vec![MODERATOR];
+    let mut jonas = member(JONAS, "Jonas");
+    jonas.role_ids = vec![999];
+    party.members = table(vec![mila, jonas], |member| member.user_id);
+    let there = Err(MoveRefusal::AlreadyThere);
+    assert_eq!(for_jonas(&sources), Some([there, Ok(()), Ok(())]));
+}
+
+/// The party gives the user the seat their other device has.
+#[test]
+fn a_room_that_is_full_with_the_user_themself_takes_them() {
+    let taken = |on_the_stage: &[u64]| {
+        let mut sources = party(Permissions::EMPTY);
+        let party = data(&mut sources);
+        let mut stage = channel(STAGE, ChannelKind::Voice, "Stage");
+        stage.user_limit = u32::try_from(on_the_stage.len()).unwrap();
+        party.channels = table(
+            vec![channel(LOBBY, ChannelKind::Voice, "Lobby"), stage],
+            |channel| channel.id,
+        );
+        let mut states = vec![voice_state(MY_SESSION, ME, LOBBY)];
+        let there = (90..).zip(on_the_stage);
+        states.extend(there.map(|(session, user)| voice_state(session, *user, STAGE)));
+        party.voice_states = table(states, |state| state.session_id);
+        let moves = moves(&sources);
+        moves.movable(UserId(ME)).unwrap().taken_by(RoomId(STAGE))
+    };
+    assert_eq!(taken(&[JONAS]), Err(MoveRefusal::Full));
+    assert_eq!(taken(&[ME]), Ok(()));
+    assert_eq!(taken(&[JONAS, ME]), Ok(()));
+}
+
 #[test]
 fn the_list_of_a_card_holds_the_rooms_that_take_the_member_and_no_other() {
     let sources = party(Permissions::MOVE_MEMBERS);

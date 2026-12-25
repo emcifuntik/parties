@@ -19,7 +19,7 @@ use super::{
     card_place::OpensCard,
     control::{Said, control, stop},
     icon::{Icon, icon},
-    member_hold::{GRIP, dimmed, grip, holds},
+    member_hold::{GripAt, dimmed, grip, holds},
     on_enter,
     surface::{FILL, surfaced},
 };
@@ -33,7 +33,7 @@ use crate::{
         tokens::RADIUS_CONTROL,
         typography::{fixed, text, text_input},
     },
-    view_model::{CardSide, OwnName, ShellModel},
+    view_model::{CardSide, OwnName, RoomLook, ShellModel},
 };
 
 /// Height of a member row under a room.
@@ -170,16 +170,6 @@ pub(super) fn rename_row(
         )
 }
 
-/// The place of a member under a room.
-macro_rules! member_place {
-    ($row:expr) => {
-        $row.width(FILL)
-            .height(MEMBER_ROW)
-            .padding_custom(Padding::new().right(8.0).left(32.0))
-            .align_items(Alignment::Center)
-    };
-}
-
 /// The row of a member under a room. A click on somebody else's opens
 /// their card, and the right button does on every row; the left button
 /// holds whom the user may take to another room ([`super::member_hold`]).
@@ -200,6 +190,8 @@ pub(super) fn room_member(
     let id = format!("room-{}-member-{}", room.id.0, member.user.0);
     let hover = tokens.row_hover.fill;
     let held = model.looks_held(member.user);
+    // The block of the room they are taken from is dim as a whole.
+    let dim_block = model.room_look(room.id) == RoomLook::Refuses;
     let row = if is_self {
         // A double click on one's own name renames oneself in this party,
         // and so do Enter and F2.
@@ -211,7 +203,9 @@ pub(super) fn room_member(
         control(tokens).id(id.as_str())
     };
     let row = holds(
-        member_place!(row),
+        row.width(FILL)
+            .height(MEMBER_ROW)
+            .align_items(Alignment::Center),
         model,
         (member.user, &member.name, &member.avatar),
     );
@@ -228,6 +222,8 @@ pub(super) fn room_member(
     let mut contents = Row::new()
         .width(FILL)
         .height(FILL)
+        // The grip stands in the indent on the left.
+        .padding_custom(Padding::new().right(8.0).left(32.0))
         .spacing(8.0)
         .align_items(Alignment::Center)
         .child(avatar(
@@ -259,11 +255,9 @@ pub(super) fn room_member(
     let mut row = row
         .expanded(card_open)
         .corner_radius(RADIUS_CONTROL)
-        .child(dimmed(contents, held));
+        .child(dimmed(contents, held && !dim_block));
     if !held && model.can_hold(member.user) {
-        // In the empty indent before the picture.
-        let top = (MEMBER_ROW - GRIP) / 2.0;
-        row = row.child(grip(tokens).absolute(11.0, top, GRIP, GRIP));
+        row = row.child(grip(tokens, GripAt::Left(11.0)));
     }
     // The member whose card is open stays lit.
     if card_open && !held {
@@ -291,6 +285,9 @@ pub(super) fn renames(row: Button, model: &ShellModel, name: OwnName) -> Button 
         }
     })
     .on_dblclick(move |event: MouseEvent| {
+        if twice.press_after_hold() {
+            return;
+        }
         // The button is still down: it holds nobody.
         twice.hold_not_begun();
         twice.note_rename(None);

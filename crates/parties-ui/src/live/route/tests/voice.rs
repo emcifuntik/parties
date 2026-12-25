@@ -181,12 +181,50 @@ fn a_refusal_of_the_party_ends_the_move_and_says_why() {
 #[test]
 fn a_lost_connection_ends_the_move() {
     let mut sources = with_jonas_in(&[LOBBY]);
+    let effects = |view: &mut ViewState, sources: &Sources| admin(view, sources, to(STAGE));
     let mut view = on_party();
-    admin(&mut view, &sources, to(STAGE));
+    let first = effects(&mut view, &sources);
     data(&mut sources).connection = ConnectionState::Disconnected(DisconnectReason::Flapping);
     moves_upkeep(&mut view, &sources, NOW);
+    let lost = || Err(RequestError::Disconnected);
+    answer(&mut view, &sources, request(&first), lost());
+    assert!(view.toasts.is_empty(), "the banner says it");
     data(&mut sources).connection = ConnectionState::Connected;
     assert!(under_way(&view, &sources).is_empty());
+
+    // The answer may also come before the window hears of the connection.
+    let second = effects(&mut view, &sources);
+    answer(&mut view, &sources, request(&second), lost());
+    assert!(under_way(&view, &sources).is_empty());
+    assert!(view.toasts.is_empty());
+}
+
+/// The first move was seen to be over, by Jonas himself, before it was
+/// answered.
+#[test]
+fn a_late_answer_settles_the_move_it_answers_and_no_other() {
+    let denied = RequestError::FailedPrecondition {
+        message: String::new(),
+    };
+    for late in [Ok(Answer::Done), Err(denied)] {
+        let mut view = on_party();
+        let first = admin(&mut view, &with_jonas_in(&[LOBBY]), to(STAGE));
+        let now = with_jonas_in(&[STAGE]);
+        moves_upkeep(&mut view, &now, NOW);
+        let second = admin(&mut view, &now, to(LOBBY));
+        answer(&mut view, &now, request(&first), late);
+        let long = NOW + 60_000;
+        settle(&mut view, &now, Outcome::Tick, long);
+        let on_the_way = under_way(&view, &now);
+        assert_eq!(on_the_way.len(), 1, "the second waits for its answer");
+        assert_eq!(on_the_way[0].to, RoomId(LOBBY));
+        assert!(view.toasts.is_empty(), "and nothing is said of it");
+
+        let failed = Err(RequestError::TimedOut);
+        answer(&mut view, &now, request(&second), failed);
+        assert!(under_way(&view, &now).is_empty());
+        assert_eq!(view.toasts.len(), 1);
+    }
 }
 
 #[test]

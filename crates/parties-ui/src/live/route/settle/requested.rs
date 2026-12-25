@@ -6,7 +6,6 @@ use parties_proto::v2::ChannelKind;
 use super::super::admin::move_refused;
 use super::{edited_role, first_page, new_code};
 use crate::live::effect::{Answer, Effect, PageKind, Then};
-use crate::live::project::rooms_of;
 use crate::live::source::Sources;
 use crate::live::text;
 use crate::live::view::ViewState;
@@ -28,9 +27,9 @@ pub(super) fn requested(
             Ok(Answer::Saved(revision)) => view.admin.saves.taken(party, save, revision),
             _ => view.admin.saves.failed(party, save),
         },
-        Then::Moved(user) => match result {
-            Ok(_) => view.moving.taken(party, user, now_ms),
-            Err(_) => view.moving.failed(party, user),
+        Then::Moved { number, .. } => match result {
+            Ok(_) => view.moving.taken(number, now_ms),
+            Err(_) => view.moving.failed(number),
         },
         _ => {}
     }
@@ -50,14 +49,14 @@ pub(super) fn requested(
         }
         Err(error) => {
             let said = match then {
-                Then::Moved(user) => {
-                    let session = sources.session_of(party);
-                    let rooms = session.map(|session| rooms_of(&session.data, user));
-                    move_refused(failed, &error, rooms.is_some_and(|rooms| !rooms.is_empty()))
+                Then::Moved { user, .. } => {
+                    move_refused(view, sources, (party, user), failed, &error)
                 }
-                _ => text::refused(failed, &error),
+                _ => Some(text::refused(failed, &error)),
             };
-            view.failed(said, now_ms);
+            if let Some(said) = said {
+                view.failed(said, now_ms);
+            }
             Vec::new()
         }
     }

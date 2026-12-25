@@ -1,12 +1,13 @@
 //! The rule a client asks before it moves somebody
 //! (`parties_perm::check_move_from`, `parties_perm::check_move_into`) and
 //! the server's own answer are the same, for every pair of members and
-//! every pair of voice channels of a party that has one of each kind
+//! every pair of voice channels of a party that has one of each kind, with
+//! one session in voice and with two
 //! (`docs/architecture/05-permissions-and-roles.md` section 7.2).
 
 mod common;
 
-use common::{Client, Harness, code, viewable};
+use common::{Client, Harness, Login, code, viewable};
 use parties_perm::{
     ChannelId, MemberView, MoveRefusal, Mover, Permissions, Role, Seats, ServerView, UserId,
     check_move_from, check_move_into,
@@ -66,8 +67,13 @@ impl Ranks {
             .unwrap_or(Permissions::EMPTY)
     }
 
-    /// Whether the rule lets `actor` take `target` out of `from`.
-    fn may_take(&self, actor: UserId, target: UserId, from: ChannelId) -> bool {
+    fn may_enter(&self, user: UserId, channel: ChannelId) -> bool {
+        self.held(user, channel).contains(parties_perm::ENTER_VOICE)
+    }
+
+    /// Whether the rule lets `actor` take `target` out of all the channels
+    /// `from`.
+    fn may_take(&self, actor: UserId, target: UserId, from: &[ChannelId]) -> bool {
         let durable = self.h.durable();
         let roles = |user| -> Vec<&Role> {
             let held = durable.members[&user].roles.iter();
@@ -78,13 +84,52 @@ impl Ranks {
             durable.owner.expect("an owner"),
             &durable.everyone().expect("@everyone").role,
         );
+        let held = from.iter().map(|channel| self.held(actor, *channel));
         check_move_from(
-            self.held(actor, from),
+            held.reduce(|all, here| all & here).expect("a channel"),
             &MemberView::new(actor, &own),
             &MemberView::new(target, &theirs),
             &server,
         )
         .is_ok()
+    }
+
+    /// Has `actor` move the member whose `sessions` are in voice, each in
+    /// its channel, to `to`: the server does what the rule says, for every
+    /// one of the sessions. Returns whether it moved them.
+    fn agrees(
+        &mut self,
+        actor: Client,
+        sessions: &[(Client, ChannelId)],
+        to: ChannelId,
+        case: &str,
+    ) -> bool {
+        for (session, from) in sessions {
+            self.h.join_voice(*session, *from);
+        }
+        let target = sessions[0].0.user;
+        let from: Vec<ChannelId> = sessions.iter().map(|(_, from)| *from).collect();
+        let into = check_move_into(
+            from.iter().all(|from| *from == to),
+            self.held(actor.user, to),
+            Mover::Member(self.held(target, to)),
+        );
+        let takes = self.may_take(actor.user, target, &from)
+            && matches!(into, Ok(()) | Err(MoveRefusal::AlreadyThere));
+        let answer = self.h.request(
+            actor,
+            Body::MoveMember(v2::MoveMember {
+                user_id: target.0,
+                channel_id: to.0,
+                session_id: 0,
+            }),
+        );
+        assert_eq!(code(&answer) == StatusCode::Ok, takes, "{case}");
+        for (session, from) in sessions {
+            let now = self.h.world.session_voice_channel(session.session);
+            assert_eq!(now, Some(if takes { to } else { *from }), "{case}");
+        }
+        takes
     }
 }
 
@@ -95,37 +140,60 @@ fn the_rule_of_a_move_and_the_servers_gate_agree_everywhere() {
     let (mut moved, mut refused) = (0, 0);
     for (target_name, target) in &members {
         for (from_name, from) in &rooms {
-            if party
-                .held(target.user, *from)
-                .contains(parties_perm::ENTER_VOICE)
-            {
+            if !party.may_enter(target.user, *from) {
+                continue;
+            }
+            for (actor_name, actor) in &members {
+                if actor.user == target.user {
+                    continue;
+                }
+                for (to_name, to) in &rooms {
+                    let case = format!("{actor_name}: {target_name}, {from_name} to {to_name}");
+                    if party.agrees(*actor, &[(*target, *from)], *to, &case) {
+                        moved += 1;
+                    } else {
+                        refused += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        moved > 20 && refused > 20,
+        "{moved} moved, {refused} refused"
+    );
+    party.h.check();
+}
+
+/// With a session in each of two channels the actor moves both or none: also
+/// to one of the two, where one of the sessions is already.
+#[test]
+fn the_rule_and_the_gate_agree_about_a_member_with_two_sessions() {
+    let mut party = ranks();
+    let (members, rooms) = (party.members.clone(), party.rooms.clone());
+    let (mut moved, mut refused, mut to_one_of_them) = (0, 0, 0);
+    for (target_name, target) in &members {
+        let login = Login::named(target_name);
+        let second = party.h.login(target.seed, &login).expect("another device");
+        assert_eq!(second.user, target.user);
+        for (index, (first_name, first)) in rooms.iter().enumerate() {
+            for (other_name, other) in &rooms[index + 1..] {
+                let enters = |room| party.may_enter(target.user, room);
+                if !enters(*first) || !enters(*other) {
+                    continue;
+                }
                 for (actor_name, actor) in &members {
                     if actor.user == target.user {
                         continue;
                     }
                     for (to_name, to) in &rooms {
-                        party.h.join_voice(*target, *from);
-                        let into = check_move_into(
-                            from == to,
-                            party.held(actor.user, *to),
-                            Mover::Member(party.held(target.user, *to)),
+                        let sessions = [(*target, *first), (second, *other)];
+                        let case = format!(
+                            "{actor_name}: {target_name}, {first_name} and {other_name} to {to_name}"
                         );
-                        let takes = party.may_take(actor.user, target.user, *from)
-                            && matches!(into, Ok(()) | Err(MoveRefusal::AlreadyThere));
-                        let answer = party.h.request(
-                            *actor,
-                            Body::MoveMember(v2::MoveMember {
-                                user_id: target.user.0,
-                                channel_id: to.0,
-                                session_id: 0,
-                            }),
-                        );
-                        let case = format!("{actor_name}: {target_name}, {from_name} to {to_name}");
-                        assert_eq!(code(&answer) == StatusCode::Ok, takes, "{case}");
-                        let now = party.h.world.session_voice_channel(target.session);
-                        assert_eq!(now, Some(if takes { *to } else { *from }), "{case}");
-                        if takes {
+                        if party.agrees(*actor, &sessions, *to, &case) {
                             moved += 1;
+                            to_one_of_them += usize::from(to == first || to == other);
                         } else {
                             refused += 1;
                         }
@@ -135,8 +203,8 @@ fn the_rule_of_a_move_and_the_servers_gate_agree_everywhere() {
         }
     }
     assert!(
-        moved > 20 && refused > 20,
-        "{moved} moved, {refused} refused"
+        moved > 20 && refused > 20 && to_one_of_them > 10,
+        "{moved} moved, {to_one_of_them} of them to one of the two, {refused} refused"
     );
     party.h.check();
 }

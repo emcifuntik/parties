@@ -3,6 +3,10 @@
 //! person has.
 
 mod common;
+#[path = "move_members/looks.rs"]
+mod looks;
+#[path = "move_members/presses.rs"]
+mod presses;
 #[path = "move_members/window.rs"]
 mod window;
 
@@ -11,7 +15,7 @@ use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
     fixtures::{self, Pictures, ROOM_GENERAL, ROOM_LATE_NIGHT, ROOM_QUIET_FOCUS},
-    model::{MoveRefusal, MoveUnderWay, ShellState},
+    model::{MoveRefusal, MoveUnderWay, PartyId, PartySettingsPage, ShellState, View},
     theme::metrics::{WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH},
 };
 use window::*;
@@ -199,27 +203,12 @@ fn whoever_cannot_be_moved_is_not_held() {
     }
 }
 
-#[test]
-fn the_row_says_that_it_can_be_held_and_looks_held_in_both_panels() {
-    let mut window = Window::new();
-    // Seven people in the rooms, each with a row in both panels.
-    assert_eq!(window.classed("grip"), 14);
-    let before: Vec<_> = ROWS.map(|row| window.shell.bounds(row)).into();
-    window.takes(ON_THE_RIGHT);
-    for row in ROWS {
-        assert!(window.shell.has_class(row, "held"), "{row}");
-    }
-    assert_eq!(window.classed("grip"), 12);
-    let held: Vec<_> = ROWS.map(|row| window.shell.bounds(row)).into();
-    assert_eq!(before, held, "no row changes its place under the pointer");
-}
-
 /// Each way a hold ends without a move: nothing that comes after it, until
 /// the button is up, does anything.
 #[test]
 fn a_hold_that_ended_moves_nobody() {
     type Ends = fn(&mut Window);
-    let ends: [(&str, Ends); 7] = [
+    let ends: [(&str, Ends); 12] = [
         ("Escape", |window| window.shell.key("Escape")),
         ("the right button", |window| {
             let (x, y) = window.middle("room-2");
@@ -267,18 +256,39 @@ fn a_hold_that_ended_moves_nobody() {
         ("the connection is lost", |window| {
             window.changes(|state| state.moves = Default::default());
         }),
+        ("the settings of the party", |window| {
+            let settings = Command::ShowPartySettings(PartySettingsPage::Overview);
+            window.shell.model.dispatch(settings);
+            window.shell.pass();
+        }),
+        ("Home", |window| window.shows(View::Home)),
+        ("Settings", |window| window.shows(View::Settings)),
+        ("another party", |window| {
+            window.shows(View::Party(PartyId(2)));
+        }),
+        ("the way back", |window| {
+            let (x, y) = window.middle("room-2");
+            window.shell.tree.mouse_down(x, y, MouseButton::Back);
+            window.shell.tree.mouse_up(x, y, MouseButton::Back);
+            window.shell.pass();
+            assert_eq!(window.shell.model.snapshot().switcher.view, View::Home);
+        }),
     ];
     for (how, end) in ends {
         for row in ROWS {
-            let mut window = Window::new();
+            let mut window = Window::come_from_home();
+            let elsewhere = window.middle("room-3");
             window.takes(row);
             window.goes_over("room-2");
             assert!(window.holds() && window.shell.exists("room-2-takes"));
             end(&mut window);
             assert!(!window.holds(), "{how}");
-            window.goes_over("room-3");
+            window.goes_to(elsewhere);
             assert!(!window.holds(), "{how}: the button is still down");
-            window.lets_go_over("room-3");
+            window.asked();
+            let (x, y) = elsewhere;
+            window.shell.tree.mouse_up(x, y, MouseButton::Left);
+            window.shell.pass();
             assert_eq!(window.asked(), [], "{how} from {row}");
             let state = window.shell.model.snapshot();
             assert_eq!(state.channel_menu, None, "{how}");

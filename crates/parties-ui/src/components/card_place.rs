@@ -7,7 +7,7 @@
 //! the card beside it, wholly inside the window.
 
 use lurq::{
-    app::events::{KeyboardEvent, MouseButton, MouseEvent},
+    app::events::{KeyboardEvent, MouseButton, MouseEvent, PointerKind},
     components::{Button, Column, Row},
     core::ElementRef,
 };
@@ -48,9 +48,10 @@ pub(crate) trait OpensCard: Sized {
     /// closes it again.
     fn toggles_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
 
-    /// The same for a row whose left button is for something else: of the
-    /// keyboard Enter and Space open the card and close it, as a click would.
-    fn toggles_card_by_key(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
+    /// The same for a row on which the left button of a mouse is for
+    /// something else: the tap of a finger opens the card and closes it, and
+    /// so do Enter and Space.
+    fn toggles_card_without_mouse(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
 }
 
 macro_rules! opens_card {
@@ -99,16 +100,23 @@ macro_rules! opens_card {
                 .opens_card(model, user, side)
             }
 
-            fn toggles_card_by_key(
+            fn toggles_card_without_mouse(
                 self,
                 model: &ShellModel,
                 user: UserId,
                 side: CardSide,
             ) -> Self {
+                let pressed = model.clone();
                 let toggle = model.command(Command::ToggleProfileCard(user));
                 self.on_click(move |event: MouseEvent| {
-                    if event.from_keyboard {
+                    if event.from_keyboard || event.pointer_kind != PointerKind::Mouse {
                         toggle(event);
+                    }
+                })
+                .on_mouse_down(move |event: MouseEvent| {
+                    if event.button == MouseButton::Left && event.pointer_kind != PointerKind::Mouse
+                    {
+                        pressed.note_card_toggle(user);
                     }
                 })
                 .opens_card(model, user, side)

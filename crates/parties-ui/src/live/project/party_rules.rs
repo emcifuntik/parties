@@ -18,6 +18,8 @@ pub(super) struct PartyRules<'a> {
     data: &'a PartyData,
     everyone: Role,
     roles: BTreeMap<u64, Role>,
+    /// Who was granted to speak, and where.
+    speak_grants: BTreeMap<u64, ChannelId>,
     now: Timestamp,
 }
 
@@ -68,10 +70,18 @@ impl<'a> PartyRules<'a> {
             permissions: Permissions::EMPTY,
             limits: RoleLimits::NONE,
         });
+        let mut speak_grants = BTreeMap::new();
+        for state in data.voice_states.values() {
+            if state.speak_granted {
+                let room = ChannelId(state.channel_id);
+                speak_grants.entry(state.user_id).or_insert(room);
+            }
+        }
         Self {
             data,
             everyone,
             roles,
+            speak_grants,
             now: Timestamp(u64::try_from(now_ms).unwrap_or(0)),
         }
     }
@@ -100,12 +110,7 @@ impl<'a> PartyRules<'a> {
             joined_at: Timestamp(member.joined_at_ms),
             timeout_until: (member.timeout_until_ms != 0)
                 .then_some(Timestamp(member.timeout_until_ms)),
-            speak_grant: self
-                .data
-                .voice_states
-                .values()
-                .find(|state| state.user_id == member.user_id && state.speak_granted)
-                .map(|state| ChannelId(state.channel_id)),
+            speak_grant: self.speak_grants.get(&member.user_id).copied(),
         }
     }
 

@@ -2122,10 +2122,9 @@ opens with the right button from every place the window draws one: a row
 under a voice room, a row of the members panel, a tile of the room or of the
 strip under a watched stream. On the rows of others under a room the left
 button opens it as well; on the user's own row there that one renames. In the
-members panel of the desktop window the left button only holds a member (see
-"Moving a member"): which presses open the card is said by the caller
-(`card_place::toggles_card`, `toggles_card_by_key`), so a phone opens it with
-a tap. Enter and the menu key open it on the rows of both panels, and the menu
+members panel the left button of a mouse only holds a member (see "Moving a
+member"), and the tap of a finger opens the card as it does in the left panel
+(`card_place::toggles_card`, `toggles_card_without_mouse`). Enter and the menu key open it on the rows of both panels, and the menu
 key on the tile of a stream in the strip. The tiles of people are no stops of the
 keyboard: whoever has a tile has a row under the room in the left panel,
 which is the way to their card without the mouse. The card
@@ -2203,20 +2202,30 @@ keyboard and sends the same command.
   that nothing under it does. `view_model::holding` has the state. Escape,
   the right button, a window that loses the keyboard, a pointer that leaves
   the view (nobody would hear that the button went up), a member who leaves,
-  goes to another room or can no longer be moved, and a lost connection end
-  the hold, and what the pointer does until the button is up does nothing.
+  goes to another room or can no longer be moved, a lost connection and a
+  window that goes to another view, to another party or to the settings of
+  this one end the hold, and what the pointer does until the button is up does
+  nothing. A press that became a hold is neither a click nor the first press
+  of a double click.
 - **Where the pointer is** is heard by the layer that follows it alone
   (`components::member_hold`); a room is told only when its own look changes.
   Within 24 px of its upper and lower edge the list scrolls by itself, faster
   the nearer the edge, and what is under the pointer is asked anew with each
-  frame.
+  frame. The wheel scrolls that list too, wherever the pointer is.
+- **The grip** lies over the whole row, clear until the pointer is on it. It
+  has a hover of its own: what lurq lights by the hover of a group
+  (`within_hovered_style`) stays dark inside a glass panel, whose grid takes no
+  pointer (`surface::glass`), for lurq 0.85 looks for groups no deeper than an
+  element that is not hovered.
 - **The window waits for the party.** The row stays where it is and looks
   held until the server says that the member is in the other room; after
   300 ms the room says "Moving". A refusal is a notice with its reason, a
   room that is known to refuse gives the notice without asking the party. A
   move that finds no place in the queue of the driver is over at once
-  (`ViewState::not_asked`). At most `MAX_MOVING_MEMBERS` are on the way at
-  once.
+  (`ViewState::not_asked`). Each move has a number, so that an answer that
+  comes late settles the move it answers and not the next one of that member.
+  A connection that is lost meanwhile gives no notice: its banner says it. At
+  most `MAX_MOVING_MEMBERS` are on the way at once.
 - **Who is moved** hears and sees the new room as if they had gone there: the
   microphone, the streams they watch and the middle of the window follow the
   session, "Share your screen" and the camera menu close, and a short notice

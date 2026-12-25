@@ -65,14 +65,14 @@ pub(in crate::live::route) fn move_member(
         Some(Ok(())) | None => {}
     }
     let way = (rooms_of(&session.data, user), room);
-    match view.moving.begin(party, user, way, now_ms) {
-        Ok(()) => {}
+    let number = match view.moving.begin(party, user, way, now_ms) {
+        Ok(number) => number,
         Err(NotBegun::UnderWay) => return Vec::new(),
         Err(NotBegun::TooMany) => {
             view.failed(msg::too_busy(), now_ms);
             return Vec::new();
         }
-    }
+    };
     vec![ask(
         party,
         session,
@@ -83,7 +83,7 @@ pub(in crate::live::route) fn move_member(
             session_id: 0,
         }),
         failed,
-        Then::Moved(user),
+        Then::Moved { user, number },
     )]
 }
 
@@ -96,15 +96,23 @@ fn why_refused(refusal: MoveRefusal) -> &'static str {
     }
 }
 
-/// Why the party did not move a member. Its two refusals that are of a move
-/// alone have words of their own: which of them it was is told by whether
-/// the member still is in a voice room.
+/// Why the party did not move a member; `None` where another word says it:
+/// the banner of a connection that was lost, or a newer move of the member.
+/// Its two refusals that are of a move alone have words of their own: which
+/// of them it was is told by whether the member still is in a voice room.
 pub(in crate::live::route) fn move_refused(
+    view: &ViewState,
+    sources: &Sources,
+    (party, user): (u64, u64),
     failed: &str,
     error: &RequestError,
-    in_a_room: bool,
-) -> String {
-    match error {
+) -> Option<String> {
+    if *error == RequestError::Disconnected || view.moving.is_on_the_way(party, user) {
+        return None;
+    }
+    let session = sources.session_of(party);
+    let in_a_room = session.is_some_and(|session| !rooms_of(&session.data, user).is_empty());
+    Some(match error {
         RequestError::FailedPrecondition { .. } if in_a_room => {
             sentences(failed, msg::move_refused_they())
         }
@@ -115,7 +123,7 @@ pub(in crate::live::route) fn move_refused(
             sentences(failed, msg::move_refused_you())
         }
         error => text::refused(failed, error),
-    }
+    })
 }
 
 /// The moves the window has seen the end of are over, and the list of rooms

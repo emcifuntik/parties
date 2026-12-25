@@ -8,7 +8,7 @@ use parties_ui::{
     Command, ShellModel,
     commands::AdminCommand,
     fixtures::{self, FixtureCore, Pictures},
-    model::{MoveRefusal, RoomId, ShellState, UserId, VoiceRoom},
+    model::{InputMode, MoveRefusal, RoomId, ShellState, UserId, View, VoiceRoom},
 };
 
 use crate::common::Harness;
@@ -49,6 +49,24 @@ impl Window {
             shell: Harness::on_model(model, false),
             asked,
         }
+    }
+
+    /// The window that came to the party from Home, so that there is a way
+    /// back, and in the voice mode in which the side button is no shortcut.
+    pub fn come_from_home() -> Self {
+        let mut state = fixtures::glass_shell(&Pictures::none());
+        let party = state.switcher.view;
+        state.voice.input_mode = InputMode::VoiceActivity;
+        state.switcher.view = View::Home;
+        let mut window = Self::with(state);
+        window.shows(party);
+        window.asked();
+        window
+    }
+
+    pub fn shows(&mut self, view: View) {
+        self.shell.model.dispatch(Command::ShowView(view));
+        self.shell.pass();
     }
 
     /// What was asked for since the last time.

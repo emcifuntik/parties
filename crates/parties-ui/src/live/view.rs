@@ -35,7 +35,7 @@ pub use self::attaching::{Attaching, AttachingRows};
 pub use self::chat::{Drawer, KeptDraft};
 pub use self::chat_seen::{ChatSeen, Fetching};
 pub use self::handles::Handles;
-pub use self::moving::{MovingMembers, NotBegun};
+pub use self::moving::{MoveNumber, MovingMembers, NotBegun};
 pub use self::notices::TimedToast;
 pub use self::profile_draft::ProfileDraft;
 pub use self::saving::Saves;
