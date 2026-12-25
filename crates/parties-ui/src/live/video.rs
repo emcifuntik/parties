@@ -61,7 +61,7 @@
 //!   stream that stands still has it draw nothing. The main window is drawn
 //!   by the toolkit, which each new picture wakes: no component is rendered.
 //!   A stream in a window of its own is drawn because the picture there, one
-//!   small component, follows that count: lurq 0.85.0 draws a second window
+//!   small component, follows that count: lurq 0.88.0 draws a second window
 //!   for nothing else.
 //! - **A captured texture is not drawn.** The user's own preview of a
 //!   captured screen is a small copy the capture's device reads back for it
