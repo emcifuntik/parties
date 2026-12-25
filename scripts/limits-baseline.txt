@@ -207,11 +207,11 @@
 921 0 crates/parties-ui/src/components/room_stage.rs
 697 0 crates/parties-ui/src/components/settings.rs
 1006 0 crates/parties-ui/src/components/stream_view.rs
-1296 0 crates/parties-ui/src/fixtures/core.rs
+1293 0 crates/parties-ui/src/fixtures/core.rs
 885 0 crates/parties-ui/src/fixtures/core/admin.rs
-1217 3 crates/parties-ui/src/fixtures/mod.rs
+1211 3 crates/parties-ui/src/fixtures/mod.rs
 607 0 crates/parties-ui/src/fixtures/party_admin.rs
-4083 0 crates/parties-ui/src/live/driver.rs
+4045 0 crates/parties-ui/src/live/driver.rs
 782 0 crates/parties-ui/src/live/effect.rs
 711 0 crates/parties-ui/src/live/lists.rs
 1053 0 crates/parties-ui/src/live/mod.rs
@@ -235,7 +235,7 @@
 1640 0 crates/parties-ui/src/live/route/video.rs
 1080 0 crates/parties-ui/src/live/source.rs
 1119 0 crates/parties-ui/src/live/text.rs
-728 0 crates/parties-ui/src/live/view.rs
+685 0 crates/parties-ui/src/live/view.rs
 0 1 crates/parties-ui/src/mcp/frames.rs
 1045 0 crates/parties-ui/src/mcp/sheet.rs
 1112 0 crates/parties-ui/src/model/party_admin.rs

@@ -9,6 +9,16 @@ phone-tab-room = Room
 # Under the name of the user, in place of the room they are in. Tight: about
 # 30 letters.
 phone-trying-again = Connection lost, trying again
+# There as well, from the tap on a voice room until the user is in it, and over
+# the buttons of that room. Tight: about 30 letters.
+# $room (String) - the name of the voice room
+phone-going-in = Going into { $room }
+# The same for a room of another party than the one that is open.
+# $room (String) - the name of the voice room
+# $party (String) - the name of its party
+phone-going-in-party = Going into { $room } · { $party }
+# The same for a room whose name is not known.
+phone-going-in-room = Going into the room
 
 # In "Add a party", over the button "Join with a code".
 phone-add-party-hint = Ask somebody in the party for a join code. Each code works once.

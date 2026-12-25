@@ -23,7 +23,7 @@ use super::{
     over_picture::{CLOSEST, Edges, chip, fitted, over_button, part, sign_of},
     own_room::{OwnRoom, Watched, key_of},
     parts::Parts,
-    speaker::{Speaker, speaker},
+    speaker::{Speaker, speaker, unheard},
     stage::{SHAPE, watched_picture},
     voice_strip::felt,
 };
@@ -37,7 +37,7 @@ use crate::{
     },
     model::{InsetMargins, SelfState},
     msg,
-    theme::{Animated, TextRole, Tokens, typography::text},
+    theme::{Animated, Enter, Exit, TextRole, Tokens, typography::text},
     view_model::ShellModel,
 };
 
@@ -152,15 +152,20 @@ impl Component for Filled {
         // Heard of also while it is not shown, so that a name from before
         // does not come back with the parts.
         let speaks = own.as_ref().and_then(|own| self.speaker.follow(own));
-        if let Some(person) = speaks.filter(|_| shown) {
-            let room = (mic - GAP - edges.side, TARGET);
-            let name = speaker(&tokens, person);
-            all = all.child(
-                self.parts
-                    .over(&tokens, "speaker", (edges.side, low), room, name),
-            );
-        }
         let me = model.me();
+        let at = (edges.side, low);
+        let room = (mic - GAP - edges.side, TARGET);
+        if me.is_unheard() {
+            // It stays when the other parts go: nothing else says so here.
+            let said = part("unheard", at, room, unheard(&tokens))
+                .pointer_events_none()
+                .entering(tokens.motion, Enter::Fade)
+                .leaving(tokens.motion, Exit::Fade);
+            all = all.child(said);
+        } else if let Some(person) = speaks.filter(|_| shown) {
+            let name = speaker(&tokens, person);
+            all = all.child(self.parts.over(&tokens, "speaker", at, room, name));
+        }
         // Nobody should talk to a room that does not hear them.
         if shown || !Switched::Mic.is_on(&me) {
             let button = switch(ctx, &tokens, &model, &me, Switched::Mic);
@@ -260,10 +265,11 @@ fn switch(
     what: Switched,
 ) -> impl Into<Element> {
     let on = what.is_on(me);
-    let color = if on {
-        what.color(tokens)
-    } else {
-        tokens.danger_label
+    let color = match (what, on) {
+        (_, false) => tokens.danger_label,
+        // As on the page of the room: a lit one says that they are heard.
+        (Switched::Mic, true) if !me.is_unheard() => tokens.accent,
+        (Switched::Mic | Switched::Sound, true) => tokens.text,
     };
     let button: Button = over_button(tokens, color, what.icon(on))
         .id(match what {

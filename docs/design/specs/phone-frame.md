@@ -95,11 +95,11 @@ The second line, the first that holds:
 | When | Line | Colour |
 |---|---|---|
 | the connection is lost | `phone-trying-again` | `idle` |
-| `me.joining` (D10) | `phone-going-in`: "Going into General"; for a room of another party `phone-going-in-party`; `phone-going-in-room` when the state cannot say which | `text_muted` |
+| `me.going_into` (D10) | `phone-going-in`: "Going into General"; for a room of another party `phone-going-in-party`; `phone-going-in-room` when the state cannot say which | `text_muted` |
 | nobody hears the user, and they did not choose that (D12) | `voice-unheard` "Nobody hears you yet" | `idle` |
 | in a room | "In General" or, for a room of another party, "In General · Night Shift" | `text_muted` |
 
-`me.place()` has the last two. It says nothing of a join yet, and somebody who changes rooms would read the old one: `joining` comes before it.
+`me.place()` has the last two. It says nothing of a join yet, and somebody who changes rooms would read the old one: `going_into` comes before it.
 
 ### Stacked pages
 
@@ -187,7 +187,7 @@ the page:
 
 ### No room yet (A9)
 
-Root page of Room while `me.room` is none, nothing is being rejoined and the user is on no way into a room (`me.joining`). Head: "Room", under it the party's name. Then
+Root page of Room while `me.room` is none, nothing is being rejoined and the user is on no way into a room (`me.going_into`). Head: "Room", under it the party's name. Then
 "You are in no voice room" `HeadingLarge`, padding 28 20 0, "Tap a room to go in." `Body` `text_secondary`, padding 0 20
 20. A panel, padding 4: a room row for each `voice_rooms`, its number written out ("4 people", "Nobody yet"), hairline
 between rows. The panel is as high as its rows; when the page has less room, it scrolls. Who talks in a room of another
@@ -374,7 +374,7 @@ latter is what somebody who sees no colour needs most, so it must be words, neve
 |---|---|
 | 390 x 844 | as drawn |
 | 360 x 640, 430 x 932 | widths follow; content scrolls; no part gets lower, smaller or larger |
-| Lower than 480 (turned sideways), **not drawn** | `phone-bottom` is one Row, spacing 8, height 60: strip or controls flex 1, tabs flex 1; the head is 48. Panels keep to the middle, at most 640 wide |
+| Lower than 480 (turned sideways), **not drawn** | `phone-bottom` is one Row, spacing 8, height 60: strip or controls flex 1, tabs flex 1; the head is 48. **As built**: the strip has no picture there, and in a row narrower than 600 the strip or the controls take 1.25 to the 1 of the tabs, or "Nobody hears you yet" would end in an ellipsis. The tabs stay 55 wide at 640 x 360 with 47 at the sides. Panels keep to the middle, at most 640 wide |
 
 What gives way first, in this order: the space between parts, the pictures of a party row, the line under a title, then
 names by ellipsis. Buttons, badges and signs never.
@@ -466,5 +466,5 @@ What building it showed (lurq 0.85.0; read in the source, and seen in headless t
 4. **Text size of the system**: should the sizes follow it in version one? lurq has `set_text_scale`; the drawings were
    made at 1.0 only.
 5. **Sideways, apart from a stream and a picture**, was not drawn. The rule above is the smallest that works; a drawing may follow.
-6. **Which room is being gone into**: the state says only that a join is under way (`SelfState::joining`). The name in the strip and the page Room
-   need the room as well: `phone-room.md`, "Going into a room". Until it is there, `phone-going-in-room` is the line.
+6. **Which room is being gone into**: answered by `SelfState::going_into`. `phone-going-in-room` is the line for a room that was taken out of the party
+   on the way there.

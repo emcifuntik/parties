@@ -1,4 +1,5 @@
-//! Who speaks, over a stream that fills the phone.
+//! Who speaks, over a stream that fills the phone, or that nobody hears the
+//! user.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -16,13 +17,16 @@ use super::{
     frame::{GAP, TARGET},
     over_picture::chip,
     own_room::OwnRoom,
+    voice_notice::unheard_sign,
 };
 use crate::{
     components::{
         avatar::{AvatarLook, avatar},
+        control::{Role, Said},
         icon::{Icon, icon},
     },
     model::{RoomMember, UserId},
+    msg,
     theme::{TextRole, Tokens, typography::text},
 };
 
@@ -96,4 +100,18 @@ pub(super) fn speaker(tokens: &Tokens, person: &RoomMember) -> Row {
         .child(avatar(tokens, &person.avatar, AvatarLook::plain(PICTURE)))
         .child(text(TextRole::Control, tokens.text, &person.name))
         .child(icon(Icon::Speaking, SIGN, tokens.accent))
+}
+
+/// That nobody hears the user, in the place of who speaks.
+pub(super) fn unheard(tokens: &Tokens) -> Row {
+    let said = msg::voice_unheard();
+    chip(tokens, TARGET, 0.0, GAP)
+        .id("phone-stream-unheard")
+        .padding_custom(Padding::new().left(12.0).right(14.0))
+        .border_inside(1.0, tokens.idle_line)
+        .flex_shrink(1.0)
+        .role(Role::Status)
+        .called(said)
+        .child(unheard_sign(tokens))
+        .child(text(TextRole::Control, tokens.text, said))
 }

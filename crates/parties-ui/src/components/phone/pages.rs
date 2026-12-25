@@ -4,7 +4,7 @@
 //! A tab is a stack ([`StackOutlet`]): a page comes in over the one it was
 //! opened from, and a finger from the edge takes it back.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use lurq::{
     app::{
@@ -15,7 +15,7 @@ use lurq::{
     },
     components::{Column, NavigationItem, Row, Stack, StackMotion, StackOutlet, StackOutletProps},
     layout::Alignment,
-    node::Element,
+    node::{Element, color::Color},
     router::Routes,
 };
 
@@ -26,13 +26,14 @@ use super::{
     frame::{Frame, MARGIN},
     members::Members,
     navigation::Navigation,
-    no_room::{NoRoom, no_party},
-    own_room::OwnRoom,
+    no_room::{self, NoRoom, no_party},
+    own_room::{OwnRoom, room_shown},
     parties::Parties,
     party::Party,
     party_menu,
     places::{Place, Tab},
     room::Room,
+    voice_notice::VoiceNotice,
     voice_strip::{is_lost, mic_button},
     you::{self, You},
 };
@@ -131,9 +132,24 @@ struct Head {
     members: Option<Place>,
     /// The menu of the party is opened from here.
     has_menu: bool,
-    /// The user is in a voice room and writes: the line says which, and the
-    /// microphone is here.
-    has_mic: bool,
+    /// The user is in a voice room, or on the way into one, and writes: the
+    /// line says so, and the microphone is here.
+    voice: Option<Voice>,
+}
+
+/// What the head says of the voice room of who writes.
+enum Voice {
+    InRoom,
+    Notice(VoiceNotice),
+}
+
+impl Voice {
+    const fn color(&self, tokens: &Tokens) -> Color {
+        match self {
+            Self::InRoom => tokens.accent,
+            Self::Notice(notice) => notice.color(tokens),
+        }
+    }
 }
 
 impl Head {
@@ -145,7 +161,7 @@ impl Head {
             line: None,
             members: None,
             has_menu: false,
-            has_mic: false,
+            voice: None,
         }
     }
 
@@ -179,7 +195,7 @@ impl Head {
             }
             Place::Room => {
                 let me = model.me();
-                let room = me.room_here();
+                let room = room_shown(&me);
                 let title = room.map_or(msg::phone_tab_room(), |room| &room.name);
                 Self {
                     members: room.map(|_| Place::RoomMembers),
@@ -199,10 +215,13 @@ impl Head {
     /// where they are heard, and can stop that without the strip, whose
     /// place the keyboard has.
     fn while_writing(mut self, model: &ShellModel) -> Self {
-        if let Some(room) = model.me().room {
-            self.line = Some(msg::phone_in_voice(&room.name));
-            (self.members, self.has_mic) = (None, true);
-        }
+        let me = model.me();
+        let (line, voice) = match (VoiceNotice::of(&me), &me.room) {
+            (Some(notice), _) => (notice.words().to_owned(), Voice::Notice(notice)),
+            (None, Some(room)) => (msg::phone_in_voice(&room.name), Voice::InRoom),
+            (None, None) => return self,
+        };
+        (self.line, self.voice, self.members) = (Some(line), Some(voice), None);
         self
     }
 }
@@ -225,23 +244,28 @@ fn people_line(model: &ShellModel) -> String {
     msg::phone_room_line(&party, &msg::home_people(people))
 }
 
-/// The party, and how many are in the user's own room if they are in one.
+/// The party, and how many are in the room the page shows, if it shows one.
 fn room_line(model: &ShellModel) -> String {
     let party = model.party().name;
     match OwnRoom::of(model) {
-        Some(own) => msg::phone_room_line(&party, &msg::home_people(own.room.members.len())),
+        Some(own) => msg::phone_room_line(&party, &no_room::people(own.people().count())),
         None => party,
     }
 }
 
 /// One page: its head, and under it the room for its content.
-struct Page;
+struct Page {
+    /// The room of the user was on it, and it is in front since then.
+    had_room: AtomicBool,
+}
 
 impl Component for Page {
     type Props = Place;
 
     fn create(_ctx: &mut Ctx) -> Self {
-        Self
+        Self {
+            had_room: AtomicBool::new(false),
+        }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
@@ -258,7 +282,7 @@ impl Component for Page {
             head = head.while_writing(navigation.model());
         }
         let lost = lost_at(place, &navigation);
-        let content = content(ctx, &tokens, &frame, &navigation, place);
+        let content = self.content(ctx, &tokens, &frame, &navigation, place);
         // The toolkit takes a finger from the edge only on a page that said
         // what it is.
         ctx.navigation_item(NavigationItem::new(head.title.clone()));
@@ -308,36 +332,53 @@ impl Component for Page {
     }
 }
 
-/// What `place` shows under its head.
-fn content(
-    ctx: &mut Ctx,
-    tokens: &Tokens,
-    frame: &Frame,
-    navigation: &Navigation,
-    place: Place,
-) -> Element {
-    let model = navigation.model();
-    match place {
-        Place::YourParties => ctx.mount::<Parties>(navigation.clone()),
-        Place::Party => ctx.mount::<Party>(navigation.clone()),
-        Place::Room | Place::Channels if model.switcher().connected.is_none() => {
-            no_party(tokens, frame, navigation).into()
+impl Page {
+    /// What `place` shows under its head.
+    fn content(
+        &self,
+        ctx: &mut Ctx,
+        tokens: &Tokens,
+        frame: &Frame,
+        navigation: &Navigation,
+        place: Place,
+    ) -> Element {
+        let model = navigation.model();
+        if place == Place::Room && navigation.place() != place {
+            self.had_room.store(false, Ordering::Relaxed);
         }
-        Place::Room if model.me().room_here().is_some() => ctx.mount::<Room>(navigation.clone()),
-        // Who comes back to a room by themselves need not look for one.
-        Place::Room if !comes_back(model) => ctx.mount::<NoRoom>(navigation.clone()),
-        Place::Channels => ctx.mount::<Channels>(navigation.clone()),
-        Place::Channel => {
-            let channel = model.chat().channel.0.to_string();
-            ctx.mount_keyed::<Channel>(&channel, navigation.clone())
+        match place {
+            Place::YourParties => ctx.mount::<Parties>(navigation.clone()),
+            Place::Party => ctx.mount::<Party>(navigation.clone()),
+            Place::Room | Place::Channels if model.switcher().connected.is_none() => {
+                no_party(tokens, frame, navigation).into()
+            }
+            Place::Room if room_shown(&model.me()).is_some() => {
+                self.had_room.store(true, Ordering::Relaxed);
+                ctx.mount::<Room>(navigation.clone())
+            }
+            // Who comes back to a room by themselves need not look for one.
+            Place::Room if !comes_back(model) => {
+                let page = ctx.mount::<NoRoom>(navigation.clone());
+                if !self.had_room.load(Ordering::Relaxed) {
+                    return page;
+                }
+                // It takes the place of the room, and does not come with the tab.
+                let page = Stack::new().size(FILL, FILL).child(page);
+                page.entering(tokens.motion, Enter::View).into()
+            }
+            Place::Channels => ctx.mount::<Channels>(navigation.clone()),
+            Place::Channel => {
+                let channel = model.chat().channel.0.to_string();
+                ctx.mount_keyed::<Channel>(&channel, navigation.clone())
+            }
+            Place::PartyMembers | Place::RoomMembers | Place::ChannelMembers => {
+                ctx.mount::<Members>(navigation.clone())
+            }
+            Place::You => ctx.mount::<You>(navigation.clone()),
+            Place::Own(page) => you::page(ctx, page, navigation),
+            // The user is put back into their room as soon as it is there.
+            Place::Room => Element::new(),
         }
-        Place::PartyMembers | Place::RoomMembers | Place::ChannelMembers => {
-            ctx.mount::<Members>(navigation.clone())
-        }
-        Place::You => ctx.mount::<You>(navigation.clone()),
-        Place::Own(page) => you::page(ctx, page, navigation),
-        // The user is put back into their room as soon as it is there.
-        Place::Room => Element::new(),
     }
 }
 
@@ -372,11 +413,8 @@ fn head_row(
         .flex(1.0)
         .child(text(head.role, tokens.text, &head.title).id("phone-title"));
     if let Some(line) = &head.line {
-        let color = if head.has_mic {
-            tokens.accent
-        } else {
-            tokens.text_muted
-        };
+        let voice = head.voice.as_ref();
+        let color = voice.map_or(tokens.text_muted, |voice| voice.color(tokens));
         words = words.child(text(TextRole::Caption, color, line).id("phone-line"));
     }
     let mut row = Row::new()
@@ -412,7 +450,7 @@ fn head_row(
             }));
         row = row.child(button.named(msg::control_members()));
     }
-    if head.has_mic {
+    if head.voice.is_some() {
         row = row.child(mic(tokens, window, navigation.model()));
     }
     if head.has_menu {

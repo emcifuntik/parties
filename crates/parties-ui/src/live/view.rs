@@ -19,6 +19,8 @@ mod middle;
 mod music;
 mod notices;
 mod owned;
+mod rooms;
+mod stream;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +32,8 @@ pub use self::chat::KeptDraft;
 pub use self::join::{JoinAttempts, JoinLine};
 pub use self::notices::MicrophoneAway;
 pub use self::owned::Owned;
+pub use self::rooms::{RoomPress, RoomPresses};
+pub use self::stream::StreamOnShow;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS};
 use super::pictures::PicturesView;
@@ -68,56 +72,6 @@ pub struct ChatSeen {
     pub read_line: Option<u64>,
     /// The newest message the engine was told the user read.
     pub marked: u64,
-}
-
-/// The stream the window shows full size, in place of the tiles of the
-/// room.
-///
-/// It stays the stream on show while the user looks elsewhere (a text
-/// channel, the settings of the party, Home, a window in the tray), and
-/// it stays watched: its sound goes on. Its pictures are received only
-/// while its room is in view
-/// ([`wanted_stream`](super::route::wanted_stream)), and are there again
-/// when the user comes back. How loud its sound is, and whether the user
-/// muted it, is the engine's
-/// ([`AudioData::streams`](super::source::AudioData::streams)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StreamOnShow {
-    /// Who shares it.
-    pub owner: u64,
-    /// What it is: their screen or their camera. A member may share both,
-    /// and each is a stream of its own
-    /// ([`PartyData::stream`](super::source::PartyData::stream)).
-    pub kind: VideoKind,
-    /// The diagnostics card is open.
-    pub diagnostics: bool,
-    /// The stream fills the whole screen: the window is asked to, and
-    /// draws nothing but the stream
-    /// ([`full_screen`](super::route::full_screen)).
-    pub fullscreen: bool,
-    /// The user put the small picture of the owner's camera away. While it
-    /// is away the camera is not watched
-    /// ([`camera_wish`](super::route::camera_wish)).
-    pub camera_hidden: bool,
-    /// The stream is in a window of its own: the main window draws no
-    /// picture of it, and the pictures are taken whatever the main window
-    /// shows ([`wanted_stream`](super::route::wanted_stream)).
-    pub popped_out: bool,
-}
-
-impl StreamOnShow {
-    /// The stream `kind` of `owner` as it comes on show: in the window,
-    /// with its diagnostics card closed.
-    pub const fn new(owner: u64, kind: VideoKind) -> Self {
-        Self {
-            owner,
-            kind,
-            diagnostics: false,
-            fullscreen: false,
-            camera_hidden: false,
-            popped_out: false,
-        }
-    }
 }
 
 /// One thing the share dialog lists: a screen, a window, or a test pattern
@@ -310,6 +264,8 @@ pub struct ViewState {
     pub join: Option<JoinDialog>,
     /// The connect of the join dialog, while the user waits for one.
     pub joining: JoinAttempts,
+    /// What the user last pressed about their voice room.
+    pub room_presses: RoomPresses,
     /// What the line of the party in the join dialog is about: `None`
     /// while it says nothing.
     pub join_line: Option<JoinLine>,
@@ -635,6 +591,7 @@ impl ViewState {
             profile_card: None,
             join: None,
             joining: JoinAttempts::default(),
+            room_presses: RoomPresses::default(),
             join_line: None,
             join_asks: 0,
             join_unasked: None,

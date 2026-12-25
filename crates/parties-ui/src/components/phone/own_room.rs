@@ -1,9 +1,13 @@
-//! The voice room the user is in as the phone shows it: who is in it, which
-//! streams there are to watch, and which one is.
+//! The voice room of the user as the phone shows it, which is the one they are
+//! on the way into from the press on: who is in it, which streams there are to
+//! watch, and which one is.
 
 use super::connection_lost::lost_in_front;
 use crate::{
-    model::{RoomActivity, RoomMember, RoomStream, StreamSource, StreamView, UserId, VoiceRoom},
+    model::{
+        RoomActivity, RoomMember, RoomRef, RoomStream, SelfState, StreamSource, StreamView, UserId,
+        VoiceRoom,
+    },
     view_model::ShellModel,
 };
 
@@ -12,30 +16,49 @@ use crate::{
 pub(super) struct OwnRoom {
     pub(super) room: VoiceRoom,
     pub(super) me: UserId,
+    /// The user is not let in yet: they hear nobody, and watch nothing.
+    pub(super) is_ahead: bool,
     view: Option<StreamView>,
+}
+
+/// The room of the party in front that is the user's: the one they are on the
+/// way into, or else the one they are in.
+pub(super) fn room_shown(me: &SelfState) -> Option<&RoomRef> {
+    let ahead = me.room_ahead().filter(|room| room.party.is_none());
+    ahead.or_else(|| me.room_here())
 }
 
 impl OwnRoom {
     pub(super) fn of(model: &ShellModel) -> Option<Self> {
         let me = model.me();
-        let own = me.room_here()?.id;
-        let room = model
+        let own = room_shown(&me)?;
+        let is_ahead = me.room_ahead() == Some(own);
+        let mut room = model
             .voice_rooms()
             .into_iter()
-            .find(|room| room.id == own)?;
+            .find(|room| room.id == own.id)?;
+        if is_ahead {
+            for person in &mut room.members {
+                if person.activity == RoomActivity::Speaking {
+                    person.activity = RoomActivity::Listening;
+                }
+            }
+        }
         Some(Self {
             room,
             me: me.user,
-            view: model.stream_view(),
+            is_ahead,
+            view: model.stream_view().filter(|_| !is_ahead),
         })
     }
 
-    /// Everybody in the order they stand in: the user, then the others as the
-    /// party has them. Nobody's place changes because they speak.
+    /// Everybody in the order they stand in: the user, once they are in, then
+    /// the others as the party has them. Nobody's place changes because they
+    /// speak.
     pub(super) fn people(&self) -> impl Iterator<Item = &RoomMember> {
         let is_me = |person: &&RoomMember| person.user == self.me;
         let members = &self.room.members;
-        let me = members.iter().filter(is_me);
+        let me = members.iter().filter(is_me).filter(|_| !self.is_ahead);
         me.chain(members.iter().filter(move |person| !is_me(person)))
     }
 

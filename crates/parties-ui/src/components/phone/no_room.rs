@@ -47,8 +47,8 @@ impl Component for NoRoom {
         let model = ctx.props::<Navigation>().model().clone();
         let rooms = model.voice_rooms();
         let mut page = Column::new().size(FILL, FILL);
-        // Who talks in a room of another party is in one.
-        if model.me().room.is_none() {
+        // Who talks in a room of another party is in one, or soon will be.
+        if !model.me().can_leave() {
             let words = says(&tokens, msg::phone_no_room(), msg::phone_no_room_hint());
             page = page.child(words.id("phone-no-room"));
         }
@@ -83,7 +83,7 @@ impl NoRoom {
             around,
             |_| true,
             |(room, ruled), stop| {
-                let row = room_row(tokens, &room.name, &people(room), false)
+                let row = room_row(tokens, &room.name, &people(room.members.len()), false)
                     .id(format!("phone-room-{}", room.id.0))
                     .focus_row(stop)
                     .on_click(into_room(&navigation, &window, room.id, false));
@@ -110,9 +110,9 @@ impl NoRoom {
     }
 }
 
-/// How many people are in `room`, written out.
-fn people(room: &VoiceRoom) -> String {
-    match room.members.len() {
+/// How many people are in a room, written out.
+pub(super) fn people(count: usize) -> String {
+    match count {
         0 => msg::phone_room_empty().to_owned(),
         people => msg::home_people(people),
     }

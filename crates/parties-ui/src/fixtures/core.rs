@@ -896,12 +896,9 @@ fn remove_from_rooms(state: &mut ShellState) {
 }
 
 fn join_room(state: &mut ShellState, room: RoomId) {
-    if state
-        .me
-        .room
-        .as_ref()
-        .is_some_and(|current| current.id == room)
-    {
+    state.me.going_into = None;
+    let current = state.me.room.as_ref();
+    if current.is_some_and(|current| current.id == room) {
         return;
     }
     let activity = own_activity(state);
@@ -927,7 +924,7 @@ fn join_room(state: &mut ShellState, room: RoomId) {
 
 fn leave_room(state: &mut ShellState) {
     remove_from_rooms(state);
-    state.me.room = None;
+    (state.me.room, state.me.going_into) = (None, None);
     state.stream_view = None;
     // Leaving a room ends whatever was being shared into it.
     state.me.streams = Streams::default();

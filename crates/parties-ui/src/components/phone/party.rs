@@ -165,10 +165,12 @@ fn line_row(
                 0 => String::new(),
                 people => people.to_string(),
             };
+            // Who is on the way out of it into another one is taken back.
+            let is_there = *is_own && model.me().going_into.is_none();
             let row = room_row(tokens, &room.name, &count, *is_own)
                 .id(format!("phone-room-{}", room.id.0))
                 .focus_row(stop)
-                .on_click(into_room(navigation, window, room.id, *is_own));
+                .on_click(into_room(navigation, window, room.id, is_there));
             (format!("room-{}", room.id.0), row.into())
         }
         Line::Person(room, person) => {

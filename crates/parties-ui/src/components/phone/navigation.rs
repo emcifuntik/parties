@@ -158,8 +158,8 @@ impl Navigation {
         self.router(tab).back_by(usize::MAX);
     }
 
-    /// Opens the voice room the user is in, which may be in another party
-    /// than the one in front.
+    /// Opens the voice room the user is in or on the way into, which may be
+    /// in another party than the one in front.
     pub(super) fn open_own_room(&self) {
         let shown = self.shown();
         self.show(Place::Room);
@@ -345,13 +345,14 @@ impl Navigation {
 
     /// What the state shows now.
     fn shown(&self) -> Shown {
-        let switcher = self.model.switcher();
+        let (switcher, me) = (self.model.switcher(), self.model.me());
+        let room = me.room_ahead().or(me.room.as_ref());
         Shown {
             view: switcher.view,
             party: switcher.connected,
             center: self.model.center(),
             settings_page: self.model.settings_page(),
-            room_of: self.model.me().room.map(|room| room.party_id),
+            room_of: room.map(|room| room.party_id),
         }
     }
 

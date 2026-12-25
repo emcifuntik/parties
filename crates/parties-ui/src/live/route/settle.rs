@@ -364,8 +364,8 @@ pub fn settle(
             }
             Vec::new()
         }
-        Outcome::VoiceRefused { failed, error } => {
-            view.failed(text::refused(&failed, &error), now_ms);
+        Outcome::JoinVoice(_) | Outcome::VoiceRefused { .. } => {
+            super::rooms::settle(view, outcome, now_ms);
             Vec::new()
         }
         Outcome::IdentityCreated { words } => {

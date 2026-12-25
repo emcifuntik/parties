@@ -26,7 +26,13 @@
 //!   `room-stream` is the room with streams nobody watches, `room-watching`
 //!   with one that is watched, `watching-filled` that one over the whole
 //!   phone, and `watching-turned` the same after the window was turned on its
-//!   side. `chat` is a channel, `chat-writing` the same with a message begun
+//!   side. `going-in` is the room somebody is on the way into, with the line
+//!   that says so, `going-in-strip` a party with the same on the strip,
+//!   `going-in-elsewhere` with a room of another party, and
+//!   `going-in-writing` a channel where a message is begun meanwhile;
+//!   `unheard`, `unheard-strip`, `unheard-filled` over a stream and
+//!   `unheard-writing` are those of somebody nobody hears in the room.
+//!   `chat` is a channel, `chat-writing` the same with a message begun
 //!   over the space a keyboard takes (nothing draws the keyboard),
 //!   `chat-sheet` with the sheet of a message, and `chat-empty` a channel
 //!   nobody wrote in. `picture` is a picture of a message at its full size,

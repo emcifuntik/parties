@@ -10,11 +10,15 @@
 
 use parties_proto::v2::ChannelKind;
 
-use super::super::effect::Effect;
+use super::super::effect::{Effect, JoinEnd, Outcome, RoomJoin};
 use super::super::source::{SessionKey, SessionSource, Sources};
+use super::super::text;
 use super::super::view::ViewState;
 use super::{front, voice};
-use crate::model::{CenterView, VoiceBlockMenu};
+use crate::{
+    model::{CenterView, VoiceBlockMenu},
+    msg,
+};
 
 /// The user asks for a voice room of the party in front.
 pub(super) fn join(view: &mut ViewState, sources: &Sources, room: u64) -> Vec<Effect> {
@@ -32,16 +36,18 @@ pub(super) fn join(view: &mut ViewState, sources: &Sources, room: u64) -> Vec<Ef
         view.share = None;
         view.camera = None;
     }
-    vec![Effect::JoinVoice {
+    vec![Effect::JoinVoice(RoomJoin {
+        number: view.room_presses.into_room(session.key, room),
         session: session.key,
         party,
         channel: room,
-    }]
+    })]
 }
 
 /// The user wants to be in no voice room: neither in the one they are in
 /// nor in one they are on the way to.
 pub(super) fn leave(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
+    view.room_presses.out();
     // The share dialog and the camera menu are the room's; the middle of
     // the window and the stream on show are the party in front's, and go
     // only when that is the room that is left.
@@ -67,6 +73,20 @@ pub(super) fn leave(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
         })
         .into_iter()
         .collect()
+}
+
+/// What became of a press about the user's voice.
+pub(super) fn settle(view: &mut ViewState, outcome: Outcome, now_ms: i64) {
+    let (failed, error) = match outcome {
+        Outcome::JoinVoice(JoinEnd { number, result }) => {
+            view.room_presses.ended(number);
+            let Err(error) = result else { return };
+            (msg::failed_join_room().to_owned(), error)
+        }
+        Outcome::VoiceRefused { failed, error } => (failed, error),
+        _ => return,
+    };
+    view.failed(text::refused(&failed, &error), now_ms);
 }
 
 impl Sources {

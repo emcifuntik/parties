@@ -2,6 +2,7 @@
 
 use parties_proto::v2::ChannelKind;
 
+use super::super::effect::RoomJoin;
 use super::super::project::project;
 use super::super::source::SessionKey;
 use super::super::testing::{
@@ -32,12 +33,14 @@ fn in_the_lobby(data: &mut PartyData) {
     });
 }
 
-fn joins(room: u64) -> [Effect; 1] {
-    [Effect::JoinVoice {
+/// The press with this number, which asks for `room`.
+fn joins(number: u32, room: u64) -> [Effect; 1] {
+    [Effect::JoinVoice(RoomJoin {
+        number,
         session: SessionKey(1),
         party: 1,
         channel: room,
-    }]
+    })]
 }
 
 fn leaves(party: u64) -> Effect {
@@ -53,7 +56,7 @@ fn joining_and_leaving_a_room_are_requests() {
     let mut view = on_party();
 
     let effects = go(&mut view, &sources, Command::JoinRoom(RoomId(LOBBY)));
-    assert_eq!(effects, joins(LOBBY));
+    assert_eq!(effects, joins(1, LOBBY));
     assert_eq!(view.center, CenterView::Room);
     // A text channel is no room.
     assert!(go(&mut view, &sources, Command::JoinRoom(RoomId(GENERAL))).is_empty());
@@ -86,12 +89,12 @@ fn a_press_back_is_not_dropped_while_another_join_is_not_answered() {
 
     assert_eq!(
         go(&mut view, &sources, Command::JoinRoom(RoomId(STAGE))),
-        joins(STAGE)
+        joins(1, STAGE)
     );
     // The server still says the lobby: the user wants to stay there.
     assert_eq!(
         go(&mut view, &sources, Command::JoinRoom(RoomId(LOBBY))),
-        joins(LOBBY)
+        joins(2, LOBBY)
     );
 }
 
@@ -114,9 +117,10 @@ fn leave_is_one_request_wherever_the_user_is_or_is_going() {
 
     // On the way into a room of a party that is not in front.
     sources.on_the_way = Some(SessionKey(2));
-    assert_eq!(leave(&mut view, &sources), [leaves(2)]);
+    view.room_presses.into_room(SessionKey(2), LOBBY);
     let me = project(&sources, &view, NOW).me;
     assert!(me.can_leave() && me.room.is_none(), "{me:?}");
+    assert_eq!(leave(&mut view, &sources), [leaves(2)]);
 
     // In a room of the one, on the way into one of the other.
     let mut elsewhere = party_data("Day Shift");
@@ -141,7 +145,7 @@ fn the_room_one_is_in_clicked_again_only_comes_into_view() {
     // What the session does with it is nothing, when it is at rest.
     assert_eq!(
         go(&mut view, &sources, Command::JoinRoom(RoomId(LOBBY))),
-        joins(LOBBY)
+        joins(1, LOBBY)
     );
     assert_eq!(view.center, CenterView::Room);
 }

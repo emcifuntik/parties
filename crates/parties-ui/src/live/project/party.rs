@@ -390,7 +390,8 @@ impl<'a> PartyView<'a> {
                 unheard: data.voice.unheard,
                 ..RoomRef::here(RoomId(room.id), &room.name, PartyId(self.party))
             }),
-            joining: self.sources.on_the_way.is_some(),
+            // It is no word of one party ([`going`](super::going)).
+            going_into: None,
             latency_ms: data.latency_ms(),
             muted: data.voice.muted,
             deafened: data.voice.deafened,

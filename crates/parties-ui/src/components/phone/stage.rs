@@ -73,18 +73,32 @@ pub(super) fn stage(
     Some(match own.watched() {
         Some(watched) => with_parts(tokens, model, stage, &watched, size),
         None => stage
-            .child(offers(tokens, model, stream).key("offers"))
+            .child(if own.is_ahead {
+                before_watching(tokens, stream, None).key("offers").into()
+            } else {
+                Element::from(offers(tokens, model, stream).key("offers"))
+            })
             .child(owner_line(tokens, model, stream, owner, size, false)),
     })
 }
 
 /// The whole stage as the button that begins to watch.
 fn offers(tokens: &Tokens, model: &ShellModel, stream: &RoomStream) -> Button {
-    let mut picture = Stack::new().size(FILL, FILL);
     let watch = chip(tokens, TARGET, 16.0, GAP)
         .id("phone-stream-watch")
         .child(icon(Icon::Play, 18.0, tokens.text))
         .child(fixed(TextRole::Control, tokens.text, msg::room_watch()));
+    control(tokens)
+        .id("phone-stage-press")
+        .size(FILL, FILL)
+        .rounded(RADIUS_BLOCK)
+        .on_click(model.command(Command::WatchStream(stream.owner, stream.source)))
+        .child(before_watching(tokens, stream, Some(watch)))
+}
+
+/// The still of a stream nobody watches here, with what `offers` to.
+fn before_watching(tokens: &Tokens, stream: &RoomStream, offers: Option<Row>) -> Stack {
+    let mut picture = Stack::new().size(FILL, FILL);
     let mut middle = Column::new()
         .size(FILL, FILL)
         .align_items(Alignment::Center)
@@ -94,12 +108,10 @@ fn offers(tokens: &Tokens, model: &ShellModel, stream: &RoomStream) -> Button {
         Some(still) => picture = picture.child(still),
         None => middle = middle.child(no_still(tokens, stream, NO_STILL)),
     }
-    control(tokens)
-        .id("phone-stage-press")
-        .size(FILL, FILL)
-        .rounded(RADIUS_BLOCK)
-        .on_click(model.command(Command::WatchStream(stream.owner, stream.source)))
-        .child(picture.child(middle.child(watch)))
+    if let Some(offers) = offers {
+        middle = middle.child(offers);
+    }
+    picture.child(middle)
 }
 
 fn no_still(tokens: &Tokens, stream: &RoomStream, size: f32) -> Element {
@@ -243,7 +255,7 @@ pub(super) fn stills(
         let place = Stack::new()
             .key(format!("{}-{}", stream.owner.0, stream.source.slug()))
             .size(STILL.0, STILL.1)
-            .child(still(tokens, model, stream, owner));
+            .child(still(tokens, model, (stream, owner), own.is_ahead));
         row = row.child(comes(stream, place));
     }
     (count > 0).then(|| {
@@ -255,7 +267,13 @@ pub(super) fn stills(
     })
 }
 
-fn still(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, owner: &RoomMember) -> Button {
+/// The still of a stream beside the stage. A press watches it, unless `is_deaf`.
+fn still(
+    tokens: &Tokens,
+    model: &ShellModel,
+    (stream, owner): (&RoomStream, &RoomMember),
+    is_deaf: bool,
+) -> Element {
     let mut picture = Stack::new().size(FILL, FILL);
     picture = match still_picture(stream) {
         Some(still) => picture.child(still),
@@ -277,21 +295,20 @@ fn still(tokens: &Tokens, model: &ShellModel, stream: &RoomStream, owner: &RoomM
         (STILL.0 - 2.0 * STILL_EDGE, STILL_OWNER),
         line,
     ));
+    let id = format!("phone-still-{}-{}", stream.owner.0, stream.source.slug());
+    let surface = Surface {
+        radius: RADIUS_CONTROL,
+        ..tokens.well
+    };
+    if is_deaf {
+        let still = Stack::new().id(id).size(FILL, FILL).clip().child(picture);
+        return surfaced!(still, surface).into();
+    }
     let button = control(tokens)
-        .id(format!(
-            "phone-still-{}-{}",
-            stream.owner.0,
-            stream.source.slug()
-        ))
+        .id(id)
         .size(FILL, FILL)
         .clip()
         .on_click(model.command(Command::WatchStream(stream.owner, stream.source)))
         .child(picture);
-    surfaced!(
-        button,
-        Surface {
-            radius: RADIUS_CONTROL,
-            ..tokens.well
-        }
-    )
+    surfaced!(button, surface).into()
 }

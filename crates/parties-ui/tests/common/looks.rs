@@ -174,6 +174,20 @@ pub fn fills(phone: &mut Phone, id: &str, size: (f32, f32)) -> Vec<Color> {
         .collect()
 }
 
+/// Whether the glass `id` has a border of `color` and corners of `radius`: the
+/// kit paints a ring at its upper and one at its lower end.
+pub fn has_glass_border(phone: &mut Phone, id: &str, color: Color, radius: f32) -> bool {
+    let width = phone.bounds(id).2;
+    let is_ring = |quad: &Quad| {
+        let corner = quad.border_radius.map(|corner| corner.top_left);
+        let line = quad.border.as_ref().and_then(|border| border.top.as_ref());
+        (quad.width, quad.height) == (width, 2.0 * radius)
+            && corner == Some(radius)
+            && line.is_some_and(|line| line.color == color)
+    };
+    painted_in(phone, id).iter().any(is_ring)
+}
+
 /// Whether the element `id` is painted as `surface`, with corners of
 /// `radius`: its fill, and over what is in it its border.
 pub fn is_surface(phone: &mut Phone, id: &str, surface: Surface, radius: f32) -> bool {

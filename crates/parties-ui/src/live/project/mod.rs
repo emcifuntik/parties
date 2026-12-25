@@ -11,6 +11,7 @@ mod chat;
 mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
+mod going;
 mod party;
 mod share_limit;
 mod updates;
@@ -137,7 +138,7 @@ pub fn project(sources: &Sources, view: &ViewState, now_ms: i64) -> ShellState {
         ),
         member_search: view.member_search.clone(),
         members_panel_open: view.members_panel_open,
-        me: me(sources, party.as_ref(), voice.as_ref()),
+        me: going::heading_there(me(sources, party.as_ref(), voice.as_ref()), sources, view),
         open_menu: view.open_menu,
         party_menu_open: view.party_menu_open && party.is_some(),
         prompt: view.prompt.clone(),
@@ -461,7 +462,6 @@ fn nobody(sources: &Sources) -> SelfState {
         } else {
             Presence::Online
         },
-        joining: sources.on_the_way.is_some(),
         ..SelfState::new(UserId(0), name, avatar)
     }
 }

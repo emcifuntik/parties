@@ -1,5 +1,5 @@
-//! The voice strip over the tabs: the user is in a voice room, wherever in
-//! the application they are.
+//! The voice strip over the tabs: the user is in a voice room, or on the way
+//! into one, wherever in the application they are.
 
 use lurq::{
     app::{
@@ -15,8 +15,9 @@ use lurq::{
 
 use super::{
     buttons::icon_target,
-    frame::{BAR_HEIGHT, GAP, MARGIN},
+    frame::{BAR_HEIGHT, Frame, GAP, MARGIN},
     navigation::Navigation,
+    voice_notice::VoiceNotice,
 };
 use crate::{
     commands::Command,
@@ -52,6 +53,8 @@ impl Component for VoiceStrip {
         let window = ctx.window();
         let me = model.me();
         let lost = is_lost(&model, &me);
+        // Beside the tabs the words need all the room there is.
+        let has_picture = !Frame::of(ctx).low;
 
         let mut mic = mic_button(&tokens, &me).id("phone-strip-mic");
         mic = if lost || me.server_muted {
@@ -77,7 +80,7 @@ impl Component for VoiceStrip {
             .padding_right(GAP)
             .spacing(MARGIN)
             .align_items(Alignment::Center)
-            .child(room_button(&tokens, &navigation, &me, lost))
+            .child(room_button(&tokens, &navigation, &me, (lost, has_picture)))
             .child(mic.named(msg::voice_mic()))
             .child(leave.named(msg::voice_leave()));
         glass(&tokens.panel_reading, row)
@@ -87,9 +90,10 @@ impl Component for VoiceStrip {
     }
 }
 
-/// Whether the party the user talks in is lost.
+/// Whether the party the user talks in, or is on the way to, is lost.
 pub(super) fn is_lost(model: &ShellModel, me: &SelfState) -> bool {
-    me.room.as_ref().is_some_and(|room| {
+    let room = me.room_ahead().or(me.room.as_ref());
+    room.is_some_and(|room| {
         model
             .reconnecting()
             .is_some_and(|lost| lost.is_of(room.party_id))
@@ -119,29 +123,39 @@ fn speaks(model: &ShellModel, me: &SelfState) -> bool {
         .any(|member| member.user == me.user && member.activity == RoomActivity::Speaking)
 }
 
-/// The picture and the words, which open the room.
-fn room_button(tokens: &Tokens, navigation: &Navigation, me: &SelfState, lost: bool) -> Button {
-    let look = AvatarLook::plain(PICTURE).speaking(speaks(navigation.model(), me));
+/// The picture, where there is room for it, and the words: they open the room.
+fn room_button(
+    tokens: &Tokens,
+    navigation: &Navigation,
+    me: &SelfState,
+    (lost, has_picture): (bool, bool),
+) -> Button {
     let (color, place) = if lost {
         (tokens.idle, msg::phone_trying_again().to_owned())
+    } else if let Some(notice) = VoiceNotice::of(me) {
+        (notice.color(tokens), notice.words().to_owned())
     } else {
         (tokens.text_muted, me.place())
     };
-    control(tokens)
+    let mut button = control(tokens)
         .id("phone-strip-room")
         .flex(1.0)
         .height(FILL)
         .spacing(MARGIN)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
-        .on_click(navigation.on_press(Navigation::open_own_room))
-        .child(avatar(tokens, &me.avatar, look))
-        .child(
-            Column::new()
-                .flex(1.0)
-                .child(text(TextRole::BodyStrong, tokens.text, &me.name).id("phone-strip-name"))
-                .child(text(TextRole::Caption, color, &place).id("phone-strip-place")),
-        )
+        .on_click(navigation.on_press(Navigation::open_own_room));
+    if has_picture {
+        let is_heard = me.going_into.is_none() && speaks(navigation.model(), me);
+        let look = AvatarLook::plain(PICTURE).speaking(is_heard);
+        button = button.child(avatar(tokens, &me.avatar, look));
+    }
+    button.child(
+        Column::new()
+            .flex(1.0)
+            .child(text(TextRole::BodyStrong, tokens.text, &me.name).id("phone-strip-name"))
+            .child(text(TextRole::Caption, color, &place).id("phone-strip-place")),
+    )
 }
 
 /// The microphone as it is: the caller says what a press does.

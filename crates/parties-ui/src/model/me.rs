@@ -14,9 +14,10 @@ pub struct SelfState {
     /// another one ([`RoomRef::party`]). The voice block, mute, deafen,
     /// "Leave" and the Stream menu act on it.
     pub room: Option<RoomRef>,
-    /// The user asked for a voice room, here or in another party, and is not
-    /// let in yet: "Leave" ends that too.
-    pub joining: bool,
+    /// The voice room the user asked for, here or in another party, and is not
+    /// let into yet: "Leave" ends that too. They are in [`Self::room`] until
+    /// then, and it is never that one.
+    pub going_into: Option<GoingInto>,
     /// The latency, the flags and the streams of the user's voice: of the
     /// party of [`Self::room`], or of the party in front outside a room.
     pub latency_ms: Option<u32>,
@@ -38,7 +39,7 @@ impl SelfState {
             avatar,
             presence: Presence::Online,
             room: None,
-            joining: false,
+            going_into: None,
             latency_ms: None,
             muted: false,
             deafened: false,
@@ -51,7 +52,12 @@ impl SelfState {
     /// Whether there is a voice room to leave: one the user is in, or one
     /// they are on the way into.
     pub const fn can_leave(&self) -> bool {
-        self.room.is_some() || self.joining
+        self.room.is_some() || self.going_into.is_some()
+    }
+
+    /// The voice room the user is on the way into, where it can be said.
+    pub fn room_ahead(&self) -> Option<&RoomRef> {
+        self.going_into.as_ref().and_then(GoingInto::room)
     }
 
     /// The voice room the user is in, when it is a room of the party in
@@ -60,14 +66,20 @@ impl SelfState {
         self.room.as_ref().filter(|room| room.party.is_none())
     }
 
+    /// Whether nobody hears the user in the room they are in, and they did not
+    /// choose that, nor a moderator.
+    pub fn is_unheard(&self) -> bool {
+        let silent = self.muted || self.deafened || self.held_by_moderator().is_some();
+        !silent && self.room.as_ref().is_some_and(|room| room.unheard)
+    }
+
     /// What the voice block says under the user's name: the room they
     /// are in, with its party when that is not the party in front, or
-    /// their presence. A user nobody hears, and who did not choose that,
-    /// reads that instead: nothing else in the window looks wrong then.
+    /// their presence. A user nobody hears ([`Self::is_unheard`]) reads that
+    /// instead: nothing else in the window looks wrong then.
     pub fn place(&self) -> String {
-        let silent = self.muted || self.deafened || self.held_by_moderator().is_some();
         match &self.room {
-            Some(room) if room.unheard && !silent => msg::voice_unheard().to_owned(),
+            Some(_) if self.is_unheard() => msg::voice_unheard().to_owned(),
             Some(RoomRef {
                 name,
                 party: Some(party),
@@ -113,6 +125,23 @@ impl RoomRef {
             party_id,
             party: None,
             unheard: false,
+        }
+    }
+}
+
+/// Where a user who asked for a voice room is on the way to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GoingInto {
+    Room(RoomRef),
+    /// Into a room nobody can name: its party does not list it any more.
+    Unknown,
+}
+
+impl GoingInto {
+    pub const fn room(&self) -> Option<&RoomRef> {
+        match self {
+            Self::Room(room) => Some(room),
+            Self::Unknown => None,
         }
     }
 }
