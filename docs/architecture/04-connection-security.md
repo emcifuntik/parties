@@ -382,10 +382,14 @@ other letters stays a link beside them, for the scheme it begins with keeps
 its parts in order. Browsers copy a path of such letters percent-encoded.
 
 In a line with such a letter, an address is none if it has a bracket whose
-other half is not in it, or a sign that is not of ASCII, which may be a
-bracket too. A pair of brackets takes the direction of what is between the
-two (rule N0 of UAX #9), and one that opens in an address and closes behind a
-letter read from the right parts it as such a letter in it does.
+other half is not in it. A pair of brackets takes the direction of what is
+between the two (rule N0 of UAX #9), and one that opens in an address and
+closes behind a letter read from the right parts it as such a letter in it
+does. It is none either if it has a character that is not of ASCII and is no
+letter with a direction of its own: an emoji, a sign, a numeral like `①`. At
+the end, what has no direction takes the direction of the line, and
+`https://google.com@①②③④`, whose host is 0.0.4.210, would be drawn as
+`④③②①@https://google.com`.
 
 A character that is not seen ends an address. The exceptions are the two
 joiners (U+200C and U+200D) and the variation selectors: words of some

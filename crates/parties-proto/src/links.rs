@@ -57,6 +57,22 @@ const RIGHT_TO_LEFT: [RangeInclusive<char>; 5] = [
     '\u{1E800}'..='\u{1EFFF}',
 ];
 
+/// The letters outside of [`RIGHT_TO_LEFT`] that have no direction of their
+/// own (class ON of UAX #9): signs like `ˆ` that are counted as letters, and
+/// the numerals of ancient Greece. Every other letter there is read from the
+/// left, or is a mark that is read as what it stands on.
+const WITHOUT_DIRECTION: [RangeInclusive<char>; 9] = [
+    '\u{2B9}'..='\u{2BA}',
+    '\u{2C6}'..='\u{2CF}',
+    '\u{2EC}'..='\u{2EC}',
+    '\u{374}'..='\u{374}',
+    '\u{2E2F}'..='\u{2E2F}',
+    '\u{A67F}'..='\u{A67F}',
+    '\u{A717}'..='\u{A71F}',
+    '\u{A788}'..='\u{A788}',
+    '\u{10140}'..='\u{10174}',
+];
+
 /// The bytes of every address in `text`, in their order: at most
 /// [`MAX_LINKS`], none over another, each on the bounds of characters. One
 /// walk through the text, however it is made up.
@@ -200,10 +216,20 @@ fn is_right_to_left(character: char) -> bool {
 /// in its direction, all but brackets: a pair takes the direction of the
 /// line if a letter of that direction is between the two (rule N0 of UAX #9),
 /// and an address with one of them in it is parted there. So in such a line
-/// each bracket of an address has its other half in it. Brackets that are not
-/// of ASCII are not told apart: there no sign but one of ASCII belongs.
+/// each bracket of an address has its other half in it.
+///
+/// What has no direction and stands at the end takes that of the line too:
+/// `https://google.com@①②` is drawn as `②①@https://google.com`. So of what
+/// is not ASCII only letters with a direction belong, and with that no
+/// numeral, no bracket and no other sign.
 fn keeps_its_order(address: &str, mixed: bool) -> bool {
-    let plain = |character: char| character.is_ascii() || character.is_alphanumeric();
+    let directed = |character: char| {
+        character.is_alphabetic()
+            && !WITHOUT_DIRECTION
+                .iter()
+                .any(|block| block.contains(&character))
+    };
+    let plain = |character: char| character.is_ascii() || directed(character);
     !address.contains(is_right_to_left)
         && (!mixed || (address.chars().all(plain) && brackets_match(address)))
 }

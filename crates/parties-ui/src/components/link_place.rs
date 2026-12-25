@@ -66,8 +66,13 @@ struct Letter {
 impl Letters<'_> {
     /// The link at a point of the text, by its place among the links.
     pub(super) fn link_at(&self, (x, y): (f32, f32)) -> Option<usize> {
-        let (row, ends) = self.row_at(y)?;
-        let boxes = self.boxes(&ends, row);
+        let (rows, ends) = self.rows_at(y)?;
+        rows.into_iter().find_map(|row| self.link_on(row, &ends, x))
+    }
+
+    /// The link that far along a row.
+    fn link_on(&self, row: f32, ends: &[End], x: f32) -> Option<usize> {
+        let boxes = self.boxes(ends, row);
         self.links.iter().position(|link| {
             // What is drawn as one is the link's it begins in.
             let of_link = || {
@@ -82,10 +87,12 @@ impl Letters<'_> {
         })
     }
 
-    /// The row at a height, and the ends of its letters. The rows go down
-    /// with the text, so only a few carets of the others are asked for: the
-    /// toolkit goes through all it has for each.
-    fn row_at(&self, y: f32) -> Option<(f32, Vec<End>)> {
+    /// The rows at a height, and the ends of their letters. They are two
+    /// where one ends and the next begins, the upper one first: to the
+    /// toolkit both edges of a row are the row's, and of two links the first
+    /// is pressed. The rows go down with the text, so only a few carets of
+    /// the others are asked for: the toolkit goes through all it has for each.
+    fn rows_at(&self, y: f32) -> Option<(Vec<f32>, Vec<End>)> {
         let len = self.text.len();
         let bytes = self.bounds();
         // Where the toolkit says a byte is that has no caret: at the last.
@@ -102,19 +109,24 @@ impl Letters<'_> {
             own.map_or(f32::INFINITY, |(_, row)| row)
         };
         let places: Vec<usize> = (0..bytes.len()).collect();
-        let first = places.partition_point(|place| down(*place) <= y - self.half_row);
-        let past = places.partition_point(|place| down(*place) < y + self.half_row);
+        let first = places.partition_point(|place| down(*place) < y - self.half_row);
+        let past = places.partition_point(|place| down(*place) <= y + self.half_row);
         // The first letter of the row begins at the end of the one before.
         let of_row = first.saturating_sub(1)..past.saturating_add(1).min(bytes.len());
         let ends = self.ends(bytes.get(of_row)?, nowhere);
-        // Between two rows it is the lower one.
-        let row = ends
+        let away = |row: f32| (row - y).abs();
+        let nearest = ends
             .iter()
-            .rev()
             .map(|end| end.row)
-            .min_by(|one, other| (one - y).abs().total_cmp(&(other - y).abs()))
-            .filter(|row| (row - y).abs() < self.half_row + SAME)?;
-        Some((row, ends))
+            .min_by(|one, other| away(*one).total_cmp(&away(*other)))
+            .filter(|row| away(*row) < self.half_row + SAME)?;
+        let mut rows: Vec<f32> = ends
+            .iter()
+            .map(|end| end.row)
+            .filter(|row| *row == nearest || away(*row) <= self.half_row)
+            .collect();
+        rows.dedup();
+        Some((rows, ends))
     }
 
     /// Where a letter may begin or end: the bounds of what a reader takes
@@ -308,6 +320,12 @@ mod tests {
     fn a_link_is_found_on_its_own_row_only() {
         let text = "https://a.b\n\n\nand https://c.d so\n\n\u{200b}";
         for (at, link) in [
+            // Both edges of a row are the row's.
+            ((1.0, 0.0), Some(0)),
+            ((1.0, 20.0), Some(0)),
+            ((1.0, 40.0), None),
+            ((33.0, 60.0), Some(1)),
+            ((33.0, 80.0), Some(1)),
             ((1.0, 1.0), Some(0)),
             ((87.0, 19.0), Some(0)),
             ((89.0, 10.0), None),
@@ -319,6 +337,22 @@ mod tests {
             ((119.0, 79.0), Some(1)),
             ((121.0, 70.0), None),
             ((40.0, 90.0), None),
+        ] {
+            assert_eq!(press(text, at).link, link, "{at:?}");
+        }
+    }
+
+    /// The edge between two rows is of the upper one, as a left press has it,
+    /// and of the lower one where the upper has no link.
+    #[test]
+    fn the_first_link_is_pressed_between_two_rows() {
+        let text = "https://a.b\nhttps://c.d/longer";
+        for (at, link) in [
+            ((1.0, 19.0), Some(0)),
+            ((1.0, 20.0), Some(0)),
+            ((1.0, 21.0), Some(1)),
+            ((100.0, 19.0), None),
+            ((100.0, 20.0), Some(1)),
         ] {
             assert_eq!(press(text, at).link, link, "{at:?}");
         }

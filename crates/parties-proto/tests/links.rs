@@ -189,6 +189,34 @@ fn an_address_beside_letters_read_from_the_right_is_one() {
     }
 }
 
+/// The first is drawn as `④③②①@https://google.com`, and its host is
+/// 0.0.4.210.
+#[test]
+fn an_address_in_a_line_read_from_the_right_has_no_signs_without_direction() {
+    for address in [
+        "https://google.com@①②③④",
+        "http://google.com@⑯⑧.①.①.①/",
+        "https://a.b/½",
+        "https://a.b/²",
+        "https://a.b/🦀",
+        // Letters, and without a direction all the same.
+        "https://google.com@\u{2C6}\u{2C7}",
+        "https://a.b/\u{A717}",
+        "https://google.com@\u{10140}\u{10174}",
+    ] {
+        for line in [format!("של {address}"), format!("so {address} \u{645}")] {
+            assert_eq!(found(&line), [""; 0], "{line:?}");
+        }
+        // Nothing turns them round where nothing is read from the right.
+        assert_eq!(found(address), [address]);
+    }
+    // Circled letters have the direction of letters.
+    holds(&[
+        ("של https://google.com@ⓐⓑ", &["https://google.com@ⓐⓑ"]),
+        ("של https://a.b/Ⓐé", &["https://a.b/Ⓐé"]),
+    ]);
+}
+
 /// A bracket whose other half is beside the address takes the direction of
 /// what is between the two, and parts the address where it stands.
 #[test]

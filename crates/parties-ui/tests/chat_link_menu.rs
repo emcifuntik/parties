@@ -87,6 +87,33 @@ fn both_buttons_agree(text: &str) -> Vec<String> {
     found
 }
 
+/// Exactly between two rows, where both reach to: the first link of the two
+/// is the one of both buttons.
+#[test]
+fn both_buttons_mean_the_same_link_on_the_edge_of_a_row() {
+    for (text, on_edges) in [
+        (
+            format!("{ONE}\n{TWO}\nso"),
+            [Some(ONE), Some(ONE), Some(TWO)],
+        ),
+        (format!("so\n{ONE}\n{TWO}"), [None, Some(ONE), Some(ONE)]),
+    ] {
+        let mut chat = Chat::new(&[&text]);
+        let (left, top, ..) = chat.shell.bounds("message-text-1");
+        for (row, link) in on_edges.into_iter().enumerate() {
+            let at = (left + 60.0, top + row as f32 * chat.row_height());
+            wait_out_a_double_click();
+            chat.press(at, MouseButton::Left);
+            assert_eq!(chat.opened().pop().as_deref(), link, "{text:?} at {at:?}");
+            assert_eq!(
+                in_menu(&mut chat, at).as_deref(),
+                link,
+                "{text:?} at {at:?}"
+            );
+        }
+    }
+}
+
 /// Letters that are drawn as one, though they are written as several.
 const COMPOSED: [&str; 8] = [
     "\u{1f44d}\u{1f3fd}",
