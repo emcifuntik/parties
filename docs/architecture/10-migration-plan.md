@@ -239,7 +239,7 @@ the join code its operator gives them.
 | ID | Risk | Mitigation |
 |---|---|---|
 | R-01 | The new QUIC stack behaves differently under congestion (controller, pacing, datagram scheduling); the MsQuic tuning does not transfer | Transport spike with the existing impairment scenarios as the bar; custom congestion controller; `parties-transport` isolates the stack so the official MsQuic bindings remain a fallback |
-| R-02 | lurq lacks accessibility today; its iOS shell (in 0.85) is not tried by us | Treated as scheduled work, not as a risk to watch: prototypes in Phase 0, the checklist in [08](08-client-design.md) section 6.1, and an owner for each item (question Q3) |
+| R-02 | lurq lacks accessibility today; its iOS shell (in 0.85) is tried in the simulator only | Treated as scheduled work, not as a risk to watch: prototypes in Phase 0, the checklist in [08](08-client-design.md) section 6.1, and an owner for each item (question Q3) |
 | R-03 | The AMF and NVIDIA wrappers and the port take longer than planned | Start them in Phase 0; Media Foundation and VideoToolbox backends cover every supported GPU meanwhile, so the video phase can be dogfooded before the vendor paths land |
 | R-04 | Zero-copy display is not achievable on one backend | Phase 0 prototype; a single GPU-side copy is the only accepted fallback, recorded as an exception to [02](02-target-architecture.md) section 10. That is what Windows does |
 | R-05 | Parity scope grows without bound | Launch scope is the fixed list in [09](09-feature-parity.md) section 11; everything else is after launch |

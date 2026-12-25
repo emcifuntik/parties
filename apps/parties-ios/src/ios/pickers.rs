@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use block2::{DynBlock, RcBlock};
 use objc2::ffi::{OBJC_ASSOCIATION_RETAIN_NONATOMIC, class_addProtocol, objc_setAssociatedObject};
-use objc2::rc::{Allocated, Retained, autoreleasepool};
+use objc2::rc::{Allocated, Retained, Weak, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, NSObject};
 use objc2::{
     AllocAnyThread, ClassType, DefinedClass, MainThreadMarker, Message, class, define_class,
@@ -219,16 +219,28 @@ fn file_picker(wanted: Wanted, _main: MainThreadMarker) -> Option<Retained<AnyOb
 /// Shows `controller` over the window. From here on nothing but the controller
 /// holds the listener, and nothing of ours holds the controller. If it cannot be
 /// shown, both go, and the question is answered.
+///
+/// A picker that a button of the menu opens does not name who shows it yet when
+/// the call that shows it is back (seen on iOS 27). So the listener is tied to
+/// it then or once UIKit says that it is shown, whichever is first.
 fn show(controller: &AnyObject, listener: &Listener, main: MainThreadMarker) {
     /// Its address is what the listener is kept under.
     static LISTENER: u8 = 0;
     let Some(over) = top(main) else {
         return;
     };
+    let is_shown = {
+        let (controller, listener) = (Weak::new(controller), Weak::new(listener));
+        RcBlock::new(move || {
+            if let (Some(controller), Some(listener)) = (controller.load(), listener.load()) {
+                hear_a_swipe(&controller, &listener);
+            }
+        })
+    };
     // SAFETY: the main thread, as the marker says. `controller` and `over` are
     // view controllers, and what they are asked is in `UIViewController.h`. The
-    // runtime retains the listener for as long as the controller is there. A
-    // delegate of a presentation has no method that it must have.
+    // runtime retains the listener for as long as the controller is there. UIKit
+    // calls the block on this thread.
     unsafe {
         objc_setAssociatedObject(
             from_ref(controller).cast_mut(),
@@ -236,33 +248,47 @@ fn show(controller: &AnyObject, listener: &Listener, main: MainThreadMarker) {
             from_ref::<AnyObject>(listener).cast_mut(),
             OBJC_ASSOCIATION_RETAIN_NONATOMIC,
         );
+        // A sheet takes the keyboard from the field, which then has the focus no
+        // more. UIKit would bring the keyboard back after the sheet, and no field
+        // would hear it. So it goes before.
+        let view: Retained<AnyObject> = msg_send![&over, view];
+        let _: bool = msg_send![&view, endEditing: true];
         let () = msg_send![
             &over,
             presentViewController: controller,
             animated: true,
-            completion: None::<&DynBlock<dyn Fn()>>,
+            completion: &*is_shown,
         ];
-        // UIKit gives no answer when it refuses. We assume that the controller
-        // names who shows it as soon as it is taken. Before that nobody may ask
-        // for the two objects below: see the top of this file.
-        let shown_by: Option<Retained<AnyObject>> = msg_send![controller, presentingViewController];
-        if shown_by.is_none() {
-            tracing::warn!("a sheet for files was not shown");
+        if !hear_a_swipe(controller, listener) {
             return;
         }
-        // A menu that UIKit shows as a popover ends the application unless it
-        // is told where that hangs, which by its reference may be right after
-        // the call that shows it. Above the bottom, where the button is that was
-        // pressed.
+        // The menu, before which nothing goes, is shown by now. As a popover it
+        // ends the application unless it is told where it hangs, which by its
+        // reference may be right after the call that shows it. Above the bottom,
+        // where the button is that was pressed.
         let popover: Option<Retained<AnyObject>> =
             msg_send![controller, popoverPresentationController];
         if let Some(popover) = popover {
-            let view: Retained<AnyObject> = msg_send![&over, view];
             let bounds: CGRect = msg_send![&view, bounds];
             let bottom = CGPoint::new(bounds.size.width / 2.0, bounds.size.height);
             let () = msg_send![&popover, setSourceView: &*view];
             let () = msg_send![&popover, setSourceRect: CGRect::new(bottom, CGSize::ZERO)];
             let () = msg_send![&popover, setPermittedArrowDirections: 0_usize];
+        }
+    }
+}
+
+/// Has `listener` told when the user swipes `controller` away. Whether it is
+/// shown: before that nobody may ask for its presentation, see the top of this
+/// file.
+fn hear_a_swipe(controller: &AnyObject, listener: &Listener) -> bool {
+    // SAFETY: only called on the main thread, by `show` and by the block UIKit
+    // calls there. `controller` is a view controller. A delegate of a
+    // presentation has no method that it must have.
+    unsafe {
+        let shown_by: Option<Retained<AnyObject>> = msg_send![controller, presentingViewController];
+        if shown_by.is_none() {
+            return false;
         }
         let presentation: Option<Retained<AnyObject>> =
             msg_send![controller, presentationController];
@@ -270,6 +296,7 @@ fn show(controller: &AnyObject, listener: &Listener, main: MainThreadMarker) {
             let () = msg_send![&presentation, setDelegate: listener];
         }
     }
+    true
 }
 
 /// The controller of the window, or the topmost sheet over it. None if there is
