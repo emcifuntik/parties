@@ -1,10 +1,13 @@
 //! Settings: which page is open, and what the Voice and audio page, the Video
-//! and sharing page, the App and notifications page and the Storage page edit. The light and the blur of the Appearance
+//! and sharing page and the Storage page edit. What the App and
+//! notifications page edits is in `app`. The light and the blur of the Appearance
 //! page, and its switch for the images of a chat, are fields of
 //! [`ShellState`](super::ShellState).
 
-use super::Updates;
-use crate::{ON_A_MAC, msg};
+mod app;
+
+pub use self::app::{AppSettings, AppSwitch};
+use crate::msg;
 
 /// The pages of Settings, in the order of its navigation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -292,50 +295,6 @@ impl CodecChoice {
     }
 }
 
-/// What the App and notifications page shows and edits.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppSettings {
-    /// The switches of the page that are on.
-    pub switches: Vec<AppSwitch>,
-    /// The name of the language the user chose, or that it follows the
-    /// system. `None` in a program with one language: nothing to choose.
-    pub language: Option<String>,
-    /// The name of the sound played with notifications and the other cues,
-    /// or "Off".
-    pub notification_sound: String,
-    /// The cues play: a sound other than "Off" is chosen.
-    pub sounds: bool,
-    /// How loud the cues play, in percent. Stale here: its slider owns it.
-    pub sound_volume: i32,
-    /// "Do not disturb" is on: no notification and no sound of what others
-    /// do.
-    pub do_not_disturb: bool,
-    /// The version that runs: "0.8.0".
-    pub version: String,
-    /// What a bug report should quote: "Parties 0.8.0 · protocol 2.0".
-    pub build: String,
-    /// The updater of this client. `None` in a build that has none, and in
-    /// a copy no installer put where it is: the window then says nothing
-    /// about updates.
-    pub updates: Option<Updates>,
-    /// This client can send crash reports, and so has a switch for them. A
-    /// build from source has nobody to send them to.
-    pub reports_crashes: bool,
-}
-
-impl AppSettings {
-    pub fn is_on(&self, switch: AppSwitch) -> bool {
-        self.switches.contains(&switch)
-    }
-
-    pub fn set(&mut self, switch: AppSwitch, on: bool) {
-        self.switches.retain(|entry| *entry != switch);
-        if on {
-            self.switches.push(switch);
-        }
-    }
-}
-
 /// What the Storage page shows and edits: the pictures kept on this
 /// computer (the profile pictures of others and the images of chats), so
 /// that they are not fetched again.
@@ -379,106 +338,9 @@ impl StorageSettings {
     }
 }
 
-/// The settings of the App and notifications page that are on or off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AppSwitch {
-    NotifyMentions,
-    NotifyRoomJoins,
-    NotifyStreams,
-    StartWithSystem,
-    StartMinimised,
-    CloseToTray,
-    DiagnosticsOverlay,
-    CrashReports,
-}
-
-impl AppSwitch {
-    /// Every switch, in the order of the page.
-    pub const ALL: [Self; 8] = [
-        Self::NotifyMentions,
-        Self::NotifyRoomJoins,
-        Self::NotifyStreams,
-        Self::StartWithSystem,
-        Self::StartMinimised,
-        Self::CloseToTray,
-        Self::DiagnosticsOverlay,
-        Self::CrashReports,
-    ];
-
-    /// The name of the setting.
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::NotifyMentions => msg::app_notify_mentions(),
-            Self::NotifyRoomJoins => msg::app_notify_joins(),
-            Self::NotifyStreams => msg::app_notify_streams(),
-            Self::StartWithSystem => msg::app_start_with_system(),
-            Self::StartMinimised => msg::app_start_minimised(),
-            Self::CloseToTray if ON_A_MAC => msg::app_close_to_tray_mac(),
-            Self::CloseToTray => msg::app_close_to_tray(),
-            Self::DiagnosticsOverlay => msg::app_overlay(),
-            Self::CrashReports => msg::app_crash_reports(),
-        }
-    }
-
-    /// The line under the name.
-    pub fn hint(self) -> &'static str {
-        match self {
-            Self::NotifyMentions => msg::app_notify_mentions_hint(),
-            Self::NotifyRoomJoins => msg::app_notify_joins_hint(),
-            Self::NotifyStreams => msg::app_notify_streams_hint(),
-            Self::StartWithSystem => msg::app_start_with_system_hint(),
-            Self::StartMinimised if ON_A_MAC => msg::app_start_minimised_hint_mac(),
-            Self::StartMinimised => msg::app_start_minimised_hint(),
-            Self::CloseToTray => msg::app_close_to_tray_hint(),
-            Self::DiagnosticsOverlay => msg::app_overlay_hint(),
-            Self::CrashReports => msg::app_crash_reports_hint(),
-        }
-    }
-
-    /// A short name for element ids: "start-with-system".
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::NotifyMentions => "notify-mentions",
-            Self::NotifyRoomJoins => "notify-room-joins",
-            Self::NotifyStreams => "notify-streams",
-            Self::StartWithSystem => "start-with-system",
-            Self::StartMinimised => "start-minimised",
-            Self::CloseToTray => "close-to-tray",
-            Self::DiagnosticsOverlay => "diagnostics-overlay",
-            Self::CrashReports => "crash-reports",
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_app_switch_is_on_once_or_not_at_all() {
-        let mut app = AppSettings {
-            switches: vec![AppSwitch::CloseToTray],
-            language: None,
-            notification_sound: String::new(),
-            sounds: true,
-            sound_volume: 100,
-            do_not_disturb: false,
-            version: String::new(),
-            build: String::new(),
-            updates: None,
-            reports_crashes: false,
-        };
-        assert!(app.is_on(AppSwitch::CloseToTray));
-        app.set(AppSwitch::CloseToTray, true);
-        app.set(AppSwitch::StartMinimised, true);
-        assert_eq!(
-            app.switches,
-            [AppSwitch::CloseToTray, AppSwitch::StartMinimised]
-        );
-        app.set(AppSwitch::CloseToTray, false);
-        assert!(!app.is_on(AppSwitch::CloseToTray));
-        assert!(app.is_on(AppSwitch::StartMinimised));
-    }
 
     #[test]
     fn the_voice_is_detected_above_the_sensitivity() {

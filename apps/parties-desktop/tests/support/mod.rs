@@ -39,7 +39,7 @@ use parties_transport::handshake::client::{
     Authentication, ClientInfo, JoinCredential, Login, ServerCheck,
 };
 use parties_transport::{ClientConfig, ClientEndpoint, ClientSession, ServerTrust};
-use parties_ui::model::{Onboarding, ShellState};
+use parties_ui::model::{Onboarding, PartyId, ShellState, View};
 use parties_ui::{Command, ShellModel};
 
 /// The longest any step of a test may take. Far above what loopback needs,
@@ -99,6 +99,23 @@ pub async fn make_identity(shell: &Shell) {
     .await;
     model.dispatch(Command::SetPhraseWritten(true));
     model.dispatch(Command::FinishBackup);
+}
+
+/// Joins the party of `code` through the join dialog, and returns its id
+/// once it is in front.
+pub async fn join_party(shell: &Shell, code: String) -> PartyId {
+    let model = shell.model();
+    model.dispatch(Command::JoinWithCode);
+    model.join_code_dialog_signal().set(code);
+    model.dispatch(Command::ContinueJoin);
+    let state = shows(&model, "the party", |state| {
+        matches!(state.switcher.view, View::Party(_)) && !state.voice_rooms.is_empty()
+    })
+    .await;
+    let View::Party(party) = state.switcher.view else {
+        unreachable!();
+    };
+    party
 }
 
 /// Waits until every effect the commands so far asked for has run.

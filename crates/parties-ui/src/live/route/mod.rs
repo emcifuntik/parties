@@ -50,7 +50,7 @@ use self::names::{ask_own_name, set_nickname};
 use self::outside::copy;
 pub use self::pages::{capture_upkeep, pages_upkeep};
 pub use self::pictures::{full_news, wanted_full, wanted_previews};
-pub use self::reading::{chat_upkeep, in_view};
+pub use self::reading::{chat_on_show, chat_upkeep, in_view};
 pub use self::settle::{sessions_changed, settle};
 pub use self::stills::wanted_stills;
 pub use self::updates::{updates_told, updates_upkeep};

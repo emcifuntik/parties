@@ -186,6 +186,7 @@ use crate::{l10n, msg};
 use lurq::images::ImageData;
 
 mod attach;
+mod attention;
 mod full_picture;
 mod lookup;
 mod outside;
@@ -1455,16 +1456,6 @@ impl Shared {
         }
         self.typed_at.store(now, Ordering::Release);
         self.typing.notify_one();
-    }
-
-    /// Somebody looks at the window, or nobody does any more.
-    pub(super) fn set_attended(self: &Arc<Self>, model: &ShellModel, attended: bool) {
-        self.background(model, Input::Attended(attended));
-    }
-
-    /// The window is on the screen, or it is not any more.
-    pub(super) fn set_shown(self: &Arc<Self>, model: &ShellModel, shown: bool) {
-        self.background(model, Input::Shown(shown));
     }
 
     /// The shell put `link` into the address field of the join dialog for

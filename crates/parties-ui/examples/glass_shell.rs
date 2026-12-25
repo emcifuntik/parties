@@ -33,13 +33,13 @@
 //!   start with the menu of the party or of a channel open, with the card
 //!   of a member, or with one of the small dialogs: a new voice room, a new text channel, a new name for a room,
 //!   the join code the menu creates, the question before a kick.
-//! - `--open join`: start with the join dialog open and its field empty,
-//!   as the button of Home's "Add a party" opens it (with `--view home`).
+//! - `--open join`: the join dialog open and its field empty, as Home's "Add a party" opens it (with `--view home`).
 //! - `--open diagnostics|share-diagnostics|overlay`: start with the
 //!   diagnostics on show, on the numbers of a made-up evening: the card
 //!   of the stream the user watches (ivan's screen), the card of the
 //!   user's own screen share over the tiles of the room, or the overlay
 //!   that shows the session as a whole. The overlay goes with any view.
+//! - `--open sound-off|do-not-disturb`: the App page in one of these states.
 //! - `--open updates-<state>`: a client with an updater, in a state of `fixtures::app::show_updates`.
 //! - `--record <dir>`: record frames of the window into `<dir>` and
 //!   exit: `frame-00.png` and so on, and `sheet.png`, all of them side by

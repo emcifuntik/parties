@@ -1,6 +1,6 @@
 //! The cues: the short sounds the client plays when something happens.
 //!
-//! The twelve cues are the files in `sounds/` of the repository, 16-bit
+//! The thirteen cues are the files in `sounds/` of the repository, 16-bit
 //! mono at 48 kHz, built into the crate (about 1 MiB) and decoded once
 //! into a [`SoundBank`]. A [`CuePlayer`] plays up to
 //! [`MAX_PLAYING_CUES`] of them at a time into a signal it is given.
@@ -46,11 +46,13 @@ pub enum Cue {
     StreamStarted,
     /// Someone started to watch your screen.
     ViewerJoined,
+    /// Someone mentioned you.
+    Mentioned,
 }
 
 impl Cue {
     /// Every cue.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Mute,
         Self::Unmute,
         Self::Deafen,
@@ -63,6 +65,7 @@ impl Cue {
         Self::ServerDisconnected,
         Self::StreamStarted,
         Self::ViewerJoined,
+        Self::Mentioned,
     ];
 
     const fn index(self) -> usize {
@@ -88,6 +91,7 @@ impl Cue {
             }
             Self::StreamStarted => include_bytes!("../../../sounds/parties-stream-started.wav"),
             Self::ViewerJoined => include_bytes!("../../../sounds/parties-viewer-joined.wav"),
+            Self::Mentioned => include_bytes!("../../../sounds/parties-mentioned.wav"),
         }
     }
 }
@@ -341,6 +345,30 @@ mod tests {
                 samples.iter().any(|sample| sample.abs() > 0.01),
                 "{cue:?} is silent"
             );
+        }
+    }
+
+    #[test]
+    fn a_mention_is_as_loud_as_the_other_sounds_of_what_others_do() {
+        let bank = SoundBank::embedded().expect("the cues of the repository");
+        // The loudest 50 ms, which is what a short sound is heard as.
+        let level = |cue| {
+            let energy = |part: &[f32]| part.iter().map(|sample| sample * sample).sum::<f32>();
+            let parts = bank.samples(cue).windows(2400).step_by(480);
+            (parts.map(energy).fold(0.0, f32::max) / 2400.0).sqrt()
+        };
+        let peak = |cue| {
+            bank.samples(cue)
+                .iter()
+                .fold(0.0, |most: f32, s| most.max(s.abs()))
+        };
+        for other in [Cue::UserJoined, Cue::UserLeft, Cue::StreamStarted] {
+            assert!(
+                (peak(Cue::Mentioned) - peak(other)).abs() < 0.001,
+                "{other:?}"
+            );
+            let ratio = level(Cue::Mentioned) / level(other);
+            assert!((0.67..1.5).contains(&ratio), "{other:?}: {ratio}");
         }
     }
 

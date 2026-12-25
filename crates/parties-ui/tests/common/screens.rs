@@ -125,6 +125,14 @@ pub fn screens() -> Vec<Screen> {
     };
     let mut all = vec![
         screen("links in messages", fixtures::glass_links(&none)),
+        screen(
+            "the sound off",
+            fixtures::app::with_sound_off(settings(SettingsPage::AppAndNotifications)),
+        ),
+        screen(
+            "do not disturb",
+            fixtures::app::with_do_not_disturb(settings(SettingsPage::AppAndNotifications)),
+        ),
         updates("none"),
         updates("feature"),
         updates("removed"),

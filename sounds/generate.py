@@ -11,7 +11,7 @@ Usage:
     python generate.py              # auto-downloads FluidR3_GM soundfont
     python generate.py my_font.sf2  # use a specific soundfont
     python generate.py --synth      # built-in additive synth (no FluidSynth/mido/numpy)
-    python generate.py --synth parties-stream-started parties-viewer-joined
+    python generate.py --synth parties-stream-started parties-viewer-joined parties-mentioned
 
 When FluidSynth or mido are unavailable the script falls back to the built-in
 synth automatically, so every sound stays reproducible from this file alone.
@@ -309,6 +309,17 @@ SOUNDS = {
         'notes': [
             (0,   E5, 45, 90),
             (110, G5, 55, 130),
+        ],
+    },
+
+    # ── Mentioned: Two quick taps on one high note (Glockenspiel) ─
+    # C6, C6  — "you": a repeated note, which no other sound has, and a
+    # brighter bell than the single low ping of someone joining
+    'parties-mentioned': {
+        'program': GLOCKENSPIEL,
+        'notes': [
+            (0,   C6, 70, 70),
+            (120, C6, 85, 150),
         ],
     },
 }

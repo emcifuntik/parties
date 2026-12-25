@@ -13,7 +13,7 @@ use std::{
 
 use common::{
     Harness,
-    audit::{Node, is_in, name, nodes, takes_a_value},
+    audit::{Node, is_in, is_inert, name, nodes, takes_a_value},
     screens::{LAYERS, Screen, screens, state_of},
     tree_for,
 };
@@ -35,7 +35,7 @@ use parties_ui::{
 /// Windows as tall as the longest page, so that all of it is in reach of
 /// the pointer: as wide as the design, and the narrowest one, which lays
 /// some views out another way.
-const WINDOWS: [(u32, u32); 2] = [(1440, 1700), (960, 1700)];
+const WINDOWS: [(u32, u32); 2] = [(1440, 1700), (960, 1950)];
 
 /// The layer of [`LAYERS`] that is on top.
 fn on_top(nodes: &[Node]) -> Option<&'static str> {
@@ -141,16 +141,19 @@ impl<'a> Listener<'a> {
                 return found;
             };
             clicked.insert((x.to_bits(), y.to_bits()));
-            let tree = &mut self.window.tree;
-            tree.mouse_move(x, y);
-            tree.mouse_down(x, y, MouseButton::Left);
-            tree.mouse_up(x, y, MouseButton::Left);
-            self.window.pass();
+            self.window.press_at((x, y), MouseButton::Left);
             for command in self.asked() {
                 found.entry(command).or_insert_with(|| name.clone());
             }
             self.opened_anew();
         }
+    }
+
+    /// Whether a press in the middle of the field reaches it, which puts
+    /// the keyboard on it.
+    fn takes_a_press(&mut self, field: &Node) -> bool {
+        self.window.press_at(field.middle(), MouseButton::Left);
+        self.focus() == Some(field.node)
     }
 
     /// Goes wherever Tab and the arrows lead: every element the keyboard
@@ -258,7 +261,10 @@ fn whatever_the_mouse_can_do_the_keyboard_can() {
         let stops = keys.stops();
 
         // What takes a value from where it is pressed, and what is typed
-        // into: the keyboard can be on each.
+        // into: the keyboard can be on each. One that is dimmed, having
+        // nothing to act on, is for neither the keyboard nor the mouse.
+        let mut presses = Listener::new(screen, size);
+        let within = nodes(&presses.window.tree);
         let fields: Vec<String> = seen
             .iter()
             .enumerate()
@@ -267,6 +273,7 @@ fn whatever_the_mouse_can_do_the_keyboard_can() {
                     && !node.dropped
                     && !stops.contains(&node.node)
                     && layer.is_none_or(|layer| is_in(&seen, *index, layer))
+                    && !(is_inert(&seen, *index) && !presses.takes_a_press(&within[*index]))
             })
             .map(|(index, node)| format!("{}: {}", name(&seen, index), node.tag))
             .collect();

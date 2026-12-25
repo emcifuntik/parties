@@ -435,8 +435,8 @@ Every package carries the licence texts of what is in it, and each program
 has a bill of materials: [11](11-quality-and-release.md) section 5.4. What
 that work found on 2026-12-22, **for the owner to confirm**:
 
-- **Sounds.** Two of the twelve cues are exactly what the synthesiser of
-  `sounds/generate.py` makes. The other ten were made another way; the script
+- **Sounds.** Three of the thirteen cues are exactly what the synthesiser of
+  `sounds/generate.py` makes (the third, of a mention, since 2026-12-26). The other ten were made another way; the script
   names the Fluid (R3) SoundFont (MIT) as its default instruments, so the
   notices name it. Which one was used is written nowhere.
 - **AV1.** The patent licence of the Alliance for Open Media asks to be given

@@ -15,9 +15,13 @@ pub(in crate::live) fn stored_switch(
     switch: AppSwitch,
 ) -> &mut bool {
     match switch {
-        AppSwitch::NotifyMentions => &mut app.notify_mentions,
-        AppSwitch::NotifyRoomJoins => &mut app.notify_room_joins,
-        AppSwitch::NotifyStreams => &mut app.notify_streams,
+        AppSwitch::SoundMentions => &mut app.sound_mentions,
+        AppSwitch::SoundRoom => &mut app.sound_room,
+        AppSwitch::SoundStreams => &mut app.sound_streams,
+        AppSwitch::NoticeMentions => &mut app.notice_mentions,
+        AppSwitch::NoticeRoom => &mut app.notice_room,
+        AppSwitch::NoticeStreams => &mut app.notice_streams,
+        AppSwitch::NoticeOwnStream => &mut app.notice_own_stream,
         AppSwitch::StartWithSystem => &mut app.start_with_system,
         AppSwitch::StartMinimised => &mut app.start_minimised,
         AppSwitch::CloseToTray => &mut app.close_to_tray,

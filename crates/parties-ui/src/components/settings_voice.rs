@@ -31,6 +31,7 @@ use super::{
     slider::{SLIDER, slider},
     split,
     surface::{FILL, surfaced},
+    unavailable::{UNAVAILABLE, Unavailable},
 };
 use crate::{
     commands::Command,
@@ -61,9 +62,6 @@ const SWITCH_ROW: f32 = 36.0;
 /// Heights of the two cards' bodies: both columns of "Input" are as tall.
 const INPUT_BODY: f32 = 320.0;
 const OUTPUT_BODY: f32 = LABEL + LABEL_GAP + FIELD;
-/// How much of a control shows that has nothing to act on: what the window
-/// dims such controls to everywhere.
-pub(crate) const UNAVAILABLE: f32 = 0.45;
 
 /// The cards of the page, top to bottom.
 pub(crate) fn voice_cards(tokens: &Tokens, model: &ShellModel) -> [Stack; 2] {
@@ -167,16 +165,6 @@ fn no_device_field(tokens: &Tokens, id: &'static str, glyph: Icon, said: &str) -
     )
     .child(icon(glyph, 16.0, tokens.text_muted))
     .child(text(TextRole::Body, tokens.text_secondary, said).id(format!("{id}-value")))
-}
-
-/// A part of the page that has nothing to act on: dimmed, and deaf to the
-/// pointer and the keyboard, as the sound controls of a stream without
-/// sound are.
-fn unavailable(part: Column) -> Column {
-    part.opacity(UNAVAILABLE)
-        .class("inert")
-        .inert(true)
-        .pointer_events_none()
 }
 
 /// The microphone level as bars. The bars under the sensitivity are dim:
@@ -401,11 +389,8 @@ fn input_card(tokens: &Tokens, model: &ShellModel, voice: &VoiceSettings) -> Sta
         ))
         .child(Spacer::new().height(10.0))
         .child(note(tokens.text_muted, msg::voice_sensitivity_hint()));
-    let (level, gate) = if voice.no_microphone {
-        (unavailable(level), unavailable(gate))
-    } else {
-        (level, gate)
-    };
+    let level = level.unavailable_if(voice.no_microphone);
+    let gate = gate.unavailable_if(voice.no_microphone);
     let device_and_level = Column::new()
         .child(field_label(tokens, msg::voice_input_device()))
         .child(Spacer::new().height(LABEL_GAP))
