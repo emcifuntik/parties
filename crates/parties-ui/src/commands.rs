@@ -507,6 +507,8 @@ pub enum AdminCommand {
     ChangeMemberNickname(UserId),
     /// Mute a member for everyone, or lift that.
     SetServerMute(UserId, bool),
+    /// Take a member of the party to another voice room.
+    MoveMember { user: UserId, room: RoomId },
     /// Ask before a member is removed from the party. They may join again.
     KickMember(UserId),
     /// Ask before a member is removed and their key kept out.

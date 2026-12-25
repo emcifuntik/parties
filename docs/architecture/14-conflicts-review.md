@@ -280,7 +280,7 @@ Each read once by the reviewing pass; all decided as written.
 - "Manage server" alone lowers limits that bind higher roles; the audit log names channels hidden from its reader; slow mode resets by deleting one's last message; `MoveMember` ignores the room limit.
 - `partiesctl --identity` reads 2.0 phrases only. No longer a finding: since D-37 nothing reads 1.x phrases.
 - A shortcut cannot be unset, and two actions can share a chord.
-- Timeout, move, server deafen, and a ban with a reason or a duration have no control in the window.
+- Timeout, server deafen, and a ban with a reason or a duration have no control in the window. Moving a member has one since 2026-12-25 (`08` section 6.1, "Moving a member").
 
 Fixed in the client: the description limit is `MAX_DESCRIPTION_CHARS` of `parties-proto` (1024); the lifetime list of a code follows the server's maximum; the reason of a kick or ban is shown to the member removed; the popped-out stream stays; the draft, the answer and the mentions are kept per channel, the attached files while the engine keeps the chat open (eight chats); the share grid lists every source and scrolls; frame rates above the limit are marked in their lists and the bitrate says the limit; a shortcut can be unset, and a chord another action has is asked about; a request over the rate is not lost. The rest is open.
 

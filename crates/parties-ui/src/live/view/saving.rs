@@ -95,10 +95,13 @@ impl ViewState {
     pub fn not_asked(&mut self, effects: &[Effect]) {
         self.attaching.not_asked(effects);
         for effect in effects {
-            if let Effect::Request(ask) = effect
-                && let Then::Saved(save) = ask.then
-            {
-                self.admin.saves.failed(ask.party, save);
+            let Effect::Request(ask) = effect else {
+                continue;
+            };
+            match ask.then {
+                Then::Saved(save) => self.admin.saves.failed(ask.party, save),
+                Then::Moved { number, .. } => self.moving.failed(number),
+                _ => {}
             }
         }
     }

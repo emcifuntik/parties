@@ -9,7 +9,7 @@ use parties_core::{
 };
 use parties_identity::{JoinLink, KeyHash};
 use parties_perm::Permissions;
-use parties_proto::v2::{self, ChannelKind};
+use parties_proto::v2;
 
 use super::super::effect::{Connected, Effect, KeyFailure, Outcome, Page, PageKind, Rows};
 use super::super::lists::lifetime_label;
@@ -28,8 +28,10 @@ use crate::model::{
 };
 use crate::msg;
 
+mod left_room;
 mod requested;
 
+use self::left_room::left_room;
 use self::requested::requested;
 
 /// Closes the dialog that waits for the system's dialog, when it is the
@@ -710,13 +712,8 @@ pub fn settle(
             cause,
             shares,
         } => {
-            let to = to.and_then(|to| {
-                let session = sources.sessions.iter().find(|s| s.key == session)?;
-                Some(session.data.channel(to, ChannelKind::Voice)?.name.as_str())
-            });
-            if let Some(said) = text::left_room_text(cause, &room, to, &shares) {
-                view.failed(said, now_ms);
-            }
+            let (went, why) = ((session, to), (cause, room.as_str(), shares.as_slice()));
+            left_room(view, sources, went, why, now_ms);
             Vec::new()
         }
         Outcome::Undrawable { own } => {
@@ -744,6 +741,7 @@ pub fn settle(
         }
         Outcome::Tick => {
             view.expire_toasts(now_ms);
+            view.moving.tick(now_ms);
             Vec::new()
         }
     }

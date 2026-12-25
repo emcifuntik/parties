@@ -1,6 +1,7 @@
 //! The lists behind the fields: what each one offers on the machine and in
 //! the party of the design, and where a choice goes.
 
+use super::moves;
 use crate::model::{
     JoinPolicy, ListField, OpenList, Prompt, RoleId, RoleKind, ShellState, StorageSettings,
 };
@@ -13,9 +14,10 @@ const JOIN_POLICIES: [JoinPolicy; 4] = [
     JoinPolicy::Approval,
 ];
 
-/// Opens the list of `field`, if what the field belongs to is there: the
+/// Closes the menus and opens the list of `field`, if what the field belongs to is there: the
 /// list of a dialog needs its dialog.
 pub(super) fn open(state: &mut ShellState, field: ListField) {
+    super::close_menus(state);
     let Some(current) = current(state, field) else {
         return;
     };
@@ -28,8 +30,12 @@ pub(super) fn choose(state: &mut ShellState, index: usize) {
     let Some(list) = state.open_list.take() else {
         return;
     };
-    if let Some(option) = list.options.into_iter().nth(index) {
-        set(state, list.field, index, option.label);
+    let Some(option) = list.options.into_iter().nth(index) else {
+        return;
+    };
+    match (option.room, &state.profile_card) {
+        (Some(room), Some(card)) => moves::move_member(state, card.user, room),
+        _ => set(state, list.field, index, option.label),
     }
 }
 
@@ -130,6 +136,8 @@ fn choices(state: &ShellState, field: ListField) -> Vec<String> {
         ListField::PickerAudioScope => {
             owned(&[msg::share_sound_window(), msg::share_sound_everything()])
         }
+        // The rooms of a card are none of the texts chosen here.
+        ListField::MoveTo => Vec::new(),
     }
 }
 
@@ -183,6 +191,7 @@ fn current(state: &ShellState, field: ListField) -> Option<String> {
         ListField::PickerFrameRate => state.share.as_ref()?.frame_rate.clone(),
         ListField::PickerCodec => state.share.as_ref()?.codec.clone(),
         ListField::PickerAudioScope => state.share.as_ref()?.audio_scope.clone(),
+        ListField::MoveTo => return None,
     })
 }
 
@@ -277,5 +286,6 @@ fn set(state: &mut ShellState, field: ListField, index: usize, label: String) {
                 share.audio_scope = label;
             }
         }
+        ListField::MoveTo => {}
     }
 }

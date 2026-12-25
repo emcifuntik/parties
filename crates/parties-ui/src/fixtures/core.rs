@@ -16,8 +16,8 @@ use crate::{
     model::{
         AdminChannel, Avatar, BackupPhrase, CenterView, ChannelId, Chat, CheckedPhrase, Confirm,
         Corner, CreateIdentity, HardwareKeyName, History, HotkeyClash, JoinDialog, JoinHolds,
-        JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS, MessageId,
-        MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
+        JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, ListField, MAX_TOASTS,
+        MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
         PartySettingsPage, PictureCrop, Presence, Prompt, RestoreIdentity, RestoreMethod,
         RoomActivity, RoomId, RoomMember, RoomRef, ShareKind, ShellState, StorageSettings,
         StreamSource, Streams, Toast, ToastKind, TrustDialog, TrustKind, UserId, View,
@@ -388,10 +388,8 @@ impl FixtureCore {
                 state.crop = Some(crop_of(source));
             }
             Command::ChooseAnotherPicture => choose_another_picture(state),
-            Command::OpenList(field) => {
-                close_menus(state);
-                lists::open(state, field);
-            }
+            Command::OpenList(ListField::MoveTo) => moves::open_rooms(state),
+            Command::OpenList(field) => lists::open(state, field),
             Command::ChooseListOption(index) => lists::choose(state, index),
             Command::NudgeCropZoom(by) => {
                 if let Some(crop) = state.crop.take() {
@@ -601,6 +599,7 @@ impl FixtureCore {
         // with its button, the overlay with its switch.
         super::diagnostics::sync(state);
         pictures::follow(state);
+        moves::follow(state);
     }
 
     fn select_channel(&mut self, state: &mut ShellState, channel: ChannelId) {
@@ -1309,6 +1308,7 @@ mod admin;
 pub(crate) mod chat;
 mod history;
 mod lists;
+pub(super) mod moves;
 mod pictures;
 mod streams;
 #[cfg(test)]

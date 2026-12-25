@@ -1,8 +1,11 @@
 //! The requests a session makes for the window.
 
 use parties_core::{Engine, RequestError};
+use parties_proto::v2;
 
-use super::super::effect::{Answer, Ask, PartyRequest};
+use super::super::effect::{Answer, Ask, Page, PartyRequest, Rows};
+use super::super::limits::{AUDIT_PAGE, BAN_PAGE, CODE_PAGE, MEMBER_PAGE};
+use super::super::source::SessionKey;
 use super::Shared;
 
 impl Shared {
@@ -46,6 +49,7 @@ impl Shared {
             PartyRequest::BanMember(request) => done!(request),
             PartyRequest::UnbanMember(request) => done!(request),
             PartyRequest::ServerMute(request) => done!(request),
+            PartyRequest::MoveMember(request) => done!(request),
             PartyRequest::UpdateServerSettings(request) => engine
                 .request(session, (**request).clone())
                 .await
@@ -58,6 +62,61 @@ impl Shared {
             PartyRequest::FetchServerStats(request) => {
                 engine.request(session, *request).await.map(Answer::Stats)
             }
+        }
+    }
+
+    /// Runs a bulk request.
+    pub(super) async fn fetch(
+        engine: &Engine,
+        session: SessionKey,
+        page: Page,
+    ) -> Result<Rows, RequestError> {
+        let session = Self::session_id(engine, session).ok_or(RequestError::NoSuchSession)?;
+        match page {
+            Page::Members { after } => engine
+                .fetch(
+                    session,
+                    v2::ListMembers {
+                        after_id: after,
+                        limit: MEMBER_PAGE,
+                        ..v2::ListMembers::default()
+                    },
+                )
+                .await
+                .map(|page| Rows::Members { after, page }),
+            Page::JoinCodes => engine
+                .fetch(
+                    session,
+                    v2::ListJoinCodes {
+                        limit: CODE_PAGE,
+                        include_inactive: true,
+                        ..v2::ListJoinCodes::default()
+                    },
+                )
+                .await
+                .map(Rows::JoinCodes),
+            Page::Bans => engine
+                .fetch(
+                    session,
+                    v2::ListBans {
+                        limit: BAN_PAGE,
+                        ..v2::ListBans::default()
+                    },
+                )
+                .await
+                .map(Rows::Bans),
+            Page::Audit { before } => engine
+                .fetch(
+                    session,
+                    v2::FetchAuditLog {
+                        anchor: (before != 0)
+                            .then_some(v2::fetch_audit_log::Anchor::BeforeId(before)),
+                        limit: AUDIT_PAGE,
+                        ..v2::FetchAuditLog::default()
+                    },
+                )
+                .await
+                .map(|page| Rows::Audit { before, page }),
         }
     }
 }

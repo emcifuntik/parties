@@ -26,6 +26,8 @@ use super::{
     control::{Grouped, Named, Said, control, entered_by_keys},
     icon::{Icon, icon},
     icon_button, layer_host,
+    list_popup::ListLayer,
+    move_to_room::move_button,
     music_menu::{SOUND_GAP, TILE_BUTTON, mute_button, volume_slider, volume_value},
     party_settings::{Tall, role_color},
     slider::slider,
@@ -152,9 +154,9 @@ fn music(content: Tall, tokens: &Tokens, model: &ShellModel, user: UserId) -> Ta
         )
 }
 
-/// What the user may do to `card.user`, and its height: the mute over the
-/// whole width, under it what sends them away, in equal parts. What they
-/// may not do leaves no hole.
+/// What the user may do to `card.user`, and its height: the mute and the way
+/// to another room over the whole width, under them what sends them away, in
+/// equal parts. What they may not do leaves no hole.
 fn moderation(tokens: &Tokens, model: &ShellModel, card: &ProfileCard) -> (Column, f32) {
     let (user, actions, server_muted) = (card.user, card.actions, card.server_muted);
     let mut lines: Vec<Element> = Vec::new();
@@ -175,6 +177,8 @@ fn moderation(tokens: &Tokens, model: &ShellModel, card: &ProfileCard) -> (Colum
         .on_click(model.admin(AdminCommand::SetServerMute(user, !server_muted)));
         lines.push(mute.into());
     }
+    let whole_line = (WIDTH - 2.0 * PADDING, BUTTON);
+    lines.extend(move_button(tokens, model, card, whole_line).map(Element::from));
     let removals = [
         (
             actions.kick,
@@ -293,13 +297,22 @@ impl Component for ProfileCardLayer {
                     })
                     .on_click(|event: MouseEvent| event.stop_propagation()),
             );
+        // The list of "Move to another room": the toolkit hangs a popup of
+        // the window only from what is in the window, not in a layer over it.
+        let layer = if model.list_is_of_card() {
+            layer.child(ctx.mount::<ListLayer>(model.clone()))
+        } else {
+            layer
+        };
         layer_host(Some(if by_key {
             Modal::new(layer)
                 .dismiss_on_escape(false)
                 .takes_focus(true)
                 .into()
         } else {
-            entered_by_keys(ctx, move || model.profile_card_user().is_some(), layer).into()
+            // The keys are those of the open list while there is one.
+            let open = move || model.profile_card_user().is_some() && !model.list_shown();
+            entered_by_keys(ctx, open, layer).into()
         }))
     }
 }

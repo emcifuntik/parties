@@ -482,7 +482,7 @@ fn the_overlay_takes_no_press_but_on_its_close_button() {
         "the member is under the overlay"
     );
     assert!(shell.model.snapshot().profile_card.is_none());
-    shell.click("member-1");
+    shell.right_click("member-1");
     assert!(
         shell.model.snapshot().profile_card.is_some(),
         "the press went through the overlay"

@@ -40,7 +40,7 @@ fn openings() -> Vec<Opening> {
         }),
         ("pinned", |shell| shell.click("chat-pinned")),
         ("search", |shell| shell.click("chat-search")),
-        ("card", |shell| shell.click("member-3")),
+        ("card", |shell| shell.right_click("member-3")),
         ("card by right", |shell| {
             shell.right_click("room-1-member-2")
         }),
@@ -155,7 +155,7 @@ fn a_press_beside_a_list_of_the_chat_does_what_it_is_on() {
         assert!(state(&shell).chat.drawer.is_none(), "{list}");
 
         let mut shell = with_list();
-        shell.click("member-3");
+        shell.right_click("member-3");
         assert!(state(&shell).profile_card.is_some(), "{list}");
         assert!(state(&shell).chat.drawer.is_none(), "{list}");
     }
@@ -252,18 +252,19 @@ fn one_press_goes_from_one_menu_to_the_next() {
 fn the_row_of_a_member_closes_their_card_and_opens_that_of_another() {
     let mut shell = Harness::new();
     let card = |shell: &Harness| state(shell).profile_card.map(|card| card.user);
+    // The left button opens no card from the members panel.
+    shell.click("room-1-member-3");
+    assert_eq!(card(&shell), Some(UserId(3)));
+    shell.click("room-1-member-3");
+    assert_eq!(card(&shell), None);
     for row in ["member-3", "room-1-member-3"] {
-        shell.click(row);
-        assert_eq!(card(&shell), Some(UserId(3)), "{row}");
-        shell.click(row);
-        assert_eq!(card(&shell), None, "{row}");
         shell.right_click(row);
         assert_eq!(card(&shell), Some(UserId(3)), "{row}");
         shell.right_click(row);
         assert_eq!(card(&shell), None, "{row}");
     }
-    shell.click("member-3");
-    shell.click("member-2");
+    shell.right_click("member-3");
+    shell.right_click("member-2");
     assert_eq!(card(&shell), Some(UserId(2)));
     // The other row of the same member is as good as the first.
     shell.click("room-1-member-2");
@@ -273,7 +274,7 @@ fn the_row_of_a_member_closes_their_card_and_opens_that_of_another() {
 #[test]
 fn a_press_inside_a_menu_or_the_card_stays_there() {
     let mut shell = Harness::new();
-    shell.click("member-3");
+    shell.right_click("member-3");
     for button in [MouseButton::Left, MouseButton::Right] {
         shell.press("profile-card-name", 0.5, button);
         assert!(shell.exists("profile-card"), "{button:?}");
@@ -300,7 +301,7 @@ fn a_press_that_closed_a_menu_is_over_with_its_release_and_drags_on() {
     // A double click on one's own name renames once, its first press
     // having closed the card.
     let mut shell = Harness::new();
-    shell.click("member-3");
+    shell.right_click("member-3");
     shell.click("own-room-row");
     assert!(nothing_open(&shell));
     assert_eq!(state(&shell).renaming, None);

@@ -408,6 +408,16 @@ failed-mute-member = Could not mute { $name }.
 # $name (String) - the name of a member
 failed-unmute-member = Could not unmute { $name }.
 
+# Taking a member to another voice room. One of the three after it, or a
+# general reason, may follow in a sentence of its own.
+# $name (String) - the name of a member
+failed-move-member = Could not move { $name }.
+
+# "They" is the member, "you" the one who moves them.
+move-refused-they = They cannot enter that room.
+move-refused-you = You cannot enter that room.
+move-refused-left = They are no longer in a voice room.
+
 failed-revoke-code = Could not revoke the join code.
 failed-unban = Could not lift the ban.
 failed-load-messages = Could not load the messages.

@@ -51,7 +51,7 @@
 use core::time::Duration;
 use std::collections::BTreeSet;
 
-use parties_perm::{Permissions, Timestamp};
+use parties_perm::{Seats, Timestamp};
 use parties_proto::bulk;
 use parties_proto::bytes::Bytes;
 use parties_proto::ids::{SessionId, TrackId};
@@ -117,8 +117,7 @@ impl World {
         if current != Some(channel) {
             let taken = self.rooms.get(&channel).map_or(0, BTreeSet::len);
             let limit = usize::try_from(state.user_limit).unwrap_or(usize::MAX);
-            if limit > 0 && taken >= limit && !auth.held().contains(Permissions::BYPASS_USER_LIMIT)
-            {
+            if (Seats { taken, limit }).full_for(auth.held()) {
                 // A member whose connection dropped is back before the
                 // server has given the dead session up, and the seat that
                 // session still holds is their own. It is ended instead of

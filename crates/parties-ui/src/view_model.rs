@@ -26,12 +26,12 @@ use crate::{
         AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
         CreateIdentity, Diagnostics, Dialog, EmojiGroup, EmojiPicker, EmojiTarget, Home, Hotkeys,
         IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyDialog, Keys, Layer, ListField,
-        MemberList, MentionPicker, MessageId, MusicHeard, MusicMenu, Onboarding, OpenList,
-        PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop, PopOutPlace,
-        Popup, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
-        SettingsPage, SharePicker, ShellState, StorageSettings, StreamView, Switcher, TextChannel,
-        Toast, TrustDialog, Upload, VideoSettings, View, VoiceBlockMenu, VoiceRoom, VoiceSettings,
-        WayOut, emoji,
+        MemberList, MemberMoves, MentionPicker, MessageId, MusicHeard, MusicMenu, Onboarding,
+        OpenList, PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop,
+        PopOutPlace, Popup, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft,
+        RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState, StorageSettings,
+        StreamView, Switcher, TextChannel, Toast, TrustDialog, Upload, VideoSettings, View,
+        VoiceBlockMenu, VoiceRoom, VoiceSettings, WayOut, emoji,
     },
     theme::LightId,
 };
@@ -113,6 +113,8 @@ struct Signals {
     members: Signal<MemberList>,
     member_search: Signal<String>,
     members_panel_open: Signal<bool>,
+    /// Who can be taken to another voice room, and who is on the way.
+    moves: Signal<MemberMoves>,
     me: Signal<SelfState>,
     stream_menu_open: Signal<bool>,
     presence_menu_open: Signal<bool>,
@@ -200,43 +202,6 @@ pub enum KeyOutcome {
     Stays,
     /// Nothing is open that the key is for: it goes where it would go.
     Nothing,
-}
-
-/// The small picture of one source of the share dialog, and the icon of
-/// its application: pictures of the toolkit, made off the window's
-/// thread about once a second while the dialog is open. The dialog knows
-/// a source by its number ([`ShareSource::id`](crate::model::ShareSource)).
-#[derive(Clone)]
-pub struct ShareThumbnail {
-    /// The source.
-    pub id: u32,
-    /// What it shows now. `None` while there is no picture of it: it was
-    /// not taken yet, the window is minimised and was never seen, or its
-    /// content is kept out of captures.
-    pub picture: Option<ImageData>,
-    /// The icon of its application, for a window that has one.
-    pub icon: Option<ImageData>,
-}
-
-impl PartialEq for ShareThumbnail {
-    fn eq(&self, other: &Self) -> bool {
-        let same = |a: &Option<ImageData>, b: &Option<ImageData>| {
-            a.as_ref().map(ImageData::id) == b.as_ref().map(ImageData::id)
-        };
-        self.id == other.id && same(&self.picture, &other.picture) && same(&self.icon, &other.icon)
-    }
-}
-
-impl std::fmt::Debug for ShareThumbnail {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let size =
-            |image: &Option<ImageData>| image.as_ref().map(|image| (image.width(), image.height()));
-        f.debug_struct("ShareThumbnail")
-            .field("id", &self.id)
-            .field("picture", &size(&self.picture))
-            .field("icon", &size(&self.icon))
-            .finish()
-    }
 }
 
 /// The texts of the party's settings that a text input owns, one value per
@@ -455,6 +420,7 @@ struct Inner {
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
     people: people::PeoplePlace,
+    holding: holding::Holding,
     stream_pictures: stream_surfaces::StreamPictures,
     chat_pictures: chat_pictures::ChatPictures,
 }
@@ -587,6 +553,7 @@ impl ShellModel {
             members: Signal::new(state.members),
             member_search: Signal::new(state.member_search),
             members_panel_open: Signal::new(state.members_panel_open),
+            moves: Signal::new(state.moves),
             me: Signal::new(state.me),
             stream_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Stream)),
             presence_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Presence)),
@@ -669,6 +636,7 @@ impl ShellModel {
                 let_go_seen: AtomicU64::new(0),
                 updates: updates::UpdatesPlace::new(),
                 people: people::PeoplePlace::new(),
+                holding: holding::Holding::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
                 chat_pictures,
             }),
@@ -846,6 +814,7 @@ impl ShellModel {
             members: signals.members.get_untracked(),
             member_search: signals.member_search.get_untracked(),
             members_panel_open: signals.members_panel_open.get_untracked(),
+            moves: signals.moves.get_untracked(),
             me: signals.me.get_untracked(),
             open_menu: if signals.stream_menu_open.get_untracked() {
                 Some(VoiceBlockMenu::Stream)
@@ -1030,6 +999,7 @@ impl ShellModel {
         set_if_changed(&signals.members, state.members);
         set_if_changed(&signals.member_search, state.member_search);
         set_if_changed(&signals.members_panel_open, state.members_panel_open);
+        self.take_moves(state.moves);
         set_if_changed(&signals.me, state.me);
         // Close before opening, so the two menus are never open together,
         // not even between two signal writes.
@@ -1541,7 +1511,8 @@ impl ShellModel {
     /// must not be lost to a key stays, and nothing under it closes
     /// either.
     pub fn escape(&self) -> KeyOutcome {
-        if self.close_emoji_picker() {
+        // Whoever is held is let go of, and nothing closes.
+        if self.end_hold() || self.close_emoji_picker() {
             return KeyOutcome::Done;
         }
         let state = self.snapshot();
@@ -2021,35 +1992,6 @@ impl ShellModel {
 }
 
 impl ShellModel {
-    /// The small pictures of what the share dialog lists, by themselves.
-    ///
-    /// Not part of the state: they are taken while the dialog is open,
-    /// about once a second, and written here when one of them changed;
-    /// the dialog is drawn again then, and nothing else. An empty list
-    /// when the dialog closes lets go of every picture. May be called
-    /// from any thread.
-    pub fn set_share_thumbnails(&self, thumbnails: Vec<ShareThumbnail>) {
-        set_if_changed(&self.inner.signals.share_thumbnails, thumbnails);
-    }
-
-    /// The small picture and the icon of a source of the share dialog,
-    /// when it has either. A view that reads it is drawn again when the
-    /// pictures change.
-    pub fn share_thumbnail(&self, id: u32) -> Option<ShareThumbnail> {
-        self.inner.signals.share_thumbnails.with(|thumbnails| {
-            thumbnails
-                .iter()
-                .find(|thumbnail| thumbnail.id == id)
-                .cloned()
-        })
-    }
-
-    /// The small pictures there are, as an owner of the state or a test
-    /// reads them: nothing follows this read.
-    pub fn share_thumbnails(&self) -> Vec<ShareThumbnail> {
-        self.inner.signals.share_thumbnails.get_untracked()
-    }
-
     /// The picture of the camera preview of the Video and sharing page,
     /// by itself, or `None` to take it away.
     ///
@@ -2303,6 +2245,7 @@ impl ShellModel {
         set_if_changed(&signals.mention, state.mention);
         set_if_changed(&signals.members, state.members);
         set_if_changed(&signals.members_panel_open, state.members_panel_open);
+        self.take_moves(state.moves);
         set_if_changed(&signals.me, state.me);
         set_if_changed(&signals.channel_menu, state.channel_menu);
         set_if_changed(&signals.home_menu, state.home_menu);
@@ -2345,13 +2288,17 @@ impl ShellModel {
 
 mod chat_pictures;
 mod history;
+mod holding;
 mod menus;
 mod people;
+mod share_thumbnails;
 mod stream_surfaces;
 mod updates;
 
 pub use self::chat_pictures::FullPixels;
+pub(crate) use self::holding::{Held, Over, RoomLook, RoomsPlace};
 pub(crate) use self::people::{CardOrigin, CardSide, OwnName};
+pub use self::share_thumbnails::ShareThumbnail;
 pub use self::stream_surfaces::StreamSurface;
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! Fields that show one of a list of choices, and the list while it is
 //! open under its field.
 
+use super::RoomId;
+
 /// A field of the window that shows one of a list of choices. A press on
 /// it opens the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,10 +52,12 @@ pub enum ListField {
     /// same two settings the Video and sharing page shows.
     MenuCameraResolution,
     MenuCameraFrameRate,
+    /// The rooms that take the member whose card is open.
+    MoveTo,
 }
 
 impl ListField {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::InputDevice,
         Self::OutputDevice,
         Self::Camera,
@@ -79,6 +83,7 @@ impl ListField {
         Self::PickerAudioScope,
         Self::MenuCameraResolution,
         Self::MenuCameraFrameRate,
+        Self::MoveTo,
     ];
 
     /// The place of the field in [`Self::ALL`].
@@ -93,6 +98,10 @@ pub struct ListOption {
     pub label: String,
     /// The choice in use.
     pub selected: bool,
+    /// The voice room the choice stands for, where the choices are rooms:
+    /// two of them may have the same name, and they come and go while the
+    /// list is open.
+    pub room: Option<RoomId>,
 }
 
 /// The list of a field, while it is open.
@@ -119,7 +128,21 @@ impl OpenList {
                 ListOption {
                     selected: label == current,
                     label,
+                    room: None,
                 }
+            })
+            .collect();
+        Self { field, options }
+    }
+
+    /// The list of `field` over voice rooms, none of which is in use.
+    pub fn of_rooms(field: ListField, rooms: impl IntoIterator<Item = (RoomId, String)>) -> Self {
+        let options = rooms
+            .into_iter()
+            .map(|(room, label)| ListOption {
+                label,
+                selected: false,
+                room: Some(room),
             })
             .collect();
         Self { field, options }

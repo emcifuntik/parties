@@ -21,6 +21,8 @@ mod key_dialog;
 mod layer;
 mod list;
 mod me;
+mod member_actions;
+mod moves;
 mod music;
 mod notice;
 mod onboarding;
@@ -74,6 +76,8 @@ pub use self::{
     layer::{Dialog, Layer, Popup, WayOut, shown_once},
     list::{ListField, ListOption, OpenList},
     me::{RoomRef, SelfState},
+    member_actions::MemberActions,
+    moves::{MemberMoves, Movable, MoveRefusal, MoveUnderWay, why_not_here},
     music::{MusicChoice, MusicHeard, MusicMenu},
     notice::{MAX_TOASTS, Reconnecting, Toast, ToastKind},
     onboarding::{
@@ -83,9 +87,9 @@ pub use self::{
     party_admin::{
         Access, AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog,
         AuditPart, Ban, ChannelOverride, ChannelSettings, CodeEnds, CodeFilter, CodeStatus,
-        EffectiveCheck, JoinCodeRow, JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey,
-        MemberRow, NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage,
-        PartyStats, Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles,
+        EffectiveCheck, JoinCodeRow, JoinCodes, JoinPolicy, MemberFilter, MemberKey, MemberRow,
+        NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage, PartyStats, Role,
+        RoleColor, RoleHolder, RoleId, RoleKind, Roles,
     },
     party_profile::{PartyProfile, ProfileChange, ProfileProblem},
     paste::{MAX_PASTED_PICTURE_BYTES, MAX_PASTED_PICTURE_SIDE, Pasted, PastedPicture},
@@ -210,6 +214,8 @@ pub struct ShellState {
     /// The text in the member search field.
     pub member_search: String,
     pub members_panel_open: bool,
+    /// Who can be taken to another voice room, and who is on the way.
+    pub moves: MemberMoves,
     pub me: SelfState,
     /// The menu open above the voice block, if any. One at most.
     pub open_menu: Option<VoiceBlockMenu>,
