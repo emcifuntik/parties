@@ -10,6 +10,7 @@ use parties_encdec::backends::media_foundation::{MAX_QUEUED_INPUTS, OutputQueue}
 use parties_video::handover::HandoverMeter;
 use parties_video::limits::ENCODE_TICK;
 
+use super::link::Path;
 use super::*;
 
 /// How long a query of an encoder set to 60 frames a second waits.
@@ -26,7 +27,7 @@ const DRIVER_FRAMES: usize = 2;
 
 /// How a call gives what is ready.
 #[derive(Clone, Copy, Debug)]
-enum Loop {
+pub(super) enum Loop {
     /// AMF: it collects every unit that is owed, the one of its own frame
     /// too, and gives the oldest.
     Collects,
@@ -35,12 +36,44 @@ enum Loop {
     TakesOne,
 }
 
+/// When something else holds the card.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Busy {
+    from_us: i64,
+    for_us: i64,
+    every_us: i64,
+}
+
+impl Busy {
+    pub(super) const fn once(from_us: i64, for_us: i64) -> Self {
+        Self::each(i64::MAX, from_us, for_us)
+    }
+
+    /// For `for_us` of every `every_us`, from `from_us` on.
+    pub(super) const fn each(every_us: i64, from_us: i64, for_us: i64) -> Self {
+        Self {
+            from_us,
+            for_us,
+            every_us,
+        }
+    }
+
+    /// When the card is free, `at_us` at the earliest.
+    fn free_from(self, at_us: i64) -> i64 {
+        let into_us = (at_us - self.from_us) % self.every_us;
+        if (0..self.for_us).contains(&into_us) {
+            at_us - into_us + self.for_us
+        } else {
+            at_us
+        }
+    }
+}
+
 /// An encoder on a card that something else holds for a while.
-struct Encoder {
+pub(super) struct Encoder {
     how: Loop,
     encode_us: i64,
-    /// The card is held from the first to the second.
-    busy_us: (i64, i64),
+    busy: Busy,
     /// What waits for the card: when each frame was captured and when it
     /// went in.
     driver: VecDeque<(i64, i64)>,
@@ -50,11 +83,11 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn new(how: Loop, encode_us: i64, busy_us: (i64, i64)) -> Self {
+    pub(super) fn new(how: Loop, encode_us: i64, busy: Busy) -> Self {
         Self {
             how,
             encode_us,
-            busy_us,
+            busy,
             driver: VecDeque::new(),
             done_us: 0,
             outputs: OutputQueue::new(),
@@ -65,10 +98,7 @@ impl Encoder {
     /// after the other.
     fn next_done_us(&self) -> Option<i64> {
         let &(_, given_us) = self.driver.front()?;
-        let mut from_us = given_us.max(self.done_us);
-        if (self.busy_us.0..self.busy_us.1).contains(&from_us) {
-            from_us = self.busy_us.1;
-        }
+        let from_us = self.busy.free_from(given_us.max(self.done_us));
         Some(from_us + self.encode_us)
     }
 
@@ -153,16 +183,18 @@ impl Encoder {
 }
 
 /// The encode thread: the encoder, and what came out of it.
-struct EncodeThread {
+pub(super) struct EncodeThread {
     encoder: Encoder,
+    pub(super) path: Path,
     meter: HandoverMeter,
     /// For each frame, when it was captured and when it was handed over.
-    sent: Vec<(i64, i64)>,
+    pub(super) sent: Vec<(i64, i64)>,
 }
 
 impl EncodeThread {
     fn send(&mut self, now_us: i64, capture_us: i64) {
         self.meter.add(now_us, capture_us);
+        self.path.send(now_us);
         self.sent.push((capture_us, now_us));
     }
 
@@ -173,10 +205,16 @@ impl EncodeThread {
     }
 
     /// The frame captured at `capture_us` goes into the encoder at
-    /// `taken_us`, and what comes out to the transport. Returns when the
-    /// thread was done with it.
-    fn pass(&mut self, taken_us: i64, capture_us: i64) -> i64 {
+    /// `taken_us` if it is admitted, and what comes out to the transport.
+    /// Returns when the thread was done with it.
+    fn pass(&mut self, stats: &mut SendStats, taken_us: i64, capture_us: i64) -> i64 {
         self.send_finished(taken_us);
+        self.path.feedback(taken_us);
+        if !self.path.admits(taken_us) {
+            stats.drops.add_n(SendDrop::Admission, 1);
+            return taken_us;
+        }
+        stats.frames_submitted += 1;
         let (done_us, out) = self.encoder.encode(taken_us, capture_us);
         self.meter
             .on_encoded(capture_us, taken_us, done_us, out.is_none());
@@ -195,17 +233,24 @@ impl EncodeThread {
         while free_us + tick_us < until_us {
             free_us = self.encoder.ask(free_us + tick_us);
             self.send_finished(free_us);
+            self.path.feedback(free_us);
         }
         free_us
     }
 }
 
-/// `seconds` of a source of `fps` a second through `encoder`, and a second
-/// in which it stands still.
-fn share_through(encoder: Encoder, fps: i64, seconds: i64) -> (Shared, EncodeThread) {
+/// `seconds` of a source of `fps` a second through `encoder` and `path`,
+/// and a second in which it stands still.
+pub(super) fn share_through(
+    encoder: Encoder,
+    path: Path,
+    fps: i64,
+    seconds: i64,
+) -> (Shared, EncodeThread) {
     let mut shared = Shared::starts(ShareKind::Screen);
     let mut thread = EncodeThread {
         encoder,
+        path,
         meter: HandoverMeter::default(),
         sent: Vec::new(),
     };
@@ -217,8 +262,7 @@ fn share_through(encoder: Encoder, fps: i64, seconds: i64) -> (Shared, EncodeThr
         // The encode thread takes the newest frame when it is done.
         if let Some(before_us) = waiting.take() {
             if idle_from_us <= capture_us {
-                shared.stats.frames_submitted += 1;
-                idle_from_us = thread.pass(idle_from_us, before_us);
+                idle_from_us = thread.pass(&mut shared.stats, idle_from_us, before_us);
             } else {
                 shared.stats.drops.add_n(SendDrop::Superseded, 1);
             }
@@ -226,8 +270,7 @@ fn share_through(encoder: Encoder, fps: i64, seconds: i64) -> (Shared, EncodeThr
         shared.stats.frames_paced += 1;
         idle_from_us = thread.idle(idle_from_us, capture_us);
         if idle_from_us <= capture_us {
-            shared.stats.frames_submitted += 1;
-            idle_from_us = thread.pass(capture_us, capture_us);
+            idle_from_us = thread.pass(&mut shared.stats, capture_us, capture_us);
         } else {
             waiting = Some(capture_us);
         }
@@ -236,6 +279,7 @@ fn share_through(encoder: Encoder, fps: i64, seconds: i64) -> (Shared, EncodeThr
             published_us = capture_us;
             shared.stats.at_us = capture_us;
             shared.stats.handover = thread.meter.stats(capture_us);
+            shared.stats.controller = thread.path.stats();
         }
         shared.ask();
     }
@@ -253,7 +297,7 @@ const MAX_LEFT: i64 = 16;
 const KEPT_US: i64 = 1;
 
 /// When the hitch of a test begins.
-const HITCH_US: i64 = 10 * SECOND_US;
+pub(super) const HITCH_US: i64 = 10 * SECOND_US;
 
 #[test]
 fn a_share_catches_up_after_a_hitch_and_nothing_is_told() {
@@ -263,8 +307,9 @@ fn a_share_catches_up_after_a_hitch_and_nothing_is_told() {
                 for encode_us in [4_000, 15_000] {
                     let what = format!("{how:?}, {fps}, {hitch_us}, {encode_us}");
                     let over_us = HITCH_US + hitch_us;
-                    let encoder = Encoder::new(how, encode_us, (HITCH_US, over_us));
-                    let (shared, thread) = share_through(encoder, fps, 30);
+                    let encoder = Encoder::new(how, encode_us, Busy::once(HITCH_US, hitch_us));
+                    let path = Path::with_room(fps);
+                    let (shared, thread) = share_through(encoder, path, fps, 30);
                     assert_eq!(thread.encoder.inside(), 0, "{what}");
                     let sent = &thread.sent;
                     assert!(sent.is_sorted_by(|(a, _), (b, _)| a < b), "{what}");
@@ -295,8 +340,8 @@ fn a_card_that_stays_busy_is_told_and_is_over_ten_good_seconds_later() {
     for how in [Loop::Collects, Loop::TakesOne] {
         for fps in [15, 20, 30, 60] {
             let over_us = HITCH_US + 6 * SECOND_US;
-            let encoder = Encoder::new(how, 4_000, (HITCH_US, over_us));
-            let (shared, _) = share_through(encoder, fps, 30);
+            let encoder = Encoder::new(how, 4_000, Busy::once(HITCH_US, 6 * SECOND_US));
+            let (shared, _) = share_through(encoder, Path::with_room(fps), fps, 30);
             let [(began_us, Turn::Began), (ended_us, Turn::Ended)] = shared.turns[..] else {
                 panic!("{how:?}, {fps}: {:?}", shared.turns);
             };
@@ -314,16 +359,17 @@ fn a_card_that_stays_busy_is_told_and_is_over_ten_good_seconds_later() {
 fn a_card_that_gives_nothing_is_told_while_it_lasts() {
     for how in [Loop::Collects, Loop::TakesOne] {
         for fps in [15, 20, 30, 60] {
-            let busy_us = (5 * SECOND_US, 35 * SECOND_US);
-            let (shared, _) = share_through(Encoder::new(how, 4_000, busy_us), fps, 60);
+            let (from_us, for_us) = (5 * SECOND_US, 30 * SECOND_US);
+            let encoder = Encoder::new(how, 4_000, Busy::once(from_us, for_us));
+            let (shared, _) = share_through(encoder, Path::with_room(fps), fps, 60);
             let [(began_us, Turn::Began), (ended_us, Turn::Ended)] = shared.turns[..] else {
                 panic!("{how:?}, {fps}: {:?}", shared.turns);
             };
             assert!(
-                began_us <= busy_us.0 + 7 * SECOND_US,
+                began_us <= from_us + 7 * SECOND_US,
                 "{how:?}, {fps}: {began_us}"
             );
-            assert!(ended_us > busy_us.1, "{how:?}, {fps}: {ended_us}");
+            assert!(ended_us > from_us + for_us, "{how:?}, {fps}: {ended_us}");
         }
     }
 }
@@ -333,8 +379,8 @@ fn an_encoder_too_slow_for_its_source_is_told() {
     // The card is free, and an encode takes three frame intervals.
     for how in [Loop::Collects, Loop::TakesOne] {
         for fps in [15, 20, 30, 60] {
-            let encoder = Encoder::new(how, 3 * SECOND_US / fps, (0, 0));
-            let (shared, _) = share_through(encoder, fps, 30);
+            let encoder = Encoder::new(how, 3 * SECOND_US / fps, Busy::once(0, 0));
+            let (shared, _) = share_through(encoder, Path::with_room(fps), fps, 30);
             assert_eq!(shared.turned(), [Turn::Began], "{how:?}, {fps}");
         }
     }

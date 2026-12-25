@@ -8,6 +8,7 @@ use super::*;
 
 mod held;
 mod hitch;
+mod link;
 
 /// How often the session asks ([`VIDEO_TICK`](crate::limits::VIDEO_TICK)).
 const TICK_US: i64 = 100_000;

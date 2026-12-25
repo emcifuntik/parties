@@ -65,6 +65,8 @@
 //!   (the module `finished`): after a hitch of the graphics card the share
 //!   catches up, also when the source gives no further frame. Those units
 //!   are not asked admission again: the frames after them build on them.
+//!   Neither is the frame after them refused because of them
+//!   ([`VideoSendController::on_burst_enqueued`]).
 //! - **A lost device** makes the next encoder come from the software codecs
 //!   ([`crate::codecs`]); so do [`MAX_CONSECUTIVE_ENCODE_FAILURES`] failures
 //!   in a row, and an encoder that cannot take the frames the source gives.
@@ -92,20 +94,18 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use bytes::Bytes;
 use parties_encdec::{
-    BackendKind, Codec, CodecSet, EncodeError, EncodedFrame, EncoderConfig, EncoderInfo, GpuFrame,
-    NativeHandle, Surface, VideoEncoder,
+    BackendKind, Codec, CodecSet, EncodeError, EncoderConfig, EncoderInfo, GpuFrame, NativeHandle,
+    Surface, VideoEncoder,
 };
 use parties_media::{
     ConnectionStatsSample, VIDEO_ADAPT_MIN_BITRATE, VIDEO_DEFAULT_BITRATE, VIDEO_MAX_BITRATE,
     VIDEO_MIN_BITRATE, VideoSendController, VideoSendControllerConfig,
 };
 use parties_proto::ids::TrackId;
-use parties_proto::media::{VideoCodecId, VideoFlags, VideoFrameHeader, VideoLayer};
 use thiserror::Error;
 
-use crate::clock::{now_us, wire_ms};
+use crate::clock::now_us;
 use crate::codecs::Codecs;
 use crate::delivery::DeliveryMeter;
 use crate::given_up;
@@ -124,9 +124,7 @@ use crate::source::{CapturedFrame, SourceError, SourceRequest, VideoSource};
 use crate::source_rates::SourceRates;
 use crate::stats::{SendDrop, SendDrops, SendStats};
 use crate::sync::{LatestSlot, lock, spawn_counted};
-use crate::transport::{
-    CompletionCounters, FrameCompletion, FrameTransport, NewestSeq, OutgoingFrame, pack_prefix,
-};
+use crate::transport::{CompletionCounters, FrameTransport, NewestSeq};
 
 mod finished;
 mod statistics;
@@ -757,6 +755,9 @@ struct SendCore {
     /// The ceiling the controller adapts below, as last asked for.
     target_bps: u32,
     frame_seq: u32,
+    /// Units handed over since the controller was last asked for admission:
+    /// more than one is a burst.
+    units_since_asked: u32,
     /// The answer to frames the server refused for a limit.
     refusal: RefusalHold,
 
@@ -813,6 +814,7 @@ impl SendCore {
             bitrate_bps,
             target_bps: controller_config.target_bitrate_bps,
             frame_seq: 0,
+            units_since_asked: 0,
             refusal: RefusalHold::new(),
             drops: SendDrops::default(),
             frames_submitted: 0,
@@ -910,6 +912,9 @@ impl SendCore {
         {
             self.last_reinit_us = Some(now);
             self.encoder = None;
+            // The pictures inside it went with it: a window that stands
+            // still gives its last one again for this.
+            self.force_keyframe = true;
         }
     }
 
@@ -943,6 +948,7 @@ impl SendCore {
             HoldDecision::Keyframe => self.force_keyframe = true,
             HoldDecision::Send => {}
         }
+        self.units_since_asked = 0;
         if !self.controller.admit_frame() {
             self.drops.add(SendDrop::Admission);
             return;
@@ -1205,62 +1211,6 @@ impl SendCore {
             given_up::encoder(active.info.backend, active.info.codec);
         }
         self.use_software = true;
-    }
-
-    /// Packs an encoded frame into its stream and hands it over. Returns
-    /// the sequence number of a keyframe that was handed over.
-    fn send(&mut self, encoded: EncodedFrame, info: EncoderInfo, now: i64) -> Option<u32> {
-        let frame_seq = self.frame_seq;
-        // Stamped after encode; a frame that cannot be sent keeps its
-        // number, so that viewers see the gap.
-        self.frame_seq = self.frame_seq.wrapping_add(1);
-        // The encoder carried the capture time in units of 100 ns.
-        let capture_us = encoded.timestamp.div_euclid(10);
-        let header = VideoFrameHeader {
-            frame_seq,
-            capture_ts_ms: wire_ms(capture_us),
-            flags: if encoded.keyframe {
-                VideoFlags::KEYFRAME
-            } else {
-                VideoFlags::EMPTY
-            },
-            layer: VideoLayer::BASE,
-            codec: VideoCodecId::from(encoded.codec),
-            width: u16::try_from(info.width).unwrap_or(u16::MAX),
-            height: u16::try_from(info.height).unwrap_or(u16::MAX),
-        };
-        let prefix = match pack_prefix(self.track, &header, encoded.data.len()) {
-            Ok(prefix) => prefix,
-            Err(_) => {
-                self.drops.add(SendDrop::TooLarge);
-                self.controller.on_encoder_drop();
-                self.force_keyframe = true;
-                return None;
-            }
-        };
-        let keyframe = encoded.keyframe;
-        // The encoder's buffer becomes the payload without a copy.
-        let payload = Bytes::from(encoded.data);
-        let len = prefix.len() + payload.len();
-        self.controller.on_enqueued(len);
-        self.peak_outstanding = self
-            .peak_outstanding
-            .max(self.controller.outstanding_bytes());
-        let completion = FrameCompletion::new(Arc::clone(&self.counters), len as u64, frame_seq);
-        self.handover.add(now, capture_us);
-        self.transport.send_frame(OutgoingFrame {
-            track: self.track,
-            header,
-            prefix,
-            payload,
-            completion,
-        });
-        self.frames_sent = self.frames_sent.saturating_add(1);
-        if keyframe {
-            self.keyframes_sent = self.keyframes_sent.saturating_add(1);
-        }
-        self.sent.add(now, len);
-        keyframe.then_some(frame_seq)
     }
 }
 

@@ -33,7 +33,7 @@
 //! | What else explains it | How it shows |
 //! |---|---|
 //! | The share is a camera | It costs a graphics card next to nothing, and its own slowness is its light |
-//! | The connection | Admission held a frame back, a frame was not delivered, or the send controller is below its ceiling |
+//! | The connection | Admission held a frame back (it does not for what the encoder gives all at once), a frame was not delivered, or the send controller is below its ceiling |
 //! | The server | It refused frames, or the share holds after a refusal |
 //! | A new encoder | [`SETTLE_US`] after every encoder that is made, the first of the share included |
 //! | No encoder | There is none: the share says so itself |

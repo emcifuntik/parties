@@ -10,7 +10,7 @@
 //! the machine.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,14 +21,15 @@ use parties_encdec::{
     EncoderFactory, EncoderInfo, GpuFrame, NativeHandle, PixelFormat, Platform, Registry, Surface,
     SurfaceLayout, VideoEncoder,
 };
+use parties_media::{ConnectionStatsSample, VIDEO_DEFAULT_BITRATE};
 use parties_proto::ids::TrackId;
 use parties_proto::media::VideoFlags;
 use parties_video::clock::now_us;
 use parties_video::limits::ENCODE_TICK;
 use parties_video::refusal::REFUSAL_HOLD_US;
 use parties_video::{
-    CapturedFrame, Codecs, FrameTransport, OutgoingFrame, SendConfig, SendDrop, SendPipeline,
-    SourceError, SourceKind, SourceRequest, VideoSource,
+    CapturedFrame, Codecs, FrameCompletion, FrameTransport, OutgoingFrame, SendConfig, SendDrop,
+    SendPipeline, SourceError, SourceKind, SourceRequest, VideoSource,
 };
 
 const SIZE: (u32, u32) = (640, 360);
@@ -75,6 +76,20 @@ struct World {
     busy: AtomicBool,
     /// The capture time of every frame the encoder was given.
     given: Mutex<Vec<u32>>,
+    /// Which of them were to be keyframes.
+    keyframes_asked: Mutex<Vec<usize>>,
+    /// How many of its calls gave nothing.
+    gave_nothing: AtomicU64,
+    /// The encoder wants to be made anew.
+    wants_anew: AtomicBool,
+    /// The capture time of the newest picture of the window.
+    newest: AtomicU32,
+    /// The size of a frame, 64 bytes if none is set.
+    frame_bytes: AtomicUsize,
+    /// The connection is slow to answer: a frame is acknowledged only when
+    /// the encoder is given a later one.
+    answers_late: AtomicBool,
+    unanswered: Mutex<Vec<FrameCompletion>>,
     /// How often it was asked without a frame.
     asked: AtomicU64,
     sent: Mutex<Vec<Sent>>,
@@ -107,6 +122,9 @@ impl VideoSource for Window {
         self.due = Instant::now() + self.interval;
         self.ring.rotate_left(1);
         let capture_us = now_us();
+        self.world
+            .newest
+            .store(wire_ms(capture_us * 10), Ordering::Release);
         Ok(Some(CapturedFrame {
             frame: GpuFrame {
                 timestamp: capture_us * 10,
@@ -138,6 +156,7 @@ impl EncoderFactory for Encoders {
         config: &EncoderConfig,
         codec: Codec,
     ) -> Result<Box<dyn VideoEncoder>, CreateError> {
+        self.0.wants_anew.store(false, Ordering::Release);
         Ok(Box::new(Encoder {
             world: Arc::clone(&self.0),
             hears: self.1,
@@ -193,12 +212,22 @@ impl VideoEncoder for Encoder {
         frame: &GpuFrame,
         force_keyframe: bool,
     ) -> Result<Option<EncodedFrame>, EncodeError> {
-        lock(&self.world.given).push(wire_ms(frame.timestamp));
+        for answered in lock(&self.world.unanswered).drain(..) {
+            answered.delivered();
+        }
+        let index = {
+            let mut given = lock(&self.world.given);
+            given.push(wire_ms(frame.timestamp));
+            given.len() - 1
+        };
+        if force_keyframe {
+            lock(&self.world.keyframes_asked).push(index);
+        }
         self.inside.push_back(EncodedFrame {
             codec: self.info.codec,
             keyframe: std::mem::take(&mut self.keyframe) || force_keyframe,
             timestamp: frame.timestamp,
-            data: vec![0; 64],
+            data: vec![0; self.world.frame_bytes.load(Ordering::Acquire).max(64)],
         });
         match self.hears {
             Hears::WhenItAsks => self.query(EMPTY_QUERIES),
@@ -207,7 +236,11 @@ impl VideoEncoder for Encoder {
             Hears::ByItself if self.outputs.is_empty() => self.query(1),
             Hears::ByItself => {}
         }
-        Ok(self.outputs.pop())
+        let unit = self.outputs.pop();
+        if unit.is_none() {
+            self.world.gave_nothing.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(unit)
     }
 
     fn take_finished(&mut self) -> Option<EncodedFrame> {
@@ -227,6 +260,10 @@ impl VideoEncoder for Encoder {
 
     fn owes_keyframe(&self) -> bool {
         self.keyframe
+    }
+
+    fn needs_reinit(&self) -> bool {
+        self.world.wants_anew.load(Ordering::Acquire)
     }
 
     fn set_bitrate(&mut self, _bits_per_second: u32) {}
@@ -253,7 +290,11 @@ impl FrameTransport for Delivering {
             given,
             at: Instant::now(),
         });
-        frame.completion.delivered();
+        if self.0.answers_late.load(Ordering::Acquire) {
+            lock(&self.0.unanswered).push(frame.completion);
+        } else {
+            frame.completion.delivered();
+        }
     }
 }
 
@@ -440,20 +481,84 @@ fn a_keyframe_that_comes_late_is_not_asked_for_again() {
         let share = Share::start(hears, 60);
         share.world.moving.store(false, Ordering::Release);
         share.everything_is_out(&what);
-        // A viewer comes to the still window while the card is held for a
-        // moment: the picture is given again, and comes with a later turn.
+        // A viewer comes to the still window while the card is held: the
+        // picture is given again, and its call ends without a unit.
         std::thread::sleep(Duration::from_millis(1100));
         let before = share.sent().len();
+        let in_vain = share.world.gave_nothing.load(Ordering::Acquire);
         share.world.busy.store(true, Ordering::Release);
         let _ = share.pipeline.request_keyframe();
-        share.until(&what, |share| share.given().len() > before);
-        std::thread::sleep(QUERY * (EMPTY_QUERIES + 1));
+        share.until("a call in vain", |share| {
+            share.world.gave_nothing.load(Ordering::Acquire) > in_vain
+        });
         share.world.busy.store(false, Ordering::Release);
         share.until(&what, |share| share.sent().len() > before);
+        let answer = share.sent()[before];
+        assert!(answer.keyframe, "{what}: {answer:?}");
+        // From then on none is asked for. Those from before may be several:
+        // the picture is given again for as long as none came out.
         std::thread::sleep(Duration::from_millis(400));
-        let answer = &share.sent()[before..];
-        assert!(answer.iter().all(|frame| frame.keyframe), "{what}");
-        assert_eq!(answer.len(), 1, "{what}: {answer:?}");
+        let asked = lock(&share.world.keyframes_asked).clone();
+        assert!(
+            asked.iter().all(|index| *index < answer.given),
+            "{what}: {asked:?}, {answer:?}"
+        );
+    }
+}
+
+#[test]
+fn the_picture_after_a_burst_is_not_lost_to_it() {
+    /// A tenth of a second of the bitrate.
+    const FRAME: usize = VIDEO_DEFAULT_BITRATE as usize / 80;
+    for hears in BOTH {
+        let what = format!("{hears:?}");
+        let share = Share::start(hears, 60);
+        // With a round trip of 400 ms, 520 ms of the bitrate may be under
+        // way. The burst is 600, and none of it is acknowledged before the
+        // next picture has gone in.
+        share.pipeline.on_connection_stats(ConnectionStatsSample {
+            rtt_us: 400_000,
+            ..ConnectionStatsSample::default()
+        });
+        share.world.answers_late.store(true, Ordering::Release);
+        share.world.frame_bytes.store(FRAME, Ordering::Release);
+        share.hold_the_card_for(6);
+        share.world.busy.store(false, Ordering::Release);
+        let released = share.given().len();
+        share.until("a picture after the burst", |share| {
+            share.given().len() > released + 1
+        });
+        share.everything_is_out(&what);
+        // The window stopped, and its last picture arrived.
+        let newest = share.world.newest.load(Ordering::Acquire);
+        let last = share.sent().last().map(|last| last.capture_ms);
+        assert_eq!(last, Some(newest), "{what}");
+        let now = now_us();
+        share.until("statistics of all of it", |share| {
+            share.pipeline.stats().at_us > now
+        });
+        let refused = share.pipeline.stats().drops.get(SendDrop::Admission);
+        assert_eq!(refused, 0, "{what}");
+    }
+}
+
+#[test]
+fn the_last_picture_comes_also_when_the_encoder_is_made_anew_with_it_inside() {
+    for hears in BOTH {
+        let what = format!("{hears:?}");
+        let share = Share::start(hears, 30);
+        share.hold_the_card_for(4);
+        share.world.moving.store(false, Ordering::Release);
+        share.world.wants_anew.store(true, Ordering::Release);
+        share.until("another encoder", |share| {
+            !share.world.wants_anew.load(Ordering::Acquire)
+        });
+        share.world.busy.store(false, Ordering::Release);
+        share.until(&what, |share| {
+            let newest = share.world.newest.load(Ordering::Acquire);
+            let last = *share.sent().last().expect("frames");
+            last.keyframe && last.capture_ms >= newest
+        });
     }
 }
 

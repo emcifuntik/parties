@@ -339,8 +339,13 @@ impl AmfEncoder {
         self.ask_pace.moved(Instant::now());
         match outcome {
             Ok(EncodeOutcome::Submitted { output_failure }) => {
-                if output_failure.is_some() && d3d11::is_removed(&self.device) {
-                    return Err(Failure::DeviceLost);
+                if output_failure.is_some() {
+                    if d3d11::is_removed(&self.device) {
+                        return Err(Failure::DeviceLost);
+                    }
+                    // What was inside will not come: the frames after it
+                    // need it.
+                    self.keyframe.request();
                 }
                 Ok(())
             }
@@ -435,7 +440,7 @@ impl VideoEncoder for AmfEncoder {
             if d3d11::is_removed(&self.device) {
                 return Err(self.fail(Failure::DeviceLost));
             }
-            // What was inside will not come: the frames after it need it.
+            // As after a query with a frame (`submit`).
             self.keyframe.request();
         }
         Ok(())

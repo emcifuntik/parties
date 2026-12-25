@@ -8,7 +8,11 @@
 //!   more than a small queueing delay on top of the round-trip time.
 //!   Skipping at capture keeps the encoder's reference chain intact
 //!   (`frame_seq` is stamped after encode), so a skipped frame costs
-//!   nothing and needs no keyframe.
+//!   nothing and needs no keyframe. What an encoder held back and gives all
+//!   at once is no queue of the path yet: such a **burst** is not held
+//!   against the frames after it for as long as a link with room needs to
+//!   carry it ([`on_burst_enqueued`](VideoSendController::on_burst_enqueued)),
+//!   up to [`SEND_BURST_MS`] of it.
 //! - **Bitrate adaptation** (bandwidth control): with a rate-controlled
 //!   encoder, halving the input frame rate roughly doubles the size of a
 //!   frame, so admission alone cannot reduce bandwidth. A **standing**
@@ -37,127 +41,21 @@
 //! `now_us` is a reading of a monotonic clock in microseconds. Nothing here
 //! allocates.
 
-use crate::video_common::{VIDEO_ADAPT_MIN_BITRATE, VIDEO_DEFAULT_BITRATE};
+mod burst;
+mod config;
 
-/// Admission: the longest queueing delay beyond the expected in-flight time,
-/// in milliseconds: 120.
-pub const SEND_QUEUE_BUDGET_MS: u32 = 120;
+pub use config::{
+    SEND_ADMISSION_DROP_RATIO, SEND_BURST_MS, SEND_CLEAN_WINDOWS, SEND_CONGESTED_WINDOWS,
+    SEND_CONGESTION_QUEUE_MS, SEND_DECREASE_FACTOR, SEND_DEFAULT_RTT_US, SEND_GOODPUT_FACTOR,
+    SEND_INCREASE_FACTOR, SEND_LOSS_RTTS_PER_UNIT_LOSS, SEND_MAX_LOSS_RTTS,
+    SEND_MIN_RECONFIGURE_DELTA, SEND_MIN_RECONFIGURE_MS, SEND_QUEUE_BUDGET_MS, SEND_RTT_BLOCK_US,
+    SEND_WINDOW_MS, VideoSendControllerConfig,
+};
 
-/// The standing queue (the minimum of a window) that counts as congestion, in
-/// milliseconds: 100.
-///
-/// It is measured beyond the expected in-flight time, so it still contains
-/// the peer's acknowledgement delay and the send granularity (a frame is
-/// queued whole), which never drain: a smaller value reads a healthy link
-/// as congested, at any bitrate, and walks the stream down to the floor.
-pub const SEND_CONGESTION_QUEUE_MS: u32 = 100;
-
-/// The share of frames skipped by admission in a window that counts as
-/// congestion: more than 0.2.
-pub const SEND_ADMISSION_DROP_RATIO: f64 = 0.2;
-
-/// The length of an evaluation window, in milliseconds: 500.
-pub const SEND_WINDOW_MS: u32 = 500;
-
-/// How many congested windows in a row lower the bitrate: 2.
-pub const SEND_CONGESTED_WINDOWS: u32 = 2;
-
-/// How many clean windows in a row raise the bitrate: 2, that is 1 s.
-pub const SEND_CLEAN_WINDOWS: u32 = 2;
-
-/// The factor of a decrease: 0.85.
-pub const SEND_DECREASE_FACTOR: f64 = 0.85;
-
-/// A decrease goes at least this far below the measured goodput: 0.9 of it.
-pub const SEND_GOODPUT_FACTOR: f64 = 0.9;
-
-/// The factor of an increase: 1.10.
-pub const SEND_INCREASE_FACTOR: f64 = 1.10;
-
-/// The round-trip time assumed until the first connection statistics, in
-/// microseconds: 50 ms.
-pub const SEND_DEFAULT_RTT_US: u32 = 50_000;
-
-/// Bitrate updates are never published faster than this, in milliseconds: 500.
-pub const SEND_MIN_RECONFIGURE_MS: u32 = 500;
-
-/// Bitrate updates smaller than this share of the published bitrate are not
-/// published: 0.10.
-pub const SEND_MIN_RECONFIGURE_DELTA: f64 = 0.10;
-
-/// The base round-trip time is the minimum over two blocks of this length, in
-/// microseconds: 5 s.
-pub const SEND_RTT_BLOCK_US: i64 = 5_000_000;
-
-/// How many round trips of extra in-flight time a loss ratio of 1 would add:
-/// 30, so 3 % of loss adds about one.
-pub const SEND_LOSS_RTTS_PER_UNIT_LOSS: f64 = 30.0;
-
-/// The most round trips loss adds to the in-flight time: 1.5, for 2.5 in all.
-pub const SEND_MAX_LOSS_RTTS: f64 = 1.5;
+use burst::Burst;
 
 /// `u32::MAX` as a double: where the conversions saturate.
 const MAX_U32: f64 = 4_294_967_295.0;
-
-/// The settings of a [`VideoSendController`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VideoSendControllerConfig {
-    /// The user's ceiling, in bits per second. 0 is raised to 1.
-    pub target_bitrate_bps: u32,
-    /// The floor of the adaptation, in bits per second. A target below it
-    /// lowers the floor to the target.
-    pub min_bitrate_bps: u32,
-    /// Admission: the longest queueing delay beyond the expected in-flight
-    /// time, in milliseconds.
-    pub queue_budget_ms: u32,
-    /// The standing queue (window minimum) that counts as congestion, in
-    /// milliseconds.
-    pub congestion_queue_ms: u32,
-    /// The share of frames skipped by admission that counts as congestion.
-    pub admission_drop_ratio: f64,
-    /// The length of an evaluation window, in milliseconds. 0 is raised to
-    /// 1.
-    pub window_ms: u32,
-    /// Congested windows in a row before a decrease. 0 is raised to 1.
-    pub congested_windows: u32,
-    /// Clean windows in a row before an increase. 0 is raised to 1.
-    pub clean_windows: u32,
-    /// The factor of a decrease.
-    pub decrease_factor: f64,
-    /// A decrease goes at least this far below the measured goodput.
-    pub goodput_factor: f64,
-    /// The factor of an increase.
-    pub increase_factor: f64,
-    /// The round-trip time used until the first connection statistics
-    /// arrive, in microseconds.
-    pub default_rtt_us: u32,
-    /// Never publish bitrate updates faster than this, in milliseconds.
-    pub min_reconfigure_ms: u32,
-    /// Never publish bitrate updates smaller than this share of the
-    /// published bitrate.
-    pub min_reconfigure_delta: f64,
-}
-
-impl Default for VideoSendControllerConfig {
-    fn default() -> Self {
-        Self {
-            target_bitrate_bps: VIDEO_DEFAULT_BITRATE,
-            min_bitrate_bps: VIDEO_ADAPT_MIN_BITRATE,
-            queue_budget_ms: SEND_QUEUE_BUDGET_MS,
-            congestion_queue_ms: SEND_CONGESTION_QUEUE_MS,
-            admission_drop_ratio: SEND_ADMISSION_DROP_RATIO,
-            window_ms: SEND_WINDOW_MS,
-            congested_windows: SEND_CONGESTED_WINDOWS,
-            clean_windows: SEND_CLEAN_WINDOWS,
-            decrease_factor: SEND_DECREASE_FACTOR,
-            goodput_factor: SEND_GOODPUT_FACTOR,
-            increase_factor: SEND_INCREASE_FACTOR,
-            default_rtt_us: SEND_DEFAULT_RTT_US,
-            min_reconfigure_ms: SEND_MIN_RECONFIGURE_MS,
-            min_reconfigure_delta: SEND_MIN_RECONFIGURE_DELTA,
-        }
-    }
-}
 
 /// One reading of the connection's statistics, for
 /// [`VideoSendController::on_connection_stats`]. The counters are absolute and
@@ -213,8 +111,10 @@ pub struct VideoSendController {
     // The accounting face: what is in flight.
     /// Bytes queued and in flight. Never negative here.
     outstanding: i64,
-    /// A frame is admitted while `outstanding <= allowance_bytes`.
+    /// A frame is admitted while `outstanding <= allowance_bytes`, and
+    /// `burst` on top.
     allowance_bytes: i64,
+    burst: Burst,
     bitrate_bps: u32,
     /// The update the encoder has not taken yet. 0: nothing pending.
     pending_bitrate: u32,
@@ -277,6 +177,7 @@ impl VideoSendController {
             cfg,
             outstanding: 0,
             allowance_bytes: 0,
+            burst: Burst::default(),
             bitrate_bps: 0,
             pending_bitrate: 0,
             admission_drops: 0,
@@ -387,8 +288,9 @@ impl VideoSendController {
     /// The connection is gone: the transport has completed or cancelled
     /// every send, so the outstanding byte count is meaningless and is
     /// zeroed. Nothing else changes.
-    pub const fn clear_outstanding(&mut self) {
+    pub fn clear_outstanding(&mut self) {
         self.outstanding = 0;
+        self.burst = Burst::default();
     }
 
     /// Raises or lowers the ceiling. A lower ceiling clamps the adapted
@@ -417,6 +319,20 @@ impl VideoSendController {
         self.outstanding = self.outstanding.saturating_add(byte_count(bytes));
     }
 
+    /// `bytes` were handed to the transport that the encoder had held back:
+    /// more than the one frame it gives for each that is admitted. They are
+    /// outstanding as all others are, but admission leaves them out for as
+    /// long as a link with half as much room again as the bitrate needs for
+    /// them beside the frames that follow: all of them for one in-flight
+    /// time, and from then on less and less, at half the pace of the
+    /// bitrate. What is still queued after that is the queue of a link that
+    /// is too slow. No more than [`SEND_BURST_MS`] of them are left out.
+    pub fn on_burst_enqueued(&mut self, bytes: usize) {
+        self.on_enqueued(bytes);
+        let most = bytes_in(self.bitrate_bps, i64::from(SEND_BURST_MS) * 1000);
+        self.burst.add(byte_count(bytes), most);
+    }
+
     /// The transport reports `bytes` acknowledged. Feeds the goodput.
     pub fn on_completed(&mut self, bytes: usize) {
         let delta = byte_count(bytes);
@@ -425,6 +341,7 @@ impl VideoSendController {
         // before `clear_outstanding`, for example) must not leave the
         // counter negative, or later sends would be under-counted.
         self.outstanding = self.outstanding.saturating_sub(delta).max(0);
+        self.burst.keep_at_most(self.outstanding);
     }
 
     /// Handing a frame to the transport failed: nothing was queued, so the
@@ -459,7 +376,7 @@ impl VideoSendController {
     /// `false`: skip it, which counts as an admission drop.
     #[must_use = "a skipped frame must not be encoded"]
     pub const fn admit_frame(&mut self) -> bool {
-        if self.outstanding <= self.allowance_bytes {
+        if self.outstanding <= self.allowance_bytes.saturating_add(self.burst.bytes()) {
             self.admitted_window = self.admitted_window.wrapping_add(1);
             return true;
         }
@@ -545,6 +462,9 @@ impl VideoSendController {
         }
 
         self.refresh_allowance();
+        let in_flight_us = Self::in_flight_time_us(self.rtt_us, self.last_loss_ratio);
+        self.burst
+            .drain(now_us, self.bitrate_bps, i64::from(in_flight_us));
         self.publish_if_due(now_us);
     }
 
@@ -710,11 +630,9 @@ impl VideoSendController {
     /// skipping: the normal in-flight time (one round trip, more under
     /// loss) plus `queue_budget_ms` of queueing, at the adapted bitrate.
     fn refresh_allowance(&mut self) {
-        let bitrate = i64::from(self.bitrate_bps);
         let horizon_us = i64::from(Self::in_flight_time_us(self.rtt_us, self.last_loss_ratio))
             + i64::from(self.cfg.queue_budget_ms) * 1000;
-        // bitrate / 8 bytes per second x horizon seconds
-        self.allowance_bytes = bitrate.saturating_mul(horizon_us) / 8 / 1_000_000;
+        self.allowance_bytes = bytes_in(self.bitrate_bps, horizon_us);
     }
 
     /// Hands the adapted bitrate to the encoder whatever the gates say.
@@ -765,6 +683,11 @@ impl VideoSendController {
 /// `i64` saturates.
 fn byte_count(bytes: usize) -> i64 {
     i64::try_from(bytes).unwrap_or(i64::MAX)
+}
+
+/// What `bitrate_bps` carries in `time_us`, in bytes.
+fn bytes_in(bitrate_bps: u32, time_us: i64) -> i64 {
+    i64::from(bitrate_bps).saturating_mul(time_us) / 8 / 1_000_000
 }
 
 /// `bps x factor`, rounded half away from zero, within `u32`. A factor that is

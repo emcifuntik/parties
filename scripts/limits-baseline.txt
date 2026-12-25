@@ -122,7 +122,7 @@
 628 0 crates/parties-l10n-build/src/lib.rs
 0 1 crates/parties-l10n/src/pseudo.rs
 681 0 crates/parties-media/src/video_frame_reorder.rs
-782 0 crates/parties-media/src/video_send_controller.rs
+705 0 crates/parties-media/src/video_send_controller.rs
 1392 0 crates/parties-media/tests/properties.rs
 957 0 crates/parties-media/tests/video_frame_reorder.rs
 891 0 crates/parties-media/tests/video_send_controller.rs
@@ -257,7 +257,7 @@
 841 0 crates/parties-video/src/preview.rs
 1513 0 crates/parties-video/src/receive/mod.rs
 935 0 crates/parties-video/src/receive/sound_sync.rs
-1283 0 crates/parties-video/src/send.rs
+1233 0 crates/parties-video/src/send.rs
 774 0 crates/parties-video/src/source/windows/preview.rs
 657 0 crates/parties-video/src/source/windows/scaler.rs
 689 0 crates/parties-video/src/source/windows/screen.rs

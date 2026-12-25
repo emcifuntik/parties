@@ -568,7 +568,9 @@ These are ported unchanged, with their tests (`parties-media`).
   (`VideoSendController`). A standing queue of outstanding bytes or a high
   share of admission drops lowers the bitrate, to just below the measured
   goodput when that is lower. RTT and loss size the data expected to be in
-  flight; loss by itself never lowers the bitrate.
+  flight; loss by itself never lowers the bitrate. New since 1.4: frames an
+  encoder held back and gives all at once are not held against the next one
+  ([08](08-client-design.md) section 5.1).
 - Server: per-viewer backlog gate with whole-frame drops, hold until the next
   keyframe, and coalesced keyframe requests to the publisher.
 - Viewer: reorder buffer keyed by `frame_seq`, paced keyframe requests,
