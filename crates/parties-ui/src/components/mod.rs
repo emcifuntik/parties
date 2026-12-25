@@ -23,12 +23,15 @@
 //! - [`voice_block`] and [`voice_menus`]: the profile and voice block with
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
+//!   [`chat_scroll`]: where the list of messages is scrolled.
+//!   [`to_newest`]: the button down to the newest message.
 //!   [`file_name`]: the name of a file where it is too long for its place.
 //!   [`picture_caption`]: the line under a picture.
 //! - [`room_stage`]: the voice room in the middle panel; a tile for everyone
 //!   in it and for every stream. [`person_tile`]: the tiles of the people.
 //!   [`stream_view`]: the same panel while a
-//!   stream is watched. [`pop_out`]: what the window of a stream that was
+//!   stream is watched. [`stream_strip`]: the streams and the people under
+//!   it. [`pop_out`]: what the window of a stream that was
 //!   popped out draws.
 //! - [`diagnostics`]: the diagnostics card of a stream and of a share of
 //!   the user, and the overlay that shows the session as a whole.
@@ -37,7 +40,9 @@
 //! - [`notices`]: the banner of a reconnect and the short notices, over the
 //!   view.
 //! - [`party_settings`]: the settings of a party, shown in place of its
-//!   channels and chat; its navigation and the Overview page. The other
+//!   channels and chat; its navigation and the Overview page, whose
+//!   Profile card is [`party_profile`]. [`unsaved_bar`]: the bar of the
+//!   pages that are saved with a button. The other
 //!   pages: [`party_channels`], [`party_roles`], [`party_members`] (with
 //!   [`member_name`]), [`party_codes`], [`party_audit`].
 //! - [`surface`], [`avatar`], [`icon`]: the pieces they are built from.
@@ -87,6 +92,7 @@ pub mod party_audit;
 pub mod party_channels;
 pub mod party_codes;
 pub mod party_members;
+mod party_profile;
 pub mod party_roles;
 pub mod party_settings;
 mod person_tile;
@@ -112,10 +118,15 @@ pub mod share_picker;
 pub mod shell;
 mod slider;
 mod stage_grid;
+mod stream_still;
+pub mod stream_strip;
+mod stream_tile;
 pub mod stream_view;
 pub mod surface;
 pub mod title_bar;
+mod to_newest;
 pub mod trust_dialog;
+mod unsaved_bar;
 pub mod updates_card;
 pub mod voice_block;
 pub mod voice_menus;
@@ -141,7 +152,7 @@ use self::{
     icon::{Icon, icon},
     surface::FILL,
 };
-use crate::theme::{Animated, Enter, Exit, LightId, Motion, Tokens};
+use crate::theme::{Animated, Enter, Exit, LightId, Motion, TextRole, Tokens, typography::text};
 
 /// The tokens the shell provided for the current light. Reading them
 /// subscribes the component, so it renders again when the light changes.
@@ -304,6 +315,24 @@ pub(crate) fn menu_below(tokens: &Tokens, menu: Stack) -> Stack {
 pub(crate) fn menu_above(tokens: &Tokens, menu: Stack) -> Stack {
     menu.entering(tokens.motion, Enter::MenuAbove)
         .leaving(tokens.motion, Exit::MenuAbove)
+}
+
+/// Height of a [`count_badge`], which is as wide when the count has one
+/// digit.
+const COUNT_BADGE: f32 = 18.0;
+
+/// How many of something are unread, in the pill every such number has.
+pub(crate) fn count_badge(tokens: &Tokens, id: &str, count: &str) -> Row {
+    Row::new()
+        .id(id)
+        .height(COUNT_BADGE)
+        .min_width(COUNT_BADGE)
+        .padding_horizontal(5.0)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .rounded(COUNT_BADGE / 2.0)
+        .background(tokens.accent)
+        .child(text(TextRole::MicroStrong, tokens.on_accent, count).id(format!("{id}-count")))
 }
 
 /// Which rows of a list came after the list was first drawn. A row the list

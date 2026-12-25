@@ -65,6 +65,19 @@ pub(crate) fn control(tokens: &Tokens) -> Button {
     stop(tokens).cursor(CursorIcon::Pointer).pressable()
 }
 
+/// A [`control`] whose ring is not its own but that of what is in it
+/// ([`Animated::ringed_while`]): one larger than what it shows, or one that
+/// a picture fills to its edge.
+pub(crate) fn control_around() -> Button {
+    stop_around().cursor(CursorIcon::Pointer).pressable()
+}
+
+/// The [`stop`] to a [`control_around`]: the keyboard stands on it, and a
+/// press does nothing now.
+pub(crate) fn stop_around() -> Button {
+    bare_stop()
+}
+
 /// A [`control`] filled with the accent, the one a dialog or a card is for.
 /// The ring, which is of the accent as well, would not show on it: this one
 /// has the colour of its label.

@@ -113,6 +113,11 @@ stream-own-window = This stream is in its own window
 stream-own-window-hint = It stays on top of your other windows.
 stream-bring-back = Bring it back
 
+# On a small picture under the stream the user watches: which of the streams
+# of the room they watch now, here or in a window of its own.
+strip-watching = Watching
+strip-own-window = In its own window
+
 # $count (Number) - the screens of this computer
 share-screens-count = { $count ->
     [0] No screens

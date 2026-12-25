@@ -12,6 +12,7 @@ use lurq::{
 use super::{
     avatar::party_picture,
     control::{Grouped, HasMenu, Named, Off, Role, Said, control, hangs},
+    count_badge,
     icon::{Icon, icon},
     icon_button, menu_below,
     room_members::{MEMBER_ROW, OwnRename, rename_row, room_member},
@@ -44,9 +45,6 @@ pub(crate) const MENU_RULE: f32 = 9.0;
 const MENU_OFFSET: (f32, f32) = (26.0, 16.0);
 /// Width of the menu of a channel.
 const CHANNEL_MENU_WIDTH: f32 = 212.0;
-/// Height of the count of unread mentions on a channel row, which is as
-/// wide when the count has one digit.
-const MENTION_BADGE: f32 = 18.0;
 
 pub(crate) struct ChannelList {
     /// The button in the header: trigger and anchor of the party menu.
@@ -698,20 +696,12 @@ fn text_channel(
     // The number of unread mentions takes the place of the dot.
     if let Some(count) = channel.mention_badge() {
         row = row.child(
-            Row::new()
-                .id(format!("channel-{}-mentions", channel.id.0))
-                .class("mention-badge")
-                .height(MENTION_BADGE)
-                .min_width(MENTION_BADGE)
-                .padding_horizontal(5.0)
-                .align_items(Alignment::Center)
-                .justify(Justify::Center)
-                .rounded(MENTION_BADGE / 2.0)
-                .background(tokens.accent)
-                .child(
-                    text(TextRole::MicroStrong, tokens.on_accent, &count)
-                        .id(format!("channel-{}-mentions-count", channel.id.0)),
-                ),
+            count_badge(
+                tokens,
+                &format!("channel-{}-mentions", channel.id.0),
+                &count,
+            )
+            .class("mention-badge"),
         );
     } else if channel.unread {
         row = row.child(

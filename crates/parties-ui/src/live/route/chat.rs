@@ -542,9 +542,8 @@ pub(super) fn route(
         mention(view, chat, data, command, now_ms);
         return Vec::new();
     }
-    if let Command::ChatEndInView { channel, in_view } = command {
-        reading::end_in_view(view, channel, in_view);
-        return Vec::new();
+    if let Some(effects) = reading::route(view, sources, &command) {
+        return effects;
     }
     // Everything else is about a message or about the draft: it needs the
     // window.
@@ -767,6 +766,7 @@ pub(super) fn settle(
         ChatDone::Refused { failed, error } => {
             view.failed(text::chat_refused(&failed, &error), now_ms);
         }
+        ChatDone::NotAtNewest(error) => reading::stays_back(view, chat, &error, now_ms),
         ChatDone::NotSent {
             draft,
             reply_to,

@@ -24,6 +24,10 @@
 //! and not tried again; the next is due at its time. A step that ends
 //! after its share did changes nothing: each names the track it was for.
 //!
+//! The picture stays in the row of the user's own stream too
+//! ([`VideoStream::preview`](crate::VideoStream::preview)): what the others
+//! see of the share on a tile, for a caller that draws one like theirs.
+//!
 //! Whether a share sends previews at all is decided in one place,
 //! [`SessionTask::video_stills_begin`]: today every share does.
 //!
@@ -49,7 +53,7 @@ use std::sync::Arc;
 
 use parties_proto::bulk;
 use parties_proto::v2::{self, Response, client_frame::Body, response::Payload};
-use parties_video::still::{StillBounds, still_png};
+use parties_video::still::{Still, StillBounds, still_png};
 use tokio::task::JoinError;
 use tokio::time::{Instant, timeout};
 
@@ -75,6 +79,10 @@ pub(super) struct Previews {
     shown: BTreeSet<u32>,
     /// The pictures held, by track: at most [`MAX_HELD_STREAM_PREVIEWS`].
     held: BTreeMap<u32, StreamPreview>,
+    /// The picture made last of each share of the user, by track, whether
+    /// or not it reached the server: at most one a [`ShareKind`]. None of
+    /// them is fetched.
+    own: BTreeMap<u32, StreamPreview>,
     /// The fetches under way, by track: at most
     /// [`MAX_STREAM_PREVIEW_FETCHES`].
     fetching: BTreeSet<u32>,
@@ -92,14 +100,31 @@ impl Previews {
         self.again.retain(|track, _| shown.contains(track));
     }
 
-    /// The preview held of a stream.
+    /// The preview held of a stream: of somebody else, or of the user.
     pub(super) fn held(&self, track_id: u32) -> Option<StreamPreview> {
-        self.held.get(&track_id).cloned()
+        let held = self.held.get(&track_id);
+        held.or_else(|| self.own.get(&track_id)).cloned()
+    }
+
+    /// Keeps the picture that was made of a share of the user, in the
+    /// place of the one before it.
+    fn keep_own(&mut self, track_id: u32, still: &Still) {
+        let version = self.own.get(&track_id).map_or(0, |held| held.version);
+        self.own.insert(
+            track_id,
+            StreamPreview {
+                version: version.wrapping_add(1),
+                width: still.width,
+                height: still.height,
+                png: still.png.clone(),
+            },
+        );
     }
 
     /// Keeps what belongs to the streams `live` says there are.
     pub(super) fn keep(&mut self, live: impl Fn(u32) -> bool) {
         self.held.retain(|track, _| live(*track));
+        self.own.retain(|track, _| live(*track));
         self.again.retain(|track, _| live(*track));
     }
 
@@ -251,6 +276,11 @@ impl SessionTask {
                 // The share ended meanwhile, or is another one by now.
                 if slot.machine.track() != Some(track) || !slot.stills.encoding() {
                     return;
+                }
+                if let Ok(still) = &result {
+                    // The row of the user's own stream carries it.
+                    self.video.previews.keep_own(track, still);
+                    self.video.stale = true;
                 }
                 // None for a room the user is leaving.
                 let link = self.video.link.as_ref();
@@ -504,6 +534,31 @@ mod tests {
         previews.keep(|track| track != shown[0]);
         assert!(previews.held(shown[0]).is_none());
         assert_eq!(previews.held.len(), MAX_HELD_STREAM_PREVIEWS - 1);
+    }
+
+    #[test]
+    fn the_pictures_of_the_own_shares_are_held_beside_those_of_the_others() {
+        let still = |width| Still {
+            width,
+            height: 90,
+            png: Bytes::from_static(b"own"),
+            steps: 0,
+        };
+        let mut previews = Previews::default();
+        previews.keep_own(1, &still(160));
+        assert_eq!(previews.held(1).expect("the first").version, 1);
+        // A tile full of others does not push it out, nor it one of them.
+        previews.show((1000..2000).collect());
+        for track in 1000..1000 + MAX_HELD_STREAM_PREVIEWS as u32 {
+            previews.insert(track, preview(1));
+        }
+        previews.keep_own(1, &still(120));
+        let own = previews.held(1).expect("the second");
+        assert_eq!((own.version, own.width, own.height), (2, 120, 90));
+        assert_eq!(previews.held.len(), MAX_HELD_STREAM_PREVIEWS);
+        // It leaves with its stream.
+        previews.keep(|track| track != 1);
+        assert!(previews.held(1).is_none());
     }
 
     #[test]

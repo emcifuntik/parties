@@ -1,5 +1,5 @@
 //! The end of a chat, where the newest message is: whether the user has it
-//! in view, and what takes them there.
+//! in view, what came since they had, and what takes them there.
 
 /// The end of the chat on show.
 ///
@@ -33,6 +33,19 @@ impl ChatEnd {
         self.in_view = true;
         self.returns = self.returns.wrapping_add(1);
     }
+}
+
+/// The messages of others that came since the end of the chat was last in
+/// view and are still there: what a member wrote, not what the party says
+/// about itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Unseen {
+    #[default]
+    Nothing,
+    Count(u32),
+    /// Something came. The engine's window of the chat does not reach it
+    /// ([`Chat::has_newer`](super::Chat)), so nobody has counted it.
+    Unknown,
 }
 
 #[cfg(test)]

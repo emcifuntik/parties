@@ -2,7 +2,7 @@
 
 use super::{
     Avatar, ChannelId, ChatDrawer, ChatEnd, FileKind, MessageId, Picture, PictureViewer, RoleId,
-    UserId,
+    Unseen, UserId,
 };
 use crate::msg;
 
@@ -14,6 +14,8 @@ pub struct Chat {
     pub items: Vec<ChatItem>,
     /// There are messages before the first one listed.
     pub has_older: bool,
+    /// The list does not reach the newest message of the channel.
+    pub has_newer: bool,
     /// The message the composer answers, if any.
     pub replying: Option<ReplyDraft>,
     /// The message the composer edits, if any. Its text is the draft.
@@ -39,6 +41,7 @@ pub struct Chat {
     pub viewer: Option<PictureViewer>,
     /// Its end, where the newest message is, and who is there.
     pub end: ChatEnd,
+    pub unseen: Unseen,
 }
 
 impl Chat {
@@ -51,6 +54,7 @@ impl Chat {
             topic: topic.to_owned(),
             items,
             has_older: false,
+            has_newer: false,
             replying: None,
             editing: None,
             typing: Vec::new(),
@@ -61,6 +65,7 @@ impl Chat {
             highlighted: None,
             picture_menu: None,
             end: ChatEnd::default(),
+            unseen: Unseen::Nothing,
             viewer: None,
         }
     }

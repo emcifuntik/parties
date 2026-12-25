@@ -25,7 +25,7 @@ use lurq::{
 
 use crate::{
     commands::Command,
-    model::{ChannelId, Chat, ChatItem, MessageId},
+    model::{ChannelId, Chat, ChatItem, MessageId, Unseen},
 };
 
 /// How far above the end the end still counts as in view: less than a
@@ -44,6 +44,9 @@ pub(crate) struct ChatScroll {
     /// Changes when the list scrolled itself after a layout: the frame is
     /// laid out again then, and never shows the messages out of place.
     settled: Signal<u32>,
+    /// The end was at least as far away as the list is high since it was
+    /// last in view.
+    far: Signal<bool>,
     laid: Mutex<Laid>,
 }
 
@@ -68,6 +71,9 @@ struct Laid {
     known: bool,
     /// Whether the end is in view, as the list said last.
     told: bool,
+    /// The way to the newest message is offered: once it is, until the end
+    /// is in view.
+    offered: bool,
 }
 
 impl ChatScroll {
@@ -81,6 +87,7 @@ impl ChatScroll {
             view,
             content,
             settled: ctx.signal(0),
+            far: ctx.signal(false),
             laid: Mutex::default(),
         }
     }
@@ -100,16 +107,32 @@ impl ChatScroll {
         if opens {
             laid.chat = showing;
             laid.opens = true;
+            laid.offered = false;
             self.state.scroll_to_bottom_pending();
         }
         if opens || laid.known != chat.end.in_view {
             laid.known = chat.end.in_view;
             laid.told = chat.end.in_view;
         }
+        let at_end = chat.end.in_view && !chat.has_newer;
+        let far = self.far.get();
+        laid.offered =
+            !at_end && (laid.offered || far || chat.has_newer || chat.unseen != Unseen::Nothing);
         let mut before = core::mem::take(&mut laid.rows);
         laid.rows = messages(chat)
             .map(|id| (id, before.remove(&id).unwrap_or_else(watched)))
             .collect();
+    }
+
+    /// Whether the way to the newest message is offered in the chat that is
+    /// drawn now.
+    pub(crate) fn offers_newest(&self) -> bool {
+        self.laid().offered
+    }
+
+    /// The list, for what lies over it and takes its wheel.
+    pub(crate) fn state(&self) -> ScrollState {
+        self.state.clone()
     }
 
     /// The row of a message, whose place the list keeps.
@@ -170,6 +193,11 @@ impl ChatScroll {
         laid.opens = false;
 
         let in_view = end - place <= END_NEAR;
+        let far =
+            !in_view && (self.far.get_untracked() || end - place >= self.state.viewport_height());
+        if self.far.get_untracked() != far {
+            self.far.set(far);
+        }
         (in_view != laid.told).then(|| {
             laid.told = in_view;
             Command::ChatEndInView { channel, in_view }

@@ -19,12 +19,16 @@ impl TextChannel {
     /// What the row says about its unread mentions: "3", "99+"; `None`
     /// when there are none.
     pub fn mention_badge(&self) -> Option<String> {
-        match self.mentions {
-            0 => None,
-            count if count > Self::MAX_COUNTED_MENTIONS => {
-                Some(format!("{}+", Self::MAX_COUNTED_MENTIONS))
-            }
-            count => Some(count.to_string()),
-        }
+        (self.mentions > 0).then(|| counted(self.mentions))
+    }
+}
+
+/// `count` as a badge says it: "3", and "99+" past
+/// [`TextChannel::MAX_COUNTED_MENTIONS`].
+pub(crate) fn counted(count: u32) -> String {
+    if count > TextChannel::MAX_COUNTED_MENTIONS {
+        format!("{}+", TextChannel::MAX_COUNTED_MENTIONS)
+    } else {
+        count.to_string()
     }
 }

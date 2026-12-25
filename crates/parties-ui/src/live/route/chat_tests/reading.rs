@@ -24,7 +24,7 @@ fn end_in_view(view: &mut ViewState, sources: &Sources, in_view: bool) -> Vec<Ef
     chat_upkeep(view, sources)
 }
 
-fn read_marker(sources: &mut Sources, read: u64, newest: u64) {
+pub(super) fn read_marker(sources: &mut Sources, read: u64, newest: u64) {
     data(sources).read_states = table(
         vec![v2::ReadState {
             channel_id: GENERAL,

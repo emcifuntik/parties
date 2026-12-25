@@ -35,6 +35,18 @@ control-attach-file = Attach a file
 control-emoji = Emoji
 control-send = Send
 
+# The round button over the messages, which goes to the end of the chat.
+control-chat-newest = Go to the newest messages
+# $count (Number) - the messages that came meanwhile
+control-chat-newest-count = { $count ->
+    [one] 1 new message. Go to it
+   *[other] { $count } new messages. Go to the newest
+}
+# $count (Number) - the most that are counted: 99
+control-chat-newest-many = More than { $count } new messages. Go to the newest
+# It is not known how many.
+control-chat-newest-some = New messages. Go to the newest
+
 # $name (String) - the name of a file
 control-download = Download { $name }
 
@@ -78,6 +90,16 @@ control-show-camera = Show the camera
 control-pop-out = Show in a window of its own
 control-fullscreen = Full screen
 control-leave-fullscreen = Leave full screen
+
+# The small pictures under the stream: each puts the stream it shows on show.
+# $member (String) - the name of a member
+control-strip-screen = Screen of { $member }
+# $member (String) - the name of a member
+control-strip-camera = Camera of { $member }
+control-strip-your-screen = Your screen
+# The arrows over the ends of the row of small pictures.
+control-strip-back = Scroll left
+control-strip-more = Scroll right
 
 ## A picture that is being adjusted
 

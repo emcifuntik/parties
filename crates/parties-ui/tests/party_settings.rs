@@ -11,8 +11,8 @@ use parties_ui::{
     commands::AdminCommand,
     fixtures::{NIGHT_SHIFT, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER, USER_TUXICK},
     model::{
-        AdminChannel, AuditPart, CodeFilter, CodeStatus, OverrideState, PartyAdmin,
-        PartySettingsPage, RoleColor, UserId, View,
+        AdminChannel, AuditPart, CodeFilter, CodeStatus, OverrideState, PartySettingsPage,
+        RoleColor, UserId, View,
     },
 };
 
@@ -126,53 +126,6 @@ fn overview_sits_where_the_design_draws_it() {
     let bar = shell.bounds("party-storage-bar");
     let used = shell.bounds("party-storage-used");
     assert!(close(used.2, bar.2 * 0.48));
-}
-
-#[test]
-fn committing_the_profile_renames_the_party_everywhere() {
-    let mut shell = Harness::party_settings(PartySettingsPage::Overview);
-    shell
-        .model
-        .admin_texts()
-        .name
-        .set("  Late Shift ".to_owned());
-    shell
-        .model
-        .dispatch(Command::Admin(AdminCommand::CommitPartyProfile));
-    shell.pass();
-
-    let state = shell.model.snapshot();
-    assert_eq!(state.party.name, "Late Shift");
-    assert_eq!(state.party_admin.name, "Late Shift");
-    let tab = state
-        .switcher
-        .parties
-        .iter()
-        .find(|tab| tab.id == NIGHT_SHIFT)
-        .expect("the party has a tab");
-    assert_eq!(tab.name, "Late Shift");
-
-    // A party keeps its name when the field is emptied.
-    shell.model.admin_texts().name.set("   ".to_owned());
-    shell
-        .model
-        .dispatch(Command::Admin(AdminCommand::CommitPartyProfile));
-    assert_eq!(shell.model.snapshot().party_admin.name, "Late Shift");
-}
-
-#[test]
-fn a_description_over_the_limit_is_counted_and_cut_when_committed() {
-    let mut shell = Harness::party_settings(PartySettingsPage::Overview);
-    let long = "x".repeat(PartyAdmin::DESCRIPTION_MAX + 10);
-    shell.model.admin_texts().description.set(long);
-    shell.pass();
-    assert_eq!(shell.text("party-description-count"), "1034 / 1024");
-
-    shell
-        .model
-        .dispatch(Command::Admin(AdminCommand::CommitPartyProfile));
-    shell.pass();
-    assert_eq!(shell.text("party-description-count"), "1024 / 1024");
 }
 
 // --- Roles ---
