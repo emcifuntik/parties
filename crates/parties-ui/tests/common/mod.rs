@@ -20,6 +20,7 @@ pub mod phone;
 pub mod room;
 pub mod screens;
 pub mod viewer;
+pub mod voice;
 
 use std::time::{Duration, Instant};
 

@@ -206,6 +206,17 @@ somebody looks. What the documents left open and the crate settles:
   session has the microphone: one that is late does not take the route from
   the session the user is on now, and one that got the microphone back before
   it noticed the loss is heard again.
+- **The window says which room the user is on the way into**
+  (`SelfState::going_into`), from the press on until the engine answers. The
+  engine says only which session a press was for (`EngineState::on_the_way`),
+  so the window keeps its own presses (`live/view/rooms.rs`): each has a
+  number, the last one counts, and it ends with the outcome of its join, which
+  always comes. "Leave" ends it at once. Nobody but the window asks for a room.
+  One that was taken out of the party on the way cannot be named
+  (`GoingInto::Unknown`).
+  A room that is told as the user's own is not ahead any more, whether the
+  outcome came or not. Whether nobody hears the user is one rule too,
+  `SelfState::is_unheard`, for the desktop and the phone.
 - **A press about the user's own voice waits for nothing else.** Mute, deafen,
   "Leave" and joining a room have a queue and places of their own in the
   window's runner, apart from the 16 effects under way at once, and 16 places
@@ -2278,6 +2289,12 @@ the room of the desktop: the picture of a stream has one home,
 `StreamView::fullscreen` on both. That a phone was turned is read off the
 size of its window (`phone/turning.rs`), and changes that state by the
 command the button sends.
+
+The page is that of the room ahead as soon as there is one: `room_shown`
+(`phone/own_room.rs`) says which room it is about, and `OwnRoom::is_ahead`
+that nothing of it is heard or watched yet. What the strip, the head of a
+channel and the line over the controls say of the way, and of a user nobody
+hears, comes from one place (`phone/voice_notice.rs`).
 
 The chat of a phone, `phone/chat/`, is in `docs/design/specs/phone-chat.md`.
 What a message says of itself and how a mention is followed have one home

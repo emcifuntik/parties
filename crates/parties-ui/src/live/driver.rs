@@ -194,6 +194,7 @@ mod surfaces;
 mod thumbnails;
 mod trust;
 mod updates;
+mod voice;
 
 pub(super) use self::full_picture::keep_viewer;
 pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
@@ -1035,9 +1036,13 @@ impl Shared {
                 // The engine was not told whether somebody looks at the
                 // saved parties: the next turn tells it. It must not go on
                 // asking them because a queue was full.
-                let mut unsent = core::iter::once(*refused).chain(effects);
-                if unsent.any(|effect| matches!(effect, Effect::WatchParties(_))) {
-                    core.watching = !core.watching;
+                for unsent in core::iter::once(*refused).chain(effects) {
+                    match unsent {
+                        Effect::WatchParties(_) => core.watching = !core.watching,
+                        // Nobody is on the way into a room for it.
+                        Effect::JoinVoice(join) => core.view.room_presses.ended(join.number),
+                        _ => {}
+                    }
                 }
                 // The queue is full, or the driver has stopped: the rest of
                 // what the turn asked for is not done, and the window says
@@ -2775,57 +2780,14 @@ impl Shared {
                 },
                 result: Self::fetch(&engine, session, page).await,
             }),
-            Effect::JoinVoice {
-                session, channel, ..
-            } => {
-                let id = Self::session_id(&engine, session)?;
-                // The room is told what this client can decode, so that
-                // those who share there pick a codec it can show.
-                // The session takes the microphone by itself once the server
-                // has confirmed the join.
-                let codecs = engine.video().decode_codecs();
-                let result = engine.session(id)?.join_voice(channel, &codecs).await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: msg::failed_join_room().to_owned(),
-                    error,
-                })
-            }
-            Effect::LeaveVoice { session, .. } => {
-                let id = Self::session_id(&engine, session)?;
-                let result = engine.session(id)?.leave_voice().await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: msg::failed_leave_room().to_owned(),
-                    error,
-                })
-            }
+            Effect::JoinVoice(join) => Some(self.join_room(model, &engine, join).await),
+            Effect::LeaveVoice { session, .. } => Self::leave_room(&engine, session).await,
             Effect::SetMuted { session, muted, .. } => {
-                let id = Self::session_id(&engine, session)?;
-                let result = engine.session(id)?.set_muted(muted).await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: if muted {
-                        msg::failed_mute_you()
-                    } else {
-                        msg::failed_unmute_you()
-                    }
-                    .to_owned(),
-                    error,
-                })
+                Self::set_muted(&engine, session, muted).await
             }
             Effect::SetDeafened {
                 session, deafened, ..
-            } => {
-                let id = Self::session_id(&engine, session)?;
-                let result = engine.session(id)?.set_deafened(deafened).await;
-                result.err().map(|error| Outcome::VoiceRefused {
-                    failed: if deafened {
-                        msg::failed_deafen_you()
-                    } else {
-                        msg::failed_undeafen_you()
-                    }
-                    .to_owned(),
-                    error,
-                })
-            }
+            } => Self::set_deafened(&engine, session, deafened).await,
             Effect::SaveSettings(settings) => {
                 let saved = engine
                     .with_store(move |store| -> Result<(), StoreError> {

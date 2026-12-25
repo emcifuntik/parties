@@ -1,5 +1,5 @@
-//! The page of the voice room the user is in: its streams, and under them,
-//! or beside them in a low window, the music and the people.
+//! The page of the voice room the user is in, or on the way into: its streams,
+//! and under them, or beside them in a low window, the music and the people.
 
 use std::collections::HashSet;
 
@@ -12,13 +12,13 @@ use lurq::{
 
 use super::{
     connection_lost::lost_in_front,
-    controls::HELD,
-    frame::{BAR_HEIGHT, Frame, GAP, MARGIN},
+    frame::{BAR_HEIGHT, Frame, MARGIN},
     long_list::{LongList, height, in_columns},
     navigation::Navigation,
     own_room::{OwnRoom, is_filled, key_of},
     stage::{self, STILLS, stage, stills},
     tiles::{MUSIC, TILE, columns, music, tile},
+    voice_notice::OnTheWay,
 };
 use crate::{
     components::{Arrivals, surface::FILL, tokens},
@@ -118,7 +118,7 @@ impl Component for Room {
 
 /// All that has a motion of its own when it comes into the room.
 fn everything(own: &OwnRoom) -> HashSet<Arrived> {
-    let people = own.room.members.iter().map(|person| person.user);
+    let people = own.people().map(|person| person.user);
     let streams = own.room.streams.iter().map(key_of);
     let stage = own.on_stage().map(|_| Arrived::Stage);
     people
@@ -140,9 +140,10 @@ fn blocks() -> Column {
 }
 
 /// The stage of a low window: no higher than what the page has beside the
-/// stills, so that all of it is seen, and no lower than its buttons need.
-fn low_stage(frame: &Frame, own: &OwnRoom, is_held: bool, width: f32) -> (f32, f32) {
-    let bars = BAR_HEIGHT + frame.under_bars() + if is_held { HELD + GAP } else { 0.0 };
+/// stills, so that all of it is seen, and no lower than its buttons need. The
+/// line over the controls takes `over_controls` of the page.
+fn low_stage(frame: &Frame, own: &OwnRoom, over_controls: f32, width: f32) -> (f32, f32) {
+    let bars = BAR_HEIGHT + frame.under_bars() + over_controls;
     let mut room = frame.height - frame.top - frame.head() - bars - OVER;
     if own.beside_stage().next().is_some() {
         room -= BETWEEN + STILLS;
@@ -209,8 +210,10 @@ impl Room {
         let mut all = Stack::new().size(FILL, FILL).keeps_leaving();
         let mut start = 0.0;
         if has_streams {
-            let is_held = model.me().held_by_moderator().is_some();
-            let size = low_stage(&Frame::of(ctx), page.own, is_held, width);
+            let frame = Frame::of(ctx);
+            let way = ctx.use_context::<OnTheWay>();
+            let over_controls = way.map_or(0.0, |way| way.over_controls(&model.me(), &frame));
+            let size = low_stage(&frame, page.own, over_controls, width);
             start = size.0 + MARGIN;
             let (streams, _) = page.streams(model, size);
             let streams = Column::new()
@@ -257,7 +260,8 @@ fn people(
         .keeps_leaving();
     let mut above = above;
     for (stream, owner) in own.music() {
-        let row = music(tokens, model, stream, owner, owner.user == own.me);
+        let is_heard = owner.user != own.me && !own.is_ahead;
+        let row = music(tokens, model, stream, owner, is_heard);
         let place = Stack::new()
             .key(format!("music-{}", owner.user.0))
             .width(FILL)
@@ -267,7 +271,7 @@ fn people(
         above += MUSIC + BETWEEN;
     }
     let people: Vec<&RoomMember> = own.people().collect();
-    let is_alone = people.len() == 1;
+    let is_alone = people.len() == 1 && !own.is_ahead;
     let still = !LongList::all_tiles(people.len());
     let count = columns(width, least);
     let tile_width = (width - (count - 1) as f32 * MARGIN) / count as f32;

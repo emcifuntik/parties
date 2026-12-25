@@ -51,6 +51,14 @@ pub enum View {
     RoomWatching,
     WatchingFilled,
     WatchingTurned,
+    GoingIn,
+    GoingInStrip,
+    GoingInElsewhere,
+    GoingInWriting,
+    Unheard,
+    UnheardStrip,
+    UnheardFilled,
+    UnheardWriting,
     Join,
     JoinFound,
     Trust,
@@ -61,7 +69,7 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 48] = [
         Self::Parties,
         Self::NoParties,
         Self::Party,
@@ -95,6 +103,14 @@ impl View {
         Self::RoomWatching,
         Self::WatchingFilled,
         Self::WatchingTurned,
+        Self::GoingIn,
+        Self::GoingInStrip,
+        Self::GoingInElsewhere,
+        Self::GoingInWriting,
+        Self::Unheard,
+        Self::UnheardStrip,
+        Self::UnheardFilled,
+        Self::UnheardWriting,
         Self::Join,
         Self::JoinFound,
         Self::Trust,
@@ -139,6 +155,14 @@ impl View {
             Self::RoomWatching => "room-watching",
             Self::WatchingFilled => "watching-filled",
             Self::WatchingTurned => "watching-turned",
+            Self::GoingIn => "going-in",
+            Self::GoingInStrip => "going-in-strip",
+            Self::GoingInElsewhere => "going-in-elsewhere",
+            Self::GoingInWriting => "going-in-writing",
+            Self::Unheard => "unheard",
+            Self::UnheardStrip => "unheard-strip",
+            Self::UnheardFilled => "unheard-filled",
+            Self::UnheardWriting => "unheard-writing",
             Self::Join => "join",
             Self::JoinFound => "join-found",
             Self::Trust => "trust",
@@ -157,7 +181,8 @@ impl View {
             }
             return state;
         }
-        if let Some(state) = self.getting_in(pictures) {
+        let state = self.getting_in(pictures);
+        if let Some(state) = state.or_else(|| self.in_voice(pictures)) {
             return state;
         }
         let mut state = fixtures::glass_shell(pictures);
@@ -170,9 +195,7 @@ impl View {
                 .for_each(|room| room.streams.clear()),
             Self::RoomStream => return fixtures::glass_stream_previews(pictures),
             Self::RoomWatching | Self::WatchingFilled | Self::WatchingTurned => {
-                let mut state = fixtures::glass_stream_previews(pictures);
-                state.stream_view = fixtures::glass_stream_camera(pictures).stream_view;
-                return state;
+                return watching(pictures);
             }
             Self::PartyMenu => return after(state, &[Command::TogglePartyMenu]),
             Self::JoinCode => return after(state, &[Command::CreatePartyJoinCode]),
@@ -210,6 +233,22 @@ impl View {
             _ => {}
         }
         state
+    }
+
+    /// The state of somebody who is on the way into a voice room, or whom
+    /// nobody hears there.
+    fn in_voice(self, pictures: &Pictures) -> Option<ShellState> {
+        let party = || fixtures::glass_shell(pictures);
+        let streams = || fixtures::glass_stream_previews(pictures);
+        Some(match self {
+            Self::GoingIn => fixtures::going_in(streams()),
+            Self::GoingInStrip | Self::GoingInWriting => fixtures::going_in(party()),
+            Self::GoingInElsewhere => fixtures::going_in_elsewhere(party()),
+            Self::Unheard => fixtures::unheard(streams()),
+            Self::UnheardStrip | Self::UnheardWriting => fixtures::unheard(party()),
+            Self::UnheardFilled => fixtures::unheard(watching(pictures)),
+            _ => return None,
+        })
     }
 
     /// The state of a page by which somebody gets into the application or into
@@ -260,8 +299,10 @@ impl View {
             | Self::NoRoom
             | Self::RoomStream
             | Self::RoomWatching
-            | Self::WatchingTurned => &["phone-tab-room"],
-            Self::WatchingFilled => &["phone-tab-room", "phone-stream-fill"],
+            | Self::WatchingTurned
+            | Self::GoingIn
+            | Self::Unheard => &["phone-tab-room"],
+            Self::WatchingFilled | Self::UnheardFilled => &["phone-tab-room", "phone-stream-fill"],
             Self::Channels => &["phone-tab-chat"],
             // The channel the fixture has open.
             Self::Chat
@@ -273,7 +314,9 @@ impl View {
             | Self::PictureNotLoaded
             | Self::PictureSaving
             | Self::PictureTurned => &["phone-tab-chat", "phone-chat-2"],
-            Self::ChatWriting => &["phone-tab-chat", "phone-chat-2", "phone-composer-input"],
+            Self::ChatWriting | Self::GoingInWriting | Self::UnheardWriting => {
+                &["phone-tab-chat", "phone-chat-2", "phone-composer-input"]
+            }
             Self::Members => &["phone-open-members"],
             Self::Member => &["phone-open-members", "phone-member-4"],
             Self::You => &["phone-tab-you", "phone-tab-you"],
@@ -322,6 +365,10 @@ impl View {
             Self::NoRoom => "phone-no-room",
             Self::Question => "phone-question",
             Self::WatchingFilled | Self::WatchingTurned => "phone-stream-ground",
+            Self::GoingIn | Self::Unheard => "phone-voice-notice",
+            Self::GoingInStrip | Self::GoingInElsewhere | Self::UnheardStrip => "phone-voice-strip",
+            Self::GoingInWriting | Self::UnheardWriting => "phone-head-mic",
+            Self::UnheardFilled => "phone-stream-unheard",
             Self::Join | Self::JoinFound => "phone-join-page",
             Self::Trust => "phone-check-key",
             Self::KeyChanged => "phone-key-changed",
@@ -348,10 +395,19 @@ impl View {
     pub const fn pose(self) -> Pose {
         match self {
             Self::WatchingTurned | Self::PictureTurned => Pose::Turned,
-            Self::ChatWriting | Self::Join => Pose::Writing,
+            Self::ChatWriting | Self::GoingInWriting | Self::UnheardWriting | Self::Join => {
+                Pose::Writing
+            }
             _ => Pose::Upright,
         }
     }
+}
+
+/// Somebody watches a stream in the room.
+fn watching(pictures: &Pictures) -> ShellState {
+    let mut state = fixtures::glass_stream_previews(pictures);
+    state.stream_view = fixtures::glass_stream_camera(pictures).stream_view;
+    state
 }
 
 /// `state` after `commands`, as the core of the fixtures answers them.

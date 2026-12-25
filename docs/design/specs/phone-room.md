@@ -116,10 +116,11 @@ stands at a time, the first that holds:
 
 | When | Icon | Text | Border |
 |---|---|---|---|
-| `me.joining`, for longer than 300 ms | a ring of 18 that turns, line 2, `accent` over `switch_track`: lurq's `Spinner`, decorative, sized by its `Indicator`. It turns with less motion too (lurq's own rule): standing still it would say nothing | `phone-going-in` "Going into General" | `divider` |
+| `me.going_into`, for longer than 300 ms | a ring of 18 that turns, line 2, `accent` over `switch_track`: lurq's `Spinner`, decorative, sized by its `Indicator`. It turns with less motion too (lurq's own rule): standing still it would say nothing | `phone-going-in` "Going into General" | `divider` |
 | `unheard`, and the user is not muted, deafened or held | `Warning` `idle` | `voice-unheard` "Nobody hears you yet" | `idle_line` |
 
-The moderator's line (States) stays as it is and never meets the second one: who is held does not read it. In a low window the line stands over
+The moderator's line (States) stays as it is and never meets the second one: who is held does not read it. Who is held and on the way in reads
+"Going into …" first, and the moderator's line once they are in. In a low window the line stands over
 the row of controls and tabs, as the moderator's does, 32 high.
 
 ### 4. A stream that fills the phone (A10)
@@ -256,9 +257,8 @@ answer of the party.
 - **From one room into another**: the new room is shown from the tap on. Giving up leaves both: there is one voice room, and one Leave.
 - **A room of another party**: the strip says it (`phone-frame.md`); this page is about the party in front.
 
-The state has to say which room it is. `SelfState::joining` is only yes or no: wanted is the room beside it (id, name, party, as in `RoomRef`), kept from the
-moment `JoinRoom` is sent until the engine answers. **Without it** the page stays No room yet with the strip under it, whose Leave ends the
-join: nothing is lost but the name. The name is not kept as the phone's own view state, for a join can also come from somewhere else.
+Which room it is stands in `SelfState::going_into`, as a `RoomRef`, from the moment `JoinRoom` is sent until the engine answers. **Without it**, when the
+room was taken out of the party meanwhile, the page is No room yet with the strip under it, whose Leave ends the join: nothing is lost but the name.
 
 **Nobody hears you** (D11). The party has no microphone of the user, and for longer than a join takes (`RoomRef::unheard`). The line comes and goes by
 itself: the engine goes on asking, and there is nothing to press. It is left out while the user is muted, deafened or held by a moderator, by the rule of
@@ -276,7 +276,7 @@ called `voice-leave`, also during a join.
 
 **Sizes**: 360 x 640: stage 336 x 189, tiles 104 wide, one row of people is seen without scrolling. 390 x 844: as drawn.
 430 x 932: stage 406 x 228. In a low window of 844 x 390 with 47 at the sides the controls are 114 wide each and the tabs
-88, with 59 they are 110 and 85; at 640 x 360 with 47 they are 80 and 62, with nothing at the sides 96 and 75. The people give way first,
+88, with 59 they are 110 and 85; at 640 x 360 with 47 they are 90 and 55, with nothing at the sides 96 and 75. The people give way first,
 then the stage: in a low window it is as high as the page leaves it with the stills under it, and never lower than 112, which its two
 buttons need over each other. The controls never.
 
@@ -300,7 +300,7 @@ buttons need over each other. The controls never.
 hides the system's bars for it, if it can.
 
 **State shown**: `voice_rooms` (the one of `me.room`), `stream_view`, `stream_surface(owner, source)`, `me` (`muted`, `deafened`,
-`server_*`, `joining`, `room.unheard`), `music_heard(owner)`, `reconnecting`.
+`server_*`, `going_into`, `room.unheard`), `music_heard(owner)`, `reconnecting`.
 
 **Texts that exist**: `voice-mic`, `voice-sound`, `voice-leave`, `stream-camera`, `voice-held-mute`, `voice-held-deafen`,
 `voice-held-both`, `voice-unheard`, `room-watch`, `room-sharing-music`, `home-people`, `control-fullscreen`, `control-leave-fullscreen`,
@@ -341,5 +341,4 @@ upright filled picture, as described.
    everything at once, voices too. `SetStreamMuted` and `stream_volume_signal` exist; a place for them would have to be drawn.
 4. **Several live pictures at once** are named in step 7 of `docs/architecture/18-ios-client.md`; `ShellState` has one
    `stream_view`. Version one shows one live picture and stills.
-5. **The room the user is going into** is not in the state (Behaviour, "Going into a room"). With it the page is D9; without it, No room yet
-   with the strip.
+5. **The room the user is going into**: answered by `SelfState::going_into`.

@@ -99,7 +99,7 @@ pub(super) fn tile(
     let card = Command::ToggleProfileCard(person.user);
     let tile: Button = control(tokens).id(id).size(FILL, FILL).clip();
     let tile = surfaced!(tile, surface).follows_state().focus_row(stop);
-    let tile = match camera {
+    let tile = match camera.filter(|_| !own.is_ahead) {
         Some(camera) => tile
             .on_click(model.command(Command::WatchStream(camera.owner, camera.source)))
             .on_long_press(rests(model, window, card)),
@@ -153,14 +153,14 @@ fn name(tokens: &Tokens, person: &RoomMember, is_me: bool, sign: Option<(Icon, C
     row
 }
 
-/// The music `owner` shares. The user turns it off for themselves; their own
-/// has nothing to turn off.
+/// The music `owner` shares. The user turns it off for themselves, where they
+/// hear it: not their own, and not in a room they are still on the way into.
 pub(super) fn music(
     tokens: &Tokens,
     model: &ShellModel,
     music: &RoomStream,
     owner: &RoomMember,
-    is_me: bool,
+    is_heard: bool,
 ) -> Row {
     let id = format!("phone-music-{}", owner.user.0);
     let words = Column::new()
@@ -183,7 +183,7 @@ pub(super) fn music(
     .align_items(Alignment::Center)
     .child(icon(Icon::Music, ICON, tokens.accent))
     .child(words);
-    if is_me {
+    if !is_heard {
         return row;
     }
     let muted = model.music_heard(music.owner).muted;

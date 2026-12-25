@@ -13,6 +13,7 @@ mod music;
 mod notices;
 mod party_admin;
 mod people;
+mod voice;
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ pub use self::{
     notices::glass_notices,
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
     people::{glass_people, glass_quiet_members},
+    voice::{glass_room, going_in, going_in_elsewhere, unheard},
 };
 use crate::msg;
 use crate::{
@@ -565,14 +567,6 @@ fn glass_hotkeys() -> Hotkeys {
     }
     hotkeys.capturing = Some(HotkeyAction::ToggleCamera);
     hotkeys
-}
-
-/// The voice room of the Glass design: the party with the room the user is
-/// in, in the middle panel.
-pub fn glass_room(pictures: &Pictures) -> ShellState {
-    let mut state = glass_shell(pictures);
-    state.center = CenterView::Room;
-    state
 }
 
 /// The streams grid of the Glass design: two screens and two cameras live

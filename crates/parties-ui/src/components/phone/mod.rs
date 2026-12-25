@@ -32,6 +32,8 @@
 //!   tap of two from what came to the front between them, and [`looked_at`]
 //!   keeps a key from being agreed to that nobody saw.
 //! - [`tabs`], [`voice_strip`]: the two bars at the lower edge.
+//!   [`voice_notice`]: what they and the controls say of the way into a room,
+//!   and to who is not heard.
 //! - [`sheets`], [`notices`]: what lies over the pages. [`shows`] says what
 //!   a sheet shows.
 //! - [`question`], [`party_menu`], [`join_code`]: what the sheets show, made
@@ -89,6 +91,7 @@ mod tabs;
 mod tiles;
 mod turning;
 mod viewer;
+mod voice_notice;
 mod voice_strip;
 mod whole;
 mod whole_page;
@@ -104,6 +107,7 @@ use lurq::{
         component::Component,
         ctx::Ctx,
         events::{HistoryEvent, KeyboardEvent, MouseEvent},
+        window::Haptic,
     },
     components::{Column, Row, Spacer, Stack, TabOutlet, TabOutletProps},
     node::Element,
@@ -116,12 +120,13 @@ use self::{
     just_came::{Hearing, JustCame},
     navigation::Navigation,
     notices::Notices,
-    own_room::is_filled,
+    own_room::{is_filled, room_shown},
     places::Place,
     sheets::Sheets,
     tabs::TabBar,
     turning::Turning,
     viewer::ViewerLayer,
+    voice_notice::OnTheWay,
     voice_strip::VoiceStrip,
     whole::Whole,
 };
@@ -130,7 +135,10 @@ use super::{
     swapped_as, tokens,
     window_root::{LetGo, WindowLook, backdrop},
 };
-use crate::{theme::Enter, view_model::ShellModel};
+use crate::{
+    theme::{Animated, Enter},
+    view_model::ShellModel,
+};
 
 /// The application on a phone. Mount it as the root with the window's
 /// [`ShellModel`], in an application prepared with
@@ -267,80 +275,102 @@ impl Component for PhoneShell {
 }
 
 /// The pages, and under them the bars.
-struct Pages;
+struct Pages {
+    way: OnTheWay,
+}
 
 impl Component for Pages {
     type Props = Navigation;
 
-    fn create(_ctx: &mut Ctx) -> Self {
-        Self
+    fn create(ctx: &mut Ctx) -> Self {
+        let way = OnTheWay::new(ctx);
+        ctx.provide(way.clone());
+        Self { way }
     }
 
     fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
         let navigation = ctx.props::<Navigation>().clone();
         let frame = Frame::of(ctx);
+        let has_arrived = self.way.follow(&navigation.model().me());
+        if has_arrived && navigation.place() == Place::Room {
+            ctx.window().haptic(Haptic::Light);
+        }
         let tabs = TabOutletProps::new(navigation.tabs().clone());
         let pages = Stack::new()
             .id("phone-pages")
             .width(FILL)
             .flex(1.0)
             .child(ctx.mount::<TabOutlet>(tabs));
-        let column = Column::new().size(FILL, FILL).child(pages);
+        let column = Column::new().key("pages").size(FILL, FILL).child(pages);
+        // What leaves over the bars fades where it was, and out of the flow:
+        // the page has its place by then.
+        let all = Stack::new().size(FILL, FILL).keeps_leaving();
         // The keyboard stands where the bars were.
         if frame.keyboard_up {
-            return column;
+            return all.child(column);
         }
-        column.child(bars(ctx, &navigation, &frame))
+        let me = navigation.model().me();
+        // In the room itself its controls stand under the page. That may also
+        // show no room, or not the one the user talks in, which is then a room
+        // of another party.
+        let has_controls = navigation.place() == Place::Room && room_shown(&me).is_some();
+        let notice = self.way.notice(&me).filter(|_| has_controls);
+        let over = notice.as_ref().map(|notice| {
+            let tokens = tokens(ctx);
+            notice.over_controls(&tokens, &frame)
+        });
+        let bars = bars(ctx, &navigation, &frame, has_controls, notice.is_some());
+        let all = all.child(column.child(bars));
+        match over {
+            Some(over) => all.child(over),
+            None => all,
+        }
     }
 }
 
-/// The voice strip and the tabs: under each other, and beside each other
-/// in a window that is low.
-fn bars(ctx: &mut Ctx, navigation: &Navigation, frame: &Frame) -> Element {
+/// The voice strip or the controls, and the tabs: under each other, and beside
+/// each other in a window that is low. With `is_noticed` they leave the space
+/// over them to what is said there.
+fn bars(
+    ctx: &mut Ctx,
+    navigation: &Navigation,
+    frame: &Frame,
+    has_controls: bool,
+    is_noticed: bool,
+) -> Element {
     let tokens = tokens(ctx);
-    // In the room itself its controls stand here. The page of the room may
-    // also show no room, or not the one the user talks in, which is then
-    // a room of another party.
     let me = navigation.model().me();
-    let has_controls = navigation.place() == Place::Room && me.room_here().is_some();
     let strip = if has_controls {
         Some(ctx.mount_keyed::<Controls>("controls", navigation.clone()))
     } else {
-        let in_room = me.room.is_some();
-        in_room.then(|| ctx.mount_keyed::<VoiceStrip>("strip", navigation.clone()))
+        me.can_leave()
+            .then(|| ctx.mount_keyed::<VoiceStrip>("strip", navigation.clone()))
     };
-    let held = has_controls.then(|| held_line(&tokens, &me)).flatten();
+    let mut column = Column::new().spacing(GAP);
+    if is_noticed {
+        column = column.padding_top(voice_notice::taken(frame));
+    } else if let Some(held) = held_line(&tokens, &me).filter(|_| has_controls) {
+        column = column.child(held);
+    }
     let tabs = ctx.mount_keyed::<TabBar>("tabs", navigation.clone());
     if frame.low {
-        let half =
-            |key: &str, bar: Element| Stack::new().key(key).flex(1.0).height(FILL).child(bar);
+        let part = |key: &str, share: f32, bar: Element| {
+            Stack::new().key(key).flex(share).height(FILL).child(bar)
+        };
         let mut row = Row::new()
             .key("bars")
             .width(FILL)
             .height(BAR_HEIGHT)
             .spacing(GAP);
         if let Some(strip) = strip {
-            row = row.child(half("strip", strip));
+            row = row.child(part("strip", frame.beside_tabs(), strip));
         }
-        let mut column = Column::new().spacing(GAP);
-        if let Some(held) = held {
-            column = column.child(held);
+        column = column.child(row.child(part("tabs", 1.0, tabs)));
+    } else {
+        if let Some(strip) = strip {
+            column = column.child(strip);
         }
-        return column
-            .id("phone-bottom")
-            .width(FILL)
-            .padding_left(frame.left + MARGIN)
-            .padding_right(frame.right + MARGIN)
-            .padding_bottom(frame.under_bars())
-            .child(row.child(half("tabs", tabs)))
-            .into();
-    }
-    let mut column = Column::new().spacing(GAP);
-    if let Some(held) = held {
-        column = column.child(held);
-    }
-    if let Some(strip) = strip {
-        column = column.child(strip);
+        column = column.child(tabs);
     }
     column
         .id("phone-bottom")
@@ -348,7 +378,6 @@ fn bars(ctx: &mut Ctx, navigation: &Navigation, frame: &Frame) -> Element {
         .padding_left(frame.left + MARGIN)
         .padding_right(frame.right + MARGIN)
         .padding_bottom(frame.under_bars())
-        .child(tabs)
         .into()
 }
 

@@ -13,6 +13,7 @@ use super::{
     buttons::deaf,
     frame::{BAR_HEIGHT, GAP, ICON},
     navigation::Navigation,
+    voice_notice::VoiceNotice,
     voice_strip::{felt, is_lost},
 };
 use crate::{
@@ -68,14 +69,6 @@ impl Switched {
         }
     }
 
-    /// The colour of its icon while it is on.
-    pub(super) const fn color(self, tokens: &Tokens) -> Color {
-        match self {
-            Self::Mic => tokens.accent,
-            Self::Sound => tokens.text,
-        }
-    }
-
     pub(super) const fn command(self) -> Command {
         match self {
             Self::Mic => Command::ToggleMute,
@@ -108,6 +101,9 @@ impl Component for Controls {
         let me = model.me();
         let lost = is_lost(&model, &me);
         let off = (tokens.control_danger, tokens.danger_label);
+        let plain = (tokens.control, tokens.text);
+        // One that is lit says that the user is heard.
+        let is_heard = VoiceNotice::of(&me).is_none();
         let mut row = Row::new()
             .id("phone-controls")
             .width(FILL)
@@ -117,8 +113,8 @@ impl Component for Controls {
             let on = what.is_on(&me);
             let look = match (what, on) {
                 (_, false) => off,
-                (Switched::Mic, true) => (tokens.control_lit, tokens.accent),
-                (Switched::Sound, true) => (tokens.control, tokens.text),
+                (Switched::Mic, true) if is_heard => (tokens.control_lit, tokens.accent),
+                (Switched::Mic | Switched::Sound, true) => plain,
             };
             let button = talk_button(&tokens, look, what.icon(on), what.label())
                 .id(match what {

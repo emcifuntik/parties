@@ -223,7 +223,7 @@ pub(super) struct Shown {
     pub(super) party: Option<PartyId>,
     pub(super) center: CenterView,
     pub(super) settings_page: SettingsPage,
-    /// The party whose voice room the user is in.
+    /// The party whose voice room the user is in, or on the way into.
     pub(super) room_of: Option<PartyId>,
 }
 

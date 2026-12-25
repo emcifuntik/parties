@@ -30,6 +30,10 @@ const LOW: f32 = 480.0;
 /// In one lower than this a message being written leaves less room to the
 /// others, and so do the names of a mention and the space over a first title.
 const TIGHT: f32 = 700.0;
+/// A row of bars narrower than this gives the one beside the tabs more than
+/// half: what it says needs that, and the tabs do not.
+const HALVES: f32 = 600.0;
+const BESIDE_TABS: f32 = 1.25;
 /// The most notices a low window draws at once.
 const NOTICES_LOW: usize = 1;
 
@@ -75,6 +79,21 @@ impl Frame {
     /// The space under the tabs.
     pub(super) fn under_bars(&self) -> f32 {
         (self.bottom - INTO_BOTTOM).max(MARGIN)
+    }
+
+    /// Width of the bars at the lower edge.
+    pub(super) fn bars(&self) -> f32 {
+        self.width - self.left - self.right - 2.0 * MARGIN
+    }
+
+    /// How much of the bars in a low window the strip or the controls take, the
+    /// tabs taking one part.
+    pub(super) fn beside_tabs(&self) -> f32 {
+        if self.bars() < HALVES {
+            BESIDE_TABS
+        } else {
+            1.0
+        }
     }
 
     /// The space the page leaves at the lower edge of what it is given:

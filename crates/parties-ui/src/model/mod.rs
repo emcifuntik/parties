@@ -67,7 +67,7 @@ pub use self::{
     },
     layer::{Dialog, Layer, Popup, WayOut, shown_once},
     list::{ListField, ListOption, OpenList},
-    me::{RoomRef, SelfState, VoiceBlockMenu},
+    me::{GoingInto, RoomRef, SelfState, VoiceBlockMenu},
     members::FoundGroup,
     mentions::{MentionPicker, MentionQuery, MentionRow, MentionTarget},
     music::{MusicChoice, MusicHeard, MusicMenu},

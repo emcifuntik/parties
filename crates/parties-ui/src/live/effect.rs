@@ -3,6 +3,7 @@
 //! outcomes are tested without an engine.
 
 mod join;
+mod voice;
 
 use parties_core::video::{Codec, SourceError};
 use parties_core::{
@@ -15,6 +16,7 @@ use parties_proto::v2;
 use parties_store::Settings;
 
 pub use self::join::{JoinTarget, Looked, Lookup};
+pub use self::voice::{JoinEnd, RoomJoin};
 use super::authenticator::AuthenticatorError;
 use super::source::SessionKey;
 use super::view::Picked;
@@ -59,11 +61,7 @@ pub enum Effect {
         page: Page,
     },
     /// Join a voice room; the session gets the microphone.
-    JoinVoice {
-        session: SessionKey,
-        party: u64,
-        channel: u64,
-    },
+    JoinVoice(RoomJoin),
     /// Leave the voice room.
     LeaveVoice { session: SessionKey, party: u64 },
     /// Mute or unmute the user.
@@ -665,7 +663,9 @@ pub enum Outcome {
         kind: PageKind,
         result: Result<Rows, RequestError>,
     },
-    /// A voice request (join, leave, mute, deafen) was refused.
+    /// A join ended, whatever became of it.
+    JoinVoice(JoinEnd),
+    /// A voice request (leave, mute, deafen) was refused.
     VoiceRefused { failed: String, error: RequestError },
     /// The identity was made; these are the words of its recovery phrase.
     IdentityCreated { words: Secret<Vec<String>> },
