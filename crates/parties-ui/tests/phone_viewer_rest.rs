@@ -5,7 +5,10 @@
 mod common;
 
 use common::{
-    at_rest::{COARSE, Core, REST, across, agrees, begin_again, finger, let_go, phone, turn},
+    at_rest::{
+        COARSE, Core, REST, across, agrees, begin_again, finger, leads_one_on, let_go, phone,
+        tap_low, throw, turn,
+    },
     phone::Phone,
     viewer::{FIRST, NEXT, PREVIOUS, remove, run, run_in_frames_of, tap_at},
 };
@@ -20,6 +23,8 @@ const RUNS: usize = 10;
 enum Act {
     SwipeOn,
     SwipeBack,
+    /// A finger taps the ground, and stops the pages if they glide.
+    Tap,
     ButtonOn,
     ButtonBack,
     KeyOn,
@@ -38,9 +43,10 @@ enum Act {
     RemoveAfter,
 }
 
-const ACTS: [Act; 13] = [
+const ACTS: [Act; 14] = [
     Act::SwipeOn,
     Act::SwipeBack,
+    Act::Tap,
     Act::ButtonOn,
     Act::ButtonBack,
     Act::KeyOn,
@@ -62,8 +68,9 @@ const CORES: [Core; 5] = [
     Core::Never,
 ];
 
-/// `held` is where a finger is that stays down.
-fn act(phone: &mut Phone, held: &mut Option<(f32, f32)>, act: Act) {
+/// The thing with this `number` in its run. `held` is where a finger is that
+/// stays down.
+fn act(phone: &mut Phone, held: &mut Option<(f32, f32)>, (number, act): (usize, Act)) {
     let is_finger = !matches!(
         act,
         Act::KeyOn
@@ -91,13 +98,11 @@ fn act(phone: &mut Phone, held: &mut Option<(f32, f32)>, act: Act) {
             remove(phone, there.attachment);
         }
     };
-    let swipe = |phone: &mut Phone, from: f32, to: f32| {
-        let at = across(phone, from, to);
-        finger(phone, at, TouchPhase::End);
-    };
     match act {
-        Act::SwipeOn => swipe(phone, 300.0, 60.0),
-        Act::SwipeBack => swipe(phone, 60.0, 300.0),
+        Act::SwipeOn => throw(phone, true),
+        Act::SwipeBack => throw(phone, false),
+        // Two in a row are not at one place, or they bring the picture closer.
+        Act::Tap => tap_low(phone, [95.0, 295.0][number % 2]),
         Act::ButtonOn => press(phone, NEXT, "ArrowRight"),
         Act::ButtonBack => press(phone, PREVIOUS, "ArrowLeft"),
         Act::KeyOn => phone.window.key("ArrowRight"),
@@ -179,9 +184,9 @@ fn comes_to_rest(phone: &mut Phone, core: Core) {
 fn one_run(phone: &mut Phone, state: &ShellState, core: Core, acts: &[(Act, u64)]) {
     begin_again(phone, state);
     let mut held = None;
-    for (now, after) in acts {
+    for (number, (now, after)) in acts.iter().enumerate() {
         if phone.window.model.picture_viewer_open() {
-            act(phone, &mut held, *now);
+            act(phone, &mut held, (number, *now));
         }
         goes_by(phone, core, *after);
     }
@@ -199,6 +204,9 @@ fn one_run(phone: &mut Phone, state: &ShellState, core: Core, acts: &[(Act, u64)
         if core == Core::AtOnce || !acts.iter().any(is_removed) {
             is_explained(phone, acts, &what);
         }
+        // One way after some, and the other after others.
+        let frames: u64 = acts.iter().map(|(_, after)| after / 16).sum();
+        leads_one_on(phone, frames.is_multiple_of(2), &what);
         agrees(phone, &what);
     }
 }

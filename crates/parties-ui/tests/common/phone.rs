@@ -162,6 +162,13 @@ impl Phone {
         self.clock
     }
 
+    /// Sets the window's time back to that of the wall, which it is far ahead
+    /// of once it is built: for a window in which nothing moves.
+    pub fn as_late_as_the_wall(&mut self) {
+        self.clock = Instant::now();
+        self.advance(0);
+    }
+
     /// Draws the window as it is `millis` later.
     pub fn advance(&mut self, millis: u64) {
         self.clock += Duration::from_millis(millis);

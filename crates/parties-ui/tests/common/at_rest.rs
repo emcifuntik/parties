@@ -2,6 +2,8 @@
 //! the turn of the phone, a core that answers when it likes, and what is to
 //! hold once nothing moves.
 
+use std::time::Instant;
+
 use lurq::app::events::TouchPhase;
 use parties_ui::{
     Command,
@@ -71,6 +73,17 @@ pub fn across(phone: &mut Phone, from: f32, to: f32) -> (f32, f32) {
     (to, low)
 }
 
+/// A finger throws the pages to the next picture, or to the one before.
+pub fn throw(phone: &mut Phone, to_next: bool) {
+    let (from, to) = if to_next {
+        (300.0, 60.0)
+    } else {
+        (60.0, 300.0)
+    };
+    let at = across(phone, from, to);
+    finger(phone, at, TouchPhase::End);
+}
+
 pub fn finger(phone: &mut Phone, (x, y): (f32, f32), how: TouchPhase) {
     phone.window.tree.finger(1, how, x, y, None);
 }
@@ -94,6 +107,56 @@ pub fn is_seen(phone: &mut Phone, what: &str) {
     let (left, _, width, _) = phone.bounds(&id);
     let is_in = left > -0.5 && left + width < size(phone).0 + 0.5;
     assert!(is_in, "{what}: {id} is at {left}, {width} wide");
+}
+
+/// A finger taps at `x`, low in the window: on the ground, upright.
+pub fn tap_low(phone: &mut Phone, x: f32) {
+    let low = size(phone).1 * 0.735;
+    phone.touch((x, low));
+}
+
+/// Waits until the time of the wall is that of the phone. By that one the
+/// toolkit starts the way on of a list that a finger stopped and let go of,
+/// and in a phone that is ahead the way is over at once.
+pub fn in_step(phone: &Phone) {
+    std::thread::sleep(phone.now().saturating_duration_since(Instant::now()));
+}
+
+/// A finger low in the upright window that goes `by` to the side in 40 ms. It
+/// lifts there, or `further` on: a phone may tell of the last way with the lift.
+pub fn short_flick(phone: &mut Phone, by: f32, further: f32) {
+    finger(phone, (200.0, 620.0), TouchPhase::Start);
+    for part in [0.5, 1.0] {
+        phone.advance(20);
+        finger(phone, (200.0 + by * part, 620.0), TouchPhase::Move);
+    }
+    finger(phone, (200.0 + by + further, 620.0), TouchPhase::End);
+}
+
+/// One more swipe leads to the picture beside this one and to no other, or
+/// nowhere from an end. The state is told just that, and what it did not
+/// answer before is given up by now.
+pub fn leads_one_on(phone: &mut Phone, to_next: bool, what: &str) {
+    is_seen(phone, what);
+    let before = phone.window.model.picture_viewer().expect(what);
+    let there = if to_next {
+        (before.place + 1 < before.pages.len()).then_some(before.place + 1)
+    } else {
+        before.place.checked_sub(1)
+    };
+    phone.sent();
+    phone.forget();
+    throw(phone, to_next);
+    run_in_frames_of(phone, COARSE, 1600);
+    phone.answer_at_once(usize::MAX);
+    run_in_frames_of(phone, COARSE, 1600);
+    let now = phone.window.model.picture_viewer().expect(what).place;
+    let what = format!("{what}, then on: {to_next}, from {}", before.place);
+    assert_eq!(now, there.unwrap_or(before.place), "{what}");
+    let step = if to_next { FORTH } else { BACK };
+    let sent: Vec<Command> = there.map(|_| step).into_iter().collect();
+    assert_eq!(phone.sent(), sent, "{what}");
+    is_seen(phone, &what);
 }
 
 /// It is, the button saves that one, and one swipe down closes it.

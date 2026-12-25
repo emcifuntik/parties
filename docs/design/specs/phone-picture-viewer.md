@@ -177,11 +177,14 @@ edge turns the page. The buttons and the arrow keys do the same as the finger. N
 - **As built** a key counts from the page a finger threw to, and the pages travel on once that one is at rest. A step the state does not answer
   within two seconds is given up, and the page goes back to the picture of the state.
 - **As built** a tap on "previous" or "next" while a thrown page still glides only stops the pages: that is how the toolkit's lists take a finger.
-- **Known gap** of lurq 0.85.0, left open by the owner's word: a list that a finger stopped on its way to a page keeps where it was going
-  (`caught_page` in `app/runtime/touch.rs`; `touch_scroll_settle` does not clear it), in pixels, and the next gesture begins from there. So
-  after a swipe that a tap stopped, and then a turn of the phone or the removal of an earlier picture, the next swipe goes to a wrong
-  picture, up to three away and at times to the other side. The count and "save" go with it, and the swipe after that is right. Without a
-  turn, the swipe after a short flick that was tapped at once may do nothing. To be corrected in lurq.
+- **As built** the list the pages are in is replaced by a new one, at the same place, where the next swipe would not begin at the picture that is
+  seen (`Begins` in `strip.rs`). lurq 0.85.0 keeps the page a list glided to when a finger stopped it, in pixels, until a finger scrolls again, and
+  the next gesture begins there. It does not tell of the stop, so three things after a glide count: the pages come to rest on another page than they
+  first glided to, a turn of the phone or a removal lays them out anew, or a key or a button sends them to another page. All elements in a new list
+  are new. So it waits while a finger is on the viewer, whose pinch or pan would end, and the full picture does not fade in once more. A swipe and a
+  pull that goes back keep the elements.
+- **Known gap** a closer picture stops short where a flick on the ground above or below it follows a stopped page within half a second: the new list
+  takes the picture's way with it. The page and the count stay right.
 - A picture that leaves the view goes back to size 1.
 
 **Larger.**
