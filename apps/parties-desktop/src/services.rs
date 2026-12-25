@@ -251,10 +251,10 @@ pub trait WindowControl: Send + Sync {
     /// Whether a point of the screen is on a monitor that is plugged in.
     fn on_screen(&self, x: i32, y: i32) -> bool;
 
-    /// Makes the window fill the monitor it is on, over the taskbar and
-    /// without a frame, or brings it back to the place, the size and the
-    /// maximised state it had before.
-    fn set_full_screen(&self, full_screen: bool);
+    /// Makes the window fill its monitor, without a frame, or brings it back
+    /// to the place, the size and the maximised state it had: once it is on
+    /// the screen, if it is not now. Then `carried_out` is called.
+    fn set_full_screen(&self, full_screen: bool, carried_out: Box<dyn Fn() + Send>);
 
     /// Closes the window for good, which ends the client.
     fn quit(&self);
@@ -703,8 +703,7 @@ pub mod fake {
             self.full_screen.load(Ordering::Acquire)
         }
 
-        /// How often the window was told to fill its screen or to come
-        /// back from it.
+        /// How often the window was told to fill its screen or to leave it.
         pub fn full_screen_changes(&self) -> u32 {
             self.full_screen_changes.load(Ordering::Acquire)
         }
@@ -737,9 +736,10 @@ pub mod fake {
             (0..1920).contains(&x) && (0..1080).contains(&y)
         }
 
-        fn set_full_screen(&self, full_screen: bool) {
+        fn set_full_screen(&self, full_screen: bool, carried_out: Box<dyn Fn() + Send>) {
             self.full_screen.store(full_screen, Ordering::Release);
             self.full_screen_changes.fetch_add(1, Ordering::AcqRel);
+            carried_out();
         }
 
         fn quit(&self) {
