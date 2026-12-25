@@ -333,6 +333,11 @@ impl<B: AudioBackend> DeviceManager<B> {
         }
     }
 
+    /// Whether the next [`poll`](Self::poll) is due now.
+    pub fn has_news(&self) -> bool {
+        self.backend.has_news()
+    }
+
     /// Looks for what changed: lists the devices and reads the state of
     /// the open streams. Call it every
     /// [`DEVICE_POLL_INTERVAL_MS`](super::DEVICE_POLL_INTERVAL_MS), from

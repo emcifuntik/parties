@@ -12,7 +12,7 @@
 //!   is closed from the list of the applications: UIKit says so before
 //!   (`UIApplicationWillTerminateNotification`), on the main thread, and the
 //!   process is gone when that returns or about five seconds later. The
-//!   client is stopped there ([`end`]), which leaves the voice room and closes
+//!   call of iOS ends there and the client is stopped ([`end`]), which leaves the voice room and closes
 //!   the sessions and the database, within [`APPLICATION`]'s times.
 //! - It is suspended, soon after it left the screen without a voice room.
 //!   Nothing of it runs then, and iOS ends it without a word when it needs the
@@ -23,9 +23,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use parties_audio::device::ios::{Front, IosBackend};
+use parties_audio::device::ios::{Activation, Front, IosBackend};
 use parties_core::audio::AudioHost;
 use parties_core::video::VideoHost;
+use parties_phone::call::CallNotice;
+use parties_phone::call_watch::CallDisplay;
 use parties_phone::client::{Application, Client, Displays, Services, StartError};
 use parties_phone::links::Links;
 use parties_phone::zone::Zone;
@@ -34,6 +36,7 @@ use parties_ui::ShellModel;
 use parties_ui::live::video::CardOpener;
 use parties_ui::window::{self, Form, StartOptions};
 
+use self::call_kit::PhoneCall;
 use self::curtain::Curtain;
 use self::directory::DirectoryError;
 use self::first_room::FirstRoom;
@@ -48,6 +51,8 @@ use crate::files::{Access, Files};
 use crate::hosting::{Hearing, options};
 use crate::l10n::start_failed;
 
+mod call_kit;
+mod call_objects;
 mod curtain;
 mod directory;
 mod first_room;
@@ -71,6 +76,23 @@ const APPLICATION: Application = Application {
 
 /// The client that runs, until [`end`] takes it.
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
+
+/// Everything that hears of the voice room.
+struct VoiceRoom {
+    first: Arc<FirstRoom>,
+    call: Arc<PhoneCall>,
+}
+
+impl CallDisplay for VoiceRoom {
+    fn show(&self, notice: Option<&CallNotice>) {
+        self.call.show(notice);
+        self.first.show(notice);
+    }
+
+    fn expect(&self, coming: bool) {
+        self.call.expect(coming);
+    }
+}
 
 /// Why there is no client.
 #[derive(Debug, thiserror::Error)]
@@ -104,16 +126,21 @@ fn start() -> Result<(ShellModel, StartOptions), Problem> {
     let keystore = Arc::new(OsKeystore::open(KEYSTORE_SERVICE)?);
     let front = Front::default();
     let first_room = FirstRoom::awaited();
+    let activation = Activation::default();
+    let call = Arc::new(PhoneCall::new(activation.clone()));
     let sound = {
         let (front, first_room) = (front.clone(), Arc::clone(&first_room));
         Arc::new(move || {
             let first_room = Arc::clone(&first_room);
             let answered = Arc::new(move || first_room.microphone_answered());
-            AudioHost::devices(IosBackend::new(front.clone(), answered))
+            AudioHost::devices(IosBackend::new(front.clone(), activation.clone(), answered))
         })
     };
     let displays = Displays {
-        call: first_room,
+        call: Arc::new(VoiceRoom {
+            first: first_room,
+            call: Arc::clone(&call),
+        }),
         screen: Some(Arc::new(PhoneScreen)),
         notices: Some(Arc::new(PhoneNotices::default())),
         secrets: Some(Curtain::hung()),
@@ -149,6 +176,7 @@ fn start() -> Result<(ShellModel, StartOptions), Problem> {
         displays,
         services,
     )?;
+    call.answer(client.orders());
     on_notice(Notice::TimeZoneChanged, {
         let zone = Arc::clone(&zone);
         move |_| zone::changed(&zone)
@@ -159,13 +187,23 @@ fn start() -> Result<(ShellModel, StartOptions), Problem> {
         attention: client.attention(),
         // A suspended application hears of a journey when it wakes, or not.
         comes_back: Box::new(move || zone::changed(&zone)),
-        in_front: Box::new(move || front.came()),
+        in_front: {
+            let call = Arc::clone(&call);
+            Box::new(move || {
+                front.came();
+                call.came_to_the_front();
+            })
+        },
     };
     // Before `UIApplicationMain`, and so before the launch is over.
     notice_center::answer_for(client.attention());
     let model = client.model();
     *CLIENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(client);
-    on_notice(Notice::WillTerminate, |_| end());
+    on_notice(Notice::WillTerminate, move |_| {
+        // Off the screen of the phone at once, while the client still leaves.
+        call.ends();
+        end();
+    });
     Ok((model, options(hearing, Arc::new(Pasteboard))))
 }
 

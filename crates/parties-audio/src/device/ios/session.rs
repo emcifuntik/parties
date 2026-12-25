@@ -13,10 +13,15 @@
 //! The devices are listed before a call begins, and the session lists what
 //! its category can use, so the category is set by the first who needs it.
 //! Without the activation it changes nothing for other programs.
+//!
+//! For a call the system knows of, the system activates the session
+//! ([`super::activation`]). Everything else stays where it is in the order,
+//! and the call waits in the place of the activation.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use super::activation::Right;
 use super::events::SharedLog;
 use super::patience::Surroundings;
 use super::ports::{NamedPort, Ports, RouteOrder};
@@ -35,6 +40,11 @@ pub(super) trait SystemSession: Send + Sync {
     /// Sets the category for a call. `default_to_speaker`: the loudspeaker
     /// is used and not the earpiece while nothing is connected.
     fn set_category(&self, default_to_speaker: bool) -> Result<(), DeviceError>;
+
+    /// Tells the session what is wished of its hardware, which the next
+    /// activation can heed, whoever does it. What comes of it is read back
+    /// from the unit.
+    fn wish(&self);
 
     /// Asks for the sound of the phone.
     fn activate(&self) -> Result<(), DeviceError>;
@@ -104,11 +114,24 @@ impl<S: SystemSession> PhoneSession<S> {
         Ok(())
     }
 
-    /// Asks for the sound of the call, whether or not it has it.
+    /// Asks for the sound of the call, whether or not it has it, or waits for
+    /// the system to give it.
     fn activate(&self, turn: &Turn) -> Result<(), DeviceError> {
         self.categorize(turn)?;
-        let asked = self.log.lock().ask();
-        self.system.activate()?;
+        self.system.wish();
+        let (right, asked) = {
+            let mut log = self.log.lock();
+            (log.right(Instant::now()), log.ask())
+        };
+        match right {
+            Right::Activate => {
+                self.system.activate()?;
+                self.log.lock().is_own();
+            }
+            Right::Use => {}
+            Right::Wait => return Err(DeviceError::Awaited),
+            Right::Rest => return Err(DeviceError::Interrupted),
+        }
         if self.log.lock().activated(asked) {
             Ok(())
         } else {
@@ -188,6 +211,11 @@ impl<S: SystemSession> PhoneSession<S> {
         self.log.lock().changes()
     }
 
+    /// How often the application said something of the activation.
+    pub(super) fn words(&self) -> u64 {
+        self.log.lock().words()
+    }
+
     /// What a try to open something depends on.
     pub(super) fn surroundings(&self) -> Surroundings {
         let ports = self.ports();
@@ -258,11 +286,13 @@ impl<S: SystemSession> CallAudio for Arc<PhoneSession<S>> {
 
     fn end(&self) {
         let _turn = self.turn();
-        self.log.lock().end();
+        let gives_back = self.log.lock().end();
         // The next call begins without what this one chose. A refusal changes
         // nothing: the session is given back.
         let _ = self.system.override_to_speaker(false);
         let _ = self.system.prefer_input(None);
-        self.system.deactivate();
+        if gives_back {
+            self.system.deactivate();
+        }
     }
 }

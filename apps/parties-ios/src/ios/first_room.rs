@@ -1,9 +1,8 @@
 //! The first voice room, with which iOS asks whether the client may show
 //! notifications ([`NoticeQuestion`] says when).
 //!
-//! It is the display of the call too, which the client has to have: that is how
-//! it hears of a room. It shows nothing yet. That is CallKit's
-//! (`docs/architecture/18-ios-client.md` section 4, step 8).
+//! It hears of a room as a display of the call does, and shows nothing: that is
+//! [`super::call_kit`]'s.
 
 use std::sync::{Arc, Mutex, PoisonError};
 

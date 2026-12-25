@@ -59,16 +59,18 @@ fn the_user_finds_what_they_saved_and_is_asked_for_no_photos() {
 }
 
 /// The notifications are made on the phone: iOS wants nothing said about them
-/// here. What a server sends would take both.
+/// here. What a server sends would take both: another background mode, and an
+/// entitlement. The modes that are there are those of the voice room.
 #[test]
 fn nothing_is_sent_to_the_phone_for_a_notification() {
     let info = read(here("res/Info.plist"));
-    assert_eq!(
-        value(&info, "UIBackgroundModes")
-            .matches("<string>")
-            .count(),
-        1
-    );
+    let modes = value(&info, "UIBackgroundModes");
+    let modes: Vec<_> = modes
+        .split("<string>")
+        .skip(1)
+        .filter_map(|mode| Some(mode.split_once("</string>")?.0))
+        .collect();
+    assert_eq!(modes, ["audio", "voip"]);
     for file in ["build.rs", "bundle.sh"] {
         assert!(!read(here(file)).contains("aps-environment"), "{file}");
     }

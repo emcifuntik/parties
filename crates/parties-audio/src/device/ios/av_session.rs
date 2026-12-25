@@ -157,21 +157,26 @@ impl SystemSession for AvSession {
         })
     }
 
-    fn activate(&self) -> Result<(), DeviceError> {
+    fn wish(&self) {
         autoreleasepool(|_| {
             let session = session();
-            // Wishes, told first so that the activation can heed them. No
-            // header says that this order matters. Whatever comes of them is
-            // read back from the unit. The last: a headset that goes away moves the sound, and does
-            // not end the call.
+            let rate = f64::from(SAMPLE_RATE);
+            // No header says that they have to come before the activation. The
+            // last: a headset that goes away moves the sound, and does not end
+            // the call.
             // SAFETY: numbers in the units the methods take.
-            let set = unsafe {
-                let rate = f64::from(SAMPLE_RATE);
+            unsafe {
                 let _ = session.setPreferredSampleRate_error(rate);
                 let _ = session.setPreferredIOBufferDuration_error(FRAME_SIZE as f64 / rate);
                 let _ = session.setPrefersInterruptionOnRouteDisconnect_error(false);
-                session.setActive_error(true)
-            };
+            }
+        });
+    }
+
+    fn activate(&self) -> Result<(), DeviceError> {
+        autoreleasepool(|_| {
+            // SAFETY: the session may be activated from any thread.
+            let set = unsafe { session().setActive_error(true) };
             checked("activating the audio session", set)
         })
     }

@@ -10,6 +10,7 @@
 //! | `door` | Whether a callback may touch its samples |
 //! | `format` | The formats asked for, and what is made of the answer |
 //! | `session` | What is asked of the audio session, and in which order |
+//! | `activation` | Who activates the session, by what the application says ([`Activation`]) |
 //! | `events` | What the system tells: interruptions, routes, media services |
 //! | `route` | Where the sound was sent and went, and what is plugged in unseen |
 //! | `ports` | The ports of the session as the devices of a call |
@@ -38,7 +39,7 @@
 //! move samples. The session is asked on the thread that owns the backend and
 //! once, for the end of the call, on another; its notifications come on any.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -54,6 +55,7 @@ use seam::UnitMaker;
 use session::{PhoneSession, SystemSession};
 use shared::SharedUnit;
 
+mod activation;
 mod door;
 mod events;
 mod format;
@@ -65,6 +67,7 @@ mod seam;
 mod session;
 mod shared;
 
+pub use activation::Activation;
 pub use events::Front;
 
 #[cfg(target_os = "ios")]
@@ -79,6 +82,8 @@ struct PhoneBackend<S, M: UnitMaker> {
     router: CallRouter,
     session: Arc<PhoneSession<S>>,
     unit: Rc<RefCell<SharedUnit<M>>>,
+    /// How much was said of the activation when the devices were last polled.
+    words: Cell<u64>,
 }
 
 /// An open stream of the call. Dropped, it leaves the unit, and then it lets
@@ -135,10 +140,20 @@ impl<S: SystemSession + 'static, M: UnitMaker + 'static> PhoneBackend<S, M> {
             router: CallRouter::new(Arc::clone(&session)),
             session,
             unit: Rc::new(RefCell::new(SharedUnit::new(maker))),
+            words: Cell::new(0),
         }
     }
 
+    /// Whether the system gave the sound, or took it, since the devices were
+    /// last polled.
+    fn has_news(&self) -> bool {
+        self.session.words() != self.words.get()
+    }
+
     fn devices(&self, direction: Direction) -> Result<DeviceList, DeviceError> {
+        if direction == Direction::Playback {
+            self.words.set(self.session.words());
+        }
         // First the router: a stream an interruption broke leaves the unit
         // below.
         let list = self.router.devices(direction);
@@ -263,11 +278,11 @@ impl IosBackend {
     /// The sound of the phone. One is enough for a program, which has one
     /// audio session. Nothing is asked of the system yet, except to tell
     /// what happens to the session. The application says at `front` when it
-    /// comes there, and hears of the answer for the microphone if this run
-    /// asks for it.
+    /// comes there, and at `activation` when the system activates the session.
+    /// It hears of the answer for the microphone if this run asks for it.
     #[must_use]
-    pub fn new(front: Front, microphone_answered: OnAnswer) -> Self {
-        let log = SharedLog::new(front);
+    pub fn new(front: Front, activation: Activation, microphone_answered: OnAnswer) -> Self {
+        let log = SharedLog::new(front).following(activation);
         let system = av_session::AvSession::new(log.clone(), microphone_answered);
         let maker = unit::UnitFactory::new(log.clone());
         Self(PhoneBackend::new(system, log, maker))
@@ -286,6 +301,10 @@ impl super::AudioBackend for IosBackend {
 
     fn open_playback(&mut self, choice: &DeviceChoice) -> Result<PlaybackStream, DeviceError> {
         self.0.open_playback(choice)
+    }
+
+    fn has_news(&self) -> bool {
+        self.0.has_news()
     }
 }
 

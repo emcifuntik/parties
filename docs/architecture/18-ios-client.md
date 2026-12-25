@@ -196,9 +196,55 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   its reasons for that is true for us, so none is given, and App Store Connect may object (step 10).
 - **The audio session belongs to `parties-audio`**, behind the seam `CallAudio` that Android has too: category, mode,
   routes, interruptions, a restart of the media services. The application makes an `IosBackend` and is told nothing;
-  it only says when it comes to the front (`Front`), so that a microphone which was refused behind a locked screen is
-  tried within a second and not after its thirty. The session is asked in this order: the permission (only for a microphone), the category, the activation, the route, the
-  unit. CallKit activates the session itself; that is not built, and the backend will have to leave it to CallKit then.
+  it says when it comes to the front (`Front`), so that a microphone which was refused behind a locked screen is
+  tried within a second and not after its thirty, and whether iOS activates the session (`Activation`, the next point).
+  The session is asked in this order: the permission (only for a microphone), the category, the activation, the route, the
+  unit.
+- **The voice room is a call of iOS**, through CallKit: iOS shows it on the locked screen and in the island, and "mute" and
+  "end" there, on a headset or in a car act on the client. What CallKit is asked, told and answered is `voice_call.rs`, plain rules that
+  are tested on every system; `ios/call_kit.rs` carries it out. **None of it has run on iOS.**
+  - Entering a room is an outgoing call that starts by itself, without video, one at a time, and not in the list of recent calls. Nobody
+    is ever called, and nothing rings. A call has one place for a name, so it is "room, party". Another room is another name of the same
+    call, and a lost connection is nothing iOS hears of. A room entered while the last call still ends waits for that end.
+    **Known:** nothing limits that wait. If iOS agreed to the end and never carries it out, the rooms after it have no call; each has its
+    sound, from the backend after the five seconds below.
+  - "End" in iOS stops the sound at once, before the server heard of it, and the window says nothing of that. Until the user is out of the room it
+    has no new call, unless they press a room after the end, the same one or another: then the sound waits for iOS again, and the call begins when
+    they are there. A room that was pressed before the end is over with it, for the end is the last press.
+    **Known:** when the room pressed after the end belongs to another party and that one refuses, or the user leaves again, while the server of the first is still slow, a call
+    begins for the room that was ended, and its sound with it: what the client hears is the same as when the user pressed that room again. It lasts until the
+    first server answers the leave. A server that refuses the leave keeps the user in the room, and the window says that; the room is without sound and without a
+    call then, until the user leaves it or goes to another. The server of this project has no reason to refuse one (read in its code).
+    When one room is pressed before the end and another after it, and the task that watches the call sees neither the leave nor the moment between them
+    (milliseconds, read in the code and not seen), the second press does not count as new: that room is without sound and without a call until the next press.
+  - What the user does in iOS becomes an `Order`, as a button of Android's notification does. The client recognises the actions it asked for
+    itself by their identifier, so nothing is sent back to where it came from. "Unmute" fails while a moderator muted the user, and every action
+    fails after the client stopped. Each is answered in the call that brings it, so none is left without an answer.
+  - A telephone call puts the room on hold: the sound stops, the user stays in the room and the server hears nothing of it. iOS takes the
+    room back when the user ends the telephone call (assumed). When the other side hangs up, the room may stay on hold (assumed, from reports of
+    developers), and the window has no button for that: the client then asks iOS to take it back, once `CXCallObserver` says that no other call is
+    left. If iOS refuses, it asks again when the user presses or enters another room or comes to the window, and never while another call goes on.
+    **Known:** the window says during a hold that Parties keeps trying to bring the sound back. It does not try then: iOS gives it back.
+  - **iOS activates the session**, with the rank of a telephone call. The client is not to do it, and the session may not be active before (assumed,
+    from reports of developers: iOS may then say nothing). So the sound is told from the press on the room, before a server answered, and again when it
+    is over. The backend sets the category, waits in the place of the activation, and goes on the moment iOS says
+    that the session is active: the audio thread asks for such news each round and not once a second. The window does not call that an error
+    (`DeviceError::Awaited`).
+  - The word may never come (assumed, from the same reports). **Five seconds** after it first asked the backend activates the session itself, as without CallKit: longer than a
+    system that works takes, and short enough for a user who hears nothing not to leave. Chosen, not measured. After an interruption that is
+    no call the wait begins anew. What the backend activated it gives back, and what iOS activated iOS ends.
+  - A session iOS activated may be lost without a word, or the unit may not start in it. The backend then activates it itself, at once and
+    without the five seconds: iOS says once for a call that it activated the session, so no word is on its way (assumed), and it is what the backend does
+    without CallKit. If iOS says something later, that holds.
+  - **When iOS refuses the call** the room goes on without one until it is left, the backend activates the session at once, and the user
+    is told nothing. When iOS forgets the calls (`providerDidReset`) the client leaves a room that has one, as after "end" in iOS. A room
+    without a call does not depend on iOS, and goes on.
+  - **It is off where the region of the phone is mainland China**, and in the simulator (`call_rule.rs`); everything is as without CallKit then.
+    That applications there may not use CallKit is read in a report of 2018-05-19 that quotes Apple's letter to developers
+    ("apps cannot offer CallKit functionality in China", 9to5mac.com), not in a document of Apple. That it still holds, and that the region set in the phone is what counts, is
+    assumed. That CallKit is of no use in the simulator is assumed too; the sound there stays the one that was tried.
+  - The `Info.plist` has the background mode `voip` beside `audio`. By Apple's reference a request for a call is refused with `unentitled` most
+    commonly because `voip` is missing there, and `CXError.h` has an error of its own for that. It takes no entitlement and no push.
 - **One unit for both directions.** The seam `AudioBackend` opens capture and playback apart; the voice-processing unit
   is one unit with both. The backend shares it between the two streams. Its input is on only while a microphone is
   open, and can only be switched while the unit is not set up: a microphone that opens or closes leaves a short gap in
@@ -240,7 +286,8 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   - `clipboard`, `links`, `zone`: texts, `parties://` links on their way into the window, the time zone;
   - the texts of the notifications and of files, `l10n/en/phone.ftl` ([16](16-translation.md)).
 
-  Of these `parties-ios` has all. Its display for the call shows nothing yet, and only hears of the first room; it will be CallKit's.
+  Of these `parties-ios` has all. Its display for the call is CallKit, and the question for the notifications hears of the first room beside it. A display
+  may ask to be told that a call is coming (`CallDisplay::expect`), which only CallKit needs.
 
 ## 3. What a phone cannot do as a computer does
 
@@ -248,8 +295,10 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   after 30 seconds of silence. Messages and mentions do not arrive until the application is opened: that takes push
   notifications, and those take a relay run by the project ([09](09-feature-parity.md) section 9, question Q4).
   Notifications made on the phone itself work only while the user is in a voice room.
-- **In a voice room** the background mode `audio` keeps the process and its network alive. That this holds for an hour
-  behind a locked screen is what step 4 has to show.
+- **In a voice room** the background modes `audio` and `voip` are to keep the process and its network alive (assumed). That this holds for an hour
+  behind a locked screen is what step 4 has to show. During a hold the client plays nothing, so `audio` alone gives no reason to keep it.
+  Expected is that iOS lets it run on, because its call is still there (assumed). If it does not, the server gives the session up after
+  30 seconds, and the client comes back into the room when it runs again.
 - **The simulator** has no real microphone path, no echo and no locked screen worth measuring. Steps 3 and 4 need an
   iPhone, and an iPhone needs an application identifier and a development profile, which the owner makes.
 
@@ -262,11 +311,11 @@ Each ends in something to look at. A step starts when the one before was shown.
 | 1 | **First window.** The program and its bundle, a lurq window with our theme and fixtures | A picture from the simulator, taken without its window; a report in `docs/spikes/` | Rust's iOS targets on the Mac, and leave to start a simulator. **Shown on 2026-12-23 with a probe, and on 2026-12-25 with the program and its bundle ([spike 013](../spikes/013-ios-client-in-the-simulator.md))** |
 | 2 | **A connection.** Keychain, data directory, engine; joins a party on a test server and lists its rooms | A picture, and the log of the server | Leave for a simulator and a test server. **Shown on 2026-12-23 with a probe, and on 2026-12-25 with the program and the Keychain** |
 | 3 | **Voice.** The voice-processing unit; first in the simulator with silent devices, then on an iPhone. The backend is written since 2026-12-24 and has not run; with silent devices a room was entered and left on 2026-12-25 | Two people hear each other; echo over the loudspeaker is judged by ear | An iPhone, the identifier and the profile; leave for the microphone |
-| 4 | **Voice in the background.** Locked screen, a phone call in between, headphones in and out, Wi-Fi to mobile data | An hour without a drop, from the log | Time with the phone |
+| 4 | **Voice in the background.** Locked screen, a phone call in between, headphones in and out, Wi-Fi to mobile data | An hour without a drop, from the log | Time with the phone. With and without CallKit: a telephone call that the user ends and one that the other side ends, both behind a locked screen |
 | 5 | **The phone layout**, drawn in Mazok in `design/parties-phone.mazok`: three directions for the main screens (tabs as in November; one party with voice as a sheet; room and chat together), then every screen of the chosen one. **The owner chose the tabs; their screens are drawn** | The drawings | A look at the screens |
 | 6 | **The layout built**: parties, rooms, chat, voice, settings; built and tested on Windows as an emulated phone first | Pictures at three sizes, then the simulator. Gone through in the simulator on 2026-12-25 | — |
 | 7 | **Watching**: decoding with VideoToolbox, one stream filling the screen, turned sideways, several at once. One stream was watched in the simulator, upright and turned, on 2026-12-25 | A stream from a computer on the phone, with frame rate and temperature after 30 minutes | — |
-| 8 | **Being a good application**: CallKit, files and photos in the chat, notifications in a voice room, links, copying a text. All but CallKit are written since 2026-12-24. Files, photos, links and copying work in the simulator; notifications have not run | A checklist gone through on the phone | An answer about CallKit in China |
+| 8 | **Being a good application**: CallKit, files and photos in the chat, notifications in a voice room, links, copying a text. Written since 2026-12-24, CallKit since 2026-12-25. Files, photos, links and copying work in the simulator; notifications and CallKit have not run | A checklist gone through on the phone, with the call on the locked screen, in the island, on a headset and in a car | An answer about CallKit in China: whether the client is offered there, and whether the region of the phone is the right thing to go by |
 | 9 | **The camera** | A picture on another client | Leave for the camera |
 | 10 | **TestFlight**: signing, archive, privacy manifest, the workflow on GitHub | A build in TestFlight | The entry in App Store Connect, the profile, the word for each upload |
 
@@ -309,7 +358,8 @@ Answers are in [12](12-decisions.md) as D-43.
 | The voice-processing unit changes the volume of other sound, and gives its own sample rate | Step 3, on a real phone, before the layout is built |
 | The backend for the sound was written from Apple's headers and guides. Assumed, and to be tried in step 3: the unit plays with its input off and does not make iOS ask; the order of the loudspeaker, the preferred microphone and the category moves the sound between loudspeaker, earpiece and headset; the notification of an interruption, deprecated in iOS 27, still comes; asking for the sound during a telephone call is refused and disturbs nothing; the list of the inputs stays the same when only the route changes, and a device that goes is missing there by the poll after its notification; a car lists its microphone among the inputs; three seconds are enough for a unit to call for the first time; a new unit works beside one that hangs (`kAudioUnitErr_MultipleVoiceProcessors` says that some platforms refuse it); how long the gap is when a microphone opens | Step 3 with a list of these, on a real phone |
 | When both directions keep failing and no interruption is told, the call is given up a second after the last try and begun again by the next (`CALL_LINGER` in `call/live.rs`). Each begin and end may stop and start the music of another application (assumed) | Step 3: music plays in another application while the sound of the client is refused, for example behind a locked screen; judged by ear and from the log |
-| By the header a program may activate its session in the background only as the one that is now playing (`AVAudioSessionErrorCodeCannotInterruptOthers`). So after a telephone call behind a locked screen the sound may not come back until the user opens the application: the client tries once a second and is refused (assumed, from the header) | Step 4, with a telephone call behind a locked screen; with CallKit iOS activates the session |
+| By the header a program may activate its session in the background only as the one that is now playing (`AVAudioSessionErrorCodeCannotInterruptOthers`). So after a telephone call behind a locked screen the sound may not come back until the user opens the application: the client tries once a second and is refused (assumed, from the header) | Since 2026-12-25 iOS activates the session for a call of CallKit, which is written and has not run. Without CallKit the gap stays: in China, in a room whose call iOS refused, and when iOS does not say that it activated the session. Step 4, with a telephone call behind a locked screen |
+| CallKit was written from Apple's headers and reference (iOS 27.2). Read: the delegate is held weakly and called on the queue it was given; the answer to a request comes on the queue of the controller; a request iOS agrees to comes back as an action to perform; an action whose time is over is not to be answered; no date is "now". Assumed, and to be tried on a phone: an action comes back with the identifier it was asked with; the category is set by the time iOS activates the session, or may be set after; the unit starts in a session iOS activated, with the rate and period that were wished before; iOS says that the session is not active for every hold and every end; an interruption that comes with a hold is over when iOS activates the session again; five seconds are enough; "end" in iOS leaves the room before anything is heard again; a call that is asked for and ended at once leaves nothing on the screen; iOS shows a name of two names whole; asking for the hold to end when no other call is left disturbs nobody; an application that ends with a call leaves none behind; `CXCall.UUID` of our call is the identifier it was asked with, by which the client tells the calls of others from its own; no interruption is told after "end" in iOS, of which the window would say that the sound is paused; the question for the microphone and the one for notifications come while the first call starts | The same list as for the sound: a room entered, left and changed from the window and from the locked screen, mute from each side, a moderator's mute, a telephone call ended by either side and one of more than 30 seconds, a phone set to China. Also a room entered right after another was left: the client allows one group of calls (`maximumCallGroups`) and asks for the second call in the callback that carries out the end of the first, so iOS may answer `MaximumCallGroupsReached`, and that room goes without a call. And a room entered while the session the backend activated itself is still active: whether iOS says then that it activated the session for the new call |
 | Known gaps of the sound in rare states of the device, found in review and left open. A unit that calls nobody only while its input is on keeps the speakers silent too, though they alone would play. After a third unit that hangs, a microphone may stay off until the user joins again or chooses a device, if the media services start anew within a second. An input that falls silent while the output runs is not noticed, and the window says nothing. No test covers that a unit that worked for a while clears the count of those that stood still. That a refused microphone comes back at once after unlocking is tested without a phone only | Step 3 shows whether iOS ever does this, before anything is built for it |
 | The application was written from headers, Apple's reference and the source of lurq and winit. The views over a secret are in the picture iOS takes (tried in the simulator). Assumed: every window of the application is found through its scenes; the replaced answers of winit's controller are asked for again when the application says so; iOS reads the clipboard for us without holding the main thread; the notification of another time zone comes after a journey; Apple's rule about backups holds for all that is in the folder; the assembly of the AV1 decoder runs on every iPhone with iOS 26; 1 MB of stack is enough for the window on the main thread | An iPhone, with a list of these |
 | Files and photos were written from the same. Seen in the simulator: a picker can be shown from the block of a button of the menu; the menu of an iPhone looks right; a swipe is told by one of the two delegates; the picker of files goes by itself after a choice; iOS frees a menu that was left and a picker that was swiped down or closed; a sent photo has no place. Assumed: iOS frees what goes with its window and what UIKit refused to show; the menu hangs right on a wide screen; iOS puts copies from Files into `tmp/app.parties.client-Inbox`; the library hands over a type that is asked for by the name of its family ("public.image"); ImageIO says of real photos of an iPhone what its headers say, and the copy without a place has none; a JPEG of 12.5 million pixels is below 8 MB for nearly all photos; a photo of 100 million pixels can be decoded in the memory iOS gives | The same list, with photos of the phone itself, a live photo, a video and a photo that is in iCloud alone |

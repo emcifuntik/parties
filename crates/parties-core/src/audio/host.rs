@@ -111,6 +111,10 @@ impl AudioBackend for HostBackend {
     fn open_playback(&mut self, choice: &DeviceChoice) -> Result<PlaybackStream, DeviceError> {
         self.0.open_playback(choice)
     }
+
+    fn has_news(&self) -> bool {
+        self.0.has_news()
+    }
 }
 
 #[cfg(test)]

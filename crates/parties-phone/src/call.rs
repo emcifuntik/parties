@@ -155,6 +155,8 @@ pub struct CallNotice {
     pub title: String,
     /// The name of the party, or that the connection is coming back.
     pub text: String,
+    /// The name of the party, for a place that says it all the time.
+    pub party: String,
     /// The text without the names, for a screen that is locked.
     pub hidden: String,
     /// "Mute" or "Unmute". A button that would do nothing is not there.
@@ -181,6 +183,7 @@ impl CallNotice {
             } else {
                 call.party.clone()
             },
+            party: call.party.clone(),
             hidden: msg::call_hidden().to_owned(),
             microphone: call.may_unmute.then(|| Button {
                 order: microphone.0,
@@ -260,6 +263,7 @@ pub(crate) mod tests {
         let notice = notice(facts);
         assert_eq!(notice.title, "Lounge");
         assert_eq!(notice.text, "Reconnecting…");
+        assert_eq!(notice.party, "Night Owls", "it is still the same call");
     }
 
     #[test]

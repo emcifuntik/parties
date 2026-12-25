@@ -11,6 +11,8 @@ use crate::device::call::MicrophoneAccess;
 use crate::device::manager::{DeviceManager, DeviceNotice, Switch};
 use crate::device::{AudioBackend, DeviceEvent, DeviceId};
 
+mod activation;
+
 impl AudioBackend for PhoneBackend<Phone, Phone> {
     fn devices(&self, direction: Direction) -> Result<DeviceList, DeviceError> {
         Self::devices(self, direction)
@@ -22,6 +24,10 @@ impl AudioBackend for PhoneBackend<Phone, Phone> {
 
     fn open_playback(&mut self, choice: &DeviceChoice) -> Result<PlaybackStream, DeviceError> {
         Self::open_playback(self, choice)
+    }
+
+    fn has_news(&self) -> bool {
+        Self::has_news(self)
     }
 }
 

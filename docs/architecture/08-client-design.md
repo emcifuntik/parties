@@ -749,11 +749,12 @@ pace pictures sleep as ordinary ones; how late a client with a window in
 front is woken has to be measured on a real Mac.
 
 Interruptions (phone calls) and route changes on iOS are handled by that
-backend, and not tried on a phone; background audio is still to come. CallKit
-integration
-is planned so an active voice session appears as a call and survives the
-lock screen; it is isolated in the host so it can be disabled for regions
-where CallKit is not permitted.
+backend, and not tried on a phone; background audio is still to come. With
+CallKit the voice room is a call of iOS: it is on the locked screen, a
+telephone call puts it on hold, and iOS activates the audio session in place
+of the backend. It is in the application alone (`apps/parties-ios`), the
+backend is only told who activates the session, and it is off where CallKit is
+not permitted. Written, not run: [18](18-ios-client.md) section 2.
 
 Target: mouth-to-ear delay of at most 150 ms on a good connection.
 
@@ -3961,7 +3962,7 @@ check of a `parties://` link and its wait for the end of the first run
 | Chat attachments on Apple | Cross-platform file dialogs and the iOS document picker, Phase 4 |
 | In-app share picker on macOS | Done with ScreenCaptureKit (section 5.1) |
 | iOS publishing (screen, camera) | Camera in Phase 6; screen through ReplayKit after launch |
-| CallKit and notifications on iOS | Phase 6 |
+| CallKit and notifications on iOS | Written, not run: [18](18-ios-client.md) section 2 |
 | Localisation | Done for every platform the window runs on (section 6.3); a macOS or iOS shell takes its own texts from `l10n/` in the same way |
 
 New in the redesigned client, specified in

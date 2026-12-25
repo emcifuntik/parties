@@ -112,6 +112,44 @@ fn the_phone_follows_the_room_and_its_buttons_act_on_it() {
     assert!(stopping.elapsed() < Duration::from_secs(4));
 }
 
+/// A phone that notes when it is to expect a call, and when it is shown one.
+#[derive(Default)]
+struct Expecting(Mutex<Vec<&'static str>>);
+
+impl CallDisplay for Expecting {
+    fn show(&self, notice: Option<&CallNotice>) {
+        let told = if notice.is_some() { "room" } else { "none" };
+        self.0.lock().expect("no test panics with it").push(told);
+    }
+
+    fn expect(&self, coming: bool) {
+        let told = if coming { "coming" } else { "not coming" };
+        self.0.lock().expect("no test panics with it").push(told);
+    }
+}
+
+#[test]
+fn the_phone_expects_the_call_from_the_press_on() {
+    let runtime = Runtime::new().expect("a runtime");
+    let (data, server_data) = (tempdir(), tempdir());
+    let (server, link) = server(&runtime, server_data.path(), 200);
+    let phone = Arc::new(Expecting::default());
+    let client = signed_in(data.path(), phone.clone(), Services::default(), &link);
+    let room = client.model().snapshot().voice_rooms[0].id;
+    client.model().dispatch(Command::JoinRoom(room));
+
+    let deadline = Instant::now() + STEP;
+    while phone.0.lock().expect("no test panics with it").len() < 3 {
+        assert!(Instant::now() < deadline, "the phone was told too little");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let told = phone.0.lock().expect("no test panics with it").clone();
+    assert_eq!(told, ["coming", "room", "not coming"]);
+
+    client.stop();
+    runtime.block_on(server.shutdown()).expect("it stops");
+}
+
 #[test]
 fn leave_the_moment_the_server_is_back_ends_the_call_for_good() {
     let runtime = Runtime::new().expect("a runtime");
