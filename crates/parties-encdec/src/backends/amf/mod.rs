@@ -34,6 +34,13 @@
 //!   newest frame is dropped) into a queue of at most
 //!   [`MAX_QUEUED_OUTPUTS`](super::media_foundation::MAX_QUEUED_OUTPUTS)
 //!   access units. A keyframe is an IDR picture or an AV1 key frame.
+//! - **Late output** after a hitch of the card is in that queue all at once,
+//!   and [`take_finished`](crate::encoder::VideoEncoder::take_finished)
+//!   gives it. AMF tells nobody when a frame is done: while the source gives
+//!   none, [`ask_finished`](crate::encoder::VideoEncoder::ask_finished) asks
+//!   with one `QueryOutput`, which returns with the frame or after the query
+//!   wait, and [`AskPace`](super::vendor::AskPace) says how often. Without a
+//!   frame inside nothing is asked.
 //! - **Bitrate changes** set the rate properties in place;
 //!   [`amf_needs_reinit`] says when the encoder should be made anew.
 //! - **A lost device** (`GetDeviceRemovedReason` after a failure) is

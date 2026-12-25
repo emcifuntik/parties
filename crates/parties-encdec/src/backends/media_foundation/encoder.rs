@@ -6,9 +6,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Multithread, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Multithread};
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_VideoProcessorMFT, CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMeanBitRate,
     CODECAPI_AVEncCommonQualityVsSpeed, CODECAPI_AVEncCommonRateControlMode,
     CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode,
@@ -16,17 +16,17 @@ use windows::Win32::Media::MediaFoundation::{
     IMFMediaEventGenerator, IMFSample, IMFShutdown, IMFTransform,
     MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS, METransformDrainComplete, METransformHaveOutput,
     METransformNeedInput, MF_E_NOTACCEPTING, MF_MT_AVG_BITRATE, MF_TRANSFORM_ASYNC,
-    MF_TRANSFORM_ASYNC_UNLOCK, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer,
-    MFCreateMemoryBuffer, MFCreateSample, MFSampleExtension_CleanPoint, MFT_CATEGORY_VIDEO_ENCODER,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_END_OF_STREAM,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFVideoFormat_ARGB32, MFVideoFormat_NV12, eAVEncCommonRateControlMode_CBR,
+    MF_TRANSFORM_ASYNC_UNLOCK, MFCreateDXGIDeviceManager, MFCreateMemoryBuffer, MFCreateSample,
+    MFSampleExtension_CleanPoint, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE,
+    MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+    MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFVideoFormat_NV12,
+    eAVEncCommonRateControlMode_CBR,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::core::Interface;
 
 use super::com::{self, MfRuntime, Shared, failure};
+use super::converter::Converter;
 use super::{
     AsyncFeed, ENCODER_LOOP_EXIT_TIMEOUT, MAX_QUEUED_OUTPUTS, OutputQueue, frame_duration_100ns,
     needs_reinit_after_rate_update, output_wait, vbv_bytes,
@@ -223,74 +223,6 @@ fn event_loop(inner: &Inner, events: &IMFMediaEventGenerator) {
     state.running = false;
     drop(state);
     inner.changed.notify_all();
-}
-
-/// The video processor that turns the caller's BGRA textures into NV12 of the
-/// encoded size.
-struct Converter {
-    transform: Shared<IMFTransform>,
-}
-
-impl Converter {
-    fn new(
-        manager: &IMFDXGIDeviceManager,
-        input: (u32, u32),
-        output: (u32, u32),
-    ) -> Result<Self, BackendFailure> {
-        // SAFETY: plain COM creation.
-        #[allow(unsafe_code)]
-        let transform: IMFTransform =
-            unsafe { CoCreateInstance(&CLSID_VideoProcessorMFT, None, CLSCTX_INPROC_SERVER) }
-                .map_err(|error| failure("CoCreateInstance(VideoProcessorMFT)", &error))?;
-        let input_type = com::video_type(MFVideoFormat_ARGB32, input.0, input.1, None)?;
-        let output_type = com::video_type(MFVideoFormat_NV12, output.0, output.1, None)?;
-        // SAFETY: the manager outlives the transform's use of it (it is
-        // held by the encoder, which drops the converter first); the media
-        // types are live.
-        #[allow(unsafe_code)]
-        unsafe {
-            // Not checked: a converter without the manager fails at the first
-            // frame.
-            let _ =
-                transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize);
-            transform
-                .SetInputType(0, &input_type, 0)
-                .map_err(|error| failure("SetInputType(converter)", &error))?;
-            transform
-                .SetOutputType(0, &output_type, 0)
-                .map_err(|error| failure("SetOutputType(converter)", &error))?;
-        }
-        Ok(Self {
-            transform: Shared(transform),
-        })
-    }
-
-    /// One BGRA texture in, one NV12 sample out.
-    fn convert(&self, texture: &ID3D11Texture2D) -> windows::core::Result<Option<IMFSample>> {
-        // SAFETY: a live texture of the device the manager shares, and a
-        // live transform; the output buffer is released below whatever the
-        // result.
-        #[allow(unsafe_code)]
-        unsafe {
-            let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
-            let sample = MFCreateSample()?;
-            sample.AddBuffer(&buffer)?;
-            self.transform.0.ProcessInput(0, &sample, 0)?;
-            let mut buffers = [MFT_OUTPUT_DATA_BUFFER::default()];
-            let mut status = 0_u32;
-            let result = self
-                .transform
-                .0
-                .ProcessOutput(0, &mut buffers, &raw mut status);
-            let [out] = &mut buffers;
-            let sample = core::mem::ManuallyDrop::into_inner(core::mem::take(&mut out.pSample));
-            drop(core::mem::ManuallyDrop::into_inner(core::mem::take(
-                &mut out.pEvents,
-            )));
-            result?;
-            Ok(sample)
-        }
-    }
 }
 
 /// The Media Foundation hardware encoder (`MftEncoder`). See the
@@ -754,6 +686,16 @@ impl VideoEncoder for MftEncoder {
             self.inner.collect(None);
         }
         self.next_output()
+    }
+
+    fn take_finished(&mut self) -> Option<EncodedFrame> {
+        self.inner.lock().outputs.pop()
+    }
+
+    fn owes_keyframe(&self) -> bool {
+        // A frame that waits to be fed will be the keyframe.
+        let fed = self.inner.lock().feed.queued() == 0;
+        fed && self.inner.force_keyframe.load(Ordering::Acquire)
     }
 
     fn set_bitrate(&mut self, bits_per_second: u32) {

@@ -40,6 +40,11 @@
 //! | The source | It gave under [`MOVING_FPS`] frames a second, or under half the rate asked for where that is less: a window that stands still has nothing to be late |
 //! | The computer slept | Nobody asked for [`ASLEEP_US`]; [`SETTLE_US`] from then on, in which frames from before come out |
 //!
+//! Frames the encoder gives all at once after a hitch do not make
+//! admission hold back the next ones over a link of about one and a half
+//! times the bitrate or more. Over a slower one they may, and a share on a
+//! card that is busy in bursts is then not always told.
+//!
 //! # When the share falls behind, and when that is over
 //!
 //! It falls behind when [`BEHIND_SECONDS`] of the last

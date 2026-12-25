@@ -396,6 +396,7 @@ joiners (U+200C and U+200D) and the variation selectors: words of some
 scripts and many emoji are written with them. They reorder nothing and hide
 nothing beside them, and stand in the address that is opened as they do in
 the one that is shown. The client itself never contacts an address.
+
 A malicious server sends texts that break the rules of the table, a message may
 hold any character but NUL, and people paste what they like. So no text that is
 only drawn may end the client, whatever is in it, and none should freeze it. Two

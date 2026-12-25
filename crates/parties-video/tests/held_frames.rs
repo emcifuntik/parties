@@ -1,8 +1,9 @@
 //! Encoders that hold frames and give each with a later one, as the
-//! contract of `VideoEncoder::encode` lets them, and as the hardware ones
-//! do for good after a hitch of the graphics card: what a frame waits
-//! inside for the next one of the source is no lag of the computer, and an
-//! encoder that keeps its frames while the source goes on is.
+//! contract of `VideoEncoder::encode` lets them: what a frame waits inside
+//! for the next one of the source is no lag of the computer, and an encoder
+//! that keeps its frames while the source goes on is. And the hardware
+//! ones, whose card is held by something else: late while it is, and not
+//! afterwards.
 //!
 //! Real time, in debug builds, on an idle encoder: nothing here loads the
 //! machine.
@@ -106,8 +107,8 @@ struct Card {
     /// What each encode takes besides that of the software encoder, in
     /// milliseconds.
     encode_ms: AtomicU64,
-    /// How many access units the encoder has ready for later calls.
-    ready: AtomicUsize,
+    /// How many access units the encoder has inside, done or not.
+    inside: AtomicUsize,
 }
 
 /// How long one query of [`QueryingEncoder`] waits: a frame interval of a
@@ -119,7 +120,8 @@ const EMPTY_QUERIES: u32 = 3;
 
 /// OpenH264 (as NVENC) in the loop of the AMF encoder: a call collects
 /// every unit that is owed, with a few queries that wait, puts them into
-/// the queue of the hardware encoders and gives the oldest.
+/// the queue of the hardware encoders and gives the oldest; the others are
+/// taken without a frame.
 struct QueryingEncoderFactory(Arc<Card>);
 
 impl EncoderFactory for QueryingEncoderFactory {
@@ -154,6 +156,24 @@ struct QueryingEncoder {
     card: Arc<Card>,
 }
 
+impl QueryingEncoder {
+    fn collect(&mut self, empty_queries: u32) {
+        for _ in 0..empty_queries {
+            if !self.card.busy.load(Ordering::Acquire) {
+                self.owed.drain(..).for_each(|unit| self.outputs.push(unit));
+                break;
+            }
+            std::thread::sleep(QUERY);
+        }
+        self.keyframe |= self.outputs.take_keyframe_needed();
+    }
+
+    fn note_inside(&self) {
+        let inside = self.owed.len() + self.outputs.len();
+        self.card.inside.store(inside, Ordering::Release);
+    }
+}
+
 impl VideoEncoder for QueryingEncoder {
     fn encode(
         &mut self,
@@ -164,17 +184,27 @@ impl VideoEncoder for QueryingEncoder {
         std::thread::sleep(Duration::from_millis(encode_ms));
         let keyframe = std::mem::take(&mut self.keyframe) || force_keyframe;
         self.owed.extend(self.inner.encode(frame, keyframe)?);
-        for _ in 0..EMPTY_QUERIES {
-            if !self.card.busy.load(Ordering::Acquire) {
-                self.owed.drain(..).for_each(|unit| self.outputs.push(unit));
-                break;
-            }
-            std::thread::sleep(QUERY);
-        }
-        self.keyframe = self.outputs.take_keyframe_needed();
+        self.collect(EMPTY_QUERIES);
         let unit = self.outputs.pop();
-        self.card.ready.store(self.outputs.len(), Ordering::Release);
+        self.note_inside();
         Ok(unit)
+    }
+
+    fn take_finished(&mut self) -> Option<EncodedFrame> {
+        let unit = self.outputs.pop();
+        self.note_inside();
+        unit
+    }
+
+    fn ask_finished(&mut self) -> Result<(), EncodeError> {
+        if !self.owed.is_empty() {
+            self.collect(1);
+        }
+        Ok(())
+    }
+
+    fn owes_keyframe(&self) -> bool {
+        self.keyframe
     }
 
     fn set_bitrate(&mut self, bits_per_second: u32) {
@@ -314,7 +344,7 @@ fn an_encoder_that_keeps_its_frames_while_the_source_goes_on_stalls() {
 }
 
 #[test]
-fn an_encoder_that_got_behind_in_a_hitch_and_is_idle_since_is_not_late() {
+fn an_encoder_that_got_behind_in_a_hitch_catches_up_and_is_not_late() {
     for (fps, hitch_ms, encode_ms) in [
         (15, 400, 0),
         (15, 1000, 0),
@@ -331,19 +361,16 @@ fn an_encoder_that_got_behind_in_a_hitch_and_is_idle_since_is_not_late() {
         let share = Share::start(fps, QueryingEncoderFactory(Arc::clone(&card)));
         card.busy.store(true, Ordering::Release);
         std::thread::sleep(Duration::from_millis(hitch_ms));
+        let left = card.inside.load(Ordering::Acquire);
         card.busy.store(false, Ordering::Release);
         // What was captured in the hitch is late, and comes out first.
-        let from = share.sends(10);
-        let ready = card.ready.load(Ordering::Acquire);
+        let from = share.sends(20);
+        let inside = card.inside.load(Ordering::Acquire);
         let after = share.sends(30);
         let mean_us = after.handover.mean_since(&from.handover);
-        println!("{fps} a second, {hitch_ms} ms, {encode_ms} ms: {ready} inside, {mean_us} us");
-        assert!(ready >= 3, "{fps}, {hitch_ms}: {ready} inside");
-        assert_eq!(
-            card.ready.load(Ordering::Acquire),
-            ready,
-            "they stay inside"
-        );
+        println!("{fps} a second, {hitch_ms} ms, {encode_ms} ms: {left} left, {mean_us} us");
+        assert!(left >= 2, "{fps}, {hitch_ms}: {left} left");
+        assert!(inside <= 1, "{fps}, {hitch_ms}: {inside} stay inside");
         assert!(
             mean_us < 100_000,
             "{fps}, {hitch_ms}, {encode_ms}: {mean_us}"
@@ -377,8 +404,12 @@ fn an_encoder_whose_calls_outlast_the_frame_interval_is_late() {
     let from = share.sends(10);
     let after = share.sends(30);
     println!("calls longer than the interval: {from:?} -> {after:?}");
-    assert!(after.handover.mean_since(&from.handover) > 200_000);
-    assert!(after.drops.get(SendDrop::Superseded) > from.drops.get(SendDrop::Superseded));
+    // By its own encode, and no longer by those of a backlog: what tells of
+    // it are the frames that found the encoder taken.
+    assert!(after.handover.mean_since(&from.handover) >= 60_000);
+    let superseded = after.drops.get(SendDrop::Superseded) - from.drops.get(SendDrop::Superseded);
+    let paced = after.frames_paced - from.frames_paced;
+    assert!(superseded * 100 >= paced * 20, "{superseded} of {paced}");
 }
 
 #[test]

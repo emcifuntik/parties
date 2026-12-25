@@ -54,9 +54,10 @@ pub const CARD_TEXTURES: usize = 6;
 /// own wait for the caller at most
 /// ([`OutputQueue`](crate::backends::media_foundation::OutputQueue)). One
 /// frame in gives one access unit out, so the queue holds one or two in
-/// steady state. Units that come late, several at once, fill it: a call of
-/// [`encode`](crate::encoder::VideoEncoder::encode) takes one frame and
-/// gives one unit, so as many as there were stay in it.
+/// steady state. Units that come late, several at once after a hitch of the
+/// graphics card, wait in it until the caller takes them, all of them
+/// ([`take_finished`](crate::encoder::VideoEncoder::take_finished)); of more
+/// than this the oldest are dropped and the next frame is a keyframe.
 pub const MAX_QUEUED_OUTPUTS: usize = 8;
 
 /// How many `(backend, codec)` pairs a selection can hold: every backend

@@ -1,13 +1,14 @@
 //! What the vendor backends ([`nvidia`](super::nvidia) and
 //! [`amf`](super::amf)) decide without their devices: which input texture is
 //! used in place and which is copied, when a forced keyframe is still owed,
-//! how a vendor failure becomes an error of this crate, and the state of a
-//! decoder between calls.
+//! when a card is asked for late access units, how a vendor failure becomes
+//! an error of this crate, and the state of a decoder between calls.
 //!
 //! Everything here is plain values and functions, compiled and tested on
 //! every platform (`tests/vendor_backends.rs`).
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use crate::codec::{Backend, Codec};
 use crate::error::{BackendFailure, CreateError, DecodeError, EncodeError};
@@ -148,6 +149,49 @@ impl KeyframeLatch {
     #[must_use]
     pub const fn is_owed(&self) -> bool {
         self.owed
+    }
+}
+
+/// How long an encoder with frames inside is asked for them whenever its
+/// owner has nothing else to do, from the last frame that went in or came
+/// out: the hitches of a graphics card are shorter.
+pub const ASK_OFTEN_FOR: Duration = Duration::from_secs(1);
+
+/// How often it is asked after that: a card that is held for longer costs
+/// an idle share four questions a second.
+pub const ASK_SELDOM_EVERY: Duration = Duration::from_millis(250);
+
+/// When an encoder that has frames inside is to be asked for them without
+/// a new one. Pure: the time is an argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskPace {
+    moved: Instant,
+    asked: Instant,
+}
+
+impl AskPace {
+    /// The pace of an encoder made at `now`.
+    #[must_use]
+    pub const fn new(now: Instant) -> Self {
+        Self {
+            moved: now,
+            asked: now,
+        }
+    }
+
+    /// A frame went in or came out at `now`.
+    pub const fn moved(&mut self, now: Instant) {
+        self.moved = now;
+    }
+
+    /// Whether to ask at `now`, which counts as asked then.
+    pub fn is_due(&mut self, now: Instant) -> bool {
+        let since = |then: Instant| now.saturating_duration_since(then);
+        let due = since(self.moved) < ASK_OFTEN_FOR || since(self.asked) >= ASK_SELDOM_EVERY;
+        if due {
+            self.asked = now;
+        }
+        due
     }
 }
 
