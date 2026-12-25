@@ -7,7 +7,10 @@
 
 use parties_perm::Permissions;
 
-use super::{Avatar, ChannelId, PartyProfile, Presence, RoomId, UserId, permission_copy::copy_of};
+use super::{
+    Avatar, ChannelId, MemberActions, PartyProfile, Presence, RoomId, UserId,
+    permission_copy::copy_of,
+};
 use crate::msg;
 
 /// A role of the party in view.
@@ -455,40 +458,6 @@ pub struct MemberRow {
     pub server_muted: bool,
     /// What the user may do to them.
     pub actions: MemberActions,
-}
-
-/// What the user may do to one member, as far as the permissions and the
-/// rank the session mirrors tell: nothing to the owner, nor to a member of
-/// the same rank or a higher one. The party checks again.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MemberActions {
-    pub roles: bool,
-    pub nickname: bool,
-    pub mute: bool,
-    pub kick: bool,
-    pub ban: bool,
-}
-
-impl MemberActions {
-    /// Everything: what an owner may do to anybody else.
-    pub const ALL: Self = Self {
-        roles: true,
-        nickname: true,
-        mute: true,
-        kick: true,
-        ban: true,
-    };
-
-    /// Whether there is anything to offer: a menu with no row is no menu.
-    pub const fn any(self) -> bool {
-        self.roles || self.nickname || self.mute || self.kick || self.ban
-    }
-
-    /// Whether any of the moderation, which removes or silences, is
-    /// offered.
-    pub const fn moderates(self) -> bool {
-        self.mute || self.kick || self.ban
-    }
 }
 
 /// What the user may see and do in the settings of the party in view, as

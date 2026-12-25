@@ -29,6 +29,7 @@ use crate::theme::LightId;
 
 mod profile;
 mod removal;
+mod voice;
 
 /// The window on the party with the id 1.
 fn on_party() -> ViewState {
@@ -2056,26 +2057,6 @@ fn the_filters_of_the_members_page_are_the_windows() {
     }
     assert_eq!(seen, [Some(RoleId(101)), Some(RoleId(102)), None]);
 
-    admin(
-        &mut view,
-        &sources,
-        AdminCommand::ToggleMemberMenu(UserId(JONAS)),
-    );
-    let effects = admin(
-        &mut view,
-        &sources,
-        AdminCommand::SetServerMute(UserId(JONAS), true),
-    );
-    assert_eq!(view.admin.member_menu, None);
-    let ask = request(&effects);
-    assert_eq!(
-        ask.request,
-        PartyRequest::ServerMute(v2::ServerMute {
-            user_id: JONAS,
-            muted: true
-        })
-    );
-    assert_eq!(ask.failed, "Could not mute Jonas.");
     admin(
         &mut view,
         &sources,

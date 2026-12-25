@@ -191,6 +191,11 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast, size: NoticeLin
             tokens.text,
             icon(Icon::CheckCircle, 17.0, tokens.accent).into(),
         ),
+        ToastKind::Moved => (
+            tokens.overlay_panel,
+            tokens.text,
+            icon(Icon::ArrowRight, 17.0, tokens.accent).into(),
+        ),
         ToastKind::Member(picture) => (
             tokens.overlay_panel,
             tokens.text,

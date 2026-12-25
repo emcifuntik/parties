@@ -34,6 +34,28 @@ channel-menu-up = Move up
 
 channel-menu-down = Move down
 
+# In the row of a voice room, in place of the number of people, while a
+# member is held over it. Tight: about 12 letters.
+room-move-here = Move here
+
+# The same, while a member is on the way to the room.
+room-moving = Moving
+
+# Under the name of the member who is held, over what does not take them.
+# Tight: about 30 letters.
+move-already-here = Already in this room
+move-they-cannot = They cannot enter this room
+move-you-cannot = You cannot enter this room
+move-full = This room is full
+move-not-voice = Not a voice room
+
+# In the card of a member: opens a list of voice rooms.
+member-move = Move to another room
+
+# The same button while the member is on the way.
+# $room (String) - the name of the voice room
+member-moving-to = Moving to { $room }
+
 # Under the field that renames the user. Enter and Esc are keys.
 channels-rename-hint = Enter to save, Esc to cancel
 

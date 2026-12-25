@@ -14,6 +14,7 @@
 //! | [`escalation`] | 5 (H4) | "No escalation" on masks and limits |
 //! | [`limits`] | 6 | Numeric role limits and how they combine |
 //! | [`gate`] | 7.1 | The request-independent parts of the request gate |
+//! | [`moves`] | 7.2 | Going into a voice channel, and moving a member to another |
 //! | [`defaults`] | 9 | The roles and settings of a new server |
 //! | [`ids`] | | Identifier newtypes, until `parties-proto` provides them |
 //!
@@ -73,6 +74,7 @@ pub mod hierarchy;
 pub mod ids;
 pub mod limits;
 pub mod model;
+pub mod moves;
 pub mod permissions;
 pub mod resolve;
 
@@ -90,6 +92,9 @@ pub use limits::{LimitKind, RoleLimits, effective_limits, limit_grant_ceiling, r
 pub use model::{
     ChannelView, MemberView, NewMemberPolicy, OverlapError, Overwrite, OverwriteTarget, Role,
     ServerView, Timestamp, masks_for, overwrites_synced,
+};
+pub use moves::{
+    ENTER_VOICE, MoveRefusal, Mover, Seats, check_enter, check_move_from, check_move_into,
 };
 pub use permissions::{
     CATALOGUE, PermissionGroup, PermissionInfo, PermissionScope, Permissions, PermissionsIter,

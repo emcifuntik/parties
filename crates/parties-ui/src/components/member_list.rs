@@ -3,7 +3,7 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx},
-    components::{Button, Column, Row, ScrollVertical},
+    components::{Button, Column, Row, ScrollVertical, Spacer},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, padding::Padding},
 };
@@ -11,8 +11,9 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar},
     card_place::OpensCard,
-    control::{Grouped, Said, control, still},
+    control::{Grouped, Said, still, stop},
     icon::{Icon, icon},
+    member_hold::{GRIP, dimmed, grip, holds},
     surface::{FILL, scrollbar, surfaced},
     tokens,
 };
@@ -168,7 +169,35 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         look.presence(member.presence)
     };
     let hover = tokens.row_hover.fill;
-    let mut row = control(tokens)
+    let held = model.looks_held(member.user);
+    // The left button holds a member and does nothing else here: the row is
+    // a stop of the keyboard with the arrow for a pointer, and no control.
+    let row = holds(
+        stop(tokens),
+        model,
+        (member.user, &member.name, &member.avatar),
+    );
+    let row = if held {
+        row.class("held").background(tokens.control.fill)
+    } else {
+        row.hover_fill(hover)
+    };
+    let words = Column::new()
+        .flex(1.0)
+        .child(text(TextRole::Label, name_color, &member.name))
+        // "Last seen" takes a second line in a language that says it with
+        // more letters.
+        .with_children(
+            if_any(paragraph, TextRole::Caption, status_color, &member.status)
+                .map(|status| status.max_lines(2)),
+        );
+    let contents = Row::new()
+        .flex(1.0)
+        .spacing(10.0)
+        .align_items(Alignment::Center)
+        .child(avatar(tokens, &member.avatar, look))
+        .child(words);
+    let mut row = row
         .expanded(open)
         .id(format!("member-{}", member.user.0))
         .class("member")
@@ -178,25 +207,20 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         .spacing(10.0)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
-        .hover_fill(hover)
-        .toggles_card(model, member.user, CardSide::MembersPanel)
-        .child(avatar(tokens, &member.avatar, look))
-        .child(
-            Column::new()
-                .flex(1.0)
-                .child(text(TextRole::Label, name_color, &member.name))
-                // "Last seen" takes a second line in a language that says
-                // it with more letters.
-                .with_children(
-                    if_any(paragraph, TextRole::Caption, status_color, &member.status)
-                        .map(|status| status.max_lines(2)),
-                ),
-        );
+        .toggles_card_by_key(model, member.user, CardSide::MembersPanel)
+        .child(dimmed(contents, held));
+    // The place of the grip is kept while the row is held, so that the name
+    // does not jump.
+    if held {
+        row = row.child(Spacer::new().width(GRIP));
+    } else if model.can_hold(member.user) {
+        row = row.child(grip(tokens));
+    }
     if member.speaking {
         row = row.class("speaking");
     }
     // The member whose card is open stays lit.
-    if open {
+    if open && !held {
         row = row.background(hover).class("open");
     }
     row

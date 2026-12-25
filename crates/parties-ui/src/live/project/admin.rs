@@ -3,11 +3,7 @@
 
 mod no_admin;
 
-use parties_perm::{
-    ChannelId as PermChannel, ChannelView, MemberView, NewMemberPolicy, Overwrite, OverwriteTarget,
-    Permissions, Role as PermRole, RoleId as PermRoleId, RoleLimits, ServerView, Timestamp,
-    UserId as PermUser, effective,
-};
+use parties_perm::Permissions;
 use parties_proto::ids::TimeSortableId;
 use parties_proto::v2::{self, AuditAction, ChannelKind, JoinCodeState, overwrite::Target};
 
@@ -18,6 +14,7 @@ use super::super::text;
 use super::super::view::{PartyPages, ProfileDraft, ViewState};
 use super::online_count;
 use super::party::{PartyView, count, joined, people_in, presence};
+use super::party_rules::resolve;
 use crate::model::{
     AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditLog, AuditPart, Ban, ChannelId,
     ChannelOverride, ChannelSettings, CodeStatus, EffectiveCheck, JoinCodeRow, JoinCodes,
@@ -791,89 +788,6 @@ fn channel_settings(party: &PartyView<'_>, view: &ViewState, now_ms: i64) -> Cha
             member: name,
         },
     }
-}
-
-fn perm_role(role: &v2::Role) -> PermRole {
-    PermRole {
-        id: PermRoleId(role.id),
-        position: role.position,
-        permissions: Permissions::from_bits_truncate(role.permissions),
-        limits: RoleLimits::NONE,
-    }
-}
-
-/// The overwrites of a channel as `parties-perm` takes them. A mask that
-/// overlaps is malformed: the denial stands, so it cannot grant anything.
-fn perm_overwrites(channel: &v2::Channel) -> Vec<Overwrite> {
-    channel
-        .overwrites
-        .iter()
-        .filter_map(|overwrite| {
-            let target = match overwrite.target? {
-                Target::RoleId(id) => OverwriteTarget::Role(PermRoleId(id)),
-                Target::UserId(id) => OverwriteTarget::Member(PermUser(id)),
-            };
-            let deny = Permissions::from_bits_truncate(overwrite.deny);
-            let allow = Permissions::from_bits_truncate(overwrite.allow).difference(deny);
-            Overwrite::new(target, allow, deny).ok()
-        })
-        .collect()
-}
-
-/// The effective permissions of a member, server-wide or in a channel, by
-/// the resolution of `parties-perm` on the roles and overwrites the session
-/// mirrors. A preview: the server's gate is the rule.
-pub(in crate::live) fn resolve(
-    data: &PartyData,
-    member: &v2::Member,
-    channel: Option<&v2::Channel>,
-    now_ms: i64,
-) -> Permissions {
-    let now = Timestamp(u64::try_from(now_ms).unwrap_or(0));
-    let everyone = data.roles.get(data.everyone_role_id).map_or(
-        PermRole {
-            id: PermRoleId(data.everyone_role_id),
-            position: 0,
-            permissions: Permissions::EMPTY,
-            limits: RoleLimits::NONE,
-        },
-        |role| perm_role(role),
-    );
-    let held: Vec<PermRole> = member
-        .role_ids
-        .iter()
-        .filter(|id| **id != data.everyone_role_id)
-        .filter_map(|id| data.roles.get(*id))
-        .map(|role| perm_role(role))
-        .collect();
-    let held: Vec<&PermRole> = held.iter().collect();
-
-    let mut server = ServerView::new(PermUser(data.owner_id), &everyone);
-    if let Some(policy) = &data.settings.new_members {
-        server.new_members = NewMemberPolicy {
-            period_ms: policy.period_ms,
-            require_role: policy.require_role,
-            restricted: Permissions::from_bits_truncate(policy.restricted),
-        };
-    }
-    let mut view = MemberView::new(PermUser(member.user_id), &held);
-    view.joined_at = Timestamp(member.joined_at_ms);
-    view.timeout_until =
-        (member.timeout_until_ms != 0).then_some(Timestamp(member.timeout_until_ms));
-    view.speak_grant = data
-        .voice_states
-        .values()
-        .find(|state| state.user_id == member.user_id && state.speak_granted)
-        .map(|state| PermChannel(state.channel_id));
-
-    let overwrites = channel.map(perm_overwrites);
-    let channel_view = match (channel, &overwrites) {
-        (Some(channel), Some(overwrites)) => {
-            Some(ChannelView::new(PermChannel(channel.id), overwrites))
-        }
-        _ => None,
-    };
-    effective(&view, &server, channel_view.as_ref(), now)
 }
 
 /// Which rule decided a permission of a member in a channel, in words. It

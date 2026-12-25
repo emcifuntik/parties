@@ -340,17 +340,21 @@ pub fn voice(world: &mut World) -> Res<()> {
         )?;
     }
 
-    // The card of the other member: a volume of one's own for them.
+    // The card of the other member: a volume of one's own for them. The left
+    // button opens it from the row under the room, not in the members panel.
     join_room(&a)?;
-    let member = format!("member-{b_user}");
-    if !a.layout()?.has(&member) {
-        a.click("room-members")?;
-        a.wait_id(&member)?;
-    }
+    let ends = format!("-member-{b_user}");
+    let member = a
+        .layout()?
+        .with_prefix("room-")
+        .into_iter()
+        .filter_map(|node| node.id.clone())
+        .find(|id| id.ends_with(&ends))
+        .ok_or("the other member has no row under the room")?;
     let card = press::press(&a, &member, "profile-card-opens", &Area::Window)?;
     if truthy(card.after.at("profile_card")) {
         world.report.pass(
-            "a press on a member in the members panel opens their card",
+            "a press on a member under the room opens their card",
             card.effect(),
         );
         screen::expect_animated(world, "the member's card comes in animated", &card.motion);
@@ -378,7 +382,7 @@ pub fn voice(world: &mut World) -> Res<()> {
         );
     } else {
         world.report.add(
-            "a press on a member in the members panel opens their card",
+            "a press on a member under the room opens their card",
             Outcome::Fail,
             card.effect(),
             None,

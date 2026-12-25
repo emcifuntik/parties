@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use parties_perm::Permissions;
 
-use super::toast;
+use super::{moves, toast};
 use crate::{
     commands::AdminCommand,
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
@@ -21,6 +21,7 @@ use crate::{
 pub(super) mod picks;
 mod profile;
 mod prompts;
+mod voice;
 
 /// The codes the fixture hands out after the first one.
 const MORE_CODES: [&str; 3] = ["M3VXH8T2QK", "B9RLC5WD7N", "Z4GTY6PJ1E"];
@@ -137,7 +138,8 @@ impl AdminCore {
                 members.menu = (members.menu != Some(user)).then_some(user);
             }
             AdminCommand::CloseMemberMenu => state.party_admin.members.menu = None,
-            AdminCommand::SetServerMute(user, on) => set_server_mute(state, user, on),
+            AdminCommand::SetServerMute(user, on) => voice::set_server_mute(state, user, on),
+            AdminCommand::MoveMember { user, room } => moves::move_member(state, user, room),
             AdminCommand::KickMember(user) => prompts::ask_kick(state, user),
             AdminCommand::BanMember(user) => prompts::ask_ban(state, user),
             // A fixture has no members beyond the ones it lists.
@@ -645,21 +647,6 @@ fn cycle_role_filter(admin: &mut PartyAdmin) {
             .copied(),
     };
     members.menu = None;
-}
-
-fn set_server_mute(state: &mut ShellState, user: UserId, on: bool) {
-    let members = &mut state.party_admin.members;
-    members.menu = None;
-    let Some(row) = members.rows.iter_mut().find(|row| row.user == user) else {
-        return;
-    };
-    if row.server_muted == on {
-        return;
-    }
-    row.server_muted = on;
-    let name = row.name.clone();
-    let action = if on { "muted" } else { "unmuted" };
-    log(state, &format!("{action} {name}"), AuditCategory::Members);
 }
 
 /// Takes a member out of the party. Returns their name; `None` for the user

@@ -2116,18 +2116,22 @@ was begun on, with its ring; after one that the mouse began nothing has the
 keyboard, and no ring shows (`room_members::OwnRename`). The card of a member
 opens with the right button from every place the window draws one: a row
 under a voice room, a row of the members panel, a tile of the room or of the
-strip under a watched stream. On the rows of others the left button opens it
-as well; on the user's own row under a room that one renames. The menu key
-opens it on the rows of both panels, and on the tile of a stream in the
-strip. The tiles of people are no stops of the
+strip under a watched stream. On the rows of others under a room the left
+button opens it as well; on the user's own row there that one renames. In the
+members panel of the desktop window the left button only holds a member (see
+"Moving a member"): which presses open the card is said by the caller
+(`card_place::toggles_card`, `toggles_card_by_key`), so a phone opens it with
+a tap. Enter and the menu key open it on the rows of both panels, and the menu
+key on the tile of a stream in the strip. The tiles of people are no stops of the
 keyboard: whoever has a tile has a row under the room in the left panel,
 which is the way to their card without the mouse. The card
 stands beside what it was opened from and level with it, and is moved as far
 as it takes to lie wholly inside the window (`components::card_place`). It
 says who they are in the party, and holds their volume for the user and
 "Mute for me" (kept per member), the volume and the mute of their music
-while they share some (section 5.7), and for a moderator the server mute
-over the whole width with kick and ban under it in two equal halves; what
+while they share some (section 5.7), and for a moderator the server mute and
+"Move to another room" over the whole width with kick and ban under them in
+two equal halves; what
 the user may not do is left out and leaves no hole. The card is a layer of the shell and not
 a lurq popup: a picture inside a popup was not drawn (lurq 0.61; seen once,
 not investigated, to be reported upstream). A reconnect is announced by
@@ -2170,6 +2174,48 @@ a party's settings opens the same dialog for the picture of the party
 Keys page opens a dialog with the twelve words, "Copy" and "Save as file":
 the core hands the words over only after whatever unlock the key needs, and
 the window's state holds them only while the dialog is open.
+
+**Moving a member** (the look is in
+[the spec](../design/specs/move-members.md)). Whoever may move a member holds
+their row, in either panel, with the left button and lets go over another
+voice room: over its row, over anybody in it or anywhere in its block. The
+user's own row goes the same way and is then the same command as a click on
+the room, `JoinRoom`; everybody else is `AdminCommand::MoveMember`. The card
+has "Move to another room" with a list of the rooms, which is the way for the
+keyboard and sends the same command.
+
+- **One rule.** Who can be held and what each room answers is worked out once
+  with the state of the party (`live::project::moves`), by the functions of
+  `parties_perm::moves` the server's gate calls
+  ([05](05-permissions-and-roles.md) section 7.2), and lies in
+  `ShellState::moves`. A row, the light of a room, the list of the card and
+  the command itself ask that one answer (`Movable::taken_by`).
+- **A hold is no drag of the toolkit** (lurq 0.85). There a press of the left
+  button selects text when text that can be selected lies level with it,
+  wherever in the window, and then starts no drag: the chat has such text
+  beside most rows. So the row of a member who can be held keeps its press
+  from the toolkit; the root of the view hears the pointer until it is 4 px
+  away (less is a click), and from then on a layer over the view does, so
+  that nothing under it does. `view_model::holding` has the state. Escape,
+  the right button, a window that loses the keyboard, a pointer that leaves
+  the view (nobody would hear that the button went up), a member who leaves,
+  goes to another room or can no longer be moved, and a lost connection end
+  the hold, and what the pointer does until the button is up does nothing.
+- **Where the pointer is** is heard by the layer that follows it alone
+  (`components::member_hold`); a room is told only when its own look changes.
+  Within 24 px of its upper and lower edge the list scrolls by itself, faster
+  the nearer the edge, and what is under the pointer is asked anew with each
+  frame.
+- **The window waits for the party.** The row stays where it is and looks
+  held until the server says that the member is in the other room; after
+  300 ms the room says "Moving". A refusal is a notice with its reason, a
+  room that is known to refuse gives the notice without asking the party. At
+  most `MAX_MOVING_MEMBERS` are on the way at once.
+- **Who is moved** hears and sees the new room as if they had gone there: the
+  microphone, the streams they watch and the middle of the window follow the
+  session, "Share your screen" and the camera menu close, and a short notice
+  says where they are now. The event names nobody who did it, so the notice
+  does not either.
 
 In the chat a press of the right button on a message opens its menu:
 reply, the two quick reactions and "Add reaction" (any emoji, from the

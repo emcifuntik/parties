@@ -40,4 +40,6 @@ pub enum Then {
     ProfileSaved,
     /// The save of this role is over.
     RoleSaved(RoleId),
+    /// The move of this member to another voice room was answered.
+    Moved(u64),
 }

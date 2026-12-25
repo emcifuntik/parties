@@ -11,6 +11,7 @@ mod core;
 pub mod diagnostics;
 mod long_names;
 mod music;
+mod notices;
 mod party_admin;
 mod people;
 mod strip;
@@ -22,6 +23,7 @@ pub use self::{
     core::{FIXTURE_JOIN_CODE, FixtureCore, REFUSED_JOIN_CODE, WRONG_PIN},
     long_names::with_long_names,
     music::{glass_music, glass_music_menu},
+    notices::glass_notices,
     party_admin::{ROLE_ADMIN, ROLE_EVERYONE, ROLE_MEMBER, ROLE_MODERATOR, ROLE_OWNER},
     people::{glass_people, glass_quiet_members},
     strip::glass_strip,
@@ -33,14 +35,14 @@ use crate::{
         CenterView, ChannelId, Chat, ChatItem, CodecChoice, Corner, CreateIdentity, Delivery,
         FileKind, HardwareKeyName, Home, HotkeyAction, Hotkeys, IdentityCard, InputMode,
         JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyLinkState,
-        KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList, Message,
-        MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader, PartyIcon, PartyId, PartyLink,
-        PartyLinkLine, PartyName, PartyProfile, PartySettingsPage, PartyTab, Picture, PictureCrop,
-        Presence, Profile, Reaction, Reconnecting, ReplyReference, RestoreIdentity, RoomActivity,
-        RoomId, RoomMember, RoomPreview, RoomRef, RoomStream, SelfState, SettingsPage, ShareKind,
-        SharePicker, ShareSource, ShellState, StorageSettings, StreamSource, StreamStats,
-        StreamView, Switcher, SystemLine, SystemPart, TextChannel, Toast, ToastKind, Transfer,
-        TrustDialog, TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
+        KeyPin, KeyProblem, KeyStorage, KeyWait, Keys, Member, MemberGroup, MemberList,
+        MemberMoves, Message, MessageId, Onboarding, PHRASE_WORDS, PartyCard, PartyHeader,
+        PartyIcon, PartyId, PartyLink, PartyLinkLine, PartyName, PartyProfile, PartySettingsPage,
+        PartyTab, Picture, PictureCrop, Presence, Profile, Reaction, ReplyReference,
+        RestoreIdentity, RoomActivity, RoomId, RoomMember, RoomPreview, RoomRef, RoomStream,
+        SelfState, SettingsPage, ShareKind, SharePicker, ShareSource, ShellState, StorageSettings,
+        StreamSource, StreamStats, StreamView, Switcher, SystemLine, SystemPart, TextChannel,
+        Transfer, TrustDialog, TrustKind, UserId, VideoSettings, View, VoiceRoom, VoiceSettings,
     },
     theme::LightId,
 };
@@ -134,7 +136,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         speaking: false,
     };
 
-    ShellState {
+    let mut state = ShellState {
         light: LightId::Night,
         backdrop_blur: true,
         show_chat_images: true,
@@ -464,6 +466,7 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         member_search: String::new(),
         mention: None,
         members_panel_open: true,
+        moves: MemberMoves::default(),
         me: SelfState {
             room: Some(RoomRef::new(ROOM_GENERAL, "General")),
             latency_ms: Some(24),
@@ -488,7 +491,9 @@ pub fn glass_shell(pictures: &Pictures) -> ShellState {
         diagnostics: diagnostics::none(),
         recent_emoji: Vec::new(),
         emoji_picker: None,
-    }
+    };
+    core::moves::follow(&mut state);
+    state
 }
 
 /// The Home view of the Glass design: the same state on the Home view.
@@ -1051,34 +1056,6 @@ pub(crate) fn share_picker(pictures: &Pictures, room: &str, tab: ShareKind) -> S
 pub fn glass_share(pictures: &Pictures) -> ShellState {
     let mut state = glass_room(pictures);
     state.share = Some(share_picker(pictures, "General", ShareKind::Window));
-    state
-}
-
-/// What the window says without being asked, as the sheet of system states
-/// of the Glass design draws it: the banner of a reconnect and the three
-/// kinds of short notice.
-pub fn glass_notices(pictures: &Pictures) -> ShellState {
-    let mut state = glass_shell(pictures);
-    state.reconnecting = Some(Reconnecting {
-        party: "Night Shift".to_owned(),
-        attempt: 2,
-        next_try: msg::in_seconds(4),
-        rejoin: Some("General".to_owned()),
-    });
-    let toast = |id, kind, text: &str| Toast {
-        id,
-        kind,
-        text: text.to_owned(),
-    };
-    state.toasts = vec![
-        toast(1, ToastKind::Done, msg::copied_join_code()),
-        toast(
-            2,
-            ToastKind::Member(Avatar::monogram("Nadia")),
-            "Nadia joined with your join code",
-        ),
-        toast(3, ToastKind::Failed, "Could not reach night.example.org"),
-    ];
     state
 }
 

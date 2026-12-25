@@ -158,7 +158,7 @@ fn back_first_closes_what_lies_over_the_place() {
     type Opening = (&'static str, fn(&mut Harness));
     let openings: [Opening; 5] = [
         ("menu", |shell| shell.right_click("message-3")),
-        ("card", |shell| shell.click("member-3")),
+        ("card", |shell| shell.right_click("member-3")),
         ("picker", |shell| shell.click("composer-emoji")),
         ("dialog", |shell| {
             shell.model.dispatch(Command::JoinWithCode);
@@ -270,7 +270,7 @@ fn a_shortcut_with_modifiers_is_one_over_whatever_is_open_too() {
         ("channel-menu", |shell| shell.right_click("channel-2")),
         ("emoji-picker", |shell| shell.click("composer-emoji")),
         ("chat-drawer", |shell| shell.click("chat-pinned")),
-        ("profile-card", |shell| shell.click("member-3")),
+        ("profile-card", |shell| shell.right_click("member-3")),
         ("join-dialog", |shell| {
             shell.model.dispatch(Command::JoinWithCode);
             shell.pass();

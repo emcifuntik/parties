@@ -11,7 +11,7 @@ use lurq::{
     components::{Button, Column, Row, Spacer},
     core::ElementRef,
     layout::Alignment,
-    node::{color::Color, padding::Padding},
+    node::{CursorIcon, color::Color, padding::Padding},
 };
 
 use super::{
@@ -19,6 +19,7 @@ use super::{
     card_place::OpensCard,
     control::{Said, control, stop},
     icon::{Icon, icon},
+    member_hold::{GRIP, dimmed, grip, holds},
     on_enter,
     surface::{FILL, surfaced},
 };
@@ -175,14 +176,14 @@ macro_rules! member_place {
         $row.width(FILL)
             .height(MEMBER_ROW)
             .padding_custom(Padding::new().right(8.0).left(32.0))
-            .spacing(8.0)
             .align_items(Alignment::Center)
     };
 }
 
-/// The row of a member under a room. A press on somebody else's opens
-/// their card, and the right button does on every row. `card_open` says
-/// that the card of this member is on show.
+/// The row of a member under a room. A click on somebody else's opens
+/// their card, and the right button does on every row; the left button
+/// holds whom the user may take to another room ([`super::member_hold`]).
+/// `card_open` says that the card of this member is on show.
 pub(super) fn room_member(
     tokens: &Tokens,
     model: &ShellModel,
@@ -198,22 +199,37 @@ pub(super) fn room_member(
     };
     let id = format!("room-{}-member-{}", room.id.0, member.user.0);
     let hover = tokens.row_hover.fill;
+    let held = model.looks_held(member.user);
     let row = if is_self {
         // A double click on one's own name renames oneself in this party,
         // and so do Enter and F2.
         renames(stop(tokens), model, OwnName::Row).id("own-room-row")
+    } else if held {
+        // It does not look pressed under the button that holds it.
+        stop(tokens).cursor(CursorIcon::Pointer).id(id.as_str())
     } else {
-        control(tokens).id(id.as_str()).hover_fill(hover)
+        control(tokens).id(id.as_str())
     };
-    let row = member_place!(row);
+    let row = holds(
+        member_place!(row),
+        model,
+        (member.user, &member.name, &member.avatar),
+    );
+    let row = if held {
+        row.class("held").background(tokens.control.fill)
+    } else {
+        row.hover_fill(hover)
+    };
     let row = if is_self {
         row.opens_card(model, member.user, CardSide::LeftPanel)
     } else {
         row.toggles_card(model, member.user, CardSide::LeftPanel)
     };
-    let mut row = row
-        .expanded(card_open)
-        .corner_radius(RADIUS_CONTROL)
+    let mut contents = Row::new()
+        .width(FILL)
+        .height(FILL)
+        .spacing(8.0)
+        .align_items(Alignment::Center)
         .child(avatar(
             tokens,
             &member.avatar,
@@ -221,25 +237,36 @@ pub(super) fn room_member(
         ))
         .child(name);
     if is_self {
-        row = row.child(fixed(
+        // Not the muted colour: on the lit block with the pointer over the
+        // row that one is too faint.
+        contents = contents.child(fixed(
             TextRole::Caption,
-            tokens.text_muted,
+            tokens.text_secondary,
             msg::common_you(),
         ));
     }
-    row = row.child(Spacer::new().flex(1.0));
+    contents = contents.child(Spacer::new().flex(1.0));
     // Music is no state of the voice: it stands beside what the member
     // does and never in its place.
     if room.shares_music(member.user) {
-        row = row.child(
+        contents = contents.child(
             mark(Icon::Music, tokens.accent, msg::room_sharing_music()).id(format!("{id}-music")),
         );
     }
     if let Some(activity) = activity_mark(tokens, member.activity) {
-        row = row.child(activity.id(format!("{id}-activity")));
+        contents = contents.child(activity.id(format!("{id}-activity")));
+    }
+    let mut row = row
+        .expanded(card_open)
+        .corner_radius(RADIUS_CONTROL)
+        .child(dimmed(contents, held));
+    if !held && model.can_hold(member.user) {
+        // In the empty indent before the picture.
+        let top = (MEMBER_ROW - GRIP) / 2.0;
+        row = row.child(grip(tokens).absolute(11.0, top, GRIP, GRIP));
     }
     // The member whose card is open stays lit.
-    if card_open {
+    if card_open && !held {
         row.background(hover).class("open")
     } else {
         row
@@ -264,6 +291,8 @@ pub(super) fn renames(row: Button, model: &ShellModel, name: OwnName) -> Button 
         }
     })
     .on_dblclick(move |event: MouseEvent| {
+        // The button is still down: it holds nobody.
+        twice.hold_not_begun();
         twice.note_rename(None);
         by_mouse(event);
     })

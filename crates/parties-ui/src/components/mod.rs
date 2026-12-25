@@ -19,7 +19,8 @@
 //!   (Profile and Keys), [`settings_voice`], [`settings_video`],
 //!   [`settings_hotkeys`], [`settings_app`], [`settings_storage`].
 //! - [`channel_list`]: party header, voice rooms, text channels.
-//!   [`room_members`]: the people under a voice room.
+//!   [`room_block`]: a voice room with its people. [`room_members`]: their
+//!   rows.
 //! - [`voice_block`] and [`voice_menus`]: the profile and voice block with
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
@@ -37,6 +38,8 @@
 //!   the user, and the overlay that shows the session as a whole.
 //! - [`member_list`]: the members panel. [`profile_card`]: the card of a
 //!   member. [`card_place`]: what opens it, and where it then stands.
+//!   [`member_hold`]: a member held with the left button, on the way to
+//!   another voice room. [`move_to_room`]: the same from the card.
 //! - [`notices`]: the banner of a reconnect and the short notices, over the
 //!   view.
 //! - [`party_settings`]: the settings of a party, shown in place of its
@@ -82,9 +85,11 @@ pub mod icon;
 pub mod join_dialog;
 pub mod key_dialog;
 pub mod list_popup;
+mod member_hold;
 pub mod member_list;
 mod member_name;
 pub mod message_list;
+mod move_to_room;
 pub mod music_menu;
 pub mod notices;
 pub mod onboarding;
@@ -105,6 +110,7 @@ pub mod pop_out;
 pub mod profile_card;
 pub mod prompts;
 pub mod qr;
+mod room_block;
 mod room_members;
 pub mod room_stage;
 pub mod settings;

@@ -18,9 +18,11 @@ use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop};
 
 mod answer;
 mod chat;
+mod request;
 
 pub use self::answer::{Answer, Then};
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
+pub use self::request::PartyRequest;
 
 /// Something outside the view state that a command asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -420,35 +422,6 @@ pub struct Ask {
     /// What a refusal says first: "Could not create the channel."
     pub failed: String,
     pub then: Then,
-}
-
-/// The requests the window sends: the messages of the schema.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PartyRequest {
-    SetPresence(v2::SetPresence),
-    SetNickname(v2::SetNickname),
-    UpdateProfile(v2::UpdateProfile),
-    CreateChannel(v2::CreateChannel),
-    UpdateChannel(v2::UpdateChannel),
-    DeleteChannel(v2::DeleteChannel),
-    SetOverwrite(v2::SetOverwrite),
-    DeleteOverwrite(v2::DeleteOverwrite),
-    CreateRole(v2::CreateRole),
-    UpdateRole(v2::UpdateRole),
-    DeleteRole(v2::DeleteRole),
-    RevokeRole(v2::RevokeRole),
-    AssignRole(v2::AssignRole),
-    ReorderRoles(v2::ReorderRoles),
-    ReorderChannels(v2::ReorderChannels),
-    KickMember(v2::KickMember),
-    BanMember(v2::BanMember),
-    UnbanMember(v2::UnbanMember),
-    ServerMute(v2::ServerMute),
-    /// Boxed: it is several times the size of the other requests.
-    UpdateServerSettings(Box<v2::UpdateServerSettings>),
-    CreateJoinCode(v2::CreateJoinCode),
-    RevokeJoinCode(v2::RevokeJoinCode),
-    FetchServerStats(v2::FetchServerStats),
 }
 
 /// The lists of the party settings that a bulk request fills.

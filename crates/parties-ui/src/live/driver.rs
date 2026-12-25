@@ -150,8 +150,8 @@ use super::authenticator::{
 };
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
-    Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Lookup,
-    Outcome, Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey,
+    ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Lookup, Outcome, Page,
+    PageKind, Rows, ShownStream, StreamKey,
 };
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
@@ -164,10 +164,10 @@ use super::project::{NoteBasis, note_basis, project};
 use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
     capture_upkeep, chat_changed, chat_upkeep, diagnostics_in_view, full_news, full_screen,
-    join_upkeep, kept_in_view, meter_effect, note_place, pages_upkeep, route, sessions_changed,
-    settle, shown_streams, slider_settings, stats_in_view, stream_upkeep, stream_wish,
-    updates_told, wanted_chat, wanted_full, wanted_lookup, wanted_previews, wanted_stills,
-    watch_effect, watch_steps, write_through,
+    join_upkeep, kept_in_view, meter_effect, moves_upkeep, note_place, pages_upkeep, route,
+    sessions_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
+    stream_wish, updates_told, wanted_chat, wanted_full, wanted_lookup, wanted_previews,
+    wanted_stills, watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, Still,
@@ -190,6 +190,7 @@ mod full_picture;
 mod lookup;
 mod pictures;
 mod previews;
+mod request;
 mod run;
 mod surfaces;
 mod thumbnails;
@@ -950,6 +951,7 @@ impl Shared {
         // received and copied only while the room is in view. Its sound
         // goes on meanwhile.
         stream_upkeep(&mut core.view, &core.sources);
+        moves_upkeep(&mut core.view, &core.sources, now_ms);
         let wanted = stream_wish(&core.view, &core.sources);
         self.stream_wanted.send_if_modified(|watched| {
             let changed = *watched != wanted;
@@ -1882,58 +1884,6 @@ impl Shared {
                 .session(session)
                 .and_then(|summary| summary.party)
                 .and_then(party_id),
-        }
-    }
-
-    /// Sends a request and reads what the window keeps of its answer.
-    async fn request(engine: &Engine, ask: &Ask) -> Result<Answer, RequestError> {
-        let session = Self::session_id(engine, ask.session).ok_or(RequestError::NoSuchSession)?;
-        macro_rules! done {
-            ($request:expr) => {
-                engine
-                    .request(session, $request.clone())
-                    .await
-                    .map(|_| Answer::Done)
-            };
-        }
-        match &ask.request {
-            PartyRequest::SetPresence(request) => done!(request),
-            PartyRequest::SetNickname(request) => done!(request),
-            PartyRequest::UpdateProfile(request) => done!(request),
-            PartyRequest::CreateChannel(request) => engine
-                .request(session, request.clone())
-                .await
-                .map(Answer::Channel),
-            PartyRequest::UpdateChannel(request) => done!(request),
-            PartyRequest::DeleteChannel(request) => done!(request),
-            PartyRequest::SetOverwrite(request) => done!(request),
-            PartyRequest::DeleteOverwrite(request) => done!(request),
-            PartyRequest::CreateRole(request) => engine
-                .request(session, request.clone())
-                .await
-                .map(Answer::Role),
-            PartyRequest::UpdateRole(request) => done!(request),
-            PartyRequest::DeleteRole(request) => done!(request),
-            PartyRequest::RevokeRole(request) => done!(request),
-            PartyRequest::AssignRole(request) => done!(request),
-            PartyRequest::ReorderRoles(request) => done!(request),
-            PartyRequest::ReorderChannels(request) => done!(request),
-            PartyRequest::KickMember(request) => done!(request),
-            PartyRequest::BanMember(request) => done!(request),
-            PartyRequest::UnbanMember(request) => done!(request),
-            PartyRequest::ServerMute(request) => done!(request),
-            PartyRequest::UpdateServerSettings(request) => engine
-                .request(session, (**request).clone())
-                .await
-                .map(|_| Answer::Done),
-            PartyRequest::CreateJoinCode(request) => engine
-                .request(session, request.clone())
-                .await
-                .map(Answer::JoinCode),
-            PartyRequest::RevokeJoinCode(request) => done!(request),
-            PartyRequest::FetchServerStats(request) => {
-                engine.request(session, *request).await.map(Answer::Stats)
-            }
         }
     }
 

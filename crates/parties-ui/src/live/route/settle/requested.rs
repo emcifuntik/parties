@@ -3,8 +3,10 @@
 use parties_core::RequestError;
 use parties_proto::v2::ChannelKind;
 
+use super::super::admin::move_refused;
 use super::{edited_role, first_page, new_code};
 use crate::live::effect::{Answer, Effect, PageKind, Then};
+use crate::live::project::rooms_of;
 use crate::live::source::Sources;
 use crate::live::text;
 use crate::live::view::{Saving, ViewState};
@@ -21,6 +23,9 @@ pub(super) fn requested(
     result: Result<Answer, RequestError>,
     now_ms: i64,
 ) -> Vec<Effect> {
+    if let Then::Moved(user) = then {
+        view.moving.answered(party, user, result.is_ok(), now_ms);
+    }
     if view.front == Some(party) {
         save_ended(view, &then, result.is_ok());
     }
@@ -39,7 +44,15 @@ pub(super) fn requested(
             Vec::new()
         }
         Err(error) => {
-            view.failed(text::refused(failed, &error), now_ms);
+            let said = match then {
+                Then::Moved(user) => {
+                    let session = sources.session_of(party);
+                    let rooms = session.map(|session| rooms_of(&session.data, user));
+                    move_refused(failed, &error, rooms.is_some_and(|rooms| !rooms.is_empty()))
+                }
+                _ => text::refused(failed, &error),
+            };
+            view.failed(said, now_ms);
             Vec::new()
         }
     }
