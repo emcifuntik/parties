@@ -31,6 +31,7 @@ use parties_phone::links::Links;
 use parties_phone::zone::Zone;
 use parties_store::{KEYSTORE_SERVICE, KeystoreError, OsKeystore};
 use parties_ui::ShellModel;
+use parties_ui::live::video::CardOpener;
 use parties_ui::window::{self, Form, StartOptions};
 
 use self::curtain::Curtain;
@@ -135,6 +136,8 @@ fn start() -> Result<(ShellModel, StartOptions), Problem> {
         files: Some(Arc::new(files)),
         links: Arc::clone(&links),
         zone: Some(Arc::clone(&zone)),
+        // Streams are shown from memory.
+        card: CardOpener::default(),
     };
     let client = Client::start(
         APPLICATION,

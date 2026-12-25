@@ -69,8 +69,10 @@
 //! - `backends::openh264`, around OpenH264's table of function pointers;
 //! - `backends::video_toolbox::{decoder, encoder}`, calls into VideoToolbox,
 //!   CoreMedia and CoreVideo (macOS and iOS);
-//! - `backends::media_codec::codec`, which says that a codec of Android may
-//!   move to another thread; the calls are behind the crate `ndk`;
+//! - `backends::media_codec::{codec, image_reader}`, which say that a codec
+//!   of Android and the images it renders into may move to another thread, and
+//!   wait for the fence of an image; the other calls are behind the crate
+//!   `ndk`;
 //! - `backends::d3d11` (the staging texture of OpenH264's texture input, and
 //!   the texture creation, copies and device checks of the vendor
 //!   encoders, and the device of the AMF and Media Foundation decoders),
@@ -95,7 +97,7 @@
 //! | `video_rate_control.rs` | The rate control of a stream: the size of its buffer, the floor, the saturation |
 //! | `selection.rs`, `registry.rs` | The order of the backends and the fallbacks. Also what the built-in and software registries hold, and the fallback after a device loss |
 //! | `bitstream_annexb.rs`, `bitstream_obu.rs` | The bitstream helpers |
-//! | `media_codec_flight.rs`, `media_codec_policies.rs`, `media_codec_selection.rs` | What the MediaCodec backend decides without a phone: how long a call waits, where the samples are, which decoder is made and in which order |
+//! | `media_codec_flight.rs`, `media_codec_images.rs`, `media_codec_policies.rs`, `media_codec_selection.rs` | What the MediaCodec backend decides without a phone: how long a call waits, how many images are out, where the samples are, which decoder is made and in which order |
 //! | `media_codec.rs` | The MediaCodec decoder itself (Android; ignored: it needs the codecs of a phone or an emulator) |
 //! | `backend_policies.rs` | The policy functions of the AMF, Media Foundation and VideoToolbox backends |
 //! | `types.rs` | Codec numbers against the wire schema, frames, configuration, errors |
@@ -156,6 +158,11 @@
 //!             config.hardware = HardwareDecode::Disabled;
 //!             decoder = registry.create_decoder(&config).expect("an AV1 decoder").instance;
 //!         }
+//!         // The pictures cannot stay where the window draws them.
+//!         DecodeRecovery::RecreateInMemory => {
+//!             config.card = None;
+//!             decoder = registry.create_decoder(&config).expect("an AV1 decoder").instance;
+//!         }
 //!     },
 //! }
 //! ```
@@ -186,8 +193,8 @@ pub use error::{
     BackendFailure, ConfigError, CreateError, DecodeError, DecodeRecovery, EncodeError,
 };
 pub use frame::{
-    D3d11Texture, EncodedFrame, FrameError, GpuFrame, I420Frame, NativeHandle, Nv12Frame, Nv12Pool,
-    PixelBuffer, PixelFormat, Surface, SurfaceKind, SurfaceLayout,
+    D3d11Texture, EncodedFrame, FrameError, GpuFrame, HardwareBuffer, I420Frame, NativeHandle,
+    Nv12Frame, Nv12Pool, PixelBuffer, PixelFormat, Surface, SurfaceKind, SurfaceLayout,
 };
 pub use rate_control::{StreamRateControl, make_stream_cbr_rate_control};
 pub use registry::{

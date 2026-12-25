@@ -1,4 +1,5 @@
-//! One codec of the system that runs, in byte buffer mode.
+//! One codec of the system that runs: its pictures are in buffers that are
+//! read, or are rendered into a surface.
 //!
 //! The codec tells by itself, on a thread of its own, when a buffer is ready
 //! and when it failed, and the decoder waits for that. The other way, asking
@@ -14,6 +15,7 @@ use std::time::Instant;
 use ndk::media::media_codec::{AsyncNotifyCallback, BufferInfo, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
 use ndk::media_error::MediaError;
+use ndk::native_window::NativeWindow;
 
 use super::picture_layout::{Crop, OutputFormat};
 use super::{HardwareDecoder, color_format_to_ask_for, largest_unit, mime_type};
@@ -47,7 +49,7 @@ impl Failure {
         }
     }
 
-    fn of(operation: &'static str) -> impl FnOnce(MediaError) -> Self {
+    pub(super) fn of(operation: &'static str) -> impl FnOnce(MediaError) -> Self {
         move |error| Self {
             operation,
             status: error.into(),
@@ -60,6 +62,11 @@ impl Failure {
             operation: self.operation,
             code: self.status.into(),
         }
+    }
+
+    /// A failure on the way to the image. A codec the system took back shows here too, and ends in memory as well.
+    pub(super) fn of_images(self) -> DecodeError {
+        DecodeError::NotOnTheCard(self.backend())
     }
 }
 
@@ -220,16 +227,23 @@ fn output_format(format: &MediaFormat) -> OutputFormat {
 }
 
 /// What `decoder` is asked for. The stream itself describes what it is: the
-/// keyframes carry their parameter sets.
-fn input_format(decoder: &HardwareDecoder, (width, height): (u32, u32)) -> MediaFormat {
+/// keyframes carry their parameter sets. A layout is named only for pictures
+/// that are read: that of a surface is the codec's own.
+fn input_format(
+    decoder: &HardwareDecoder,
+    (width, height): (u32, u32),
+    is_read: bool,
+) -> MediaFormat {
     let side = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
     let mut format = MediaFormat::new();
     format.set_str("mime", mime_type(decoder.codec));
     format.set_i32("width", side(width));
     format.set_i32("height", side(height));
     format.set_i32("max-input-size", largest_unit(width, height));
-    let color_format = color_format_to_ask_for(&decoder.color_formats);
-    format.set_i32("color-format", color_format);
+    if is_read {
+        let color_format = color_format_to_ask_for(&decoder.color_formats);
+        format.set_i32("color-format", color_format);
+    }
     format.set_i32("priority", REAL_TIME);
     if decoder.low_latency {
         format.set_i32("low-latency", 1);
@@ -253,8 +267,13 @@ unsafe impl Send for RunningCodec {}
 
 impl RunningCodec {
     /// Makes the codec of `decoder` for pictures of about `size` and starts
-    /// it.
-    pub(super) fn start(decoder: &HardwareDecoder, size: (u32, u32)) -> Result<Self, CreateError> {
+    /// it. With a `surface` its pictures are rendered ([`Self::render`]),
+    /// without one they are read ([`Self::read`]).
+    pub(super) fn start(
+        decoder: &HardwareDecoder,
+        size: (u32, u32),
+        surface: Option<&NativeWindow>,
+    ) -> Result<Self, CreateError> {
         let mut codec =
             MediaCodec::from_codec_name(&decoder.name).ok_or(CreateError::Unavailable {
                 backend: BACKEND,
@@ -264,9 +283,9 @@ impl RunningCodec {
         codec
             .set_async_notify_callback(Some(mailbox.callbacks()))
             .map_err(Failure::of("AMediaCodec_setAsyncNotifyCallback"))?;
-        let format = input_format(decoder, size);
+        let format = input_format(decoder, size, surface.is_none());
         codec
-            .configure(&format, None, MediaCodecDirection::Decoder)
+            .configure(&format, surface, MediaCodecDirection::Decoder)
             .map_err(Failure::of("AMediaCodec_configure"))?;
         codec.start().map_err(Failure::of("AMediaCodec_start"))?;
         Ok(Self { codec, mailbox })
@@ -341,7 +360,15 @@ impl RunningCodec {
         result
     }
 
-    /// Gives a buffer back unread.
+    /// Renders `output` into the surface, as a picture of the time
+    /// `time_ns`.
+    pub(super) fn render(&self, output: OutputBuffer, time_ns: i64) -> Result<(), Failure> {
+        self.codec
+            .release_output_buffer_at_time_by_index(output.index, time_ns)
+            .map_err(Failure::of("AMediaCodec_releaseOutputBufferAtTime"))
+    }
+
+    /// Gives a buffer back unread, and unrendered.
     pub(super) fn give_back(&self, output: OutputBuffer) -> Result<(), Failure> {
         self.codec
             .release_output_buffer_by_index(output.index, false)

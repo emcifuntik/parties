@@ -178,7 +178,7 @@ edge turns the page. The buttons and the arrow keys do the same as the finger. N
   within two seconds is given up, and the page goes back to the picture of the state.
 - **As built** a tap on "previous" or "next" while a thrown page still glides only stops the pages: that is how the toolkit's lists take a finger.
 - **As built** the list the pages are in is replaced by a new one, at the same place, where the next swipe would not begin at the picture that is
-  seen (`Begins` in `strip.rs`). lurq 0.85.0 keeps the page a list glided to when a finger stopped it, in pixels, until a finger scrolls again, and
+  seen (`Begins` in `strip.rs`). lurq (0.85.0 and 0.87.0) keeps the page a list glided to when a finger stopped it, in pixels, until a finger scrolls again, and
   the next gesture begins there. It does not tell of the stop, so three things after a glide count: the pages come to rest on another page than they
   first glided to, a turn of the phone or a removal lays them out anew, or a key or a button sends them to another page. All elements in a new list
   are new. So it waits while a finger is on the viewer, whose pinch or pan would end, and the full picture does not fade in once more. A swipe and a

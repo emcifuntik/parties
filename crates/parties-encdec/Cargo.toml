@@ -113,15 +113,22 @@ objc2-core-video = { version = "0.3", default-features = false, features = ["std
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTBase", "VTCompressionProperties", "VTCompressionSession", "VTDecompressionSession", "VTErrors", "VTSession", "objc2-core-media", "objc2-core-video"] }
 
 # MediaCodec (`src/backends/media_codec`). What a codec tells by itself, which
-# is how it is driven, came with API level 28. (MIT OR Apache-2.0)
+# is how it is driven, came with API level 28. (MIT OR Apache-2.0) `libc`
+# waits for the fence of an image it rendered.
 [target.'cfg(target_os = "android")'.dependencies]
 ndk = { version = "0.9", default-features = false, features = ["media", "api-level-28"] }
+libc = { version = "0.2", default-features = false }
 
 [dev-dependencies]
 # Generates the AV1 bitstreams of the decoder tests in code (BSD-2-Clause):
 # no test clip is stored in the repository. Without its assembly, binaries
 # and threading it builds with cargo alone.
 rav1e = { version = "0.8", default-features = false }
+
+# The tests of the MediaCodec decoder read its hardware buffers back, which
+# came with API level 29.
+[target.'cfg(target_os = "android")'.dev-dependencies]
+ndk = { version = "0.9", default-features = false, features = ["media", "api-level-29"] }
 
 # The GPU tests of the Windows backends (ignored by default) make their own
 # Direct3D devices and textures: the same crate and version as above, with

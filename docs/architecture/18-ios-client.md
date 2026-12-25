@@ -27,7 +27,10 @@ does is a `Command`.
 | `parties-desktop` | The composition (engine, database, feed of the window) is in the desktop application and cannot be used by a phone (seen). The rules for cues, notifications and links from outside are in `parties-shell` since 2026-12-24, for every client, and the composition of a phone is in `parties-phone` (section 2), which `parties-ios` uses; nothing of either ran on iOS yet |
 | C code | libopus through CMake, SQLite, OpenH264, `ring`. All of it builds with Xcode's SDK (tried) |
 
-### lurq 0.85.0
+### lurq
+
+In use is 0.87.0, since 2026-12-25. The table was made with 0.85.0, and what was tried was tried with that. The files for iOS
+(`app/winit_shell/ios.rs`, `ios_text.rs`) and the clipboard outside Android are the same in 0.87.0 (compared).
 
 | Need | State (seen in its source; what was tried says so) |
 |---|---|
@@ -39,7 +42,7 @@ does is a `Command`.
 | A phone on a desktop | `App::emulate` gives a window the size and safe area of a phone, and the mouse as fingers: the phone layout can be built and tested on Windows |
 | Copying a text | `copy_to_clipboard` goes through `arboard`, which has no iOS and takes it for a Linux with X11. It is expected to compile and to fail when used. Copy and paste inside text inputs use the system's own pasteboard, and so does our clipboard (section 2) |
 | Screen readers | Nothing for VoiceOver was found. The macOS part names `NSAccessibility`, the iOS part does not |
-| Building | The renderer's texture is not `Send`, which stopped the build on macOS; the same line is under `target_os = "ios"`. `packaging/macos/patch-lurq.sh` mends both. `wgpu-hal` 31.0.1 ends the program in the simulator unless one line of it is changed (tried); `packaging/macos/patch-wgpu-hal.sh` changes it, for the simulator alone |
+| Building | The renderer's texture is not `Send`, which stopped the build on macOS and iOS; lurq has that since 0.85.2, and 0.87.0 compiles for iOS as it is (tried 2026-12-25). `wgpu-hal` 31.0.1 ends the program in the simulator unless one line of it is changed (tried); `packaging/macos/patch-wgpu-hal.sh` changes it, for the simulator alone |
 | Systems | Its README supports "the latest release" of iOS only |
 
 ### The Mac

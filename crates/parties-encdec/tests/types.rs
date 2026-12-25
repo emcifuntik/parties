@@ -456,6 +456,10 @@ fn decode_errors_say_how_to_recover() {
     assert_eq!(lost.recovery(), DecodeRecovery::RecreateWithoutHardware);
     assert!(lost.is_device_lost());
 
+    let off_the_card = DecodeError::NotOnTheCard(failure);
+    assert_eq!(off_the_card.recovery(), DecodeRecovery::RecreateInMemory);
+    assert!(!off_the_card.is_device_lost());
+
     let others = [
         DecodeError::Corrupt(failure),
         DecodeError::UnsupportedFormat {

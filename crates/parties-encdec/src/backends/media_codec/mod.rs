@@ -4,9 +4,14 @@
 //! # What is here
 //!
 //! - `decoder` (Android): `MediaCodecDecoder` and its factory. Its pictures
-//!   come through memory.
+//!   stay in the hardware buffers the codec wrote them in when the window
+//!   draws them there ([`DecoderConfig::card`]), and are copied into memory
+//!   otherwise.
 //! - `codec` (Android): one codec of the system that runs, and what it tells
 //!   from its own thread.
+//! - `image_reader` (Android): the hardware buffers a codec renders into.
+//! - [`image_rules`]: how many of them are out, and where the picture is in
+//!   one.
 //! - [`flight`]: how long a call waits for a picture, and which picture
 //!   belongs to which access unit.
 //! - [`picture_layout`]: where the samples of a picture are in the buffer of
@@ -24,10 +29,15 @@ mod codec;
 #[cfg(target_os = "android")]
 mod decoder;
 pub mod flight;
+#[cfg(target_os = "android")]
+mod image_reader;
+pub mod image_rules;
 pub mod picture_layout;
 
 #[cfg(target_os = "android")]
 pub use self::decoder::{MediaCodecDecoder, MediaCodecDecoderFactory};
+#[cfg(target_os = "android")]
+pub use self::image_reader::DecodedImage;
 use self::picture_layout::color;
 use crate::bitstream::annexb::{append_annexb_nal, parameter_sets};
 use crate::bitstream::obu::{find_obu, obu_type, sequence_size};

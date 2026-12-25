@@ -50,6 +50,15 @@ pub const NV12_POOL_BUFFERS: usize = MAX_PENDING_FRAMES + 3;
 #[cfg(windows)]
 pub const CARD_TEXTURES: usize = 6;
 
+/// How many images a decoder of Android has whose pictures stay in the
+/// hardware buffers it wrote them in
+/// ([`HardwareBuffer`](crate::frame::HardwareBuffer)): the one that is
+/// handed out now, the one that waits in the pipeline to be shown, the one
+/// the window shows, and the two that frames of the window in flight still
+/// read. While all of them are out a picture is decoded and not handed out.
+/// The codec has the buffers it needs for itself beyond them.
+pub const HARDWARE_BUFFER_IMAGES: usize = 5;
+
 /// How many `(backend, codec)` pairs a selection can hold: every backend
 /// with every codec.
 pub const MAX_CANDIDATES: usize = crate::codec::Backend::COUNT * crate::codec::Codec::ALL.len();

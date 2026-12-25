@@ -185,6 +185,12 @@ pub enum DecodeError {
         /// The limit.
         max: usize,
     },
+    /// The decoder was told of a card that draws its pictures
+    /// ([`DecoderConfig::card`](crate::config::DecoderConfig::card)) and
+    /// cannot leave them there. One that is not told of it decodes the same
+    /// stream into memory: nothing is wrong with the backend.
+    #[error("the pictures cannot be left on the graphics card: {0}")]
+    NotOnTheCard(BackendFailure),
 }
 
 /// What the pipeline does after a [`DecodeError`].
@@ -198,6 +204,10 @@ pub enum DecodeRecovery {
     /// so that the vendor decoder that lost its device is not tried again,
     /// then ask the sender for a keyframe.
     RecreateWithoutHardware,
+    /// Drop the decoder, make a new one without
+    /// [`DecoderConfig::card`](crate::config::DecoderConfig::card), for the
+    /// rest of the stream, then ask the sender for a keyframe.
+    RecreateInMemory,
 }
 
 impl DecodeError {
@@ -206,6 +216,7 @@ impl DecodeError {
     pub const fn recovery(&self) -> DecodeRecovery {
         match self {
             Self::DeviceLost { .. } => DecodeRecovery::RecreateWithoutHardware,
+            Self::NotOnTheCard(_) => DecodeRecovery::RecreateInMemory,
             Self::Corrupt(_)
             | Self::UnsupportedFormat { .. }
             | Self::WrongCodec { .. }

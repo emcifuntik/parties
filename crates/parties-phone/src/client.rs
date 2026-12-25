@@ -12,6 +12,7 @@ use parties_core::{Engine, EngineError, PlatformServices};
 use parties_store::{DATABASE_FILE_NAME, Keystore, Store, StoreError};
 use parties_transport::handshake::client::ClientInfo;
 use parties_ui::ShellModel;
+use parties_ui::live::video::CardOpener;
 use parties_ui::live::{ChooseFiles, FileRequest, LiveCore, LiveError, LiveOptions};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, mpsc, watch};
@@ -119,6 +120,9 @@ pub struct Services {
     pub links: Arc<Links>,
     /// The time zone of the phone; the times are UTC without it.
     pub zone: Option<Arc<Zone>>,
+    /// Draws the pictures its decoders leave on the graphics card; the
+    /// default draws none, and streams are shown from memory.
+    pub card: CardOpener,
 }
 
 /// Tells the window's feed whether somebody sees the window, until it is
@@ -205,6 +209,7 @@ impl Client {
             files,
             links,
             zone,
+            card,
         } = services;
         if let Some(zone) = &zone {
             zone.install();
@@ -236,6 +241,7 @@ impl Client {
                 move |fills| screen.fill(fills)
             })),
             notifies: displays.notices.is_some(),
+            card,
             ..LiveOptions::default()
         };
         let (state, core) = runtime.block_on(async {

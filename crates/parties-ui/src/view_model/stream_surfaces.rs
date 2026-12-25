@@ -89,7 +89,7 @@ impl ShellModel {
     /// before: the frame that follows has to find them. May be called from
     /// any thread.
     ///
-    /// It is there for the window of a popped-out stream. lurq 0.85.0 draws
+    /// It is there for the window of a popped-out stream. lurq 0.87.0 draws
     /// its main window again for a new picture by itself, and a second
     /// window only when something of its tree changed. It can go when lurq
     /// draws both alike.

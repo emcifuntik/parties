@@ -16,6 +16,7 @@
     feature = "software-av1"
 ))]
 
+mod hardware_buffers;
 mod streams;
 
 use std::time::{Duration, Instant};
@@ -29,7 +30,7 @@ use parties_encdec::backends::media_codec::{
 use parties_encdec::limits::MAX_ENCODED_FRAME_BYTES;
 use parties_encdec::{
     Backend, Codec, CreateError, DecodeError, DecoderConfig, EncodedFrame, GpuFrame, I420Frame,
-    Registry, Surface, VideoDecoder,
+    Registry, Surface, SurfaceKind, VideoDecoder,
 };
 use streams::{assert_fields, av1, h264, h265_fields, software};
 
@@ -87,15 +88,20 @@ fn samples(picture: &GpuFrame) -> I420Frame {
     match &picture.surface {
         Surface::Nv12(planes) => planes.to_i420().expect("I420"),
         Surface::I420(planes) => planes.clone(),
-        other => panic!("a picture in memory is not {}", other.kind()),
+        Surface::HardwareBuffer(buffer) => hardware_buffers::read_back(picture, buffer),
+        other => panic!("a decoder of Android has no {}", other.kind()),
     }
 }
 
 /// Decodes `stream` with both and compares every picture that comes. A
 /// decoder may be a few units late, never wrong. What is late of
-/// [`BROKEN`] units is not of this stream.
+/// [`BROKEN`] units is not of this stream. Returns where the last picture was.
 #[track_caller]
-fn same_pictures(decoder: &mut MediaCodecDecoder, stream: &[EncodedFrame], what: &str) {
+fn same_pictures(
+    decoder: &mut MediaCodecDecoder,
+    stream: &[EncodedFrame],
+    what: &str,
+) -> Option<SurfaceKind> {
     let mut reference = software(stream[0].codec);
     let expected: Vec<GpuFrame> = stream
         .iter()
@@ -139,6 +145,7 @@ fn same_pictures(decoder: &mut MediaCodecDecoder, stream: &[EncodedFrame], what:
         stream.len(),
         rest.iter().max()
     );
+    layout
 }
 
 /// Gives `decoder` whole keyframes after broken units, until it says that it
@@ -220,7 +227,9 @@ fn a_layout_of_the_decoders_own_is_read_or_refused() {
     println!("the flexible layout: {first:?}");
     match first {
         Err(DecodeError::UnsupportedFormat { .. }) => {}
-        _ => same_pictures(&mut made(&decoder, 320, 180), &stream, "flexible"),
+        _ => {
+            same_pictures(&mut made(&decoder, 320, 180), &stream, "flexible");
+        }
     }
 }
 

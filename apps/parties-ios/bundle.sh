@@ -14,8 +14,7 @@
 # phone it is not signed: no phone takes it before somebody has signed it with
 # a profile of their own. Nothing here knows a team or an account.
 #
-# lurq 0.85.0 has to be mended before the build, or it does not compile:
-# packaging/macos/patch-lurq.sh. A start in the simulator needs one line of wgpu-hal changed before the build:
+# lurq needs nothing before the build since 0.87.0. A start in the simulator needs one line of wgpu-hal changed before the build:
 # packaging/macos/patch-wgpu-hal.sh.
 set -eu
 
