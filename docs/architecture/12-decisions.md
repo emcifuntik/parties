@@ -1033,6 +1033,7 @@ non-goals of [02](02-target-architecture.md) section 1.
 
 **Decided by the owner (2026-12-23):** until lurq has that support, the Android client is built on our fork of lurq, pinned to a
 commit. The other clients stay on the lurq of crates.io, so `apps/parties-android` is a workspace of its own.
+lurq 0.88.0 (2026-12-25) has all of it, and the client is built on that; the fork is not used any more.
 
 **Proposed, and not agreed yet:** voice, chat and watching streams in version one; Android 10 and later; an APK in the release before
 Google Play. Steps, reasons and questions are in [20](20-android-client.md).
@@ -1045,7 +1046,7 @@ Google Play. Steps, reasons and questions are in [20](20-android-client.md).
 ([spike 011](../spikes/011-android-voice.md)); the echo and headsets need a phone. A call goes on in the background there
 ([spike 012](../spikes/012-android-voice-in-the-background.md)). Streams are watched there through MediaCodec
 ([spike 015](../spikes/015-android-hardware-decoding.md)); speed and heat need a phone.
-**Costs:** lurq does not support Android, so its shell there is ours to write, and to keep until lurq has taken it.
+**Costs:** lurq did not support Android, so its shell there was ours to write; lurq has taken it, as experimental.
 
 ### D-46 — One font in every client, built in
 **Decided by the owner (2026-12-23):** Inter for titles and text in all clients, built into the program. Asked about

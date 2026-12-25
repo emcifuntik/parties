@@ -7,9 +7,8 @@ rust-version = "1.97"
 license = "MIT"
 publish = false
 
-# A workspace of its own, with its own lock file: the window needs a lurq that
-# draws the hardware buffers of Android's decoders, which is a fork until lurq
-# does so itself, and no other client is built on that fork
+# A workspace of its own, with its own lock file. It was made so for a fork of
+# lurq, which is no longer needed
 # (docs/architecture/20-android-client.md, section 4).
 [workspace]
 
@@ -67,7 +66,7 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 jni = "0.22"
 # How the window draws the buffers of the decoder. `parties-ui` chooses its
 # features.
-lurq = { version = "0.87", default-features = false }
+lurq = { version = "0.88", default-features = false }
 
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.
@@ -90,8 +89,5 @@ parties-transport = { path = "../../crates/parties-transport" }
 parties-server = { path = "../../crates/parties-server" }
 
 [patch.crates-io]
-# lurq 0.87.0 with what it has not taken yet: the frames of a video in hardware
-# buffers, and a page that appears whole after a video. Goes when lurq has both.
-lurq = { git = "https://github.com/emcifuntik/lurq", rev = "08298ca51ca6ebab616ce04bd4243d7612abbe65" }
 # As in the workspace.
 rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }

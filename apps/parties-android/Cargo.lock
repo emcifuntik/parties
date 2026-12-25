@@ -1776,8 +1776,9 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lurq"
-version = "0.87.0"
-source = "git+https://github.com/emcifuntik/lurq?rev=08298ca51ca6ebab616ce04bd4243d7612abbe65#08298ca51ca6ebab616ce04bd4243d7612abbe65"
+version = "0.88.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e476439febaa33fa1f9f351d75627f320e8e6480115488329e13c2b10aa99ac4"
 dependencies = [
  "android-activity",
  "arboard",
@@ -1822,7 +1823,8 @@ dependencies = [
 [[package]]
 name = "lurq_macros"
 version = "0.1.5"
-source = "git+https://github.com/emcifuntik/lurq?rev=08298ca51ca6ebab616ce04bd4243d7612abbe65#08298ca51ca6ebab616ce04bd4243d7612abbe65"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4958b69d52fd3595e57bc14a29adb8e71e3b2f802141d7c830d9d206f2a66587"
 dependencies = [
  "proc-macro2",
  "quote",

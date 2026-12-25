@@ -353,7 +353,7 @@ jobs:
       - name: Assembler
         if: matrix.arch == 'x86_64'
         run: brew install nasm
-      # lurq 0.87 can keep a core busy on macOS: the script says when.
+      # lurq 0.88 can keep a core busy on macOS: the script says when.
       - name: lurq on macOS
         run: sh packaging/macos/patch-lurq.sh
       - name: Client
