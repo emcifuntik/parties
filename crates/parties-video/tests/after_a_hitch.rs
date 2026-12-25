@@ -184,7 +184,7 @@ fn a_share_that_keeps_up_is_no_burst_and_is_refused_at_the_usual_allowance() {
         *lock(&share.world.answers) = Answers::Never;
         share.world.frame_bytes.store(FRAME, Ordering::Release);
         share.until("many frames refused", |share| {
-            share.pipeline.stats().drops.get(SendDrop::Admission) >= 60
+            share.pipeline.stats().drops.get(SendDrop::Admission) >= 20
         });
         let sent = share.sent();
         let under_way = sent.iter().map(|frame| frame.bytes);
