@@ -198,7 +198,7 @@ impl Component for Looking {
         let LookingProps { navigation, viewer } = ctx.props::<LookingProps>().clone();
         Self {
             parts: Parts::new(ctx),
-            pages: Pages::new(),
+            pages: Pages::new(ctx),
             steps: Steps::new(ctx, navigation.model(), &viewer),
             zooms: Zooms::default(),
             at_rest: AtRest::new(viewer.attachment),
@@ -243,11 +243,12 @@ impl Component for Looking {
             }
         }
         let all = self.parts.heard(all);
-        Stack::new()
+        let all = Stack::new()
             .size(FILL, FILL)
             // Before the parts hear of Tab.
             .on_key_down(self.keys(ctx, &view))
-            .child(all)
+            .child(all);
+        self.pages.heard(all)
     }
 }
 
@@ -329,6 +330,7 @@ impl Looking {
                 model: view.model.clone(),
                 viewer: Arc::clone(&view.viewer),
                 place: 0,
+                pages: self.pages.clone(),
                 window: view.window,
                 zooms: self.zooms.clone(),
                 at_rest: self.at_rest.clone(),

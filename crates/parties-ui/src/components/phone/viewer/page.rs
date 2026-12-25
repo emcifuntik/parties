@@ -13,7 +13,7 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{MouseEvent, SwipeDirection, SwipeEvent},
+        events::{MouseEvent, ScrollEvent, ScrollSource, SwipeDirection, SwipeEvent},
         window::{Haptic, WindowHandle},
     },
     components::{Stack, ZoomScroll, ZoomScrollProps},
@@ -22,7 +22,7 @@ use lurq::{
     ui::PictureFit,
 };
 
-use super::is_not_there;
+use super::{is_not_there, strip::Pages};
 use crate::{
     commands::Command,
     components::{
@@ -109,6 +109,8 @@ pub(super) struct PageProps {
     pub(super) viewer: Arc<PictureViewer>,
     /// Which of its pictures.
     pub(super) place: usize,
+    /// The list it is in.
+    pub(super) pages: Pages,
     pub(super) window: (f32, f32),
     pub(super) zooms: Zooms,
     pub(super) at_rest: AtRest,
@@ -128,7 +130,11 @@ pub(super) struct Page {
     /// The attachment that is drawn: another one takes its place when the
     /// pictures of the message change.
     drawn: Arc<Mutex<Option<u64>>>,
-    /// The small copy was drawn, over which the full picture fades in.
+    /// The list it was drawn in.
+    list: AtomicU64,
+    /// The small copy was drawn in this list, over which the full picture fades
+    /// in. In a list that came later the full one is there from the start: the
+    /// toolkit would let it come in once more with its new element.
     had_small: AtomicBool,
     _watching: VisibilityObserver,
 }
@@ -163,6 +169,7 @@ impl Component for Page {
         Self {
             root,
             drawn,
+            list: AtomicU64::new(props.pages.number()),
             had_small: AtomicBool::new(false),
             _watching: watching,
         }
@@ -179,7 +186,10 @@ impl Component for Page {
         let page = props.page();
         let attachment = page.map(|page| page.attachment);
         let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
-        if std::mem::replace(&mut *drawn, attachment) != attachment {
+        let is_another = std::mem::replace(&mut *drawn, attachment) != attachment;
+        let list = props.pages.number();
+        let is_new = self.list.swap(list, Ordering::Relaxed) != list;
+        if is_another || is_new {
             self.had_small.store(false, Ordering::Relaxed);
         }
         drop(drawn);
@@ -287,8 +297,14 @@ impl Page {
         ((width, height), zoom, density): ((f32, f32), f32, f32),
     ) -> Stack {
         let page = picture.page;
+        let pages = props.pages.clone();
         let place = Stack::new()
             .id(format!("phone-viewer-picture-{}", page.attachment))
+            .on_scroll(move |event: ScrollEvent| {
+                if event.source == ScrollSource::Finger {
+                    pages.scrolled();
+                }
+            })
             .size(width, height)
             .role(Role::Image)
             .called(&props.name(page))

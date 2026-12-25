@@ -2301,8 +2301,10 @@ Whenever nothing moves and no step is unanswered, the page in the window is
 the picture of the state. A step without an answer is given up after two
 seconds. The pages are a list of their own (`phone/viewer/strip.rs`) and not
 the toolkit's `Pager`, which loses a page it is given while a finger's throw
-still glides. What the two viewers share is in
-`components/picture_viewing.rs`.
+still glides. The toolkit also begins the next gesture where a list was going
+when a finger stopped it. Where that may be another page than the one that is
+seen, a new list takes the place of the old one.
+What the two viewers share is in `components/picture_viewing.rs`.
 
 The members of a party, the sheet of one, and the user's own pages
 (`phone/members.rs`, `phone/member.rs`, `phone/you/`) are in
