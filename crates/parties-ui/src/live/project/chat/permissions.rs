@@ -4,7 +4,7 @@
 use parties_perm::Permissions;
 
 use super::super::super::source::PartyData;
-use super::super::admin::resolve;
+use super::super::party_rules::resolve;
 use crate::msg;
 
 /// The user's effective permissions in a channel: the server's values

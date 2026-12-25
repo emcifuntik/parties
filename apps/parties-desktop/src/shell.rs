@@ -85,6 +85,7 @@ use crate::services::{
 };
 use crate::updates::{UpdateSetup, Updater};
 
+mod outside;
 mod place;
 mod ui_queue;
 mod updating;
@@ -982,6 +983,7 @@ impl Shell {
             notifier,
             cues,
             files,
+            browser,
             wakefulness,
             time_zone,
             window,
@@ -1042,14 +1044,8 @@ impl Shell {
             // The dialogs of the system for a passkey or a hardware key
             // belong to the main window.
             authenticator,
-            clipboard: Some({
-                let clipboard = Arc::clone(&inner.clipboard);
-                Arc::new(move |text: &str| {
-                    if let Err(error) = clipboard.set_text(text) {
-                        tracing::warn!(%error, "the clipboard did not take a text");
-                    }
-                })
-            }),
+            clipboard: Some(outside::copies(Arc::clone(&inner.clipboard))),
+            open_link: Some(outside::opens(browser)),
             observe: Some({
                 // Weak: the live core holds this closure, and the shell
                 // holds the live core.

@@ -62,6 +62,8 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
                 Err(_) => usage("--open people-<count> or people-<count>-music"),
             }
         }
+        // A chat whose messages hold links.
+        "links" => model.apply(fixtures::glass_links(&pictures())),
         // "strip-3-2", "strip-3-2-popped": a stream that is watched over a
         // strip of three streams and two people.
         strip if strip.starts_with("strip-") => {

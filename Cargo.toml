@@ -36,15 +36,43 @@ unimplemented = "warn"
 # `fuzz/Cargo.toml` says the same. Goes with the next release.
 [patch.crates-io]
 rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }
-# swash 0.2.10 as it is on crates.io, but for one place in
-# `src/scale/mod.rs`: the picture of an emoji made of coloured outlines (Segoe
+# swash 0.2.10 as it is on crates.io, but for two places. In
+# `src/scale/mod.rs` the picture of an emoji made of coloured outlines (Segoe
 # UI Emoji on Windows) lacked its lowest row of pixels, and at times its right
 # column. The same correction waits upstream (dfrg/swash, pull request 153).
-# Goes with the first release that has it.
+# In `src/text/compose.rs` a consonant of Hangul and an old vowel, or a syllable
+# and a vowel, joined to a character that is none: undefined behaviour that our
+# copy of cosmic-text would run on any text. Not reported upstream yet;
+# `crates/parties-ui/tests/composing.rs` holds the copy to the rules of Unicode.
+# Goes with the first release that has both.
 # While the copy is here, look at the advisories for swash by hand: cargo-deny
 # compares them, as far as we know, only with crates of the registry, so one
 # for swash 0.2.10 may no longer be reported.
 swash = { path = "vendor/swash" }
+# cosmic-text 0.19.0 as it is on crates.io, but for the places marked
+# "Changed by Parties". lurq lays out every text with it, and a text alone
+# could end the program: a paragraph separator (U+2029, U+0085, U+001C to
+# U+001E) between a right-to-left and a left-to-right part, and a row that is
+# all at the deepest level of embedding (`src/shape.rs`). A line now has a
+# space in the place of such a separator (`src/buffer_line.rs`), and rich text
+# is cut into lines where plain text is (`src/buffer.rs`).
+# A text alone could also freeze the program. Every font of the system shaped
+# each run of characters that none of them has: a font is now asked only for
+# what it may have, by its character map and by what harfrust draws without a
+# glyph of its own, and none for what no font has (`src/font/coverage.rs`,
+# `src/font/fallback/mod.rs`; for this the copy needs its feature `swash`,
+# which lurq turns on). Putting the glyphs of a fallback font in their place
+# took the square of the length of the run; it is one pass now. And each glyph
+# of an endless cluster (a letter with thousands of accents) stood for all of
+# it, which lurq goes through for each glyph: those of a cluster of more than 32
+# characters now share them, and a chain of the vowel AM of Thai or Lao is no
+# such cluster any more (`src/shape.rs`). What is drawn stays the same but for
+# what docs/architecture/08-client-design.md lists. A damaged font that names a
+# glyph beyond the last there can be no longer ends the program (`src/shape.rs`).
+# The tests in `crates/parties-ui/tests/hostile_texts.rs` and
+# `hostile_pages.rs` hold it to all that, and the copy goes with the first
+# cosmic-text that passes them. Look at its advisories by hand, as for swash.
+cosmic-text = { path = "vendor/cosmic-text" }
 
 # The build the end-to-end runner drives (`apps/parties-e2e`): optimised, so
 # that the window presents frames at the rate a user sees and a recorded

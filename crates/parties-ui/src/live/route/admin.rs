@@ -19,8 +19,11 @@ use crate::model::{
 use crate::msg;
 
 mod save_role;
+mod voice;
 
 use self::save_role::save_role;
+pub use self::voice::moves_upkeep;
+pub(super) use self::voice::{move_member, move_refused};
 
 /// The name to show for an id: the party's, or that of a page the user loaded.
 pub(super) fn name_of(view: &ViewState, data: &PartyData, party: u64, user: u64) -> String {
@@ -325,7 +328,7 @@ pub(super) fn route(
     view: &mut ViewState,
     sources: &Sources,
     command: AdminCommand,
-    _now_ms: i64,
+    now_ms: i64,
 ) -> Vec<Effect> {
     let Some((party, session)) = front(view, sources) else {
         return Vec::new();
@@ -516,22 +519,10 @@ pub(super) fn route(
             Vec::new()
         }
         AdminCommand::SetServerMute(user, on) => {
-            view.admin.member_menu = None;
-            let name = name_of(view, data, party, user.0);
-            vec![ask(
-                party,
-                session,
-                PartyRequest::ServerMute(v2::ServerMute {
-                    user_id: user.0,
-                    muted: on,
-                }),
-                if on {
-                    msg::failed_mute_member(&name)
-                } else {
-                    msg::failed_unmute_member(&name)
-                },
-                Then::Nothing,
-            )]
+            voice::server_mute(view, (party, session), user.0, on)
+        }
+        AdminCommand::MoveMember { user, room } => {
+            voice::move_member(view, sources, (user.0, room.0), now_ms)
         }
         AdminCommand::KickMember(user) => {
             ask_remove(view, data, party, user.0, false);

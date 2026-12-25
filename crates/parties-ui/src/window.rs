@@ -53,6 +53,10 @@ pub use self::{
     renderer::{FAILURE_FORGOTTEN, FailedFrames, MAX_FAILED_FRAMES, Renderer},
 };
 pub use crate::components::pop_out::{HoldShape, NativeWindow};
+/// Opens an address in the browser of the system, for a shell that has no
+/// way of its own. What is opened is checked before it comes here
+/// ([`parties_proto::links::is_link`]).
+pub use lurq::app::open_url::open_url;
 
 use self::card::CardOfReports;
 use self::gpu_memory::GpuMemoryProbe;

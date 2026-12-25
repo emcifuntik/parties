@@ -33,7 +33,7 @@
 
 use std::collections::BTreeSet;
 
-use parties_perm::{ChannelId, Permissions, Timestamp, UserId};
+use parties_perm::{ChannelId, Permissions, Timestamp, UserId, check_enter};
 use parties_proto::ids::{JoinCodeId, SessionId};
 use parties_proto::limits::{MAX_PICTURE_LEN, MAX_TIMEOUT};
 use parties_proto::v2::{self, StatusCode, response::Payload};
@@ -816,7 +816,6 @@ impl World {
         let user = UserId(request.user_id);
         let destination = ChannelId(request.channel_id);
         self.moderated(user)?;
-        let needed = Permissions::VIEW_CHANNEL | Permissions::CONNECT;
         let channel = self
             .d
             .channels
@@ -832,14 +831,14 @@ impl World {
         if channel.kind != ChannelKind::Voice {
             return Err(Reject::invalid("channel_id: not a voice channel"));
         }
-        parties_perm::require(actor, needed)?;
+        check_enter(actor)?;
         // Everyone in a voice channel may be there: the member is not
         // moved to where their own permissions would take them out again.
         let target = self
             .perm(user)
             .ok_or_else(Reject::not_found)?
             .in_channel(channel, self.now);
-        if !target.contains(needed) {
+        if check_enter(target).is_err() {
             return Err(Reject::precondition(
                 "the member may not be in that voice channel",
             ));

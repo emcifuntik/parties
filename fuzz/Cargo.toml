@@ -289,6 +289,14 @@ bench = false
 required-features = ["client"]
 
 [[bin]]
+name = "message_links"
+path = "fuzz_targets/message_links.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
 name = "chat_search"
 path = "fuzz_targets/chat_search.rs"
 test = false
@@ -320,3 +328,4 @@ bench = false
 [patch.crates-io]
 rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }
 swash = { path = "../vendor/swash" }
+cosmic-text = { path = "../vendor/cosmic-text" }

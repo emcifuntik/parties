@@ -54,6 +54,11 @@ pub enum Command {
     TogglePin(MessageId),
     /// Copy the text of a message.
     CopyMessage(MessageId),
+    /// Open an address in the browser of the system. It is taken only if it
+    /// is one link and nothing else ([`parties_proto::links::is_link`]).
+    OpenLink(String),
+    /// Copy the address of a link.
+    CopyLink(String),
     /// Ask before a message is deleted for everyone.
     AskDeleteMessage(MessageId),
     /// Send a message again that the party did not take.
@@ -502,6 +507,8 @@ pub enum AdminCommand {
     ChangeMemberNickname(UserId),
     /// Mute a member for everyone, or lift that.
     SetServerMute(UserId, bool),
+    /// Take a member of the party to another voice room.
+    MoveMember { user: UserId, room: RoomId },
     /// Ask before a member is removed from the party. They may join again.
     KickMember(UserId),
     /// Ask before a member is removed and their key kept out.

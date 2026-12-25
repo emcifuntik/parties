@@ -114,6 +114,7 @@ encoding gives its input back; memory is bounded by the length of the input
 | Sounds from a file | File | `wav` |
 | Sealed picture cache, keystore entries | File | `client_files` |
 | What a second start hands to the first, command lines from links | Local program | `handover` |
+| Addresses in the text of a message, and what the browser may be given | Peer | `message_links` |
 | Words of a search: every text a member can send is one, and none takes seconds in a small database | Peer | `chat_search` |
 | The manifest of an update, unsigned and behind a good signature; the list of features; the package an installer carries, and the channel that a client, an installer and a disk image say they were made for | Download, and what the release command signs | `update_manifest`, `update_features`, `update_package` |
 | `server.toml` with the environment, files and values of `partiesctl`, metrics requests | Operator | `server_config`, `operator_files`, `operator_values`, `metrics_request` |
@@ -122,6 +123,7 @@ Not covered, and why:
 
 | Input | Reason |
 |---|---|
+| Texts on their way to the screen: directions, graphemes, line breaks, fonts | It takes the interface and the fonts of the machine. Random texts go through it in the tests of the interface instead (`crates/parties-ui/tests/hostile_texts.rs`), and pages of the slowest kinds are timed (`hostile_pages.rs`). What joins and parts characters for it is tried with all of them (`composing.rs`) |
 | Hardware decoders (NVDEC, AMF, Media Foundation, VideoToolbox) | Code of the driver; a crash there can take the display of the machine with it. For a test machine with nothing else to do |
 | QUIC, TLS, certificates | `quinn`, `rustls` and `ring`, which are fuzzed by their projects. `parties-load beyond` sends noise at the port |
 | The databases | SQLite, files of our own directory; who can write there can do more |

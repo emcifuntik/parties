@@ -868,8 +868,6 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb",
@@ -2650,6 +2648,7 @@ dependencies = [
  "paste",
  "png 0.18.1",
  "pollster",
+ "pulldown-cmark",
  "raw-window-handle",
  "rmcp",
  "serde_json",
@@ -2662,6 +2661,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-bidi",
+ "unicode-linebreak",
  "unicode-script",
  "unicode-segmentation",
  "usvg",
@@ -4162,6 +4162,7 @@ dependencies = [
  "swash",
  "tokio",
  "tracing",
+ "unicode-segmentation",
  "wgpu",
  "winit",
 ]
@@ -4651,6 +4652,17 @@ dependencies = [
  "miette",
  "prost-types",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]
@@ -6648,6 +6660,12 @@ checksum = "dce1bf08044d4b7a94028c93786f8566047edc11110595914de93362559bc658"
 dependencies = [
  "tinystr",
 ]
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-bidi"

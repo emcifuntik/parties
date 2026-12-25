@@ -22,6 +22,7 @@ use crate::model::{
     AppSwitch, ChannelId, ListField, SettingsPage, ShareKind, StreamSource, ToastKind, UserId,
 };
 
+mod left_room;
 mod stills;
 
 /// The window on the party with the id 1.
@@ -837,63 +838,6 @@ fn the_voice_controls_act_on_the_party_that_has_the_microphone() {
             ..
         }]
     ));
-}
-
-#[test]
-fn a_leave_the_user_did_not_make_here_says_who_made_it() {
-    // In the Lobby now, after a move.
-    let sources = room(Vec::new(), Vec::new());
-    let left = |cause, to, shares: &[VideoKind]| {
-        let mut view = on_party();
-        settle(
-            &mut view,
-            &sources,
-            Outcome::LeftRoom {
-                session: SESSION,
-                room: "Stage".to_owned(),
-                to,
-                cause,
-                shares: shares.to_vec(),
-            },
-            NOW,
-        );
-        assert!(view.toasts.len() <= 1);
-        view.toasts
-            .first()
-            .map(|entry| {
-                assert_eq!(entry.toast.kind, ToastKind::Failed);
-                entry.toast.text.clone()
-            })
-            .unwrap_or_default()
-    };
-    assert_eq!(
-        left(LeaveCause::Moved, Some(LOBBY), &[VideoKind::Screen]),
-        "You were moved to Lobby. Your screen share ended."
-    );
-    assert_eq!(
-        left(LeaveCause::Moved, Some(999), &[]),
-        "You were moved to another room."
-    );
-    assert_eq!(
-        left(LeaveCause::Removed, None, &[]),
-        "You were taken out of Stage."
-    );
-    assert_eq!(
-        left(
-            LeaveCause::Deleted,
-            None,
-            &[VideoKind::Screen, VideoKind::Camera]
-        ),
-        "Stage was deleted. Your screen share ended. Your camera was turned off."
-    );
-    assert_eq!(
-        left(LeaveCause::OtherParty, None, &[VideoKind::Camera]),
-        "Your camera was turned off. You joined a room in another party."
-    );
-    // The user's own leave is no news, and neither is a room of another
-    // party that ended nothing.
-    assert_eq!(left(LeaveCause::User, None, &[VideoKind::Screen]), "");
-    assert_eq!(left(LeaveCause::OtherParty, None, &[]), "");
 }
 
 // --- Watching ---

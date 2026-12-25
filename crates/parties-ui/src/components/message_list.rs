@@ -22,6 +22,7 @@ use super::{
     chat_scroll::ChatScroll,
     control::{Grouped, HasMenu, InGrid, Said, control, grid, grid_row, readable},
     icon::{Icon, icon},
+    message_text::{link_rows, message_text},
     surface::{FILL, glass, scrollbar, surfaced},
 };
 use crate::{
@@ -34,7 +35,7 @@ use crate::{
     theme::{
         Animated, Enter, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::{excerpt, fixed, paragraph, text},
+        typography::{excerpt, fixed, text},
     },
     view_model::ShellModel,
 };
@@ -256,14 +257,11 @@ fn message(
     // A message that is only its files has no row for a text, and no gap
     // for one: its first file stands where the text would.
     let worded = !entry.text.trim().is_empty() || entry.attachments.is_empty();
+    let mut linked = false;
     if worded {
-        body = body.child(
-            paragraph(TextRole::Body, tokens.text_body, &entry.text)
-                .id(format!("message-text-{}", entry.id.0))
-                .selectable(true)
-                .selection_color(tokens.accent_line)
-                .width(FILL),
-        );
+        let (said, links) = message_text(tokens, model, entry);
+        body = body.child(said);
+        linked = links;
     }
     for (place, attachment) in entry.attachments.iter().enumerate() {
         let gap = if worded || place > 0 { FILE_GAP } else { 0.0 };
@@ -377,7 +375,11 @@ fn message(
         .key(format!("message-line-{}", entry.id.0))
         .width(FILL)
         .overflow_visible();
-    let line = if place > 0 { grid_row(line) } else { line };
+    let line = if place > 0 || linked {
+        grid_row(line)
+    } else {
+        line
+    };
     line.child(block.child(content.child(row)))
 }
 
@@ -496,6 +498,7 @@ pub(crate) fn message_menu(
             false,
         ));
     let mut height = MENU_PADDING * 2.0 + MENU_ROW * 5.0;
+    rows = link_rows(tokens, model, id, (rows, &mut height));
     if entry.mine {
         rows = rows.child(menu_row(
             tokens,
