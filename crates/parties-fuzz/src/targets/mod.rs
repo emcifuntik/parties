@@ -7,11 +7,13 @@ pub mod client;
 pub mod identity;
 pub mod media;
 pub mod operator;
+pub mod texts;
 pub mod wire;
 
 /// Every harness of this build.
 pub const ALL: &[&[Target]] = &[
     wire::TARGETS,
+    texts::TARGETS,
     identity::TARGETS,
     media::TARGETS,
     operator::TARGETS,

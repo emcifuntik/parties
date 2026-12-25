@@ -110,7 +110,7 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
                 // The live picture of a stream is not state: it is a
                 // surface of the view model. This is the still its owner
                 // sends for those who do not watch, once the engine has
-                // fetched it for the tile.
+                // it: fetched for the tile, or made of a share of ours.
                 preview: still.map(|still| still.picture.clone()),
                 preview_before: still.and_then(|still| still.before.clone()),
             });

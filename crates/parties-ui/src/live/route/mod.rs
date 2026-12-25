@@ -16,14 +16,19 @@ mod appearance;
 mod attach;
 mod chat;
 mod devices;
+mod history;
 mod lookup;
 mod names;
+mod pages;
 mod picks;
 mod pictures;
+mod profile;
+mod reading;
 mod rooms;
 mod settle;
 mod share_behind;
 mod signed_in;
+mod stills;
 mod updates;
 mod video;
 
@@ -32,21 +37,24 @@ use parties_proto::v2::{self, ChannelKind};
 use parties_store::Settings;
 use parties_store::settings as stored;
 
-pub use self::chat::{chat_changed, chat_upkeep, in_view, kept_mentions, wanted_chat, written};
+pub use self::chat::{chat_changed, kept_mentions, wanted_chat, written};
 pub use self::devices::{
     camera_preview_changed, chosen_camera, devices_upkeep, follow_preview, video_page_in_view,
 };
+pub use self::history::note_place;
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 use self::names::{ask_own_name, set_nickname};
+pub use self::pages::{capture_upkeep, pages_upkeep};
 pub use self::pictures::{full_news, wanted_full, wanted_previews};
+pub use self::reading::{chat_upkeep, in_view};
 pub use self::settle::{sessions_changed, settle};
+pub use self::stills::wanted_stills;
 pub use self::updates::{updates_told, updates_upkeep};
 pub(super) use self::video::camera_on_show;
 pub(super) use self::video::heard;
 pub use self::video::{
     DiagnosticsWish, StreamWish, camera_wish, diagnostics_in_view, full_screen, shown_streams,
-    stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stills, wanted_stream,
-    watch_steps,
+    stats_in_view, stream_on_show, stream_upkeep, stream_wish, wanted_stream, watch_steps,
 };
 use super::effect::{Ask, Effect, JoinTarget, Page, PartyRequest, Then};
 use super::lists;
@@ -60,10 +68,11 @@ use super::view::{Owned, ViewState};
 use crate::commands::Command;
 use crate::model::{
     AdminChannel, CenterView, ChannelId, CodecChoice, Confirm, ConfirmAction, CreateChannel,
-    CreateIdentity, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer, KeyDialog, KeyHome,
-    KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Onboarding, PHRASE_WORDS,
-    PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel, RestoreIdentity,
-    RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View, VoiceBlockMenu,
+    CreateIdentity, Direction, HotkeyClash, InputMode, JoinDialog, JoinHolds, JoinServer,
+    KeyDialog, KeyHome, KeyKind, KeyStorage, KeyTask, KeyWait, ListField, NewJoinCode, Onboarding,
+    PHRASE_WORDS, PartyId, PartySettingsPage, PictureCrop, Presence, Prompt, RenameChannel,
+    RestoreIdentity, RestoreMethod, RoleId, RoomId, SettingsPage, TrustDialog, TrustKind, View,
+    VoiceBlockMenu,
 };
 use crate::msg;
 
@@ -99,14 +108,6 @@ pub(in crate::live) fn voice<'a>(
         .or_else(|| front(view, sources))
 }
 
-/// Ends a capture of a shortcut when the turn changed the view or the page
-/// of Settings: the keys pressed after that are not an answer to the
-/// Hotkeys page. `before` is the view and the page before the turn.
-pub fn capture_upkeep(view: &mut ViewState, before: (View, SettingsPage)) {
-    if (view.view, view.settings_page) != before {
-        view.hotkeys.capturing = None;
-    }
-}
 /// A request on the session of the party in front.
 pub(super) fn ask(
     party: u64,
@@ -908,13 +909,9 @@ fn page_fetches(
     }
 }
 
-/// Puts what the party has into the fields of its settings: they show the
-/// party's values when the settings open, and the user's edits after.
+/// Puts what the party has into the fields of the channel editor: they show
+/// the party's values when the settings open, and the user's edits after.
 fn fill_admin_fields(view: &mut ViewState, data: &PartyData) {
-    view.admin.name.clone_from(&data.settings.name);
-    view.admin
-        .description
-        .clone_from(&data.settings.description);
     view.admin.member_search.clear();
     admin::fill_channel_fields(view, data);
 }
@@ -1199,6 +1196,8 @@ pub fn route(
     now_ms: i64,
 ) -> Vec<Effect> {
     match command {
+        Command::GoBack => history::travel(view, sources, Direction::Back, now_ms),
+        Command::GoForward => history::travel(view, sources, Direction::Forward, now_ms),
         Command::ShowView(View::Party(PartyId(party))) => {
             if sources.session_of(party).is_some() {
                 show_party(view, party);
@@ -1224,22 +1223,7 @@ pub fn route(
             Some(_) => Vec::new(),
             None => connect(view, sources, party),
         },
-        Command::SelectChannel(ChannelId(channel)) => {
-            let Some((party, session)) = front(view, sources) else {
-                return Vec::new();
-            };
-            if session.data.channel(channel, ChannelKind::Text).is_none() {
-                return Vec::new();
-            }
-            view.center = CenterView::Chat;
-            if view.selected_channel.insert(party, channel) == Some(channel) {
-                return chat::reselected(view, sources);
-            }
-            // A draft belongs to the channel it was typed in, and so does
-            // what hangs from the header of its chat.
-            view.leave_chat();
-            vec![Effect::SaveLastChannel { party, channel }]
-        }
+        Command::SelectChannel(ChannelId(channel)) => chat::select(view, sources, channel),
         Command::JoinRoom(RoomId(room)) => rooms::join(view, sources, room),
         Command::LeaveRoom => rooms::leave(view, sources),
         Command::ShowRoom => {
@@ -1604,6 +1588,8 @@ pub fn route(
         | Command::AskDeleteMessage(_)
         | Command::RetryMessage(_)
         | Command::LoadOlderMessages
+        | Command::ChatEndInView { .. }
+        | Command::ShowNewestMessages
         | Command::JumpToMessage(_)
         | Command::AttachFile
         | Command::AttachPasted(_)
@@ -1908,6 +1894,8 @@ pub fn route(
 mod chat_tests;
 #[cfg(test)]
 mod devices_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

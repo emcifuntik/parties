@@ -60,7 +60,7 @@ fn the_users_own_row_renames_on_the_left_button_and_opens_their_card_on_the_righ
     shell.right_click("own-room-row");
     assert_eq!(card_of(&shell), Some(shell.model.snapshot().me.user));
     assert_eq!(shell.model.snapshot().renaming, None);
-    shell.click("profile-card-outside");
+    shell.click_between_panels();
     // A click and the one after it are a double click: it renames.
     shell.click("own-room-row");
     shell.click("own-room-row");
@@ -73,7 +73,7 @@ fn the_right_button_on_a_row_of_the_members_panel_opens_the_card_as_the_left_one
     shell.right_click("member-3");
     assert_eq!(card_of(&shell), Some(UserId(3)));
     let by_right = shell.bounds("profile-card");
-    shell.click("profile-card-outside");
+    shell.click_between_panels();
     shell.click("member-3");
     assert_eq!(shell.bounds("profile-card"), by_right);
 }
@@ -114,12 +114,12 @@ fn a_member_with_a_stream_and_one_in_the_strip_have_their_card_too() {
 }
 
 #[test]
-fn a_press_of_the_right_button_outside_closes_the_card_and_opens_nothing() {
+fn a_press_of_the_right_button_outside_closes_the_card_and_opens_the_menu_it_is_on() {
     let mut shell = Harness::new();
     shell.right_click(ICE_TROLL);
     shell.right_click("room-2");
     assert_eq!(card_of(&shell), None);
-    assert_eq!(shell.model.snapshot().channel_menu, None);
+    assert!(shell.model.snapshot().channel_menu.is_some());
 }
 
 #[test]

@@ -6,7 +6,7 @@ use common::{Harness, audit, close};
 use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
-    fixtures::{self, CHANNEL_CLIPS, Pictures, ROLE_MODERATOR, USER_TUXICK},
+    fixtures::{self, CHANNEL_OFF_TOPIC, Pictures, ROLE_MODERATOR, USER_TUXICK},
     model::{MemberActions, MemberKey, Presence, ProfileCard, RoomStream, StreamSource, UserId},
 };
 
@@ -74,19 +74,19 @@ fn the_own_card_has_nothing_to_turn_down_and_nobody_to_moderate() {
     }
     // It is shorter by what it leaves out.
     let own = shell.bounds("profile-card").3;
-    shell.click("profile-card-outside");
+    shell.click_between_panels();
     shell.click("member-2");
     assert!(shell.bounds("profile-card").3 > own + 150.0);
 }
 
 #[test]
-fn a_press_outside_closes_the_card_and_does_nothing_else() {
+fn a_press_outside_closes_the_card_and_does_what_it_is_on() {
     let mut shell = Harness::new();
     shell.click("member-2");
     shell.click("channel-3");
     assert_eq!(open_card(&shell), None);
     assert!(!shell.exists("profile-card"));
-    assert_eq!(shell.model.snapshot().selected_channel, CHANNEL_CLIPS);
+    assert_eq!(shell.model.snapshot().selected_channel, CHANNEL_OFF_TOPIC);
 
     // A press inside the card keeps it open.
     shell.click("member-2");
@@ -114,13 +114,13 @@ fn what_the_card_sets_is_kept_for_the_member() {
     );
 
     // Another member has their own.
-    shell.click("profile-card-outside");
+    shell.click_between_panels();
     shell.click("member-3");
     assert_eq!(
         open_card(&shell).map(|card| (card.volume, card.muted_for_me)),
         Some((100, false))
     );
-    shell.click("profile-card-outside");
+    shell.click_between_panels();
     shell.click("member-2");
     assert_eq!(
         open_card(&shell).map(|card| (card.volume, card.muted_for_me)),
@@ -322,7 +322,7 @@ fn only_music_the_user_hears_has_a_volume_on_a_card() {
         shell.right_click(member);
         assert!(shell.exists("profile-card"), "{member}");
         assert!(!shell.exists("profile-card-music"), "{member}");
-        shell.click("profile-card-outside");
+        shell.click_between_panels();
     }
 }
 

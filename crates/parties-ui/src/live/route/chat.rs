@@ -11,22 +11,6 @@
 //! draft belongs to the channel it was typed in, so leaving a channel drops
 //! the uploads of its draft with its text.
 //!
-//! # What "read" means
-//!
-//! The window is not told how far the list of messages is scrolled. The
-//! panel follows the newest message whenever a row is added, so what is on
-//! show is the newest end of the window. A chat is therefore read up to its
-//! newest message when all of this holds ([`in_view`]): the window is on
-//! the party, on its chat and not on its settings or a room; somebody looks
-//! at the window (the shell says so, `LiveCore::set_attended`); the first
-//! page is there; and the window reaches the newest message of the channel,
-//! which it does not after paging far back or after a jump to an old
-//! message.
-//!
-//! The "new messages" rule lies under the message the user had read when
-//! the chat came into view, until they write or leave: reading on does not
-//! move it away from under their eyes.
-//!
 //! # Mentions
 //!
 //! The composer tells which mention is being written
@@ -54,7 +38,7 @@
 use parties_core::limits::MAX_UNSENT_MESSAGES;
 use parties_core::{ChatError, ChatMessage, Delivery, RequestError, TransferKind, TransferStatus};
 use parties_perm::Permissions;
-use parties_proto::v2;
+use parties_proto::v2::{self, ChannelKind};
 
 use super::super::effect::{ChatAsk, ChatCall, ChatDone, ChatKey, Draft, Effect};
 use super::super::limits::MAX_PICKED_MENTIONS;
@@ -64,13 +48,13 @@ use super::super::project::{
 };
 use super::super::source::{ChatData, PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::{ChatSeen, Drawer, MentionAsk, Picked, ViewState};
-use super::{attach, confirm, copy, front, pictures};
+use super::super::view::{Drawer, MentionAsk, Picked, ViewState};
+use super::{attach, confirm, copy, front, pictures, reading};
 use crate::commands::Command;
 use crate::l10n::sentences;
 use crate::model::{
-    CenterView, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId, PartyId,
-    RoleId, UserId, View,
+    CenterView, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId, RoleId,
+    UserId,
 };
 use crate::msg;
 
@@ -86,6 +70,32 @@ pub fn wanted_chat(view: &ViewState, sources: &Sources) -> Option<ChatKey> {
     })
 }
 
+/// A press on a text channel: its chat comes on show. The one that is on
+/// show already, chosen or opened by itself, goes to its end.
+pub(super) fn select(view: &mut ViewState, sources: &Sources, channel: u64) -> Vec<Effect> {
+    let Some((party, session)) = front(view, sources) else {
+        return Vec::new();
+    };
+    if session.data.channel(channel, ChannelKind::Text).is_none() {
+        return Vec::new();
+    }
+    let on_show = wanted_chat(view, sources).is_some_and(|chat| chat.channel == channel);
+    let chosen = view.selected_channel.insert(party, channel) == Some(channel);
+    view.center = CenterView::Chat;
+    let mut effects = if on_show {
+        reading::reselected(view, sources)
+    } else {
+        // A draft belongs to the channel it was typed in, and so does what
+        // hangs from the header of its chat.
+        view.leave_chat();
+        Vec::new()
+    };
+    if !chosen {
+        effects.push(Effect::SaveLastChannel { party, channel });
+    }
+    effects
+}
+
 /// The chat on show with its session, and its window once the engine has
 /// opened it.
 pub(super) fn shown<'a>(
@@ -99,81 +109,6 @@ pub(super) fn shown<'a>(
 
 pub(super) fn call(chat: ChatKey, call: ChatCall) -> Effect {
     Effect::Chat(Box::new(ChatAsk { chat, call }))
-}
-
-/// Whether the chat of the party in front is what the user looks at: the
-/// window is on the party, on its chat and not on its settings or a room,
-/// and somebody looks at the window. See "Chat, files and pictures" in the
-/// documentation of [`crate::live`].
-pub fn in_view(view: &ViewState, data: &PartyData) -> bool {
-    view.attended && drawn(view, data)
-}
-
-/// Whether the chat of the party in front is what the middle of the
-/// window draws: the window is on the party, on its chat and not on its
-/// settings or a room. Whether anybody looks is another question.
-pub(super) fn drawn(view: &ViewState, data: &PartyData) -> bool {
-    view.onboarding.is_none()
-        && view.party_settings.is_none()
-        // A room is in the middle only while the user is in one.
-        && (view.center == CenterView::Chat || data.own_room().is_none())
-        && view
-            .front
-            .is_some_and(|party| view.view == View::Party(PartyId(party)))
-}
-
-/// Follows the chat on show after every turn: forgets what belonged to the
-/// chat that was left, decides where the "new messages" rule goes when the
-/// chat comes into view, and tells the engine how far the user has read.
-pub fn chat_upkeep(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
-    let wanted = wanted_chat(view, sources);
-    if view.chat_seen.map(|seen| seen.chat) != wanted {
-        if view.chat_seen.is_some() {
-            view.leave_chat();
-        }
-        view.chat_seen = wanted.map(|chat| ChatSeen {
-            chat,
-            arrived: false,
-            read_line: None,
-            marked: 0,
-        });
-        if let Some(chat) = wanted {
-            view.enter_chat(chat);
-        }
-    }
-    pictures::upkeep(view, sources);
-    let Some((chat, session, window)) = shown(view, sources) else {
-        return Vec::new();
-    };
-    let looked_at = in_view(view, &session.data);
-    let Some(seen) = &mut view.chat_seen else {
-        return Vec::new();
-    };
-    if !looked_at {
-        // What arrives now is new when the user comes back.
-        seen.arrived = false;
-        return Vec::new();
-    }
-    let Some(window) = window.filter(|window| window.loaded) else {
-        return Vec::new();
-    };
-    let read = session
-        .data
-        .read_states
-        .get(chat.channel)
-        .map_or(0, |marker| marker.last_read_id);
-    let newest = window.newest_id().unwrap_or(0);
-    if !seen.arrived {
-        seen.arrived = true;
-        // A channel the user never read has no place for the rule: all of
-        // it is new.
-        seen.read_line = (read != 0 && newest > read).then_some(read);
-    }
-    if window.has_newer || newest <= read || newest <= seen.marked {
-        return Vec::new();
-    }
-    seen.marked = newest;
-    vec![call(chat, ChatCall::MarkRead(newest))]
 }
 
 /// What a change of the sessions makes the window say about the chat and
@@ -484,8 +419,9 @@ fn send(view: &mut ViewState, chat: ChatKey, data: &PartyData, window: &ChatData
     let reply_to = view.replying.take().map(|reply| reply.message.0);
     view.highlighted = None;
     if let Some(seen) = &mut view.chat_seen {
-        // Who writes has read.
+        // Who writes has read, and their message is at the end.
         seen.read_line = None;
+        seen.end.go_there();
     }
     vec![call(
         chat,
@@ -605,6 +541,9 @@ pub(super) fn route(
     ) {
         mention(view, chat, data, command, now_ms);
         return Vec::new();
+    }
+    if let Some(effects) = reading::route(view, sources, &command) {
+        return effects;
     }
     // Everything else is about a message or about the draft: it needs the
     // window.
@@ -797,18 +736,6 @@ pub(super) fn delete(view: &mut ViewState, sources: &Sources, message: u64) -> V
     }
 }
 
-/// The channel that is selected was pressed again: a window that was moved
-/// back in time returns to the newest messages.
-pub(super) fn reselected(view: &mut ViewState, sources: &Sources) -> Vec<Effect> {
-    view.highlighted = None;
-    match shown(view, sources) {
-        Some((chat, _, Some(window))) if window.has_newer && !window.loading => {
-            vec![call(chat, ChatCall::JumpToLatest)]
-        }
-        _ => Vec::new(),
-    }
-}
-
 /// What a call of the chat led to.
 pub(super) fn settle(
     view: &mut ViewState,
@@ -839,6 +766,7 @@ pub(super) fn settle(
         ChatDone::Refused { failed, error } => {
             view.failed(text::chat_refused(&failed, &error), now_ms);
         }
+        ChatDone::NotAtNewest(error) => reading::stays_back(view, chat, &error, now_ms),
         ChatDone::NotSent {
             draft,
             reply_to,

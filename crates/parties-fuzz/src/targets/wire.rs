@@ -8,8 +8,8 @@ use parties_proto::bulk::{self, BulkCollector};
 use parties_proto::bytes::{Bytes, BytesMut};
 use parties_proto::frame::{FrameCodec, FrameError, peek_frame};
 use parties_proto::limits::{
-    MAX_AUDIO_PAYLOAD_LEN, MAX_MESSAGE_CHARS_CEILING, MAX_PICTURE_LEN, MAX_READY_FRAMES,
-    MAX_READY_ITEMS, MAX_TRACK_PREVIEW_LEN,
+    MAX_AUDIO_PAYLOAD_LEN, MAX_PICTURE_LEN, MAX_READY_FRAMES, MAX_READY_ITEMS,
+    MAX_TRACK_PREVIEW_LEN,
 };
 use parties_proto::media::{AudioDatagram, Datagram, VideoFrameHeader, VideoStreamHeader};
 use parties_proto::prost::Message;
@@ -19,7 +19,6 @@ use parties_proto::query::{
 use parties_proto::request::RequestKind;
 use parties_proto::snapshot::ReadyAssembler;
 use parties_proto::stream::StreamType;
-use parties_proto::text::{self, TextError};
 use parties_proto::transfer::{self, TransferProgress};
 use parties_proto::v2::{
     BeginUpload, ClientFrame, ClientHandshake, DownloadHeader, DownloadReply, PictureUploadHeader,
@@ -126,19 +125,6 @@ pub const TARGETS: &[Target] = &[
         max_len: 2100,
         inputs: 80_000,
         words: &[b"\xc0PARTYQ2", b"PQR2"],
-    },
-    Target {
-        name: "text_rules",
-        run: text_rules,
-        shape: Shape::Text,
-        max_len: 9000,
-        inputs: 10_000,
-        words: &[
-            b"image/png",
-            "\u{1f468}\u{200d}\u{1f469}".as_bytes(),
-            b"../",
-            b"CON",
-        ],
     },
 ];
 
@@ -564,45 +550,4 @@ fn server_query(data: &[u8]) -> Reached {
         request.err().map(|e| discriminant(&e)),
         reply.err().map(|e| discriminant(&e)),
     ))
-}
-
-fn text_rules(data: &[u8]) -> Reached {
-    let Ok(input) = core::str::from_utf8(data) else {
-        return Reached::at("not text");
-    };
-    type Rule = fn(&str) -> Result<String, TextError>;
-    let rules: [Rule; 9] = [
-        |text| text::display_name(text).map(Into::into),
-        |text| text::nickname(text).map(|name| name.map(Into::into).unwrap_or_default()),
-        |text| text::channel_name(text).map(Into::into),
-        |text| text::topic(text).map(Into::into),
-        |text| text::description(text).map(Into::into),
-        |text| text::reason(text).map(Into::into),
-        |text| text::label(text).map(Into::into),
-        |text| text::search_query(text).map(Into::into),
-        |text| text::file_name(text).map(Into::into),
-    ];
-    let mut reached = Vec::new();
-    for rule in rules {
-        let Ok(clean) = rule(input) else {
-            reached.push(0_u8);
-            continue;
-        };
-        // The clean text is its own clean text: the client checks a name
-        // the server cleaned by cleaning it again
-        // (`parties-core/src/chat/validate.rs`).
-        assert_eq!(rule(&clean).as_ref(), Ok(&clean), "cleaning twice differs");
-        assert!(!clean.chars().any(text::is_forbidden_in_names));
-        assert_eq!(clean.trim(), clean);
-        reached.push(if clean == input { 1 } else { 2 });
-    }
-    if let Ok(name) = text::file_name(input) {
-        assert!(!name.contains(['/', '\\', '\0']) && !name.is_empty());
-    }
-    reached.push(u8::from(
-        text::message(input, MAX_MESSAGE_CHARS_CEILING, 0).is_ok(),
-    ));
-    reached.push(u8::from(text::reaction_emoji(input).is_ok()));
-    reached.push(u8::from(text::media_type(input).is_ok()));
-    Reached::at(reached)
 }

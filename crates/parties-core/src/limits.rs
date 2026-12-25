@@ -497,10 +497,10 @@ pub const MAX_STREAM_ROWS: usize = 256;
 /// the tiles of a room that fit a window. Only these are fetched.
 pub const MAX_SHOWN_STREAM_PREVIEWS: usize = 32;
 
-/// How many preview pictures of streams a session holds, in memory and
-/// nowhere else: those the caller shows, and of the others the ones that
-/// still fit. With the most a preview is long
-/// (`parties_proto::limits::MAX_TRACK_PREVIEW_LEN`, 384 KiB) that is 12 MiB.
+/// How many previews of the streams of others a session holds in memory:
+/// those shown, and of the rest the ones that fit; the last one of each share
+/// of the user (at most two) is held beside them. A preview is at most 384 KiB
+/// (`parties_proto::limits::MAX_TRACK_PREVIEW_LEN`), so that is 12 MiB.
 pub const MAX_HELD_STREAM_PREVIEWS: usize = MAX_SHOWN_STREAM_PREVIEWS;
 
 /// How many preview pictures a session fetches at once: each is a bulk

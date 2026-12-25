@@ -23,6 +23,10 @@ fn main() {
 }
 
 #[cfg(target_os = "macos")]
+#[path = "support/asked.rs"]
+mod asked;
+
+#[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
     on_a_mac::run()
 }
@@ -53,6 +57,8 @@ mod on_a_mac {
     use parties_desktop::os::macos::stream_window::hold_shape;
     use parties_ui::model::{PopOutPlace, Proportions};
     use parties_ui::window::NativeWindow;
+
+    use crate::asked::Asked;
 
     /// What a check starts with, and what the windows open with, in points.
     const START: NSSize = NSSize {
@@ -392,46 +398,6 @@ mod on_a_mac {
             println!("  it was running when the limit of {TIME_LIMIT:?} for all checks was over");
             std::process::exit(1);
         });
-    }
-
-    /// The options of the harness that are followed by a value.
-    const WITH_A_VALUE: [&str; 5] = ["--test-threads", "--color", "--format", "--logfile", "-Z"];
-
-    /// What the arguments of the program ask for, as the harness reads them.
-    #[derive(Default)]
-    struct Asked {
-        list: bool,
-        exact: bool,
-        names: Vec<String>,
-        skipped: Vec<String>,
-    }
-
-    impl Asked {
-        fn of(mut arguments: impl Iterator<Item = String>) -> Self {
-            let mut asked = Self::default();
-            while let Some(argument) = arguments.next() {
-                match argument.as_str() {
-                    "--list" => asked.list = true,
-                    "--exact" => asked.exact = true,
-                    "--skip" => asked.skipped.extend(arguments.next()),
-                    option if WITH_A_VALUE.contains(&option) => drop(arguments.next()),
-                    option if option.starts_with('-') => {}
-                    name => asked.names.push(name.to_owned()),
-                }
-            }
-            asked
-        }
-
-        fn wants(&self, name: &str) -> bool {
-            let fits = |part: &String| {
-                if self.exact {
-                    name == part
-                } else {
-                    name.contains(part.as_str())
-                }
-            };
-            (self.names.is_empty() || self.names.iter().any(fits)) && !self.skipped.iter().any(fits)
-        }
     }
 
     type Check = fn(MainThreadMarker);

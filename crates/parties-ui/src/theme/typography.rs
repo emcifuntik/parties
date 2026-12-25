@@ -27,7 +27,7 @@ use lurq::{
     components::{Text, TextInput, TextOverflow},
     core::Signal,
     layout::text_style::{FontFeature, FontWeight, GenericFamily, TextStyle},
-    node::color::Color,
+    node::{CursorIcon, color::Color},
 };
 
 /// Family alias of titles.
@@ -323,7 +323,9 @@ pub fn if_any(
     (!content.is_empty()).then(|| build(role, color, content))
 }
 
-/// A single-line text input whose text and placeholder use `role`.
+/// A single-line text input whose text and placeholder use `role`. The
+/// pointer is the bar of a text all over it, as a press anywhere in it puts
+/// the caret there: over the placeholder and the rest of a line too.
 pub fn text_input(
     role: TextRole,
     color: Color,
@@ -337,11 +339,13 @@ pub fn text_input(
     TextInput::styled(value, style)
         .placeholder_style(placeholder_style)
         .tab_index(0)
+        .cursor(CursorIcon::Text)
         .single_line()
 }
 
 /// A text input of several lines whose text and placeholder use `role`. It
-/// wraps to its width and scrolls inside its height.
+/// wraps to its width and scrolls inside its height. The pointer over it is
+/// that of [`text_input`].
 pub fn text_area(
     role: TextRole,
     color: Color,
@@ -355,6 +359,7 @@ pub fn text_area(
     TextInput::styled(value, style)
         .placeholder_style(placeholder_style)
         .tab_index(0)
+        .cursor(CursorIcon::Text)
         .multiline()
 }
 

@@ -10,7 +10,9 @@
 #![allow(dead_code, reason = "each test file uses its own part of the harness")]
 
 pub mod audit;
+pub mod chat;
 pub mod screens;
+pub mod strip;
 
 use std::time::{Duration, Instant};
 
@@ -207,6 +209,17 @@ impl Harness {
     /// A left click in the middle of the element, through hit testing.
     pub fn click(&mut self, id: &str) {
         self.press(id, 0.5, MouseButton::Left);
+    }
+
+    /// A left click on nothing: the gap between the left panel of a party
+    /// and the middle one.
+    pub fn click_between_panels(&mut self) {
+        let (x, y, width, height) = self.bounds("left-panel");
+        let (x, y) = (x + width + 2.0, y + height - 20.0);
+        self.tree.mouse_move(x, y);
+        self.tree.mouse_down(x, y, MouseButton::Left);
+        self.tree.mouse_up(x, y, MouseButton::Left);
+        self.pass();
     }
 
     /// The same with the right button.

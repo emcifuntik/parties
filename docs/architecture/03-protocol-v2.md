@@ -871,7 +871,8 @@ on the server (`parties_proto::text`); the rules of
 |---|---|---|---|
 | Display name, nickname | NFC, trimmed | 1–32; an empty nickname restores the display name | The forbidden characters below |
 | Channel, role and server name | NFC, trimmed | 1–64 | The same |
-| Topic, server description | NFC, trimmed | 0–1024, one line | The same |
+| Topic | NFC, trimmed | 0–1024, one line | The same |
+| Server description | Every CR LF and every lone CR becomes a line feed, then NFC, trimmed | 0–1024, line feeds counted, on at most 32 lines | The same but U+000A |
 | Reason of an administrative request | NFC, trimmed | 0–512, one line | The same |
 | Label of a join code or of a key | NFC, trimmed | 0–64 | The same |
 | Search query | NFC, trimmed | 1–256 | The same |

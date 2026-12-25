@@ -23,7 +23,8 @@ use super::super::project::{
 };
 use super::super::source::{ChatData, PartyData, Sources};
 use super::super::view::ViewState;
-use super::chat::{call, drawn, shown};
+use super::chat::{call, shown};
+use super::reading::drawn;
 use crate::commands::Command;
 
 /// The images whose pictures the window wants: the newest images of the

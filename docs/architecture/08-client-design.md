@@ -1713,9 +1713,12 @@ itself: the caller names the streams whose still it shows
 bulk stream, the preview of each named stream of another member whose
 version is not the one it holds, two at a time, and one that failed again
 after 10 s. A fetched preview is checked as a page of the protocol and
-handed out as the bytes of the PNG: the engine does not decode it. Previews
+handed out as the bytes of the PNG: the engine does not decode it. The
+picture made of a share of the user is not fetched back: the session keeps
+the last one it made in the row of that stream, so the user's own stream has
+the still the others see. Previews
 are held in memory only, at most 32 for a session (the ones that are no
-longer shown go first), and leave with their stream, their room and their
+longer shown go first) and one for each share of the user, and leave with their stream, their room and their
 connection; nothing of them is written to disk.
 
 ### 5.6 Small pictures of what can be shared
@@ -2022,11 +2025,11 @@ the voice room in the middle panel of a party (a tile for everyone in the
 room and for every stream, in lurq's grid; from two streams on, a grid of
 two columns of stream tiles in the shape of a picture, in the middle of the
 panel, where a click watches a stream and the header says what is live), with the view of a watched stream
-(the stream over the panel, its diagnostics card and bar of controls, the
-people in a strip under it; on fixture data the picture is a still, and fed
+(the stream over the panel, its diagnostics card and bar of controls, and a
+strip under it with the other streams of the room and its people; on fixture data the picture is a still, and fed
 by the engine it is the live picture of the stream, section 6.4).
 The tiles of the room are the streams first and then the people, in the
-order the room has them in the left panel; the strip has the people in the
+order the room has them in the left panel; the strip has both in the
 same order (`VoiceRoom::people_without` is the one home of it). Nobody
 moves because somebody speaks: the tile of who does is lit, and that is
 all. Both grids share their rows (`components::stage_grid`): a row is at
@@ -2060,12 +2063,27 @@ description, its address and key, who can join), Channels (the settings of a
 room or channel, and what it allows or denies each role, permission by
 permission), Roles (the roles in their order, the editor of one of them with
 every permission of the catalogue of [05](05-permissions-and-roles.md), and a
-bar that holds unsaved changes), Members (a table with filters, a search and
+bar that holds unsaved changes, as Overview has one for the name and the
+description), Members (a table with filters, a search and
 the menu of what a moderator does to a member), Join codes (the list, the
 defaults, and the panel that shows a new code in full once), Bans and the
 audit log. The permission sets are `parties_perm::Permissions`, so the pages
 and the server name the same bits; the words a person reads for each bit are
-in the model of the crate. lurq's own slider and text input serve
+in the model of the crate. The name and the description of a party are saved
+with the button of the bar, with Enter in the name, and with Ctrl + Enter
+(Command + Enter on a Mac) in the description, where Enter is a new line.
+The rules are the server's (`parties_proto::text`), so a description may
+have up to 32 lines: while it would refuse a text, the bar says why and
+"Save changes" is off; nothing is cut and nothing put back. What was typed
+stays on another page, during a save, after a refusal and when somebody else
+changes the party; a field that was not touched follows the party. One save
+of the profile and one of a role may be under way in a party
+(`live::view::Saves`): until the window has the revision the party answered
+with, or the save has failed or found no place in the queue, a second one is
+not sent, "Save changes" is drawn at rest and takes no press, as for a text
+the party would refuse, and no text is taken for saved. The description is
+drawn on this page and nowhere else, and the line under its field says that
+only people who can open the page see it. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed
 from rows and rectangles. The button in the header of a party opens its menu (a join
 code shown once, the settings, the address, and for a member the way out),
@@ -2104,7 +2122,8 @@ opens with the right button from every place the window draws one: a row
 under a voice room, a row of the members panel, a tile of the room or of the
 strip under a watched stream. On the rows of others the left button opens it
 as well; on the user's own row under a room that one renames. The menu key
-opens it on the rows of both panels. The tiles of others are no stops of the
+opens it on the rows of both panels, and on the tile of a stream in the
+strip. The tiles of people are no stops of the
 keyboard: whoever has a tile has a row under the room in the left panel,
 which is the way to their card without the mouse. The card
 stands beside what it was opened from and level with it, and is moved as far
@@ -2173,8 +2192,8 @@ The field of the composer has several lines: Enter sends, Shift+Enter
 starts a new line, and the field grows to six lines before it scrolls.
 The caret is in the field wherever a person would go on typing: after a
 message was sent, a mention or an emoji was taken, a file was attached,
-"Reply" or "Edit" of the menu, a change of channel, and when a dialog or a
-menu closed.
+"Reply" or "Edit" of the menu, a change of channel, the button down to the
+newest message, and when a dialog or a menu closed.
 The composer does one thing at a time: it writes a new message, answers
 one (a bar above the field names it) or changes one (the draft is its
 text; sending saves the change, Escape gives it up). Typing `@` opens a
@@ -2209,7 +2228,8 @@ panel under themselves: the pinned messages, or a search field with what
 it found (Enter searches; the core asks the server, whose search is whole
 words). A press on a message of either list closes it and lights the
 message in the chat; scrolling to a message that is out of view is not
-built. The panel is part of the chat and not a popup, for the pictures in
+built. The pointer is an I-beam over all of a text field from which a press
+puts the caret into it (`theme::typography::text_input`, `text_area`). The panel is part of the chat and not a popup, for the pictures in
 its rows. Not built yet in the chat: dropping files onto the window, and a
 list that draws only the rows in view.
 
@@ -2508,15 +2528,44 @@ has four parts, three of them pure:
   so that the engine keeps them, up to the eight chats it keeps open. The rows of the panel are projected whole from the
   engine's window of the chat, which is bounded; the row-level changes of
   the engine are not used for it, because the panel is not virtualised.
-- **Read is "on show".** The window is not told how far the list of
-  messages is scrolled, and the panel follows the newest message. So a chat
-  is read up to its newest message while the window is on it, somebody
-  looks at the window (the shell says so) and the engine's window of the
-  chat reaches the newest message. The "new messages" rule lies under the
-  message the user had read when the chat came into view, until they write
-  or leave. A window of a chat that was paged far back, or moved to an old
-  message, returns to the newest messages when the user sends or presses
-  the channel again.
+- **Where the list of messages is** (`components::chat_scroll`). It
+  follows the newest message only while the end of the chat is in view, or
+  at most 24 px under the edge: when one comes, when a row grows, when the
+  composer grows and when somebody types. Further up it moves nothing the
+  user reads: after every layout it looks where the first message in view
+  went and scrolls by as much in the same frame, whether older messages
+  came in above, rows left at the top of the engine's window, or a message
+  was edited or deleted. A message sent from this window, a press on the
+  channel that is on show and the button below go to the end from anywhere
+  (`ChatEnd::returns`), and a chat opens there.
+- **The button to the newest message** (`components::to_newest`) hangs over
+  the lower right corner of the messages. It is there when something came
+  that the user has not seen, when they are at least one height of the list
+  above the end, and always when the engine's window of the chat does not
+  reach the newest message (`Chat::has_newer`); once there it stays until
+  the end is in view. It counts the messages of others since the end was
+  last in view (`Unseen`, up to 99): not the user's own, not the notices of
+  the party, not what was deleted meanwhile. Where the window does not reach
+  them, nobody has counted them, and the button has a dot, unless the
+  newest is the user's own, written on another device. A press
+  (`Command::ShowNewestMessages`) goes to the end and gives the keyboard to
+  the composer. Newest messages the window lacks are fetched first, and the
+  list stays where it is until they are there; if they do not come, a notice
+  says so and the button stays. The wheel over the button turns the
+  messages under it.
+- **Read is "the end is on show".** A chat is read up to its newest message
+  while the window is on it, somebody looks at the window (the shell says
+  so), the engine's window of the chat reaches the newest message, and the
+  end of the list is in view. The panel says when the end comes into view
+  and when it leaves it (`Command::ChatEndInView`), and never else. What
+  comes while the user reads further up is not read: the channel keeps its
+  marker and the number of its mentions until the end is in view. The "new
+  messages" rule lies under the message the user had read when the chat
+  came into view, until they write or leave; when something comes that they
+  do not see, it goes under the last message they read. A window of a chat
+  that was paged far back, or moved to an old message, returns to the newest
+  messages when the user sends, presses the channel again or presses the
+  button to the newest message.
 - **What was not delivered** is a row, and its reason is a notice once,
   when the row fails. A message the engine did not take at all (slow mode,
   a text that is too long) goes back to the composer.
@@ -2821,10 +2870,12 @@ has four parts, three of them pure:
   minute. The window names the streams whose tiles it draws
   (`route::wanted_stills`, at most 32) and a task of the driver tells the
   engine, which fetches the previews of these and of no others: none
-  while the chat is in the middle, while a stream is on show in place of
-  the tiles, or while the window is not on the screen; none for the
-  stream that is watched, whose picture is live; none for the user's own,
-  whose tile shows what is captured. Until the first one arrived the tile
+  while the chat is in the middle or the window is not on the screen;
+  none for the one stream of a room while it is watched, whose picture is
+  live; none for the user's own, whose tile shows what is captured, and whose
+  still the engine made itself. While a stream is on show in place of the
+  tiles, the strip under it has the stills (next point). Until the first
+  one arrived the tile
   shows its fill, as before. The still fills its tile and is never
   squeezed: it is scaled the same in both directions until it covers the
   tile, and what reaches past the tile is cut off, the same on both
@@ -2839,6 +2890,25 @@ has four parts, three of them pure:
   the still from before as well (`RoomStream::preview_before`), and the
   tile shows that one until the new one is decoded: a tile does not go
   empty once a minute. That is two pictures a stream at most.
+- **The strip under a stream switches between streams**
+  (`components/stream_strip.rs`, `stream_tile.rs`). Once the room has two
+  streams with a picture, each has a tile there, the one on show too, in
+  the order of the room, and the people without one follow; a press sends
+  `Command::WatchStream`. With one stream there is nothing to switch to:
+  the strip has the people without its owner. Whoever shares only music
+  is a person with a sign. The tiles show stills, that of the stream
+  above too: `wanted_stills` then asks for those of every stream of
+  others, and nothing is watched or drawn live for the strip, so the
+  stream above loses nothing to it. None are asked for with one stream,
+  on the whole screen, or in a hidden window. The user's own tile has the
+  still the others are sent, not the capture: a second live picture would
+  be read back from the graphics card for it. The tiles of streams are 206 px
+  wide and 116 px high, and people give way down to 176; what does not fit is scrolled to
+  with the wheel, the arrows over the ends, and the keyboard. The press that
+  reaches an end takes its arrow away; the place of the arrow takes the
+  presses that follow for half a second (`ARROW_LINGER`) or until the pointer
+  leaves it, so a double press puts no stream on show. By itself the
+  strip scrolls only to a stream that comes on show.
 - **A camera next to a screen is a picture in a corner of it.** When the
   member whose screen is on show has a camera on, the camera is a small
   picture in a corner of the stream's area, with rounded corners and the
@@ -3082,11 +3152,19 @@ has four parts, three of them pure:
   changes it starts a turn whether or not the statistics are on show.
 - **The whole screen.** The stream on show can fill the screen
   (`Command::SetStreamFullscreen`): the window then draws the stream and
-  nothing else (no title bar, no lists, no strip of people), and the
+  nothing else (no title bar, no lists, no strip), and the
   shell is told to make the window as large as its monitor
   (`LiveOptions::full_screen`, carried out with lurq's borderless full
   screen; the system puts the window back to the place, the size and the
-  maximised state it had). Who shares the stream and the bar of controls
+  maximised state it had). On Windows winit would leave a maximised window
+  short by the taskbar, so the shell answers for the client area of a window
+  in full screen itself: it is the whole monitor, whatever the window was
+  before (`os/windows/win32/full_screen.rs`, until winit has its pull request
+  4918). A window that is minimised or in the tray when its stream ends stays
+  there: winit would show it as it takes it out of full screen, so the shell
+  asks for that only once the window is on the screen again, and it opens as
+  it was before. `tests/full_screen.rs` checks both on a desktop that is never
+  on the screen. Who shares the stream and the bar of controls
   (volume, diagnostics, the way back) come when the pointer
   moves and leave three seconds after it stopped. Escape and the button
   of the bar go back into the window; so does the end of the stream, a
@@ -3359,9 +3437,29 @@ has four parts, three of them pure:
   keyboard is its own: its first field has the caret; without a field the
   first Tab, or the key that opened the dialog, goes to the control it
   starts with (section 6.7).
-  A press on a second list while one is open opens the second in the same
-  press, and a press on a button of the title bar is taken whatever is
-  open: the close button ends the client with one press.
+- **A press beside a menu** closes it and does what it is on, with either
+  button and wherever it lands, the title bar included: Settings opens, a
+  field takes the caret, a second list opens. One rule at the root of the
+  window and one at the title bar do it (`view_model::menus`), and no menu
+  puts anything over the window to catch the press. A press on what the menu
+  belongs to only closes it, a press of the right button on a message moves
+  the menu there, and a press inside the menu or the card stays inside. A
+  dialog over a scrim stays modal: a press beside it does not reach what is
+  under the scrim, and leaves the dialog, or with a menu open only the menu,
+  as Escape does. The picker of emoji, a list of a field, the card of a member
+  and the lists of the chat's header (pins, search) are menus here.
+- **Back and forward** (`model::history`). The window remembers up to 50
+  places the user was on: Home, a page of Settings, and in a party its chat
+  with the channel, the voice room, the stream that is watched, or a page of
+  its settings. The same place twice is one, and a new place drops what
+  Forward would lead to. `GoBack` and `GoForward` turn the window with the
+  commands a press would use. Back first closes what lies over the place, by
+  the rule of Escape, one layer at a time; Forward does nothing under a
+  layer. A place that is gone (a party that was left or is not connected, a
+  deleted channel, a room the user is no longer in, a stream that ended) is
+  passed. Neither ever joins or leaves a room, connects, leaves a party or
+  shares, and there is none before the first run is done. lurq's router is
+  not used: it changes the view by itself, and here only a command does.
 - **A watched stream** is left without leaving the room: the first
   control of its bar (an arrow back) and Escape go back to the tiles;
   on the whole screen the first Escape goes back into the window and the
@@ -3499,9 +3597,11 @@ Where each applies:
 | The diagnostics overlay | Drops in under the title bar and fades out, as a menu does |
 | A member who leaves a voice room (the rows under the room in the channel list), a row of the members panel that goes (a member who left, a search that no longer finds them) | The row fades in its place, and then its place closes from its height to nothing, so the rows under it move up: 320 ms in all, the first 45% of them the fade (`Exit::Row`). The fade comes first because lurq plays the exits of everything inside a panel or a view that leaves: rows that closed from the first frame squeezed every list of a view on its way out. By the time these rows move, what holds them has faded |
 | The list of pinned messages and the search of a chat; the profile card | Drop in or fade, and fade out |
-| The bar under the Roles page | It is there whether or not something is changed. What it says ("No unsaved changes" with its two buttons at rest, or what is changed with "Reset" and "Save changes") changes through a fade. It was a bar that came with the first change: it took the last 72 px of the page from under the pointer, the switch just pressed among them, and put "Save changes" where that switch had been |
+| The bar under the Roles page and under Overview (`components/unsaved_bar.rs`) | It is there whether or not something is changed. What it says ("No unsaved changes" with its two buttons at rest, or what is changed with "Reset" and "Save changes") changes through a fade. It was a bar that came with the first change: it took the last 72 px of the page from under the pointer, the switch just pressed among them, and put "Save changes" where that switch had been |
 | The picture of the Profile page and the initials that stand for it; its "Remove" button | Change places through a fade; the button fades as it comes and goes, and stands before "Change picture", which keeps its place |
 | A message that arrives; somebody joining the room; a stream that starts | The row rises 6 px, the tile grows from 94%. Only what comes after its list was first drawn: the rows a view opens with stand still |
+| A tile of the strip under a stream that comes or goes; "Watch" and "Watching" on it; the arrows of the strip | A tile grows from 94% and fades out; the rest fades. The other tiles stand in their places at once: none glides, and the one that fades pushes nobody |
+| The button down to the newest message, and the count or the dot over it | Fades in and out where it is. The number changes at once, and the list jumps. A chat that opens far back has it from the first frame |
 | A message on its way and then delivered | Dimmed, and it brightens |
 | Somebody starts or stops speaking | The ring around the picture fades in and out; the tile's surface blends |
 | The controls over a stream on the whole screen | Fade in 220 ms and out in 480 ms |
@@ -3758,6 +3858,7 @@ stop without a name.
 | Anywhere | Tab, Shift+Tab | To the next or the previous control, in the order the window is read. A list, a menu, the tabs of a page and a set of choices are one stop |
 | | Enter, Space | Press the control |
 | | Escape | Closes the topmost thing that is open, one at a time, and gives the keyboard back to what opened it |
+| | Alt+Left, Alt+Right (Cmd+[, Cmd+]) | Back to the place before, and forward again. So do the two side buttons of a mouse |
 | | Menu key, Shift+F10 | The menu of a voice room, a text channel, a message or a picture; the card of a member |
 | A list, tabs, choices | Arrows | To the next or the previous |
 | | Home, End, Page Up, Page Down | To the ends, or a page on |
@@ -3766,6 +3867,7 @@ stop without a name.
 | A menu, the list of a field | Up, Down | Through the rows, from the end round to the beginning |
 | | A letter | To the next row that begins with it |
 | A dialog | Enter | Its default button, unless a button has the keyboard. A question about what cannot be undone has no default, and starts on the button that leaves |
+| The messages of a chat | End | To the newest message. Tab leads from the messages to the button there, where it is on show, and then into the composer; pressing it leads into the composer too |
 | The composer | Enter, Shift+Enter | Sends; a new line |
 | | Up, Down, Enter, Tab, Escape | In the list of mentions: choose, take, close |
 | The chat, unless another field has the keyboard | Ctrl+V (Cmd+V) | Pastes into the composer: files and a picture are attached |
@@ -3774,6 +3876,8 @@ stop without a name.
 | Your own name in a room | Enter, F2 | Renames you in this party |
 | A slider | Arrows, Home, End | Moves it; to its ends |
 | A picture that is being adjusted | Arrows | Move it; the slider under it zooms |
+| The description of a party in its settings | Enter, Ctrl+Enter (Cmd+Enter) | A new line; saves |
+| The streams in the strip under a stream | Left, Right, Home, End | To the previous or the next, to the ends: one stop, which Tab enters at the one on show. Enter and Space watch it, the menu key opens the card of who shares |
 | The camera over a stream | Arrows | To another corner |
 | A popped-out stream | Tab | Shows its controls |
 | | Arrows, Shift+arrows | Move the window; change its size |
@@ -3793,7 +3897,10 @@ itself, so the window hears the same key as well. The root of the window
 drops a key that belongs to a shortcut in force, before any control sees
 it, unless a text field has the keyboard. Push to talk and push to mute are
 in force in a room and in their own mode only. Somebody who talks with
-Space presses buttons with Enter during a call.
+Space presses buttons with Enter during a call. A side button of the mouse
+that is a shortcut does not lead back: any chord with it, push to talk or
+push to mute while it is the chosen mode, whether in a room or not, and
+every button while a shortcut is being chosen. The keys lead back always.
 
 **Names.** A control that shows no text is called by a message of
 `l10n/en/ui/controls.ftl`, which its tooltip shows after a rest of the

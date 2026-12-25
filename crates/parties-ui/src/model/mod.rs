@@ -7,10 +7,13 @@
 mod account;
 mod camera;
 mod chat;
+mod chat_drawer;
+mod chat_end;
 mod cover;
 mod diagnostics;
 pub mod emoji;
 mod file_kind;
+mod history;
 mod home;
 mod hotkeys;
 mod inset;
@@ -22,6 +25,7 @@ mod music;
 mod notice;
 mod onboarding;
 mod party_admin;
+mod party_profile;
 mod paste;
 pub mod permission_copy;
 mod picker;
@@ -38,14 +42,17 @@ mod streams;
 mod text_channel;
 mod updates;
 
+pub(crate) use self::text_channel::counted;
 pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     camera::{CameraChoice, CameraMenu},
     chat::{
-        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionQuery,
-        MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReplyDraft, ReplyReference,
-        SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
+        Attachment, Chat, ChatItem, Delivery, MentionPicker, MentionQuery, MentionRow,
+        MentionTarget, Message, Reaction, ReplyDraft, ReplyReference, SystemLine, SystemPart,
+        Transfer, Upload, mention_order, name_matches,
     },
+    chat_drawer::{ChatDrawer, ChatSearch, MessageSummary},
+    chat_end::{ChatEnd, Unseen},
     cover::{PicturePart, cover},
     diagnostics::{
         Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph, Health, Overlay,
@@ -53,6 +60,7 @@ pub use self::{
     },
     emoji::{EmojiChoice, EmojiGroup, EmojiPicker, EmojiTarget},
     file_kind::FileKind,
+    history::{Direction, History, MAX_PLACES, PartyPlace, Place},
     home::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
         RoomPreview, TrustDialog, TrustKind,
@@ -79,6 +87,7 @@ pub use self::{
         MemberRow, NewJoinCode, OverrideState, PartyAdmin, PartyMembers, PartySettingsPage,
         PartyStats, Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles,
     },
+    party_profile::{PartyProfile, ProfileChange, ProfileProblem},
     paste::{MAX_PASTED_PICTURE_BYTES, MAX_PASTED_PICTURE_SIDE, Pasted, PastedPicture},
     picker::{PickMark, PickPurpose, PickRow, Picker},
     picture::{Avatar, Picture},
@@ -399,6 +408,10 @@ pub struct StreamStats {
     pub freezes: String,
 }
 
+/// From this many streams with a picture on, the strip under a stream has a
+/// tile for each: with fewer there is nothing to switch to.
+pub const STRIP_TILES_FROM: usize = 2;
+
 /// A stream shared into a voice room.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoomStream {
@@ -422,8 +435,9 @@ pub struct RoomStream {
     /// A recent frame, for the tile of the stream: the preview picture
     /// its owner's client sends when the stream starts and once a minute
     /// after that. It fills the tile, and what does not fit its shape is
-    /// cut off ([`cover`]). `None` until the first one arrived, and for
-    /// the user's own stream, whose tile shows what is captured.
+    /// cut off ([`cover`]). Of the user's own stream it is the picture
+    /// made for the others: the strip shows it, the tile of the room what
+    /// is captured. `None` until the first one is there.
     pub preview: Option<Picture>,
     /// The preview picture from before this one, where there was one:
     /// the tile goes on showing it until the new one is decoded, so that

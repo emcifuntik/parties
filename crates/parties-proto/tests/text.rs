@@ -117,12 +117,8 @@ fn the_bounds_of_every_kind_of_name() {
             })
         );
     }
-    let optional: [(Rule, usize); 4] = [
-        (text::topic, 1024),
-        (text::description, 1024),
-        (text::reason, 512),
-        (text::label, 64),
-    ];
+    let optional: [(Rule, usize); 3] =
+        [(text::topic, 1024), (text::reason, 512), (text::label, 64)];
     for (rule, max) in optional {
         assert_eq!(rule("").expect("may be empty"), "");
         assert_eq!(rule("   ").expect("may be empty"), "");
@@ -529,6 +525,10 @@ fn errors_read_well() {
     assert_eq!(
         TextError::TooLong { chars: 33, max: 32 }.to_string(),
         "33 characters are more than the 32 allowed"
+    );
+    assert_eq!(
+        TextError::TooManyLines { lines: 33, max: 32 }.to_string(),
+        "33 lines are more than the 32 allowed"
     );
     assert_eq!(
         forbidden('\u{202E}', 5).to_string(),
