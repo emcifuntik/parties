@@ -249,8 +249,9 @@ impl ShellModel {
         holding.spent_before.store(last, Ordering::Relaxed);
     }
 
-    /// Whether the press before this one was a hold: then the two are no
-    /// double click, however close.
+    /// Whether the press on a row before the last one was a hold: then the
+    /// two are no double click, however close. To be asked of a double click
+    /// on a row, whose two presses these are.
     pub(crate) fn press_after_hold(&self) -> bool {
         self.inner.holding.spent_before.load(Ordering::Relaxed)
     }

@@ -180,23 +180,28 @@ fn a_refusal_of_the_party_ends_the_move_and_says_why() {
 
 #[test]
 fn a_lost_connection_ends_the_move() {
+    for lost in [RequestError::Disconnected, RequestError::NotConnected] {
+        ends_with_the_connection(&lost);
+    }
+}
+
+fn ends_with_the_connection(lost: &RequestError) {
     let mut sources = with_jonas_in(&[LOBBY]);
     let effects = |view: &mut ViewState, sources: &Sources| admin(view, sources, to(STAGE));
     let mut view = on_party();
     let first = effects(&mut view, &sources);
     data(&mut sources).connection = ConnectionState::Disconnected(DisconnectReason::Flapping);
     moves_upkeep(&mut view, &sources, NOW);
-    let lost = || Err(RequestError::Disconnected);
-    answer(&mut view, &sources, request(&first), lost());
-    assert!(view.toasts.is_empty(), "the banner says it");
+    answer(&mut view, &sources, request(&first), Err(lost.clone()));
+    assert!(view.toasts.is_empty(), "the banner says it: {lost:?}");
     data(&mut sources).connection = ConnectionState::Connected;
     assert!(under_way(&view, &sources).is_empty());
 
     // The answer may also come before the window hears of the connection.
     let second = effects(&mut view, &sources);
-    answer(&mut view, &sources, request(&second), lost());
+    answer(&mut view, &sources, request(&second), Err(lost.clone()));
     assert!(under_way(&view, &sources).is_empty());
-    assert!(view.toasts.is_empty());
+    assert!(view.toasts.is_empty(), "{lost:?}");
 }
 
 /// The first move was seen to be over, by Jonas himself, before it was

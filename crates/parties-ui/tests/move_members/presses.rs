@@ -2,6 +2,8 @@
 
 use lurq::app::events::{MouseButton, ScrollPhase, TouchPhase};
 
+use parties_ui::fixtures::{self, Pictures};
+
 use super::window::*;
 
 /// A finger taps the middle of a row.
@@ -59,6 +61,20 @@ fn a_press_right_after_a_hold_of_oneself_does_not_rename() {
     window.shell.click(own);
     window.shell.click(own);
     assert!(renames(&window));
+}
+
+/// The name on the tile is no row: no hold is ever about a press on it.
+#[test]
+fn a_double_click_on_the_tile_renames_after_a_hold_and_a_press_on_a_row() {
+    let mut window = Window::with(fixtures::glass_room(&Pictures::none()));
+    holds_and_brings_back(&mut window, ON_THE_LEFT);
+    window.shell.click(ON_THE_LEFT);
+    assert_eq!(window.card(), Some(ICE_TROLL));
+    window.shell.key("Escape");
+    assert_eq!(window.card(), None);
+    window.shell.click("stage-own-name");
+    window.shell.click("stage-own-name");
+    assert!(window.shell.model.snapshot().renaming.is_some());
 }
 
 #[test]

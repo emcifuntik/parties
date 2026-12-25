@@ -285,7 +285,8 @@ pub(super) fn renames(row: Button, model: &ShellModel, name: OwnName) -> Button 
         }
     })
     .on_dblclick(move |event: MouseEvent| {
-        if twice.press_after_hold() {
+        // Only the row can be held, and only its presses are followed.
+        if name == OwnName::Row && twice.press_after_hold() {
             return;
         }
         // The button is still down: it holds nobody.

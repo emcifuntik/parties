@@ -107,7 +107,12 @@ pub(in crate::live::route) fn move_refused(
     failed: &str,
     error: &RequestError,
 ) -> Option<String> {
-    if *error == RequestError::Disconnected || view.moving.is_on_the_way(party, user) {
+    // One that waited in the queue as the connection went was never sent.
+    let lost = matches!(
+        error,
+        RequestError::Disconnected | RequestError::NotConnected
+    );
+    if lost || view.moving.is_on_the_way(party, user) {
         return None;
     }
     let session = sources.session_of(party);
