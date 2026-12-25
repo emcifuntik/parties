@@ -65,7 +65,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     party_settings::primary_button,
-    slider::slider,
+    slider::{percent_behind, slider},
     stream_still::stream_still,
     stream_strip::{GAP, STRIP, StreamStrip, StreamStripProps},
     surface::{FILL, surfaced, throwing},
@@ -660,6 +660,7 @@ fn sound_controls(tokens: &Tokens, model: &ShellModel, view: &StreamView) -> Row
     } else {
         mute.off()
     };
+    let percent = msg::common_percent(view.volume);
     // Where the bar is short the number goes, then the slider narrows.
     let controls = Row::new()
         .id("stream-sound")
@@ -680,12 +681,10 @@ fn sound_controls(tokens: &Tokens, model: &ShellModel, view: &StreamView) -> Row
             .flex_shrink(1.0),
         )
         .child(
-            figures(fixed(
-                TextRole::Caption,
-                tokens.text_secondary,
-                &format!("{}%", view.volume),
-            ))
-            .id("stream-volume-value")
+            percent_behind(
+                figures(fixed(TextRole::Caption, tokens.text_secondary, &percent))
+                    .id("stream-volume-value"),
+            )
             .flex_shrink(1.0)
             .shrink_order(-1)
             .shrink_limit(ShrinkLimit::Drop),

@@ -28,7 +28,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     party_settings::{plain_button, primary_button},
-    slider::slider_telling,
+    slider::{percent_behind, slider_telling},
     surface::{FILL, scrollbar, sentence, surfaced},
 };
 use crate::{
@@ -62,11 +62,8 @@ const TILE_CONTROLS_LINE: f32 = 40.0;
 /// The least the place of the picture is high: the note and "Live" are whole
 /// in it.
 const TILE_PICTURE_LEAST: f32 = 46.0;
-/// A button of the footer of a tile, and the place of the volume behind
-/// its slider: at least as wide as "200%", so that the slider keeps its width while
-/// it is moved.
+/// A button of the footer of a tile.
 pub(super) const TILE_BUTTON: f32 = 28.0;
-const TILE_VOLUME: f32 = 38.0;
 /// Between the mute, the slider and the volume.
 pub(super) const SOUND_GAP: f32 = 10.0;
 
@@ -376,12 +373,8 @@ fn tile_controls(
                 )),
         )
         .child(
-            Row::new()
-                .min_width(TILE_VOLUME)
-                .height(TILE_BUTTON)
-                .align_items(Alignment::Center)
-                .justify(Justify::End)
-                .child(volume_value(tokens, &heard).id(format!("{id}-volume"))),
+            percent_behind(volume_value(tokens, &heard).id(format!("{id}-volume")))
+                .height(TILE_BUTTON),
         )
 }
 

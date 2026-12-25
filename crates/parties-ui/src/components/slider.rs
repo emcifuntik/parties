@@ -2,9 +2,9 @@
 //! bitrate. Wherever a number is set by hand it is set with this.
 
 use lurq::{
-    components::{Row, Slider},
+    components::{Row, Slider, Text},
     core::Signal,
-    layout::Alignment,
+    layout::{Alignment, layout_kind::Justify},
 };
 
 use super::{control::Said, surface::FILL};
@@ -12,6 +12,23 @@ use crate::theme::{Animated, Tokens};
 
 /// Height of a slider's row; the thumb is as tall.
 pub(crate) const SLIDER: f32 = 16.0;
+
+/// The least the place of a percent behind a slider is wide: "200%", the
+/// most one shows, also as languages write it that part the sign from the
+/// number.
+const PERCENT: f32 = 42.0;
+
+/// `percent` in the place it has behind a slider. The place is as wide for
+/// "0%" as for "200%": a slider that takes the rest of a row would
+/// otherwise change its width, and move under the pointer, while it is
+/// dragged.
+pub(crate) fn percent_behind(percent: Text) -> Row {
+    Row::new()
+        .min_width(PERCENT)
+        .align_items(Alignment::Center)
+        .justify(Justify::End)
+        .child(percent)
+}
 
 /// A slider over `value` from `min` to `max`, called `name`. The arrows
 /// move it, Home and End go to its ends.
