@@ -19,7 +19,7 @@
 //! | [`MAX_TARGET_TEXT_CHARS`] | A title or a detail of the share dialog is cut there |
 //! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches with the camera of its owner in a corner, or the user's own shares |
 //! | [`MAX_ROOM_MUSIC`] | The window keeps how the user hears the music of no more members of the room than this; the tile of the music of a member beyond it shows it as it was sent, whatever was set |
-//! | [`MAX_SHOWN_STILLS`] | The tiles of the room show the preview pictures of no more streams than this at once; a stream beyond it has a tile without a picture |
+//! | [`MAX_SHOWN_STILLS`] | The tiles of the room, or the strip under a stream, show the preview pictures of no more streams than this at once; a stream beyond it has a tile without a picture |
 //! | [`SURFACE_CHECK`], [`SLOT_POLL`] | How often the streams on show are looked at when no picture comes, and how often the engine is asked for the pictures of one that has none yet; not bounds of anything that grows |
 //! | [`THUMBNAIL_REFRESH`], [`THUMBNAIL_ROUNDS_PER_LISTING`] | How often the small pictures of the sources of the share dialog are taken anew while it is open, and how often it asks again what there is to share; not bounds of anything that grows: there is one picture and one icon per listed source ([`MAX_SHARE_TARGETS`]), of at most 432 x 244 and 48 x 48 pixels, and none once the dialog closed |
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
@@ -134,8 +134,8 @@ pub const MAX_TARGET_TEXT_CHARS: usize = 120;
 /// of it; or else the user's own screen and camera.
 pub const MAX_SHOWN_STREAMS: usize = 2;
 
-/// How many streams the tiles of a room show the preview picture of at
-/// once ([`wanted_stills`](super::route::wanted_stills)): as many as the
+/// How many streams the tiles of a room, or the strip under the one on show,
+/// have the preview picture of at once ([`wanted_stills`](super::route::wanted_stills)): as many as the
 /// engine fetches previews of for one caller. The window holds a copy of
 /// each still the engine holds, and of the one before it: two PNGs a
 /// stream at most, of at most 384 KiB each.

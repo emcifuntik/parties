@@ -7,7 +7,7 @@ use parties_ui::{
     Command, ShellModel,
     commands::AdminCommand,
     fixtures::{self, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
-    model::{AdminChannel, AppSwitch, ListField, Pasted, StreamSource, UserId},
+    model::{AdminChannel, AppSwitch, ListField, Pasted, StreamSource, Unseen, UserId},
 };
 
 use crate::usage;
@@ -62,6 +62,20 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
                 Err(_) => usage("--open people-<count> or people-<count>-music"),
             }
         }
+        // "strip-3-2", "strip-3-2-popped": a stream that is watched over a
+        // strip of three streams and two people.
+        strip if strip.starts_with("strip-") => {
+            let mut parts = strip["strip-".len()..].split('-');
+            let mut count = || parts.next()?.parse().ok();
+            let (Some(streams), Some(people)) = (count(), count()) else {
+                usage("--open strip-<streams>-<people> or strip-<streams>-<people>-popped");
+            };
+            let mut state = fixtures::glass_strip(&pictures(), streams, people);
+            if let (Some("popped"), Some(view)) = (parts.next(), &mut state.stream_view) {
+                view.popped_out = true;
+            }
+            model.apply(state);
+        }
         // Members of whom nothing is told under their names.
         "quiet-members" => model.apply(fixtures::glass_quiet_members(&pictures())),
         "channel-menu" => model.dispatch(Command::OpenChannelMenu(AdminChannel::Voice(
@@ -84,6 +98,18 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
         "nickname" => model.dispatch(Command::Admin(AdminCommand::ChangeMemberNickname(UserId(
             4,
         )))),
+        // "newest-quiet", "newest-some", "newest-12": the button down to the
+        // newest message, and what it says.
+        newest if newest.starts_with("newest-") => {
+            let unseen = match &newest["newest-".len()..] {
+                "quiet" => Unseen::Nothing,
+                "some" => Unseen::Unknown,
+                count => count.parse().map(Unseen::Count).unwrap_or_else(|_| {
+                    usage("--open newest-quiet, newest-some or newest-<count>")
+                }),
+            };
+            model.apply(fixtures::glass_chat_behind(&pictures(), unseen));
+        }
         "message-menu" => model.dispatch(Command::OpenMessageMenu(MESSAGE_SARA)),
         "pinned" => model.dispatch(Command::TogglePinned),
         "search" => {
@@ -136,7 +162,8 @@ pub fn open_at_start(model: &ShellModel, what: &str) {
             "unknown --open {other}: use party-menu, channel-menu, profile, create-room, create-channel, rename, \
              join-code-ask, join-code, kick, join, crop, phrase, qr, list, pick-holder, pick-roles, nickname, \
              message-menu, picture-menu[-corner], viewer[-<state>], music, music-card, people-<count>, \
-             people-<count>-music, quiet-members, pinned, search, reply, ten-files, diagnostics, \
+             people-<count>-music, strip-<streams>-<people>[-popped], quiet-members, newest-<count>, newest-quiet, \
+             newest-some, pinned, search, reply, ten-files, diagnostics, \
              share-diagnostics, overlay or key-<name>"
         )),
     }

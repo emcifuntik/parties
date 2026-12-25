@@ -302,17 +302,18 @@ fn the_menu_of_a_picture_stands_at_the_pointer_and_inside_the_window() {
     let menu = shell.bounds("picture-menu");
     assert!(close(menu.0, x + 40.0), "{menu:?}");
     assert!((menu.1 - (y + 30.0)).abs() <= 1.0, "{menu:?}");
-    // A press beside it closes it and does nothing else, on the picture
-    // it hangs from too.
+    // A press beside it closes it.
     click(&mut shell, "chat-title");
     assert_eq!(state(&shell).chat.picture_menu, None);
+    assert_eq!(looked_at(&shell), None);
+    // One on the picture it hangs from does so too, and opens the picture
+    // as it always does.
     right_press(&mut shell, PICTURE);
     press_at(&mut shell, x + 5.0, y + 5.0);
     assert_eq!(state(&shell).chat.picture_menu, None);
-    assert_eq!(looked_at(&shell), None);
+    assert_eq!(looked_at(&shell), Some(ATTACHMENT_SCOREBOARD));
 
     // In the viewer a picture reaches near the edges of the window.
-    click(&mut shell, PICTURE);
     change(&mut shell, |state| {
         state.chat.viewer.as_mut().expect("the viewer").pixels = Some((5000, 3000));
     });

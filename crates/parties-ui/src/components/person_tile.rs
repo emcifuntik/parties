@@ -176,8 +176,14 @@ pub(super) fn person_tile(
     }
 }
 
-/// A person of the room in the strip under the stream.
-pub(super) fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) -> Row {
+/// A person of the room in the strip under the stream. `music` says that
+/// they share only music: a sign after the name, whatever they do, and the
+/// line under it while they do nothing.
+pub(super) fn strip_tile(
+    tokens: &Tokens,
+    member: &RoomMember,
+    (is_self, music): (bool, bool),
+) -> Row {
     let speaking = member.activity == RoomActivity::Speaking;
     let surface = Surface {
         radius: RADIUS_MENU,
@@ -203,6 +209,9 @@ pub(super) fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) ->
             tokens.text_muted,
             Some((Icon::SpeakerOff, tokens.text_muted)),
         ),
+        RoomActivity::Listening | RoomActivity::SharingScreen if music => {
+            (msg::room_sharing_music(), tokens.text_muted, None)
+        }
         RoomActivity::Listening | RoomActivity::SharingScreen => {
             (msg::room_listening(), tokens.text_muted, None)
         }
@@ -218,10 +227,22 @@ pub(super) fn strip_tile(tokens: &Tokens, member: &RoomMember, is_self: bool) ->
             msg::common_you(),
         ));
     }
+    if music {
+        // The name gives way to the sign, which is all there is of the
+        // stream here.
+        name = Row::new()
+            .spacing(6.0)
+            .align_items(Alignment::Center)
+            .child(name.flex_shrink(1.0))
+            .child(
+                icon(Icon::Music, 14.0, tokens.text_secondary)
+                    .id(format!("strip-person-{}-music", member.user.0)),
+            );
+    }
     let mut tile = surfaced!(
         Row::new()
             .id(format!("strip-person-{}", member.user.0))
-            .flex(1.0)
+            .width(FILL)
             .height(FILL)
             .padding_horizontal(16.0)
             .spacing(12.0)

@@ -8,7 +8,7 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{EditCommand, KeyboardEvent, MouseEvent},
+        events::{EditCommand, HistoryEvent, KeyboardEvent, MouseEvent},
         window::WindowHandle,
     },
     components::{
@@ -112,6 +112,7 @@ impl Component for Shell {
         let keys = model.clone();
         let pastes_in = window.clone();
         let (released, moved, press) = (model.clone(), model.clone(), model.clone());
+        let (back, forward) = (model.clone(), model.clone());
         let backdrop = backdrop
             .on_key_down(move |event: KeyboardEvent| {
                 layer_key(&keys, &event);
@@ -119,7 +120,11 @@ impl Component for Shell {
             })
             .on_key_up(move |event: KeyboardEvent| released.follow_features_key(&event, false))
             .on_mouse_move(move |event: MouseEvent| moved.features_key_under(&event))
-            .on_mouse_down(move |event: MouseEvent| press.pressed(&event));
+            .on_mouse_down(move |event: MouseEvent| press.press_on_view(&event))
+            // The side buttons of the mouse and the keys of the system for
+            // it: the toolkit knows them, and asks here from everywhere.
+            .on_history_back(move |event: HistoryEvent| back.navigates(&event))
+            .on_history_forward(move |event: HistoryEvent| forward.navigates(&event));
         let root = if model.stream_fullscreen() {
             backdrop.child(ctx.mount::<StreamFullscreen>(model.clone()))
         } else {

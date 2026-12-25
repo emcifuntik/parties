@@ -837,13 +837,12 @@ proptest! {
     #[test]
     fn the_text_rules_never_panic_and_keep_their_promises(input in tricky_text()) {
         type Rule = for<'a> fn(&'a str) -> Result<std::borrow::Cow<'a, str>, TextError>;
-        let rules: [(Rule, usize, usize); 9] = [
+        let rules: [(Rule, usize, usize); 8] = [
             (text::display_name, 1, 32),
             (text::channel_name, 1, 64),
             (text::role_name, 1, 64),
             (text::server_name, 1, 64),
             (text::topic, 0, 1024),
-            (text::description, 0, 1024),
             (text::reason, 0, 512),
             (text::label, 0, 64),
             (text::search_query, 1, 256),

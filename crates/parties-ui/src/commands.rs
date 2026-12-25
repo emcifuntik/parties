@@ -23,6 +23,10 @@ use crate::{
 pub enum Command {
     /// Show Home, Settings or a party (the switcher in the title bar).
     ShowView(View),
+    /// Go back to the place the window was on before this one, or forward
+    /// again to the one it went back from (`model::history`).
+    GoBack,
+    GoForward,
     /// Open a text channel in the chat panel.
     SelectChannel(ChannelId),
     /// Open the menu of a message of the chat.
@@ -64,6 +68,16 @@ pub enum Command {
     RunSearch,
     /// Close whichever list hangs from the header of the chat.
     CloseChatDrawer,
+    /// The end of the chat, where its newest message is, came into the view
+    /// of the panel or left it. The panel says so by itself, when it
+    /// changes.
+    ChatEndInView {
+        channel: ChannelId,
+        in_view: bool,
+    },
+    /// Go to the end of the chat, where its newest message is, from
+    /// wherever the user reads.
+    ShowNewestMessages,
     /// Go to a message a list of the header shows.
     JumpToMessage(MessageId),
     /// Choose a file to attach to the message being written.
@@ -440,8 +454,11 @@ pub enum AdminCommand {
     RemovePartyPicture,
     /// Copy the fingerprint of the party's key.
     CopyPartyKey,
-    /// Take the party name and description fields as the party's.
+    /// Take the party name and description fields as the party's. Nothing
+    /// happens while the party would refuse one of them: the page says why.
     CommitPartyProfile,
+    /// Put the name and the description back as the party has them.
+    ResetPartyProfile,
     /// Copy the address of the party.
     CopyPartyAddress,
     /// Put a role into the role editor. Unsaved changes of the role that
@@ -529,4 +546,17 @@ pub enum AdminCommand {
     AddOverrideRole,
     /// Choose the member whose permission the Channels page explains.
     PickEffectiveMember,
+}
+
+impl Command {
+    /// Whether the user goes on typing after it, wherever they gave it.
+    pub(crate) const fn typing_goes_on(&self) -> bool {
+        matches!(
+            self,
+            Self::SendDraft
+                | Self::PickMention(_)
+                | Self::RetryMessage(_)
+                | Self::ShowNewestMessages
+        )
+    }
 }

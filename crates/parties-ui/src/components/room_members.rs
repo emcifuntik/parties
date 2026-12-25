@@ -203,13 +203,15 @@ pub(super) fn room_member(
         // and so do Enter and F2.
         renames(stop(tokens), model, OwnName::Row).id("own-room-row")
     } else {
-        control(tokens)
-            .id(id.as_str())
-            .hover_fill(hover)
-            .on_click(model.command(Command::ToggleProfileCard(member.user)))
+        control(tokens).id(id.as_str()).hover_fill(hover)
     };
-    let mut row = member_place!(row)
-        .opens_card(model, member.user, CardSide::LeftPanel)
+    let row = member_place!(row);
+    let row = if is_self {
+        row.opens_card(model, member.user, CardSide::LeftPanel)
+    } else {
+        row.toggles_card(model, member.user, CardSide::LeftPanel)
+    };
+    let mut row = row
         .expanded(card_open)
         .corner_radius(RADIUS_CONTROL)
         .child(avatar(

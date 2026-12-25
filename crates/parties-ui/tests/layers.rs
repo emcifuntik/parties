@@ -19,7 +19,6 @@ use parties_ui::{
         AdminChannel, ChatItem, Dialog, HotkeyAction, Layer, MessageId, Popup, Prompt,
         SettingsPage, ShellState, WayOut,
     },
-    view_model::WindowButton,
 };
 
 fn key(shell: &mut Harness, name: &str, shift: bool) {
@@ -466,53 +465,45 @@ fn the_keyboard_is_the_dialogs_while_one_is_open() {
     assert_eq!(focused(&shell).as_deref(), Some("composer-input"));
 }
 
+/// Presses the button of the window with `id`: the press must be its own.
+fn press_window_button(shell: &mut Harness, id: &'static str) {
+    let (x, y, width, height) = shell.bounds(id);
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    let button = shell
+        .tree
+        .find_element(move |element| element.id() == Some(id))
+        .expect("the button");
+    shell.tree.mouse_move(x, y);
+    assert!(!button.active(), "{id} at rest");
+    shell.tree.mouse_down(x, y, MouseButton::Left);
+    assert!(button.active(), "{id}: the press is the button's");
+    shell.tree.mouse_up(x, y, MouseButton::Left);
+    shell.pass();
+}
+
 #[test]
 fn a_window_button_is_pressed_whatever_is_open_in_the_window() {
-    // A list is open: a press beside it only closes it, and is not a
-    // press on what it landed on. The buttons of the window are not
-    // "beside": one press closes the window.
-    for button in [
-        (WindowButton::Close, "window-close"),
-        (WindowButton::Minimise, "window-minimise"),
-        (WindowButton::Maximise, "window-maximise"),
-    ] {
+    // A list is open: one press closes it and the window.
+    for button in ["window-close", "window-minimise", "window-maximise"] {
         let mut shell = Harness::settings(SettingsPage::VoiceAndAudio);
         shell.click("voice-input-device");
         assert!(shell.exists("list-popup"));
-        let (x, y, width, height) = shell.bounds(button.1);
-        let (x, y) = (x + width / 2.0, y + height / 2.0);
-        shell.tree.mouse_move(x, y);
-        shell.tree.mouse_down(x, y, MouseButton::Left);
-        assert!(
-            shell.model.window_button(button.0).active(),
-            "{}: the press is the button's",
-            button.1
-        );
-        shell.tree.mouse_up(x, y, MouseButton::Left);
-        shell.pass();
+        press_window_button(&mut shell, button);
         assert!(!shell.exists("list-popup"), "and the list is closed");
     }
 
-    // The same with a menu of the chat open, and with the emoji picker.
+    // The same with a menu of the chat open.
     let mut shell = Harness::new();
     right_press(&mut shell, "message-3");
     assert!(shell.exists("message-menu"));
-    let (x, y, width, height) = shell.bounds("window-close");
-    let (x, y) = (x + width / 2.0, y + height / 2.0);
-    shell.tree.mouse_move(x, y);
-    shell.tree.mouse_down(x, y, MouseButton::Left);
-    assert!(shell.model.window_button(WindowButton::Close).active());
-    shell.tree.mouse_up(x, y, MouseButton::Left);
+    press_window_button(&mut shell, "window-close");
+    assert!(!shell.exists("message-menu"));
 
     // Under a dialog the title bar stays in reach: the scrim over it
     // takes no press.
     let mut shell = Harness::join();
-    let (x, y, width, height) = shell.bounds("window-close");
-    let (x, y) = (x + width / 2.0, y + height / 2.0);
-    shell.tree.mouse_move(x, y);
-    shell.tree.mouse_down(x, y, MouseButton::Left);
-    assert!(shell.model.window_button(WindowButton::Close).active());
-    shell.tree.mouse_up(x, y, MouseButton::Left);
+    press_window_button(&mut shell, "window-close");
+    assert!(shell.exists("join-dialog"));
 }
 
 fn focused(shell: &Harness) -> Option<String> {

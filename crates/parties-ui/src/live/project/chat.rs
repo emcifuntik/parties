@@ -24,6 +24,7 @@
 
 mod images;
 mod permissions;
+mod reach;
 mod transfers;
 mod viewer;
 
@@ -37,6 +38,7 @@ pub(in crate::live) use self::images::{
 };
 use self::permissions::timed_out;
 pub(in crate::live) use self::permissions::{chat_permissions, why_not_attach};
+use self::reach::reach;
 pub(in crate::live) use self::transfers::{download_of, uploads};
 use super::super::effect::Draft;
 use super::super::source::{ChatData, PartyData, Sources};
@@ -537,7 +539,7 @@ impl PartyView<'_> {
             }),
         );
         if let (Some(channel), Some(window)) = (channel, window) {
-            chat.has_older = window.has_older;
+            reach(&mut chat, seen, window, data);
             chat.typing = window
                 .typing
                 .iter()

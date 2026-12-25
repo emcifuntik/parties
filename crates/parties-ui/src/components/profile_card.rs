@@ -3,23 +3,21 @@
 //!
 //! It opens from every place a member is drawn and stands beside it, in a
 //! layer of the shell ([`super::card_place`]). A press outside it, of
-//! either button, closes it and does nothing else, as with a menu. It is
-//! not a lurq popup: a picture inside a popup was not drawn when this was
-//! built (lurq 0.61).
+//! either button, closes it and does what it is on as well, as with a menu:
+//! the layer takes no presses but those on the card, and the root of the
+//! window closes the card for the others (`view_model::menus`). It is not a
+//! lurq popup: a picture inside a popup was not drawn when this was built
+//! (lurq 0.61).
 //! A card that a key opened takes the keyboard as a dialog does, and gives
 //! it back to the row it was opened from.
 
 use std::sync::{Mutex, PoisonError};
 
 use lurq::{
-    app::{
-        component::Component,
-        ctx::Ctx,
-        events::{MouseButton, MouseEvent},
-    },
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Button, Column, Modal, Rect, Row, Spacer, Stack, Text},
     layout::{Alignment, layout_kind::Justify},
-    node::{Element, padding::Padding},
+    node::{Element, HitTestBehavior, padding::Padding},
 };
 
 use super::{
@@ -40,7 +38,6 @@ use crate::{
     msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
-        metrics::TITLE_BAR_HEIGHT,
         typography::{figures, text},
     },
     view_model::{CardOrigin, ShellModel},
@@ -274,24 +271,13 @@ impl Component for ProfileCardLayer {
             model.members_panel_open(),
             (WIDTH, height),
         );
-        let outside = model.clone();
+        let inside = model.clone();
         let layer = Stack::new()
             .id("profile-card-layer")
             .absolute(0.0, 0.0, FILL, FILL)
+            .hit_test(HitTestBehavior::ContentOnly)
             .leaving(motion, Exit::Fade)
             .keeps_leaving()
-            .child(
-                Rect::new(FILL, FILL)
-                    .id("profile-card-outside")
-                    .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
-                    .on_click(model.command(Command::CloseMenus))
-                    .on_mouse_down(move |event: MouseEvent| {
-                        if event.button == MouseButton::Right {
-                            outside.pressed(&event);
-                            outside.dispatch(Command::CloseMenus);
-                        }
-                    }),
-            )
             .child(
                 content
                     // The card of another member comes in anew.
@@ -300,6 +286,11 @@ impl Component for ProfileCardLayer {
                     .entering(motion, Enter::MenuBelow)
                     .leaving(motion, Exit::Fade)
                     // A press inside the card is not a press outside it.
+                    .on_mouse_down(move |event: MouseEvent| {
+                        inside.pressed(&event);
+                        inside.note_side_button(&event);
+                        event.stop_propagation();
+                    })
                     .on_click(|event: MouseEvent| event.stop_propagation()),
             );
         layer_host(Some(if by_key {

@@ -47,10 +47,25 @@ impl Hotkeys {
     /// whatever modifiers are down with it, as games press them; any other
     /// is itself only with its own.
     pub fn claim(&self, event: &KeyboardEvent, talking: Option<InputMode>) -> bool {
-        let Some(key) = KeyName::of(event) else {
-            return false;
-        };
-        let with = KeyName::modifiers(event);
+        KeyName::of(event)
+            .is_some_and(|key| self.in_force(key, &KeyName::modifiers(event), talking))
+    }
+
+    /// Whether the button `number` of the mouse, pressed while the
+    /// `modifiers` (Ctrl, Shift, Alt, Meta) are down, is that of a shortcut
+    /// that is in force, by the rule of [`Self::claim`]: it is then no way
+    /// back or forward as well. Push to talk has its button for as long as
+    /// `mode` is its mode, in a room or not: a button that goes back in one
+    /// place and speaks in another would take the window away under
+    /// whoever means to speak.
+    pub fn claims_button(&self, number: u8, modifiers: [bool; 4], mode: InputMode) -> bool {
+        let with = KeyName::down(modifiers);
+        self.in_force(KeyName::Mouse(number), &with, Some(mode))
+    }
+
+    /// Whether `key` belongs to a shortcut that is in force while the
+    /// modifiers `with` are down.
+    fn in_force(&self, key: KeyName, with: &[KeyName], talking: Option<InputMode>) -> bool {
         self.shortcuts.iter().any(|shortcut| {
             let held = match shortcut.action {
                 HotkeyAction::PushToTalk => Some(InputMode::PushToTalk),
@@ -279,16 +294,18 @@ impl KeyName {
 
     /// The modifiers that are down with `event`, in the order of a chord.
     fn modifiers(event: &KeyboardEvent) -> Vec<Self> {
-        [
-            (event.ctrl, Self::Ctrl),
-            (event.shift, Self::Shift),
-            (event.alt, Self::Alt),
-            (event.meta, Self::Meta),
-        ]
-        .into_iter()
-        .filter(|(down, _)| *down)
-        .map(|(_, name)| name)
-        .collect()
+        Self::down([event.ctrl, event.shift, event.alt, event.meta])
+    }
+
+    /// The modifiers that are down, in the order of a chord, which is the
+    /// order they are told in.
+    fn down(modifiers: [bool; 4]) -> Vec<Self> {
+        [Self::Ctrl, Self::Shift, Self::Alt, Self::Meta]
+            .into_iter()
+            .zip(modifiers)
+            .filter(|(_, down)| *down)
+            .map(|(name, _)| name)
+            .collect()
     }
 
     /// Whether `event` is a letter pressed with Ctrl, or with Command on a
@@ -410,6 +427,33 @@ mod tests {
             Some("Ctrl + Shift + F3")
         );
         assert_eq!(keys(HotkeyAction::PushToMute), None);
+    }
+
+    #[test]
+    fn a_side_button_is_a_shortcut_only_while_the_shortcut_is_in_force() {
+        const NONE: [bool; 4] = [false; 4];
+        const CTRL: [bool; 4] = [true, false, false, false];
+        let (talk, activity) = (InputMode::PushToTalk, InputMode::VoiceActivity);
+        let mut hotkeys = Hotkeys::defaults();
+        // Push to talk, on the button that goes back: whatever else is down.
+        assert!(hotkeys.claims_button(4, NONE, talk));
+        assert!(hotkeys.claims_button(4, CTRL, talk));
+        assert!(!hotkeys.claims_button(4, NONE, activity));
+        assert!(!hotkeys.claims_button(5, NONE, talk));
+
+        // Any other shortcut only with its own modifiers, in both modes.
+        let chord = KeyChord::new([KeyName::Ctrl, KeyName::Mouse(5)]);
+        hotkeys.set(HotkeyAction::ToggleMute, Some(chord));
+        for mode in [talk, activity] {
+            assert!(hotkeys.claims_button(5, CTRL, mode));
+            assert!(!hotkeys.claims_button(5, NONE, mode));
+        }
+
+        // Push to mute is the one of the other mode.
+        let button = KeyChord::new([KeyName::Mouse(5)]);
+        hotkeys.set(HotkeyAction::PushToMute, Some(button));
+        assert!(hotkeys.claims_button(5, NONE, activity));
+        assert!(!hotkeys.claims_button(5, NONE, talk));
     }
 
     #[test]

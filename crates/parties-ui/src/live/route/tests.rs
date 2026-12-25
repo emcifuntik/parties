@@ -27,6 +27,7 @@ use crate::model::{
 };
 use crate::theme::LightId;
 
+mod profile;
 mod removal;
 
 /// The window on the party with the id 1.
@@ -1801,8 +1802,9 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
     );
     assert_eq!(view.party_settings, Some(PartySettingsPage::Overview));
     assert_eq!(view.open_menu, None);
+    let shown = project(&sources, &view, NOW).party_admin;
     assert_eq!(
-        (view.admin.name.as_str(), view.admin.description.as_str()),
+        (&*shown.name, &*shown.description),
         ("Night Shift", "Late hours")
     );
     assert_eq!(view.admin.channel_name, "Lobby");
@@ -1814,7 +1816,7 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
     assert_eq!(ask.then, Then::KeepStats);
 
     // What the user typed stays when they turn the page.
-    view.admin.name = "Night Shift 2".to_owned();
+    view.admin.profile.name = Some("Night Shift 2".to_owned());
     let fetch = |page| Effect::Fetch {
         session: SessionKey(1),
         party: 1,
@@ -1828,7 +1830,7 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
         ),
         [fetch(Page::JoinCodes)]
     );
-    assert_eq!(view.admin.name, "Night Shift 2");
+    assert_eq!(view.admin.profile.name.as_deref(), Some("Night Shift 2"));
     assert_eq!(
         go(
             &mut view,
@@ -1857,37 +1859,6 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
     );
     go(&mut view, &sources, Command::ClosePartySettings);
     assert_eq!(view.party_settings, None);
-}
-
-#[test]
-fn the_party_profile_sends_only_what_changed() {
-    let sources = with_roles();
-    let mut view = on_party();
-    go(
-        &mut view,
-        &sources,
-        Command::ShowPartySettings(PartySettingsPage::Overview),
-    );
-
-    assert!(admin(&mut view, &sources, AdminCommand::CommitPartyProfile).is_empty());
-    // A party keeps its name when the field is emptied.
-    view.admin.name = "  ".to_owned();
-    assert!(admin(&mut view, &sources, AdminCommand::CommitPartyProfile).is_empty());
-    assert_eq!(view.admin.name, "Night Shift");
-
-    // The bound is the protocol's: what the party takes is what is sent.
-    let longest = parties_proto::limits::MAX_DESCRIPTION_CHARS;
-    view.admin.description = "x".repeat(longest + 60);
-    let effects = admin(&mut view, &sources, AdminCommand::CommitPartyProfile);
-    match &request(&effects).request {
-        PartyRequest::UpdateServerSettings(update) => {
-            assert_eq!(update.base_revision, 3);
-            assert_eq!(update.name, None);
-            assert_eq!(update.description.as_ref().map(String::len), Some(longest));
-        }
-        other => panic!("an update of the settings was expected, not {other:?}"),
-    }
-    assert_eq!(view.admin.description.len(), longest);
 }
 
 #[test]

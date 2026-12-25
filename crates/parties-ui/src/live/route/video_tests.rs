@@ -10,7 +10,6 @@ use parties_perm::Permissions;
 use parties_store::settings as stored;
 
 use super::super::effect::{Outcome, ShownStream, StreamKey};
-use super::super::limits::MAX_SHOWN_STILLS;
 use super::super::project::project;
 use super::super::source::SessionKey;
 use super::super::testing::{
@@ -22,6 +21,8 @@ use super::*;
 use crate::model::{
     AppSwitch, ChannelId, ListField, SettingsPage, ShareKind, StreamSource, ToastKind, UserId,
 };
+
+mod stills;
 
 /// The window on the party with the id 1.
 fn on_party() -> ViewState {
@@ -1171,106 +1172,6 @@ fn key(track: u32) -> StreamKey {
         session: SESSION,
         track,
     }
-}
-
-#[test]
-fn stills_are_wanted_for_the_tiles_of_others_and_only_while_they_are_drawn() {
-    // The user shares a screen (7); Jonas shares a screen (5) and a camera
-    // (6), and somebody else a camera (8).
-    let sources = room(
-        vec![(VideoKind::Screen, 7)],
-        vec![
-            stream(5, JONAS, VideoKind::Screen),
-            stream(6, JONAS, VideoKind::Camera),
-            stream(8, 11, VideoKind::Camera),
-        ],
-    );
-    let mut view = on_party();
-    // The chat is in the middle: no tile is drawn, and nothing is fetched.
-    assert!(wanted_stills(&view, &sources).is_empty());
-
-    // The tiles of the room: every stream of somebody else, in the order
-    // of the tiles. The user's own tile shows what is captured.
-    view.center = CenterView::Room;
-    assert_eq!(wanted_stills(&view, &sources), [key(5), key(6), key(8)]);
-
-    // A stream that is watched has a live picture wherever it is drawn:
-    // its still is not fetched.
-    let mut watched = sources.clone();
-    let mut jonas = stream(5, JONAS, VideoKind::Screen);
-    jonas.watch = WatchState::Watching;
-    in_lobby(
-        data(&mut watched),
-        vec![(VideoKind::Screen, 7)],
-        vec![
-            jonas,
-            stream(6, JONAS, VideoKind::Camera),
-            stream(8, 11, VideoKind::Camera),
-        ],
-    );
-    assert_eq!(wanted_stills(&view, &watched), [key(6), key(8)]);
-
-    // A stream on show takes the place of the tiles, in the window or in
-    // one of its own: no still is drawn.
-    let mut opened = view.clone();
-    go(&mut opened, &sources, watch(JONAS));
-    assert!(opened.stream.is_some());
-    assert!(wanted_stills(&opened, &sources).is_empty());
-    opened.stream.as_mut().expect("on show").popped_out = true;
-    assert!(wanted_stills(&opened, &sources).is_empty());
-    // Closed again, the tiles are back.
-    go(&mut opened, &sources, Command::CloseStream);
-    assert_eq!(wanted_stills(&opened, &sources), [key(5), key(6), key(8)]);
-
-    // Out of view: the settings of the party, another view, a window that
-    // is not on the screen, a room the user left.
-    let mut settings = view.clone();
-    settings.party_settings = Some(PartySettingsPage::Overview);
-    assert!(wanted_stills(&settings, &sources).is_empty());
-    let mut home = view.clone();
-    home.view = View::Home;
-    assert!(wanted_stills(&home, &sources).is_empty());
-    let mut hidden = view.clone();
-    hidden.shown = false;
-    assert!(wanted_stills(&hidden, &sources).is_empty());
-    assert!(wanted_stills(&view, &one_party()).is_empty());
-}
-
-#[test]
-fn no_more_stills_are_wanted_than_the_window_shows() {
-    // More streams than the tiles show stills of: the first by owner and
-    // kind have one, the rest a tile without a picture.
-    let many = u32::try_from(MAX_SHOWN_STILLS).expect("a small bound") + 5;
-    let others = (0..many)
-        .map(|index| stream(100 + index, 500 + u64::from(index), VideoKind::Camera))
-        .collect();
-    let sources = room(Vec::new(), others);
-    let mut view = on_party();
-    view.center = CenterView::Room;
-    let wanted = wanted_stills(&view, &sources);
-    assert_eq!(wanted.len(), MAX_SHOWN_STILLS);
-    let listed: Vec<u32> = sources.sessions[0]
-        .data
-        .room_streams()
-        .iter()
-        .take(MAX_SHOWN_STILLS)
-        .map(|stream| stream.track_id)
-        .collect();
-    assert_eq!(
-        wanted.iter().map(|stream| stream.track).collect::<Vec<_>>(),
-        listed
-    );
-
-    // Two sessions of one member that share the same kind have one tile:
-    // the still of the first is fetched, the other has nowhere to be drawn.
-    let sources = room(
-        Vec::new(),
-        vec![
-            stream(5, JONAS, VideoKind::Screen),
-            stream(9, JONAS, VideoKind::Screen),
-        ],
-    );
-    assert_eq!(wanted_stills(&view, &sources), [key(5)]);
 }
 
 #[test]

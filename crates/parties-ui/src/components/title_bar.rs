@@ -1,13 +1,12 @@
 //! The title bar: brand, switcher (Home, Settings, the parties, "+"), the
-//! update that is ready, if any, and the window buttons. It sits inside lurq's window chrome, which makes the
-//! bar a drag region; every control here swallows its press so it does not
+//! update that is ready, if any, and the window buttons. It sits inside
+//! lurq's window chrome, which makes the bar a drag region; every control here swallows its press so it does not
 //! start a drag.
 //!
-//! A press on a window button is never only the press that closes an
-//! open menu or list: one press closes the window whatever is open in
-//! it. The toolkit gives a press beside a menu to what it landed on only
-//! when that is something a popup is declared for, so each button
-//! declares one that never opens ([`ShellModel::closed_list_signal`]).
+//! A press on the bar is never only the press that closes an open menu, a
+//! list or the card of a member: one press closes them and switches the
+//! view, or closes the window. The toolkit closes no menu for a press that
+//! was swallowed, so the bar does it ([`ShellModel::press_on_title_bar`]).
 //!
 //! On macOS the window buttons are at the left end, and are the system's
 //! own three lights: the toolkit puts those where the bar marks its
@@ -16,7 +15,7 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent, window::WindowHandle},
-    components::{Button, Popup, Rect, Row, Spacer, Stack},
+    components::{Button, Rect, Row, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{CursorIcon, Element, WindowControl, color::Color},
 };
@@ -27,7 +26,7 @@ use super::{
     icon::{Icon, icon},
     icon_button,
     surface::{FILL, surfaced},
-    swallow_press, tokens,
+    tokens,
 };
 use crate::{
     commands::Command,
@@ -40,7 +39,7 @@ use crate::{
         tokens::RADIUS_CHIP,
         typography::text,
     },
-    view_model::{ShellModel, WindowButton},
+    view_model::ShellModel,
 };
 
 /// Side of a switcher tile and height of the wide item.
@@ -80,12 +79,14 @@ impl Component for TitleBar {
         if !first_run {
             lead = lead.child(switcher_bar(&tokens, &model, &switcher));
         }
+        let pressed = model.clone();
         let mut bar = Row::new()
             .id("title-bar")
             .width(FILL)
             .height(TITLE_BAR_HEIGHT)
             .padding_horizontal(8.0)
-            .align_items(Alignment::Center);
+            .align_items(Alignment::Center)
+            .on_mouse_down(move |event: MouseEvent| pressed.press_on_title_bar(&event));
         if WINDOW_BUTTONS_LEFT && !window.is_full_screen {
             bar = bar
                 .child(Spacer::new().width(LIGHTS_INSET))
@@ -130,7 +131,7 @@ fn update_chip(tokens: &Tokens, model: &ShellModel, version: &str) -> Row {
             .padding_horizontal(10.0)
             .align_items(Alignment::Center)
             .rounded(RADIUS_CHIP)
-            .on_mouse_down(swallow_press)
+            .on_mouse_down(model.title_bar_control())
             .on_click(model.command(Command::RestartToUpdate))
             .child(text(
                 TextRole::CaptionStrong,
@@ -155,7 +156,7 @@ fn brand(tokens: &Tokens, model: &ShellModel) -> Row {
                 .justify(Justify::Center)
                 .rounded(RADIUS_CHIP)
                 .background(tokens.accent)
-                .on_mouse_down(swallow_press)
+                .on_mouse_down(model.title_bar_control())
                 .on_click(model.command(Command::CycleLight))
                 .child(icon(Icon::Brand, 13.0, tokens.on_accent))
                 .named(msg::control_next_light()),
@@ -191,6 +192,7 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
     .child(
         view_item(
             tokens,
+            model,
             Icon::Home,
             msg::title_home(),
             switcher.view == View::Home,
@@ -202,6 +204,7 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
     .child(
         view_item(
             tokens,
+            model,
             Icon::Settings,
             msg::title_settings(),
             switcher.view == View::Settings,
@@ -216,7 +219,7 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
         let connected = switcher.connected == Some(party.id);
         let in_view = switcher.view == View::Party(party.id);
         bar = bar.child(
-            party_item(tokens, party, connected, in_view)
+            party_item(tokens, model, party, connected, in_view)
                 .id(format!("switch-party-{}", party.id.0))
                 .on_click(model.command(Command::ShowView(View::Party(party.id))))
                 .named_if(&party.name, !in_view),
@@ -225,7 +228,7 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
 
     // "+" asks for a join code, like "Join a party" on Home.
     bar.child(
-        tile(tokens, Icon::Plus, 14.0, tokens.text_secondary)
+        tile(tokens, model, Icon::Plus, 14.0, tokens.text_secondary)
             .id("switch-add")
             .on_click(model.command(Command::JoinWithCode))
             .named(msg::home_join_with_code()),
@@ -233,7 +236,7 @@ fn switcher_bar(tokens: &Tokens, model: &ShellModel, switcher: &Switcher) -> Row
 }
 
 /// A switcher item that is one icon.
-fn tile(tokens: &Tokens, glyph: Icon, icon_size: f32, color: Color) -> Button {
+fn tile(tokens: &Tokens, model: &ShellModel, glyph: Icon, icon_size: f32, color: Color) -> Button {
     icon_button(
         tokens,
         glyph,
@@ -244,18 +247,18 @@ fn tile(tokens: &Tokens, glyph: Icon, icon_size: f32, color: Color) -> Button {
         tokens.tile.fill,
     )
     .role(Role::Tab)
-    .on_mouse_down(swallow_press)
+    .on_mouse_down(model.title_bar_control())
 }
 
 /// The item of the view the window is on: the icon with its label.
-fn wide_item(contents: Button) -> Button {
+fn wide_item(model: &ShellModel, contents: Button) -> Button {
     contents
         .height(ITEM)
         .padding_left(7.0)
         .padding_right(8.0)
         .spacing(7.0)
         .align_items(Alignment::Center)
-        .on_mouse_down(swallow_press)
+        .on_mouse_down(model.title_bar_control())
 }
 
 /// What an item shows only while its view is the one in the window: it
@@ -269,11 +272,18 @@ fn in_view_only(tokens: &Tokens, content: impl Into<Element>) -> Row {
 
 /// Home or Settings: a tile, or the wide item with its label when in view.
 /// The fill of the item in view blends in from the tile it was.
-fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Button {
+fn view_item(
+    tokens: &Tokens,
+    model: &ShellModel,
+    glyph: Icon,
+    label: &str,
+    in_view: bool,
+) -> Button {
     if !in_view {
-        return tile(tokens, glyph, 16.0, tokens.text_secondary);
+        return tile(tokens, model, glyph, 16.0, tokens.text_secondary);
     }
     wide_item(
+        model,
         control(tokens)
             .shows_page(true)
             .rounded(tokens.tile.radius)
@@ -288,7 +298,13 @@ fn view_item(tokens: &Tokens, glyph: Icon, label: &str, in_view: bool) -> Button
 }
 
 /// A party: lit in the accent while connected, wide with its name while in view.
-fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool) -> Button {
+fn party_item(
+    tokens: &Tokens,
+    model: &ShellModel,
+    party: &PartyTab,
+    connected: bool,
+    in_view: bool,
+) -> Button {
     let glyph = party_icon(party.icon);
     // The picture the party chose stands where its icon would.
     let mark = |size: f32, color: Color| -> Element {
@@ -313,9 +329,9 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
                 .justify(Justify::Center)
                 .rounded(RADIUS_CHIP)
                 .hover_fill(tokens.tile.fill)
-                .on_mouse_down(swallow_press)
+                .on_mouse_down(model.title_bar_control())
                 .child(mark(16.0, color)),
-            None => tile(tokens, glyph, 16.0, color),
+            None => tile(tokens, model, glyph, 16.0, color),
         };
         return if connected {
             surfaced!(item, tokens.pill_active)
@@ -334,6 +350,7 @@ fn party_item(tokens: &Tokens, party: &PartyTab, connected: bool, in_view: bool)
         tokens.text
     };
     wide_item(
+        model,
         surfaced!(control(tokens).shows_page(true), surface)
             .child(mark(15.0, icon_color))
             .child(in_view_only(
@@ -389,9 +406,8 @@ fn each_window_button(
     window: &WindowHandle,
     size: (f32, f32),
 ) -> [Element; 3] {
-    let button = |which: WindowButton, glyph: Icon, icon_size: f32, hover: Color| {
+    let button = |which: WindowControl, glyph: Icon, icon_size: f32, hover: Color| {
         // Each takes presses, and leaves the keyboard where it is.
-        let anchor = model.window_button(which);
         let button = icon_button(
             tokens,
             glyph,
@@ -402,25 +418,19 @@ fn each_window_button(
             hover,
         )
         .cursor(CursorIcon::Default)
-        .on_mouse_down(swallow_press)
-        .ref_element(anchor.clone())
-        .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()));
+        .on_mouse_down(model.title_bar_control());
         if !WINDOW_BUTTONS_LEFT {
             return button;
         }
         // Where the toolkit puts the lights of the system. On Windows the
         // mark means something else (the system takes the presses).
-        button.window_control(match which {
-            WindowButton::Minimise => WindowControl::Minimize,
-            WindowButton::Maximise => WindowControl::Maximize,
-            WindowButton::Close => WindowControl::Close,
-        })
+        button.window_control(which)
     };
     let maximized = window.is_maximized;
     let (minimise, maximise, close) = (window.clone(), window.clone(), window.clone());
     [
         button(
-            WindowButton::Minimise,
+            WindowControl::Minimize,
             Icon::Minimise,
             14.0,
             tokens.tile.fill,
@@ -429,7 +439,7 @@ fn each_window_button(
         .on_click(move |_: MouseEvent| minimise.set_minimized(true))
         .named(msg::control_minimise()),
         button(
-            WindowButton::Maximise,
+            WindowControl::Maximize,
             if maximized {
                 Icon::Restore
             } else {
@@ -446,7 +456,7 @@ fn each_window_button(
             msg::control_maximise()
         }),
         button(
-            WindowButton::Close,
+            WindowControl::Close,
             Icon::Close,
             14.0,
             tokens.control_danger.border,
