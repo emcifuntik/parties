@@ -40,7 +40,7 @@ use lurq::{
 pub use self::animated::Animated;
 use super::metrics::{LIST_ROW_SLOTS, PANEL_GAP, SIDE_PANEL_WIDTH, TOAST_GAP, TOAST_HEIGHTS};
 
-mod animated;
+pub(crate) mod animated;
 
 /// How long things take, in milliseconds. Four steps, and no others.
 ///

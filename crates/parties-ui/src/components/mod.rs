@@ -24,6 +24,9 @@
 //! - [`voice_block`] and [`voice_menus`]: the profile and voice block with
 //!   its Stream and presence menus.
 //! - [`chat_panel`], [`message_list`], [`composer`]: the chat.
+//!   [`message_text`]: the text of a message, with its links;
+//!   [`link_place`] and [`link_focus`]: which of them a press or a key is
+//!   about.
 //!   [`chat_scroll`]: where the list of messages is scrolled.
 //!   [`to_newest`]: the button down to the newest message.
 //!   [`file_name`]: the name of a file where it is too long for its place.
@@ -84,11 +87,14 @@ pub mod home;
 pub mod icon;
 pub mod join_dialog;
 pub mod key_dialog;
+mod link_focus;
+mod link_place;
 pub mod list_popup;
 mod member_hold;
 pub mod member_list;
 mod member_name;
 pub mod message_list;
+mod message_text;
 mod move_to_room;
 pub mod music_menu;
 pub mod notices;

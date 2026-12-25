@@ -20,6 +20,7 @@ mod history;
 mod lookup;
 mod names;
 mod open_lists;
+mod outside;
 mod pages;
 mod picks;
 mod pictures;
@@ -46,6 +47,7 @@ pub use self::devices::{
 pub use self::history::note_place;
 pub use self::lookup::{join_upkeep, parties_watched, wanted_lookup, watch_effect};
 use self::names::{ask_own_name, set_nickname};
+use self::outside::copy;
 pub use self::pages::{capture_upkeep, pages_upkeep};
 pub use self::pictures::{full_news, wanted_full, wanted_previews};
 pub use self::reading::{chat_upkeep, in_view};
@@ -1176,19 +1178,6 @@ fn restore_identity(view: &mut ViewState) -> Vec<Effect> {
     }]
 }
 
-/// The text a "copy" command puts on the clipboard, with the notice that
-/// says so.
-fn copy(text: impl Into<String>, said: &str) -> Vec<Effect> {
-    let text = text.into();
-    if text.is_empty() {
-        return Vec::new();
-    }
-    vec![Effect::Copy {
-        text,
-        said: said.to_owned(),
-    }]
-}
-
 /// Applies `command` to the view state and returns what it asks of the
 /// engine and of the client database.
 pub fn route(
@@ -1558,6 +1547,8 @@ pub fn route(
                 _ => vec![Effect::ReadRecoveryPhrase],
             }
         }
+        Command::OpenLink(address) => outside::open_link(view, address),
+        Command::CopyLink(address) => outside::copy_link(view, address),
         // The chat: its lists, its messages, the draft and its files.
         Command::TogglePinned
         | Command::ToggleSearch

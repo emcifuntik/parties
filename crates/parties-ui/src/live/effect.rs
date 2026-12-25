@@ -9,7 +9,6 @@ use parties_core::{
     ShareTargets, VideoError,
 };
 use parties_identity::{Fingerprint, KeyHash, PublicKey};
-use parties_proto::v2;
 use parties_store::{PartyAddress, Settings};
 
 use super::authenticator::AuthenticatorError;
@@ -18,10 +17,12 @@ use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop};
 
 mod answer;
 mod chat;
+mod lists;
 mod request;
 
 pub use self::answer::{Answer, SettingsSave, Then};
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
+pub use self::lists::{Page, PageKind, Rows};
 pub use self::request::PartyRequest;
 
 /// Something outside the view state that a command asks for.
@@ -130,6 +131,10 @@ pub enum Effect {
     /// Put a text on the clipboard, and say so with `said` once it is
     /// there. Nothing happens when the shell gave the core no clipboard.
     Copy { text: String, said: String },
+    /// Open an address in the browser of the system: one that was checked
+    /// ([`parties_proto::links::is_link`]). A notice says when it did not
+    /// open, also when the shell gave the core no way to.
+    OpenLink { address: String },
     /// Read the recovery phrase of the identity from this device's
     /// keystore, to show it.
     ReadRecoveryPhrase,
@@ -422,40 +427,6 @@ pub struct Ask {
     /// What a refusal says first: "Could not create the channel."
     pub failed: String,
     pub then: Then,
-}
-
-/// The lists of the party settings that a bulk request fills.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PageKind {
-    Members,
-    JoinCodes,
-    Bans,
-    Audit,
-}
-
-/// One bulk request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    /// Members with an id greater than this one.
-    Members {
-        after: u64,
-    },
-    /// Every join code the user may see, the used ones included.
-    JoinCodes,
-    Bans,
-    /// Audit entries before this one; 0 for the newest.
-    Audit {
-        before: u64,
-    },
-}
-
-/// The rows a bulk request brought.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Rows {
-    Members { after: u64, page: v2::MemberPage },
-    JoinCodes(v2::JoinCodePage),
-    Bans(v2::BanPage),
-    Audit { before: u64, page: v2::AuditPage },
 }
 
 /// How a connect ended.

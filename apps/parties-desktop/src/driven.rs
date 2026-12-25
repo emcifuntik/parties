@@ -14,6 +14,7 @@
 //! | copies a text | [`Driven`] keeps it: `system.clipboard`, and counts the copies: `system.copies` |
 //! | asks for a file | the answer the test queued for that dialog, or "cancelled"; listed in `system.dialogs` |
 //! | opens a folder | nothing is started; listed in `system.opened_folders` |
+//! | opens a link of a message | no browser is started; listed in `system.opened_links` |
 //! | shows a notification | nothing is shown; listed in `system.notifications` |
 //! | brings its window to the front | the window is shown where it is and is not activated; counted in `system.window.activations_asked` |
 //! | makes or asks a passkey or a hardware key | answered in memory by [`DrivenAuthenticator`]: the passkey dialog of the system is never opened. The test plays the user and the key (`system_authenticator`) and reads what was asked: `system.authenticator` |
@@ -51,7 +52,7 @@
 //! refuses the key chord that would read the real clipboard.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -67,10 +68,12 @@ use serde_json::{Value, json};
 use crate::os::{NoCues, Unsupported};
 use crate::platform::{AudioChoice, VideoChoice};
 use crate::services::{
-    Autostart, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification, Notifier,
-    ServiceError, Services, WindowControl,
+    Autostart, Browser, Clipboard, CueSink, FileDialogs, FileManager, LinkHandler, Notification,
+    Notifier, Services, WindowControl,
 };
 use crate::shell::Setup;
+
+mod services;
 
 /// The most answers to dialogs that wait to be asked for.
 pub const MAX_ANSWERS: usize = 64;
@@ -142,6 +145,7 @@ struct Record {
     answers: VecDeque<(Dialog, Vec<PathBuf>)>,
     asked: VecDeque<Asked>,
     folders: VecDeque<PathBuf>,
+    links: VecDeque<String>,
     notifications: VecDeque<Notification>,
 }
 
@@ -759,6 +763,7 @@ impl Driven {
             })).collect::<Vec<_>>(),
             "answers_waiting": record.answers.iter().map(|(dialog, _)| dialog.name()).collect::<Vec<_>>(),
             "opened_folders": record.folders,
+            "opened_links": record.links,
             "notifications": record.notifications.iter().map(|notification| json!({
                 "title": notification.title,
                 "body": notification.body,
@@ -780,55 +785,6 @@ impl Driven {
                 })),
             },
         })
-    }
-}
-
-impl Clipboard for Driven {
-    fn set_text(&self, text: &str) -> Result<(), ServiceError> {
-        let mut record = self.record();
-        record.clipboard = Some(text.to_owned());
-        record.copies = record.copies.saturating_add(1);
-        Ok(())
-    }
-}
-
-impl FileDialogs for Driven {
-    fn open_key_file(&self) -> Option<PathBuf> {
-        self.ask(Dialog::OpenKeyFile, None).into_iter().next()
-    }
-
-    fn save_recovery_phrase(&self, suggested: &str) -> Option<PathBuf> {
-        self.ask(Dialog::SaveRecoveryPhrase, Some(suggested))
-            .into_iter()
-            .next()
-    }
-
-    fn open_picture(&self) -> Option<PathBuf> {
-        self.ask(Dialog::OpenPicture, None).into_iter().next()
-    }
-
-    fn open_attachments(&self) -> Vec<PathBuf> {
-        self.ask(Dialog::OpenAttachments, None)
-    }
-
-    fn save_download(&self, suggested: &str) -> Option<PathBuf> {
-        self.ask(Dialog::SaveDownload, Some(suggested))
-            .into_iter()
-            .next()
-    }
-}
-
-impl FileManager for Driven {
-    fn open_folder(&self, path: &Path) -> Result<(), ServiceError> {
-        remember(&mut self.record().folders, path.to_path_buf());
-        Ok(())
-    }
-}
-
-impl Notifier for Driven {
-    fn notify(&self, notification: &Notification) -> Result<(), ServiceError> {
-        remember(&mut self.record().notifications, notification.clone());
-        Ok(())
     }
 }
 
@@ -886,6 +842,7 @@ pub fn install(services: &mut Services) -> (Arc<Driven>, McpOptions) {
     services.clipboard = Arc::clone(&driven) as Arc<dyn Clipboard>;
     services.dialogs = Arc::clone(&driven) as Arc<dyn FileDialogs>;
     services.files = Arc::clone(&driven) as Arc<dyn FileManager>;
+    services.browser = Arc::clone(&driven) as Arc<dyn Browser>;
     services.notifier = Arc::clone(&driven) as Arc<dyn Notifier>;
     // The passkey interface of the system opens a dialog on the user's
     // screen and waits for their touch: a driven client never reaches it.
@@ -1105,6 +1062,8 @@ fn screen_tool(window: Arc<dyn WindowControl>) -> HostTool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::services::fake::Fakes;
 
@@ -1126,6 +1085,7 @@ mod tests {
 
         services.clipboard.set_text("parties://example").unwrap();
         services.files.open_folder(Path::new("logs")).unwrap();
+        services.browser.open("https://example.org").unwrap();
         services
             .notifier
             .notify(&Notification {
@@ -1139,6 +1099,7 @@ mod tests {
         assert_eq!(state["clipboard"], "parties://example");
         assert_eq!(state["copies"], 1);
         assert_eq!(state["opened_folders"], json!(["logs"]));
+        assert_eq!(state["opened_links"], json!(["https://example.org"]));
         assert_eq!(state["notifications"][0]["body"], "Mila joined Lobby");
         assert_eq!(state["window"]["activations_asked"], 1);
         assert_eq!(state["window"]["place"], Value::Null);
@@ -1147,6 +1108,7 @@ mod tests {
         assert_eq!(state["window"]["in_front"], false);
         assert!(fakes.clipboard.texts().is_empty());
         assert!(fakes.files.opened().is_empty());
+        assert!(fakes.browser.opened().is_empty());
         assert!(fakes.notifier.shown().is_empty());
         assert_eq!(fakes.window.shown(), 0);
         assert!(!fakes.window.is_in_front());

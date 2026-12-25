@@ -2234,7 +2234,8 @@ keyboard and sends the same command.
 
 In the chat a press of the right button on a message opens its menu:
 reply, the two quick reactions and "Add reaction" (any emoji, from the
-picker), copy, and for those who may: edit (one's own),
+picker), copy, on a link also "Copy link" and "Open link" for the one under
+the pointer or with the keyboard, and for those who may: edit (one's own),
 pin and delete (one's own, or any for a moderator; deleting asks first).
 The smiley of the composer opens the emoji picker above itself: the emoji
 used lately (kept in the client database, 27 at most), the nine groups of
@@ -2594,6 +2595,28 @@ has four parts, three of them pure:
 - **Typing** costs no turn: an effect of the toolkit reads the composer's
   text and wakes the task that keeps the chat open, at most every three
   seconds.
+- **Links in messages** (`components::message_text`). Every address with
+  `http://` or `https://` in the text of a message is a link: in the tint of
+  the accent, underlined under the pointer and with the keyboard, which
+  reaches it as it reaches the reactions and the files. A click or Enter
+  opens it in the browser of the system. The text always shows the whole
+  address, nothing is a link that only looks like one (`example.org`), and
+  nothing is asked of the address before the click: there are no previews.
+  Which part of a text is an address is one function
+  (`parties_proto::links`), for every client; it finds 16 in one message at
+  most, and what comes after them stays text. The bound is for a flood: when
+  the colours change, 100 of the longest messages take 105 to 137 ms with 16
+  links in each, 275 ms with 64 and 8 ms with none (on one machine,
+  optimized). Opening is the command `OpenLink`, which looks at the address
+  again and sends nothing but one whole address to the browser
+  ([04](04-connection-security.md) section 7, which also says which lines
+  have no links). A message without a link is drawn as any paragraph is. One
+  with links is lurq's styled text, drawn without its editor and given as
+  text with ranges, never as Markdown: it is selected, copied and wrapped as
+  one text, and built when its message or the colours change, not in a
+  frame. Line breaks at the end of a message are drawn in neither. Topics,
+  descriptions, names and the list of pinned messages show addresses as
+  text.
 - **Pasting into the chat** (`model::paste`). The clipboard often holds one
   thing in several forms, and one rule says what a paste is. Files that were
   copied in a file manager are attached, whatever lies beside them. A picture

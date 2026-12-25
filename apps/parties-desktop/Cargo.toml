@@ -149,13 +149,14 @@ cap = { version = "0.1", optional = true }
 # library when it is first needed (`Win32_System_LibraryLoader`), so that
 # a system without it still starts the client.
 # The languages of the user, to show the window in one of them:
-# `Win32_Globalization`. The size of an icon in the tray at the scaling of
+# `Win32_Globalization`. An apartment of COM for the call that opens a link:
+# `Win32_System_Com`. The size of an icon in the tray at the scaling of
 # the taskbar: `Win32_UI_HiDpi`.
 # For the updater, `src/os/windows/win32/authenticode.rs`: who signed an
 # executable (`Win32_Security_WinTrust`, with the two features its
 # structures need).
 # The version is one the workspace already resolves to.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
 # the per-user autostart entry and the `parties://` link handler.
 windows-registry = "0.6"

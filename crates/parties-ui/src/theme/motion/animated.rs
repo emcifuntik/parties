@@ -16,7 +16,7 @@ const PRESSED_OPACITY: f32 = 0.72;
 /// The ring of what the keyboard is on: its width and its distance from the
 /// edge. It lies inside: a list, a panel and a dialog cut off what reaches
 /// past them.
-const FOCUS_RING: (f32, f32) = (2.0, -2.0);
+pub(crate) const FOCUS_RING: (f32, f32) = (2.0, -2.0);
 /// How far the ring stands from what has no edge of its own: a message.
 const FOCUS_RING_APART: f32 = 4.0;
 

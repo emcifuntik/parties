@@ -54,6 +54,11 @@ pub enum Command {
     TogglePin(MessageId),
     /// Copy the text of a message.
     CopyMessage(MessageId),
+    /// Open an address in the browser of the system. It is taken only if it
+    /// is one link and nothing else ([`parties_proto::links::is_link`]).
+    OpenLink(String),
+    /// Copy the address of a link.
+    CopyLink(String),
     /// Ask before a message is deleted for everyone.
     AskDeleteMessage(MessageId),
     /// Send a message again that the party did not take.

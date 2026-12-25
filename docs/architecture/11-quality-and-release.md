@@ -114,6 +114,7 @@ encoding gives its input back; memory is bounded by the length of the input
 | Sounds from a file | File | `wav` |
 | Sealed picture cache, keystore entries | File | `client_files` |
 | What a second start hands to the first, command lines from links | Local program | `handover` |
+| Addresses in the text of a message, and what the browser may be given | Peer | `message_links` |
 | Words of a search: every text a member can send is one, and none takes seconds in a small database | Peer | `chat_search` |
 | The manifest of an update, unsigned and behind a good signature; the list of features; the package an installer carries, and the channel that a client, an installer and a disk image say they were made for | Download, and what the release command signs | `update_manifest`, `update_features`, `update_package` |
 | `server.toml` with the environment, files and values of `partiesctl`, metrics requests | Operator | `server_config`, `operator_files`, `operator_values`, `metrics_request` |

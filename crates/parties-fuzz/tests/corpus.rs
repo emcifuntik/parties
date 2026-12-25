@@ -122,6 +122,7 @@ mod seeds {
 
     use super::common::{fixtures, strategies};
 
+    mod said;
     mod updates;
 
     type Seeds = Vec<Vec<u8>>;
@@ -157,7 +158,6 @@ mod seeds {
             ("metrics_request", requests()),
             ("operator_files", operator_files()),
             ("operator_values", operator_values()),
-            ("chat_search", searches()),
             ("chat_message", chat_messages()),
             (
                 "video_stream",
@@ -172,6 +172,7 @@ mod seeds {
             ("handover", handovers()),
             ("download_name", download_names()),
         ];
+        all.extend(said::all());
         all.extend(updates::all());
         all
     }
@@ -757,16 +758,6 @@ mod seeds {
                 key(1),
                 "ab".repeat(32)
             ),
-        ])
-    }
-
-    fn searches() -> Seeds {
-        text(&[
-            "message another",
-            "say \"hi\" OR NOT c*",
-            "text:a NEAR(b c)",
-            "a.a.a.a",
-            "Zażółć gęślą",
         ])
     }
 
