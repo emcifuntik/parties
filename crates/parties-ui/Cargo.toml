@@ -59,7 +59,7 @@ parties-update = { path = "../parties-update" }
 # lurq's. `canvas` draws the SVG icons, `image` decodes the pictures,
 # `markdown` has the texts with links in them: no text is read as Markdown
 # (`components/message_text.rs`). It adds `pulldown-cmark` (MIT).
-lurq = { version = "0.87", default-features = false, features = ["canvas", "image", "markdown"] }
+lurq = { version = "0.88", default-features = false, features = ["canvas", "image", "markdown"] }
 # Phosphor icons as SVG source strings (MIT). Only the icons named in
 # `components/icon.rs` end up in the binary.
 phosphor-svgs = "0.5"

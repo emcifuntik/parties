@@ -1,5 +1,5 @@
 #!/bin/sh
-# Mends lurq 0.87.0 for macOS, in the copy cargo has unpacked. Run once
+# Mends lurq 0.88.0 for macOS, in the copy cargo has unpacked. Run once
 # before a build on a Mac; a second run changes nothing. It goes with the
 # lurq that has all of it by itself.
 #
@@ -18,7 +18,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 cargo fetch --locked
-for lurq in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/lurq-0.87.0/src/app; do
+for lurq in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/lurq-0.88.0/src/app; do
     shell=$lurq/winit_shell.rs
     # From the file as it came, whatever an older script made of it.
     [ -f "$shell.orig" ] || cp "$shell" "$shell.orig"
