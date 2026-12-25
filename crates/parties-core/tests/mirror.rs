@@ -13,8 +13,8 @@ use parties_proto::bytes::Bytes;
 use parties_proto::codes::CloseCode;
 use parties_proto::v2::event::Body;
 use parties_proto::v2::{
-    self, ChannelKind, ChannelPermissions, Mentions, Message, Presence, ReadState, Role, Track,
-    TrackKind, VoiceState,
+    self, ChannelKind, ChannelPermissions, Mentions, Message, MessageCreated, Presence, ReadState,
+    Role, Track, TrackKind, VoiceState,
 };
 use parties_transport::{ConnectionLost, ReadyFrames};
 use support::{
@@ -436,6 +436,7 @@ async fn every_kind_of_event_changes_the_state_and_announces_its_rows() {
             uses: 1,
             ..v2::JoinCode::default()
         }),
+        former_members: Vec::new(),
     });
     peer.event(code.clone()).await;
     assert_eq!(
@@ -444,18 +445,20 @@ async fn every_kind_of_event_changes_the_state_and_announces_its_rows() {
     );
 
     // The chat is passed on; the unread marker of the channel moves.
-    let created = Body::MessageCreated(v2::MessageCreated {
-        message: Some(Message {
-            id: 900,
-            channel_id: GENERAL,
-            author_id: 8,
-            text: "hello".to_owned(),
-            mentions: Some(Mentions {
-                everyone: true,
-                ..Mentions::default()
-            }),
-            ..Message::default()
+    let message = Message {
+        id: 900,
+        channel_id: GENERAL,
+        author_id: 8,
+        text: "hello".to_owned(),
+        mentions: Some(Mentions {
+            everyone: true,
+            ..Mentions::default()
         }),
+        ..Message::default()
+    };
+    let created = Body::MessageCreated(MessageCreated {
+        message: Some(message),
+        former_members: Vec::new(),
     });
     peer.event(created.clone()).await;
     let marker = ReadState {

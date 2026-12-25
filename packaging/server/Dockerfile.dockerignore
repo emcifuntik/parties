@@ -7,4 +7,6 @@
 !apps
 !crates
 !l10n
+!packaging/server/linux/debug-files.sh
 !sounds
+!vendor

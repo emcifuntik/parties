@@ -207,10 +207,10 @@ impl ViewState {
             dialog.set_text(text.clone().into_inner());
         }
         if now.admin_name != seen.admin_name {
-            self.admin.name.clone_from(&now.admin_name);
+            self.admin.profile.name = Some(now.admin_name.clone());
         }
         if now.admin_description != seen.admin_description {
-            self.admin.description.clone_from(&now.admin_description);
+            self.admin.profile.description = Some(now.admin_description.clone());
         }
         if now.admin_member_search != seen.admin_member_search {
             self.admin

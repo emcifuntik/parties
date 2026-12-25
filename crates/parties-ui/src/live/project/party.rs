@@ -9,10 +9,10 @@ use super::super::text;
 use super::super::view::ViewState;
 use super::{capacity, locked, online_count, video};
 use crate::model::{
-    Access, AdminChannel, Avatar, CameraMenu, ChannelId, Member, MemberGroup, MemberKey,
-    MemberList, MusicHeard, MusicMenu, PartyHeader, PartyIcon, PartyId, PartySettingsPage,
-    Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef, SelfState,
-    SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
+    Access, AdminChannel, Avatar, CameraMenu, ChannelId, Member, MemberActions, MemberGroup,
+    MemberKey, MemberList, MusicHeard, MusicMenu, PartyHeader, PartyIcon, PartyId,
+    PartySettingsPage, Presence, ProfileCard, RoleId, RoomActivity, RoomId, RoomMember, RoomRef,
+    SelfState, SharePicker, StreamSource, StreamView, TextChannel, UserId, VoiceRoom,
 };
 use crate::msg;
 
@@ -109,6 +109,18 @@ impl<'a> PartyView<'a> {
             manage_channels: data.may(Permissions::MANAGE_CHANNELS),
             refused,
         }
+    }
+
+    /// The page of the settings that is open. A page whose permission went
+    /// while it was open gives way to the first the user may open, or to the
+    /// channels when there is none.
+    pub fn settings_page(&self) -> Option<PartySettingsPage> {
+        let page = self.view.party_settings?;
+        let pages = self.data.settings_pages();
+        pages
+            .contains(&page)
+            .then_some(page)
+            .or(pages.first().copied())
     }
 
     /// The user's own mute and deafen flags are the session's intent: they
@@ -472,7 +484,10 @@ impl<'a> PartyView<'a> {
             volume,
             muted_for_me,
             server_muted: member.server_muted,
-            actions: data.actions_on(member),
+            actions: MemberActions {
+                moves: self.can_be_moved(user),
+                ..data.actions_on(member)
+            },
         })
     }
 }

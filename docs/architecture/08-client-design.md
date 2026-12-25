@@ -131,9 +131,26 @@ somebody looks. What the documents left open and the crate settles:
   marker and permissions out of the mirror with it, and a member who leaves
   takes their voice states and tracks. A member is never told what happens
   in a channel it cannot view, so nothing else would remove those rows.
+  The member's name stays ("Former members" below).
   [03](03-protocol-v2.md) does not say how a client learns that it may no
   longer view a channel; the mirror is ready for `ChannelDeleted` to be
   that.
+- **Texts of the server are cut to the length they may have**
+  (`state::texts`): names, topics, descriptions, reasons and labels, to the
+  lengths of [03](03-protocol-v2.md) section 9, in the greeting, the snapshot,
+  events and results of requests alike. An address or a version of the server,
+  for which the protocol names no length, to 260 characters.
+- **Former members.** A session keeps the names of people who are no longer
+  members (`SessionState::former`): what the server sends beside messages,
+  join codes, bans and audit entries ([03](03-protocol-v2.md) section 5.6),
+  and the name of a member who leaves while it is connected, or who is
+  missing from the complete directory of the next snapshot. It takes only a
+  name a member can have, and holds 4,096 (`MAX_FORMER_NAMES`); beyond that
+  the one not named for the longest time is forgotten. They live as long as
+  the session and are not written to disk. The window turns an id into a name
+  in one place (`PartyData::member_name`): the directory first, then these.
+  Where neither has one it says "Former member", or "Unknown member" while
+  the session mirrors only a part of a large directory.
 - **One voice room at a time.** "One session at a time owning the
   microphone" is taken to its end: the user is in one voice room across all
   servers, and the session whose room that is sends the microphone and plays
@@ -248,11 +265,24 @@ somebody looks. What the documents left open and the crate settles:
 - **The audio settings** start from the row of the client database
   ([section 3](#3-persistence-and-secrets)) and are written back to it:
   devices by name, the input mode, the sensitivity as the level at which
-  the gate opens, noise suppression, echo cancellation, automatic gain and
-  the output volume. The row is the engine's to write: a caller sets all
-  of it through the engine's audio, and what is written into the row past
-  the engine is read at the next start. The input volume, the volumes of
-  members and local mutes have no row yet.
+  the gate opens, noise suppression, echo cancellation, automatic gain, the
+  input and the output volume. The row is the engine's to write: a caller
+  sets all of it through the engine's audio, and what is written into the
+  row past the engine is read at the next start.
+- **How the user hears single members** is kept the same way, for each
+  member of each party: the volume and the mute for oneself of their voice,
+  of the sound of their stream and of their music, in whole percent. The
+  key is the party as the client database knows it and the member's user
+  id there, not the session. The engine puts them back as a session
+  begins, before its first packet: a member who is muted for oneself is
+  not decoded, and one who was turned down plays at that volume from the
+  first sample on (the volume goes to the mixer with the packet that
+  creates their source).
+- **What was changed is written once it has rested** for half a second,
+  the audio settings and the volumes alike, so a slider that is dragged is
+  one write; what still waits is written as the client closes, and before
+  the volumes of a party are read. A write that fails is told in the log,
+  and what one hears stays as it was set.
 - **A chat is a window, and only of the chats that are open.** At most
   eight chats are open in a session (the one used longest ago closes), and
   a window holds at most 400 messages. New messages grow it at its newest
@@ -691,6 +721,7 @@ somebody looks. What the documents left open and the crate settles:
 | Servers: name, address, pinned server key, order | Client database |
 | Preferences, the profile picture, per-user volumes and local mutes, window state, drafts | Client database |
 | The profile pictures of other members and the images of chats that were on show | Files in the folder `cache/pictures` of the data directory, one folder for each party, each file sealed with a key that party gives at sign-in, within the limit the user set (sections 2 and 6.4). A cache: the client works without it, and it may be deleted while the client does not run |
+| Crash reports that wait to be sent | The folder `crash-reports` of the data directory ([11](11-quality-and-release.md) section 8). Deleted when the user switches them off |
 | The cache key of a party | Nowhere: in memory while a session of the party is signed in, and given again by the party at the next sign-in |
 
 The database moves to the platform's application-data directory on Windows
@@ -701,8 +732,15 @@ directory. Nothing of a 1.x client is read (D-37): not its identity, its
 recovery phrase, its saved servers nor its settings. The first run starts
 with onboarding, and the user joins each party again with a join code.
 
-`crates/parties-store` implements this table (per-user volumes, local mutes
-and drafts are not in it yet).
+`crates/parties-store` implements this table (drafts are not in it yet:
+they end with the client).
+
+Per-user volumes and local mutes are one row for each member of a party
+whom the user hears differently from the default, for their voice, their
+stream and their music. A member who is back at the default has no row, the
+rows of a party go with the party when it is taken off the list, and a
+party has at most 256: past that the row that was changed longest ago goes.
+A value that cannot be right reads as the default.
 
 ## 4. Audio
 
@@ -837,6 +875,91 @@ sends it again, with the time of now, when the source has given nothing
 for 100 ms and a keyframe is owed (a viewer came, a frame was lost, a hold
 ended) or the pacer had dropped it: viewers are left with the last picture
 captured. One request gives one frame.
+
+**A computer that does not keep up.** A game that takes the whole graphics
+card leaves too little for the capture, the scaler and the encoder. The
+viewers of one such share saw 7 to 20 of its 60 frames a second, up to
+8.5 s late, for 10 to 60 seconds at a time; nothing was lost on the way,
+and between the bursts an encode took under 5 ms. The one who shares sees
+nothing of it, so the client says it.
+
+The pipeline measures the time from the capture of a frame to its hand-over
+to the transport (`parties_video::handover`: the mean and the longest of
+the last second, and how many frames took over 2 s). The network is not in
+it: the transport takes a frame without waiting, and a frame the controller
+does not admit is never encoded. Neither is what a frame inside the encoder
+waits for the source: an encoder may hold frames and give each only with a
+later one. So the time
+the encode thread had nothing to do is left out of the time of a frame
+inside, up to the eighth frame after it and whenever the source gave
+nothing for more than 100 ms; with it go the encodes in between that were
+done before the next frame came. These count: the frame's own encode and
+the one it comes out with, an encode the next frame had to wait for, and
+what a frame waited until the last call that gave nothing, because no frame
+was ready then: that is an encoder slower than its source. A frame that is
+kept while more than eight follow is late, also from an encoder that
+answers every call at once.
+
+**After a hitch the share catches up.** While something else holds the
+card, frames stay in the encoder, and then several are done at once. They
+wait in a queue of 8 (`parties_encdec::limits::MAX_QUEUED_OUTPUTS`), and
+the encode thread hands all of them over, the oldest first, before and
+after each frame it encodes and on every turn without one (10 ms,
+`ENCODE_TICK`; `VideoEncoder::take_finished`). No unit waits for a later
+frame, so the last pictures of a window that stops in a hitch arrive too:
+
+| Encoder | How a unit that is late is heard of while no frame comes |
+|---|---|
+| Media Foundation | Its event loop puts the unit into the queue; the next turn takes it |
+| AMF | It has to be asked (`ask_finished`): one `QueryOutput` a turn, which waits about a frame interval when nothing is done, for a second after the last frame went in or came out, and every 250 ms after that. Nothing is asked while no frame is inside. That it answers without another frame was seen once, on one graphics unit ([spike 018](../spikes/018-amf-late-outputs.md)) |
+| NVENC, VideoToolbox, OpenH264 | They give the unit of a frame in the call that takes it; there is nothing to take later |
+
+A hitch that leaves more than 8 still drops the oldest and makes the next
+frame a keyframe; if the source stands still, its last picture is sent
+again for that. Late units keep their capture times and take their frame
+numbers in order, are not asked admission again (the frames after them
+build on them), and count as encoded and no longer as skipped. Neither do
+they keep the next frame out, which is asked for before any of them can be
+acknowledged: what is handed over beyond one frame for each that was
+admitted is a burst (`VideoSendController::on_burst_enqueued`), and
+admission leaves it out for a round trip and from then on less and less, at
+half the pace of the bitrate. A link that carries one and a half times the
+bitrate is done with it by then; on a slower one it counts as the queue it
+is. At most 600 ms of the bitrate are left out (`SEND_BURST_MS`), and less
+as soon as the bitrate falls, so a frame is admitted only while no more than
+the in-flight time (a round trip, more under loss) and 720 ms of the bitrate
+are outstanding. During the hold after a refusal they are not sent, and
+their numbers stay unused. For the viewer they are a clump: the playout
+delay goes up to at most 300 ms and comes down again by 100 ms a second, and
+nothing is taken for lost.
+
+That burst also decides whether a busy card is told, below. Over a link of
+about one and a half times the bitrate or more it keeps no frame out. Over a
+slower one admission may refuse frames after it, which excuses the second:
+a share on a card that is busy in bursts is then not always told.
+
+`parties_core::video::falling_behind` decides, from those times and the
+frames dropped by reason, a second at a time:
+
+| | Value | Why |
+|---|---|---|
+| A second is behind | 20 % of the frames the pacer let through were superseded, or they took over 100 ms on average, or frames went into the encoder and none came out | A healthy share loses next to none, and its encode takes a few milliseconds. Under 20 frames a second the limit is two frame intervals: the pacer may hold a frame for one of them |
+| It is not judged | For a camera; while admission holds frames back, frames are not delivered, or the controller is under its ceiling; while the server refuses frames; without an encoder and 3 s from each new one; under 10 frames a second from the source where more than twice as many were asked for; for 3 s after the computer slept, when frames from before come out | Something else explains it, or there is nothing to be late |
+| The share falls behind | 5 of the last 8 seconds, or one frame that took over 2 s | A hitch is not told; such a frame is one long hitch for viewers |
+| It is over | 10 seconds in a row that were not behind | Bursts come one after the other |
+| The user is told | Once in 10 minutes for each share | It comes and goes for as long as the game runs |
+
+The thread that encodes publishes the statistics, so an encoder whose call
+does not return leaves the last ones standing. (Media Foundation's returns
+without a frame after a frame interval; the statistics go on then, and say
+that nothing came out.) Statistics that come late count for all the seconds
+they cover. While none come nothing is forgiven, and after 5 s of it, when
+the source moved and nothing else held the share before, the share has
+fallen behind. The state is in the row of the share (`Share::keeping_up`);
+where it is told is in section 6.4 (the line under the stream, the card, the
+notice) and in section 7 (the notification). The share is not lowered by
+itself. A card so busy that the source gives almost no pictures is not told
+from a window that stands still.
 
 **Stream audio.** The sound of a shared screen or window is a second track
 of the share (`ScreenAudio`, linked to the screen's; [03](03-protocol-v2.md)
@@ -1491,9 +1614,14 @@ settings change, one for every encoder made (backend, codec, size, captured
 size, where it is scaled, bitrate) and for every step of the encoder's
 bitrate (from, to, ceiling, queue, acknowledged), and every ten seconds a
 line "share" with the frames at each stage (delivered, paced, submitted,
-encoded, sent, dropped), the rates, the five bitrates and the rhythm of
-the source (the table above); and per watched
-stream a line "watched stream" every ten seconds beside the decoder's own.
+encoded, sent, dropped, and of those the ones superseded, held back by
+admission and refused), the rates, the five bitrates, the rhythm of the
+source (the table above), and the time from capture to hand-over less the
+wait for the source (`handover_ms` over the ten seconds, `handover_ms_max`
+of the last one, `handover_stalls`: the frames of over 2 s since the start)
+with whether the share is `behind`. A line of its own says when a share
+falls behind and when it keeps up again (section 5.1). Per watched stream a
+line "watched stream" comes every ten seconds beside the decoder's own.
 A height that is no limit is written `none`.
 
 ### 5.3 Codec choice
@@ -1557,6 +1685,9 @@ is ported on top of them.
 ```rust
 pub trait VideoEncoder: Send {
     fn encode(&mut self, frame: &GpuFrame, force_keyframe: bool) -> Result<Option<EncodedFrame>>;
+    fn take_finished(&mut self) -> Option<EncodedFrame>;
+    fn ask_finished(&mut self) -> Result<()>;
+    fn owes_keyframe(&self) -> bool;
     fn set_bitrate(&mut self, bits_per_second: u32);
 }
 pub trait VideoDecoder: Send {
@@ -1658,9 +1789,12 @@ itself: the caller names the streams whose still it shows
 bulk stream, the preview of each named stream of another member whose
 version is not the one it holds, two at a time, and one that failed again
 after 10 s. A fetched preview is checked as a page of the protocol and
-handed out as the bytes of the PNG: the engine does not decode it. Previews
+handed out as the bytes of the PNG: the engine does not decode it. The
+picture made of a share of the user is not fetched back: the session keeps
+the last one it made in the row of that stream, so the user's own stream has
+the still the others see. Previews
 are held in memory only, at most 32 for a session (the ones that are no
-longer shown go first), and leave with their stream, their room and their
+longer shown go first) and one for each share of the user, and leave with their stream, their room and their
 connection; nothing of them is written to disk.
 
 ### 5.6 Small pictures of what can be shared
@@ -1756,7 +1890,8 @@ the room who is not deafened. Each listener has a volume (0 to 200 %, on
 the one curve of every slider: section 4) and
 a mute for the music of each member, apart from that member's voice
 (`AudioControl::set_music_volume`, `set_music_muted`); muted music is not
-decoded. They hold for the session and are not kept between runs.
+decoded. They are kept for the member of that party
+([section 3](#3-persistence-and-secrets)).
 
 **In the room.** Music has a tile without a picture on both sides: "Live"
 and a note where a stream has its picture, the name of who shares it and
@@ -1967,11 +2102,11 @@ the voice room in the middle panel of a party (a tile for everyone in the
 room and for every stream, in lurq's grid; from two streams on, a grid of
 two columns of stream tiles in the shape of a picture, in the middle of the
 panel, where a click watches a stream and the header says what is live), with the view of a watched stream
-(the stream over the panel, its diagnostics card and bar of controls, the
-people in a strip under it; on fixture data the picture is a still, and fed
+(the stream over the panel, its diagnostics card and bar of controls, and a
+strip under it with the other streams of the room and its people; on fixture data the picture is a still, and fed
 by the engine it is the live picture of the stream, section 6.4).
 The tiles of the room are the streams first and then the people, in the
-order the room has them in the left panel; the strip has the people in the
+order the room has them in the left panel; the strip has both in the
 same order (`VoiceRoom::people_without` is the one home of it). Nobody
 moves because somebody speaks: the tile of who does is lit, and that is
 all. Both grids share their rows (`components::stage_grid`): a row is at
@@ -2006,12 +2141,27 @@ description, its address and key, who can join), Channels (the settings of a
 room or channel, and what it allows or denies each role, permission by
 permission), Roles (the roles in their order, the editor of one of them with
 every permission of the catalogue of [05](05-permissions-and-roles.md), and a
-bar that holds unsaved changes), Members (a table with filters, a search and
+bar that holds unsaved changes, as Overview has one for the name and the
+description), Members (a table with filters, a search and
 the menu of what a moderator does to a member), Join codes (the list, the
 defaults, and the panel that shows a new code in full once), Bans and the
 audit log. The permission sets are `parties_perm::Permissions`, so the pages
 and the server name the same bits; the words a person reads for each bit are
-in the model of the crate. lurq's own slider and text input serve
+in the model of the crate. The name and the description of a party are saved
+with the button of the bar, with Enter in the name, and with Ctrl + Enter
+(Command + Enter on a Mac) in the description, where Enter is a new line.
+The rules are the server's (`parties_proto::text`), so a description may
+have up to 32 lines: while it would refuse a text, the bar says why and
+"Save changes" is off; nothing is cut and nothing put back. What was typed
+stays on another page, during a save, after a refusal and when somebody else
+changes the party; a field that was not touched follows the party. One save
+of the profile and one of a role may be under way in a party
+(`live::view::Saves`): until the window has the revision the party answered
+with, or the save has failed or found no place in the queue, a second one is
+not sent, "Save changes" is drawn at rest and takes no press, as for a text
+the party would refuse, and no text is taken for saved. The description is
+drawn on this page and nowhere else, and the line under its field says that
+only people who can open the page see it. lurq's own slider and text input serve
 as they are; the switch, the level meter and the radio cards are composed
 from rows and rectangles. The button in the header of a party opens its menu (a join
 code shown once, the settings, the address, and for a member the way out),
@@ -2048,17 +2198,21 @@ was begun on, with its ring; after one that the mouse began nothing has the
 keyboard, and no ring shows (`room_members::OwnRename`). The card of a member
 opens with the right button from every place the window draws one: a row
 under a voice room, a row of the members panel, a tile of the room or of the
-strip under a watched stream. On the rows of others the left button opens it
-as well; on the user's own row under a room that one renames. The menu key
-opens it on the rows of both panels. The tiles of others are no stops of the
+strip under a watched stream. On the rows of others under a room the left
+button opens it as well; on the user's own row there that one renames. In the
+members panel the left button of a mouse only holds a member (see "Moving a
+member"), and the tap of a finger opens the card as it does in the left panel
+(`card_place::toggles_card`, `toggles_card_without_mouse`). Enter and the menu key open it on the rows of both panels, and the menu
+key on the tile of a stream in the strip. The tiles of people are no stops of the
 keyboard: whoever has a tile has a row under the room in the left panel,
 which is the way to their card without the mouse. The card
 stands beside what it was opened from and level with it, and is moved as far
 as it takes to lie wholly inside the window (`components::card_place`). It
 says who they are in the party, and holds their volume for the user and
 "Mute for me" (kept per member), the volume and the mute of their music
-while they share some (section 5.7), and for a moderator the server mute
-over the whole width with kick and ban under it in two equal halves; what
+while they share some (section 5.7), and for a moderator the server mute and
+"Move to another room" over the whole width with kick and ban under them in
+two equal halves; what
 the user may not do is left out and leaves no hole. The card is a layer of the shell and not
 a lurq popup: a picture inside a popup was not drawn (lurq 0.61; seen once,
 not investigated, to be reported upstream). A reconnect is announced by
@@ -2102,9 +2256,65 @@ Keys page opens a dialog with the twelve words, "Copy" and "Save as file":
 the core hands the words over only after whatever unlock the key needs, and
 the window's state holds them only while the dialog is open.
 
+**Moving a member** (the look is in
+[the spec](../design/specs/move-members.md)). Whoever may move a member holds
+their row, in either panel, with the left button and lets go over another
+voice room: over its row, over anybody in it or anywhere in its block. The
+user's own row goes the same way and is then the same command as a click on
+the room, `JoinRoom`; everybody else is `AdminCommand::MoveMember`. The card
+has "Move to another room" with a list of the rooms, which is the way for the
+keyboard and sends the same command.
+
+- **One rule.** Who can be held and what each room answers is worked out once
+  with the state of the party (`live::project::moves`), by the functions of
+  `parties_perm::moves` the server's gate calls
+  ([05](05-permissions-and-roles.md) section 7.2), and lies in
+  `ShellState::moves`. A row, the light of a room, the list of the card and
+  the command itself ask that one answer (`Movable::taken_by`).
+- **A hold is no drag of the toolkit** (lurq 0.85). There a press of the left
+  button selects text when text that can be selected lies level with it,
+  wherever in the window, and then starts no drag: the chat has such text
+  beside most rows. So the row of a member who can be held keeps its press
+  from the toolkit; the root of the view hears the pointer until it is 4 px
+  away (less is a click), and from then on a layer over the view does, so
+  that nothing under it does. `view_model::holding` has the state. Escape,
+  the right button, a window that loses the keyboard, a pointer that leaves
+  the view (nobody would hear that the button went up), a member who leaves,
+  goes to another room or can no longer be moved, a lost connection, a
+  window that goes to another view, to another party or to the settings of
+  this one, a stream that fills the window and a picture that opens at its
+  full size end the hold, and what the pointer does until the button is up
+  does nothing. A press that became a hold is neither a click nor the first press
+  of a double click.
+- **Where the pointer is** is heard by the layer that follows it alone
+  (`components::member_hold`); a room is told only when its own look changes.
+  Within 24 px of its upper and lower edge the list scrolls by itself, faster
+  the nearer the edge, and what is under the pointer is asked anew with each
+  frame. The wheel scrolls that list too, wherever the pointer is.
+- **The grip** lies over the whole row, clear until the pointer is on it. It
+  has a hover of its own: what lurq lights by the hover of a group
+  (`within_hovered_style`) stays dark inside a glass panel, whose grid takes no
+  pointer (`surface::glass`), for lurq 0.85 looks for groups no deeper than an
+  element that is not hovered.
+- **The window waits for the party.** The row stays where it is and looks
+  held until the server says that the member is in the other room; after
+  300 ms the room says "Moving". A refusal is a notice with its reason, a
+  room that is known to refuse gives the notice without asking the party. A
+  move that finds no place in the queue of the driver is over at once
+  (`ViewState::not_asked`). Each move has a number, so that an answer that
+  comes late settles the move it answers and not the next one of that member.
+  A connection that is lost meanwhile gives no notice: its banner says it. At
+  most `MAX_MOVING_MEMBERS` are on the way at once.
+- **Who is moved** hears and sees the new room as if they had gone there: the
+  microphone, the streams they watch and the middle of the window follow the
+  session, "Share your screen" and the camera menu close, and a short notice
+  says where they are now. The event names nobody who did it, so the notice
+  does not either.
+
 In the chat a press of the right button on a message opens its menu:
 reply, the two quick reactions and "Add reaction" (any emoji, from the
-picker), copy, and for those who may: edit (one's own),
+picker), copy, on a link also "Copy link" and "Open link" for the one under
+the pointer or with the keyboard, and for those who may: edit (one's own),
 pin and delete (one's own, or any for a moderator; deleting asks first).
 The smiley of the composer opens the emoji picker above itself: the emoji
 used lately (kept in the client database, 27 at most), the nine groups of
@@ -2119,8 +2329,8 @@ The field of the composer has several lines: Enter sends, Shift+Enter
 starts a new line, and the field grows to six lines before it scrolls.
 The caret is in the field wherever a person would go on typing: after a
 message was sent, a mention or an emoji was taken, a file was attached,
-"Reply" or "Edit" of the menu, a change of channel, and when a dialog or a
-menu closed.
+"Reply" or "Edit" of the menu, a change of channel, the button down to the
+newest message, and when a dialog or a menu closed.
 The composer does one thing at a time: it writes a new message, answers
 one (a bar above the field names it) or changes one (the draft is its
 text; sending saves the change, Escape gives it up). Typing `@` opens a
@@ -2135,8 +2345,9 @@ its dot. A line under the
 messages says who is typing, a row above the first message loads the
 older ones, and a message the party did not take says why ("Not sent. You
 are writing too fast. You can write again in 4 s.", a timeout, a missing
-right, a text the party does not accept) and offers to send it again. The paperclip attaches files to the message being written
-(up to ten, as the protocol allows): each stands above the field with how
+right, a text the party does not accept) and offers to send it again. The
+paperclip and Ctrl+V (Cmd+V on macOS) attach files to the message being
+written (up to ten, as the protocol allows; pasting is in section 6.4): each stands above the field with how
 far the party has it and a cross, and the message goes out once all of
 them arrived; files alone are a message. The card of a file in a message
 saves it to this device, shows how far that got, stops it, and asks again
@@ -2154,7 +2365,8 @@ panel under themselves: the pinned messages, or a search field with what
 it found (Enter searches; the core asks the server, whose search is whole
 words). A press on a message of either list closes it and lights the
 message in the chat; scrolling to a message that is out of view is not
-built. The panel is part of the chat and not a popup, for the pictures in
+built. The pointer is an I-beam over all of a text field from which a press
+puts the caret into it (`theme::typography::text_input`, `text_area`). The panel is part of the chat and not a popup, for the pictures in
 its rows. Not built yet in the chat: dropping files onto the window, and a
 list that draws only the rows in view.
 
@@ -2197,6 +2409,152 @@ client calls `warm_text_styles` for its faces at start-up); about 0.1 ms per
 frame of copying each text into the draw list (a public type owns a `String`);
 shaping of newly visible text on the UI thread; and the native DX12 renderer
 uploading the whole glyph atlas on every change.
+
+lurq keeps every glyph it ever drew in one atlas for the whole application:
+a glyph is there once for each size and each quarter of a pixel it was drawn
+at, and once more, at twice the size or up to four times, for each view it
+moved in as that opened. Nothing leaves the atlas. It is 1024 pixels wide and
+gets twice as high when it is full, and lurq asks the card for textures of
+8192 at most, so the client 2.0.0-beta.2 ended when the atlas got to 16384
+rows. `parties-ui` wraps lurq's renderer (`window/renderer.rs`) for that:
+
+- **What the card holds is bounded.** An atlas of up to 4096 rows is drawn
+  from as it is. From a higher one the glyphs of the frame are copied onto a
+  sheet of ours (`window/glyph_sheet.rs`), 2048 wide and as high as the frame
+  needs, `MAX_SHEET_HEIGHT` = 8192 at most. A sheet that is full begins again
+  with the glyphs of the frame, so what is not drawn any more leaves it. A
+  frame whose glyphs fill the highest sheet goes without the rest of them.
+- **An error of the card ends no window.** lurq answers a validation error of
+  wgpu with a panic, which on its render thread ends the program. The wrapper
+  catches it, puts it into the log, and says that the renderer is lost; lurq
+  then makes another, for every window, as after an update of the driver.
+  After `MAX_FAILED_FRAMES` = 5 failures, each less than
+  `FAILURE_FORGOTTEN` = 30 s after the one before it, the panic goes on. The
+  count is one for the main window and its pop-outs, and a good frame does
+  not begin it anew: a pop-out that never draws would otherwise take the
+  renderer of the main window every second for good. Whoever asked for a
+  picture of a frame that failed is told so.
+- **Less goes into the atlas.** lurq knows the content of a popup again by
+  its id, and the emoji picker had none. So whatever rendered the chat panel,
+  the turn of a page or a message that arrived, played the opening of the
+  picker again, with all the emoji of the page at twice their size. A fresh
+  client got to 16384 rows by turning each page once at a scale of 2; now the
+  same takes 4096 at most, nearly all of it for the one opening.
+
+lurq's own atlas in memory still grows, 4 MiB for each 1024 rows, by what the
+user has seen in every size. To bound it lurq has to let go of glyphs.
+
+An emoji of Windows is a pile of coloured outlines, which `swash` puts
+together. Its picture began a row above the lowest pixels, so nearly every
+emoji lacked its lowest row, and some their right column. The workspace
+builds a copy of swash 0.2.10 with that corrected (`vendor/swash`, selected in
+the root `Cargo.toml`), and with a second place, where it joins letters of
+Hangul (below). It goes with the first release of swash that has both
+corrections: the first is
+[pull request 153](https://github.com/dfrg/swash/pull/153), open as of
+2026-12-24, the second has not been reported yet.
+
+#### Texts that ended or froze the client
+
+lurq lays out every text with cosmic-text: plain and rich text, what is typed
+into a field, and what is only measured. In 0.19.0 two kinds of text ended the
+program there, and one message was enough to do it to everybody who opened the
+channel:
+
+- **A paragraph separator between two directions.** For the rules of the
+  directions a paragraph ends at U+2029, U+0085 and U+001C to U+001E as it does
+  at a line break. cosmic-text cuts plain text and the text of a field only at
+  `\r` and `\n`, and asserted that all the paragraphs of a line run the same way:
+  a Hebrew letter, U+2029 and "abc" are two that do not. Where they do, it and
+  lurq go through the whole line once for each of them: 64 KB of U+001E kept an
+  optimised build busy for 48 s (one run on one computer, 2026-12-25).
+- **A row all at the deepest level.** 125 embeddings before a few words put the
+  words at level 126, the last there is. When they wrapped, the order of a row
+  was worked out from the next odd level, which does not exist.
+
+Two more froze it. A page of 50 messages of 4,000 characters, the default
+limit, took 0.2 to 0.3 s for words, but in the same optimised build:
+
+- **What no font has.** Every font of the system, 177 on the computer this was
+  measured on, shaped the whole run, and the glyphs that came out of it were
+  compared each with each. 57 s for U+0001, 55 s for U+10FFFF, 44 s for
+  hieroglyphs of a late block.
+- **One cluster without end.** A letter with thousands of accents or joiners is
+  one cluster, and each of its glyphs stands for all of it. For the places a
+  caret may be at, lurq goes through the cluster once for each glyph. 25 s for
+  U+0301, 39 s for joined emoji.
+
+The workspace builds a copy of cosmic-text 0.19.0 with neither
+(`vendor/cosmic-text`, selected in the root `Cargo.toml`; its changes are marked
+"Changed by Parties"). Where a line takes its text it puts a space in the place
+of each separator, one of as many bytes. So a line is one paragraph for
+everything that reads it, a separator is drawn as a space, and every place in
+the line is the place in the text. The text itself, in the model and in a field,
+is not touched: what is copied is what was sent. Rich text was cut at the
+separators and counted one byte for each, whatever it had, so a selection behind
+one was off; it is cut where plain text is.
+
+A font is asked to shape a text only when its character map may have something
+that is still missing. Once a text gets beyond the few fonts that are asked
+first, the copy also knows which characters the fonts have together, and for
+each 64 characters which fonts have one of them. What no font has is not looked
+for: it stays the empty box it was. For the rest it goes straight to the fonts
+that may have it. The maps are read in every form that harfrust, which
+shapes the text, reads. harfrust also draws characters a font lacks out of
+others: a letter with its accent taken apart or joined, a space of another
+width, a mirrored bracket, old forms of Hebrew, Thai and Lao. The filter
+follows the rules we know of, and where it cannot tell it asks. It goes by what
+it knows of the characters, so a font that harfrust would have drawn a cluster
+with may be passed over (below).
+
+To join characters it uses `char::compose` of swash, which made an invalid
+character of a consonant of Hangul and an old vowel (U+1112 U+119E). That is
+undefined behaviour, and the end of a build with debug assertions. Our copy
+joins what the Unicode Standard joins; `crates/parties-ui/tests/composing.rs`
+holds it to that for every character and every pair that can join.
+
+The glyphs of a cluster of more than 32 characters
+(`MAX_WHOLE_CLUSTER_CHARS`) share its characters among them; the longest emoji
+have about ten. Only a caret or the end of a selection within such a cluster
+comes to stand elsewhere. For the same reason more than 32
+vowels AM of Thai or Lao one after another, with or without marks between, stay
+clusters of their own: harfrust joined each to all before it, and went through
+them for each.
+
+What is drawn stays the same, but for the exceptions below. Each character of
+the blocks in use, alone and between a letter and an accent, letters and
+syllables of Hangul in all orders, and 340,000 random texts of many scripts gave
+the same glyphs, fonts and places as cosmic-text 0.19.0 did, with all fonts of a
+Windows computer and with twelve random sixths of them (2026-12-25; the program
+that compared them is not in the repository; macOS and Linux were not compared).
+The exceptions we know:
+
+- In a chain of more than 32 vowels AM with other marks between, each part takes
+  the font that has it, and not all of them one. No text had more empty boxes for
+  it.
+- With a font that has only a map of Mac Roman, harfrust draws some characters
+  beyond U+FFFF as an unrelated letter. Here they stay an empty box.
+- Marks that are not in the order of Unicode are followed up to 33 characters in
+  a cluster, about as far as harfrust orders them. A letter with more of them may
+  be an empty box where a font has the joined letter only.
+- Of 25,000 further random texts of mixed scripts two were drawn otherwise. An
+  Arabic letter with a vowel sign of Gurmukhi became an empty box where a font
+  would have drawn the letter and a dotted circle, without the sign. And a mark of
+  Syriac is no longer drawn a second time beside the empty boxes of its cluster,
+  from a font that has the mark and not the rest.
+
+What a page of messages takes now is in
+[04](04-connection-security.md) section 7.
+
+This is the one home of the rule because it cannot be passed by: lurq draws and
+measures nothing but such lines. `crates/parties-ui/tests/hostile_pages.rs`
+opens a page of each kind of slow message and compares it with one of words.
+It also holds that the time for one long word grows with its length.
+`hostile_texts.rs` next to it holds the rest, with separators wherever the chat
+shows a text, and with random texts made of what the rules of directions,
+graphemes and fonts treat in a way of its own. The copy goes with the first
+release of cosmic-text that passes those tests; the faults have not been reported
+to its authors yet.
 
 Pictures on the graphics card are drawn through `CardFrames`, pictures in
 memory through `StreamingImage` (section 6.4).
@@ -2366,14 +2724,24 @@ A list that scrolls keeps the row in view where it is while rows before it
 come and go (`phone/held_rows.rs`): it looks for the first row in view that is
 still there and still between its neighbours, and moves by what it moved.
 
-A chat is read by being on show, so the state has to know when it is. On
+A chat is read by being on show, with its end in view ("Read is 'the
+end is on show'", below), so the state has to know when it is on show. On
 the desktop the chat is beside the lists whenever the middle of the party
 is not a room. A phone shows one page: `CenterView::Lists` (`ShowLists`)
 says that no channel is in front, and then nothing that arrives is marked
 read and no picture of the chat is fetched. Once a window said so, `Lists`
 is also what takes the place of a room that was left and what another party
 comes to the front with, so that no chat is on show before the phone could
-say otherwise. The desktop never sends it.
+say otherwise. The desktop never sends it. A phone does not say where the
+end of its list is (`Command::ChatEndInView`), so for the state it is always
+in view: what comes while the user reads further up is read there too.
+
+Some of what the desktop has a phone does not have yet, and nothing on it
+offers it: links in messages to press (`LiveOptions::open_link` is not given,
+and an address is text), pasted pictures and files, moving a member to another
+room, the count of messages below the end of the list, the notification that
+the user's own share falls behind, and crash reports, which no phone client
+starts, so that its settings have no switch for them.
 
 A text field takes its style from the theme of the application it is drawn
 in (`typography::text_input` and `text_area`), like every other text, so
@@ -2504,10 +2872,10 @@ has four parts, three of them pure:
   The lists of devices offer what the engine lists, read again each time
   a list opens; a choice is the engine's device at once, in a call too,
   and a chosen device that is gone is said in a notice when the engine
-  has fallen back to the default. How loud a member is, and
-  whether they are muted for the user alone, is set of the engine as well
-  and lasts as long as the session: nothing keeps it between runs yet. What the
-  window set is shown at once; while the effect that tells the engine is
+  has fallen back to the default. How loud a member is, and whether they
+  are muted for the user alone, is set of the engine as well, and the
+  engine keeps it for the member of that party. What the window set is
+  shown at once; while the effect that tells the engine is
   still queued, a turn takes from the engine only what the engine alone
   knows (the devices, what went wrong), and the turn after the last such
   effect takes the engine's word for everything again. The engine listens
@@ -2542,21 +2910,131 @@ has four parts, three of them pure:
   so that the engine keeps them, up to the eight chats it keeps open. The rows of the panel are projected whole from the
   engine's window of the chat, which is bounded; the row-level changes of
   the engine are not used for it, because the panel is not virtualised.
-- **Read is "on show".** The window is not told how far the list of
-  messages is scrolled, and the panel follows the newest message. So a chat
-  is read up to its newest message while the window is on it, somebody
-  looks at the window (the shell says so) and the engine's window of the
-  chat reaches the newest message. The "new messages" rule lies under the
-  message the user had read when the chat came into view, until they write
-  or leave. A window of a chat that was paged far back, or moved to an old
-  message, returns to the newest messages when the user sends or presses
-  the channel again.
+- **Where the list of messages is** (`components::chat_scroll`). It
+  follows the newest message only while the end of the chat is in view, or
+  at most 24 px under the edge: when one comes, when a row grows, when the
+  composer grows and when somebody types. Further up it moves nothing the
+  user reads: after every layout it looks where the first message in view
+  went and scrolls by as much in the same frame, whether older messages
+  came in above, rows left at the top of the engine's window, or a message
+  was edited or deleted. A message sent from this window, a press on the
+  channel that is on show and the button below go to the end from anywhere
+  (`ChatEnd::returns`), and a chat opens there.
+- **The button to the newest message** (`components::to_newest`) hangs over
+  the lower right corner of the messages. It is there when something came
+  that the user has not seen, when they are at least one height of the list
+  above the end, and always when the engine's window of the chat does not
+  reach the newest message (`Chat::has_newer`); once there it stays until
+  the end is in view. It counts the messages of others since the end was
+  last in view (`Unseen`, up to 99): not the user's own, not the notices of
+  the party, not what was deleted meanwhile. Where the window does not reach
+  them, nobody has counted them, and the button has a dot, unless the
+  newest is the user's own, written on another device. A press
+  (`Command::ShowNewestMessages`) goes to the end and gives the keyboard to
+  the composer. Newest messages the window lacks are fetched first, and the
+  list stays where it is until they are there; if they do not come, a notice
+  says so and the button stays. The wheel over the button turns the
+  messages under it.
+- **Read is "the end is on show".** A chat is read up to its newest message
+  while the window is on it, somebody looks at the window (the shell says
+  so), the engine's window of the chat reaches the newest message, and the
+  end of the list is in view. The panel says when the end comes into view
+  and when it leaves it (`Command::ChatEndInView`), and never else. What
+  comes while the user reads further up is not read: the channel keeps its
+  marker and the number of its mentions until the end is in view. The "new
+  messages" rule lies under the message the user had read when the chat
+  came into view, until they write or leave; when something comes that they
+  do not see, it goes under the last message they read. A window of a chat
+  that was paged far back, or moved to an old message, returns to the newest
+  messages when the user sends, presses the channel again or presses the
+  button to the newest message.
 - **What was not delivered** is a row, and its reason is a notice once,
   when the row fails. A message the engine did not take at all (slow mode,
   a text that is too long) goes back to the composer.
 - **Typing** costs no turn: an effect of the toolkit reads the composer's
   text and wakes the task that keeps the chat open, at most every three
   seconds.
+- **Links in messages** (`components::message_text`). Every address with
+  `http://` or `https://` in the text of a message is a link: in the tint of
+  the accent, underlined under the pointer and with the keyboard, which
+  reaches it as it reaches the reactions and the files. A click or Enter
+  opens it in the browser of the system. The text always shows the whole
+  address, nothing is a link that only looks like one (`example.org`), and
+  nothing is asked of the address before the click: there are no previews.
+  Which part of a text is an address is one function
+  (`parties_proto::links`), for every client; it finds 16 in one message at
+  most, and what comes after them stays text. The bound is for a flood: when
+  the colours change, 100 of the longest messages take 105 to 137 ms with 16
+  links in each, 275 ms with 64 and 8 ms with none (on one machine,
+  optimized). Opening is the command `OpenLink`, which looks at the address
+  again and sends nothing but one whole address to the browser
+  ([04](04-connection-security.md) section 7, which also says which lines
+  have no links). A message without a link is drawn as any paragraph is. One
+  with links is lurq's styled text, drawn without its editor and given as
+  text with ranges, never as Markdown: it is selected, copied and wrapped as
+  one text, and built when its message or the colours change, not in a
+  frame. Line breaks at the end of a message are drawn in neither. Topics,
+  descriptions, names and the list of pinned messages show addresses as
+  text.
+- **Pasting into the chat** (`model::paste`). The clipboard often holds one
+  thing in several forms, and one rule says what a paste is. Files that were
+  copied in a file manager are attached, whatever lies beside them. A picture
+  is attached when there is no text with it, or when the text only says
+  where the picture is: the address of an image, or the markup of one, as a
+  browser puts beside a picture it copied. An address is that of an image when
+  its path, without the query and the fragment, ends in the name of one
+  (`.png`, `.jpg` and the others `FileKind` knows), or when it is the image
+  itself (`data:image/`). Everything else is text and goes where the caret is:
+  a copy out of a document or a table has a picture of itself beside its text,
+  and the text is what was meant, also when it is the one link of a cell. The
+  toolkit does not say what HTML the clipboard holds, so the markup is looked
+  for in the text.
+  A paste into the composer attaches, and so does one while the chat is in
+  view and no text field has the keyboard, which gives it to the composer.
+  Another field keeps its paste, and under a dialog, the viewer, a menu or
+  the emoji picker nothing is pasted into the chat.
+  What is attached goes the way of the paperclip: the same uploads, chips,
+  bounds and notices, and nothing is sent before Enter. Of what was chosen
+  or pasted the files that fit are attached, and each reason why others were
+  not is said once: a folder, more than ten, a file the party does not take.
+  From the paste, or the choice in the dialog, until it is an upload, the
+  window holds a row for it (`ViewState::attaching`): a chip like that of an
+  upload, which can be taken off, and which holds the message back, so that
+  Enter right after a paste does not send the text without it. The row ends
+  when the driver says what became of it, which it does on every way out;
+  when its chip is taken off; when the connection is lost; and when the window
+  leaves the chat or the party. What lost its row is not attached any more,
+  and unless the user took it off, a notice says so.
+  A path is another program's choice, and only files are read. A folder, a
+  socket, a FIFO and a device are refused by what the disk says they are; on
+  Windows a path into the devices (`\\.\COM1`, `NUL`, `\\?\pipe\…`,
+  `\\server\pipe\…`) is refused before anything is asked, for a pipe says
+  there that it is a file and a read of it never ends. A path that is not there
+  or not to be read by the user is left to the upload, which says which. One
+  the disk can say nothing about, as on a share that dropped out, is refused
+  as a file that could not be read.
+  Who may not attach files in the channel is told so before anything is
+  asked for or encoded, by a preview of the rights; what the party refuses
+  all the same is said as for the paperclip.
+  A picture that is no file becomes a PNG named by when it was pasted
+  (`Screenshot 2026-12-23 at 23.41.07.png`). It is made off the thread of
+  the window and uploaded out of memory: no temporary file is written, so
+  none can stay behind. The pixels are another program's: at most 16384 a
+  side and 128 MiB together (`MAX_PASTED_PICTURE_SIDE`,
+  `MAX_PASTED_PICTURE_BYTES`), and at most three pictures are made files at
+  once (`MAX_PICTURES_PASTING`); one more is refused. The toolkit has
+  read the picture into memory, on the thread of the window, before these
+  bounds are asked: it offers no size to look at first.
+  The clipboard is read by the toolkit alone. On Windows a picture is the
+  "PNG" another program put there, or else the bitmap (`CF_DIBV5`), and files
+  are `CF_HDROP`; on macOS a picture is read as TIFF only, and files as their
+  addresses; on Linux a picture is `image/png`, read through X11, which under
+  Wayland is XWayland. Read in the code of the toolkit; not tried with the
+  real clipboard of any of them.
+  On macOS the "Paste" of the menu bar pastes into what has the keyboard, and
+  a key that stands beside a menu entry never reaches the window. The entry
+  therefore has no key beside it (`window/menu.rs`), and Cmd+V comes to the
+  window as a key. Not tried on a Mac.
 - **Files and dialogs.** The paths of files to attach, of the picture to
   choose and of where to save a download come from a hook the shell gives,
   called on a thread that may block; without it those commands do nothing.
@@ -2639,8 +3117,11 @@ has four parts, three of them pure:
   under the name. A pointer that rests on
   a name that was cut for half a second is told all of it in a tooltip
   (`components/file_name.rs`).
-  Open, read in the same components and not put right: the row of
-  chips in the composer neither wraps nor scrolls; a picture smaller
+  The chips go on in rows, and beyond three rows they scroll inside the
+  composer: ten files leave the messages room in the smallest window. A file
+  that comes to them is scrolled into view. The crosses are one stop of Tab;
+  the arrows go from one to the next.
+  Open, read in the same components and not put right: a picture smaller
   than its frame is stretched to fill it; "Copy text" on a message
   without text copies nothing and says it did; the send button looks
   inert while a file uploads and still sends; an answer to a deleted
@@ -2793,10 +3274,12 @@ has four parts, three of them pure:
   minute. The window names the streams whose tiles it draws
   (`route::wanted_stills`, at most 32) and a task of the driver tells the
   engine, which fetches the previews of these and of no others: none
-  while the chat is in the middle, while a stream is on show in place of
-  the tiles, or while the window is not on the screen; none for the
-  stream that is watched, whose picture is live; none for the user's own,
-  whose tile shows what is captured. Until the first one arrived the tile
+  while the chat is in the middle or the window is not on the screen;
+  none for the one stream of a room while it is watched, whose picture is
+  live; none for the user's own, whose tile shows what is captured, and whose
+  still the engine made itself. While a stream is on show in place of the
+  tiles, the strip under it has the stills (next point). Until the first
+  one arrived the tile
   shows its fill, as before. The still fills its tile and is never
   squeezed: it is scaled the same in both directions until it covers the
   tile, and what reaches past the tile is cut off, the same on both
@@ -2811,6 +3294,25 @@ has four parts, three of them pure:
   the still from before as well (`RoomStream::preview_before`), and the
   tile shows that one until the new one is decoded: a tile does not go
   empty once a minute. That is two pictures a stream at most.
+- **The strip under a stream switches between streams**
+  (`components/stream_strip.rs`, `stream_tile.rs`). Once the room has two
+  streams with a picture, each has a tile there, the one on show too, in
+  the order of the room, and the people without one follow; a press sends
+  `Command::WatchStream`. With one stream there is nothing to switch to:
+  the strip has the people without its owner. Whoever shares only music
+  is a person with a sign. The tiles show stills, that of the stream
+  above too: `wanted_stills` then asks for those of every stream of
+  others, and nothing is watched or drawn live for the strip, so the
+  stream above loses nothing to it. None are asked for with one stream,
+  on the whole screen, or in a hidden window. The user's own tile has the
+  still the others are sent, not the capture: a second live picture would
+  be read back from the graphics card for it. The tiles of streams are 206 px
+  wide and 116 px high, and people give way down to 176; what does not fit is scrolled to
+  with the wheel, the arrows over the ends, and the keyboard. The press that
+  reaches an end takes its arrow away; the place of the arrow takes the
+  presses that follow for half a second (`ARROW_LINGER`) or until the pointer
+  leaves it, so a double press puts no stream on show. By itself the
+  strip scrolls only to a stream that comes on show.
 - **A camera next to a screen is a picture in a corner of it.** When the
   member whose screen is on show has a camera on, the camera is a small
   picture in a corner of the stream's area, with rounded corners and the
@@ -2888,7 +3390,7 @@ has four parts, three of them pure:
 - **The sound of the stream on show** has a slider (0 to 200 %) and a
   speaker that mutes it, in the bar of the stream view and of the whole
   screen. Both are the engine's, for the member who shares, apart from
-  that member's voice, and last as long as the session
+  that member's voice, and kept for that member
   (`AudioControl::set_stream_volume`, `set_stream_muted`). A stream
   without sound the user hears (a camera, a share without sound, the
   user's own) has them dimmed. The tile of a stream with sound carries a
@@ -3054,11 +3556,19 @@ has four parts, three of them pure:
   changes it starts a turn whether or not the statistics are on show.
 - **The whole screen.** The stream on show can fill the screen
   (`Command::SetStreamFullscreen`): the window then draws the stream and
-  nothing else (no title bar, no lists, no strip of people), and the
+  nothing else (no title bar, no lists, no strip), and the
   shell is told to make the window as large as its monitor
   (`LiveOptions::full_screen`, carried out with lurq's borderless full
   screen; the system puts the window back to the place, the size and the
-  maximised state it had). Who shares the stream and the bar of controls
+  maximised state it had). On Windows winit would leave a maximised window
+  short by the taskbar, so the shell answers for the client area of a window
+  in full screen itself: it is the whole monitor, whatever the window was
+  before (`os/windows/win32/full_screen.rs`, until winit has its pull request
+  4918). A window that is minimised or in the tray when its stream ends stays
+  there: winit would show it as it takes it out of full screen, so the shell
+  asks for that only once the window is on the screen again, and it opens as
+  it was before. `tests/full_screen.rs` checks both on a desktop that is never
+  on the screen. Who shares the stream and the bar of controls
   (volume, diagnostics, the way back) come when the pointer
   moves and leave three seconds after it stopped. Escape and the button
   of the bar go back into the window; so does the end of the stream, a
@@ -3162,7 +3672,14 @@ has four parts, three of them pure:
   Or the picture is higher than the roles allow and is scaled down
   before it is sent (section 5.2.1): "Sent at 1080p: the limit of your
   roles"; the engine says so from the size that was captured and the
-  size that is encoded (`Share::height_held_by_roles`). A camera is
+  size that is encoded (`Share::height_held_by_roles`). Before all of
+  them comes a computer that does not keep up (section 5.1): "Your
+  computer can't keep up: viewers see this lag", for as long as it lasts.
+  A stream that lags is worse for viewers than a smaller one, only the
+  user can end it, and it passes, which leaves the line to the others
+  again. When it begins, a notice in the window says what helps: "Your
+  computer can't keep up, so your stream lags. In a game, lower the
+  graphics or limit the frame rate.". A camera is
   asked for a format under the roles' height in the first place, so
   nothing is scaled and nothing is said for it. A sample of the
   statistics that changes what the line is made from starts a turn
@@ -3180,6 +3697,7 @@ has four parts, three of them pure:
   | What holds | When | The line |
   |---|---|---|
   | The server, now | Its frames are refused and the share waits | "On hold: the server refused its frames" |
+  | The computer | The share has fallen behind (section 5.1): judged over seconds, so it is said through a second that was good, and before the source, which a busy card slows too | "This computer: it is too busy, and pictures wait too long before they are sent" |
   | The source stands | A screen or a window moved for under a tenth of the last second | "What you share stands still: there is nothing new to send" |
   | The source moves part of the time | Under nine tenths of the frame rate goes on, and while the screen or the window moved the share had its rate | "What you share stood still for 30 % of the last second: 60 fps while it moves" |
   | The source is slow | It delivers under nine tenths of the frame rate | "The source: what you share changes only 30 times a second; you asked for 60 fps"; for a camera, which gives pictures all the time and has the yellow dot for it, "The source: your camera gives only 30 pictures a second; you asked for 60 fps" |
@@ -3323,9 +3841,29 @@ has four parts, three of them pure:
   keyboard is its own: its first field has the caret; without a field the
   first Tab, or the key that opened the dialog, goes to the control it
   starts with (section 6.7).
-  A press on a second list while one is open opens the second in the same
-  press, and a press on a button of the title bar is taken whatever is
-  open: the close button ends the client with one press.
+- **A press beside a menu** closes it and does what it is on, with either
+  button and wherever it lands, the title bar included: Settings opens, a
+  field takes the caret, a second list opens. One rule at the root of the
+  window and one at the title bar do it (`view_model::menus`), and no menu
+  puts anything over the window to catch the press. A press on what the menu
+  belongs to only closes it, a press of the right button on a message moves
+  the menu there, and a press inside the menu or the card stays inside. A
+  dialog over a scrim stays modal: a press beside it does not reach what is
+  under the scrim, and leaves the dialog, or with a menu open only the menu,
+  as Escape does. The picker of emoji, a list of a field, the card of a member
+  and the lists of the chat's header (pins, search) are menus here.
+- **Back and forward** (`model::history`). The window remembers up to 50
+  places the user was on: Home, a page of Settings, and in a party its chat
+  with the channel, the voice room, the stream that is watched, or a page of
+  its settings. The same place twice is one, and a new place drops what
+  Forward would lead to. `GoBack` and `GoForward` turn the window with the
+  commands a press would use. Back first closes what lies over the place, by
+  the rule of Escape, one layer at a time; Forward does nothing under a
+  layer. A place that is gone (a party that was left or is not connected, a
+  deleted channel, a room the user is no longer in, a stream that ended) is
+  passed. Neither ever joins or leaves a room, connects, leaves a party or
+  shares, and there is none before the first run is done. lurq's router is
+  not used: it changes the view by itself, and here only a command does.
 - **A watched stream** is left without leaving the room: the first
   control of its bar (an arrow back) and Escape go back to the tiles;
   on the whole screen the first Escape goes back into the window and the
@@ -3357,6 +3895,9 @@ has four parts, three of them pure:
   card of the App page holds the state, the channel, "Check now" and the
   same restart. During a call the restart is a question first. A client
   without an updater has neither chip nor card.
+- **Crash reports.** The switch "Send crash reports" is in the Diagnostics card of the App page, under the one of the
+  overlay, with a line that says what is sent and what never is. It is on from the first start (D-48), nothing asks about
+  it, and it works at once. A client that was built without an address for reports has no such switch.
 - **Features.** While Ctrl is held (Command on a Mac) the Updates card has a button
   "Features", which takes no room on the page. It opens a dialog with the test builds
   there are for this system; Ctrl + F opens it too, on that page, when nothing lies over
@@ -3460,9 +4001,11 @@ Where each applies:
 | The diagnostics overlay | Drops in under the title bar and fades out, as a menu does |
 | A member who leaves a voice room (the rows under the room in the channel list), a row of the members panel that goes (a member who left, a search that no longer finds them) | The row fades in its place, and then its place closes from its height to nothing, so the rows under it move up: 320 ms in all, the first 45% of them the fade (`Exit::Row`). The fade comes first because lurq plays the exits of everything inside a panel or a view that leaves: rows that closed from the first frame squeezed every list of a view on its way out. By the time these rows move, what holds them has faded |
 | The list of pinned messages and the search of a chat; the profile card | Drop in or fade, and fade out |
-| The bar under the Roles page | It is there whether or not something is changed. What it says ("No unsaved changes" with its two buttons at rest, or what is changed with "Reset" and "Save changes") changes through a fade. It was a bar that came with the first change: it took the last 72 px of the page from under the pointer, the switch just pressed among them, and put "Save changes" where that switch had been |
+| The bar under the Roles page and under Overview (`components/unsaved_bar.rs`) | It is there whether or not something is changed. What it says ("No unsaved changes" with its two buttons at rest, or what is changed with "Reset" and "Save changes") changes through a fade. It was a bar that came with the first change: it took the last 72 px of the page from under the pointer, the switch just pressed among them, and put "Save changes" where that switch had been |
 | The picture of the Profile page and the initials that stand for it; its "Remove" button | Change places through a fade; the button fades as it comes and goes, and stands before "Change picture", which keeps its place |
 | A message that arrives; somebody joining the room; a stream that starts | The row rises 6 px, the tile grows from 94%. Only what comes after its list was first drawn: the rows a view opens with stand still |
+| A tile of the strip under a stream that comes or goes; "Watch" and "Watching" on it; the arrows of the strip | A tile grows from 94% and fades out; the rest fades. The other tiles stand in their places at once: none glides, and the one that fades pushes nobody |
+| The button down to the newest message, and the count or the dot over it | Fades in and out where it is. The number changes at once, and the list jumps. A chat that opens far back has it from the first frame |
 | A message on its way and then delivered | Dimmed, and it brightens |
 | Somebody starts or stops speaking | The ring around the picture fades in and out; the tile's surface blends |
 | The controls over a stream on the whole screen | Fade in 220 ms and out in 480 ms |
@@ -3719,6 +4262,7 @@ stop without a name.
 | Anywhere | Tab, Shift+Tab | To the next or the previous control, in the order the window is read. A list, a menu, the tabs of a page and a set of choices are one stop |
 | | Enter, Space | Press the control |
 | | Escape | Closes the topmost thing that is open, one at a time, and gives the keyboard back to what opened it |
+| | Alt+Left, Alt+Right (Cmd+[, Cmd+]) | Back to the place before, and forward again. So do the two side buttons of a mouse |
 | | Menu key, Shift+F10 | The menu of a voice room, a text channel, a message or a picture; the card of a member |
 | A list, tabs, choices | Arrows | To the next or the previous |
 | | Home, End, Page Up, Page Down | To the ends, or a page on |
@@ -3727,13 +4271,17 @@ stop without a name.
 | A menu, the list of a field | Up, Down | Through the rows, from the end round to the beginning |
 | | A letter | To the next row that begins with it |
 | A dialog | Enter | Its default button, unless a button has the keyboard. A question about what cannot be undone has no default, and starts on the button that leaves |
+| The messages of a chat | End | To the newest message. Tab leads from the messages to the button there, where it is on show, and then into the composer; pressing it leads into the composer too |
 | The composer | Enter, Shift+Enter | Sends; a new line |
 | | Up, Down, Enter, Tab, Escape | In the list of mentions: choose, take, close |
+| The chat, unless another field has the keyboard | Ctrl+V (Cmd+V) | Pastes into the composer: files and a picture are attached |
 | The viewer of a picture | Left, Right | To the picture before or after it in the message |
 | The search of the emoji | Down | Into the emoji |
 | Your own name in a room | Enter, F2 | Renames you in this party |
 | A slider | Arrows, Home, End | Moves it; to its ends |
 | A picture that is being adjusted | Arrows | Move it; the slider under it zooms |
+| The description of a party in its settings | Enter, Ctrl+Enter (Cmd+Enter) | A new line; saves |
+| The streams in the strip under a stream | Left, Right, Home, End | To the previous or the next, to the ends: one stop, which Tab enters at the one on show. Enter and Space watch it, the menu key opens the card of who shares |
 | The camera over a stream | Arrows | To another corner |
 | A popped-out stream | Tab | Shows its controls |
 | | Arrows, Shift+arrows | Move the window; change its size |
@@ -3753,7 +4301,10 @@ itself, so the window hears the same key as well. The root of the window
 drops a key that belongs to a shortcut in force, before any control sees
 it, unless a text field has the keyboard. Push to talk and push to mute are
 in force in a room and in their own mode only. Somebody who talks with
-Space presses buttons with Enter during a call.
+Space presses buttons with Enter during a call. A side button of the mouse
+that is a shortcut does not lead back: any chord with it, push to talk or
+push to mute while it is the chosen mode, whether in a room or not, and
+every button while a shortcut is being chosen. The keys lead back always.
 
 **Names.** A control that shows no text is called by a message of
 `l10n/en/ui/controls.ftl`, which its tooltip shows after a rest of the
@@ -3919,7 +4470,9 @@ check of a `parties://` link and its wait for the end of the first run
   that is open only while a cue sounds, until the engine's audio plays
   them. A notification is shown for someone joining the user's room, for
   a stream going live and for a message that mentions the user, when its
-  switch is on and the window is not in front. A mention is read from the
+  switch is on and the window is not in front. One for the user's own
+  share that falls behind (section 5.1) has no switch of its own: it is
+  shown while any of the three is on, and has no cue. A mention is read from the
   unread markers of the engine: a channel whose count of unread mentions
   rose while the session stayed signed in. The notification names the
   channel and not the author, which the marker does not say; it has no

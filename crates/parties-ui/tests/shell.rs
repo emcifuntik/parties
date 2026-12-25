@@ -1185,15 +1185,7 @@ fn the_sounds_have_a_volume_and_do_not_disturb_is_said_on_the_page() {
 #[test]
 fn every_app_switch_follows_a_click_on_its_row() {
     let mut shell = Harness::settings(SettingsPage::AppAndNotifications);
-    for switch in [
-        AppSwitch::NotifyMentions,
-        AppSwitch::NotifyRoomJoins,
-        AppSwitch::NotifyStreams,
-        AppSwitch::StartWithSystem,
-        AppSwitch::StartMinimised,
-        AppSwitch::CloseToTray,
-        AppSwitch::DiagnosticsOverlay,
-    ] {
+    for switch in AppSwitch::ALL {
         let id = format!("app-{}", switch.slug());
         let was = shell.model.snapshot().app.is_on(switch);
         assert_eq!(shell.has_class(&id, "on"), was, "{id} before the click");

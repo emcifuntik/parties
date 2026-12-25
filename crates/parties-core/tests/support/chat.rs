@@ -71,9 +71,11 @@ use sha2::{Digest, Sha512};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use self::messages::{created, result};
 use super::{EVERYONE, GENERAL, LOBBY, channel, key, member};
 
 mod knobs;
+pub mod messages;
 
 pub use knobs::{Asked, Knobs};
 
@@ -329,12 +331,8 @@ impl World {
             // The request answered itself, in the order it wanted.
             Ok(None) => {}
             Ok(Some(Answered::Message(message, wrap))) => {
-                let created = event::Body::MessageCreated(v2::MessageCreated {
-                    message: Some(message.clone()),
-                });
-                let payload = Some(wrap(v2::MessageResult {
-                    message: Some(message),
-                }));
+                let created = created(message.clone());
+                let payload = Some(wrap(result(message)));
                 if self.knobs.respond_first {
                     self.respond(session_id, id, payload);
                     self.broadcast(created);
@@ -485,13 +483,12 @@ impl World {
                         text: edit.text,
                         mentions: Some(mentions),
                         edited_at_ms,
+                        former_members: Vec::new(),
                     }),
                     pinned: None,
                 }));
                 Ok(Some(Answered::Now(Some(response::Payload::EditMessage(
-                    v2::MessageResult {
-                        message: Some(message),
-                    },
+                    result(message),
                 )))))
             }
             Some(Body::DeleteMessage(delete)) => {
@@ -780,6 +777,7 @@ impl World {
                     });
                 }
                 response::Payload::FetchHistory(v2::HistoryPage {
+                    former_members: Vec::new(),
                     messages: page,
                     reached_start: first
                         .is_none_or(|first| messages.range(..first).next().is_none()),
@@ -815,6 +813,7 @@ impl World {
                 let reached_end = found.len() <= limit;
                 found.truncate(limit);
                 response::Payload::SearchMessages(v2::SearchPage {
+                    former_members: Vec::new(),
                     messages: found.iter().map(|stored| stored.wire(user_id)).collect(),
                     reached_end,
                 })
@@ -823,6 +822,7 @@ impl World {
                 let empty = BTreeMap::new();
                 let messages = self.messages.get(&pins.channel_id).unwrap_or(&empty);
                 response::Payload::FetchPins(v2::PinsPage {
+                    former_members: Vec::new(),
                     messages: messages
                         .values()
                         .rev()
@@ -1010,9 +1010,7 @@ impl ChatServer {
             },
         );
         let id = message.id;
-        world.broadcast(event::Body::MessageCreated(v2::MessageCreated {
-            message: Some(message),
-        }));
+        world.broadcast(created(message));
         id
     }
 

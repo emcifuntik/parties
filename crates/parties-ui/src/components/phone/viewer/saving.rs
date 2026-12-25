@@ -25,7 +25,7 @@ use crate::{
             over_picture::over_button,
             ring::{RING, ring},
         },
-        stream_view::FULLSCREEN_BAR_LINGER,
+        stream_fullscreen::FULLSCREEN_BAR_LINGER,
         surface::surfaced,
     },
     model::{PictureViewer, Transfer},

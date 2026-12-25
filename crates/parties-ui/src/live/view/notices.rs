@@ -2,10 +2,18 @@
 //! a microphone that is off: that one stays until the microphone is back, the
 //! user puts it away or newer ones need its place.
 
-use super::{TimedToast, ViewState};
+use super::ViewState;
 use crate::live::limits::{MICROPHONE_AWAY_AFTER, TOAST_LIFETIME};
 use crate::model::{MAX_TOASTS, Toast, ToastKind};
 use crate::msg;
+
+/// A notice and the moment it leaves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedToast {
+    pub toast: Toast,
+    /// Milliseconds since the Unix epoch.
+    pub expires_ms: i64,
+}
 
 /// When a notice leaves that does not leave by itself.
 const NEVER: i64 = i64::MAX;
@@ -89,7 +97,8 @@ impl ViewState {
         left
     }
 
-    /// When the next notice leaves or comes.
+    /// When time next changes what is on show: a notice leaves or comes, or
+    /// a move takes so long that it is said.
     pub fn next_expiry(&self) -> Option<i64> {
         let due = match self.microphone_away {
             MicrophoneAway::Due(at) => Some(at),
@@ -100,6 +109,7 @@ impl ViewState {
             .map(|entry| entry.expires_ms)
             .filter(|&at| at != NEVER)
             .chain(due)
+            .chain(self.moving.next_due())
             .min()
     }
 }

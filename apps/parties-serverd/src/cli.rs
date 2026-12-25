@@ -15,6 +15,10 @@ use thiserror::Error;
 
 use crate::config::{self, Config, ConfigError};
 
+mod describe;
+
+pub use describe::describe;
+
 /// The help text.
 pub const USAGE: &str = "\
 Usage:
@@ -46,8 +50,8 @@ Usage:
 Without --config the server reads server.toml in the data directory, when
 there is one; otherwise no file is read. Then the PARTIES_PORT,
 PARTIES_PUBLIC_ADDRESS, PARTIES_PUBLIC_PORT, PARTIES_DATA_DIR,
-PARTIES_OWNER_KEY, PARTIES_LOG_LEVEL and PARTIES_METRICS_LISTEN environment
-variables apply. --data-dir overrides both.
+PARTIES_OWNER_KEY, PARTIES_LOG_LEVEL, PARTIES_METRICS_LISTEN and
+PARTIES_CRASH_REPORTS environment variables apply. --data-dir overrides both.
 
 The server makes join codes only once it knows the address people reach it
 at: `address` under `[public]` in server.toml, or PARTIES_PUBLIC_ADDRESS. A
@@ -421,51 +425,6 @@ fn read_config(path: &Path) -> Result<String, LoadError> {
         return Err(LoadError::TooLarge(path.to_path_buf()));
     }
     std::fs::read_to_string(path).map_err(read)
-}
-
-/// What a configuration amounts to, for `check-config`. Holds nothing
-/// secret: the owner key is a public key.
-#[must_use]
-pub fn describe(config: &Config) -> String {
-    let addresses: Vec<String> = config.addresses.iter().map(ToString::to_string).collect();
-    format!(
-        "configuration file: {}\nlisten: {} port {}\npublic address: {}\ndata directory: {}\nlog: {:?} as {:?}\nceilings: {} connections, {} unauthenticated, {} GB of files{}\nnew members a day from one address without a join code: {}\nowner: {}\ncongestion control of what the server sends: {}\nretry: {}",
-        config.file.as_ref().map_or_else(
-            || "none: the defaults and the environment (server.toml in the data directory is read when there is one)".to_owned(),
-            |file| file.display().to_string(),
-        ),
-        addresses.join(", "),
-        config.port,
-        config.public_address.as_ref().map_or_else(
-            || "none: the server makes no join codes ([public] address)".to_owned(),
-            |host| format!("{host} port {}", config.public_port.unwrap_or(config.port)),
-        ),
-        config.data_dir.display(),
-        config.log_level,
-        config.log_format,
-        config.max_connections,
-        config.max_unauthenticated,
-        config.max_file_storage_gb,
-        if config.max_file_storage_gb == 0 {
-            " (no ceiling)"
-        } else {
-            ""
-        },
-        match config.max_new_identities_per_address {
-            0 => "no limit".to_owned(),
-            max => max.to_string(),
-        },
-        config.owner_key.as_ref().map_or_else(
-            || "whoever joins with the first join code, once; the recorded owner from then on".to_owned(),
-            |key| format!("{key}, while the server has no owner; the recorded owner from then on"),
-        ),
-        config.congestion.name(),
-        if config.always_retry {
-            "every connection proves its address first"
-        } else {
-            "under load, and for an address with an unproven attempt"
-        },
-    )
 }
 
 #[cfg(test)]

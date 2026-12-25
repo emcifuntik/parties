@@ -8,6 +8,8 @@
 //! | [`MAX_DEFERRED_COMMANDS`] | A command sent from inside another command's turn beyond this is dropped |
 //! | [`TOAST_LIFETIME`] | The notice leaves |
 //! | [`MICROPHONE_AWAY_AFTER`] | A microphone that alone is off is said to be; not a bound of anything that grows |
+//! | [`MAX_MOVING_MEMBERS`] | One more member moved to another voice room, while so many are on the way, is not moved: a notice says that too much is going on |
+//! | [`MOVE_SEEN_WITHIN`] | A move the party carried out and the window saw nothing of is over |
 //! | [`MEMBER_PAGE`], [`CODE_PAGE`], [`BAN_PAGE`], [`AUDIT_PAGE`] | One bulk request asks for no more rows than this |
 //! | [`MAX_PAGE_ROWS`] | A list of the party settings keeps its newest rows up to this; "load more" stops adding |
 //! | [`ROOM_PREVIEW_AVATARS`] | A room on Home shows this many people and counts the rest |
@@ -20,7 +22,7 @@
 //! | [`MAX_TARGET_TEXT_CHARS`] | A title or a detail of the share dialog is cut there |
 //! | [`MAX_SHOWN_STREAMS`] | The window draws the pictures of no more streams than this at once: the stream it watches with the camera of its owner in a corner, or the user's own shares |
 //! | [`MAX_ROOM_MUSIC`] | The window keeps how the user hears the music of no more members of the room than this; the tile of the music of a member beyond it shows it as it was sent, whatever was set |
-//! | [`MAX_SHOWN_STILLS`] | The tiles of the room show the preview pictures of no more streams than this at once; a stream beyond it has a tile without a picture |
+//! | [`MAX_SHOWN_STILLS`] | The tiles of the room, or the strip under a stream, show the preview pictures of no more streams than this at once; a stream beyond it has a tile without a picture |
 //! | [`SURFACE_CHECK`], [`SLOT_POLL`] | How often the streams on show are looked at when no picture comes, and how often the engine is asked for the pictures of one that has none yet; not bounds of anything that grows |
 //! | [`THUMBNAIL_REFRESH`], [`THUMBNAIL_ROUNDS_PER_LISTING`] | How often the small pictures of the sources of the share dialog are taken anew while it is open, and how often it asks again what there is to share; not bounds of anything that grows: there is one picture and one icon per listed source ([`MAX_SHARE_TARGETS`]), of at most 432 x 244 and 48 x 48 pixels, and none once the dialog closed |
 //! | [`MAX_SURFACE_SIDE`] | A picture with a longer side is not drawn |
@@ -42,6 +44,11 @@
 //! | [`MAX_KEPT_DRAFTS`] | What was being written is kept for this many chats that were left; one more drops the one left longest ago |
 //! | [`MAX_REVEALED_IMAGES`] | With "Show images in chat" off, the images the user asked to see are remembered up to this many; one more makes the one asked for longest ago a file card again |
 //! | [`MAX_UPLOAD_PICTURES`] | The images attached to the message being written have a small copy in their chip up to this many; one more keeps the sign of an image |
+//! | [`MAX_ATTACHED_PATHS`] | Of the files that were chosen or pasted at once no more than this are looked at; a message takes ten |
+//! | [`MAX_PASTED_PICTURE_SIDE`](crate::model::MAX_PASTED_PICTURE_SIDE), [`MAX_PASTED_PICTURE_BYTES`](crate::model::MAX_PASTED_PICTURE_BYTES) | A pasted picture beyond these is not copied from the clipboard's and not encoded: a notice says that it is too large |
+//! | [`MAX_PICTURES_PASTING`] | One more pasted picture, while so many are being made files, is refused as one upload too many |
+//! | [`MAX_PATH_LOOKUPS`] | One more paste of files, while the disk has not answered about so many, is refused as one upload too many |
+//! | [`Chat::MAX_UPLOADS`](crate::model::Chat::MAX_UPLOADS) | What is being attached and is no upload yet takes the places of a message as well: beyond ten a paste is refused |
 //! | [`MAX_FAKE_CREDENTIALS`] | The authenticator of the tests ([`FakeAuthenticator`](super::authenticator::FakeAuthenticator)) answers that it is full, as a security key with every slot taken does |
 //! | [`MAX_LINK_LINES`] | "Passkey added" lists no more parties than this; the rest are linked without a line |
 //!
@@ -73,6 +80,16 @@ pub const TOAST_LIFETIME: Duration = Duration::from_secs(6);
 /// How long the microphone has to be off, and the speakers not, before the
 /// window says so. The engine tries both once a second, one after the other.
 pub const MICROPHONE_AWAY_AFTER: Duration = Duration::from_secs(3);
+/// How many members may be on the way to another voice room at once.
+pub const MAX_MOVING_MEMBERS: usize = 32;
+
+/// How long the party may take to move a member before the room says that
+/// they are on the way: a word that flashes only disturbs.
+pub const MOVE_SAID_AFTER: Duration = Duration::from_millis(300);
+
+/// How long after its answer the window waits to see a member in another
+/// room.
+pub const MOVE_SEEN_WITHIN: Duration = Duration::from_secs(5);
 
 /// How many members one page of the Members page asks for.
 pub const MEMBER_PAGE: u32 = 100;
@@ -134,8 +151,8 @@ pub const MAX_TARGET_TEXT_CHARS: usize = 120;
 /// of it; or else the user's own screen and camera.
 pub const MAX_SHOWN_STREAMS: usize = 2;
 
-/// How many streams the tiles of a room show the preview picture of at
-/// once ([`wanted_stills`](super::route::wanted_stills)): as many as the
+/// How many streams the tiles of a room, or the strip under the one on show,
+/// have the preview picture of at once ([`wanted_stills`](super::route::wanted_stills)): as many as the
 /// engine fetches previews of for one caller. The window holds a copy of
 /// each still the engine holds, and of the one before it: two PNGs a
 /// stream at most, of at most 384 KiB each.
@@ -293,6 +310,20 @@ pub const MAX_KEPT_DRAFTS: usize = 64;
 /// the window holds: more than one message takes files. A copy is at most
 /// [`MAX_PREVIEW_PICTURE_BYTES`] and leaves with its upload.
 pub const MAX_UPLOAD_PICTURES: usize = 16;
+
+/// How many of the paths that were chosen or pasted at once are looked at
+/// for files to attach. A message takes ten; the rest is room for folders
+/// among them, which are left out.
+pub const MAX_ATTACHED_PATHS: usize = 256;
+
+/// How many pasted pictures are made files at once. Each may hold as much
+/// memory as its pixels and its file take.
+pub const MAX_PICTURES_PASTING: usize = 3;
+
+/// How many times at once the disk is asked about the paths of a paste. The
+/// answer takes no time, unless a disk is asleep or a share cannot be
+/// reached; the question goes on then after the user gave the paste up.
+pub const MAX_PATH_LOOKUPS: usize = 8;
 
 /// How long the address field of the join dialog has to be left alone
 /// before the party it names is asked how it is: longer than the pause

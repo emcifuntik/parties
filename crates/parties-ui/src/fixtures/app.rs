@@ -18,6 +18,7 @@ pub(super) fn glass() -> AppSettings {
             AppSwitch::NotifyRoomJoins,
             AppSwitch::StartWithSystem,
             AppSwitch::CloseToTray,
+            AppSwitch::CrashReports,
         ],
         language: (l10n::languages().len() > 1).then(|| l10n::name(parties_l10n::language())),
         notification_sound: msg::app_sound_chime().to_owned(),
@@ -27,6 +28,7 @@ pub(super) fn glass() -> AppSettings {
         version: "0.8.0".to_owned(),
         build: "Parties 0.8.0 \u{b7} protocol 2.0".to_owned(),
         updates: None,
+        reports_crashes: true,
     }
 }
 

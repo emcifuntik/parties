@@ -12,9 +12,9 @@ use parties_ui::{
 };
 
 use super::{
-    chat::{IMAGES, image, kinds, open_at},
     looks::{ink, texts},
     phone::Phone,
+    phone_chat::{IMAGES, image, kinds, open_at},
     room::seen,
 };
 

@@ -21,13 +21,7 @@ const TEXT_VERTICAL_TOLERANCE: f32 = 2.7;
 
 /// What dims or tints the window and is larger than it by design. A sheet is:
 /// it reaches under the lower edge, for a finger that pulls it up.
-const BACKDROPS: [&str; 5] = [
-    "backdrop",
-    "dialog-scrim",
-    "profile-card-outside",
-    "phone-page-backdrop",
-    "sheet",
-];
+const BACKDROPS: [&str; 4] = ["backdrop", "dialog-scrim", "phone-page-backdrop", "sheet"];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rect {

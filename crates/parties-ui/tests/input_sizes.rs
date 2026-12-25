@@ -5,8 +5,8 @@ mod common;
 
 use common::{
     Harness,
-    chat::{kinds, open},
     looks::painted_in,
+    phone_chat::{kinds, open},
 };
 use lurq::layout::{quad::QuadContent, text_style::TextStyle};
 use parties_ui::{

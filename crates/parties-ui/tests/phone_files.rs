@@ -5,10 +5,11 @@
 mod common;
 
 use common::{
-    chat, entrance,
+    entrance,
     looks::{SIZES, cut, look, safe_area},
     own,
     phone::Phone,
+    phone_chat,
 };
 use parties_ui::{
     Command,
@@ -48,8 +49,8 @@ fn a_file_is_chosen_only_where_the_platform_can() {
     let pages: [Page; 4] = [
         (
             "phone-attach",
-            || chat::messages(1, 3),
-            chat::enter,
+            || phone_chat::messages(1, 3),
+            phone_chat::enter,
             Command::AttachFile,
         ),
         (
@@ -93,8 +94,8 @@ fn a_file_is_chosen_only_where_the_platform_can() {
 /// The rest of those pages does what it did.
 #[test]
 fn without_files_a_message_is_written_and_a_name_given() {
-    let mut shown = phone(chat::messages(1, 3), false);
-    chat::enter(&mut shown);
+    let mut shown = phone(phone_chat::messages(1, 3), false);
+    phone_chat::enter(&mut shown);
     let field = shown.bounds("phone-composer-input");
     let place = shown.bounds("phone-composer");
     assert!(field.0 - place.0 <= 16.0, "it begins where the button was");

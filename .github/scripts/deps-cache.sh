@@ -26,10 +26,18 @@ home=${CARGO_HOME:-$HOME/.cargo}
 
 digest() { git hash-object --stdin | cut -c1-12; }
 
+# Runs a command with each file in vendor/: none once the last of those crates
+# is gone.
+vendored() {
+    if [ ! -d vendor ]; then return 0; fi
+    find vendor -type f -print0 | sort -z | while IFS= read -r -d '' file; do "$@" "$file"; done
+}
+
 tags() {
-    # What the compiled files depend on besides Cargo.lock.
+    # What the compiled files depend on besides Cargo.lock, which has no
+    # digest of the crates in vendor/.
     local tools
-    tools=$(cat rust-toolchain.toml packaging/macos/patch-lurq.sh "$0" | digest)
+    tools=$({ cat rust-toolchain.toml packaging/macos/patch-lurq.sh "$0" && vendored cat; } | digest)
     exact=$1-$tools-$(digest < Cargo.lock)
     recent=$1-$tools-$(date -u +%Y%m)
 }
@@ -63,6 +71,10 @@ unpack() {
     zstd -q -dc "$dir/cargo-$archive" | tar -xf - -C "$home"
     # Half of it would look finished to cargo.
     if ! zstd -q -dc "$dir/$archive" | tar -xf -; then rm -rf target; return 1; fi
+    # Cargo goes by the time of these files, and the checkout is newer than what
+    # was compiled of them. The tag says they are the same: without this the
+    # window library, which is built on one of them, would be compiled again.
+    vendored touch -t 202601010000
 }
 
 mkdir -p "$dir"

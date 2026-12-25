@@ -4,10 +4,10 @@
 mod common;
 
 use common::{
-    chat::{enter, in_view, items, keyboard, kinds, message, messages, open, open_at},
     close,
     looks::{SIZES, has_icon, has_sign, ids, ink, is_surface, restless, safe_area, texts},
     phone::Phone,
+    phone_chat::{enter, in_view, items, keyboard, kinds, message, messages, open, open_at},
     room::lose,
 };
 use parties_ui::{

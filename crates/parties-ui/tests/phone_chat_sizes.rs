@@ -5,11 +5,11 @@
 mod common;
 
 use common::{
-    chat::{
-        FAILED, FILES, MARKED, REACTED, built, chat_of, keyboard, kinds, message, messages, open_at,
-    },
     looks::{self, SIZES, ids, restless, safe_area},
     phone::Phone,
+    phone_chat::{
+        FAILED, FILES, MARKED, REACTED, built, chat_of, keyboard, kinds, message, messages, open_at,
+    },
     room::lose,
 };
 use parties_ui::{

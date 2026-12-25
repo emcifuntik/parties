@@ -2,15 +2,19 @@
 //! format, a sound.
 //!
 //! [`opens_list`] makes the closed field open its list, and close it on
-//! the next press; [`ListLayer`] is the list itself, which the shell mounts
-//! once and which hangs under whichever field is open.
+//! the next press; [`ListLayer`] is the list itself, which hangs under
+//! whichever field is open. The layer that field is in mounts it, for a list
+//! hangs only from what is in its own layer: a dialog, the card of a member,
+//! and the shell for all the others.
 //!
 //! The list is as wide as its longest choice needs and never narrower than
-//! its field: a choice is read whole, whatever the width of the field.
+//! its field: a choice is read whole, whatever the width of the field. The
+//! list of the rooms a member can go to is as wide as its button: it hangs
+//! from a card at the edge of the window, and the name of a room gives way.
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Button, Column, Placement, Popup, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Placement, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::Element,
 };
@@ -23,7 +27,7 @@ use super::{
     tokens,
 };
 use crate::{
-    commands::Command,
+    commands::{AdminCommand, Command},
     model::{ListField, ListOption, OpenList},
     theme::{Animated, TextRole, Tokens, typography::text},
     view_model::ShellModel,
@@ -45,18 +49,10 @@ const MARK: f32 = 14.0;
 /// field the list hangs from is not one outside: it comes here. The list
 /// is closed the way the toolkit closes it, through the signal it
 /// follows, and the owner of the state learns of it the same way.
-///
-/// A press on this field while another list or a menu is open closes
-/// that one and opens this list, in the one press. The toolkit does that
-/// for what it knows to open a popup: something a press belongs to, with
-/// a popup declared for it. So the field declares its list while it is
-/// closed
-/// ([`ShellModel::closed_list_signal`]); [`ListLayer`] declares the open
-/// one.
 pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Button) -> Button {
     let model_of_press = model.clone();
     let anchor = model.list_anchor(field);
-    row.ref_element(anchor.clone())
+    row.ref_element(anchor)
         .role(Role::Field)
         .on_click(move |event: MouseEvent| {
             let model = &model_of_press;
@@ -67,11 +63,10 @@ pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Button) -> B
                 model.dispatch(Command::OpenList(field));
             }
         })
-        .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()))
 }
 
-/// The open list, under its field and at least as wide. The shell mounts
-/// it; it follows the list's state itself.
+/// The open list, under its field and at least as wide. It follows the
+/// list's state itself.
 pub(crate) struct ListLayer;
 
 impl Component for ListLayer {
@@ -124,26 +119,41 @@ fn options(tokens: &Tokens, model: &ShellModel, list: &OpenList, field_width: f3
     };
     // A popup is measured without a height limit, so the glass needs its
     // height spelled out.
-    glass_fitted(
-        &tokens.menu,
-        Column::new()
-            .min_width(field_width)
-            .height(FILL)
-            .padding(PADDING)
-            .align_items(Alignment::Stretch)
-            .child(content),
-    )
-    .id("list-popup")
-    .min_width(field_width)
-    .height(shown + PADDING * 2.0)
+    let choices = Column::new()
+        .min_width(field_width)
+        .height(FILL)
+        .padding(PADDING)
+        .align_items(Alignment::Stretch)
+        .child(content);
+    let as_wide_as_its_field = list.field == ListField::MoveTo;
+    let choices = if as_wide_as_its_field {
+        choices.width(field_width)
+    } else {
+        choices
+    };
+    let popup = glass_fitted(&tokens.menu, choices)
+        .id("list-popup")
+        .min_width(field_width)
+        .height(shown + PADDING * 2.0);
+    if as_wide_as_its_field {
+        popup.width(field_width)
+    } else {
+        popup
+    }
 }
 
 /// One choice. The row is as wide as its words and the room of the mark
 /// need; the column stretches it to the widest of them. The mark of the
 /// choice in use has its room in every row, so that a list is as wide
-/// whichever of its choices is in use.
+/// whichever of its choices is in use. A room is never in use. It is chosen
+/// by what it is and not by its place: rooms come and go while the list is
+/// open.
 fn option(tokens: &Tokens, model: &ShellModel, index: usize, entry: &ListOption) -> Button {
     let hover = tokens.row_hover.fill;
+    let choose = match (entry.room, model.profile_card_user()) {
+        (Some(room), Some(user)) => Command::Admin(AdminCommand::MoveMember { user, room }),
+        _ => Command::ChooseListOption(index),
+    };
     let row = control(tokens)
         .role(Role::Choice)
         .id(format!("list-option-{index}"))
@@ -154,12 +164,14 @@ fn option(tokens: &Tokens, model: &ShellModel, index: usize, entry: &ListOption)
         .align_items(Alignment::Center)
         .justify(Justify::SpaceBetween)
         .hover_fill(hover)
-        .on_click(model.command(Command::ChooseListOption(index)))
+        .on_click(model.command(choose))
         .child(
             text(TextRole::Body, tokens.text, &entry.label)
                 .id(format!("list-option-{index}-label")),
         );
-    if entry.selected {
+    if entry.room.is_some() {
+        row
+    } else if entry.selected {
         row.class("selected")
             .chosen(true)
             .child(icon(Icon::Check, MARK, tokens.accent))

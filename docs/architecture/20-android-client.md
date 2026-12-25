@@ -112,8 +112,8 @@ cd apps/parties-android/host; gradle :app:assembleDebug            # app/build/o
 
 - **It is a workspace of its own.** Until lurq 0.88.0 it was built on our fork of lurq (the owner, 2026-12-23), and a patch counts for a
   whole workspace, so inside the main one Windows and macOS would have been built on the fork too. That reason is gone since
-  2026-12-25; whether the crate joins the main workspace is open. The price is a second `Cargo.lock` and a second list of patches, which
-  have to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
+  2026-12-25; whether the crate joins the main workspace is open. The price is a second `Cargo.lock` and a second list of patches
+  (`rav1d`, `swash`, `cosmic-text`), which have to follow the first, and that the commands for the workspace do not reach the crate: the gate lints it for
   Android where `ANDROID_NDK_HOME` is set, also after a change of `parties-audio`, `parties-encdec`, `parties-phone`, `parties-store` or
   `parties-ui`, whose code for Android is compiled nowhere else. `parties-encdec` is linted there too, with the test of its decoder; of the
   other four it finds what does not compile, and no lint. GitHub's workflows do not know the crate yet.
@@ -404,7 +404,8 @@ Ctrl with an arrow still reach nobody as such: that takes a change in `GameActiv
   if it were whole: the other side is asked once more after the last byte.
 - **While the chosen files are copied the window says so**, with the card "Getting your files" over the composer, once that has taken 300 ms. The
   answer of the chooser is the moment the user has chosen, and the copies are made after it (`Files::chosen`). An answer without files brings no card.
-  How the state knows is in [08](08-client-design.md). Tested without a phone; **not looked at on one.**
+  How the state knows is in [08](08-client-design.md). Seen in the emulator (Android 16, 2026-12-25) with a file of 400 MB: the card, then the row
+  of the upload, then the word that the party takes 50 MB. Two pictures were there before a card was due.
 - As many as the message still takes, ten at most (`Chat::MAX_UPLOADS`); if more were chosen, the window says how many were taken. A copy leaves `RESERVE` of the storage free. An application that gives nothing for
   `MAX_SILENCE` is not waited for. What could not be read is said in the window, and the others are sent.
 - Ten files are more announcements than a server of the first budgets takes at once, five in five seconds ([03](03-protocol-v2.md), "Rate
@@ -416,8 +417,6 @@ Ctrl with an arrow still reach nobody as such: that takes a change in `GameActiv
   once, with ten files; and with another channel opened while it was still pale: back in the first, it was there with its ten files.
 - **Known gap:** uploads of a draft that is lost with the client count for an hour among the ten that a member may have under way or unsent
   ([03](03-protocol-v2.md), section 9). Until then new files are answered with "A limit of the party would be exceeded" (seen).
-- **Known gap:** nothing shows between the choice and the row of the upload, which for a large file is as long as its copy takes. It is a
-  matter of the phone's design.
 - The copies are deleted at the next start, all of them. Not earlier: the engine does not say which copy an upload that ended had read.
 - A question that is open when the client stops, or whose activity is gone, is answered with nothing, so no thread of the engine waits on.
 

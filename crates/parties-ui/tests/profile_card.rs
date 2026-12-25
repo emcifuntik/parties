@@ -6,7 +6,7 @@ use common::{Harness, audit, close};
 use lurq::app::events::MouseButton;
 use parties_ui::{
     Command,
-    fixtures::{self, CHANNEL_CLIPS, Pictures, ROLE_MODERATOR, USER_TUXICK},
+    fixtures::{self, CHANNEL_OFF_TOPIC, Pictures, ROLE_MODERATOR, USER_TUXICK},
     model::{MemberActions, MemberKey, Presence, ProfileCard, RoomStream, StreamSource, UserId},
 };
 
@@ -15,10 +15,10 @@ fn open_card(shell: &Harness) -> Option<ProfileCard> {
 }
 
 #[test]
-fn a_click_on_a_member_opens_their_card_next_to_the_panel() {
+fn the_right_button_on_a_member_opens_their_card_next_to_the_panel() {
     let mut shell = Harness::new();
     assert!(!shell.exists("profile-card"));
-    shell.click("member-2");
+    shell.right_click("member-2");
 
     let card = open_card(&shell).expect("the card is open");
     assert_eq!(card.user, UserId(2));
@@ -59,7 +59,7 @@ fn a_click_on_a_member_opens_their_card_next_to_the_panel() {
 #[test]
 fn the_own_card_has_nothing_to_turn_down_and_nobody_to_moderate() {
     let mut shell = Harness::new();
-    shell.click("member-1");
+    shell.right_click("member-1");
     let card = open_card(&shell).expect("the card is open");
     assert_eq!(card.user, USER_TUXICK);
     assert!(card.is_self);
@@ -74,22 +74,22 @@ fn the_own_card_has_nothing_to_turn_down_and_nobody_to_moderate() {
     }
     // It is shorter by what it leaves out.
     let own = shell.bounds("profile-card").3;
-    shell.click("profile-card-outside");
-    shell.click("member-2");
+    shell.click_between_panels();
+    shell.right_click("member-2");
     assert!(shell.bounds("profile-card").3 > own + 150.0);
 }
 
 #[test]
-fn a_press_outside_closes_the_card_and_does_nothing_else() {
+fn a_press_outside_closes_the_card_and_does_what_it_is_on() {
     let mut shell = Harness::new();
-    shell.click("member-2");
+    shell.right_click("member-2");
     shell.click("channel-3");
     assert_eq!(open_card(&shell), None);
     assert!(!shell.exists("profile-card"));
-    assert_eq!(shell.model.snapshot().selected_channel, CHANNEL_CLIPS);
+    assert_eq!(shell.model.snapshot().selected_channel, CHANNEL_OFF_TOPIC);
 
     // A press inside the card keeps it open.
-    shell.click("member-2");
+    shell.right_click("member-2");
     shell.click("profile-card-name");
     assert!(shell.exists("profile-card"));
 
@@ -102,7 +102,7 @@ fn a_press_outside_closes_the_card_and_does_nothing_else() {
 #[test]
 fn what_the_card_sets_is_kept_for_the_member() {
     let mut shell = Harness::new();
-    shell.click("member-2");
+    shell.right_click("member-2");
     shell.model.card_volume_signal().set(80);
     shell.pass();
     assert_eq!(shell.text("profile-card-volume-value"), "80%");
@@ -114,14 +114,14 @@ fn what_the_card_sets_is_kept_for_the_member() {
     );
 
     // Another member has their own.
-    shell.click("profile-card-outside");
-    shell.click("member-3");
+    shell.click_between_panels();
+    shell.right_click("member-3");
     assert_eq!(
         open_card(&shell).map(|card| (card.volume, card.muted_for_me)),
         Some((100, false))
     );
-    shell.click("profile-card-outside");
-    shell.click("member-2");
+    shell.click_between_panels();
+    shell.right_click("member-2");
     assert_eq!(
         open_card(&shell).map(|card| (card.volume, card.muted_for_me)),
         Some((80, true))
@@ -132,7 +132,7 @@ fn what_the_card_sets_is_kept_for_the_member() {
 #[test]
 fn the_card_moderates_through_the_same_questions() {
     let mut shell = Harness::new();
-    shell.click("member-5");
+    shell.right_click("member-5");
     shell.click("profile-card-server-mute");
     // The card stays, and says what the button does now.
     let card = open_card(&shell).expect("the card stays open");
@@ -154,7 +154,7 @@ fn the_card_moderates_through_the_same_questions() {
     assert!(!shell.exists("member-5"));
 
     // Copying the fingerprint says so.
-    shell.click("member-4");
+    shell.right_click("member-4");
     shell.click("profile-card-copy");
     let toasts = shell.model.snapshot().toasts;
     assert_eq!(toasts.last().unwrap().text, "Fingerprint copied");
@@ -163,7 +163,7 @@ fn the_card_moderates_through_the_same_questions() {
 #[test]
 fn the_card_stands_at_the_edge_when_the_members_panel_is_hidden() {
     let mut shell = Harness::new();
-    shell.click("member-2");
+    shell.right_click("member-2");
     shell.model.dispatch(Command::ToggleMembersPanel);
     shell.pass();
     // The command closed nothing: the card moved to the edge of the window.
@@ -182,7 +182,7 @@ fn the_buttons_of_a_moderator_are_whole_and_fill_the_card() {
         "profile-card-ban",
     ];
     let mut shell = Harness::new();
-    shell.click("member-5");
+    shell.right_click("member-5");
     let open = shell.model.snapshot();
     for may in 1..8_u8 {
         for server_muted in [false, true] {
@@ -264,7 +264,7 @@ fn the_buttons_of_a_moderator_are_whole_and_fill_the_card() {
 #[test]
 fn a_member_who_shares_music_has_a_second_volume_while_they_do() {
     let mut shell = Harness::with(fixtures::glass_music(&Pictures::none()));
-    shell.click("member-2");
+    shell.right_click("member-2");
     let voice = shell.bounds("profile-card-volume");
     let music = shell.bounds("profile-card-music");
     assert!(music.1 > shell.bounds("profile-card-mute").1);
@@ -322,7 +322,7 @@ fn only_music_the_user_hears_has_a_volume_on_a_card() {
         shell.right_click(member);
         assert!(shell.exists("profile-card"), "{member}");
         assert!(!shell.exists("profile-card-music"), "{member}");
-        shell.click("profile-card-outside");
+        shell.click_between_panels();
     }
 }
 
@@ -333,7 +333,7 @@ fn only_music_the_user_hears_has_a_volume_on_a_card() {
 #[test]
 fn a_member_whose_key_the_party_does_not_tell_has_no_key_on_show() {
     let mut shell = Harness::new();
-    shell.click("member-2");
+    shell.right_click("member-2");
     assert!(shell.exists("profile-card-copy"));
     let mut state = shell.model.snapshot();
     let card = state.profile_card.as_mut().expect("the card is open");

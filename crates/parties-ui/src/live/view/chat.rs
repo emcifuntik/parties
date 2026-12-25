@@ -5,22 +5,13 @@ use super::{MAX_KEPT_DRAFTS, Picked, ViewState};
 use crate::live::effect::ChatKey;
 use crate::model::ReplyDraft;
 
-/// What the window remembers of the chat it shows, for as long as it
-/// shows that chat.
+/// The lists that hang from the header of a chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ChatSeen {
-    /// The chat.
-    pub chat: ChatKey,
-    /// The chat has come into view since it was last out of it, with its
-    /// first page there: where the "new messages" rule goes was decided
-    /// then.
-    pub arrived: bool,
-    /// The newest message the user had read when the chat came into view:
-    /// the rule lies under it. `None` when there was nothing new, and once
-    /// the user has written.
-    pub read_line: Option<u64>,
-    /// The newest message the engine was told the user read.
-    pub marked: u64,
+pub enum Drawer {
+    /// The pinned messages.
+    Pinned,
+    /// The search.
+    Search,
 }
 
 /// What the composer held in a chat that was left: its text, the message
@@ -38,7 +29,7 @@ impl ViewState {
     /// in, and so does what hangs from the header of its chat: the draft,
     /// the answer and the mentions are kept for that chat (`kept_drafts`),
     /// what hangs from the header is not. A message being edited is no
-    /// draft: its text is not kept.
+    /// draft: its text is not kept. What is no upload yet is given up.
     pub fn leave_chat(&mut self) {
         if let Some(seen) = self.chat_seen.take() {
             self.kept_drafts.retain(|(chat, _)| *chat != seen.chat);
@@ -68,6 +59,7 @@ impl ViewState {
         self.highlighted = None;
         self.mention = None;
         self.picked.clear();
+        self.attaching.clear();
         self.chat_pins = None;
         self.chat_found = None;
     }

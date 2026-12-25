@@ -57,6 +57,13 @@
 [metrics]
 #listen = "127.0.0.1:9187"
 
+# true: when the server crashes or a part of it fails, it tells the makers of
+# Parties where in the program and on which system. Never names, addresses,
+# messages or keys; the exact list is in self-hosting.md. Off unless you turn it
+# on.
+[crash_reports]
+#send = false
+
 # The owner by identity key, for a server that has none yet. Without it,
 # whoever joins with the first join code becomes the owner.
 #[owner]

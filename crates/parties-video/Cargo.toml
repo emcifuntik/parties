@@ -39,6 +39,9 @@ parties-encdec = { path = "../parties-encdec" }
 parties-media = { path = "../parties-media" }
 # The wire: the video stream header, keyframe requests, track ids, limits.
 parties-proto = { path = "../parties-proto" }
+# An encoder or a decoder that was given up is worth a report, if the user
+# lets the client send any.
+parties-crash = { path = "../parties-crash" }
 # Reference-counted byte buffers: an encoded frame goes to the transport and
 # a received one to the decoder without a copy (the transport's own type).
 bytes = { version = "1", default-features = false, features = ["std"] }
@@ -119,3 +122,5 @@ objc2-video-toolbox = { version = "0.3", default-features = false, features = ["
 # none touches a GPU. Without its assembly, binaries and threading it builds
 # with cargo alone.
 rav1e = { version = "0.8", default-features = false }
+# A folder for the crash reports of a test (MIT OR Apache-2.0).
+tempfile = "3"

@@ -111,11 +111,7 @@ fn picture_attachment(
             event.stop_propagation();
             pressed.pressed(&event);
             pressed.let_go(&event);
-            // The menu hangs from the picture, so the toolkit does not take
-            // a press on it for one beside the menu.
-            if !pressed.close_picture_menu() {
-                pressed.dispatch(Command::OpenPicture(id));
-            }
+            pressed.dispatch(Command::OpenPicture(id));
         })
         .has_menu(model, Command::OpenPictureMenu(id))
         // Before its message, whose own menu the same key opens.

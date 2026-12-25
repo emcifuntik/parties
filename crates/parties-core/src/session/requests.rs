@@ -38,6 +38,7 @@ use crate::limits::{
     MAX_IN_FLIGHT_REQUESTS, MAX_QUEUED_BULK_REQUESTS, MAX_REQUEST_OUTBOX_BYTES,
     MESSAGE_RATE_WAIT_MAX, VOICE_REQUEST_RESERVE,
 };
+use crate::state::texts;
 
 impl SessionTask {
     /// Queues a request and sends it when it may go now. Nothing here waits
@@ -287,7 +288,7 @@ impl SessionTask {
     }
 
     /// The response to a request.
-    pub(super) fn answered(&mut self, response: Response, live: &mut Live) {
+    pub(super) fn answered(&mut self, mut response: Response, live: &mut Live) {
         let Some(pending) = live.wire.pending.remove(&response.request_id) else {
             // The request gave up before, or there never was one. Harmless
             // either way.
@@ -322,6 +323,8 @@ impl SessionTask {
         let result = match refused {
             Some(error) => Err(error),
             None => {
+                texts::of_result(&mut response);
+                self.state.learn_from_response(&response, &mut self.batch);
                 let flags = self.apply_effect(effect, &entry.job);
                 if let Some(flags) = flags {
                     self.send(live, flags, String::new(), Answer::Quiet);
@@ -342,7 +345,10 @@ impl SessionTask {
 
     /// A bulk request ended.
     pub(super) fn bulk_done(&mut self, live: &mut Live, done: BulkDone) {
-        let BulkDone { mut entry, result } = done;
+        let BulkDone {
+            mut entry,
+            mut result,
+        } = done;
         let now = Instant::now();
         if let Err(RequestError::RateLimited { retry_after, .. }) = &result {
             match self.refused_for_rate(live, entry, *retry_after, now) {
@@ -351,6 +357,14 @@ impl SessionTask {
             }
         } else {
             live.wire.lanes.passed(entry.job.class(), now);
+        }
+        if let Ok(response) = &mut result {
+            texts::of_result(response);
+            self.state.learn_from_response(response, &mut self.batch);
+        }
+        if matches!(entry.job.answer, Answer::Caller(_)) {
+            // A caller that reads the state next finds the names there.
+            self.publish();
         }
         self.finish(entry.job, result);
     }

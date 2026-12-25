@@ -7,7 +7,7 @@
 //! the card beside it, wholly inside the window.
 
 use lurq::{
-    app::events::{KeyboardEvent, MouseEvent},
+    app::events::{KeyboardEvent, MouseButton, MouseEvent, PointerKind},
     components::{Button, Column, Row},
     core::ElementRef,
 };
@@ -30,14 +30,40 @@ const TOP: f32 = 69.0;
 pub(crate) trait OpensCard: Sized {
     /// Opens the card of `user` on a press of the right button and on the
     /// menu key. The card stands beside this element, whatever opens it.
-    fn opens_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
+    fn opens_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self {
+        self.opens_card_as(model, user, side, ElementRef::new())
+    }
+
+    /// The same for an element its component keeps a reference of: `place`
+    /// becomes the one it has.
+    fn opens_card_as(
+        self,
+        model: &ShellModel,
+        user: UserId,
+        side: CardSide,
+        place: ElementRef,
+    ) -> Self;
+
+    /// The same for the row of a member, whose click opens their card and
+    /// closes it again.
+    fn toggles_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
+
+    /// The same for a row on which the left button of a mouse is for
+    /// something else: the tap of a finger opens the card and closes it, and
+    /// so do Enter and Space.
+    fn toggles_card_without_mouse(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
 }
 
 macro_rules! opens_card {
     ($($builder:ty),* $(,)?) => {$(
         impl OpensCard for $builder {
-            fn opens_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self {
-                let place = ElementRef::new();
+            fn opens_card_as(
+                self,
+                model: &ShellModel,
+                user: UserId,
+                side: CardSide,
+                place: ElementRef,
+            ) -> Self {
                 let note = {
                     let (model, place) = (model.clone(), place.clone());
                     move || model.note_card_origin(CardOrigin { user, side, rect: place.bounds() })
@@ -53,6 +79,47 @@ macro_rules! opens_card {
                         }
                     })
                     .has_menu(model, Command::ToggleProfileCard(user))
+            }
+
+            fn toggles_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self {
+                let pressed = model.clone();
+                let clicked = model.clone();
+                let toggle = model.command(Command::ToggleProfileCard(user));
+                self.on_click(move |event: MouseEvent| {
+                    if clicked.click_was_hold(&event) {
+                        event.stop_propagation();
+                    } else {
+                        toggle(event);
+                    }
+                })
+                .on_mouse_down(move |event: MouseEvent| {
+                    if event.button == MouseButton::Left {
+                        pressed.note_card_toggle(user);
+                    }
+                })
+                .opens_card(model, user, side)
+            }
+
+            fn toggles_card_without_mouse(
+                self,
+                model: &ShellModel,
+                user: UserId,
+                side: CardSide,
+            ) -> Self {
+                let pressed = model.clone();
+                let toggle = model.command(Command::ToggleProfileCard(user));
+                self.on_click(move |event: MouseEvent| {
+                    if event.from_keyboard || event.pointer_kind != PointerKind::Mouse {
+                        toggle(event);
+                    }
+                })
+                .on_mouse_down(move |event: MouseEvent| {
+                    if event.button == MouseButton::Left && event.pointer_kind != PointerKind::Mouse
+                    {
+                        pressed.note_card_toggle(user);
+                    }
+                })
+                .opens_card(model, user, side)
             }
         }
     )*};

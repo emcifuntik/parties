@@ -1,3 +1,5 @@
+use parties_ui::model::{AppSettings, AppSwitch};
+
 use super::*;
 
 fn room(id: u64, others: &[(u64, &str)], streams: &[(u32, &str)]) -> Room {
@@ -23,6 +25,7 @@ fn session(room: Option<Room>) -> SessionFacts {
         muted: false,
         deafened: false,
         sharing: false,
+        keeping_up: KeepingUp::default(),
         mentions: BTreeMap::new(),
     }
 }
@@ -166,6 +169,30 @@ fn the_users_own_share_has_its_sound_whatever_the_switches_say() {
         [Cue::StreamStarted]
     );
     assert_eq!(cues(&sharing, &quiet), [], "a share that ends is silent");
+}
+
+#[test]
+fn a_share_that_falls_behind_is_news_once_and_has_no_sound() {
+    let sharing = |behind, notices| {
+        one(SessionFacts {
+            sharing: true,
+            keeping_up: KeepingUp { behind, notices },
+            ..session(Some(room(5, &[], &[])))
+        })
+    };
+    let well = sharing(false, 0);
+    let behind = sharing(true, 1);
+    let happened = changes(&well, &behind);
+    assert!(
+        matches!(happened[..], [Happening::ShareBehind { .. }]),
+        "{happened:?}"
+    );
+    assert_eq!(cues(&well, &behind), []);
+    // Over, and again within the time the engine leaves between two.
+    assert_eq!(changes(&behind, &sharing(false, 1)), []);
+    assert_eq!(changes(&sharing(false, 1), &behind), []);
+    // And after it.
+    assert_eq!(changes(&sharing(false, 1), &sharing(true, 2)).len(), 1);
 }
 
 #[test]
@@ -439,6 +466,7 @@ fn the_settings_ask_for_what_their_switches_say() {
         version: String::new(),
         build: String::new(),
         updates: None,
+        reports_crashes: false,
     };
     assert_eq!(NotifyFor::of(&app), NotifyFor::default());
     for (switch, wanted) in [

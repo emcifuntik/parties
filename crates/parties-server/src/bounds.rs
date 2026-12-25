@@ -8,7 +8,8 @@
 //! channels, overwrites, keys, codes and bans there can be, and how long the
 //! server remembers what has ended. A request that would exceed one is
 //! refused with the status `LIMIT_EXCEEDED` or `INVALID`; nothing here is
-//! enforced by letting a collection grow and trimming it later.
+//! enforced by letting a collection grow and trimming it later, except for
+//! [`MAX_FORMER_MEMBERS`].
 
 /// How many roles a server can have, `@everyone` included. All roles travel
 /// in every state snapshot.
@@ -82,6 +83,11 @@ pub const JOIN_CODE_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// How many bans a server keeps.
 pub const MAX_BANS: usize = 10_000;
+
+/// How many names of former members a server keeps. Leaving and being
+/// removed are never refused, so beyond it the name of whoever has been
+/// gone the longest is dropped: what they wrote stays without a name.
+pub const MAX_FORMER_MEMBERS: usize = 100_000;
 
 /// How many sessions above the cap on sessions the owner and a local
 /// session may take: one seat is kept for whoever has to be able to get in

@@ -92,6 +92,7 @@ impl Component for Notices {
 fn notice(tokens: &Tokens, model: &ShellModel, toast: &Toast) -> Button {
     let mark: Element = match &toast.kind {
         ToastKind::Done => icon(Icon::Check, ICON, tokens.online).into(),
+        ToastKind::Moved => icon(Icon::ArrowRight, ICON, tokens.accent).into(),
         ToastKind::Member(picture) => avatar(tokens, picture, AvatarLook::plain(PICTURE)).into(),
         ToastKind::Failed => icon(Icon::Warning, ICON, tokens.danger_label).into(),
     };

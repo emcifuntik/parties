@@ -1,6 +1,9 @@
 //! The chat panel's data: messages, attachments, reactions, system lines.
 
-use super::{Avatar, ChannelId, FileKind, MessageId, Picture, PictureViewer, UserId};
+use super::{
+    Avatar, ChannelId, ChatDrawer, ChatEnd, FileKind, MessageId, Picture, PictureViewer, Unseen,
+    UserId,
+};
 use crate::msg;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,8 +20,8 @@ pub struct Chat {
     pub may_write: bool,
     /// There are messages before the first one listed.
     pub has_older: bool,
-    /// There are messages after the last one the party has listed here: this
-    /// is an older part of the chat, and what comes is not added to it.
+    /// The list does not reach the newest message of the channel: this is an
+    /// older part of the chat, and what comes is not added to it.
     pub has_newer: bool,
     /// The message the composer answers, if any.
     pub replying: Option<ReplyDraft>,
@@ -46,6 +49,9 @@ pub struct Chat {
     pub picture_menu: Option<u64>,
     /// The picture of a message that is looked at at its full size.
     pub viewer: Option<PictureViewer>,
+    /// Its end, where the newest message is, and who is there.
+    pub end: ChatEnd,
+    pub unseen: Unseen,
 }
 
 /// Whether files the user chose are on their way to a message, seen from one
@@ -84,6 +90,8 @@ impl Chat {
             drawer: None,
             highlighted: None,
             picture_menu: None,
+            end: ChatEnd::default(),
+            unseen: Unseen::Nothing,
             viewer: None,
         }
     }
@@ -129,47 +137,6 @@ impl Chat {
     pub fn can_delete(&self, id: MessageId) -> bool {
         self.message(id)
             .is_some_and(|message| message.mine || self.can_moderate)
-    }
-}
-
-/// A list that hangs from the header of a chat.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChatDrawer {
-    /// The pinned messages of the channel, newest first.
-    Pinned(Vec<MessageSummary>),
-    Search(ChatSearch),
-}
-
-/// The search of a channel: what was asked, and what was found.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ChatSearch {
-    /// The text in the search field.
-    pub query: String,
-    /// What the last search found, newest first. `None` before the first
-    /// search.
-    pub results: Option<Vec<MessageSummary>>,
-}
-
-/// A message as a list of the header shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MessageSummary {
-    pub message: MessageId,
-    pub author: String,
-    pub avatar: Avatar,
-    pub time: String,
-    /// The start of its text.
-    pub excerpt: String,
-}
-
-impl MessageSummary {
-    pub fn of(message: &Message) -> Self {
-        Self {
-            message: message.id,
-            author: message.author.clone(),
-            avatar: message.avatar.clone(),
-            time: message.time.clone(),
-            excerpt: message.text.chars().take(ReplyDraft::EXCERPT_MAX).collect(),
-        }
     }
 }
 

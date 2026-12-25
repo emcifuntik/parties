@@ -271,9 +271,10 @@ async fn a_stream_nobody_opened_shows_its_preview_and_each_new_one() {
     assert_eq!(counters(jonas).previews_unfetched, 0);
     assert!(counters(mila).previews_sent >= 3);
 
-    // Mila's own tile shows what is captured, not a still: her client
-    // fetched nothing, and Jonas, who shares nothing, sent nothing.
-    assert_eq!(still_of(&mila.state(), mila_id, StreamSource::Screen), None);
+    // Of her own share Mila has the still her client made for the others,
+    // and fetched nothing; Jonas, who shares nothing, sent nothing.
+    let own = next_still(mila, mila_id, StreamSource::Screen, None).await;
+    assert_eq!(size_of(&own), SCREEN);
     assert_eq!(counters(mila).previews_fetched, 0);
     assert_eq!(counters(jonas).previews_sent, 0);
     assert_eq!(failures(&jonas.state()), Vec::<&str>::new());
@@ -349,6 +350,23 @@ async fn a_camera_has_a_preview_as_a_screen_has() {
                 source.label().to_lowercase()
             )
         };
+        window.assert_covered(&id, size);
+    }
+
+    // One of them is opened: the strip under it has a tile for each, and
+    // the stills of both go on, that of the watched one too.
+    jonas.dispatch(Command::WatchStream(mila_id, StreamSource::Screen));
+    let state = jonas
+        .until("the stream on show", |state| state.stream_view.is_some())
+        .await;
+    for (source, size) in [
+        (StreamSource::Camera, CAMERA),
+        (StreamSource::Screen, SCREEN),
+    ] {
+        let held = still_of(&state, mila_id, source);
+        next_still(jonas, mila_id, source, held.as_ref()).await;
+        window.settle();
+        let id = format!("strip-still-{}-{}", mila_id.0, source.slug());
         window.assert_covered(&id, size);
     }
     assert_eq!(failures(&jonas.state()), Vec::<&str>::new());

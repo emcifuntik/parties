@@ -427,8 +427,33 @@ fn stream_chips(tokens: &Tokens, id: &str, stream: &RoomStream, kind: Row) -> Ro
     }
 }
 
+/// "Live", over the picture of a stream.
+pub(super) fn live_badge(tokens: &Tokens) -> Row {
+    let live = Surface {
+        fill: tokens.accent,
+        border: tokens.accent,
+        radius: RADIUS_CHIP,
+    };
+    let word = text(
+        TextRole::CaptionStrong,
+        tokens.on_accent,
+        msg::common_live(),
+    );
+    badge(live, badge_dot(tokens.on_accent)).child(word)
+}
+
+/// "Camera", over the picture of one.
+pub(super) fn camera_badge(tokens: &Tokens) -> Row {
+    let word = text(TextRole::CaptionStrong, tokens.text, msg::room_camera());
+    badge(tokens.overlay_chip, badge_dot(tokens.accent)).child(word)
+}
+
+fn badge_dot(color: Color) -> Rect {
+    Rect::new(6.0, 6.0).rounded(3.0).background(color)
+}
+
 /// A chip over the picture of a stream.
-fn badge(surface: Surface, content: impl Into<Element>) -> Row {
+pub(super) fn badge(surface: Surface, content: impl Into<Element>) -> Row {
     surfaced!(
         Row::new()
             .height(22.0)
@@ -463,28 +488,8 @@ fn stream_tile(
     if let Some(shown) = stream_picture(model, stream) {
         picture = picture.child(shown);
     }
-    let live = Surface {
-        fill: tokens.accent,
-        border: tokens.accent,
-        radius: RADIUS_CHIP,
-    };
     let picture = picture
-        .child(stream_chips(
-            tokens,
-            id,
-            stream,
-            badge(
-                live,
-                Rect::new(6.0, 6.0)
-                    .rounded(3.0)
-                    .background(tokens.on_accent),
-            )
-            .child(text(
-                TextRole::CaptionStrong,
-                tokens.on_accent,
-                msg::common_live(),
-            )),
-        ))
+        .child(stream_chips(tokens, id, stream, live_badge(tokens)))
         .child(
             Row::new()
                 .absolute(0.0, 12.0, FILL, 28.0)
@@ -645,31 +650,9 @@ fn grid_tile(
     }
     // What the stream is, at the top left of its picture.
     let kind = if stream.source == StreamSource::Camera {
-        badge(
-            tokens.overlay_chip,
-            Rect::new(6.0, 6.0).rounded(3.0).background(tokens.accent),
-        )
-        .child(text(
-            TextRole::CaptionStrong,
-            tokens.text,
-            msg::room_camera(),
-        ))
+        camera_badge(tokens)
     } else {
-        badge(
-            Surface {
-                fill: tokens.accent,
-                border: tokens.accent,
-                radius: RADIUS_CHIP,
-            },
-            Rect::new(6.0, 6.0)
-                .rounded(3.0)
-                .background(tokens.on_accent),
-        )
-        .child(text(
-            TextRole::CaptionStrong,
-            tokens.on_accent,
-            msg::common_live(),
-        ))
+        live_badge(tokens)
     };
     // Who sees it, at the top right: the number, with the words around it
     // that a narrow picture drops.

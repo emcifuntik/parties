@@ -63,26 +63,6 @@ struct Rooms {
     rooms: Vec<u64>,
 }
 
-async fn sign_in(seed: u8, reference: ServerRef) -> Voice {
-    let (client, devices, audio) = Voice::engine(seed);
-    let connected = soon(client.engine.connect(reference))
-        .await
-        .expect("the server admits the session");
-    let Connect::Connected(session) = connected else {
-        panic!("a link vouches for the key");
-    };
-    let mut reader = client.reader(session);
-    wait_for(&mut reader, |state| state.connection.is_connected()).await;
-    let user_id = client.state(session).user_id;
-    Voice {
-        client,
-        devices,
-        audio,
-        session,
-        user_id,
-    }
-}
-
 impl Rooms {
     /// The jumper is in the first room, the listener in room `listens_in`.
     async fn start(seed: u8, limits: NetLimits, listens_in: usize) -> Self {
@@ -91,7 +71,7 @@ impl Rooms {
         let owner = link()
             .with_display_name("Mila")
             .with_join_code(server.owner_code());
-        let jumper = sign_in(seed + 1, owner).await;
+        let jumper = Voice::signed_in(seed + 1, owner).await;
         let handle = handle(&jumper);
         let mut rooms = Vec::new();
         for name in ["one", "two", "three", "four"] {
@@ -114,7 +94,7 @@ impl Rooms {
         let guest = link()
             .with_display_name("Jonas")
             .with_join_code(support::real::secret(&code));
-        let listener = sign_in(seed + 2, guest).await;
+        let listener = Voice::signed_in(seed + 2, guest).await;
         listener.join(rooms[listens_in]).await;
         jumper.join(rooms[0]).await;
         Self {

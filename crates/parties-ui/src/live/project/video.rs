@@ -5,9 +5,7 @@
 //! the screen on their own way (`super::super::video`).
 
 use parties_core::video::Codec;
-use parties_core::{
-    ShareKind as VideoKind, SharePhase, ShareSound, SoundProblem, VideoDiagnostics, VideoStream,
-};
+use parties_core::{ShareKind as VideoKind, SharePhase, VideoStream};
 use parties_proto::v2::{self, TrackKind, VideoCodec};
 use parties_store::settings as stored;
 
@@ -16,6 +14,7 @@ use super::super::lists;
 use super::super::source::{AudioData, PartyData, SessionKey, Sources};
 use super::super::text;
 use super::super::view::{SharePick, ViewState};
+use super::share_note::share_note;
 use crate::model::{
     CameraChoice, CameraInset, CameraMenu, CodecChoice, MusicChoice, MusicHeard, MusicMenu,
     RoomStream, ShareKind, SharePicker, ShareSource, StreamSource, StreamStats, StreamView,
@@ -71,85 +70,6 @@ fn stream_quality(stream: &VideoStream) -> String {
     }
 }
 
-/// What a share of the user says about going out less than it was set,
-/// in one line; empty when nothing holds it.
-///
-/// Three things can. The server refused frames of the share for a limit
-/// of the member's roles, and the share lowered the ceiling of its
-/// bitrate or of its frame rate until the refusals stop
-/// (`parties_core::ShareCeiling`): the line names the ceiling that is
-/// lower now, and leaves when the ceiling is back where it was set. The
-/// share was to have its sound and has none
-/// (`parties_core::ShareSound::Unavailable`): it goes on without. Or the
-/// picture is higher than the roles allow and is scaled down to their
-/// height before it is sent (`Share::height_held_by_roles`). A refusal
-/// is the news of the three, and passes: it is said first. Sound that is
-/// missing is what a viewer misses most: it is said before the height.
-pub(in crate::live) fn share_note(data: &PartyData, kind: VideoKind) -> String {
-    let diagnostics = &data.video.diagnostics;
-    if let Some(ceiling) = diagnostics
-        .ceiling(kind)
-        .filter(|ceiling| ceiling.held_back())
-    {
-        let bitrate = ceiling.bitrate_bps < ceiling.configured.bitrate_bps;
-        let fps = ceiling.fps < ceiling.configured.fps;
-        let sent = text::bitrate(f64::from(ceiling.bitrate_bps));
-        return match (bitrate, fps) {
-            (true, true) => msg::share_note_both(&sent, ceiling.fps),
-            (true, false) => msg::share_note_bitrate(&sent),
-            (false, _) => msg::share_note_fps(ceiling.fps),
-        };
-    }
-    // A share that was to have sound and has none says so, for as long as
-    // it runs: it is told once, and stands where it can be read.
-    if let Some(ShareSound::Unavailable(problem)) = data.shares.get(kind).map(|share| &share.sound)
-    {
-        return sound_note(problem).to_owned();
-    }
-    let held = data
-        .shares
-        .get(kind)
-        .zip(diagnostics.sent(kind))
-        .and_then(|(share, sent)| share.height_held_by_roles(sent));
-    match held {
-        Some(height) => msg::share_note_height(height),
-        None => String::new(),
-    }
-}
-
-/// Why a share goes without its sound, in the window's words.
-fn sound_note(problem: &SoundProblem) -> &'static str {
-    match problem {
-        SoundProblem::NoCapture => msg::share_note_no_capture(),
-        SoundProblem::Capture(_) | SoundProblem::Encoder(_) => msg::share_note_capture_failed(),
-        SoundProblem::Refused => msg::share_note_refused(),
-    }
-}
-
-/// What the notes of a session's shares are made from in a sample of its
-/// statistics: for each share its ceiling while refusals hold it back,
-/// the size that was captured and the height that is sent. The driver
-/// takes a turn when this changes, whether or not the statistics are on
-/// show: the note stands on the tile of the share.
-pub(in crate::live) fn note_basis(sample: &VideoDiagnostics) -> NoteBasis {
-    let mut basis: NoteBasis = sample
-        .sent
-        .iter()
-        .map(|sent| (sent.kind, None, sent.captured, sent.stats.height))
-        .collect();
-    for ceiling in sample.ceilings.iter().filter(|ceiling| ceiling.held_back()) {
-        let held = Some((ceiling.bitrate_bps, ceiling.fps));
-        match basis.iter_mut().find(|row| row.0 == ceiling.kind) {
-            Some(row) => row.1 = held,
-            None => basis.push((ceiling.kind, held, None, 0)),
-        }
-    }
-    basis
-}
-
-/// See [`note_basis`]: at most one row for each kind of share.
-pub(in crate::live) type NoteBasis = Vec<(VideoKind, Option<(u32, u32)>, Option<(u32, u32)>, u32)>;
-
 /// What is shared into a room.
 ///
 /// The room the user is in lists the streams the session mirrors: who
@@ -190,7 +110,7 @@ pub(super) fn room_streams(data: &PartyData, room: u64) -> Vec<RoomStream> {
                 // The live picture of a stream is not state: it is a
                 // surface of the view model. This is the still its owner
                 // sends for those who do not watch, once the engine has
-                // fetched it for the tile.
+                // it: fetched for the tile, or made of a share of ours.
                 preview: still.map(|still| still.picture.clone()),
                 preview_before: still.and_then(|still| still.before.clone()),
             });
@@ -615,9 +535,7 @@ mod tests {
     use std::sync::Arc;
 
     use parties_core::video::{ReceiveStats, SendStats};
-    use parties_core::{
-        SentStream, ShareCeiling, VideoCounters, VideoDiagnostics, WatchState, WatchedStream,
-    };
+    use parties_core::{SentStream, VideoCounters, VideoDiagnostics, WatchState, WatchedStream};
 
     use super::super::super::source::{Sources, Still, VideoData};
     use super::super::super::testing::{
@@ -1078,206 +996,5 @@ mod tests {
         assert_eq!(state.video.encoder, VideoSettings::looking_for_encoder());
         // Nothing holds the share: its tile says what it is.
         assert_eq!(state.voice_rooms[0].streams[0].note, "");
-    }
-
-    /// The user shares a screen on track 7; `sent` is the share's row of
-    /// the statistics, and `ceiling` what refusals left of its bitrate and
-    /// its frame rate.
-    fn sharing(sent: Option<SentStream>, ceiling: Option<(u32, u32)>) -> Sources {
-        let mut sources = one_party();
-        in_lobby(
-            data(&mut sources),
-            vec![(VideoKind::Screen, 7)],
-            vec![stream(5, JONAS, VideoKind::Screen)],
-        );
-        let party = data(&mut sources);
-        let configured = party
-            .shares
-            .get(VideoKind::Screen)
-            .expect("the share")
-            .applied;
-        party.video.diagnostics = Arc::new(VideoDiagnostics {
-            sent: sent.into_iter().collect(),
-            ceilings: ceiling
-                .map(|(bitrate_bps, fps)| ShareCeiling {
-                    kind: VideoKind::Screen,
-                    configured,
-                    bitrate_bps,
-                    fps,
-                    refusals: 1,
-                })
-                .into_iter()
-                .collect(),
-            ..VideoDiagnostics::default()
-        });
-        sources
-    }
-
-    /// The share's row of the statistics: captured at `captured`, sent
-    /// `height` pixels high.
-    fn sent(captured: (u32, u32), height: u32) -> SentStream {
-        SentStream {
-            track_id: 7,
-            kind: VideoKind::Screen,
-            stats: SendStats {
-                height,
-                ..SendStats::default()
-            },
-            captured: Some(captured),
-        }
-    }
-
-    /// The notes of the streams of the room, by who shares.
-    fn notes(sources: &Sources) -> Vec<(u64, String)> {
-        project(sources, &on_party(), NOW).voice_rooms[0]
-            .streams
-            .iter()
-            .map(|stream| (stream.owner.0, stream.note.clone()))
-            .collect()
-    }
-
-    #[test]
-    fn a_share_the_server_refused_frames_of_says_what_it_is_held_to() {
-        // The testing share is set to 60 frames a second and 2 Mbit/s, and
-        // its roles leave both.
-        let configured = share(VideoKind::Screen, 7).0.applied;
-        let (full_rate, full_fps) = (configured.bitrate_bps, configured.fps);
-        assert_eq!((full_rate, full_fps), (2_000_000, 60));
-
-        // The bitrate came down to seven tenths.
-        let lowered = sharing(None, Some((1_400_000, full_fps)));
-        assert_eq!(
-            notes(&lowered),
-            [
-                (
-                    ME,
-                    "Sent at up to 1.4 Mbps: the server refused a higher bitrate".to_owned()
-                ),
-                // Somebody else's stream says nothing: only who shares is
-                // told.
-                (JONAS, String::new()),
-            ]
-        );
-        // The frame rate.
-        let slower = sharing(None, Some((full_rate, 42)));
-        assert_eq!(
-            notes(&slower)[0].1,
-            "Sent at up to 42 fps: the server refused a higher frame rate"
-        );
-        // Both.
-        let both = sharing(None, Some((640_000, 21)));
-        assert_eq!(
-            notes(&both)[0].1,
-            "Sent at up to 640 kbps and 21 fps: the server refused more"
-        );
-        // The ceiling is back where it was set: the line is gone.
-        let lifted = sharing(None, Some((full_rate, full_fps)));
-        assert_eq!(notes(&lifted)[0].1, "");
-        // And a share nothing was refused of never had one.
-        assert_eq!(notes(&sharing(None, None))[0].1, "");
-    }
-
-    #[test]
-    fn a_share_scaled_under_the_height_of_the_roles_says_so() {
-        // The roles of the testing share allow 1080 pixels. A screen of
-        // 2160 goes out at 1080.
-        let scaled = sharing(Some(sent((3840, 2160), 1080)), None);
-        assert_eq!(
-            notes(&scaled),
-            [
-                (ME, "Sent at 1080p: the limit of your roles".to_owned()),
-                (JONAS, String::new()),
-            ]
-        );
-        // A screen of 1080 goes out as it is.
-        let whole = sharing(Some(sent((1920, 1080), 1080)), None);
-        assert_eq!(notes(&whole)[0].1, "");
-        // Before the first picture and before the encoder nothing is known.
-        let mut early = sent((3840, 2160), 0);
-        assert_eq!(notes(&sharing(Some(early), None))[0].1, "");
-        early.captured = None;
-        early.stats.height = 1080;
-        assert_eq!(notes(&sharing(Some(early), None))[0].1, "");
-
-        // Refused as well: the refusal is said, and when its ceiling is
-        // lifted the limit of the roles is what is left to say.
-        let held = sharing(Some(sent((3840, 2160), 1080)), Some((1_400_000, 60)));
-        assert_eq!(
-            notes(&held)[0].1,
-            "Sent at up to 1.4 Mbps: the server refused a higher bitrate"
-        );
-        let lifted = sharing(Some(sent((3840, 2160), 1080)), Some((2_000_000, 60)));
-        assert_eq!(
-            notes(&lifted)[0].1,
-            "Sent at 1080p: the limit of your roles"
-        );
-    }
-
-    #[test]
-    fn the_note_is_on_the_stream_on_show_as_on_its_tile() {
-        let sources = sharing(Some(sent((3840, 2160), 1080)), None);
-        let mut view = on_party();
-        view.stream = Some(StreamOnShow {
-            diagnostics: true,
-            ..StreamOnShow::new(ME, VideoKind::Screen)
-        });
-        let state = project(&sources, &view, NOW);
-        assert!(
-            state
-                .stream_view
-                .is_some_and(|shown| shown.diagnostics_open)
-        );
-        // The card reads the note of the stream it is about.
-        let own = state.voice_rooms[0]
-            .streams
-            .iter()
-            .find(|stream| stream.owner.0 == ME)
-            .expect("the user's stream");
-        assert_eq!(own.note, "Sent at 1080p: the limit of your roles");
-    }
-
-    #[test]
-    fn what_the_notes_are_made_from_changes_only_when_a_note_could() {
-        let basis = |sources: &Sources| {
-            let mut sources = sources.clone();
-            note_basis(&data(&mut sources).video.diagnostics)
-        };
-        // Nothing shared: nothing to follow.
-        assert!(note_basis(&VideoDiagnostics::default()).is_empty());
-
-        let plain = sharing(Some(sent((1920, 1080), 1080)), None);
-        // Numbers that move with every sample do not change it.
-        let mut busy = sent((1920, 1080), 1080);
-        busy.stats.fps_sent = 59.2;
-        busy.stats.frames_sent = 12_345;
-        assert_eq!(basis(&plain), basis(&sharing(Some(busy), None)));
-        // A ceiling that is where it was set is no ceiling.
-        assert_eq!(
-            basis(&plain),
-            basis(&sharing(
-                Some(sent((1920, 1080), 1080)),
-                Some((2_000_000, 60))
-            ))
-        );
-
-        // What a note is made from does: the size that is captured, the
-        // height that is sent, a ceiling that came down, and each step it
-        // rises by.
-        let others = [
-            sharing(Some(sent((3840, 2160), 1080)), None),
-            sharing(Some(sent((1920, 1080), 720)), None),
-            sharing(Some(sent((1920, 1080), 1080)), Some((1_400_000, 60))),
-            sharing(Some(sent((1920, 1080), 1080)), Some((1_650_000, 60))),
-            sharing(Some(sent((1920, 1080), 1080)), Some((2_000_000, 42))),
-            // A ceiling without the share's row: the pipeline is there,
-            // its track not yet.
-            sharing(None, Some((1_400_000, 60))),
-        ];
-        let mut seen = vec![basis(&plain)];
-        for other in &others {
-            let basis = basis(other);
-            assert!(!seen.contains(&basis), "{basis:?}");
-            seen.push(basis);
-        }
     }
 }

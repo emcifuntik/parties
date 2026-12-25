@@ -8,24 +8,29 @@ use parties_core::{
 };
 use parties_identity::JoinLink;
 use parties_perm::Permissions;
-use parties_proto::v2::{self, ChannelKind};
+use parties_proto::v2;
 
-use super::super::effect::{
-    Answer, Connected, Effect, KeyFailure, Outcome, Page, PageKind, PartyRequest, Rows, Then,
-};
+use super::super::effect::{Connected, Effect, KeyFailure, Outcome, Page, PageKind, Rows};
 use super::super::lists::lifetime_label;
 use super::super::project::role_color;
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
 use super::super::view::{PartyPages, ViewState};
-use super::{ask, card, chat, devices, join, lookup, show_party, stream_on_show, trust, video};
+use super::share_behind::tell_shares_behind;
+use super::signed_in::signed_in;
+use super::{card, chat, devices, join, lookup, show_party, stream_on_show, trust, video};
 use crate::l10n::sentences;
 use crate::model::{
-    AdminChannel, ChannelId, CodeEnds, HardwareKeyName, KeyDialog, KeyFault, KeyKind, KeyProblem,
-    NewJoinCode, Onboarding, PartyId, Prompt, Role, RoleId, RoleKind, RoomId, TrustDialog,
-    TrustKind, View,
+    CodeEnds, HardwareKeyName, KeyDialog, KeyFault, KeyKind, KeyProblem, NewJoinCode, Onboarding,
+    PartyId, Role, RoleId, RoleKind, TrustDialog, TrustKind, View,
 };
 use crate::msg;
+
+mod left_room;
+mod requested;
+
+use self::left_room::left_room;
+use self::requested::requested;
 
 /// Closes the dialog that waits for the system's dialog, when it is the
 /// one that is open: the request it waited for has ended.
@@ -107,82 +112,6 @@ fn edited_role(data: &PartyData, role: &v2::Role) -> Role {
         mentionable: role.mentionable,
         permissions: Permissions::from_bits_truncate(role.permissions),
         holders: Vec::new(),
-    }
-}
-
-/// The request was answered: what the window does about it.
-fn answered(
-    view: &mut ViewState,
-    sources: &Sources,
-    party: u64,
-    then: Then,
-    answer: Answer,
-    now_ms: i64,
-) -> Vec<Effect> {
-    let Some(session) = sources.session_of(party) else {
-        return Vec::new();
-    };
-    let data = &session.data;
-    let fetch = |kind| Effect::Fetch {
-        session: session.key,
-        party,
-        page: first_page(kind),
-    };
-    match (then, answer) {
-        (Then::ShowCodeInPrompt, Answer::JoinCode(result)) => {
-            let pages = view.admin.pages.entry(party).or_default();
-            let listed = pages.codes_loaded;
-            // The code is in the list of the Join codes page from now on;
-            // its full text is in the dialog and nowhere else.
-            if let Some(code) = new_code(data, pages, &result, now_ms)
-                && view.front == Some(party)
-            {
-                view.prompt = Some(Prompt::JoinCode(code));
-            }
-            if listed {
-                vec![fetch(PageKind::JoinCodes)]
-            } else {
-                Vec::new()
-            }
-        }
-        (Then::ShowCodeOnPage, Answer::JoinCode(result)) => {
-            let pages = view.admin.pages.entry(party).or_default();
-            if let Some(code) = new_code(data, pages, &result, now_ms)
-                && view.front == Some(party)
-            {
-                view.admin.created = Some(code);
-            }
-            vec![fetch(PageKind::JoinCodes)]
-        }
-        (Then::EditNewRole, Answer::Role(role)) => {
-            if view.front == Some(party) {
-                view.admin.role_draft = Some(edited_role(data, &role));
-                view.admin.role_name_typed = None;
-            }
-            Vec::new()
-        }
-        (Then::NewChannel, Answer::Channel(channel)) => {
-            if view.front == Some(party) {
-                let created = if channel.kind == ChannelKind::Voice as i32 {
-                    AdminChannel::Voice(RoomId(channel.id))
-                } else {
-                    AdminChannel::Text(ChannelId(channel.id))
-                };
-                view.admin.channel = Some(created);
-                view.admin.override_target = None;
-                view.admin.extra_overrides.clear();
-                view.admin.channel_name.clone_from(&channel.name);
-                view.admin.channel_topic.clone_from(&channel.topic);
-            }
-            Vec::new()
-        }
-        (Then::KeepStats, Answer::Stats(stats)) => {
-            view.admin.pages.entry(party).or_default().stats = Some(stats);
-            Vec::new()
-        }
-        (Then::Refetch(kind), _) => vec![fetch(kind)],
-        (Then::KeepNickname(nickname), _) => vec![Effect::SaveNickname { party, nickname }],
-        _ => Vec::new(),
     }
 }
 
@@ -312,25 +241,7 @@ pub fn settle(
             failed,
             then,
             result,
-        } => match result {
-            Ok(answer) => answered(view, sources, party, then, answer, now_ms),
-            // A page that only refreshes what it shows says nothing.
-            Err(_) if then == Then::KeepStats => Vec::new(),
-            // A party makes join codes only once its host told it the
-            // address people reach it at. The status says that the party
-            // cannot, and of the things a member can run into this is the
-            // one: the sentence names it, and what the host has to do.
-            Err(RequestError::FailedPrecondition { .. })
-                if matches!(then, Then::ShowCodeInPrompt | Then::ShowCodeOnPage) =>
-            {
-                view.failed(text::no_join_codes().to_owned(), now_ms);
-                Vec::new()
-            }
-            Err(error) => {
-                view.failed(text::refused(&failed, &error), now_ms);
-                Vec::new()
-            }
-        },
+        } => requested(view, sources, party, &failed, then, result, now_ms),
         Outcome::Fetched {
             party,
             kind,
@@ -621,13 +532,8 @@ pub fn settle(
             cause,
             shares,
         } => {
-            let to = to.and_then(|to| {
-                let session = sources.sessions.iter().find(|s| s.key == session)?;
-                Some(session.data.channel(to, ChannelKind::Voice)?.name.as_str())
-            });
-            if let Some(said) = text::left_room_text(cause, &room, to, &shares) {
-                view.failed(said, now_ms);
-            }
+            let (went, why) = ((session, to), (cause, room.as_str(), shares.as_slice()));
+            left_room(view, sources, went, why, now_ms);
             Vec::new()
         }
         Outcome::Undrawable { own } => {
@@ -655,6 +561,7 @@ pub fn settle(
         }
         Outcome::Tick => {
             view.expire_toasts(now_ms);
+            view.moving.tick(now_ms);
             Vec::new()
         }
     }
@@ -682,51 +589,9 @@ pub fn sessions_changed(
     after: &Sources,
     now_ms: i64,
 ) -> Vec<Effect> {
-    let mut effects = Vec::new();
+    let mut effects = signed_in(before, after);
     card::forget_gone_member(view, after);
-    let has_connected = |session: &SessionSource| {
-        let is_connected = |of: &SessionSource| of.data.connection.is_connected();
-        let same = before.iter().find(|old| old.key == session.key);
-        is_connected(session) && !same.is_some_and(is_connected)
-    };
-    // "Do not disturb" is a state of the client: every party hears of it
-    // each time the client is signed in to it, again after a loss too.
-    if after.client.settings.app.do_not_disturb {
-        for session in &after.sessions {
-            if let Some(party) = session.party
-                && has_connected(session)
-            {
-                effects.push(ask(
-                    party,
-                    session,
-                    PartyRequest::SetPresence(v2::SetPresence {
-                        presence: v2::Presence::DoNotDisturb as i32,
-                    }),
-                    msg::failed_change_status(),
-                    Then::Nothing,
-                ));
-            }
-        }
-    }
-    // A passkey or a hardware key the party does not hold yet is linked to
-    // it each time the client is signed in to it: a party that was away
-    // when the key was added, and one that was joined since. It is an
-    // effect of its own, after the session is shown: entering a party
-    // does not wait for it.
-    if after
-        .client
-        .identity
-        .as_ref()
-        .is_some_and(|identity| !identity.keys.is_empty())
-    {
-        for session in &after.sessions {
-            if has_connected(session) {
-                effects.push(Effect::LinkKeys {
-                    session: session.key,
-                });
-            }
-        }
-    }
+    tell_shares_behind(view, before, after, now_ms);
     for session in &after.sessions {
         let ConnectionState::Disconnected(reason) = &session.data.connection else {
             continue;

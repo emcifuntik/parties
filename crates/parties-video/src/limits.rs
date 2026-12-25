@@ -36,6 +36,9 @@
 //! | [`SOUND_SLEW_DIVISOR`], [`SOUND_STILL_US`] | 4, 250 ms | The timing of the pictures moves by at most a quarter of the stream's time: 25 ms in 100 ms; across a picture that stood for the second it moves at once |
 //! | [`MAX_PICTURE_QUEUE`] | 1024 | A larger capacity asked for is clamped; a full queue drops its oldest picture ([`ReceiveDrop::PictureQueueFull`](crate::stats::ReceiveDrop::PictureQueueFull)) |
 //! | [`STATS_INTERVAL_US`] | 250 ms | Statistics are published at most this often |
+//! | [`HANDOVER_STALL_US`] | 2 s | A frame that took longer from its capture to the transport, less its wait for the source, is counted as a stall ([`crate::handover`]) |
+//! | [`ENCODER_HELD_FRAMES`] | 8 | A frame inside the encoder waits for the source until this many followed it, and for the computer afterwards |
+//! | [`MAX_ENCODED_KEPT`] | 256 | The oldest frame inside the encoder is forgotten; if it comes out after all, its wait for the source counts too |
 //! | [`RATE_WINDOW_US`] | 1 s | Rates (frames and bits per second) are counted over this window |
 //! | [`FREEZE_US`] | 100 ms | A gap between two pictures this long is a freeze |
 //! | [`SENDER_FREEZE_US`] | 200 ms | A gap in which the one who shares produced no frames is a freeze only from this length ([`crate::freeze`]) |
@@ -224,6 +227,29 @@ pub const STATS_INTERVAL_US: i64 = 250_000;
 
 /// Rates are counted over windows of this length, in microseconds.
 pub const RATE_WINDOW_US: i64 = 1_000_000;
+
+/// A frame that takes longer than this from its capture to its hand-over
+/// to the transport, in microseconds, is a stall: 2 s. The time a frame
+/// waits inside the encoder for the next one of the source is not in it
+/// ([`crate::handover`]): what is left is this computer, and viewers look
+/// at a picture that stands for as long.
+pub const HANDOVER_STALL_US: i64 = 2_000_000;
+
+/// How many frames may follow one into the encoder before it comes out,
+/// without the encoder being late: as many as the queue behind a hardware
+/// encoder holds
+/// ([`MAX_QUEUED_OUTPUTS`](parties_encdec::limits::MAX_QUEUED_OUTPUTS)).
+///
+/// It is for an encoder that holds frames by itself. None of ours does for
+/// long: what a hitch left in that queue is taken at once
+/// ([`take_finished`](parties_encdec::VideoEncoder::take_finished)). The
+/// number stays what the limits of the watch on a share were set with; a
+/// smaller one would call a share late that is not told today.
+pub const ENCODER_HELD_FRAMES: usize = parties_encdec::limits::MAX_QUEUED_OUTPUTS;
+
+/// The most frames inside the encoder whose times are kept: over four
+/// seconds at 60 a second, far more than any encoder holds.
+pub const MAX_ENCODED_KEPT: usize = 256;
 
 /// A gap between two pictures of a stream this long, in microseconds, is a
 /// freeze: 100 ms.

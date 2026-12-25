@@ -1,18 +1,18 @@
 //! The files the shell asks the user about: what they attach to a message, their
-//! own picture, and where a file of a message is saved.
+//! own picture, and where a file of a message is saved. What becomes of files for
+//! a message is in [`super::attach`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use parties_core::{NewUpload, SessionHandle, TransferId, TransferStatus};
+use parties_core::{SessionHandle, TransferId, TransferStatus};
 use parties_proto::v2;
 
 use super::super::effect::{ChatDone, ChatKey, Outcome};
-use super::super::files::{FileRequest, files_left_out};
+use super::super::files::FileRequest;
 use super::super::picture;
 use super::{Input, Shared};
-use crate::model::FileKind;
 use crate::view_model::ShellModel;
 
 /// The engine's id of the transfer the window knows by `number`.
@@ -30,13 +30,6 @@ fn failed_at(session: &SessionHandle, id: TransferId) -> Option<PathBuf> {
     match transfer.status {
         TransferStatus::Failed(_) => transfer.path.clone(),
         _ => None,
-    }
-}
-
-fn refused(chat: ChatKey, upload: bool, error: parties_core::TransferError) -> Outcome {
-    Outcome::Chat {
-        chat,
-        done: ChatDone::FileRefused { upload, error },
     }
 }
 
@@ -70,9 +63,6 @@ impl ComingFiles {
 impl Drop for ComingFiles {
     fn drop(&mut self) {
         if *self.were_chosen.get_mut() {
-            // Their rows first: there is no moment without the one and the
-            // other.
-            self.shared.refresh_sessions(&self.model);
             self.tell(ChatDone::FilesHere);
         }
     }
@@ -94,16 +84,15 @@ impl Shared {
             .ok()
     }
 
-    /// Adds the files the user chooses to the message being written, which
-    /// takes `room` more.
-    pub(super) async fn attach(
+    /// The files the user chooses for the message being written in `chat`,
+    /// which takes `room` more. They are said to be here before nothing is on
+    /// its way any more: their row takes the place of that.
+    pub(super) async fn choose_for_message(
         self: &Arc<Self>,
         model: &ShellModel,
         chat: ChatKey,
-        session: &SessionHandle,
         room: usize,
-    ) -> Option<Outcome> {
-        // It goes once the files have their rows: those take its place.
+    ) {
         let coming = Arc::new(ComingFiles {
             shared: Arc::clone(self),
             model: model.clone(),
@@ -114,28 +103,9 @@ impl Shared {
             let coming = Arc::clone(&coming);
             move || coming.are_chosen()
         };
-        // No path is made here: every one is the user's choice.
         let request = FileRequest::Attach { room };
-        let paths = self.ask_files(request, chosen).await?;
-        let too_many = paths.len() > room;
-        let mut refusal = None;
-        // The uploads whose file is called an image: each gets a small copy
-        // for its chip. What a file is, is read from its bytes when the copy
-        // is made.
-        let mut pictured = Vec::new();
-        for path in paths.into_iter().take(room) {
-            let upload = NewUpload::file(path.clone());
-            let image = FileKind::of(&upload.name, "") == FileKind::Image;
-            match session.upload(chat.channel, upload).await {
-                Ok(id) if image => pictured.push((id.get(), path)),
-                Ok(_) => {}
-                Err(error) => refusal = Some(error),
-            }
-        }
-        self.picture_uploads(chat.session, pictured);
-        match refusal {
-            Some(error) => Some(refused(chat, true, error)),
-            None => too_many.then(|| Outcome::NotSaved(files_left_out(room))),
+        if let Some(files) = self.ask_files(request, chosen).await {
+            coming.tell(ChatDone::Chosen(files));
         }
     }
 
@@ -177,6 +147,9 @@ impl Shared {
             session.cancel_transfer(id).await;
         }
         let refusal = session.download(attachment, path).await.err();
-        refusal.map(|error| refused(chat, false, error))
+        refusal.map(|error| Outcome::Chat {
+            chat,
+            done: ChatDone::NotSaved(error),
+        })
     }
 }

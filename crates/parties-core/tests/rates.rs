@@ -245,6 +245,7 @@ async fn a_message_that_is_put_off_is_sent_once_and_never_fails() {
         };
         let sent = Payload::SendMessage(v2::MessageResult {
             message: Some(message),
+            former_members: Vec::new(),
         });
         party.peer.ok(id, Some(sent)).await;
         if expected == "one" {
@@ -281,6 +282,7 @@ async fn a_read_marker_that_is_put_off_arrives() {
                 text: "hello".to_owned(),
                 ..v2::Message::default()
             }),
+            former_members: Vec::new(),
         }))
         .await;
     let mut reader = party.client.reader(party.handle.id());

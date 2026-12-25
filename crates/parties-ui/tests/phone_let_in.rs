@@ -4,10 +4,10 @@
 mod common;
 
 use common::{
-    chat::keyboard,
     close,
     looks::{has_icon, ink, painted_in},
     phone::{Phone, SIZE},
+    phone_chat::keyboard,
     room::shared,
     voice::{NOTICE, arrives, at, going, lists, painted, said},
 };
@@ -137,7 +137,7 @@ fn the_keyboard_stays_on_the_button_it_is_on() {
 
 #[test]
 fn who_writes_reads_it_in_the_head() {
-    let mut phone = common::chat::open(fixtures::going_in(common::chat::kinds()));
+    let mut phone = common::phone_chat::open(fixtures::going_in(common::phone_chat::kinds()));
     phone.safe_area(keyboard(SIZE));
     let tokens = tokens(&phone);
     assert_eq!(phone.window.text("phone-line"), "Going into General");
@@ -146,7 +146,7 @@ fn who_writes_reads_it_in_the_head() {
     phone.sent();
     phone.press("phone-head-mic");
     assert_eq!(phone.sent(), [Command::ToggleMute]);
-    phone.change(|state| *state = common::chat::kinds());
+    phone.change(|state| *state = common::phone_chat::kinds());
     assert_eq!(phone.window.text("phone-line"), "In voice: General");
     assert_eq!(ink(&mut phone, "phone-line"), [tokens.accent]);
 }

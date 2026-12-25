@@ -373,3 +373,51 @@ pub fn text(value: &serde_json::Value) -> String {
         .unwrap_or_else(|| panic!("{value} is not a string"))
         .to_owned()
 }
+
+/// A new identity joins with the join code the server printed at its
+/// first start, on standard input, and owns the server from then on.
+/// Returns it with its user id.
+pub fn owner_of(server: &TestServer, dir: &TempDir) -> (Actor, String) {
+    let owner = Actor::new(dir, "owner");
+    let status = owner
+        .run_stdin(
+            &server.link(),
+            &[
+                "--join-code-stdin",
+                "--display-name",
+                "Mila",
+                "status",
+                "--json",
+            ],
+            &format!("{}\n", server.first_code),
+        )
+        .ok()
+        .json();
+    assert_eq!(status["session"]["is_owner"], true);
+    let id = text(&status["session"]["user_id"]);
+    (owner, id)
+}
+
+/// Makes a join code as `owner` and has a new identity join with it. The
+/// code travels on standard input. Returns the identity and its user id.
+pub fn join(server: &TestServer, dir: &TempDir, owner: &Actor, name: &str) -> (Actor, String) {
+    let created = owner.json(&server.link(), &["joincode", "create", "--label", name]);
+    let code = text(&created["code"]);
+    let actor = Actor::new(dir, name);
+    let status = actor
+        .run_stdin(
+            &server.link(),
+            &[
+                "--join-code-stdin",
+                "--display-name",
+                name,
+                "status",
+                "--json",
+            ],
+            &format!("{code}\n"),
+        )
+        .ok()
+        .json();
+    let id = text(&status["session"]["user_id"]);
+    (actor, id)
+}

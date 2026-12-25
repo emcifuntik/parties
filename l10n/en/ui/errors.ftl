@@ -190,6 +190,10 @@ text-empty = There is nothing to send.
 # $most (Number) - how many it may have
 text-too-long = That is { $chars } characters; this party takes { $most } at most.
 
+# $lines (Number) - how many lines it has
+# $most (Number) - how many it may have
+text-too-many-lines = That is { $lines } lines; this party takes { $most } at most.
+
 text-forbidden = It has a character that is not allowed.
 text-not-an-emoji = That is not an emoji.
 text-not-a-media-type = The kind of the file is not one a party knows.
@@ -412,6 +416,16 @@ failed-mute-member = Could not mute { $name }.
 
 # $name (String) - the name of a member
 failed-unmute-member = Could not unmute { $name }.
+
+# Taking a member to another voice room. One of the three after it, or a
+# general reason, may follow in a sentence of its own.
+# $name (String) - the name of a member
+failed-move-member = Could not move { $name }.
+
+# "They" is the member, "you" the one who moves them.
+move-refused-they = They cannot enter that room.
+move-refused-you = You cannot enter that room.
+move-refused-left = They are no longer in a voice room.
 
 failed-revoke-code = Could not revoke the join code.
 failed-unban = Could not lift the ban.

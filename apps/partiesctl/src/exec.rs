@@ -63,28 +63,6 @@ pub struct Secrets {
     pub picture: Option<Bytes>,
 }
 
-/// The names a table shows next to ids, from the mirror.
-#[must_use]
-pub fn names(state: &SessionState) -> Names {
-    Names {
-        roles: state
-            .roles
-            .values()
-            .map(|role| (role.id, role.name.clone()))
-            .collect(),
-        channels: state
-            .channels
-            .values()
-            .map(|channel| (channel.id, channel.name.clone()))
-            .collect(),
-        members: state
-            .members
-            .values()
-            .map(|member| (member.user_id, SessionState::member_name(member).to_owned()))
-            .collect(),
-    }
-}
-
 /// The permission catalogue as rows: `permissions`.
 #[must_use]
 pub fn permission_rows() -> Vec<PermissionRow> {
@@ -591,7 +569,7 @@ impl Run<'_> {
                     entries: page.entries,
                     reached_end: page.reached_end,
                 },
-                &names(&self.state()),
+                &Names::of(&self.state()),
                 false,
             );
         }
@@ -612,7 +590,7 @@ impl Run<'_> {
                         entries: page.entries,
                         reached_end: page.reached_end,
                     },
-                    &names(&self.state()),
+                    &Names::of(&self.state()),
                     continued,
                 )?;
                 continued = true;
@@ -667,7 +645,7 @@ pub async fn execute(
         Command::AuditTail(query) => return run.audit(query, now_ms, emit).await,
         other => run.one(other, secrets).await?,
     };
-    emit(&output, &names(&session.state()), false)
+    emit(&output, &Names::of(&session.state()), false)
 }
 
 impl Run<'_> {

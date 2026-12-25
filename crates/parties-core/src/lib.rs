@@ -380,11 +380,8 @@
 //!   on Windows, and no other platform does yet. What the echo canceller and the automatic gain do while
 //!   they run (the delay found, the gain applied): `parties-audio` knows
 //!   both on its worker's thread and publishes neither.
-//! - Keeping the volumes of members and the local mutes: the client
-//!   database has no row for them yet, so a caller sets them after it
-//!   connects.
 //! - Of the chat: keeping its text between runs. The client database has no
-//!   place for drafts or for the history, so a chat starts from the
+//!   place for drafts yet, nor for the history, so a chat starts from the
 //!   server each time; only the pictures of members and the images that
 //!   are shown in place are kept, on disk ([`cache`]), sealed, and only
 //!   for an engine that was given a folder for them. Bringing a window up to date that does not follow
@@ -479,19 +476,19 @@ pub use request::{BulkRequest, Request};
 pub use resolve::Resolver;
 pub use session::{ChangeStream, SessionHandle, SessionReader, Update};
 pub use state::{
-    Change, ChangeBatch, ConnectionState, DisconnectReason, Removal, RemovalKind, Row,
-    SessionState, Table, VoiceDiagnostics, VoiceIntent,
+    Change, ChangeBatch, ConnectionState, DisconnectReason, FormerNames, MAX_FORMER_NAMES, Removal,
+    RemovalKind, Row, SessionState, Table, VoiceDiagnostics, VoiceIntent,
 };
 pub use transfer::inline::InlineLookup;
 pub use transfer::{
     NewUpload, Transfer, TransferError, TransferId, TransferKind, TransferStatus, UploadSource,
 };
 pub use video::{
-    AppliedSettings, Camera, CameraFormat, CameraPreviewState, EncoderSurvey, FramePicture, Music,
-    MusicEnd, MusicPhase, MusicSource, MusicTarget, ProbedEncoder, SentStream, Share, ShareCeiling,
-    ShareEnd, ShareKind, SharePhase, SharePreview, ShareSettings, ShareSound, ShareSource,
-    ShareTargets, SoundProblem, StreamPreview, SyntheticPattern, SyntheticTarget, Thumbnail,
-    ThumbnailError, Thumbnails, VideoControl, VideoCounters, VideoDiagnostics, VideoError,
-    VideoFrames, VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
+    AppliedSettings, Camera, CameraFormat, CameraPreviewState, EncoderSurvey, FramePicture,
+    KeepingUp, Music, MusicEnd, MusicPhase, MusicSource, MusicTarget, ProbedEncoder, SentStream,
+    Share, ShareCeiling, ShareEnd, ShareKind, SharePhase, SharePreview, ShareSettings, ShareSound,
+    ShareSource, ShareTargets, SoundProblem, StreamPreview, SyntheticPattern, SyntheticTarget,
+    Thumbnail, ThumbnailError, Thumbnails, VideoControl, VideoCounters, VideoDiagnostics,
+    VideoError, VideoFrames, VideoHost, VideoSources, VideoStream, WatchState, WatchedStream,
 };
 pub use voice::departure::LeaveCause;

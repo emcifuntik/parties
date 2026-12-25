@@ -51,7 +51,7 @@ impl Mentions {
         serde_json::Value::Object(object).to_string()
     }
 
-    fn from_json(text: &str) -> Option<Self> {
+    pub(super) fn from_json(text: &str) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_str(text).ok()?;
         let object = value.as_object()?;
         let ids = |name: &str| -> Option<Vec<u64>> {

@@ -12,9 +12,9 @@ use crate::{
     model::{
         AdminChannel, AppSwitch, AuditFilter, ChannelId, CodeFilter, CodecChoice, Corner,
         HotkeyAction, InputMode, KeyChord, KeyHome, ListField, MemberFilter, MentionQuery,
-        MessageId, OverrideState, PartyId, PartySettingsPage, PictureStep, Presence, RestoreMethod,
-        RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource, UpdateChannel, UserId,
-        View,
+        MessageId, OverrideState, PartyId, PartySettingsPage, Pasted, PictureStep, Presence,
+        RestoreMethod, RoleColor, RoleId, RoomId, SettingsPage, ShareKind, StreamSource,
+        UpdateChannel, UserId, View,
     },
     theme::LightId,
 };
@@ -23,6 +23,10 @@ use crate::{
 pub enum Command {
     /// Show Home, Settings or a party (the switcher in the title bar).
     ShowView(View),
+    /// Go back to the place the window was on before this one, or forward
+    /// again to the one it went back from (`model::history`).
+    GoBack,
+    GoForward,
     /// Open a text channel in the chat panel.
     SelectChannel(ChannelId),
     /// Open the menu of a message of the chat.
@@ -50,6 +54,11 @@ pub enum Command {
     TogglePin(MessageId),
     /// Copy the text of a message.
     CopyMessage(MessageId),
+    /// Open an address in the browser of the system. It is taken only if it
+    /// is one link and nothing else ([`parties_proto::links::is_link`]).
+    OpenLink(String),
+    /// Copy the address of a link.
+    CopyLink(String),
     /// Ask before a message is deleted for everyone.
     AskDeleteMessage(MessageId),
     /// Send a message again that the party did not take.
@@ -64,10 +73,23 @@ pub enum Command {
     RunSearch,
     /// Close whichever list hangs from the header of the chat.
     CloseChatDrawer,
+    /// The end of the chat, where its newest message is, came into the view
+    /// of the panel or left it. The panel says so by itself, when it
+    /// changes.
+    ChatEndInView {
+        channel: ChannelId,
+        in_view: bool,
+    },
+    /// Go to the end of the chat, where its newest message is, from
+    /// wherever the user reads.
+    ShowNewestMessages,
     /// Go to a message a list of the header shows.
     JumpToMessage(MessageId),
     /// Choose a file to attach to the message being written.
     AttachFile,
+    /// Attach what was pasted to the message being written: files, or a
+    /// picture that is no file yet.
+    AttachPasted(Pasted),
     /// Take a file off the message being written, by its id.
     RemoveUpload(u64),
     /// Save a file of a message to this device, or ask for it again
@@ -450,8 +472,11 @@ pub enum AdminCommand {
     RemovePartyPicture,
     /// Copy the fingerprint of the party's key.
     CopyPartyKey,
-    /// Take the party name and description fields as the party's.
+    /// Take the party name and description fields as the party's. Nothing
+    /// happens while the party would refuse one of them: the page says why.
     CommitPartyProfile,
+    /// Put the name and the description back as the party has them.
+    ResetPartyProfile,
     /// Copy the address of the party.
     CopyPartyAddress,
     /// Put a role into the role editor. Unsaved changes of the role that
@@ -495,6 +520,8 @@ pub enum AdminCommand {
     ChangeMemberNickname(UserId),
     /// Mute a member for everyone, or lift that.
     SetServerMute(UserId, bool),
+    /// Take a member of the party to another voice room.
+    MoveMember { user: UserId, room: RoomId },
     /// Ask before a member is removed from the party. They may join again.
     KickMember(UserId),
     /// Ask before a member is removed and their key kept out.
@@ -539,4 +566,17 @@ pub enum AdminCommand {
     AddOverrideRole,
     /// Choose the member whose permission the Channels page explains.
     PickEffectiveMember,
+}
+
+impl Command {
+    /// Whether the user goes on typing after it, wherever they gave it.
+    pub(crate) const fn typing_goes_on(&self) -> bool {
+        matches!(
+            self,
+            Self::SendDraft
+                | Self::PickMention(_)
+                | Self::RetryMessage(_)
+                | Self::ShowNewestMessages
+        )
+    }
 }

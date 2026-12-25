@@ -24,12 +24,16 @@ impl TextChannel {
 
     /// The same for the mentions of several channels, counted together.
     pub fn badge_of(mentions: u32) -> Option<String> {
-        match mentions {
-            0 => None,
-            count if count > Self::MAX_COUNTED_MENTIONS => {
-                Some(format!("{}+", Self::MAX_COUNTED_MENTIONS))
-            }
-            count => Some(count.to_string()),
-        }
+        (mentions > 0).then(|| counted(mentions))
+    }
+}
+
+/// `count` as a badge says it: "3", and "99+" past
+/// [`TextChannel::MAX_COUNTED_MENTIONS`].
+pub(crate) fn counted(count: u32) -> String {
+    if count > TextChannel::MAX_COUNTED_MENTIONS {
+        format!("{}+", TextChannel::MAX_COUNTED_MENTIONS)
+    } else {
+        count.to_string()
     }
 }

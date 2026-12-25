@@ -7,7 +7,10 @@
 
 use parties_perm::Permissions;
 
-use super::{Avatar, ChannelId, Presence, RoomId, Secret, UserId, permission_copy::copy_of};
+use super::{
+    Avatar, ChannelId, MemberActions, PartyProfile, Presence, RoomId, Secret, UserId,
+    permission_copy::copy_of,
+};
 use crate::msg;
 
 /// A role of the party in view.
@@ -90,11 +93,15 @@ impl PartySettingsPage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartyAdmin {
     pub stats: PartyStats,
-    /// The text in the party name field. It becomes the name when the field
-    /// is committed.
+    /// The texts in the name and the description field.
     pub name: String,
-    /// The text in the description field, shown to people before they join.
     pub description: String,
+    /// The name and the description as the party has them.
+    pub saved_profile: PartyProfile,
+    /// A save of the two is under way.
+    pub profile_saving: bool,
+    /// A save of a role is under way, of the one in the editor or another.
+    pub role_saving: bool,
     /// Host and port. Read-only here: it is set on the server host.
     pub address: String,
     /// The short form of the fingerprint of the party's key.
@@ -108,11 +115,6 @@ pub struct PartyAdmin {
     pub audit: AuditLog,
     pub bans: Vec<Ban>,
     pub channels: ChannelSettings,
-}
-
-impl PartyAdmin {
-    /// The longest description a party may have, in characters.
-    pub const DESCRIPTION_MAX: usize = parties_proto::limits::MAX_DESCRIPTION_CHARS;
 }
 
 // --- Overview ---
@@ -455,40 +457,6 @@ pub struct MemberRow {
     pub server_muted: bool,
     /// What the user may do to them.
     pub actions: MemberActions,
-}
-
-/// What the user may do to one member, as far as the permissions and the
-/// rank the session mirrors tell: nothing to the owner, nor to a member of
-/// the same rank or a higher one. The party checks again.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MemberActions {
-    pub roles: bool,
-    pub nickname: bool,
-    pub mute: bool,
-    pub kick: bool,
-    pub ban: bool,
-}
-
-impl MemberActions {
-    /// Everything: what an owner may do to anybody else.
-    pub const ALL: Self = Self {
-        roles: true,
-        nickname: true,
-        mute: true,
-        kick: true,
-        ban: true,
-    };
-
-    /// Whether there is anything to offer: a menu with no row is no menu.
-    pub const fn any(self) -> bool {
-        self.roles || self.nickname || self.mute || self.kick || self.ban
-    }
-
-    /// Whether any of the moderation, which removes or silences, is
-    /// offered.
-    pub const fn moderates(self) -> bool {
-        self.mute || self.kick || self.ban
-    }
 }
 
 /// What the user may see and do in the settings of the party in view, as

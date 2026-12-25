@@ -49,6 +49,15 @@ Delivery:
   not sent to anyone else, and the unauthenticated server query still reports
   a count at most.
 
+When a membership ends (a kick, a ban, or the member leaves) the account goes
+with its keys, roles and picture. One thing stays: the name the party last
+saw, the nickname if there was one and the display name otherwise, so that
+the messages, mentions, join codes, bans and audit entries that name the
+person can still be read. It is not a list of who was here: a client is given
+the name only together with something that names the person
+([03](03-protocol-v2.md) section 5.6), and never key, picture or roles. Whoever
+joins again is a new member; what they wrote before keeps the old name.
+
 "Last seen" is stored for offline members and shown only if the server
 setting allows it.
 
@@ -722,11 +731,13 @@ try is the test):
 |---|---|
 | Handshake | `Authenticate`: identity key with algorithm, optional WebAuthn fields, `picture_sha512`, `join_code`. `AuthResult`: `picture_wanted` |
 | Profile | `UpdateProfile` (display name, picture hash), `SetNickname` for oneself, stream type for picture upload, bulk request `FetchPicture` |
+| Former members | `former_members` beside the ids of people who are no longer members |
 | Presence | `SetPresence` (idle, do not disturb), `PresenceUpdated`, `ListMembers` paging |
 | Join codes | `CreateJoinCode`, `ListJoinCodes`, `RevokeJoinCode`, `JoinCodeChanged` |
 | Keys | `ListKeys`, `LinkKey`, `UnlinkKey` |
 
 Storage: `users` gains the picture hash and last-seen time; new tables
+`former_members`,
 `pictures` (hash, size, type, reference count), `join_codes`
 ([06](06-server-design.md) section 7.1) and `user_keys`.
 

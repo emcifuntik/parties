@@ -51,6 +51,9 @@ pub(super) struct PeoplePlace {
     music_volumes: Mutex<HashMap<UserId, Signal<i32>>>,
     /// Where the card that was asked for last is to stand.
     card_origin: Mutex<Option<CardOrigin>>,
+    /// Whose card the press that is on its way to the root of the window
+    /// opens and closes.
+    card_toggle: Mutex<Option<UserId>>,
     /// Where a key began the rename that is on, to give the keyboard back
     /// to; `None` for one that the mouse began, or a command by itself.
     rename_by_key: Mutex<Option<OwnName>>,
@@ -63,6 +66,7 @@ impl PeoplePlace {
         Self {
             music_volumes: Mutex::new(HashMap::new()),
             card_origin: Mutex::new(None),
+            card_toggle: Mutex::new(None),
             rename_by_key: Mutex::new(None),
             own_tile_name: ElementRef::new(),
         }
@@ -97,6 +101,11 @@ impl ShellModel {
             .with(|card: &Option<ProfileCard>| card.as_ref().map(|card| card.user))
     }
 
+    /// Whether the open list hangs from the card of a member.
+    pub(crate) fn list_is_of_card(&self) -> bool {
+        self.list_shown() && !self.dialog_open() && self.profile_card_user().is_some()
+    }
+
     /// The volume of the member of the open card, in percent. The slider
     /// edits it in place.
     pub fn card_volume_signal(&self) -> Signal<i32> {
@@ -114,6 +123,23 @@ impl ShellModel {
         self.card_origin()
             .take()
             .filter(|origin| origin.user == user)
+    }
+
+    /// Notes a press on what opens the card of `user` and closes it again:
+    /// the press closes no card of theirs beforehand, or its click would
+    /// open it anew.
+    pub(crate) fn note_card_toggle(&self, user: UserId) {
+        *self.card_toggle() = Some(user);
+    }
+
+    /// Whose card the press that just came through toggles by itself.
+    pub(super) fn take_card_toggle(&self) -> Option<UserId> {
+        self.card_toggle().take()
+    }
+
+    fn card_toggle(&self) -> std::sync::MutexGuard<'_, Option<UserId>> {
+        let toggle = &self.inner.people.card_toggle;
+        toggle.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn card_origin(&self) -> std::sync::MutexGuard<'_, Option<CardOrigin>> {

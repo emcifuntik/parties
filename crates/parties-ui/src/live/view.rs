@@ -13,13 +13,20 @@
 //! [`CameraPick::targets`]): the engine lists what can be shared when it is
 //! asked, and keeps no list.
 
+mod admin;
+mod attaching;
 mod chat;
+mod chat_seen;
+mod handles;
 mod join;
 mod middle;
+mod moving;
 mod music;
 mod notices;
 mod owned;
+mod profile_draft;
 mod rooms;
+mod saving;
 mod stream;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,33 +35,30 @@ use parties_core::{Camera, ChatMessage, PictureHash, ShareKind as VideoKind, Sha
 use parties_proto::v2;
 use parties_store::settings as stored;
 
-pub use self::chat::{ChatSeen, KeptDraft};
+pub use self::admin::AdminView;
+pub use self::attaching::{Attaching, AttachingRows};
+pub use self::chat::{Drawer, KeptDraft};
+pub use self::chat_seen::{ChatSeen, Fetching};
+pub use self::handles::Handles;
 pub use self::join::{JoinAttempts, JoinLine};
-pub use self::notices::MicrophoneAway;
+pub use self::moving::{MoveNumber, MovingMembers, NotBegun};
+pub use self::notices::{MicrophoneAway, TimedToast};
 pub use self::owned::Owned;
+pub use self::profile_draft::ProfileDraft;
 pub use self::rooms::{RoomPress, RoomPresses};
+pub use self::saving::Saves;
 pub use self::stream::StreamOnShow;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS};
 use super::pictures::PicturesView;
 use super::updates::UpdatesView;
 use crate::model::{
-    AdminChannel, AuditFilter, CenterView, CodeFilter, Corner, Hotkeys, JoinDialog, KeyDialog,
-    ListField, MemberFilter, MentionQuery, MentionTarget, NewJoinCode, Onboarding,
-    PartySettingsPage, PictureCrop, Prompt, ReplyDraft, Role, RoleId, Secret, SettingsPage,
-    ShareKind, Toast, TrustDialog, View, VoiceBlockMenu,
+    AdminChannel, CenterView, Corner, History, Hotkeys, JoinDialog, KeyDialog, ListField,
+    MentionQuery, MentionTarget, Onboarding, PartySettingsPage, PictureCrop, Prompt, ReplyDraft,
+    Secret, SettingsPage, ShareKind, TrustDialog, View, VoiceBlockMenu,
 };
 
 pub use self::music::{MusicPick, MusicTarget};
-
-/// The lists that hang from the header of a chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Drawer {
-    /// The pinned messages.
-    Pinned,
-    /// The search.
-    Search,
-}
 
 /// One thing the share dialog lists: a screen, a window, or a test pattern
 /// of a client without capture devices. Its texts are what
@@ -227,6 +231,8 @@ pub struct ViewState {
     pub unreachable: BTreeSet<u64>,
     /// The party to bring to the front once it is connected.
     pub open_when_connected: Option<u64>,
+    /// Where the window has been.
+    pub history: History,
     pub settings_page: SettingsPage,
     pub party_settings: Option<PartySettingsPage>,
     pub center: CenterView,
@@ -280,6 +286,9 @@ pub struct ViewState {
     pub display_name: String,
     pub onboarding: Option<Onboarding>,
     pub toasts: Vec<TimedToast>,
+    /// The members the user moved to another voice room, while they are on
+    /// the way.
+    pub moving: MovingMembers,
     /// The id of the last notice made.
     pub last_toast: u32,
     /// What was said of a microphone that is off while the speakers play.
@@ -320,6 +329,9 @@ pub struct ViewState {
     /// [`MAX_PICKED_MENTIONS`](super::limits::MAX_PICKED_MENTIONS). The
     /// text shows a name; what goes out names a member.
     pub picked: Vec<Picked>,
+    /// What was pasted or chosen for the message being written and is no
+    /// upload yet.
+    pub attaching: AttachingRows,
     /// The pinned messages of the chat, newest first, as the party listed
     /// them when the list was opened; `None` until it answered.
     pub chat_pins: Option<Vec<ChatMessage>>,
@@ -354,6 +366,8 @@ pub struct ViewState {
     pub shown: bool,
     /// What the window has of the shell's updater, in a client that has one.
     pub updates: Option<UpdatesView>,
+    /// This client can send crash reports.
+    pub reports_crashes: bool,
     /// The stream of the room that is on show full size: the one stream
     /// the window watches, while its room is in view.
     pub stream: Option<StreamOnShow>,
@@ -399,50 +413,6 @@ pub struct Picked {
     pub notify: bool,
 }
 
-/// A notice and the moment it leaves.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TimedToast {
-    pub toast: Toast,
-    /// Milliseconds since the Unix epoch.
-    pub expires_ms: i64,
-}
-
-/// The window's own part of the party settings.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AdminView {
-    /// The texts of the fields, as their inputs hold them.
-    pub name: String,
-    pub description: String,
-    pub member_search: String,
-    pub channel_name: String,
-    pub channel_topic: String,
-    /// The role in the editor, as the user has edited it.
-    pub role_draft: Option<Role>,
-    /// What the user typed into the name field of the role editor since
-    /// the draft was last made: the name of the draft once there is one.
-    pub role_name_typed: Option<String>,
-    pub member_filter: MemberFilter,
-    pub role_filter: Option<RoleId>,
-    /// The member whose menu is open on the Members page.
-    pub member_menu: Option<u64>,
-    pub code_filter: CodeFilter,
-    /// The join code that was just created, shown in full this once.
-    pub created: Option<NewJoinCode>,
-    pub audit_filter: AuditFilter,
-    /// The channel in the editor of the Channels page.
-    pub channel: Option<AdminChannel>,
-    /// The role whose overrides the Channels page shows.
-    pub override_target: Option<RoleId>,
-    /// Roles the user added to the overrides of the channel in the editor
-    /// that do not override anything there yet.
-    pub extra_overrides: Vec<RoleId>,
-    /// The member whose permission the Channels page explains; the user
-    /// themself while nobody else was picked.
-    pub effective_member: Option<u64>,
-    /// The rows the bulk requests brought, by party.
-    pub pages: BTreeMap<u64, PartyPages>,
-}
-
 /// The rows of the party settings that only a bulk request brings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PartyPages {
@@ -473,39 +443,6 @@ pub struct PartyPages {
     pub handles: Handles,
 }
 
-/// Small numbers for 64-bit identifiers. A handle is given once and kept as
-/// long as the pages of the party are.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Handles {
-    by_id: BTreeMap<u64, u32>,
-    last: u32,
-}
-
-impl Handles {
-    /// The handle of `id`, made on first use.
-    pub fn of(&mut self, id: u64) -> u32 {
-        if let Some(handle) = self.by_id.get(&id) {
-            return *handle;
-        }
-        self.last = self.last.wrapping_add(1);
-        self.by_id.insert(id, self.last);
-        self.last
-    }
-
-    /// The handle of `id`, when it has one.
-    pub fn get(&self, id: u64) -> Option<u32> {
-        self.by_id.get(&id).copied()
-    }
-
-    /// The identifier a handle stands for.
-    pub fn id(&self, handle: u32) -> Option<u64> {
-        self.by_id
-            .iter()
-            .find(|(_, given)| **given == handle)
-            .map(|(id, _)| *id)
-    }
-}
-
 impl PartyPages {
     /// Gives every listed join code and ban its handle.
     pub fn name_rows(&mut self) {
@@ -528,31 +465,6 @@ impl PartyPages {
     }
 }
 
-impl Default for AdminView {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            description: String::new(),
-            member_search: String::new(),
-            channel_name: String::new(),
-            channel_topic: String::new(),
-            role_draft: None,
-            role_name_typed: None,
-            member_filter: MemberFilter::All,
-            role_filter: None,
-            member_menu: None,
-            code_filter: CodeFilter::All,
-            created: None,
-            audit_filter: AuditFilter::All,
-            channel: None,
-            override_target: None,
-            extra_overrides: Vec::new(),
-            effective_member: None,
-            pages: BTreeMap::new(),
-        }
-    }
-}
-
 impl ViewState {
     /// The window of a client that has just started: on Home, or on the
     /// first run when there is no identity yet.
@@ -563,6 +475,7 @@ impl ViewState {
             connecting: BTreeSet::new(),
             unreachable: BTreeSet::new(),
             open_when_connected: None,
+            history: History::default(),
             settings_page: SettingsPage::default(),
             party_settings: None,
             center: CenterView::Chat,
@@ -591,6 +504,7 @@ impl ViewState {
             display_name: display_name.to_owned(),
             onboarding: (!has_identity).then(super::route::first_step),
             toasts: Vec::new(),
+            moving: MovingMembers::default(),
             last_toast: 0,
             microphone_away: MicrophoneAway::default(),
             hotkeys: Hotkeys::defaults(),
@@ -608,6 +522,7 @@ impl ViewState {
             highlighted: None,
             mention: None,
             picked: Vec::new(),
+            attaching: AttachingRows::default(),
             chat_pins: None,
             chat_found: None,
             chat_seen: None,
@@ -617,6 +532,7 @@ impl ViewState {
             attended: true,
             shown: true,
             updates: None,
+            reports_crashes: parties_crash::is_available(),
             stream: None,
             share_diagnostics: None,
             share: None,

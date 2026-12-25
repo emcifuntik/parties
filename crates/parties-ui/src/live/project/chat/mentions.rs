@@ -4,8 +4,8 @@ use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind};
 
 use super::super::super::source::PartyData;
-use super::super::admin::resolve;
 use super::super::party::PartyView;
+use super::super::party_rules::{ChannelRules, PartyRules};
 use super::{EVERYONE_TEXT, chat_permissions};
 use crate::model::{
     MentionPicker, MentionRow, MentionTarget, RoleId, UserId, mention_order, name_matches,
@@ -31,7 +31,8 @@ pub(in crate::live) fn mention_rows(
     now_ms: i64,
 ) -> Vec<MentionRow> {
     let typed = typed.to_lowercase();
-    let room = data.channels.get(channel).map(|row| &**row);
+    let rules = PartyRules::of(data, now_ms);
+    let room = data.channels.get(channel).map(|row| ChannelRules::of(row));
     let mut rows = Vec::new();
 
     let mut members: Vec<&v2::Member> = data
@@ -57,7 +58,8 @@ pub(in crate::live) fn mention_rows(
         }
         // Resolved only for who the text found, best first, until the
         // list is full: not for the whole party with every key.
-        if !resolve(data, member, room, now_ms).contains(Permissions::VIEW_CHANNEL) {
+        let held = rules.held(&rules.member(member), room.as_ref());
+        if !held.contains(Permissions::VIEW_CHANNEL) {
             continue;
         }
         let name = PartyData::name_of(member);

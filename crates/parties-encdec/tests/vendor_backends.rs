@@ -3,10 +3,12 @@
 //! vendor failure and the decoder's state machine. Pure, so it runs
 //! everywhere and needs no GPU.
 
+use std::time::{Duration, Instant};
+
 use parties_encdec::backends::vendor::{
-    DecodeSession, Failure, InputRegistry, InputRoute, KeyframeLatch, MAX_REGISTERED_INPUTS,
-    SessionState, check_memory_input, check_texture_input, needs_reinit_after_refusal,
-    nv12_rows_to_i420,
+    ASK_OFTEN_FOR, ASK_SELDOM_EVERY, AskPace, DecodeSession, Failure, InputRegistry, InputRoute,
+    KeyframeLatch, MAX_REGISTERED_INPUTS, SessionState, check_memory_input, check_texture_input,
+    needs_reinit_after_refusal, nv12_rows_to_i420,
 };
 use parties_encdec::limits::MAX_PENDING_FRAMES;
 use parties_encdec::{
@@ -281,4 +283,24 @@ fn a_refused_reconfiguration_follows_the_media_foundation_rule() {
     assert!(!needs_reinit_after_refusal(false, 1_500_000, 1_000_000));
     assert!(needs_reinit_after_refusal(false, 1_500_001, 1_000_000));
     assert!(needs_reinit_after_refusal(false, 600_000, 1_000_000));
+}
+
+#[test]
+fn a_card_with_frames_inside_is_asked_often_at_first_and_seldom_later() {
+    let start = Instant::now();
+    let tick = Duration::from_millis(10);
+    let mut pace = AskPace::new(start);
+    let asked_in = |pace: &mut AskPace, from: Instant, span: Duration| {
+        let ticks = (span.as_millis() / tick.as_millis()) as u32;
+        (0..ticks).filter(|&n| pace.is_due(from + tick * n)).count()
+    };
+    assert_eq!(asked_in(&mut pace, start, ASK_OFTEN_FOR), 100);
+    // A card held for longer costs an idle share four questions a second.
+    let later = start + ASK_OFTEN_FOR;
+    assert_eq!(ASK_SELDOM_EVERY, Duration::from_millis(250));
+    assert_eq!(asked_in(&mut pace, later, Duration::from_secs(10)), 40);
+    // A frame that comes out may be followed by others.
+    let moved = later + Duration::from_secs(10);
+    pace.moved(moved);
+    assert_eq!(asked_in(&mut pace, moved, ASK_OFTEN_FOR), 100);
 }

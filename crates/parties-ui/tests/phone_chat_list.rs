@@ -5,13 +5,13 @@
 mod common;
 
 use common::{
-    chat::{
-        built, enter, image, in_view, items, keyboard, message, messages, open, open_at,
-        over_the_end,
-    },
     close,
     looks::{SIZES, has_icon, is_surface, restless, safe_area},
     phone::Phone,
+    phone_chat::{
+        built, enter, image, in_view, items, keyboard, message, messages, open, open_at,
+        over_the_end,
+    },
     room::{lose, watched},
 };
 use lurq::layout::quad::QuadContent;

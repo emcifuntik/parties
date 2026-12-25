@@ -152,8 +152,8 @@ pub struct ChatMessage {
     /// The channel the message is in.
     pub channel_id: u64,
     /// The member who wrote it; 0 for a message of the server
-    /// ([`ChatMessage::system`]) and for one whose author is no longer a
-    /// member.
+    /// ([`ChatMessage::system`]). The author may no longer be a member
+    /// ([`SessionState::former`](crate::SessionState::former)).
     pub author_id: u64,
     /// When it was sent, in milliseconds since the Unix epoch: the time in
     /// the id of the message. For a message that was not delivered, when

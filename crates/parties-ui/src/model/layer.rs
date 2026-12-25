@@ -50,6 +50,20 @@ pub enum Popup {
     HomeMenu,
 }
 
+impl Popup {
+    pub const ALL: [Self; 9] = [
+        Self::List,
+        Self::MessageMenu,
+        Self::PictureMenu,
+        Self::MemberMenu,
+        Self::StreamMenu,
+        Self::PresenceMenu,
+        Self::PartyMenu,
+        Self::ChannelMenu,
+        Self::HomeMenu,
+    ];
+}
+
 /// A dialog of the dialog layer, in the order the layer draws them: one
 /// is drawn at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +122,24 @@ pub enum WayOut {
 }
 
 impl Layer {
+    /// Whether the layer lies over the place the window is on, so that
+    /// going back closes it and stays. The others are states of the place
+    /// itself: they are left with it.
+    const fn covers_place(self) -> bool {
+        match self {
+            Self::Popup(_)
+            | Self::Mentions
+            | Self::Dialog(_)
+            | Self::PictureViewer
+            | Self::ProfileCard(_)
+            | Self::ChatDrawer
+            | Self::Fullscreen => true,
+            Self::Rename | Self::HotkeyCapture | Self::Editing | Self::Replying | Self::Stream => {
+                false
+            }
+        }
+    }
+
     /// Whether the layer is a dialog of the dialog layer.
     pub const fn is_dialog(self) -> bool {
         matches!(self, Self::Dialog(_))
@@ -164,6 +196,12 @@ impl ShellState {
         } else {
             None
         }
+    }
+
+    /// What lies over the place the window is on, topmost first of it.
+    pub fn over_place(&self) -> Option<Layer> {
+        let mut layers = self.layers().into_iter();
+        layers.find(|layer| layer.covers_place())
     }
 
     /// Everything that is open over the view or that Escape leaves,

@@ -4,9 +4,9 @@
 mod common;
 
 use common::{
-    chat::{keyboard, kinds, messages, open, open_at},
     looks::{SIZES, cut, has_icon, is_surface, look, painted_in, texts},
     phone::Phone,
+    phone_chat::{keyboard, kinds, messages, open, open_at},
     room::lose,
 };
 use lurq::layout::quad::QuadContent;

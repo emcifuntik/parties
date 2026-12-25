@@ -11,13 +11,14 @@ use std::sync::{Arc, Mutex};
 use live_support::real::TempDir;
 use live_support::{GENERAL, Live, Peer, Setup, TestServer, snapshot, soon};
 use parties_core::PictureHash;
+use parties_perm::Permissions;
 use parties_proto::bytes::Bytes;
 use parties_proto::frame::FrameCodec;
 use parties_proto::stream::StreamType;
 use parties_proto::v2;
 use parties_transport::{FrameReader, FrameWriter};
 use parties_ui::Command;
-use parties_ui::live::{FileRequest, LiveOptions, files_left_out};
+use parties_ui::live::{FileRequest, LiveOptions};
 use parties_ui::model::{Attachment, Chat, ChatItem, ShellState, Transfer};
 
 /// The id the scripted server gives the file of its message.
@@ -33,7 +34,13 @@ struct Shell {
 
 /// A client of `shell` in a chat whose one message has the file `content`.
 async fn in_a_chat(shell: &Arc<Shell>, content: &[u8]) -> (TestServer, Peer, Live) {
-    let mut server = TestServer::start(1, snapshot("Night Shift"));
+    let mut ready = snapshot("Night Shift");
+    let rights = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES | Permissions::ATTACH_FILES;
+    ready.channel_permissions.push(v2::ChannelPermissions {
+        channel_id: GENERAL,
+        permissions: rights.bits(),
+    });
+    let mut server = TestServer::start(1, ready);
     let live = Live::with(Setup {
         options: LiveOptions {
             files: Some({
@@ -193,7 +200,7 @@ async fn the_user_is_told_of_the_files_the_message_does_not_take() {
             state.chat.uploads.len() == Chat::MAX_UPLOADS && !state.toasts.is_empty()
         })
         .await;
-    assert_eq!(said(&state), [files_left_out(2)]);
+    assert_eq!(said(&state), ["A message takes ten files at most."]);
     let asked = shell.asked.lock().unwrap().clone();
     let room = |room| FileRequest::Attach { room };
     assert_eq!(asked, [room(Chat::MAX_UPLOADS), room(2)]);

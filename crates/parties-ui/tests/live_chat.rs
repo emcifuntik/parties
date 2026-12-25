@@ -9,6 +9,8 @@
 
 #![cfg(feature = "live")]
 
+#[path = "live_chat/files.rs"]
+mod files;
 mod live_support;
 
 use std::io::Cursor;
@@ -616,164 +618,6 @@ async fn the_unread_dot_of_another_channel_appears_and_clears() {
         "{:?}",
         state.chat.items
     );
-
-    mila.core.stop().await;
-    jonas.core.stop().await;
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_draft_keeps_its_text_and_its_files_while_another_channel_is_open() {
-    let dir = TempDir::new("live-chat-kept");
-    let Kitchen {
-        server,
-        mila,
-        milas,
-        jonas,
-        channel,
-        ..
-    } = kitchen().await;
-    let other = text_channel(&mila, "garden").await;
-    open(&mila, channel).await;
-
-    let source = dir.file("plan.txt");
-    std::fs::write(&source, b"half a plan").expect("the file is written");
-    milas.lock().unwrap().attach = vec![source];
-    mila.dispatch(Command::AttachFile);
-    mila.until("the upload", |state| {
-        state
-            .chat
-            .uploads
-            .first()
-            .is_some_and(|upload| upload.state == Transfer::Done)
-    })
-    .await;
-    mila.model.draft_signal().set("the plan".to_owned());
-    mila.settled().await;
-
-    // Another channel: an empty composer.
-    open(&mila, other).await;
-    let state = mila.state();
-    assert!(state.chat.uploads.is_empty());
-    assert_eq!(state.draft, "");
-
-    // Back: the text and the file are there, and the message goes out
-    // with both.
-    open(&mila, channel).await;
-    let state = mila
-        .until("the draft again", |state| {
-            state.draft == "the plan" && state.chat.uploads.len() == 1
-        })
-        .await;
-    assert_eq!(state.chat.uploads[0].name, "plan.txt");
-    mila.dispatch(Command::SendDraft);
-    jonas
-        .until("the message with its file", |state| {
-            messages(state)
-                .iter()
-                .any(|row| row.text == "the plan" && row.attachments.len() == 1)
-        })
-        .await;
-
-    mila.core.stop().await;
-    jonas.core.stop().await;
-    server.shutdown().await;
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_file_is_uploaded_by_one_window_and_saved_by_the_other() {
-    let dir = TempDir::new("live-chat-files");
-    let Kitchen {
-        server,
-        mila,
-        milas,
-        jonas,
-        jonas_s,
-        ..
-    } = kitchen().await;
-
-    // Without a file from the shell nothing is attached.
-    mila.dispatch(Command::AttachFile);
-    mila.settled().await;
-    assert!(mila.state().chat.uploads.is_empty());
-
-    // 200 KiB that no two places of the file share.
-    let content: Vec<u8> = (0..200 * 1024_u32)
-        .map(|at| (at.wrapping_mul(2_654_435_761) >> 24) as u8)
-        .collect();
-    let source = dir.file("notes.bin");
-    std::fs::write(&source, &content).expect("the file is written");
-    milas.lock().unwrap().attach = vec![source];
-    mila.dispatch(Command::AttachFile);
-    let state = mila
-        .until("the upload", |state| {
-            state
-                .chat
-                .uploads
-                .first()
-                .is_some_and(|upload| upload.state == Transfer::Done)
-        })
-        .await;
-    assert_eq!(
-        (
-            state.chat.uploads[0].name.as_str(),
-            state.chat.uploads[0].size.as_str()
-        ),
-        ("notes.bin", "200.0 KB")
-    );
-    // The message goes out with its file, and the draft has none left.
-    say(&mila, "the notes").await;
-    let state = jonas
-        .until("the message with the file", |state| {
-            messages(state)
-                .iter()
-                .any(|row| row.text == "the notes" && !row.attachments.is_empty())
-        })
-        .await;
-    mila.until("an empty draft", |state| state.chat.uploads.is_empty())
-        .await;
-    let Attachment::File {
-        id,
-        name,
-        size,
-        download,
-        can_show,
-        ..
-    } = message(&state, "the notes").attachments[0].clone()
-    else {
-        panic!("a file card");
-    };
-    assert!(!can_show, "a file that is no image offers no picture");
-    assert_eq!(
-        (name.as_str(), size.as_str(), download),
-        ("notes.bin", "200.0 KB", Transfer::Idle)
-    );
-
-    // Jonas saves it where his shell says. The name of the file is shown
-    // to the shell and names no path.
-    let saved = dir.file("saved by jonas.bin");
-    jonas_s.lock().unwrap().save = Some(saved.clone());
-    jonas.dispatch(Command::DownloadAttachment(id));
-    let state = jonas
-        .until("the saved file", |state| {
-            matches!(
-                message(state, "the notes").attachments.first(),
-                Some(Attachment::File {
-                    download: Transfer::Done,
-                    ..
-                })
-            )
-        })
-        .await;
-    assert_eq!(jonas_s.lock().unwrap().asked_to_save, ["notes.bin"]);
-    assert_eq!(std::fs::read(&saved).expect("the file is there"), content);
-    let state = if state.toasts.is_empty() {
-        jonas
-            .until("the notice", |state| !state.toasts.is_empty())
-            .await
-    } else {
-        state
-    };
-    assert_eq!(notices(&state), ["File saved"]);
 
     mila.core.stop().await;
     jonas.core.stop().await;
@@ -1700,19 +1544,18 @@ async fn a_refused_send_is_a_failed_row_and_one_notice() {
         })
         .await;
     assert_eq!(send.text, "may I?");
-    peer.ok(
-        id,
-        Some(response::Payload::SendMessage(v2::MessageResult {
-            message: Some(v2::Message {
-                id: 500,
-                channel_id: GENERAL,
-                author_id: ME,
-                text: "may I?".to_owned(),
-                ..v2::Message::default()
-            }),
-        })),
-    )
-    .await;
+    let taken = v2::Message {
+        id: 500,
+        channel_id: GENERAL,
+        author_id: ME,
+        text: "may I?".to_owned(),
+        ..v2::Message::default()
+    };
+    let result = response::Payload::SendMessage(v2::MessageResult {
+        message: Some(taken),
+        former_members: Vec::new(),
+    });
+    peer.ok(id, Some(result)).await;
     let state = live
         .until("the delivered row", |state| {
             messages(state)

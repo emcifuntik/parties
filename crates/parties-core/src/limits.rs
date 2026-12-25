@@ -39,14 +39,14 @@
 //! | Bound | What happens when it is reached |
 //! |---|---|
 //! | The audio worker's command queue (64: `parties_audio::worker::COMMAND_QUEUE_LEN`) | The audio thread keeps what it could not tell and tells it in its next round, [`AUDIO_TICK`] later |
-//! | The audio worker's event queue (256: `parties_audio::worker::EVENT_QUEUE_LEN`) | The worker drops the event. The one event the engine needs (a new source in the mix, for its volume) is then missed: that member plays at the unchanged volume until they leave the room |
+//! | The audio worker's event queue (256: `parties_audio::worker::EVENT_QUEUE_LEN`) | The worker drops the event. The one event the engine needs (a new source in the mix, for its volume) is then missed: that member plays at the volume their first packet came with until they leave the room |
 //! | [`MAX_USER_AUDIO_ENTRIES`] | A volume or a local mute for one more member is refused with [`AudioError::TooManyUsers`](crate::AudioError::TooManyUsers) |
-//! | [`MAX_STREAM_AUDIO_ENTRIES`] | The same for the sound of one more member's stream |
+//! | [`MAX_STREAM_AUDIO_ENTRIES`] | The same for the sound of one more member's stream, and for one more member's music |
 //! | [`MAX_LISTED_DEVICES`] | Devices beyond it are not listed in the state. They can still be the default |
 //! | [`LEVEL_INTERVAL`] | The input meter is published at most this often |
 //! | [`DROPOUT_LOG_INTERVAL`] | The log says at most this often that the speakers ran dry or the microphone overran; what came meanwhile is told together |
 //! | [`TEST_SOUND`], [`TEST_SOUND_TAIL`] | The output device stays open this long for the test sound when nothing else needs it; a second sound asked for meanwhile starts the first over |
-//! | [`SETTINGS_PERSIST_DELAY`] | Every change of the settings within it is one write to the client database |
+//! | [`SETTINGS_PERSIST_DELAY`] | The changes of the settings and of the volumes and mutes of members that follow each other within it are one write to the client database |
 //!
 //! # Chat
 //!
@@ -307,8 +307,8 @@ pub const TEST_SOUND: Duration =
 /// and the device's own buffer have to play out.
 pub const TEST_SOUND_TAIL: Duration = Duration::from_millis(250);
 
-/// How long the audio settings wait before they are written to the client
-/// database, so that a slider that is dragged is one write.
+/// How long the audio settings and the volumes of members have to rest before
+/// the client database has them, so that a slider that is dragged is one write.
 pub const SETTINGS_PERSIST_DELAY: Duration = Duration::from_millis(500);
 
 // ---------------------------------------------------------------------
@@ -465,10 +465,10 @@ pub const MAX_STREAM_ROWS: usize = 256;
 /// the tiles of a room that fit a window. Only these are fetched.
 pub const MAX_SHOWN_STREAM_PREVIEWS: usize = 32;
 
-/// How many preview pictures of streams a session holds, in memory and
-/// nowhere else: those the caller shows, and of the others the ones that
-/// still fit. With the most a preview is long
-/// (`parties_proto::limits::MAX_TRACK_PREVIEW_LEN`, 384 KiB) that is 12 MiB.
+/// How many previews of the streams of others a session holds in memory:
+/// those shown, and of the rest the ones that fit; the last one of each share
+/// of the user (at most two) is held beside them. A preview is at most 384 KiB
+/// (`parties_proto::limits::MAX_TRACK_PREVIEW_LEN`), so that is 12 MiB.
 pub const MAX_HELD_STREAM_PREVIEWS: usize = MAX_SHOWN_STREAM_PREVIEWS;
 
 /// How many preview pictures a session fetches at once: each is a bulk
@@ -589,10 +589,10 @@ pub const STREAM_AUDIO_SEND_QUEUE: usize = 8;
 /// go before it turns to its other inputs.
 pub const STREAM_AUDIO_SEND_BATCH: usize = 4;
 
-/// How many streams may have a volume or a mute of their own, over all
-/// sessions: one more is refused with
+/// How many streams, and how many members' music, may have a volume or a
+/// mute of their own, over all sessions: one more is refused with
 /// [`AudioError::TooManyUsers`](crate::AudioError::TooManyUsers).
-pub const MAX_STREAM_AUDIO_ENTRIES: usize = 1_024;
+pub const MAX_STREAM_AUDIO_ENTRIES: usize = 4_096;
 
 /// What is left of a share's ceiling (its bitrate, or its frame rate)
 /// after an episode of frames the server refused for a limit of the

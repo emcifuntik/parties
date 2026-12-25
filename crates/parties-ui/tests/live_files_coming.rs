@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use live_support::real::TempDir;
 use live_support::{GENERAL, Live, Peer, Setup, TestServer, channel as room_or_channel, snapshot};
+use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, event};
 use parties_ui::Command;
 use parties_ui::live::{FileRequest, LiveOptions};
@@ -76,6 +77,11 @@ async fn in_a_chat() -> (TestServer, Peer, Live, User) {
     let mut ready = snapshot("Night Shift");
     let clips = room_or_channel(CLIPS, ChannelKind::Text, "clips");
     ready.channels.push(clips);
+    let rights = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES | Permissions::ATTACH_FILES;
+    ready.channel_permissions.push(v2::ChannelPermissions {
+        channel_id: GENERAL,
+        permissions: rights.bits(),
+    });
     let mut server = TestServer::start(1, ready);
     let (tells, asked) = channel();
     let live = Live::with(Setup {
@@ -151,7 +157,9 @@ async fn files_are_on_their_way_from_the_choice_until_they_have_their_rows() {
     let paths = vec![file(&dir, "a.txt"), file(&dir, "b.txt")];
     question.gets(Step::Here(paths));
     let state = says(&live, FilesComing::No).await;
-    assert_eq!(state.chat.uploads.len(), 2);
+    assert!(!state.chat.uploads.is_empty());
+    let both = |state: &ShellState| state.chat.uploads.len() == 2;
+    live.until("the row of each", both).await;
     live.settled().await;
     live.dispatch(Command::AttachFile);
     let question = user.is_asked();

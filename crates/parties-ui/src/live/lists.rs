@@ -306,8 +306,8 @@ pub fn listed(field: ListField, sources: &Sources, view: &ViewState) -> Option<L
                 chosen.name.as_str(),
             )
         }
-        // The engine has one scope for the sound of a share.
-        ListField::PickerAudioScope => return None,
+        // One scope for the sound of a share; the rooms of a card open elsewhere.
+        ListField::PickerAudioScope | ListField::MoveTo => return None,
 
         // The formats of the share dialog: those of a screen or a window.
         ListField::PickerResolution => of(
@@ -706,6 +706,6 @@ pub fn choose(view: &mut ViewState, sources: &Sources, index: usize) -> Vec<Effe
                 .map(|language| l10n::tag(language).to_owned());
         }),
         // No list of it opens, so there is no choice to take.
-        ListField::PickerAudioScope => Vec::new(),
+        ListField::PickerAudioScope | ListField::MoveTo => Vec::new(),
     }
 }

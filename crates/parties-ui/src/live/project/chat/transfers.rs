@@ -5,6 +5,7 @@ use parties_core::{TransferKind, TransferStatus};
 use super::super::super::effect::ChatKey;
 use super::super::super::source::{ChatData, PartyData, TransferData};
 use super::super::super::text;
+use super::super::super::view::AttachingRows;
 use super::super::party::PartyView;
 use crate::model::{ChannelId, FileKind, FilesComing, Transfer, Upload};
 
@@ -30,8 +31,16 @@ pub(in crate::live) fn download_of(data: &PartyData, attachment: u64) -> Option<
     })
 }
 
-/// The files of the message being written.
-pub(in crate::live) fn uploads(data: &PartyData, chat: &ChatData) -> Vec<Upload> {
+/// The files of the message being written: its uploads, and after them what
+/// is on the way to being one, which holds the message back as well.
+pub(in crate::live) fn uploads(
+    data: &PartyData,
+    chat: &ChatData,
+    attaching: &AttachingRows,
+) -> Vec<Upload> {
+    let on_the_way = attaching
+        .iter()
+        .map(|row| Upload::named(row.number, &row.name, "", Transfer::Running(0)));
     chat.uploads
         .iter()
         .filter_map(|id| data.transfers.get(id))
@@ -50,6 +59,7 @@ pub(in crate::live) fn uploads(data: &PartyData, chat: &ChatData) -> Vec<Upload>
             kind: FileKind::of(&transfer.name, &transfer.media_type),
             picture: data.upload_pictures.get(&transfer.id).cloned(),
         })
+        .chain(on_the_way)
         .collect()
 }
 

@@ -2,10 +2,6 @@
 //! ([`Outcome`]). Both are plain values, so that routing and the handling of
 //! outcomes are tested without an engine.
 
-mod chat;
-mod join;
-mod voice;
-
 use parties_core::video::{Codec, SourceError};
 use parties_core::{
     AudioSettings, Camera, CameraFormat, KeyChange, LeaveCause, MusicEnd, MusicSource, NamedKey,
@@ -13,15 +9,23 @@ use parties_core::{
     VideoError,
 };
 use parties_identity::{Fingerprint, PublicKey};
-use parties_proto::v2;
 use parties_store::Settings;
 
-pub use self::chat::ChatDone;
+mod answer;
+mod chat;
+mod join;
+mod lists;
+mod request;
+mod voice;
+
+pub use self::answer::{Answer, SettingsSave, Then};
+pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
 pub use self::join::{JoinTarget, Looked, Lookup};
+pub use self::lists::{Page, PageKind, Rows};
+pub use self::request::PartyRequest;
 pub use self::voice::{JoinEnd, RoomJoin};
 use super::authenticator::AuthenticatorError;
 use super::source::SessionKey;
-use super::view::Picked;
 use crate::model::{KeyKind, KeyTask, PartyLinkLine, Picture, PictureCrop, Secret};
 
 /// Something outside the view state that a command asks for.
@@ -132,6 +136,10 @@ pub enum Effect {
     /// Put a text on the clipboard, and say so with `said` once it is
     /// there. Nothing happens when the shell gave the core no clipboard.
     Copy { text: Secret<String>, said: String },
+    /// Open an address in the browser of the system: one that was checked
+    /// ([`parties_proto::links::is_link`]). A notice says when it did not
+    /// open, also when the shell gave the core no way to.
+    OpenLink { address: String },
     /// Read the recovery phrase of the identity from this device's
     /// keystore, to show it.
     ReadRecoveryPhrase,
@@ -355,107 +363,6 @@ pub struct ShownStream {
     pub own: bool,
 }
 
-/// A call of the chat of one channel.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChatAsk {
-    pub chat: ChatKey,
-    pub call: ChatCall,
-}
-
-/// What the window asks of a chat. A message is named by the number of its
-/// key (`MessageKey::get`), or by its id on the server where only a
-/// delivered message will do; a transfer by its number.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChatCall {
-    /// Fetch the page before the first message of the window.
-    LoadOlder,
-    /// Move the window to a message that it does not hold.
-    JumpTo(u64),
-    /// Move the window back to the newest messages.
-    JumpToLatest,
-    /// The user read the channel up to this message.
-    MarkRead(u64),
-    /// Send a message. `text` is what goes out, with the place of each
-    /// mention as the protocol writes it; `mentions` lists who it names.
-    /// `latest_first` moves the window back to the newest messages before
-    /// it: the user sent while reading older ones.
-    Send {
-        text: String,
-        mentions: v2::Mentions,
-        /// What the composer held, for when the party does not take it.
-        draft: Draft,
-        reply_to: Option<u64>,
-        uploads: Vec<u64>,
-        latest_first: bool,
-    },
-    /// Replace the text of one of the user's messages. The mentions are
-    /// those that were taken from the list, and those the message had
-    /// whose place is still in the text.
-    Edit {
-        message: u64,
-        text: String,
-        mentions: v2::Mentions,
-        /// What the composer held, for when the party does not take it.
-        draft: Draft,
-    },
-    /// Send a failed message again, by its key.
-    Retry(u64),
-    /// Drop a message that was not delivered, by its key.
-    Discard(u64),
-    /// Delete a message for everyone.
-    Delete(u64),
-    /// Add the user's reaction with an emoji, or take it back.
-    React {
-        message: u64,
-        emoji: String,
-        add: bool,
-    },
-    /// Pin a message in its channel, or remove the pin.
-    Pin { message: u64, pinned: bool },
-    /// Fetch the pinned messages of the channel.
-    Pinned,
-    /// Search the channel for these words.
-    Search(String),
-    /// Ask the shell for files and add them to the message being written;
-    /// `room` is how many more the message takes.
-    Attach { room: usize },
-    /// Cancel a transfer, or take the row of one that ended away.
-    CancelTransfer(u64),
-    /// Ask the shell where to save an attachment and fetch it there.
-    /// `again` is the transfer of an earlier attempt, whose row goes
-    /// first.
-    Download {
-        attachment: Box<v2::Attachment>,
-        again: Option<u64>,
-    },
-}
-
-impl ChatCall {
-    /// Whether the call runs in its turn, in the order it was asked for:
-    /// what the engine takes at once and where the order is what the user
-    /// meant. Two messages sent one after the other arrive in that order.
-    /// The calls that wait for the server, or for the user in a dialog of
-    /// the shell, run beside each other.
-    pub const fn in_order(&self) -> bool {
-        matches!(
-            self,
-            Self::Send { .. }
-                | Self::Retry(_)
-                | Self::Discard(_)
-                | Self::MarkRead(_)
-                | Self::CancelTransfer(_)
-        )
-    }
-}
-
-/// What the composer held when a message went out: its text as the user
-/// saw it, and the mentions that were taken from the list for it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Draft {
-    pub text: String,
-    pub picked: Vec<Picked>,
-}
-
 /// A request on a session, with what the window does about its answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
@@ -465,101 +372,6 @@ pub struct Ask {
     /// What a refusal says first: "Could not create the channel."
     pub failed: String,
     pub then: Then,
-}
-
-/// The requests the window sends: the messages of the schema.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PartyRequest {
-    SetPresence(v2::SetPresence),
-    SetNickname(v2::SetNickname),
-    UpdateProfile(v2::UpdateProfile),
-    CreateChannel(v2::CreateChannel),
-    UpdateChannel(v2::UpdateChannel),
-    DeleteChannel(v2::DeleteChannel),
-    SetOverwrite(v2::SetOverwrite),
-    DeleteOverwrite(v2::DeleteOverwrite),
-    CreateRole(v2::CreateRole),
-    UpdateRole(v2::UpdateRole),
-    DeleteRole(v2::DeleteRole),
-    RevokeRole(v2::RevokeRole),
-    AssignRole(v2::AssignRole),
-    ReorderRoles(v2::ReorderRoles),
-    ReorderChannels(v2::ReorderChannels),
-    KickMember(v2::KickMember),
-    BanMember(v2::BanMember),
-    UnbanMember(v2::UnbanMember),
-    ServerMute(v2::ServerMute),
-    /// Boxed: it is several times the size of the other requests.
-    UpdateServerSettings(Box<v2::UpdateServerSettings>),
-    CreateJoinCode(v2::CreateJoinCode),
-    RevokeJoinCode(v2::RevokeJoinCode),
-    FetchServerStats(v2::FetchServerStats),
-}
-
-/// What a request returned.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Answer {
-    /// Nothing the window reads: what changed arrives as an event.
-    Done,
-    Channel(v2::Channel),
-    Role(v2::Role),
-    JoinCode(Secret<v2::CreateJoinCodeResult>),
-    Stats(v2::FetchServerStatsResult),
-}
-
-/// What the window does once a request has been answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Then {
-    /// Nothing on success; a notice when it was refused.
-    Nothing,
-    /// Show the new join code in the dialog of the party menu.
-    ShowCodeInPrompt,
-    /// Show the new join code in the panel of the Join codes page.
-    ShowCodeOnPage,
-    /// Put the new role into the role editor.
-    EditNewRole,
-    /// Put the new channel into the editor of the Channels page.
-    NewChannel,
-    /// Keep the statistics for Overview.
-    KeepStats,
-    /// Fetch the list again: the request changed a row of it.
-    Refetch(PageKind),
-    /// The user's nickname in the party changed: keep it on the record.
-    KeepNickname(Option<String>),
-}
-
-/// The lists of the party settings that a bulk request fills.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PageKind {
-    Members,
-    JoinCodes,
-    Bans,
-    Audit,
-}
-
-/// One bulk request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    /// Members with an id greater than this one.
-    Members {
-        after: u64,
-    },
-    /// Every join code the user may see, the used ones included.
-    JoinCodes,
-    Bans,
-    /// Audit entries before this one; 0 for the newest.
-    Audit {
-        before: u64,
-    },
-}
-
-/// The rows a bulk request brought.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Rows {
-    Members { after: u64, page: v2::MemberPage },
-    JoinCodes(v2::JoinCodePage),
-    Bans(v2::BanPage),
-    Audit { before: u64, page: v2::AuditPage },
 }
 
 /// How a connect ended.

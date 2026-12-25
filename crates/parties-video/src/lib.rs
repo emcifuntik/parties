@@ -80,6 +80,8 @@ pub mod delivery;
 pub mod display;
 pub mod encoder_probe;
 pub mod freeze;
+mod given_up;
+pub mod handover;
 pub mod keyframe;
 pub mod limits;
 pub mod meter;
@@ -91,6 +93,7 @@ pub mod scale;
 pub mod send;
 pub mod sizing;
 pub mod source;
+mod source_rates;
 pub mod stats;
 pub mod still;
 pub mod stream_audio;
@@ -108,6 +111,7 @@ pub use encoder_probe::{
     GraphicsAdapter, ProbedEncoder, adapter_of, graphics_adapters, probe_encoder,
 };
 pub use freeze::{Freeze, FreezeCause, FreezeLog};
+pub use handover::HandoverStats;
 pub use keyframe::KeyframeDecision;
 pub use preview::{GpuPreview, PreviewError, PreviewReader, PreviewReaderFactory, PreviewStats};
 pub use receive::sound_sync::{SoundClock, SoundReading};

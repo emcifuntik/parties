@@ -21,6 +21,7 @@ design.pen           the design of the desktop client up to December 2026 (Penci
 scripts/             gate.ps1, check-limits.ps1
 images/              the pictures design.pen shows
 packaging/           installers, images, service files
+vendor/              crates of others with a correction of ours: the root Cargo.toml says which and why
 ```
 
 ## Hard constraints

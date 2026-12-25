@@ -5,7 +5,6 @@
 //! pictures, which a popup did not draw (see the member card).
 
 use lurq::{
-    app::events::MouseEvent,
     components::{Button, Column, Row, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::{Element, HitTestBehavior},
@@ -44,8 +43,9 @@ const VISIBLE_ROWS: usize = 6;
 const EMPTY: f32 = 44.0;
 
 /// The layer of the open list over the messages: the panel at the right,
-/// under the header, and around it an area that closes the list on a
-/// press. `top` is where the messages start.
+/// under the header. The layer takes no presses but those on the panel: one
+/// beside it closes the list and does what it is on, as beside a menu
+/// (`view_model::menus`). `top` is where the messages start.
 pub(crate) fn drawer_layer(
     tokens: &Tokens,
     model: &ShellModel,
@@ -66,18 +66,18 @@ pub(crate) fn drawer_layer(
         }
         ChatDrawer::Search(search) => searching(tokens, model, search),
     };
+    let on_list = model.press_on_chat_drawer();
     // The layer ends where the chat ends: it starts under the header, so
-    // it is laid out under a space as high as the header, which lets a
-    // press through to the buttons there.
+    // it is laid out under a space as high as the header.
     let layer = Row::new()
         .id("chat-drawer-layer")
         .width(FILL)
         .flex(1.0)
+        .hit_test(HitTestBehavior::ContentOnly)
         .justify(Justify::End)
         .padding_right(MARGIN.0)
         .padding_top(MARGIN.1)
         .padding_bottom(MARGIN.1)
-        .on_click(model.command(Command::CloseChatDrawer))
         .child(
             glass(
                 &tokens.menu,
@@ -94,7 +94,7 @@ pub(crate) fn drawer_layer(
             .flex_shrink(1.0)
             .entering(tokens.motion, Enter::MenuBelow)
             // A press inside the panel is not a press beside it.
-            .on_click(|event: MouseEvent| event.stop_propagation()),
+            .on_mouse_down(move |_| on_list()),
         );
     Column::new()
         .key("chat-drawer-layer")

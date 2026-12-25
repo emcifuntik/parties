@@ -29,8 +29,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// `&mut self`; a write of more than one statement is one transaction.
 ///
 /// The modules of this crate add the operations: [`crate::parties`],
-/// [`crate::identity`], [`crate::settings`], [`crate::picture`],
-/// [`crate::window`].
+/// [`crate::member_audio`], [`crate::identity`], [`crate::settings`],
+/// [`crate::picture`], [`crate::window`].
 pub struct Store {
     pub(crate) conn: Connection,
 }

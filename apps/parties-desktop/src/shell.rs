@@ -11,7 +11,9 @@
 //! # Start
 //!
 //! 1. The data directory is made; the keystore and the client database are
-//!    opened (a new database is created, with its migrations).
+//!    opened (a new database is created, with its migrations). The settings
+//!    say whether crashes are reported from here on
+//!    ([`crate::crash_reports`]).
 //! 2. The engine is made on the platform services
 //!    ([`crate::platform::DesktopPlatform`]), and `parties_ui::live` is
 //!    started on it. The shell gives it the clipboard, the time zone, an
@@ -48,12 +50,11 @@
 //! the engine up, which closes the sessions and with them the database),
 //! and the output of the cues is closed.
 
-use std::collections::VecDeque;
 use std::io::Read as _;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use parties_core::{AudioControl, Engine, EngineConfig, EngineError, PlatformServices};
@@ -70,6 +71,7 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
+use crate::crash_reports;
 use crate::hotkeys::{self, HotkeyEvent, HotkeyService, HotkeySignal};
 use crate::instance::{Answer, Handover};
 use crate::l10n::msg;
@@ -82,11 +84,13 @@ use crate::services::{
 };
 use crate::updates::{UpdateSetup, Updater};
 
+mod outside;
+mod place;
+mod ui_queue;
 mod updating;
 
-/// The most jobs that may wait for the window's thread. One more is
-/// dropped and logged: the window's thread is not running.
-pub const MAX_UI_JOBS: usize = 256;
+pub use place::WindowPlace;
+pub use ui_queue::{MAX_UI_JOBS, UiQueue};
 
 /// The longest file that is read as a key file. A recovery phrase is a
 /// few dozen bytes.
@@ -160,94 +164,11 @@ pub enum StartError {
     Hotkeys(#[source] std::io::Error),
 }
 
-/// A job for the window's thread.
-type Job = Box<dyn FnOnce() + Send>;
-
-/// What wakes the window's thread.
-type Wake = Arc<dyn Fn() + Send + Sync>;
-
-/// Work that must run on the window's thread, from whichever thread it is
-/// asked for.
-///
-/// While a window is attached ([`UiQueue::attach`]) a job waits until the
-/// window's thread runs the queue ([`UiQueue::run`]). Without a window
-/// (before it opens, after it closed, in a test) the thread that posts is
-/// the window's thread for that job: it runs at once.
-#[derive(Default)]
-pub struct UiQueue {
-    jobs: Mutex<VecDeque<Job>>,
-    wake: RwLock<Option<Wake>>,
-}
-
-impl core::fmt::Debug for UiQueue {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("UiQueue")
-            .field("waiting", &lock(&self.jobs).len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl UiQueue {
-    /// Queues a job. At most [`MAX_UI_JOBS`] wait; one more is dropped.
-    pub fn post(&self, job: impl FnOnce() + Send + 'static) {
-        // Held until the job waits, so that a window that goes meanwhile
-        // runs it on its way out.
-        let attached = self.wake.read().unwrap_or_else(PoisonError::into_inner);
-        let Some(wake) = attached.clone() else {
-            drop(attached);
-            // Not through the queue: another thread that runs it would take
-            // the job, and what this one posts from inside a turn would
-            // overtake the turn.
-            return job();
-        };
-        {
-            let mut jobs = lock(&self.jobs);
-            if jobs.len() >= MAX_UI_JOBS {
-                tracing::warn!("the window's thread is not taking jobs: one was dropped");
-                return;
-            }
-            jobs.push_back(Box::new(job));
-        }
-        drop(attached);
-        wake();
-    }
-
-    /// Runs every job that waits. The window's thread calls it when it was
-    /// woken.
-    pub fn run(&self) {
-        loop {
-            // The lock is not held while a job runs: a job may post.
-            let Some(job) = lock(&self.jobs).pop_front() else {
-                return;
-            };
-            job();
-        }
-    }
-
-    /// A window is open: `wake` makes its thread call [`UiQueue::run`].
-    pub fn attach(&self, wake: Wake) {
-        *self.wake.write().unwrap_or_else(PoisonError::into_inner) = Some(wake);
-    }
-
-    /// The window is gone: jobs run where they are posted again.
-    pub fn detach(&self) {
-        *self.wake.write().unwrap_or_else(PoisonError::into_inner) = None;
-        self.run();
-    }
-}
-
 /// The shortcuts as the shell holds them.
 struct Shortcuts {
     settings: HotkeySettings,
     input_mode: InputMode,
     release_delay: Duration,
-}
-
-/// The place of the window, as the window last reported it.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Place {
-    position: Option<(i32, i32)>,
-    size: Option<(u32, u32)>,
 }
 
 struct Inner {
@@ -269,7 +190,7 @@ struct Inner {
     /// The live core, until the shell stops.
     core: Mutex<Option<Arc<LiveCore>>>,
     model: OnceLock<ShellModel>,
-    ui: UiQueue,
+    ui: Arc<UiQueue>,
     shortcuts: Mutex<Shortcuts>,
     /// The thread that reads the keys; `None` without shortcuts.
     hotkeys: Mutex<Option<HotkeyService>>,
@@ -291,10 +212,7 @@ struct Inner {
     push_muted: AtomicBool,
     /// Where the window was when the client last ran.
     stored_place: Option<WindowState>,
-    place: Mutex<Place>,
-    /// The window fills its screen for a stream, or is on its way there or
-    /// back: where it is and how large is the screen's, not its own place.
-    full_screen: AtomicBool,
+    place: Arc<WindowPlace>,
     stopping: AtomicBool,
     /// The window closed: the client is ending.
     window_gone: AtomicBool,
@@ -398,6 +316,9 @@ impl Inner {
             }
             Command::AllowHotkeysEverywhere => self.ask_for_keys(true),
             Command::SetAppSwitch(AppSwitch::StartWithSystem, on) => self.set_autostart(*on),
+            Command::SetAppSwitch(AppSwitch::CrashReports, on) => {
+                crash_reports::switch(&self.runtime, *on);
+            }
             Command::CheckForUpdates => {
                 if let Some(updater) = self.updater.get() {
                     updater.check_now();
@@ -727,24 +648,10 @@ impl Inner {
 
     /// The stream on show is to fill the screen, or to go back into the
     /// window. Called inside a turn of the window's core, from whichever
-    /// thread ran it: the window is told by a job of its own thread.
-    ///
-    /// While the window fills the screen, where it is and how large is not
-    /// its place: what it reports then is not kept
-    /// ([`Shell::window_moved`], [`Shell::window_resized`]). On the way
-    /// back the reports count again once the window was told, so the first
-    /// one kept is of the place the system put it back to.
-    fn set_full_screen(self: &Arc<Self>, on: bool) {
-        if on {
-            self.full_screen.store(true, Ordering::Release);
-        }
-        let inner = Arc::clone(self);
-        self.ui.post(move || {
-            inner.window.set_full_screen(on);
-            if !on {
-                inner.full_screen.store(false, Ordering::Release);
-            }
-        });
+    /// thread ran it: the window is told by a job of its own thread. What
+    /// it reports of itself meanwhile is not its place ([`WindowPlace`]).
+    fn set_full_screen(&self, on: bool) {
+        self.place.set_full_screen(&self.window, &self.ui, on);
     }
 
     // ----- Links -----
@@ -972,6 +879,8 @@ impl Shell {
                 .map_err(|_| StartError::ShuttingDown)?
         };
         let (store, settings, stored_place) = opened?;
+        // Before the engine: its libraries are what crashes most often.
+        crash_reports::start(&setup.data, settings.app.crash_reports);
 
         let platform: Arc<dyn PlatformServices> = Arc::new(DesktopPlatform::new(
             keystore,
@@ -997,6 +906,7 @@ impl Shell {
             notifier,
             cues,
             files,
+            browser,
             wakefulness,
             time_zone,
             window,
@@ -1021,7 +931,7 @@ impl Shell {
             audio,
             core: Mutex::new(None),
             model: OnceLock::new(),
-            ui: UiQueue::default(),
+            ui: Arc::default(),
             shortcuts: Mutex::new(Shortcuts {
                 settings: settings.hotkeys.clone(),
                 input_mode: settings.voice.input_mode,
@@ -1037,13 +947,7 @@ impl Shell {
             showing_hotkeys: AtomicBool::new(false),
             push_muted: AtomicBool::new(false),
             stored_place,
-            // What the window reports replaces this bit by bit: a window
-            // that only moved keeps the size it had.
-            place: Mutex::new(Place {
-                position: stored_place.and_then(|place| place.position),
-                size: stored_place.map(|place| (place.width, place.height)),
-            }),
-            full_screen: AtomicBool::new(false),
+            place: Arc::new(WindowPlace::new(stored_place)),
             stopping: AtomicBool::new(false),
             window_gone: AtomicBool::new(false),
             updater: OnceLock::new(),
@@ -1062,14 +966,8 @@ impl Shell {
             // Its dialogs belong to the main window.
             authenticator,
             notifies: true,
-            clipboard: Some({
-                let clipboard = Arc::clone(&inner.clipboard);
-                Arc::new(move |text: &str| {
-                    if let Err(error) = clipboard.set_text(text) {
-                        tracing::warn!(%error, "the clipboard did not take a text");
-                    }
-                })
-            }),
+            clipboard: Some(outside::copies(Arc::clone(&inner.clipboard))),
+            open_link: Some(outside::opens(browser)),
             observe: Some({
                 // Weak: the live core holds this closure, and the shell
                 // holds the live core.
@@ -1235,20 +1133,14 @@ impl Shell {
             .filter(|(x, y)| self.inner.window.on_screen(*x, *y))
     }
 
-    /// The window moved. Not kept while it fills the screen for a stream:
-    /// that is the screen's corner, not the window's place.
+    /// The window moved ([`WindowPlace::moved`]).
     pub fn window_moved(&self, x: i32, y: i32) {
-        if !self.inner.full_screen.load(Ordering::Acquire) {
-            lock(&self.inner.place).position = Some((x, y));
-        }
+        self.inner.place.moved(x, y);
     }
 
-    /// The window changed its size. Not kept while it fills the screen
-    /// for a stream.
+    /// The window changed its size ([`WindowPlace::resized`]).
     pub fn window_resized(&self, width: u32, height: u32) {
-        if !self.inner.full_screen.load(Ordering::Acquire) {
-            lock(&self.inner.place).size = Some((width, height));
-        }
+        self.inner.place.resized(width, height);
     }
 
     /// The window's event loop runs: `wake` makes its thread call
@@ -1330,7 +1222,7 @@ impl Shell {
     pub async fn stop(&self) {
         let inner = &self.inner;
         // The place of the window, while the core still takes work.
-        let place = *lock(&inner.place);
+        let place = inner.place.to_store();
         let core = inner.core();
         if inner.stopping.swap(true, Ordering::AcqRel) {
             return;
@@ -1354,22 +1246,15 @@ impl Shell {
             attention.abort();
             let _ = attention.await;
         }
-        if let (Some(core), Some((x, y)), Some((width, height))) =
-            (&core, place.position, place.size)
+        if let (Some(core), Some(state)) = (&core, place)
+            && state.is_valid()
+            && inner.stored_place != Some(state)
         {
-            let state = WindowState {
-                position: Some((x, y)),
-                width,
-                height,
-                maximised: false,
-            };
-            if state.is_valid() && inner.stored_place != Some(state) {
-                let saved = core
-                    .with_store(move |store| store.set_window_state(Window::Main, &state))
-                    .await;
-                if let Some(Err(error)) = saved {
-                    tracing::warn!(%error, "the place of the window could not be saved");
-                }
+            let saved = core
+                .with_store(move |store| store.set_window_state(Window::Main, &state))
+                .await;
+            if let Some(Err(error)) = saved {
+                tracing::warn!(%error, "the place of the window could not be saved");
             }
         }
         drop(core);
@@ -1397,51 +1282,5 @@ impl Shell {
         }
         inner.cues.stop();
         tracing::info!("the client stopped");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::mpsc;
-    use std::thread;
-
-    use super::*;
-
-    #[test]
-    fn without_a_window_a_job_runs_on_the_thread_that_posts_it() {
-        let queue = Arc::new(UiQueue::default());
-        let (started, has_started) = mpsc::channel();
-        let (go_on, may_go_on) = mpsc::channel::<()>();
-        // One thread is in the middle of a job,
-        let busy = {
-            let queue = Arc::clone(&queue);
-            thread::spawn(move || {
-                queue.post(move || {
-                    started.send(()).unwrap();
-                    may_go_on.recv().unwrap();
-                });
-            })
-        };
-        has_started.recv().unwrap();
-        // and what another posts is done when `post` returns, by itself.
-        let (say, said) = mpsc::channel();
-        queue.post(move || say.send(thread::current().id()).unwrap());
-        assert_eq!(said.try_recv(), Ok(thread::current().id()));
-        go_on.send(()).unwrap();
-        busy.join().unwrap();
-    }
-
-    #[test]
-    fn a_window_that_goes_runs_what_waits() {
-        let queue = UiQueue::default();
-        let woken = Arc::new(Mutex::new(0));
-        let wake = Arc::clone(&woken);
-        queue.attach(Arc::new(move || *lock(&wake) += 1));
-        let (say, said) = mpsc::channel();
-        queue.post(move || say.send(()).unwrap());
-        assert!(said.try_recv().is_err());
-        assert_eq!(*lock(&woken), 1);
-        queue.detach();
-        assert!(said.try_recv().is_ok());
     }
 }

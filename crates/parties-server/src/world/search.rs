@@ -190,8 +190,10 @@ impl World {
         let viewer = Some(auth.user());
         let messages =
             self.read(|storage| storage.messages_in(&found.messages, &channels, viewer))?;
+        let messages = self.messages_for(auth.session(), &messages);
         Ok(Payload::SearchMessages(v2::SearchPage {
-            messages: self.messages_for(auth.session(), &messages),
+            former_members: self.former_in_messages(&messages),
+            messages,
             reached_end: found.reached_end,
         }))
     }

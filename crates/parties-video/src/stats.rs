@@ -8,6 +8,7 @@ use parties_media::{VideoReceiveStats, VideoSendStats};
 
 use crate::delivery::{DeliveryStats, moving_rate};
 use crate::freeze::FreezeLog;
+use crate::handover::HandoverStats;
 
 /// Why the send pipeline dropped a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,8 +28,9 @@ pub enum SendDrop {
     Convert,
     /// The encoder failed on it.
     EncodeFailed,
-    /// The encoder took it and gave nothing back (its rate control skipped
-    /// it).
+    /// The encoder took it and gave nothing back: its rate control skipped
+    /// it, or it is still inside. One that comes out late is no longer
+    /// counted.
     EncoderSkipped,
     /// The encoded frame is longer than a frame stream may be.
     TooLarge,
@@ -37,8 +39,8 @@ pub enum SendDrop {
     /// The server refused it for a limit of the publisher's roles
     /// (reported when the transport says so).
     Refused,
-    /// Skipped before the encoder while the pipeline holds after such a
-    /// refusal ([`crate::refusal`]).
+    /// Skipped before the encoder, or come out of it late, while the
+    /// pipeline holds after such a refusal ([`crate::refusal`]).
     LimitHold,
 }
 
@@ -83,6 +85,11 @@ impl SendDrops {
     /// Counts `count` more.
     pub const fn add_n(&mut self, reason: SendDrop, count: u64) {
         self.0[reason.index()] = self.0[reason.index()].saturating_add(count);
+    }
+
+    /// Counts one less: the frame was not dropped after all.
+    pub const fn take_back(&mut self, reason: SendDrop) {
+        self.0[reason.index()] = self.0[reason.index()].saturating_sub(1);
     }
 
     /// All reasons together.
@@ -313,6 +320,12 @@ pub struct SendStats {
     pub encode_mean_us: i64,
     /// The longest encode of the last window, in microseconds.
     pub encode_max_us: i64,
+    /// How long the frames took from their capture to the transport, less
+    /// what they waited for the source ([`crate::handover`]). With the drops this says what holds a share:
+    /// long times and [`SendDrop::Superseded`] are a computer that is too
+    /// busy for it, [`SendDrop::Admission`] is the connection,
+    /// [`SendDrop::Refused`] and [`SendDrop::LimitHold`] the server.
+    pub handover: HandoverStats,
     /// The send controller's own view: adapted bitrate, outstanding bytes,
     /// round-trip time, queueing delay, goodput, loss.
     pub controller: VideoSendStats,

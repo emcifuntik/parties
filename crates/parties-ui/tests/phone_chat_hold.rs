@@ -5,10 +5,10 @@
 mod common;
 
 use common::{
-    chat::{
+    phone::Phone,
+    phone_chat::{
         holds_still, image, in_view, items, join, message, messages, open, over_the_end, painted,
     },
-    phone::Phone,
 };
 use lurq::app::events::ScrollPhase;
 use parties_ui::model::{ChatItem, MessageId, ShellState};

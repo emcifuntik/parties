@@ -105,6 +105,7 @@ impl SessionTask {
                 payload:
                     Some(Payload::SendMessage(v2::MessageResult {
                         message: Some(message),
+                        ..
                     })),
                 ..
             }) => Ok(message),

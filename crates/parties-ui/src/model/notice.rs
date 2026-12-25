@@ -54,6 +54,8 @@ pub enum ToastKind {
     Done,
     /// Something a member did: "Nadia joined with your join code".
     Member(Avatar),
+    /// Somebody took the user to another room: "You were moved to Lobby."
+    Moved,
     /// Something failed: "Could not reach night.example.org".
     Failed,
 }

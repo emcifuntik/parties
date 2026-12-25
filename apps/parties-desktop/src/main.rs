@@ -385,6 +385,7 @@ fn run(options: Options) -> Result<(), String> {
         // A stream that is popped out gets a window of its own, which
         // keeps the proportions of the stream.
         hold_shape: os::hold_shape(),
+        change_full_screen: os::change_full_screen(),
         #[cfg(feature = "mcp")]
         mcp,
         ..StartOptions::default()

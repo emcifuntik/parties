@@ -11,6 +11,10 @@ use parties_core::{
 use parties_perm::Permissions;
 use parties_proto::v2::{self, ChannelKind, TrackKind, overwrite::Target};
 
+mod actions;
+mod moves;
+mod names;
+
 use super::super::testing::{
     EVERYONE, GENERAL, JONAS, LOBBY, ME, MY_SESSION, NOW, channel, data, member, one_party,
     party_data, role, sources, stream, streams, table, voice_state,
@@ -18,9 +22,9 @@ use super::super::testing::{
 use super::super::view::ViewState;
 use super::*;
 use crate::model::{
-    Access, AdminChannel, AuditActor, AuditCategory, AuditPart, CenterView, CodeStatus,
-    CodecChoice, MemberActions, MemberFilter, OverrideState, PartySettingsPage, RoleColor, RoleId,
-    RoleKind, RoomActivity, RoomId, SettingsPage, StreamSource, ToastKind, UserId,
+    Access, AdminChannel, AppSwitch, CenterView, CodeStatus, CodecChoice, MemberActions,
+    MemberFilter, OverrideState, PartySettingsPage, RoleColor, RoleId, RoleKind, RoomActivity,
+    RoomId, SettingsPage, StreamSource, ToastKind, UserId,
 };
 
 /// The window on the party with the id 1.
@@ -1175,65 +1179,6 @@ fn join_codes_and_bans_are_known_by_handles() {
 }
 
 #[test]
-fn an_audit_entry_reads_as_a_sentence() {
-    let sources = with_roles();
-    let mut view = on_party();
-    let pages = view.admin.pages.entry(1).or_default();
-    pages.audit = vec![
-        v2::AuditEntry {
-            id: 900,
-            actor_id: JONAS,
-            action: v2::AuditAction::MemberKicked as i32,
-            target: Some(v2::AuditTarget {
-                kind: v2::AuditTargetKind::Member as i32,
-                id: 55,
-                name: "Maks".to_owned(),
-            }),
-            reason: "spam".to_owned(),
-            ..v2::AuditEntry::default()
-        },
-        v2::AuditEntry {
-            id: 800,
-            actor_id: 0,
-            action: v2::AuditAction::MemberTimeoutEnded as i32,
-            ..v2::AuditEntry::default()
-        },
-        v2::AuditEntry {
-            id: 700,
-            actor_id: 4040,
-            action: 9999,
-            ..v2::AuditEntry::default()
-        },
-    ];
-    pages.audit_has_older = true;
-
-    let audit = project(&sources, &view, NOW).party_admin.audit;
-    assert!(audit.has_older);
-    assert_eq!(audit.entries[0].actor.name(), "Jonas");
-    assert_eq!(
-        audit.entries[0].action,
-        [
-            AuditPart::Text("kicked Maks".to_owned()),
-            AuditPart::Text(": spam".to_owned())
-        ]
-    );
-    assert_eq!(audit.entries[0].category, AuditCategory::Members);
-    assert_eq!(audit.entries[1].actor, AuditActor::Server);
-    assert_eq!(
-        audit.entries[1].action,
-        [AuditPart::Text("ended the timeout of a member".to_owned())]
-    );
-    // An action and an actor this version does not know still read.
-    assert_eq!(audit.entries[2].actor.name(), "A former member");
-    assert_eq!(
-        audit.entries[2].action,
-        [AuditPart::Text(
-            "did something this version does not know".to_owned()
-        )]
-    );
-}
-
-#[test]
 fn the_channels_page_lists_everyone_first_and_checks_the_users_permission() {
     let mut sources = with_roles();
     let party = data(&mut sources);
@@ -1337,8 +1282,6 @@ fn overview_counts_what_the_session_mirrors() {
     Arc::make_mut(&mut party.settings).default_channel_id = GENERAL;
     Arc::make_mut(&mut party.settings).max_unused_join_codes_per_member = 5;
     let mut view = on_party();
-    view.admin.name = "Night Shift".to_owned();
-    view.admin.description = "Late hours".to_owned();
 
     let admin = project(&sources, &view, NOW).party_admin;
     assert_eq!(admin.name, "Night Shift");
@@ -1699,66 +1642,6 @@ fn a_device_field_names_the_device_or_the_systems_default() {
     assert_eq!(sensitivity_db(1.0), 0);
     assert_eq!(volume_percent(1.0), 100);
     assert_eq!(volume_percent(1.4), 140);
-}
-
-#[test]
-fn moderation_is_offered_only_below_the_users_rank_and_only_what_they_may() {
-    let mut sources = one_party();
-    let party = data(&mut sources);
-    party.roles = table(
-        vec![
-            role(EVERYONE, "everyone", 0, Permissions::EMPTY),
-            role(101, "Moderator", 2, Permissions::EMPTY),
-            role(102, "Regular", 1, Permissions::EMPTY),
-        ],
-        |role| role.id,
-    );
-    // Mila is a moderator; Jonas holds `roles`.
-    let members = |roles: Vec<u64>| {
-        let mut mila = member(ME, "Mila");
-        mila.role_ids = vec![101];
-        let mut jonas = member(JONAS, "Jonas");
-        jonas.role_ids = roles;
-        table(vec![mila, jonas], |member| member.user_id)
-    };
-    party.members = members(vec![102]);
-    // A moderator who may kick and mute, but not ban.
-    party.server_permissions = Permissions::KICK_MEMBERS | Permissions::MUTE_MEMBERS;
-    let mut view = on_party();
-    view.profile_card = Some(JONAS);
-    let actions = |sources: &Sources, view: &ViewState| {
-        project(sources, view, NOW).profile_card.unwrap().actions
-    };
-    assert_eq!(
-        actions(&sources, &view),
-        MemberActions {
-            mute: true,
-            kick: true,
-            ..MemberActions::default()
-        },
-        "no Ban without the permission"
-    );
-    // The same rows on the Members page.
-    let rows = project(&sources, &view, NOW).party_admin.members.rows;
-    let row = rows.iter().find(|row| row.user == UserId(JONAS)).unwrap();
-    assert_eq!(row.actions, actions(&sources, &view));
-
-    // The same rank: nothing.
-    data(&mut sources).members = members(vec![101]);
-    assert_eq!(actions(&sources, &view), MemberActions::default());
-    // The owner: nothing, whatever the ranks.
-    let party = data(&mut sources);
-    party.members = members(Vec::new());
-    party.owner_id = JONAS;
-    assert_eq!(actions(&sources, &view), MemberActions::default());
-    // An administrator is bound by the rank too.
-    let party = data(&mut sources);
-    party.owner_id = 0;
-    party.server_permissions = Permissions::ADMINISTRATOR;
-    party.members = members(vec![101]);
-    assert_eq!(actions(&sources, &view), MemberActions::default());
-    data(&mut sources).members = members(vec![102]);
-    assert_eq!(actions(&sources, &view), MemberActions::ALL);
 }
 
 #[test]

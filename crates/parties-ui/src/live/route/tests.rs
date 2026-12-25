@@ -17,11 +17,15 @@ use super::super::testing::{
 use super::*;
 use crate::commands::AdminCommand;
 use crate::model::{
-    AuditFilter, CodeFilter, HotkeyAction, KeyChord, KeyName, ListField, MemberFilter, NicknameOf,
-    OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind, StreamSource,
-    ToastKind, TrustKind, UserId,
+    AppSwitch, AuditFilter, CodeFilter, HotkeyAction, KeyChord, KeyName, ListField, MemberFilter,
+    NicknameOf, OverrideState, PickPurpose, Picture, RoleColor, RoleId, SettingsPage, ShareKind,
+    StreamSource, ToastKind, TrustKind, UserId,
 };
 use crate::theme::LightId;
+
+mod profile;
+mod removal;
+mod voice;
 
 /// The window on the party with the id 1.
 fn on_party() -> ViewState {
@@ -789,45 +793,6 @@ fn every_card_of_home_can_be_removed_from_this_device_alone() {
 }
 
 #[test]
-fn kicking_and_banning_ask_first_and_never_about_oneself() {
-    let sources = one_party();
-    let mut view = on_party();
-    view.admin.member_menu = Some(JONAS);
-    view.profile_card = Some(JONAS);
-
-    admin(&mut view, &sources, AdminCommand::KickMember(UserId(JONAS)));
-    assert_eq!(view.admin.member_menu, None);
-    assert_eq!(
-        view.profile_card, None,
-        "the question takes the place of the card"
-    );
-    match &view.prompt {
-        Some(Prompt::Confirm(confirm)) => {
-            assert_eq!(confirm.title, "Kick Jonas?");
-            assert_eq!(confirm.action, ConfirmAction::Kick(UserId(JONAS)));
-        }
-        other => panic!("a question was expected, not {other:?}"),
-    }
-    let effects = go(&mut view, &sources, Command::AcceptPrompt);
-    let ask = request(&effects);
-    assert_eq!(
-        ask.request,
-        PartyRequest::KickMember(v2::KickMember { user_id: JONAS })
-    );
-    assert_eq!(ask.failed, "Could not kick Jonas.");
-
-    admin(&mut view, &sources, AdminCommand::BanMember(UserId(JONAS)));
-    let effects = go(&mut view, &sources, Command::AcceptPrompt);
-    let ask = request(&effects);
-    assert!(matches!(&ask.request, PartyRequest::BanMember(ban) if ban.user_id == JONAS));
-    assert_eq!(ask.then, Then::Refetch(PageKind::Bans));
-
-    admin(&mut view, &sources, AdminCommand::KickMember(UserId(ME)));
-    admin(&mut view, &sources, AdminCommand::BanMember(UserId(ME)));
-    assert_eq!(view.prompt, None);
-}
-
-#[test]
 fn the_party_menu_shows_a_new_join_code_once_it_exists() {
     let sources = with_roles();
     let mut view = on_party();
@@ -1317,8 +1282,9 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
     );
     assert_eq!(view.party_settings, Some(PartySettingsPage::Overview));
     assert_eq!(view.open_menu, None);
+    let shown = project(&sources, &view, NOW).party_admin;
     assert_eq!(
-        (view.admin.name.as_str(), view.admin.description.as_str()),
+        (&*shown.name, &*shown.description),
         ("Night Shift", "Late hours")
     );
     assert_eq!(view.admin.channel_name, "Lobby");
@@ -1330,7 +1296,7 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
     assert_eq!(ask.then, Then::KeepStats);
 
     // What the user typed stays when they turn the page.
-    view.admin.name = "Night Shift 2".to_owned();
+    view.admin.profile.name = Some("Night Shift 2".to_owned());
     let fetch = |page| Effect::Fetch {
         session: SessionKey(1),
         party: 1,
@@ -1344,7 +1310,7 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
         ),
         [fetch(Page::JoinCodes)]
     );
-    assert_eq!(view.admin.name, "Night Shift 2");
+    assert_eq!(view.admin.profile.name.as_deref(), Some("Night Shift 2"));
     assert_eq!(
         go(
             &mut view,
@@ -1373,37 +1339,6 @@ fn opening_the_party_settings_fills_the_fields_and_loads_the_page() {
     );
     go(&mut view, &sources, Command::ClosePartySettings);
     assert_eq!(view.party_settings, None);
-}
-
-#[test]
-fn the_party_profile_sends_only_what_changed() {
-    let sources = with_roles();
-    let mut view = on_party();
-    go(
-        &mut view,
-        &sources,
-        Command::ShowPartySettings(PartySettingsPage::Overview),
-    );
-
-    assert!(admin(&mut view, &sources, AdminCommand::CommitPartyProfile).is_empty());
-    // A party keeps its name when the field is emptied.
-    view.admin.name = "  ".to_owned();
-    assert!(admin(&mut view, &sources, AdminCommand::CommitPartyProfile).is_empty());
-    assert_eq!(view.admin.name, "Night Shift");
-
-    // The bound is the protocol's: what the party takes is what is sent.
-    let longest = parties_proto::limits::MAX_DESCRIPTION_CHARS;
-    view.admin.description = "x".repeat(longest + 60);
-    let effects = admin(&mut view, &sources, AdminCommand::CommitPartyProfile);
-    match &request(&effects).request {
-        PartyRequest::UpdateServerSettings(update) => {
-            assert_eq!(update.base_revision, 3);
-            assert_eq!(update.name, None);
-            assert_eq!(update.description.as_ref().map(String::len), Some(longest));
-        }
-        other => panic!("an update of the settings was expected, not {other:?}"),
-    }
-    assert_eq!(view.admin.description.len(), longest);
 }
 
 #[test]
@@ -1604,26 +1539,6 @@ fn the_filters_of_the_members_page_are_the_windows() {
     admin(
         &mut view,
         &sources,
-        AdminCommand::ToggleMemberMenu(UserId(JONAS)),
-    );
-    let effects = admin(
-        &mut view,
-        &sources,
-        AdminCommand::SetServerMute(UserId(JONAS), true),
-    );
-    assert_eq!(view.admin.member_menu, None);
-    let ask = request(&effects);
-    assert_eq!(
-        ask.request,
-        PartyRequest::ServerMute(v2::ServerMute {
-            user_id: JONAS,
-            muted: true
-        })
-    );
-    assert_eq!(ask.failed, "Could not mute Jonas.");
-    admin(
-        &mut view,
-        &sources,
         AdminCommand::SetCodeFilter(CodeFilter::Mine),
     );
     admin(
@@ -1737,17 +1652,15 @@ fn a_join_code_is_revoked_by_the_identifier_its_handle_stands_for() {
             party: 1,
             kind: PageKind::JoinCodes,
             result: Ok(Rows::JoinCodes(v2::JoinCodePage {
-                join_codes: vec![
-                    v2::JoinCode {
-                        id: 5,
+                join_codes: [5, big]
+                    .into_iter()
+                    .map(|id| v2::JoinCode {
+                        id,
                         ..v2::JoinCode::default()
-                    },
-                    v2::JoinCode {
-                        id: big,
-                        ..v2::JoinCode::default()
-                    },
-                ],
+                    })
+                    .collect(),
                 reached_end: true,
+                former_members: Vec::new(),
             })),
         },
         NOW,
@@ -1849,6 +1762,7 @@ fn the_audit_log_grows_towards_the_past() {
             page: v2::AuditPage {
                 entries: ids.iter().map(|id| entry(*id)).collect(),
                 reached_end,
+                former_members: Vec::new(),
             },
         }),
     };
@@ -1914,6 +1828,7 @@ fn a_ban_is_lifted_by_its_identifier() {
                     ..v2::Ban::default()
                 }],
                 reached_end: true,
+                former_members: Vec::new(),
             })),
         },
         NOW,

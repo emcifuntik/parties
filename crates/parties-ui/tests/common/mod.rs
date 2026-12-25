@@ -13,12 +13,15 @@ pub mod at_rest;
 pub mod audit;
 pub mod chat;
 pub mod entrance;
+pub mod links;
 pub mod looks;
 pub mod own;
 pub mod people;
 pub mod phone;
+pub mod phone_chat;
 pub mod room;
 pub mod screens;
+pub mod strip;
 pub mod viewer;
 pub mod voice;
 
@@ -217,6 +220,17 @@ impl Harness {
     /// A left click in the middle of the element, through hit testing.
     pub fn click(&mut self, id: &str) {
         self.press(id, 0.5, MouseButton::Left);
+    }
+
+    /// A left click on nothing: the gap between the left panel of a party
+    /// and the middle one.
+    pub fn click_between_panels(&mut self) {
+        let (x, y, width, height) = self.bounds("left-panel");
+        let (x, y) = (x + width + 2.0, y + height - 20.0);
+        self.tree.mouse_move(x, y);
+        self.tree.mouse_down(x, y, MouseButton::Left);
+        self.tree.mouse_up(x, y, MouseButton::Left);
+        self.pass();
     }
 
     /// The same with the right button.

@@ -10,6 +10,7 @@ use parties_encdec::bitstream::{annexb, obu};
 use parties_encdec::{Backend, Codec, DecoderConfig, EncodedFrame, HardwareDecode, VideoDecoder};
 use parties_proto::bytes::Bytes;
 use parties_proto::limits::MAX_VIDEO_FRAME_STREAM_LEN;
+use parties_proto::links::{self as addresses, is_link};
 use parties_shell::file_names::suggested_file_name;
 use parties_shell::links;
 use parties_store::fuzzing::secret_entry;
@@ -129,6 +130,22 @@ pub const TARGETS: &[Target] = &[
         max_len: 1200,
         inputs: 40_000,
         words: &[b"CON", b"com1.txt", b"..", b"\\", b":", b". ", b"nul "],
+    },
+    Target {
+        name: "message_links",
+        run: message_links,
+        shape: Shape::Text,
+        max_len: 4096,
+        inputs: 40_000,
+        words: &[
+            b"http://",
+            b"https://",
+            b"://",
+            b"[::1]",
+            b"@",
+            b")",
+            b"\xe2\x80\xae",
+        ],
     },
 ];
 
@@ -368,4 +385,26 @@ fn download_name(data: &[u8]) -> Reached {
         "the name of a device"
     );
     Reached::at((name == input, name == "download", name.len().min(3)))
+}
+
+/// The addresses of a message a click opens.
+fn message_links(data: &[u8]) -> Reached {
+    let Ok(input) = core::str::from_utf8(data) else {
+        return Reached::at("not text");
+    };
+    let found = bounded(32 * addresses::MAX_LINKS, || addresses::links(input));
+    assert!(found.len() <= addresses::MAX_LINKS);
+    let mut past = 0;
+    for range in &found {
+        assert!(range.start >= past && range.end > range.start);
+        past = range.end;
+        let address = &input[range.clone()];
+        // What the text shows as an address is what the check before the
+        // opening takes.
+        assert!(is_link(address), "{address:?}");
+        let scheme = address.to_ascii_lowercase();
+        assert!(scheme.starts_with("http://") || scheme.starts_with("https://"));
+        assert!(!address.contains(|c: char| c.is_whitespace() || c.is_control()));
+    }
+    Reached::at((found.len().min(4), past == input.len(), is_link(input)))
 }

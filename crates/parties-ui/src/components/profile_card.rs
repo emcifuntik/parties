@@ -3,23 +3,21 @@
 //!
 //! It opens from every place a member is drawn and stands beside it, in a
 //! layer of the shell ([`super::card_place`]). A press outside it, of
-//! either button, closes it and does nothing else, as with a menu. It is
-//! not a lurq popup: a picture inside a popup was not drawn when this was
-//! built (lurq 0.61).
+//! either button, closes it and does what it is on as well, as with a menu:
+//! the layer takes no presses but those on the card, and the root of the
+//! window closes the card for the others (`view_model::menus`). It is not a
+//! lurq popup: a picture inside a popup was not drawn when this was built
+//! (lurq 0.61).
 //! A card that a key opened takes the keyboard as a dialog does, and gives
 //! it back to the row it was opened from.
 
 use std::sync::{Mutex, PoisonError};
 
 use lurq::{
-    app::{
-        component::Component,
-        ctx::Ctx,
-        events::{MouseButton, MouseEvent},
-    },
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Button, Column, Modal, Rect, Row, Spacer, Stack, Text},
     layout::{Alignment, layout_kind::Justify},
-    node::{Element, padding::Padding},
+    node::{Element, HitTestBehavior, padding::Padding},
 };
 
 use super::{
@@ -28,6 +26,8 @@ use super::{
     control::{Grouped, Named, Said, control, entered_by_keys},
     icon::{Icon, icon},
     icon_button, layer_host,
+    list_popup::ListLayer,
+    move_to_room::move_button,
     music_menu::{SOUND_GAP, TILE_BUTTON, mute_button, volume_slider, volume_value},
     party_settings::{Tall, role_color},
     slider::slider,
@@ -40,7 +40,6 @@ use crate::{
     msg,
     theme::{
         Animated, Enter, Exit, Surface, TextRole, Tokens,
-        metrics::TITLE_BAR_HEIGHT,
         typography::{figures, text},
     },
     view_model::{CardOrigin, ShellModel},
@@ -155,9 +154,9 @@ fn music(content: Tall, tokens: &Tokens, model: &ShellModel, user: UserId) -> Ta
         )
 }
 
-/// What the user may do to `card.user`, and its height: the mute over the
-/// whole width, under it what sends them away, in equal parts. What they
-/// may not do leaves no hole.
+/// What the user may do to `card.user`, and its height: the mute and the way
+/// to another room over the whole width, under them what sends them away, in
+/// equal parts. What they may not do leaves no hole.
 fn moderation(tokens: &Tokens, model: &ShellModel, card: &ProfileCard) -> (Column, f32) {
     let (user, actions, server_muted) = (card.user, card.actions, card.server_muted);
     let mut lines: Vec<Element> = Vec::new();
@@ -178,6 +177,8 @@ fn moderation(tokens: &Tokens, model: &ShellModel, card: &ProfileCard) -> (Colum
         .on_click(model.admin(AdminCommand::SetServerMute(user, !server_muted)));
         lines.push(mute.into());
     }
+    let whole_line = (WIDTH - 2.0 * PADDING, BUTTON);
+    lines.extend(move_button(tokens, model, card, whole_line).map(Element::from));
     let removals = [
         (
             actions.kick,
@@ -274,24 +275,13 @@ impl Component for ProfileCardLayer {
             model.members_panel_open(),
             (WIDTH, height),
         );
-        let outside = model.clone();
+        let inside = model.clone();
         let layer = Stack::new()
             .id("profile-card-layer")
             .absolute(0.0, 0.0, FILL, FILL)
+            .hit_test(HitTestBehavior::ContentOnly)
             .leaving(motion, Exit::Fade)
             .keeps_leaving()
-            .child(
-                Rect::new(FILL, FILL)
-                    .id("profile-card-outside")
-                    .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
-                    .on_click(model.command(Command::CloseMenus))
-                    .on_mouse_down(move |event: MouseEvent| {
-                        if event.button == MouseButton::Right {
-                            outside.pressed(&event);
-                            outside.dispatch(Command::CloseMenus);
-                        }
-                    }),
-            )
             .child(
                 content
                     // The card of another member comes in anew.
@@ -300,15 +290,29 @@ impl Component for ProfileCardLayer {
                     .entering(motion, Enter::MenuBelow)
                     .leaving(motion, Exit::Fade)
                     // A press inside the card is not a press outside it.
+                    .on_mouse_down(move |event: MouseEvent| {
+                        inside.pressed(&event);
+                        inside.note_side_button(&event);
+                        event.stop_propagation();
+                    })
                     .on_click(|event: MouseEvent| event.stop_propagation()),
             );
+        // The list of "Move to another room": the toolkit hangs a popup of
+        // the window only from what is in the window, not in a layer over it.
+        let layer = if model.list_is_of_card() {
+            layer.child(ctx.mount::<ListLayer>(model.clone()))
+        } else {
+            layer
+        };
         layer_host(Some(if by_key {
             Modal::new(layer)
                 .dismiss_on_escape(false)
                 .takes_focus(true)
                 .into()
         } else {
-            entered_by_keys(ctx, move || model.profile_card_user().is_some(), layer).into()
+            // The keys are those of the open list while there is one.
+            let open = move || model.profile_card_user().is_some() && !model.list_shown();
+            entered_by_keys(ctx, open, layer).into()
         }))
     }
 }

@@ -4,9 +4,9 @@
 mod common;
 
 use common::{
-    chat::IMAGES,
     looks::{has_icon, restless, texts},
     phone::{KEYBOARD, Phone, SIZE},
+    phone_chat::IMAGES,
     room::{lose, tap},
     viewer::{
         FIRST, NEXT, PARTS, PREVIOUS, SAVE, ZOOM, at_picture, bring_parts, came, came_bare, comes,

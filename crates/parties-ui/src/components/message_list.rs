@@ -1,20 +1,17 @@
 //! The message list of the chat panel: messages with attachments,
 //! reactions and reply references, system lines and dividers.
 //!
-//! The fixture chat is a handful of rows, so this is a plain scrolling
-//! column that sticks to the bottom. A real channel history wants lurq's
-//! `VirtualizedList`.
+//! A plain scrolling column of every row the engine's window of the chat
+//! holds, a few hundred at most. Where it is scrolled is
+//! [`ChatScroll`]'s.
 
 use std::collections::HashSet;
 
 use lurq::{
     app::events::MouseEvent,
-    components::{Button, Column, Rect, Row, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Rect, Row, Spacer, Stack},
     core::ElementRef,
-    layout::{
-        Alignment,
-        layout_kind::{Justify, ScrollState},
-    },
+    layout::{Alignment, layout_kind::Justify},
     node::padding::Padding,
 };
 
@@ -22,9 +19,11 @@ use super::{
     attachments::{Origin, attached},
     avatar::{AvatarLook, avatar},
     channel_list::{MENU_PADDING, MENU_ROW, MENU_RULE, menu_row},
+    chat_scroll::ChatScroll,
     control::{Grouped, HasMenu, InGrid, Said, control, grid, grid_row, readable},
     icon::{Icon, icon},
     message_facts::{SENDING, is_worded, not_sent},
+    message_text::{link_rows, message_text},
     surface::{FILL, glass, scrollbar, surfaced},
 };
 use crate::{
@@ -37,7 +36,7 @@ use crate::{
     theme::{
         Animated, Enter, TextRole, Tokens,
         tokens::{RADIUS_CHIP, RADIUS_CONTROL},
-        typography::{excerpt, fixed, paragraph, text},
+        typography::{excerpt, fixed, text},
     },
     view_model::ShellModel,
 };
@@ -75,7 +74,7 @@ pub(crate) fn message_list(
     tokens: &Tokens,
     model: &ShellModel,
     chat: &Chat,
-    (scroll, menu, origin): (&ScrollState, &ElementRef, &Origin),
+    (scroll, menu, origin): (&ChatScroll, &ElementRef, &Origin),
     opened_with: &HashSet<MessageId>,
     reacting: Option<MessageId>,
 ) -> Column {
@@ -114,7 +113,7 @@ pub(crate) fn message_list(
                     (line, newest == Some(entry.id)),
                 );
                 line += 1;
-                rows.child(row)
+                rows.child(scroll.row(entry.id, row))
             }
             ChatItem::System(line) => rows.child(system_line(tokens, line)),
             ChatItem::NewMessages => rows.child(new_messages(tokens)),
@@ -128,11 +127,11 @@ pub(crate) fn message_list(
     // longer fit.
     Column::new()
         .width(FILL)
-        .flex(1.0)
+        .height(FILL)
         .child(Spacer::new().flex(1.0))
         .child(
-            ScrollVertical::new(rows)
-                .with_scroll_state(scroll.clone())
+            scroll
+                .area(rows)
                 .scrollbar(scrollbar(tokens))
                 .width(FILL)
                 .flex_shrink(1.0),
@@ -255,14 +254,11 @@ fn message(
     }
     let mut body = Column::new().flex(1.0).spacing(3.0).child(heading);
     let worded = is_worded(entry);
+    let mut linked = false;
     if worded {
-        body = body.child(
-            paragraph(TextRole::Body, tokens.text_body, &entry.text)
-                .id(format!("message-text-{}", entry.id.0))
-                .selectable(true)
-                .selection_color(tokens.accent_line)
-                .width(FILL),
-        );
+        let (said, links) = message_text(tokens, model, entry);
+        body = body.child(said);
+        linked = links;
     }
     for (place, attachment) in entry.attachments.iter().enumerate() {
         let gap = if worded || place > 0 { FILE_GAP } else { 0.0 };
@@ -365,7 +361,11 @@ fn message(
         .key(format!("message-line-{}", entry.id.0))
         .width(FILL)
         .overflow_visible();
-    let line = if place > 0 { grid_row(line) } else { line };
+    let line = if place > 0 || linked {
+        grid_row(line)
+    } else {
+        line
+    };
     line.child(block.child(content.child(row)))
 }
 
@@ -484,6 +484,7 @@ pub(crate) fn message_menu(
             false,
         ));
     let mut height = MENU_PADDING * 2.0 + MENU_ROW * 5.0;
+    rows = link_rows(tokens, model, id, (rows, &mut height));
     if entry.mine {
         rows = rows.child(menu_row(
             tokens,

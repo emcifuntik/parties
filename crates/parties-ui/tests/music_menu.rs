@@ -219,7 +219,7 @@ fn the_tile_of_somebody_elses_music_has_its_volume_and_a_mute() {
 fn the_tile_and_the_card_follow_one_another() {
     let mut shell = Harness::with(room_with(vec![music_of(SARA)]));
     let on_the_tile = "stage-stream-3-volume";
-    shell.click("member-3");
+    shell.right_click("member-3");
     assert_eq!(shell.text("profile-card-music-value"), "100%");
     shell.press("profile-card-music-slider", 0.25, MouseButton::Left);
     shell.click("profile-card-music-mute");
@@ -228,7 +228,7 @@ fn the_tile_and_the_card_follow_one_another() {
     assert_eq!(shell.text(on_the_tile), on_the_card);
     assert!(shell.has_class("stage-stream-3-mute", "on"));
 
-    shell.click("profile-card-outside");
+    shell.click_between_panels();
     shell.press(
         "stage-stream-3-music-volume-slider",
         0.75,
@@ -237,7 +237,7 @@ fn the_tile_and_the_card_follow_one_another() {
     shell.click("stage-stream-3-mute");
     let moved = shell.text(on_the_tile);
     assert_ne!(moved, on_the_card);
-    shell.click("member-3");
+    shell.right_click("member-3");
     assert_eq!(shell.text("profile-card-music-value"), moved);
     assert!(!shell.has_class("profile-card-music-mute", "on"));
 }

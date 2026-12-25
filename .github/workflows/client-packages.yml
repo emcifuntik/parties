@@ -36,6 +36,10 @@ name: Release
 # and what was handed over lies outside the checkout, whose scripts get the
 # secrets. The client is started in no job that signs.
 #
+# One thing the builds get from the secrets: the address crash reports are sent
+# to. It opens nothing but the way in for reports, and anybody finds it in the
+# program. Without it a client is built that sends none.
+#
 # The release key is in the environment `release`, which the job `publish`
 # alone is in: nothing of it is there before a person agreed.
 #
@@ -140,6 +144,7 @@ jobs:
           bash .github/scripts/test-client-release.sh
           bash .github/scripts/test-handover.sh
           bash .github/scripts/test-gather-packages.sh
+          bash .github/scripts/test-upload-symbols.sh
           python3 .github/scripts/test_set_version.py
           python3 .github/scripts/test_github_release.py
           python3 .github/scripts/test_look_again.py
@@ -166,6 +171,7 @@ jobs:
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
       data: ${{ steps.says.outputs.data }}
+      symbols: ${{ steps.symbols.outputs.digest }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -183,6 +189,9 @@ jobs:
           FEED: ${{ vars.PARTIES_UPDATE_FEED }}
           KEY: ${{ vars.PARTIES_UPDATE_KEY }}
           PUBLISHER: ${{ vars.PARTIES_WINDOWS_PUBLISHER }}
+          PARTIES_SENTRY_DSN: ${{ secrets.SENTRY_DSN_WINDOWS }}
+          # The debug information is in a file of its own, parties.pdb.
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
         # The first channel is the one that was asked for.
         run: |
           cargo run --locked -p parties-release -- windows-programs --out programs \
@@ -196,6 +205,21 @@ jobs:
           name: handover-windows-programs-not-signed
           path: programs/
           if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      # For the job `symbols`. In no folder that is packed.
+      - id: symbols
+        continue-on-error: true
+        run: |
+          mkdir symbols
+          cp target/x86_64-pc-windows-msvc/release/parties.pdb symbols/
+          bash .github/scripts/handover.sh digest digest symbols
+      - uses: actions/upload-artifact@v7
+        if: steps.symbols.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: handover-symbols-client-windows
+          path: symbols/
           overwrite: true
           retention-days: 1
 
@@ -343,6 +367,8 @@ jobs:
       x86_64: ${{ steps.digest.outputs.x86_64 }}
       data-arm64: ${{ steps.says.outputs.data-arm64 }}
       data-x86_64: ${{ steps.says.outputs.data-x86_64 }}
+      symbols-arm64: ${{ steps.symbols.outputs.arm64 }}
+      symbols-x86_64: ${{ steps.symbols.outputs.x86_64 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -362,6 +388,11 @@ jobs:
           PARTIES_UPDATE_FEED: ${{ vars.PARTIES_UPDATE_FEED }}
           PARTIES_UPDATE_KEY: ${{ vars.PARTIES_UPDATE_KEY }}
           PARTIES_UPDATE_PUBLISHER: ${{ vars.PARTIES_MAC_PUBLISHER }}
+          PARTIES_SENTRY_DSN: ${{ secrets.SENTRY_DSN_MACOS }}
+          # The debug information goes into parties.dSYM, and out of the client.
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: packed
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
           # The first channel is the one that was asked for.
           export PARTIES_UPDATE_CHANNEL="${CHANNELS%% *}"
@@ -379,6 +410,22 @@ jobs:
           name: handover-macos-client-${{ matrix.arch }}-not-signed
           path: target/release/parties
           if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      # For the job `symbols`: the one file in the bundle that matters.
+      - id: symbols
+        continue-on-error: true
+        run: |
+          mkdir symbols
+          # Cargo's hash is part of the file's name: parties-290d110b63ad9e07.
+          cp target/release/parties.dSYM/Contents/Resources/DWARF/parties-* symbols/parties-${{ matrix.arch }}.debug
+          bash .github/scripts/handover.sh digest ${{ matrix.arch }} symbols
+      - uses: actions/upload-artifact@v7
+        if: steps.symbols.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: handover-symbols-client-macos-${{ matrix.arch }}
+          path: symbols/
           overwrite: true
           retention-days: 1
 
@@ -526,6 +573,51 @@ jobs:
       HOME_CODE_SIGN_TOKEN: ${{ secrets.HOME_CODE_SIGN_TOKEN }}
       HOME_CF_ACCESS_CLIENT_ID: ${{ secrets.HOME_CF_ACCESS_CLIENT_ID }}
       HOME_CF_ACCESS_CLIENT_SECRET: ${{ secrets.HOME_CF_ACCESS_CLIENT_SECRET }}
+      SENTRY_DSN_SERVER: ${{ secrets.SENTRY_DSN_SERVER }}
+
+  # -------------------------------------------------------------------------
+  # The debug files of all of it, for whoever reads the crash reports. No job
+  # waits for this one and no failure of it is one of the release; what is
+  # missing, a secret too, is a warning. It has no outputs: GitHub leaves an
+  # output out that holds the text of a secret, and the name of an organisation
+  # is a text that may be anywhere.
+  # -------------------------------------------------------------------------
+
+  symbols:
+    needs: [version, windows-programs, macos-client, server]
+    if: "!cancelled() && needs.version.outputs.build == 'true'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: handover-symbols-*
+          path: ${{ runner.temp }}/symbols
+      - name: Upload
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT_WINDOWS: ${{ secrets.SENTRY_PROJECT_WINDOWS }}
+          SENTRY_PROJECT_MACOS: ${{ secrets.SENTRY_PROJECT_MACOS }}
+          SENTRY_PROJECT_SERVER: ${{ secrets.SENTRY_PROJECT_SERVER }}
+          # Only to say that one is missing or is no address.
+          SENTRY_DSN_WINDOWS: ${{ secrets.SENTRY_DSN_WINDOWS }}
+          SENTRY_DSN_MACOS: ${{ secrets.SENTRY_DSN_MACOS }}
+          SENTRY_DSN_SERVER: ${{ secrets.SENTRY_DSN_SERVER }}
+          FILES: |
+            client-windows SENTRY_PROJECT_WINDOWS ${{ needs.windows-programs.outputs.symbols }}
+            client-macos-arm64 SENTRY_PROJECT_MACOS ${{ needs.macos-client.outputs.symbols-arm64 }}
+            client-macos-x86_64 SENTRY_PROJECT_MACOS ${{ needs.macos-client.outputs.symbols-x86_64 }}
+            server-linux-x86_64 SENTRY_PROJECT_SERVER ${{ needs.server.outputs.symbols-linux-x86_64 }}
+            server-linux-arm64 SENTRY_PROJECT_SERVER ${{ needs.server.outputs.symbols-linux-arm64 }}
+            server-image-x86_64 SENTRY_PROJECT_SERVER ${{ needs.server.outputs.symbols-image-x86_64 }}
+            server-image-arm64 SENTRY_PROJECT_SERVER ${{ needs.server.outputs.symbols-image-arm64 }}
+            server-windows SENTRY_PROJECT_SERVER ${{ needs.server.outputs.symbols-windows }}
+        run: bash .github/scripts/upload-symbols.sh "$RUNNER_TEMP/symbols"
 
   # -------------------------------------------------------------------------
   # The release, whole: what was built above, or the client fetched from Depot.

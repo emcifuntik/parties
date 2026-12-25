@@ -6,8 +6,8 @@ use parties_ui::{
     commands::AdminCommand,
     fixtures::{self, ATTACHMENT_SCOREBOARD, MESSAGE_SARA, Pictures, ROOM_LATE_NIGHT},
     model::{
-        AdminChannel, AppSwitch, FullPicture, ListField, PartySettingsPage, SettingsPage,
-        ShellState, UserId, VoiceBlockMenu,
+        AdminChannel, AppSwitch, FullPicture, ListField, PartySettingsPage, Pasted, SettingsPage,
+        ShellState, Unseen, UserId, VoiceBlockMenu,
     },
     theme::{
         self,
@@ -16,6 +16,12 @@ use parties_ui::{
 };
 
 use super::tree_for;
+
+/// Ten files, as many as a message takes, with names of every length.
+pub fn ten_files() -> Pasted {
+    let names = (1..=10).map(|n| format!("Match report{}", " 20261223".repeat(n)));
+    Pasted::Files(names.map(Into::into).collect())
+}
 
 /// The sizes a window is audited at, in logical pixels: the smallest, the
 /// ones between, and a maximised window of a 4K monitor at 200 %, 150 %
@@ -118,6 +124,7 @@ pub fn screens() -> Vec<Screen> {
         screen(&format!("updates, {what}"), state)
     };
     let mut all = vec![
+        screen("links in messages", fixtures::glass_links(&none)),
         updates("none"),
         updates("feature"),
         updates("removed"),
@@ -150,6 +157,8 @@ pub fn screens() -> Vec<Screen> {
         screen("stream previews", fixtures::glass_stream_previews(&none)),
         screen("stream", fixtures::glass_stream(&none)),
         screen("stream with a camera", fixtures::glass_stream_camera(&none)),
+        screen("streams in the strip", fixtures::glass_strip(&none, 3, 2)),
+        screen("many in the strip", fixtures::glass_strip(&none, 8, 20)),
         screen("popped out", fixtures::glass_pop_out(&none)),
         screen("share", fixtures::glass_share(&none)),
         screen("camera menu", fixtures::glass_camera_menu(&none)),
@@ -234,6 +243,14 @@ pub fn screens() -> Vec<Screen> {
             viewing(party(), FullPicture::Ready),
             [Command::OpenPictureMenu(ATTACHMENT_SCOREBOARD)],
         ),
+        screen(
+            "new messages further down",
+            fixtures::glass_chat_behind(&none, Unseen::Count(120)),
+        ),
+        screen(
+            "newer messages than the list has",
+            fixtures::glass_chat_behind(&none, Unseen::Unknown),
+        ),
         opened("pinned", party(), [Command::TogglePinned]),
         opened("search", party(), [Command::ToggleSearch]),
         opened(
@@ -245,6 +262,7 @@ pub fn screens() -> Vec<Screen> {
                 Command::AttachFile,
             ],
         ),
+        opened("ten files", party(), [Command::AttachPasted(ten_files())]),
         screen("stream menu", with_menu(room(), VoiceBlockMenu::Stream)),
         screen("presence menu", with_menu(room(), VoiceBlockMenu::Presence)),
         opened(
@@ -318,6 +336,7 @@ pub fn screens() -> Vec<Screen> {
             screen("streams", fixtures::glass_streams(&none)),
             screen("stream", fixtures::glass_stream(&none)),
             screen("stream with a camera", fixtures::glass_stream_camera(&none)),
+            screen("streams in the strip", fixtures::glass_strip(&none, 3, 2)),
             screen("share", fixtures::glass_share(&none)),
             opened("party menu", party(), [Command::TogglePartyMenu]),
             opened(

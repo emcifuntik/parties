@@ -11,13 +11,13 @@ use lurq::{
 use super::{
     avatar::{AvatarLook, avatar},
     card_place::OpensCard,
-    control::{Grouped, Said, control, still},
+    control::{Grouped, Said, still, stop},
     icon::{Icon, icon},
+    member_hold::{GRIP, GripAt, dimmed, grip, holds},
     surface::{FILL, scrollbar, surfaced},
     tokens,
 };
 use crate::{
-    commands::Command,
     model::{FoundGroup, Member, Presence},
     msg,
     theme::{
@@ -34,6 +34,10 @@ use crate::{
 const ROW: f32 = 44.0;
 /// Side of a member's picture.
 const AVATAR: f32 = 28.0;
+/// From the edges of a row to what it holds.
+const INSET: f32 = 8.0;
+/// Between the parts of a row.
+const GAP: f32 = 10.0;
 
 pub(crate) struct MemberList;
 
@@ -159,36 +163,58 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         look.presence(member.presence)
     };
     let hover = tokens.row_hover.fill;
-    let mut row = control(tokens)
+    let held = model.looks_held(member.user);
+    // The left button of a mouse holds a member and does nothing else here:
+    // the row is a stop of the keyboard with the arrow for a pointer, and no
+    // control.
+    let row = holds(
+        stop(tokens),
+        model,
+        (member.user, &member.name, &member.avatar),
+    );
+    let row = if held {
+        row.class("held").background(tokens.control.fill)
+    } else {
+        row.hover_fill(hover)
+    };
+    let words = Column::new()
+        .flex(1.0)
+        .child(text(TextRole::Label, name_color, &member.name))
+        // "Last seen" takes a second line in a language that says it with
+        // more letters.
+        .with_children(
+            if_any(paragraph, TextRole::Caption, status_color, &member.status)
+                .map(|status| status.max_lines(2)),
+        );
+    // The grip has a place of its own, which stays while the row is held, so
+    // that the name does not jump.
+    let can_hold = model.can_hold(member.user);
+    let grip_place = if held || can_hold { GAP + GRIP } else { 0.0 };
+    let contents = Row::new()
+        .flex(1.0)
+        .padding_custom(Padding::new().left(INSET).right(grip_place + INSET))
+        .spacing(GAP)
+        .align_items(Alignment::Center)
+        .child(avatar(tokens, &member.avatar, look))
+        .child(words);
+    let mut row = row
         .expanded(open)
         .id(format!("member-{}", member.user.0))
         .class("member")
         .width(FILL)
         .min_height(ROW)
-        .padding_horizontal(8.0)
-        .spacing(10.0)
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
-        .hover_fill(hover)
-        .on_click(model.command(Command::ToggleProfileCard(member.user)))
-        .opens_card(model, member.user, CardSide::MembersPanel)
-        .child(avatar(tokens, &member.avatar, look))
-        .child(
-            Column::new()
-                .flex(1.0)
-                .child(text(TextRole::Label, name_color, &member.name))
-                // "Last seen" takes a second line in a language that says
-                // it with more letters.
-                .with_children(
-                    if_any(paragraph, TextRole::Caption, status_color, &member.status)
-                        .map(|status| status.max_lines(2)),
-                ),
-        );
+        .toggles_card_without_mouse(model, member.user, CardSide::MembersPanel)
+        .child(dimmed(contents, held));
+    if can_hold && !held {
+        row = row.child(grip(tokens, GripAt::Right(INSET)));
+    }
     if member.speaking {
         row = row.class("speaking");
     }
     // The member whose card is open stays lit.
-    if open {
+    if open && !held {
         row = row.background(hover).class("open");
     }
     row

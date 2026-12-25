@@ -6,7 +6,8 @@ use lurq::{
     app::{
         component::Component,
         ctx::Ctx,
-        events::{KeyboardEvent, MouseEvent},
+        events::{EditCommand, HistoryEvent, KeyboardEvent, MouseButton, MouseEvent},
+        window::WindowHandle,
     },
     components::{
         ChromeBorderPolicy, ChromeTitleBar, Column, ResizeHandlePlacement, ResizeHandlePolicy, Row,
@@ -22,6 +23,7 @@ use super::{
     dialog::DialogLayer,
     home::Home,
     list_popup::ListLayer,
+    member_hold::HeldMember,
     member_list::MemberList,
     notices::Notices,
     onboarding::OnboardingView,
@@ -30,7 +32,7 @@ use super::{
     profile_card::ProfileCardLayer,
     room_stage::RoomStage,
     settings::Settings,
-    stream_view::StreamFullscreen,
+    stream_fullscreen::StreamFullscreen,
     surface::{FILL, glass},
     swapped, swapped_as,
     title_bar::TitleBar,
@@ -83,12 +85,33 @@ impl Component for Shell {
         // dialog. The toolkit gives a key to the handlers from the root
         // down, so this one is asked before any field's.
         let keys = model.clone();
+        let pastes_in = window.clone();
         let (released, moved, press) = (model.clone(), model.clone(), model.clone());
+        let (let_go, left) = (model.clone(), model.clone());
+        let (back, forward) = (model.clone(), model.clone());
         let backdrop = backdrop
-            .on_key_down(move |event: KeyboardEvent| layer_key(&keys, &event))
+            .on_key_down(move |event: KeyboardEvent| {
+                layer_key(&keys, &event);
+                paste_key(&keys, &pastes_in, &event);
+            })
             .on_key_up(move |event: KeyboardEvent| released.follow_features_key(&event, false))
-            .on_mouse_move(move |event: MouseEvent| moved.features_key_under(&event))
-            .on_mouse_down(move |event: MouseEvent| press.pressed(&event));
+            .on_mouse_move(move |event: MouseEvent| {
+                moved.features_key_under(&event);
+                moved.hold_moved((event.x, event.y));
+            })
+            .on_mouse_up(move |event: MouseEvent| {
+                if event.button == MouseButton::Left {
+                    let_go.hold_let_go((event.x, event.y));
+                }
+            })
+            .on_mouse_leave(move || {
+                left.end_hold();
+            })
+            .on_mouse_down(move |event: MouseEvent| press.press_on_view(&event))
+            // The side buttons of the mouse and the keys of the system for
+            // it: the toolkit knows them, and asks here from everywhere.
+            .on_history_back(move |event: HistoryEvent| back.navigates(&event))
+            .on_history_forward(move |event: HistoryEvent| forward.navigates(&event));
         let root = if model.stream_fullscreen() {
             backdrop.child(ctx.mount::<StreamFullscreen>(model.clone()))
         } else {
@@ -120,14 +143,15 @@ impl Component for Shell {
         // the window says or asks.
         let root =
             root.child(ctx.mount_keyed::<DiagnosticsOverlay>("diagnostics-overlay", model.clone()));
-        // It and the four layers that follow stay mounted, and draw nothing
-        // while they have nothing to show: what they showed leaves with its
-        // exit, which a layer that is unmounted with its content could not
-        // play ([`super::layer_host`]). They, and the title bar, are mounted
-        // by a key: the toolkit tells the others apart by the order they are
-        // mounted in, and the view before them mounts now more and now fewer
-        // (the members panel comes and goes). A component whose turn moved
-        // is made anew, and all that comes in with a motion comes in again.
+        // It, the four layers that follow and the last one stay mounted, and
+        // draw nothing while they have nothing to show: what they showed
+        // leaves with its exit, which a layer that is unmounted with its
+        // content could not play ([`super::layer_host`]). They, and the title
+        // bar, are mounted by a key: the toolkit tells the others apart by
+        // the order they are mounted in, and the view before them mounts now
+        // more and now fewer (the members panel comes and goes). A component
+        // whose turn moved is made anew, and all that comes in with a motion
+        // comes in again.
         //
         // The card of a member lies over the view, like a menu.
         let root =
@@ -142,12 +166,14 @@ impl Component for Shell {
         // A dialog lies over everything.
         let root = root.child(ctx.mount_keyed::<DialogLayer>("dialog-host", model.clone()));
         // The list of a field hangs under it; that of a field in a dialog is
-        // the dialog's.
-        if model.list_shown() && !model.dialog_open() {
+        // the dialog's, and that of the card the card's.
+        let root = if model.list_shown() && !model.dialog_open() && !model.list_is_of_card() {
             root.child(ctx.mount_keyed::<ListLayer>("list-host", model.clone()))
         } else {
             root
-        }
+        };
+        // Whoever the pointer holds is over all of it, with the pointer.
+        root.child(ctx.mount_keyed::<HeldMember>("held-member-host", model))
     }
 }
 
@@ -193,6 +219,24 @@ fn layer_key(model: &ShellModel, event: &KeyboardEvent) {
         event.prevent_default();
         event.stop_propagation();
     }
+}
+
+/// The keys that paste, while the chat is in view and no text field has the
+/// keyboard: the composer is given it, and the paste. The toolkit pastes
+/// into what has the keyboard only, so it is asked for the paste by itself:
+/// it runs it once the keyboard is in the composer. The clipboard is read
+/// there, as for a paste into the field.
+fn paste_key(model: &ShellModel, window: &WindowHandle, event: &KeyboardEvent) {
+    if event.default_prevented()
+        || event.text_input_focused
+        || event.edit_command() != Some(EditCommand::Paste)
+        || !model.snapshot().composer_takes_paste()
+    {
+        return;
+    }
+    event.prevent_default();
+    model.focus_composer();
+    window.edit(EditCommand::Paste);
 }
 
 /// The window's own frame around `body`: lurq's chrome supplies the drag

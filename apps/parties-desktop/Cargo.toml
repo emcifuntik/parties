@@ -16,7 +16,8 @@ publish.workspace = true
 # Win32 calls in
 # `src/os/windows/win32.rs`, the only module that allows `unsafe` there (with
 # `win32/webauthn.rs` below it, the calls into the system's passkeys, and
-# `win32/authenticode.rs`, who signed an executable). On macOS it is
+# `win32/authenticode.rs`, who signed an executable; and `win32/full_screen.rs`,
+# the window that fills its monitor). On macOS it is
 # `src/os/macos/native.rs`, with a handful too. So the
 # crate cannot take the workspace table, which forbids it. Its own table
 # denies `unsafe` everywhere else, keeps the rest of the workspace rules, and
@@ -43,6 +44,11 @@ path = "src/main.rs"
 # nothing.
 [[test]]
 name = "stream_window"
+harness = false
+
+# Nor does the toolkit run its window anywhere else.
+[[test]]
+name = "full_screen"
 harness = false
 
 [features]
@@ -97,6 +103,8 @@ parties-transport = { path = "../../crates/parties-transport" }
 # to the feed; and the names, the registry keys and the messages this
 # client shares with its installer.
 parties-update = { path = "../../crates/parties-update", features = ["https"] }
+# Crash reports, in a build with an address to send them to.
+parties-crash = { path = "../../crates/parties-crash" }
 # The runtime the engine and the driver run on (MIT), and the named pipe a
 # second instance hands its link over through.
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
@@ -135,20 +143,21 @@ cap = { version = "0.1", optional = true }
 # hook that keeps it from taking the focus when it opens, its place above
 # the other windows, and (`Win32_UI_Shell`, the subclassing helpers of
 # comctl32) the procedure that keeps its proportions while an edge is
-# dragged; and (`Win32_System_ProcessStatus`) the memory of the process,
+# dragged, and the one that has a window in full screen fill its monitor; and (`Win32_System_ProcessStatus`) the memory of the process,
 # for the diagnostics overlay; and for passkeys and security keys
 # (`src/os/windows/win32/webauthn.rs`) the structures of `webauthn.dll`
 # (`Win32_Networking_WindowsWebServices`) and the two calls that load that
 # library when it is first needed (`Win32_System_LibraryLoader`), so that
 # a system without it still starts the client.
 # The languages of the user, to show the window in one of them:
-# `Win32_Globalization`. The size of an icon in the tray at the scaling of
+# `Win32_Globalization`. An apartment of COM for the call that opens a link:
+# `Win32_System_Com`. The size of an icon in the tray at the scaling of
 # the taskbar: `Win32_UI_HiDpi`.
 # For the updater, `src/os/windows/win32/authenticode.rs`: who signed an
 # executable (`Win32_Security_WinTrust`, with the two features its
 # structures need).
 # The version is one the workspace already resolves to.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The registry through a safe interface (MIT OR Apache-2.0, by Microsoft):
 # the per-user autostart entry and the `parties://` link handler.
 windows-registry = "0.6"
@@ -200,6 +209,10 @@ parties-proto = { path = "../../crates/parties-proto" }
 tokio = { version = "1.44", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # A directory per test for the data directory and the server's data.
 tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# The desktop of its own the test of full screen puts its window on.
+windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # What the test of the stream's window makes its windows and its drags with.

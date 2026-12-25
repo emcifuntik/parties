@@ -1,11 +1,14 @@
 //! The party settings of the Glass design: Night Shift as its owner sees it.
 
+mod bans;
+
 use parties_perm::{Permissions, defaults};
 
-use super::{FIXTURE_PARTY_ADDRESS, Pictures, ROOM_GENERAL};
+use self::bans::bans;
+use super::{FIXTURE_PARTY_ADDRESS, Pictures, ROOM_GENERAL, party_profile};
 use crate::model::{
     AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditFilter, AuditLog, AuditPart, Avatar,
-    Ban, ChannelOverride, ChannelSettings, CodeEnds, CodeFilter, CodeStatus, EffectiveCheck,
+    ChannelOverride, ChannelSettings, CodeEnds, CodeFilter, CodeStatus, EffectiveCheck,
     JoinCodeRow, JoinCodes, JoinPolicy, MemberActions, MemberFilter, MemberKey, MemberRow,
     NewJoinCode, PartyAdmin, PartyMembers, PartyStats, Presence, Role, RoleColor, RoleHolder,
     RoleId, RoleKind, Roles, UserId,
@@ -62,9 +65,11 @@ pub(crate) fn party_admin(pictures: &Pictures) -> PartyAdmin {
             storage_total: "100 GB".to_owned(),
             storage_fraction: 0.48,
         },
-        name: "Night Shift".to_owned(),
-        description: "Late-evening voice hangout for friends. Streams welcome, no agenda."
-            .to_owned(),
+        name: party_profile().name,
+        description: party_profile().description,
+        saved_profile: party_profile(),
+        profile_saving: false,
+        role_saving: false,
         address: FIXTURE_PARTY_ADDRESS.to_owned(),
         fingerprint: FIXTURE_PARTY_FINGERPRINT.to_owned(),
         join_policy: JoinPolicy::JoinCode,
@@ -529,39 +534,6 @@ fn audit(pictures: &Pictures) -> AuditLog {
         filter: AuditFilter::All,
         has_older: true,
     }
-}
-
-fn bans() -> Vec<Ban> {
-    let ban = |id, name: Option<&str>, fingerprint: &str, reason: &str, by: &str| Ban {
-        id,
-        name: name.map(str::to_owned),
-        fingerprint: fingerprint.to_owned(),
-        reason: reason.to_owned(),
-        by: by.to_owned(),
-    };
-    vec![
-        ban(
-            3,
-            None,
-            "5C:21:9F:D0:3B:77:A1:64",
-            "10 failed logins in one minute",
-            &msg::ban_by_when(msg::audit_server(), &msg::date(9, 11, 2026)),
-        ),
-        ban(
-            2,
-            Some("Rook"),
-            "9D:4E:02:AA:7C:15:E8:30",
-            "Spam links in #general",
-            &msg::ban_by_when("IceTroll", &msg::date(6, 11, 2026)),
-        ),
-        ban(
-            1,
-            Some("vex_"),
-            "E2:60:1B:C9:58:0D:F4:12",
-            &msg::ban_reason_until("Harassment in voice", &msg::date(21, 11, 2026)),
-            &msg::ban_by_when("Sara", &msg::date(21, 10, 2026)),
-        ),
-    ]
 }
 
 /// The overrides of General: `everyone` may connect, speak and share a

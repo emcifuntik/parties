@@ -4,10 +4,10 @@
 mod common;
 
 use common::{
-    chat::keyboard,
     close,
     looks::{SIZES, has_glass_border, has_icon, ink, is_surface, look, texts},
     phone::{Phone, SIZE},
+    phone_chat::keyboard,
     room::{IVAN, SARA, acts, fill, is_apart, lose, parts, quiet, shared, tap, watched},
     voice::{NOTICE, at, lists, lists_at},
 };
@@ -73,9 +73,9 @@ fn who_chose_it_or_is_held_does_not_read_it() {
         let mut phone = fill(state, SIZE);
         assert!(!phone.exists(CHIP), "{index}");
 
-        let mut state = fixtures::unheard(common::chat::kinds());
+        let mut state = fixtures::unheard(common::phone_chat::kinds());
         reason(&mut state.me);
-        let mut phone = common::chat::open(state);
+        let mut phone = common::phone_chat::open(state);
         phone.safe_area(keyboard(SIZE));
         assert_eq!(phone.window.text("phone-line"), "In voice: General");
     }
@@ -160,7 +160,7 @@ fn a_stream_that_fills_the_phone_says_it_all_the_time() {
 
 #[test]
 fn who_writes_reads_it_in_the_head() {
-    let mut phone = common::chat::open(fixtures::unheard(common::chat::kinds()));
+    let mut phone = common::phone_chat::open(fixtures::unheard(common::phone_chat::kinds()));
     phone.safe_area(keyboard(SIZE));
     let tokens = tokens(&phone);
     assert_eq!(phone.window.text("phone-line"), SAID);

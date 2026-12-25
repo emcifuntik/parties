@@ -1,6 +1,8 @@
 //! The upper part of the left panel: the party header, the voice rooms with
 //! their members, and the text channels.
 
+use std::sync::Arc;
+
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Button, Column, Placement, Rect, Row, ScrollVertical, Spacer, Stack},
@@ -12,27 +14,26 @@ use lurq::{
 use super::{
     avatar::party_picture,
     control::{Grouped, HasMenu, Named, Off, Role, Said, control, hangs},
+    count_badge,
     icon::{Icon, icon},
-    icon_button, menu_below,
-    room_members::{MEMBER_ROW, OwnRename, rename_row, room_member},
+    icon_button,
+    member_hold::DIM,
+    menu_below,
+    room_block::room_block,
+    room_members::OwnRename,
     surface::{FILL, glass, scrollbar, surfaced},
     tokens,
 };
 use crate::{
     commands::{AdminCommand, Command},
-    model::{AdminChannel, CenterView, PartyHeader, RoomId, TextChannel, UserId, VoiceRoom},
+    model::{AdminChannel, CenterView, PartyHeader, RoomId, TextChannel},
     msg,
-    theme::{
-        Animated, Exit, TextRole, Tokens,
-        motion::ListRow,
-        tokens::RADIUS_CONTROL,
-        typography::{fixed, text},
-    },
-    view_model::ShellModel,
+    theme::{Animated, TextRole, Tokens, motion, tokens::RADIUS_CONTROL, typography::text},
+    view_model::{RoomsPlace, ShellModel},
 };
 
 /// Height of a room or channel row.
-const ROW: f32 = 32.0;
+pub(super) const ROW: f32 = 32.0;
 /// The party menu: its width, its rows, and where it hangs from its
 /// button (to the right of the button's right edge, below its bottom).
 const MENU_WIDTH: f32 = 262.0;
@@ -42,9 +43,6 @@ pub(crate) const MENU_RULE: f32 = 9.0;
 const MENU_OFFSET: (f32, f32) = (26.0, 16.0);
 /// Width of the menu of a channel.
 const CHANNEL_MENU_WIDTH: f32 = 212.0;
-/// Height of the count of unread mentions on a channel row, which is as
-/// wide when the count has one digit.
-const MENTION_BADGE: f32 = 18.0;
 
 pub(crate) struct ChannelList {
     /// The button in the header: trigger and anchor of the party menu.
@@ -52,16 +50,21 @@ pub(crate) struct ChannelList {
     /// The row whose menu is open: the anchor of the menu of a channel.
     channel_menu: ElementRef,
     rename: OwnRename,
+    /// Where the rooms are, for a member who is held over them.
+    rooms: Arc<RoomsPlace>,
 }
 
 impl Component for ChannelList {
     type Props = ShellModel;
 
-    fn create(_ctx: &mut Ctx) -> Self {
+    fn create(ctx: &mut Ctx) -> Self {
+        let rooms = Arc::new(RoomsPlace::new());
+        ctx.props::<ShellModel>().rooms_are_at(rooms.clone());
         Self {
             menu: ElementRef::new(),
             channel_menu: ElementRef::new(),
             rename: OwnRename::new(),
+            rooms,
         }
     }
 
@@ -91,30 +94,42 @@ impl Component for ChannelList {
         let menu_of = model.channel_menu();
         let renaming = self.rename.follow(ctx, &model);
         let card_of = model.profile_card_user();
-        for room in model.voice_rooms() {
+        let rooms = model.voice_rooms();
+        self.rooms.draws(&rooms);
+        for room in &rooms {
             let lit = own_room == Some(room.id);
             let anchor =
                 (menu_of == Some(AdminChannel::Voice(room.id))).then_some(&self.channel_menu);
-            list = list.child(voice_room(
+            let block = room_block(
                 &tokens,
                 &model,
-                &room,
+                room,
                 (lit, me.user, card_of),
                 anchor,
                 renaming,
-            ));
+            );
+            list = list.child(block.ref_element(self.rooms.room(room.id)));
         }
 
-        list = list.child(group_header(
-            &tokens,
-            &model,
-            (msg::channels_text_channels(), false, manage),
-            14.0,
-        ));
+        // A member who is held over the rooms goes to none of these.
+        let dim = if model.held().is_some() { DIM } else { 1.0 };
+        let mut texts = Column::new()
+            .id("text-channels")
+            .ref_element(self.rooms.text_channels.clone())
+            .width(FILL)
+            .spacing(2.0)
+            .opacity(dim)
+            .transition(motion::dim())
+            .child(group_header(
+                &tokens,
+                &model,
+                (msg::channels_text_channels(), false, manage),
+                14.0,
+            ));
         for channel in model.text_channels() {
             let anchor =
                 (menu_of == Some(AdminChannel::Text(channel.id))).then_some(&self.channel_menu);
-            list = list.child(text_channel(
+            texts = texts.child(text_channel(
                 &tokens,
                 &model,
                 &channel,
@@ -122,6 +137,7 @@ impl Component for ChannelList {
                 anchor,
             ));
         }
+        list = list.child(texts);
 
         // The menu of a channel hangs under its row.
         let channel_popup = menu_of.map(|channel| {
@@ -162,6 +178,8 @@ impl Component for ChannelList {
             )
             .child(
                 ScrollVertical::new(list)
+                    .with_scroll_state(self.rooms.scroll.clone())
+                    .ref_element(self.rooms.list.clone())
                     .scrollbar(scrollbar(&tokens))
                     .width(FILL)
                     .flex(1.0),
@@ -391,8 +409,6 @@ fn group_header(
     )
 }
 
-/// A room row and the rows of its members. The room the user is in is drawn
-/// as a lit block around both.
 /// The menu of a channel: go to it, and where the user may manage
 /// channels, rename it, its settings, move it, delete it.
 fn channel_menu(
@@ -539,105 +555,6 @@ fn move_row(tokens: &Tokens, model: &ShellModel, channel: AdminChannel, up: bool
     }
 }
 
-fn voice_room(
-    tokens: &Tokens,
-    model: &ShellModel,
-    room: &VoiceRoom,
-    (lit, me, card_of): (bool, UserId, Option<UserId>),
-    anchor: Option<&ElementRef>,
-    renaming: Option<&ElementRef>,
-) -> Column {
-    let (icon_color, name_color) = if lit {
-        (tokens.accent, tokens.text)
-    } else {
-        (tokens.text_muted, tokens.text_secondary)
-    };
-    let mut row = control(tokens)
-        .id(format!("room-{}", room.id.0))
-        .width(FILL)
-        .height(ROW)
-        .padding_horizontal(8.0)
-        .spacing(8.0)
-        .align_items(Alignment::Center)
-        .rounded(RADIUS_CONTROL)
-        // The room the user is in comes into view; another one is joined.
-        .on_click(model.command(if lit {
-            Command::ShowRoom
-        } else {
-            Command::JoinRoom(room.id)
-        }))
-        .has_menu(
-            model,
-            Command::OpenChannelMenu(AdminChannel::Voice(room.id)),
-        )
-        .child(icon(Icon::Speaker, 16.0, icon_color))
-        .child(text(TextRole::Label, name_color, &room.name))
-        .child(Spacer::new().flex(1.0));
-    if let Some(anchor) = anchor {
-        row = row.ref_element(anchor.clone());
-    }
-    if !lit {
-        let hover = tokens.row_hover.fill;
-        row = row.hover_fill(hover);
-    }
-    if !room.members.is_empty() {
-        row = row.child(fixed(
-            TextRole::Control,
-            tokens.text_muted,
-            &room.members.len().to_string(),
-        ));
-    }
-
-    // In the lit block the rows touch; outside it they keep the panel's
-    // 2 px rhythm, which each member's place holds above its row. A
-    // member who leaves the room gives the place back: the row fades as
-    // the ones under it move up.
-    let leaves = if lit {
-        ListRow::RoomMember
-    } else {
-        ListRow::RoomMemberApart
-    };
-    let mut block = Column::new().width(FILL).keeps_leaving().child(row);
-    for member in &room.members {
-        let is_self = member.user == me;
-        let card_open = card_of == Some(member.user);
-        let place = Column::new()
-            .key(format!("room-{}-member-{}", room.id.0, member.user.0))
-            .width(FILL)
-            .justify(Justify::End)
-            .clip();
-        block = match renaming.filter(|_| is_self) {
-            // The field is higher than a row: its place is as high as it.
-            Some(field) => block.child(
-                place
-                    .padding_top(leaves.slot_height() - MEMBER_ROW)
-                    .child(rename_row(tokens, model, member, field)),
-            ),
-            None => block.child(
-                place
-                    .height(leaves.slot_height())
-                    .leaving(tokens.motion, Exit::Row(leaves))
-                    .child(room_member(
-                        tokens,
-                        model,
-                        room,
-                        member,
-                        (is_self, card_open),
-                    )),
-            ),
-        };
-    }
-    if lit {
-        surfaced!(
-            block.padding_custom(Padding::new().top(2.0).right(2.0).bottom(4.0).left(2.0)),
-            tokens.block_lit
-        )
-        .class("lit-room")
-    } else {
-        block
-    }
-}
-
 fn text_channel(
     tokens: &Tokens,
     model: &ShellModel,
@@ -687,20 +604,12 @@ fn text_channel(
     // The number of unread mentions takes the place of the dot.
     if let Some(count) = channel.mention_badge() {
         row = row.child(
-            Row::new()
-                .id(format!("channel-{}-mentions", channel.id.0))
-                .class("mention-badge")
-                .height(MENTION_BADGE)
-                .min_width(MENTION_BADGE)
-                .padding_horizontal(5.0)
-                .align_items(Alignment::Center)
-                .justify(Justify::Center)
-                .rounded(MENTION_BADGE / 2.0)
-                .background(tokens.accent)
-                .child(
-                    text(TextRole::MicroStrong, tokens.on_accent, &count)
-                        .id(format!("channel-{}-mentions-count", channel.id.0)),
-                ),
+            count_badge(
+                tokens,
+                &format!("channel-{}-mentions", channel.id.0),
+                &count,
+            )
+            .class("mention-badge"),
         );
     } else if channel.unread {
         row = row.child(

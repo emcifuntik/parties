@@ -1,0 +1,72 @@
+[package]
+name = "parties-crash"
+description = "Crash reports of Parties: finds out where a program broke, decides what of that may leave the machine, and sends it to the Sentry project the build names."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# This is one of the platform crates that may use `unsafe`
+# (docs/architecture/02-target-architecture.md section 3), so it declares its
+# own lint table instead of `workspace = true`: the workspace table with
+# `unsafe_code` lowered from `forbid` to `deny`. Every block that needs it is
+# in `os` (the stack and the loaded modules, asked of the system) or in
+# `native` (the handler of a crash), carries `#[allow(unsafe_code)]` and a
+# `SAFETY:` comment that states the invariant.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+# The name of a report (MIT OR Apache-2.0): random, so that it says nothing.
+getrandom = { version = "0.4", default-features = false }
+# A report is JSON (MIT OR Apache-2.0).
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# Typed errors (docs/architecture/02-target-architecture.md section 7).
+thiserror = { version = "2", default-features = false, features = ["std"] }
+# What this crate has to say to the log of the program (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+# The HTTP client and the TLS under it (MIT OR Apache-2.0; Apache-2.0 OR ISC
+# OR MIT): the versions, the features and the reasons of `parties-update`, so
+# that no second TLS library comes in.
+ureq = { version = "~3.5", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+# Calls a function of ours when the program dies outside Rust (MIT OR
+# Apache-2.0): an unhandled exception on Windows, a signal on Linux, a Mach
+# exception on macOS. It brings `crash-context` (MIT) and nothing else the
+# workspace did not have. Android and iOS have their own ways of dying and are
+# not in it yet: there the crate reports panics.
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
+crash-handler = { version = "0.8.1", default-features = false }
+
+# The stack of a thread and the modules in memory (MIT OR Apache-2.0).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", default-features = false, features = [
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+mach2 = "0.6"
+
+[dev-dependencies]
+# A directory per test.
+tempfile = "3"

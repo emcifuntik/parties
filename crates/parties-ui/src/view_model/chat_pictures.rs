@@ -139,7 +139,7 @@ impl ChatPictures {
             .filter(|_| self.menu_open.get_untracked());
     }
 
-    fn viewer_open_untracked(&self) -> bool {
+    pub(super) fn viewer_open_untracked(&self) -> bool {
         self.viewer.with_untracked(Option::is_some)
     }
 
@@ -197,21 +197,13 @@ impl ShellModel {
         self.inner.chat_pictures.menu_signal().clone()
     }
 
-    /// Closes the menu of a picture for a press on the picture it hangs
-    /// from. Whether it was open.
-    pub(crate) fn close_picture_menu(&self) -> bool {
-        let open = self.inner.chat_pictures.menu_signal();
-        let was_open = open.get_untracked();
-        set_if_changed(open, false);
-        was_open
-    }
-
     /// Notes where in the window the menu of a picture was asked for.
     /// `None` for one that a key asks for, which hangs from the picture. The
     /// place of a menu is the view's and no part of the command.
     pub fn menu_asked_at(&self, point: Option<(f32, f32)>) {
         let place = &self.inner.chat_pictures.menu_point;
         *place.lock().unwrap_or_else(PoisonError::into_inner) = point;
+        self.menu_takes_link();
     }
 
     /// What [`Self::menu_asked_at`] noted last.

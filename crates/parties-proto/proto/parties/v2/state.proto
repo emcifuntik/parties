@@ -351,6 +351,22 @@ message Member {
   uint64 last_seen_at_ms = 11;
 }
 
+// The name of a person whose membership ended: they left, or were kicked or
+// banned. It is the name the party last saw, the nickname when they had one
+// and the display name otherwise, and nothing else of them is kept
+// (docs/architecture/13-profiles-access-and-hardware-keys.md section 2).
+//
+// Whatever carries the ids of such people carries their names beside it, in
+// a field `former_members`: each id once, only ids the same message names,
+// never somebody who is a member now, at most 512 in a page and 128 in an
+// event or a result on the control stream. There is no list of former
+// members to ask for. An id without a name is one whose name the server does
+// not have, or one beyond that number.
+message FormerMember {
+  uint64 user_id = 1;
+  string name = 2;
+}
+
 // The voice state of one session. A session that is in no voice channel has
 // no voice state; an event with `channel_id` 0 says it left.
 message VoiceState {

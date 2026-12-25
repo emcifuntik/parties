@@ -69,6 +69,7 @@ crates/
   parties-l10n/            the texts at run time: the language in use, the formatting
   parties-l10n-build/      for build scripts: checks the Fluent files, makes a function per message
   parties-resources-build/ for build scripts: version and icon of a Windows executable
+  parties-crash/           crash reports: what is caught, what a report holds, sending it
   parties-update/          signed releases: manifest, channels, download, installer package
   parties-server/          server library: admission, world state, SFU, storage, audit
   parties-testkit/         headless bot client, impairment socket, fixtures
@@ -108,6 +109,7 @@ xtask/                     packaging of the other products, iOS archive, schema 
 | `parties-l10n-build` | fluent-syntax | Forbidden | A build dependency only; reads `l10n/` |
 | `parties-resources-build` | None | Forbidden | A build dependency; a test of each program reads the executable back with it. [11](11-quality-and-release.md) section 5.5 |
 | `parties-update` | ed25519-dalek, sha2, flate2, semver; `ureq` behind the feature `https` | Forbidden | What a release is, shared by the client, its installer, the release command and Depot, the service the updates come from, which has a repository of its own ([17](17-depot.md)). Depends on no workspace crate. Decision D-17 |
+| `parties-crash` | crash-handler, ureq, rustls, serde_json, windows-sys, libc, mach2 | Allowed (the handler of a crash, the walk over the stack, what the system says of its modules) | What went wrong and what of it is sent. Used by `parties-video`, `parties-ui`, `parties-desktop` and `parties-serverd`; depends on no workspace crate and knows no window. Decision D-48, [11](11-quality-and-release.md) section 8 |
 | `parties-server` | transport, proto, perm, identity, media, rusqlite | Forbidden | |
 | `parties-testkit` | core, server, transport, media; quinn and rustls for the transport spike | Forbidden | Names the QUIC library next to `parties-transport` to choose the congestion controller and read the connection's statistics, until that crate exposes both (decision D-02) |
 | `parties-android` | core, audio, encdec, video, store, l10n, ui, phone; jni; lurq | Denied; allowed for the name `android_main`, by which the activity finds the library, and for the activity's reference, which comes as a pointer (`java.rs`) | Outside the workspace, with a lock file of its own: [20](20-android-client.md) section 4 |
@@ -165,7 +167,7 @@ policy (see [11](11-quality-and-release.md)).
 | Database | SQLite C API | `rusqlite` (bundled SQLite, FTS5) | D-06 |
 | Config | toml11 | `serde` + `toml`, env overrides | |
 | Logging | spdlog | `tracing` + `tracing-subscriber` | Structured fields, per-module levels |
-| Crash reports | sentry-native, sentry-cocoa | `sentry` crate; sentry-cocoa stays in the iOS host | |
+| Crash reports | sentry-native, sentry-cocoa | `parties-crash`: `crash-handler` for what is not a panic, `ureq` on the workspace's rustls to send | D-48. Not the `sentry` crate, whose reports are put together in many places, and no minidump, which holds the stack |
 | Profiling | Tracy | `tracing-tracy` (opt-in feature) | |
 | Audio devices | miniaudio | `cpal`; custom VoiceProcessingIO backend on iOS; custom AAudio backend on Android | D-16, [18](18-ios-client.md), [20](20-android-client.md) |
 | Opus | libopus | libopus through `opus` | The one C dependency that stays for certain. The crate builds libopus 1.5 from bundled sources with CMake and a C compiler. Built with `cl.exe` on Windows, that build was found to fall back to a scratch buffer shared by all threads; with `clang-cl` (`CC=clang-cl`) it does not. `parties-audio` holds a process-wide lock around libopus so that it is right either way: see its `codec` module |
@@ -259,7 +261,9 @@ comes. Details: [08-client-design.md](08-client-design.md).
   [07-server-management.md](07-server-management.md)).
 - **Time:** monotonic clocks for all protocol logic; wall-clock time only for
   display and audit timestamps.
-- **Feature flags:** `tracy`, `sentry`. No flag changes wire behaviour.
+- **Feature flags:** `tracy`. No flag changes wire behaviour. Crash reports
+  are no flag: they are in every build, and run only in a release that was
+  built with an address for them (`PARTIES_SENTRY_DSN`).
 
 ## 8. Build targets
 

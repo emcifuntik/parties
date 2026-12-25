@@ -355,6 +355,7 @@ binary; the server backs up the database file before applying one.
 | Table | Contents |
 |---|---|
 | `users` | Display name, nickname, joined and last-seen times, identity level, picture hash, moderation state |
+| `former_members` | People whose membership ended: id, the name the party last saw, when it ended (below) |
 | `user_keys` | The identity keys of an account, each with a label and the time of its last use ([13](13-profiles-access-and-hardware-keys.md) section 6.4) |
 | `pictures` | The pictures the server holds, by hash, with their bytes: the profile pictures of its members and its own picture, whose hash is the setting `picture` ([13](13-profiles-access-and-hardware-keys.md) sections 3 and 3.5) |
 | `roles`, `member_roles`, `overwrites` | See [05](05-permissions-and-roles.md) section 11 |
@@ -379,6 +380,25 @@ the chat. `join_requests` and `address_events` are added by later
 migrations, with the code that uses them. A banned member is removed
 ([03](03-protocol-v2.md) section 5.4), so a ban keeps what refuses them
 until it ends: the name they had and the keys of their account.
+
+**Former members.** The second migration (2026-12-24) adds `former_members`
+and nothing else: it reads no names out of the bans or the audit log, so
+whoever was gone before it has none (decision D-49). The row is written in
+the transaction that deletes the account, for a kick, a ban and a member who
+leaves alike. It holds the nickname, or the display name without one, and
+neither key nor picture nor role. What the messages, the join codes, the bans
+and the audit log hold are ids; the name is looked up when a page or an event
+that names the person is sent ([03](03-protocol-v2.md) section 5.6), and is not
+held in memory.
+
+- *Bound.* The server keeps 100,000 names (`MAX_FORMER_MEMBERS`). Beyond that
+  the name of whoever has been gone the longest is dropped.
+- *When nothing names the person any more*, because their messages, their
+  audit entries and their bans are all gone, the name stays in the table until
+  the bound drops it. It is sent to nobody then, since a name travels only
+  with an id that is in the page. Finding out would mean reading the mentions
+  of every message whenever one is deleted. Deleting a name on request is not
+  built (D-49).
 
 **The cache key.** When a server first opens its database it takes 32
 random bytes from the operating system's generator and keeps them in
@@ -506,6 +526,9 @@ max_new_identities_per_address = 100   # new members a day from one address with
 [transport]
 always_retry = false     # true: every connection proves its address first, for one more round trip
 
+[crash_reports]
+send = false             # true: a crash is reported to the makers of Parties
+
 # Not built yet: a server with this section does not start.
 # [tls]                  # optional: CA-issued certificate
 # cert_chain = "tls/fullchain.pem"
@@ -536,7 +559,7 @@ visibility; speaker limit. See [07](07-server-management.md).
 | Metrics | Optional Prometheus endpoint bound to localhost by default: connections by state, admission decisions, auth failures, request rates and latencies by type, world queue depth, datagrams forwarded and dropped by reason, video frames forwarded and gated, database latency, disk use |
 | Health | `partiesctl status` and an optional localhost HTTP health check for container orchestrators |
 | In-product | `FetchServerStats` and `ListSessions` feed a statistics page in the client for members with `ManageServer` |
-| Crashes | Optional Sentry reporting, off by default for self-hosters |
+| Crashes | Crash reports to the makers of Parties, off unless the operator sets `send = true` under `[crash_reports]` (`PARTIES_CRASH_REPORTS=true`). They need HTTPS outward. What a report holds is in [11](11-quality-and-release.md) section 8 |
 
 The first pass (2026-11-14): `[metrics] listen = "127.0.0.1:9100"` (or
 `PARTIES_METRICS_LISTEN`) serves `GET /metrics` in the Prometheus text

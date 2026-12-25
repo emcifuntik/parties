@@ -630,8 +630,7 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
         ..v2::JoinCode::default()
     };
     let answer_list = |codes: Vec<v2::JoinCode>| {
-        move |stream: live_support::BulkStream| async move {
-            let mut stream = stream;
+        move |mut stream: live_support::BulkStream| async move {
             let Some(Body::ListJoinCodes(list)) = &stream.request.body else {
                 panic!("the stream carries another request: {:?}", stream.request);
             };
@@ -641,6 +640,7 @@ async fn the_join_codes_page_lists_creates_and_revokes() {
                 Payload::ListJoinCodes(v2::JoinCodePage {
                     join_codes: codes,
                     reached_end: true,
+                    former_members: Vec::new(),
                 }),
             )
             .expect("the page splits");

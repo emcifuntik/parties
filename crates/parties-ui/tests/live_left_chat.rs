@@ -84,6 +84,7 @@ async fn a_message_that_waits_for_the_budget_goes_after_its_channel_was_left() {
     };
     let result = v2::MessageResult {
         message: Some(message.clone()),
+        ..v2::MessageResult::default()
     };
     peer.ok(request, Some(response::Payload::SendMessage(result)))
         .await;

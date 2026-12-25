@@ -4,12 +4,12 @@
 mod common;
 
 use common::{
-    chat::{
-        ANSWER, MARKED, SENDING, in_view, keyboard, kinds, messages, open, open_at, over_the_end,
-    },
     close,
     looks::{SIZES, cut, has_icon, ids, ink, is_filled, is_surface, painted_in, safe_area, texts},
     phone::{Phone, SIZE},
+    phone_chat::{
+        ANSWER, MARKED, SENDING, in_view, keyboard, kinds, messages, open, open_at, over_the_end,
+    },
     room::lose,
 };
 use lurq::layout::quad::QuadContent;

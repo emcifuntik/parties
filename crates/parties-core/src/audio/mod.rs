@@ -10,6 +10,7 @@
 //! |---|---|
 //! | this one | [`AudioControl`]: what a caller sets and reads. [`AudioState`], [`AudioSettings`], [`AudioLevels`] |
 //! | [`host`] | [`AudioHost`]: where the devices come from. The seam to the platform, and the synthetic devices of tests and headless clients |
+//! | `keep` | What of it the client database keeps, and when it is written |
 //! | `service` | What the sessions and the callers share with the thread that owns the devices |
 //! | `thread` | That thread: devices, the audio worker of `parties-audio`, and bringing both to what is wanted |
 //!
@@ -69,13 +70,18 @@
 //! (`parties_store::settings::VoiceSettings`). The service starts from it
 //! and writes back what a caller changes: the two devices (by name), the
 //! input mode, the sensitivity, noise suppression, echo cancellation,
-//! automatic gain and the output volume. The input volume, the volumes of
-//! members and the local mutes have no row yet: keeping those is the caller's
-//! business. The row is the service's to write: what another caller writes
-//! into it is read at the next start, and may be written over before that.
+//! automatic gain, the input and the output volume. The row is the
+//! service's to write: what another caller writes into it is read at the
+//! next start, and may be written over before that.
+//!
+//! How single members are heard is kept as well, by party and user id
+//! (`parties_store::MemberAudio`): the volume and the local mute of their
+//! voice, of the sound of their stream and of their music. A session starts
+//! with what its party has on record. Volumes are kept in whole percent.
 
 pub mod host;
 mod io;
+pub(crate) mod keep;
 mod losses;
 mod playout;
 pub(crate) mod service;
@@ -87,6 +93,8 @@ use std::sync::Arc;
 pub use parties_audio::denoise::SuppressionState;
 pub use parties_audio::device::{DeviceChoice, DeviceError, DeviceId, DeviceInfo, Direction};
 pub use parties_audio::diagnostics::{DeviceDropouts, Dropouts, SourceDiagnostics};
+use parties_audio::playback::MixKind;
+use parties_store::Heard;
 use parties_store::settings::{SENSITIVITY_RANGE, VOLUME_RANGE, VoiceSettings};
 use thiserror::Error;
 use tokio::sync::watch;
@@ -95,7 +103,6 @@ pub use self::host::{AudioHost, AudioHostFactory};
 pub use self::playout::{PlayedSource, Playout};
 use self::service::Wish;
 use crate::engine::{SessionId, Shared};
-use crate::limits::SETTINGS_PERSIST_DELAY;
 
 /// How the microphone is opened: by voice activity or by a key. It is the
 /// type of the client database's row.
@@ -132,6 +139,17 @@ pub struct AudioSettings {
     pub output_volume: f32,
 }
 
+/// The position of a slider the client database has in percent.
+fn position(percent: u16) -> f32 {
+    f32::from(percent.min(*VOLUME_RANGE.end())) / 100.0
+}
+
+/// A position of a slider in whole percent, as the client database has it.
+fn percent(position: f32) -> u16 {
+    // Within the range by construction; the cast saturates.
+    (position * 100.0).round() as u16
+}
+
 impl Default for AudioSettings {
     /// The defaults of the client database.
     fn default() -> Self {
@@ -140,8 +158,7 @@ impl Default for AudioSettings {
 }
 
 impl AudioSettings {
-    /// The settings a row of the client database holds. The input volume
-    /// has no column: it is unchanged.
+    /// The settings a row of the client database holds.
     pub(crate) fn from_store(voice: &VoiceSettings) -> Self {
         let floor = *SENSITIVITY_RANGE.start() as f32;
         let sensitivity_db = voice
@@ -153,8 +170,8 @@ impl AudioSettings {
             noise_suppression: voice.noise_suppression,
             echo_cancellation: voice.echo_cancellation,
             automatic_gain: voice.automatic_gain,
-            input_volume: 1.0,
-            output_volume: f32::from(voice.output_volume.min(*VOLUME_RANGE.end())) / 100.0,
+            input_volume: position(voice.input_volume),
+            output_volume: position(voice.output_volume),
         }
     }
 
@@ -167,7 +184,8 @@ impl AudioSettings {
         voice.noise_suppression = self.noise_suppression;
         voice.echo_cancellation = self.echo_cancellation;
         voice.automatic_gain = self.automatic_gain;
-        voice.output_volume = (self.output_volume * 100.0).round() as u16;
+        voice.input_volume = percent(self.input_volume);
+        voice.output_volume = percent(self.output_volume);
     }
 
     /// The settings with every number inside its range. A value that is
@@ -206,6 +224,22 @@ impl Default for UserAudio {
         Self {
             volume: 1.0,
             muted: false,
+        }
+    }
+}
+
+impl UserAudio {
+    pub(crate) fn from_store(heard: Heard) -> Self {
+        Self {
+            volume: position(heard.volume),
+            muted: heard.muted,
+        }
+    }
+
+    pub(crate) fn to_store(self) -> Heard {
+        Heard {
+            volume: percent(self.volume),
+            muted: self.muted,
         }
     }
 }
@@ -460,11 +494,11 @@ impl AudioControl {
     }
 
     /// Sets the settings. Numbers are brought into their ranges; one that
-    /// is not a number keeps what was set. What the client database has a
-    /// column for is written to it, a moment later.
+    /// is not a number keeps what was set. They are written to the client
+    /// database a moment later.
     pub fn set_settings(&self, settings: AudioSettings) {
         if self.engine.audio.set_settings(settings) {
-            self.persist();
+            keep::persist(&self.engine);
         }
     }
 
@@ -495,7 +529,7 @@ impl AudioControl {
             DeviceChoice::Specific(id) => Wish::Device(id),
         };
         if self.engine.audio.set_device(direction, wish) {
-            self.persist();
+            keep::persist(&self.engine);
         }
     }
 
@@ -547,7 +581,9 @@ impl AudioControl {
     }
 
     /// Sets the volume of one member of one server, between 0 and
-    /// [`MAX_VOLUME`].
+    /// [`MAX_VOLUME`]. It is kept for the member of that party, as
+    /// everything that is set for one: in the next session and the next run
+    /// it holds from their first word on.
     ///
     /// # Errors
     ///
@@ -561,7 +597,7 @@ impl AudioControl {
         if volume.is_nan() {
             return Err(AudioError::NotANumber);
         }
-        self.set_user(session, user_id, |user| {
+        self.set_member(MixKind::Voice, session, user_id, |user| {
             user.volume = volume.clamp(0.0, MAX_VOLUME);
         })
     }
@@ -578,19 +614,7 @@ impl AudioControl {
         user_id: u64,
         muted: bool,
     ) -> Result<(), AudioError> {
-        self.set_user(session, user_id, |user| user.muted = muted)
-    }
-
-    fn set_user(
-        &self,
-        session: SessionId,
-        user_id: u64,
-        change: impl FnOnce(&mut UserAudio),
-    ) -> Result<(), AudioError> {
-        if !self.engine.has_session(session) {
-            return Err(AudioError::NoSuchSession);
-        }
-        self.engine.audio.set_user(session, user_id, change)
+        self.set_member(MixKind::Voice, session, user_id, |user| user.muted = muted)
     }
 
     /// Sets the volume of the sound of the stream one member of one
@@ -598,8 +622,8 @@ impl AudioControl {
     /// screen or window, which is played while the user watches the
     /// stream ([`VideoControl::watch`](crate::VideoControl::watch)). It
     /// multiplies with the output volume, and is apart from the volume of
-    /// the member's voice. It is kept for as long as the session lasts,
-    /// whether or not the member shares anything right now.
+    /// the member's voice. It is kept for the member of that party, whether
+    /// or not they share anything right now.
     ///
     /// # Errors
     ///
@@ -613,7 +637,7 @@ impl AudioControl {
         if volume.is_nan() {
             return Err(AudioError::NotANumber);
         }
-        self.set_stream(session, user_id, |stream| {
+        self.set_member(MixKind::Stream, session, user_id, |stream| {
             stream.volume = volume.clamp(0.0, MAX_VOLUME);
         })
     }
@@ -633,26 +657,16 @@ impl AudioControl {
         user_id: u64,
         muted: bool,
     ) -> Result<(), AudioError> {
-        self.set_stream(session, user_id, |stream| stream.muted = muted)
-    }
-
-    fn set_stream(
-        &self,
-        session: SessionId,
-        user_id: u64,
-        change: impl FnOnce(&mut UserAudio),
-    ) -> Result<(), AudioError> {
-        if !self.engine.has_session(session) {
-            return Err(AudioError::NoSuchSession);
-        }
-        self.engine.audio.set_stream(session, user_id, change)
+        self.set_member(MixKind::Stream, session, user_id, |stream| {
+            stream.muted = muted
+        })
     }
 
     /// Sets the volume of the music one member of one server shares into
     /// the room, between 0 and [`MAX_VOLUME`]. It multiplies with the
     /// output volume, and is apart from the volume of the member's voice
-    /// and of the sound of their screen. It is kept for as long as the
-    /// session lasts, whether or not the member shares music right now.
+    /// and of the sound of their screen. It is kept for the member of that
+    /// party, whether or not they share music right now.
     ///
     /// # Errors
     ///
@@ -666,7 +680,7 @@ impl AudioControl {
         if volume.is_nan() {
             return Err(AudioError::NotANumber);
         }
-        self.set_music(session, user_id, |music| {
+        self.set_member(MixKind::Aux, session, user_id, |music| {
             music.volume = volume.clamp(0.0, MAX_VOLUME);
         })
     }
@@ -684,11 +698,12 @@ impl AudioControl {
         user_id: u64,
         muted: bool,
     ) -> Result<(), AudioError> {
-        self.set_music(session, user_id, |music| music.muted = muted)
+        self.set_member(MixKind::Aux, session, user_id, |music| music.muted = muted)
     }
 
-    fn set_music(
+    fn set_member(
         &self,
+        kind: MixKind,
         session: SessionId,
         user_id: u64,
         change: impl FnOnce(&mut UserAudio),
@@ -696,46 +711,10 @@ impl AudioControl {
         if !self.engine.has_session(session) {
             return Err(AudioError::NoSuchSession);
         }
-        self.engine.audio.set_music(session, user_id, change)
-    }
-
-    /// Writes the settings to the client database, once for all the
-    /// changes of [`SETTINGS_PERSIST_DELAY`]: a slider that is dragged is
-    /// one write.
-    fn persist(&self) {
-        if !self.engine.audio.begin_persist() {
-            // A write is on its way and will take the newest values.
-            return;
-        }
-        let engine = Arc::clone(&self.engine);
-        self.engine.runtime.spawn(async move {
-            tokio::time::sleep(SETTINGS_PERSIST_DELAY).await;
-            write_unsaved(&engine).await;
-        });
-    }
-}
-
-/// Writes what the client database does not have yet of the audio
-/// settings. The engine does it as it closes, too: a change made right
-/// before the program ends is kept.
-pub(crate) async fn write_unsaved(engine: &Arc<Shared>) {
-    let audio = Arc::clone(engine);
-    let written = engine
-        .with_store(move |store, _| {
-            // Read while the store is held: of two writes, the one that
-            // comes second carries the newer settings.
-            let Some((settings, input, output)) = audio.audio.take_unsaved() else {
-                return Ok(());
-            };
-            let mut voice = store.voice_settings()?;
-            settings.to_store(&mut voice);
-            voice.input_device = input;
-            voice.output_device = output;
-            store.set_voice_settings(&voice)
-        })
-        .await;
-    if let Some(Err(error)) = written {
-        tracing::warn!(%error, "the audio settings were not written");
+        let audio = &self.engine.audio;
+        audio.set_member(kind, session, user_id, change)?;
+        keep::persist(&self.engine);
+        Ok(())
     }
 }
 
@@ -786,8 +765,10 @@ mod tests {
             assert_eq!(voice.sensitivity_db, db);
         }
         for percent in 0..=200 {
+            voice.input_volume = 200 - percent;
             voice.output_volume = percent;
             AudioSettings::from_store(&voice).to_store(&mut voice);
+            assert_eq!(voice.input_volume, 200 - percent);
             assert_eq!(voice.output_volume, percent);
         }
     }

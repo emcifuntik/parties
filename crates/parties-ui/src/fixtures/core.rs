@@ -9,19 +9,19 @@ use std::collections::HashMap;
 use self::own_voice::{own_activity, set_muted, sync_own_activity};
 use self::{admin::AdminCore, middle::Middle};
 use super::{
-    FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, chat as chats, crop_of,
+    FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, chat::other_chat, crop_of,
     hardware_key_wait, music::music_menu, passkey_links, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        AdminChannel, Avatar, BackupPhrase, CameraInset, CenterView, ChannelId, Chat,
-        CheckedPhrase, Confirm, Corner, CreateIdentity, HardwareKeyName, HotkeyClash, JoinDialog,
-        JoinHolds, JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, MAX_TOASTS,
+        AdminChannel, Avatar, BackupPhrase, CenterView, ChannelId, Chat, CheckedPhrase, Confirm,
+        Corner, CreateIdentity, HardwareKeyName, History, HotkeyClash, JoinDialog, JoinHolds,
+        JoinServer, KeyDialog, KeyEntry, KeyHome, KeyKind, KeyProblem, ListField, MAX_TOASTS,
         MessageId, MusicHeard, Nickname, NicknameOf, Onboarding, PHRASE_WORDS, PartyId, PartyLink,
         PartySettingsPage, PictureCrop, Presence, Prompt, RestoreMethod, RoomId, RoomMember,
-        RoomRef, Secret, ShareKind, ShellState, StorageSettings, StreamSource, StreamView, Streams,
-        Toast, ToastKind, UserId, View, VoiceBlockMenu,
+        RoomRef, Secret, ShareKind, ShellState, StorageSettings, StreamSource, Streams, Toast,
+        ToastKind, UserId, View, VoiceBlockMenu,
     },
     msg,
 };
@@ -40,6 +40,8 @@ pub struct FixtureCore {
     camera_corner: Corner,
     middle: Middle,
     admin: AdminCore,
+    /// Where the window has been.
+    history: History,
 }
 
 impl Default for FixtureCore {
@@ -58,14 +60,18 @@ impl FixtureCore {
             camera_corner: Corner::default(),
             middle: Middle::default(),
             admin: AdminCore::default(),
+            history: History::default(),
         }
     }
 
-    /// Applies `command` to `state`.
-    pub fn handle(&mut self, state: &mut ShellState, command: Command) {
+    /// Applies `command`, which goes nowhere through the history, to
+    /// `state`.
+    fn apply(&mut self, state: &mut ShellState, command: Command) {
         // What the open card holds for its member is theirs from now on.
         self.admin.remember_card(state);
         match command {
+            // Walked by `handle`, which sends the commands of the way here.
+            Command::GoBack | Command::GoForward => {}
             Command::ShowView(view) => state.switcher.view = view,
             Command::SelectChannel(channel) => self.select_channel(state, channel),
             Command::JoinRoom(room) => {
@@ -86,7 +92,7 @@ impl FixtureCore {
             Command::ShowChat => state.center = CenterView::Chat,
             Command::ShowLists => self.middle.show_lists(state),
             Command::WatchStream(owner, source) => {
-                watch_stream(state, owner, source, self.camera_corner);
+                streams::watch(state, owner, source, self.camera_corner);
             }
             Command::SetStreamDiagnostics(open) => {
                 if let Some(view) = &mut state.stream_view {
@@ -363,10 +369,8 @@ impl FixtureCore {
                 state.crop = Some(crop_of(source));
             }
             Command::ChooseAnotherPicture => choose_another_picture(state),
-            Command::OpenList(field) => {
-                close_menus(state);
-                lists::open(state, field);
-            }
+            Command::OpenList(ListField::MoveTo) => moves::open_rooms(state),
+            Command::OpenList(field) => lists::open(state, field),
             Command::ChooseListOption(index) => lists::choose(state, index),
             Command::NudgeCropZoom(by) => {
                 if let Some(crop) = state.crop.take() {
@@ -432,7 +436,6 @@ impl FixtureCore {
             // There are no audio devices behind a fixture: the test of
             // the microphone is on or off, and nothing is heard.
             Command::TestMicrophone => state.voice.microphone_test = !state.voice.microphone_test,
-            Command::TestOutput => {}
             Command::SetCameraPreview(on) => state.video.camera_preview = on,
             Command::SetPreferredCodec(codec) => state.video.codec = codec,
             Command::SetShareAudio(on) => state.video.share_audio = on,
@@ -475,8 +478,7 @@ impl FixtureCore {
             Command::CloseFeatures => updates::close_features(state),
             Command::FollowFeature(feature) => updates::follow_feature(state, feature),
             Command::RestartToUpdate => updates::restart(state),
-            // The log folder opens outside the window.
-            Command::OpenLogsFolder => {}
+            Command::OpenLogsFolder | Command::TestOutput => {}
             Command::CycleLight => state.light = state.light.next(),
             Command::ToggleReaction { message, index } => toggle_reaction(state, message, index),
             Command::ToggleMembersPanel => state.members_panel_open = !state.members_panel_open,
@@ -499,21 +501,26 @@ impl FixtureCore {
             }
             Command::TogglePin(message) => chat::toggle_pin(state, message),
             Command::CopyMessage(message) => chat::copy(state, message),
+            Command::CopyLink(_) => chat::copy_link(state),
+            Command::OpenLink(_) => state.chat.menu = None,
             Command::AskDeleteMessage(message) => {
                 close_menus(state);
                 chat::ask_delete(state, message);
             }
             Command::RetryMessage(message) => chat::retry(state, message),
             Command::LoadOlderMessages => chat::load_older(state),
+            Command::ChatEndInView { channel, in_view } => {
+                chat::end_in_view(&mut state.chat, channel, in_view);
+            }
+            Command::ShowNewestMessages => chat::show_newest(&mut state.chat),
             Command::TogglePinned => chat::toggle_pinned(state),
             Command::ToggleSearch => chat::toggle_search(state),
             Command::RunSearch => chat::run_search(state),
             Command::CloseChatDrawer => state.chat.drawer = None,
             Command::JumpToMessage(message) => chat::jump_to(state, message),
-            Command::AttachFile => {
-                if chat::attach(state, self.next_upload + 1) {
-                    self.next_upload += 1;
-                }
+            Command::AttachFile => chat::attach(state, &mut self.next_upload),
+            Command::AttachPasted(pasted) => {
+                chat::attach_pasted(state, &mut self.next_upload, &pasted);
             }
             Command::RemoveUpload(id) => state.chat.uploads.retain(|upload| upload.id != id),
             Command::SetShowChatImages(_)
@@ -559,6 +566,7 @@ impl FixtureCore {
         // with its button, the overlay with its switch.
         super::diagnostics::sync(state);
         pictures::follow(state);
+        moves::follow(state);
     }
 
     fn select_channel(&mut self, state: &mut ShellState, channel: ChannelId) {
@@ -574,12 +582,13 @@ impl FixtureCore {
         state.selected_channel = channel;
         state.center = CenterView::Chat;
         if state.chat.channel == channel {
+            chat::show_newest(&mut state.chat);
             return;
         }
         let next = self
             .parked_chats
             .remove(&channel)
-            .unwrap_or_else(|| chats::other(&target));
+            .unwrap_or_else(|| other_chat(&target));
         let previous = chat::turn_to(state, next);
         self.parked_chats.insert(previous.channel, previous);
         // A draft belongs to the channel it was typed in; the fixture drops it.
@@ -1118,55 +1127,6 @@ fn show_own_name(state: &mut ShellState, name: &str) {
     }
 }
 
-/// Starts watching the stream `source` that `owner` shares into the
-/// user's room.
-fn watch_stream(
-    state: &mut ShellState,
-    owner: crate::model::UserId,
-    source: crate::model::StreamSource,
-    camera_corner: Corner,
-) {
-    let shares = |what: StreamSource| {
-        state.me.room.as_ref().is_some_and(|own| {
-            state
-                .voice_rooms
-                .iter()
-                .filter(|room| room.id == own.id)
-                .flat_map(|room| &room.streams)
-                .any(|stream| stream.owner == owner && stream.source == what)
-        })
-    };
-    if !shares(source) {
-        return;
-    }
-    // The camera of who shares the screen is a small picture on it.
-    let camera =
-        (source == StreamSource::Screen && shares(StreamSource::Camera)).then_some(CameraInset {
-            hidden: false,
-            corner: camera_corner,
-        });
-    state.center = CenterView::Room;
-    // Another stream comes on show as the one before was: in the window,
-    // on the whole screen, or in the window of its own.
-    let (fullscreen, popped_out) = state
-        .stream_view
-        .as_ref()
-        .map_or((false, false), |view| (view.fullscreen, view.popped_out));
-    state.stream_view = Some(StreamView {
-        owner,
-        source,
-        volume: 100,
-        has_sound: true,
-        muted: false,
-        diagnostics_open: false,
-        fullscreen,
-        problem: String::new(),
-        camera,
-        popped_out,
-        stats: super::stream_stats(),
-    });
-}
-
 /// A join code no party of the fixture accepts, to show the refusal: a
 /// whole code as far as the fixture can tell, and a used one.
 pub const REFUSED_JOIN_CODE: &str = "FRE0gYdOURcAw8sSU5EYeeAAAAAAAAC7CXyM1aB2eUfPD6DyT27Lu70U";
@@ -1283,10 +1243,13 @@ fn toggle_reaction(state: &mut ShellState, message: MessageId, index: usize) {
 
 mod admin;
 pub(crate) mod chat;
+mod history;
 mod lists;
 mod middle;
+pub(super) mod moves;
 mod own_voice;
 mod pictures;
+mod streams;
 #[cfg(test)]
 mod tests;
 mod trust;

@@ -1,11 +1,14 @@
-//! What the builders of the toolkit take from the motion of the interface.
+//! How the builders of the toolkit take a motion: the movements and the
+//! transitions of [`motion`](super) as methods of theirs.
 
 use lurq::{
     components::{Button, Column, Row, Slider, Stack},
     node::{Outline, color::Color},
 };
 
-use super::{Enter, Exit, Motion, clear, dim, glow, state_dim, state_fill, state_stroke, stroke};
+use super::{
+    Enter, Exit, Motion, clear, dim, fill, glow, ring, state_dim, state_fill, state_stroke, stroke,
+};
 use crate::theme::tokens::Surface;
 
 /// How much a pressed control dims.
@@ -13,7 +16,7 @@ const PRESSED_OPACITY: f32 = 0.72;
 /// The ring of what the keyboard is on: its width and its distance from the
 /// edge. It lies inside: a list, a panel and a dialog cut off what reaches
 /// past them.
-const FOCUS_RING: (f32, f32) = (2.0, -2.0);
+pub(crate) const FOCUS_RING: (f32, f32) = (2.0, -2.0);
 /// How far the ring stands from what has no edge of its own: a message.
 const FOCUS_RING_APART: f32 = 4.0;
 
@@ -68,6 +71,11 @@ pub trait Animated: Sized {
     #[must_use]
     fn ringed(self, ring: Color) -> Self;
 
+    /// The same ring while `on`: for a part of a control that is ringed in
+    /// place of the whole.
+    #[must_use]
+    fn ringed_while(self, on: bool, ring: Color) -> Self;
+
     /// The same ring outside of the element, for one that has no edge of
     /// its own to draw it along.
     #[must_use]
@@ -104,13 +112,13 @@ macro_rules! animated {
             fn hover_fill(self, fill: Color) -> Self {
                 self.background(clear(fill))
                     .hovered(move |style| style.background(fill))
-                    .transition(super::fill())
+                    .transition(self::fill())
                     .transition(stroke())
             }
 
             fn hover_tint(self, fill: Color) -> Self {
                 self.hovered(move |style| style.background(fill))
-                    .transition(super::fill())
+                    .transition(self::fill())
                     .transition(stroke())
             }
 
@@ -124,7 +132,7 @@ macro_rules! animated {
                         .border_inside(1.0, clear(surface.border))
                         .hovered(move |style| style.background(hover))
                 };
-                row.transition(super::fill()).transition(stroke())
+                row.transition(self::fill()).transition(stroke())
             }
 
             fn pressable(self) -> Self {
@@ -135,21 +143,27 @@ macro_rules! animated {
             fn press_fill(self, fill: Color) -> Self {
                 self.background(clear(fill))
                     .active(move |style| style.background(fill))
-                    .transition(super::fill())
+                    .transition(self::fill())
             }
 
             fn ringed(self, ring: Color) -> Self {
                 self.focus_visible(move |style| {
                     style.outline(Outline::new(FOCUS_RING.0, ring).offset(FOCUS_RING.1))
                 })
-                .transition(super::ring())
+                .transition(self::ring())
+            }
+
+            fn ringed_while(self, on: bool, ring: Color) -> Self {
+                let ring = if on { ring } else { clear(ring) };
+                self.outline(Outline::new(FOCUS_RING.0, ring).offset(FOCUS_RING.1))
+                    .transition(self::ring())
             }
 
             fn ringed_apart(self, ring: Color) -> Self {
                 self.focus_visible(move |style| {
                     style.outline(Outline::new(FOCUS_RING.0, ring).offset(FOCUS_RING_APART))
                 })
-                .transition(super::ring())
+                .transition(self::ring())
             }
 
             fn follows_state(self) -> Self {

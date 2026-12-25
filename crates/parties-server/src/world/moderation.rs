@@ -28,31 +28,30 @@
 //! | `MoveMember` | Moves the member's sessions that are in voice, or one of them, to another voice channel the member may be in |
 //! | `DisconnectMember` | Takes them out of voice |
 //!
-//! A removed member's messages stay. They are sent without an author from
-//! then on: the account they name no longer exists.
+//! A removed member's messages stay, and so does the name they went by
+//! (`removal`): it is sent beside what names them (`former`).
 
 use std::collections::BTreeSet;
 
-use parties_perm::{ChannelId, Permissions, Timestamp, UserId};
-use parties_proto::codes::CloseCode;
-use parties_proto::ids::{AttachmentId, JoinCodeId, SessionId};
+use parties_perm::{ChannelId, Permissions, Timestamp, UserId, check_enter};
+use parties_proto::ids::{JoinCodeId, SessionId};
 use parties_proto::limits::{MAX_PICTURE_LEN, MAX_TIMEOUT};
-use parties_proto::text;
 use parties_proto::v2::{self, StatusCode, response::Payload};
+use parties_proto::{names, text};
 use sha2::{Digest, Sha512};
 use thiserror::Error;
 
 use super::access::{Authorized, Reject, Reply, field};
+use super::removal::Removal;
 use super::{Scope, Seat, World};
 use crate::audit::{AuditAction, AuditChanges, AuditEntry, AuditTarget};
 use crate::bounds::{JOIN_CODE_RETENTION_MS, MAX_BANS};
 use crate::ids::BanId;
 use crate::model::{
-    Ban, ChannelKind, ChannelState, JoinCodeRecord, JoinCodeStatus, MemberState, PictureHash,
-    PictureInfo, PictureType,
+    Ban, ChannelKind, JoinCodeRecord, JoinCodeStatus, MemberState, PictureHash, PictureInfo,
+    PictureType,
 };
 use crate::outcome::Outcome;
-use crate::storage::{StorageError, Tx};
 
 /// What to ban: a member, and nothing else
 /// (`docs/architecture/12-decisions.md`, D-37).
@@ -113,17 +112,6 @@ impl From<Reject> for HostError {
 
 /// What a member is told who acts on the member of a live local session.
 const LOCAL_SESSION_IS_TARGET: &str = "the member is signed in at the server's own machine (a local session) and is protected as the owner is while that lasts";
-
-/// What removing a member takes with it.
-struct Removal {
-    member: MemberState,
-    /// The channels that carried an overwrite for the member, without it.
-    channels: Vec<ChannelState>,
-    /// The member's picture, when nobody else uses it.
-    picture: Option<PictureHash>,
-    /// The member's uploads that no message names.
-    uploads: Vec<AttachmentId>,
-}
 
 impl World {
     // ------------------------------------------------------------------
@@ -186,99 +174,6 @@ impl World {
     fn removal(&self, user: UserId) -> Result<Removal, Reject> {
         let member = self.moderated(user)?;
         Ok(self.removal_of(member))
-    }
-
-    /// What removing `member` takes with it, whoever removes them.
-    fn removal_of(&self, member: MemberState) -> Removal {
-        let user = member.id;
-        let target = parties_perm::OverwriteTarget::Member(user);
-        let channels = self
-            .d
-            .channels
-            .values()
-            .filter(|channel| channel.overwrite_for(target).is_some())
-            .cloned()
-            .map(|mut channel| {
-                channel
-                    .overwrites
-                    .retain(|overwrite| overwrite.target() != target);
-                channel.revision += 1;
-                channel
-            })
-            .collect();
-        let picture = member
-            .picture
-            .filter(|picture| !self.picture_in_use(picture, user));
-        let uploads = self
-            .d
-            .uploads
-            .values()
-            .filter(|upload| upload.uploader == user)
-            .map(|upload| upload.id)
-            .collect();
-        Removal {
-            member,
-            channels,
-            picture,
-            uploads,
-        }
-    }
-
-    fn write_removal(tx: &Tx<'_>, removal: &Removal) -> Result<(), StorageError> {
-        for channel in &removal.channels {
-            tx.put_channel(channel)?;
-        }
-        tx.delete_member(removal.member.id)?;
-        for upload in &removal.uploads {
-            tx.delete_attachment(*upload)?;
-        }
-        if let Some(picture) = &removal.picture {
-            tx.delete_picture(picture)?;
-        }
-        Ok(())
-    }
-
-    /// Carries a removal out in memory, after the database has taken it:
-    /// the member's sessions are told and closed, everyone else learns
-    /// that the member left.
-    fn apply_removal(
-        &mut self,
-        removal: Removal,
-        kind: v2::RemovalKind,
-        reason: &str,
-        ban_expires_at: Option<Timestamp>,
-    ) {
-        let user = removal.member.id;
-        self.emit_removed(user, kind, reason, ban_expires_at);
-        self.d.members.remove(&user);
-        for key in &removal.member.keys {
-            self.keys.remove(&key.key);
-        }
-        if let Some(picture) = removal.picture {
-            self.d.pictures.remove(&picture);
-        }
-        for upload in removal.uploads {
-            self.d.uploads.remove(&upload);
-            self.carried.remove(&upload);
-            self.removed_attachments.push(upload);
-        }
-        let code = match kind {
-            v2::RemovalKind::Banned => CloseCode::Banned,
-            v2::RemovalKind::Kicked | v2::RemovalKind::Left | v2::RemovalKind::Unspecified => {
-                CloseCode::Kicked
-            }
-        };
-        for session in self.sessions_of(user) {
-            self.close_session(session, code);
-        }
-        self.online.remove(&user);
-        let touched: Vec<ChannelId> = removal.channels.iter().map(|channel| channel.id).collect();
-        for channel in removal.channels {
-            self.d.channels.insert(channel.id, channel);
-        }
-        self.emit_channels_updated(&touched);
-        self.emit_member_left(user);
-        self.deadline = None;
     }
 
     // ------------------------------------------------------------------
@@ -413,7 +308,7 @@ impl World {
         let ban = Ban {
             id: BanId(self.next_id()),
             user: request.user,
-            display_name: member.display_name.clone(),
+            display_name: names::shown(&member.display_name, &member.nickname).to_owned(),
             keys,
             reason: request.reason.clone(),
             actor,
@@ -921,7 +816,6 @@ impl World {
         let user = UserId(request.user_id);
         let destination = ChannelId(request.channel_id);
         self.moderated(user)?;
-        let needed = Permissions::VIEW_CHANNEL | Permissions::CONNECT;
         let channel = self
             .d
             .channels
@@ -937,14 +831,14 @@ impl World {
         if channel.kind != ChannelKind::Voice {
             return Err(Reject::invalid("channel_id: not a voice channel"));
         }
-        parties_perm::require(actor, needed)?;
+        check_enter(actor)?;
         // Everyone in a voice channel may be there: the member is not
         // moved to where their own permissions would take them out again.
         let target = self
             .perm(user)
             .ok_or_else(Reject::not_found)?
             .in_channel(channel, self.now);
-        if !target.contains(needed) {
+        if check_enter(target).is_err() {
             return Err(Reject::precondition(
                 "the member may not be in that voice channel",
             ));

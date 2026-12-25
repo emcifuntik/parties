@@ -384,7 +384,7 @@ the code, which also knows the voice channel of a session),
 | `KickMember` | Server | `KickMembers` | H5, H11. The member's unused join codes are revoked with it |
 | `BanMember` | Server | `BanMembers` | H5, H11. The member's unused join codes are revoked with it. A ban names a member and no address (D-37) |
 | `ServerMute` | Target's voice channel | `MuteMembers` | H5 |
-| `MoveMember` | Source and destination channel | `MoveMembers` in source, `Connect` in destination | H5 |
+| `MoveMember` | Source and destination channel | `MoveMembers` in the source; `ViewChannel` and `Connect` in the destination, for whoever moves and for who is moved. The user limit of the destination is not counted (`parties_perm::check_move_into`) | H5 |
 | `UpdateServerSettings` | Server | `ManageServer` | |
 | `FetchAuditLog` | Server | `ViewAuditLog` | |
 
@@ -489,8 +489,13 @@ minutes after joining and no longer.
 - The overwrites of channels they can view.
 - Their own effective permissions per channel and their limits, computed by
   the server and updated through `PermissionsUpdated`. The client uses these
-  to show or hide controls. It uses `parties-perm` locally only for the role
-  editor's live preview and a "view server as role" mode.
+  to show or hide controls. It uses `parties-perm` locally for the role
+  editor's live preview and a "view server as role" mode, and to say who can
+  be taken to another voice channel and which channel takes them
+  (`parties_perm::moves`): that needs what somebody else may do there, and is
+  the function the server's gate calls. What a member holds in a channel is
+  resolved from what the client is told of them; the answer of the server
+  counts.
 
 A client never needs to be trusted: hiding a button is a convenience, the
 gate in section 7 is the rule.

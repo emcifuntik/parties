@@ -33,7 +33,7 @@
 //! | Pictures of the images of messages | Asked for: `MAX_SHOWN_PREVIEWS`, the newest images of the chat on show. Held: `MAX_HELD_PREVIEWS` copies of at most `MAX_PREVIEW_PICTURE_BYTES` each (`PREVIEW_PICTURES_BYTES` together); the ones that were on show longest ago go first. Decoded: one file at a time, on the blocking pool (all in `limits`) |
 //! | The stream that is watched | One: the newest wish wins, an older one is never queued |
 //! | The full picture of the viewer | One: the latest wish wins, and the one before it is let go. Fetched and decoded within the bounds of the small copies; held as its pixels in four bytes each, and in halves of its size down to `SMALLEST_FULL_SIDE`, which is a third more (all in `limits`) |
-//! | Stills of the streams on the tiles | Asked for: `MAX_SHOWN_STILLS` (in `limits`), the streams whose tiles are drawn; the newest wish wins. Held: a copy of each still the engine holds for the session, which is bounded there (`parties_core::limits::MAX_HELD_STREAM_PREVIEWS`), and of the one it took the place of: two PNGs a stream, of at most 384 KiB each |
+//! | Stills of the streams on the tiles | Asked for: `MAX_SHOWN_STILLS` (in `limits`), the streams whose tiles are drawn, in the room or in the strip; the newest wish wins. Held: a copy of each still the engine holds for the session, which is bounded there (`parties_core::limits::MAX_HELD_STREAM_PREVIEWS`, and one for each own share), and of the one it took the place of: two PNGs a stream, of at most 384 KiB each |
 //! | Surfaces of the streams on show | `MAX_SHOWN_STREAMS` (in `limits`): one per stream of the list a turn gives, which is that long at most. Each holds one picture of the toolkit and the buffers it recycles |
 //! | Freezes of the watched streams | A window per stream the statistics of a session list, each of `MAX_FREEZE_MARKS` marks at most |
 //! | The party the join dialog asks about | One: the newest wish wins, a query for an older one is dropped. How many queries a minute, and how many at once, is the engine's bound |
@@ -125,16 +125,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use parties_core::{
     CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
-    EncoderSurvey, Engine, MessageKey, NamedKey, NewMessage, PictureHash, PictureLookup,
-    PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle, SessionId,
-    SessionState, ShareKind as VideoKind, Update, VideoDiagnostics, VideoError, VideoFrames,
+    EncoderSurvey, Engine, MessageKey, NewMessage, PictureHash, PictureLookup, PlatformServices,
+    RequestError, SearchQuery, SessionHandle, SessionId, SessionState, ShareKind as VideoKind,
+    Update, VideoDiagnostics, VideoError, VideoFrames,
 };
 use parties_identity::key_link::LinkStatement;
 use parties_identity::{PhraseV2, passkey};
@@ -142,7 +141,7 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::{IdentitySecret, NewKey, Store, StoreError};
 use parties_transport::Refusal;
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use super::authenticator::{
@@ -150,24 +149,24 @@ use super::authenticator::{
 };
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
-    Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Looked,
-    Lookup, Outcome, Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey,
+    ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Lookup, Outcome, Page,
+    PageKind, ShownStream, StreamKey,
 };
 use super::limits::{
-    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
-    LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES,
-    MAX_UPLOAD_PICTURES, MEMBER_PAGE, PICTURE_ASK_INTERVAL, TYPING_NOTICE_INTERVAL,
+    DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE, LINK_REPORT_TIMEOUT, LOOKUP_STILL,
+    MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES, PICTURE_ASK_INTERVAL,
+    TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::pictures::{FullNews, WantedFull, WantedPreview};
 use super::project::{NoteBasis, note_basis, project};
 use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
-    capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_news,
-    full_screen, join_upkeep, kept_in_view, meter_effect, route, sessions_changed, settle,
-    shown_streams, slider_settings, stats_in_view, stream_upkeep, stream_wish, updates_told,
-    updates_upkeep, wanted_chat, wanted_full, wanted_lookup, wanted_previews, wanted_stills,
-    watch_effect, watch_steps, write_through,
+    capture_upkeep, chat_changed, chat_upkeep, diagnostics_in_view, full_news, full_screen,
+    join_upkeep, kept_in_view, meter_effect, moves_upkeep, note_place, pages_upkeep, route,
+    sessions_changed, settle, shown_streams, slider_settings, stats_in_view, stream_upkeep,
+    stream_wish, updates_told, wanted_chat, wanted_full, wanted_lookup, wanted_previews,
+    wanted_stills, watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, Still,
@@ -185,25 +184,30 @@ use crate::view_model::{FullPixels, ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
 
+mod attach;
 mod files;
 mod full_picture;
+mod lookup;
+mod outside;
 mod pictures;
 mod previews;
+mod requests;
 mod run;
 mod surfaces;
+mod tasks;
 mod thumbnails;
 mod trust;
 mod updates;
 mod voice;
 
-pub(super) use self::full_picture::keep_viewer;
-pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
-pub(super) use self::previews::keep_previews;
-use self::previews::{PreviewBook, upload_picture};
-pub(super) use self::run::{EffectQueues, Places, effect_queues, run_effects};
+use self::full_picture::keep_viewer;
+use self::lookup::keep_lookup;
+use self::pictures::{keep_camera_preview, keep_pictures};
+use self::previews::{PreviewBook, keep_previews};
+pub(super) use self::run::{EffectQueues, Places, effect_queues};
+pub(super) use self::tasks::start_tasks;
 pub use self::thumbnails::ThumbnailCounters;
-use self::thumbnails::WantedThumbnail;
-pub(super) use self::thumbnails::keep_thumbnails;
+use self::thumbnails::{WantedThumbnail, keep_thumbnails};
 use self::trust::TrustSlot;
 
 /// Writes the display name the user typed at the first run.
@@ -487,12 +491,11 @@ pub(super) struct Shared {
     /// of.
     preview_arrived: Notify,
     /// The small copies of the images attached to the message being
-    /// written, for their chips: at most [`MAX_UPLOAD_PICTURES`], each
+    /// written, for their chips: at most `MAX_UPLOAD_PICTURES`, each
     /// gone with its upload.
     upload_pictures: Mutex<UploadPictures>,
-    /// One place: taken while one of those copies is made, so that one
-    /// file is decoded at a time, however many were attached.
-    upload_decoding: Semaphore,
+    /// What bounds the attaching, and what is still wanted of it.
+    attaching: attach::Attaching,
     /// The stream the window shows full size: the one that is to be
     /// watched in the engine, and whether its pictures are wanted. The
     /// latest wish wins.
@@ -644,7 +647,7 @@ impl Shared {
             full_picture: Mutex::new(None),
             preview_arrived: Notify::new(),
             upload_pictures: Mutex::default(),
-            upload_decoding: Semaphore::new(1),
+            attaching: attach::Attaching::default(),
             stream_wanted: watch::Sender::new(None),
             stream_asked: watch::Sender::new(Asked::default()),
             camera_wanted: watch::Sender::new(None),
@@ -787,7 +790,16 @@ impl Shared {
         let place = (core.view.view, core.view.settings_page);
         let asked = match input {
             Input::Command(command) => route(&mut core.view, &core.sources, command, now_ms),
-            Input::Outcome(outcome) => settle(&mut core.view, &core.sources, outcome, now_ms),
+            Input::Outcome(outcome) => {
+                // What was attached is shown as an upload from the turn on
+                // that ends its row.
+                let mut asked = Vec::new();
+                if outcome.has_attached() {
+                    asked = self.take_sessions(core, now_ms);
+                }
+                asked.extend(settle(&mut core.view, &core.sources, outcome, now_ms));
+                asked
+            }
             Input::Sessions => self.take_sessions(core, now_ms),
             Input::Rows {
                 seq,
@@ -885,10 +897,8 @@ impl Shared {
         effects.extend(asked);
         // A capture of a shortcut ends with the page it was started on.
         capture_upkeep(&mut core.view, place);
-        // So do the microphone test and the camera preview, each with its
-        // page; and the cameras are asked for when theirs comes into view.
-        let mut kept = devices_upkeep(&mut core.view, &core.sources);
-        kept.extend(updates_upkeep(&mut core.view, &core.sources));
+        // The other pages of the settings have things to end and to ask too.
+        let kept = pages_upkeep(&mut core.view, &core.sources);
         write_through(&mut core.sources, &kept);
         effects.extend(kept);
         // What the engine keeps on disk: read by every turn, which costs
@@ -908,6 +918,7 @@ impl Shared {
             *open = wanted;
             changed
         });
+        self.attaching.keep(&core.view.attaching);
         // The images of the chat on show whose pictures the window draws:
         // the engine fetches a file when it is asked for, so only these
         // are.
@@ -936,6 +947,7 @@ impl Shared {
         // received and copied only while the room is in view. Its sound
         // goes on meanwhile.
         stream_upkeep(&mut core.view, &core.sources);
+        moves_upkeep(&mut core.view, &core.sources, now_ms);
         let wanted = stream_wish(&core.view, &core.sources);
         self.stream_wanted.send_if_modified(|watched| {
             let changed = *watched != wanted;
@@ -1036,14 +1048,12 @@ impl Shared {
                 // The engine was not told whether somebody looks at the
                 // saved parties: the next turn tells it. It must not go on
                 // asking them because a queue was full.
-                for unsent in core::iter::once(*refused).chain(effects) {
-                    match unsent {
-                        Effect::WatchParties(_) => core.watching = !core.watching,
-                        // Nobody is on the way into a room for it.
-                        Effect::JoinVoice(join) => core.view.room_presses.ended(join.number),
-                        _ => {}
-                    }
+                let unsent = core::iter::once(*refused).chain(effects);
+                let unsent: Vec<Effect> = unsent.collect();
+                if (unsent.iter()).any(|effect| matches!(effect, Effect::WatchParties(_))) {
+                    core.watching = !core.watching;
                 }
+                core.view.not_asked(&unsent);
                 // The queue is full, or the driver has stopped: the rest of
                 // what the turn asked for is not done, and the window says
                 // so.
@@ -1058,6 +1068,7 @@ impl Shared {
         } else {
             self.speak(core);
             let state = project(&core.sources, &core.view, now_ms);
+            note_place(&mut core.view, &core.sources, &state);
             // Where the turn left a signal of the toolkit as `base` had it,
             // the signal is not written and may hold something newer: the
             // next turn sees that it differs from this and takes it.
@@ -1176,45 +1187,6 @@ impl Shared {
         });
         let voice = [state.microphone, state.on_the_way];
         Some((sessions, voice.map(|id| Some(SessionKey(id?.get())))))
-    }
-
-    /// Makes the small copies of the images that were just attached, for
-    /// their chips in the composer: `attached` names each upload and the
-    /// file it reads. A copy is made from the file on this device
-    /// ([`upload_picture`]), off the threads of the runtime, one file at a
-    /// time; a turn then shows it. A file that is no picture the window
-    /// shows keeps the sign of its kind, and so does one beyond the copies
-    /// the window holds. Nothing is asked of the party.
-    fn picture_uploads(self: &Arc<Self>, session: SessionKey, attached: Vec<(u64, PathBuf)>) {
-        if attached.is_empty() {
-            return;
-        }
-        let shared = Arc::clone(self);
-        tokio::spawn(async move {
-            // The place is given back when the task ends.
-            let _place = shared.upload_decoding.acquire().await;
-            for (upload, path) in attached {
-                if *shared.stopped().borrow() {
-                    break;
-                }
-                let made = tokio::task::spawn_blocking(move || upload_picture(&path))
-                    .await
-                    .ok()
-                    .flatten();
-                let Some(picture) = made else {
-                    continue;
-                };
-                {
-                    let mut held = lock(&shared.upload_pictures);
-                    if held.len() >= MAX_UPLOAD_PICTURES {
-                        break;
-                    }
-                    Arc::make_mut(&mut held).insert((session, upload), picture);
-                }
-                // A turn reads the copies and shows what is new.
-                shared.changed.notify_one();
-            }
-        });
     }
 
     /// A session published new statistics of its video: the freezes of the
@@ -1575,7 +1547,7 @@ impl Shared {
                     draft,
                     error: gone,
                 }),
-                _ => None,
+                call => call.row().and_then(|row| done(attach::session_gone(row))),
             };
         };
         // The engine's key of a row, from the number the window knows it
@@ -1604,7 +1576,7 @@ impl Shared {
                 .jump_to_latest(channel)
                 .await
                 .err()
-                .and_then(|error| refused(msg::failed_go_newest(), error)),
+                .and_then(|error| done(ChatDone::NotAtNewest(error))),
             ChatCall::MarkRead(message) => {
                 session.mark_read(channel, message).await;
                 None
@@ -1713,7 +1685,12 @@ impl Shared {
                     .map(|found| found.messages);
                 done(ChatDone::Found { query, result })
             }
-            ChatCall::Attach { room } => self.attach(model, chat, &session, room).await,
+            call @ (ChatCall::Attach { .. }
+            | ChatCall::AttachFiles { .. }
+            | ChatCall::AttachPicture { .. }) => {
+                let attached = self.attach(model, &session, chat, call).await;
+                attached.and_then(done)
+            }
             ChatCall::CancelTransfer(number) => {
                 if let Some(id) = transfer_of(number) {
                     session.cancel_transfer(id).await;
@@ -1879,109 +1856,6 @@ impl Shared {
                 .session(session)
                 .and_then(|summary| summary.party)
                 .and_then(party_id),
-        }
-    }
-
-    /// Sends a request and reads what the window keeps of its answer.
-    async fn request(engine: &Engine, ask: &Ask) -> Result<Answer, RequestError> {
-        let session = Self::session_id(engine, ask.session).ok_or(RequestError::NoSuchSession)?;
-        macro_rules! done {
-            ($request:expr) => {
-                engine
-                    .request(session, $request.clone())
-                    .await
-                    .map(|_| Answer::Done)
-            };
-        }
-        match &ask.request {
-            PartyRequest::SetPresence(request) => done!(request),
-            PartyRequest::SetNickname(request) => done!(request),
-            PartyRequest::UpdateProfile(request) => done!(request),
-            PartyRequest::CreateChannel(request) => engine
-                .request(session, request.clone())
-                .await
-                .map(Answer::Channel),
-            PartyRequest::UpdateChannel(request) => done!(request),
-            PartyRequest::DeleteChannel(request) => done!(request),
-            PartyRequest::SetOverwrite(request) => done!(request),
-            PartyRequest::DeleteOverwrite(request) => done!(request),
-            PartyRequest::CreateRole(request) => engine
-                .request(session, request.clone())
-                .await
-                .map(Answer::Role),
-            PartyRequest::UpdateRole(request) => done!(request),
-            PartyRequest::DeleteRole(request) => done!(request),
-            PartyRequest::RevokeRole(request) => done!(request),
-            PartyRequest::AssignRole(request) => done!(request),
-            PartyRequest::ReorderRoles(request) => done!(request),
-            PartyRequest::ReorderChannels(request) => done!(request),
-            PartyRequest::KickMember(request) => done!(request),
-            PartyRequest::BanMember(request) => done!(request),
-            PartyRequest::UnbanMember(request) => done!(request),
-            PartyRequest::ServerMute(request) => done!(request),
-            PartyRequest::UpdateServerSettings(request) => engine
-                .request(session, (**request).clone())
-                .await
-                .map(|_| Answer::Done),
-            PartyRequest::CreateJoinCode(request) => engine
-                .request(session, request.clone())
-                .await
-                .map(|made| Answer::JoinCode(made.into())),
-            PartyRequest::RevokeJoinCode(request) => done!(request),
-            PartyRequest::FetchServerStats(request) => {
-                engine.request(session, *request).await.map(Answer::Stats)
-            }
-        }
-    }
-
-    /// Runs a bulk request.
-    async fn fetch(engine: &Engine, session: SessionKey, page: Page) -> Result<Rows, RequestError> {
-        let session = Self::session_id(engine, session).ok_or(RequestError::NoSuchSession)?;
-        match page {
-            Page::Members { after } => engine
-                .fetch(
-                    session,
-                    v2::ListMembers {
-                        after_id: after,
-                        limit: MEMBER_PAGE,
-                        ..v2::ListMembers::default()
-                    },
-                )
-                .await
-                .map(|page| Rows::Members { after, page }),
-            Page::JoinCodes => engine
-                .fetch(
-                    session,
-                    v2::ListJoinCodes {
-                        limit: CODE_PAGE,
-                        include_inactive: true,
-                        ..v2::ListJoinCodes::default()
-                    },
-                )
-                .await
-                .map(Rows::JoinCodes),
-            Page::Bans => engine
-                .fetch(
-                    session,
-                    v2::ListBans {
-                        limit: BAN_PAGE,
-                        ..v2::ListBans::default()
-                    },
-                )
-                .await
-                .map(Rows::Bans),
-            Page::Audit { before } => engine
-                .fetch(
-                    session,
-                    v2::FetchAuditLog {
-                        anchor: (before != 0)
-                            .then_some(v2::fetch_audit_log::Anchor::BeforeId(before)),
-                        limit: AUDIT_PAGE,
-                        ..v2::FetchAuditLog::default()
-                    },
-                )
-                .await
-                .map(|page| Rows::Audit { before, page }),
         }
     }
 
@@ -3059,11 +2933,8 @@ impl Shared {
                     result.map_err(|error| text::store_error_text(&error)),
                 ))
             }
-            Effect::Copy { text, said } => {
-                let clipboard = self.options.clipboard.as_ref()?;
-                clipboard(&text);
-                Some(Outcome::Copied { said })
-            }
+            Effect::Copy { text, said } => self.copy(&text, said),
+            Effect::OpenLink { address } => self.open_link(model, address).await,
             Effect::Chat(ask) => self.chat(model, &engine, *ask).await,
             Effect::ChoosePicture => self.choose_picture().await,
             Effect::SavePicture(crop) => {
@@ -3299,7 +3170,7 @@ impl Shared {
 /// Keeps the chat the window shows open in the engine, and no other: it
 /// closes the chat that was open and opens the one that is wanted, always
 /// the latest wish. It also tells the engine that the user types there.
-pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
+async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
     let mut wanted = shared.chat_wanted.subscribe();
     let mut stopped = shared.stopped();
     let mut open: Option<ChatKey> = None;
@@ -3368,113 +3239,10 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
     }
 }
 
-/// What the line of the join dialog says about `lookup`, as the outcome a
-/// turn takes.
-fn looked(lookup: &Lookup, found: Looked) -> Input {
-    Input::Outcome(Outcome::Looked {
-        address: lookup.text.clone(),
-        found,
-    })
-}
-
-/// Asks the engine how the party is that the join dialog names, and no
-/// other: always the latest wish, and only once the address field has
-/// been left alone for [`LOOKUP_STILL`].
-///
-/// The field is the toolkit's and changes without a command. Whoever
-/// writes it wakes this task ([`Shared::address_typed`]); the task waits
-/// for the field to be still, lets one turn take its text, and then asks
-/// about what that turn wants. A query that is under way when the field
-/// is written again, when the wish changes or when the dialog closes is
-/// dropped where it stands: its socket closes, and nothing it would have
-/// brought is shown.
-pub(super) async fn keep_lookup(shared: Arc<Shared>, model: ShellModel) {
-    let Some(engine) = shared.engine() else {
-        return;
-    };
-    // The queries of this window's join dialog: the engine holds them to
-    // its budget, whatever is typed.
-    let mut lookups = engine.queries().lookups();
-    drop(engine);
-    let mut wanted = shared.lookup_wanted.subscribe();
-    let mut stopped = shared.stopped();
-    // The wish that was last asked about, answered or not.
-    let mut asked: Option<Lookup> = None;
-    loop {
-        if *stopped.borrow() {
-            break;
-        }
-        // What a new text in the field holds is read from it at once: a
-        // turn, and no query.
-        if shared.link_arrived.swap(false, Ordering::AcqRel) {
-            shared.background(&model, Input::Refresh);
-        }
-        // Nothing is asked about a field that is being typed into.
-        if let Some(wait) = shared.address_unsettled() {
-            tokio::select! {
-                _ = stopped.changed() => break,
-                () = shared.address_changed.notified() => {}
-                () = tokio::time::sleep(wait) => {}
-            }
-            continue;
-        }
-        // The field is still: a turn takes its text and says which party
-        // it names.
-        if shared.address_dirty.swap(false, Ordering::AcqRel) {
-            shared.background(&model, Input::Refresh);
-        }
-        let wish = wanted.borrow_and_update().clone();
-        if wish != asked {
-            asked.clone_from(&wish);
-            if let Some(lookup) = wish {
-                shared.background(&model, looked(&lookup, Looked::Looking));
-                let answer = tokio::select! {
-                    _ = stopped.changed() => break,
-                    // Another wish: this one was not asked to its end, and
-                    // is not remembered as asked.
-                    _ = wanted.changed() => {
-                        asked = None;
-                        continue;
-                    }
-                    () = shared.address_changed.notified() => {
-                        // The text is being changed: what the field holds
-                        // once it is still is asked about anew, also when
-                        // it is this text again.
-                        asked = None;
-                        continue;
-                    }
-                    answer = lookups.ask(
-                        lookup.address.clone(),
-                        Some(NamedKey::Hash(lookup.key_hash)),
-                    ) => answer,
-                };
-                // An answer of another key says nothing of the party; why
-                // nothing answered is not the user's concern here: the line
-                // says that nothing did, and they may still connect.
-                let found = match answer {
-                    Ok(answer) => Looked::Found(answer),
-                    Err(QueryFailure::WrongKey) => Looked::OtherKey,
-                    Err(_) => Looked::Nobody,
-                };
-                shared.background(&model, looked(&lookup, found));
-            }
-        }
-        tokio::select! {
-            _ = stopped.changed() => break,
-            changed = wanted.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-            }
-            () = shared.address_changed.notified() => {}
-        }
-    }
-}
-
 /// Follows what the engine keeps of pictures on disk: a turn reads it
 /// when it changed, and only while the page that shows it is in view. An
 /// engine that keeps nothing on disk has nothing to follow.
-pub(super) async fn follow_kept(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_kept(shared: Arc<Shared>, model: ShellModel) {
     let Some(mut kept) = shared
         .engine()
         .and_then(|engine| engine.picture_cache().watch())
@@ -3502,7 +3270,7 @@ pub(super) async fn follow_kept(shared: Arc<Shared>, model: ShellModel) {
 
 /// Follows what the saved parties answered to the server query: the
 /// engine's state, read by a turn when it changed.
-pub(super) async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -3525,7 +3293,7 @@ pub(super) async fn follow_queries(shared: Arc<Shared>, model: ShellModel) {
 /// one that is wanted, always the latest wish ([`watch_steps`]). And it
 /// keeps the pictures of that stream on only while somebody can see them:
 /// off, the stream stays watched and its sound goes on.
-pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
+async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
     let mut wanted = shared.stream_wanted.subscribe();
     let mut stopped = shared.stopped();
     // The stream that was last asked for, watched or not.
@@ -3637,7 +3405,7 @@ pub(super) async fn keep_stream(shared: Arc<Shared>, model: ShellModel) {
 /// are told to stop sending it. A camera that cannot be watched (the
 /// party refused, the stream just ended) simply has no picture: the
 /// screen it belongs to is what the user opened, and stays.
-pub(super) async fn keep_camera(shared: Arc<Shared>) {
+async fn keep_camera(shared: Arc<Shared>) {
     let mut wanted = shared.camera_wanted.subscribe();
     let mut stopped = shared.stopped();
     // The camera that was last asked for, watched or not.
@@ -3706,7 +3474,7 @@ pub(super) async fn keep_camera(shared: Arc<Shared>) {
 /// Nothing is waited for beyond the engine taking the list, and nothing
 /// comes back here: a still that arrived is in the state of its session,
 /// which starts a turn as every change of it does.
-pub(super) async fn keep_stills(shared: Arc<Shared>) {
+async fn keep_stills(shared: Arc<Shared>) {
     let mut wanted = shared.stills_wanted.subscribe();
     let mut stopped = shared.stopped();
     // What each session was last told, by session: only sessions that
@@ -3752,7 +3520,7 @@ pub(super) async fn keep_stills(shared: Arc<Shared>) {
 /// Asks the engine once which encoders this machine has, and gives the
 /// window what it found: the engine looks on its blocking pool, which may
 /// take a moment on a machine with hardware encoders.
-pub(super) async fn follow_encoders(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_encoders(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -3776,7 +3544,7 @@ pub(super) async fn follow_encoders(shared: Arc<Shared>, model: ShellModel) {
 /// turn. While nothing of the diagnostics is on show this task waits for
 /// the wish to change and does nothing else, and the engine is told that
 /// nobody looks, so that it samples nothing for them either.
-pub(super) async fn keep_diagnostics(shared: Arc<Shared>, model: ShellModel) {
+async fn keep_diagnostics(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -3840,7 +3608,7 @@ pub(super) async fn keep_diagnostics(shared: Arc<Shared>, model: ShellModel) {
 
 /// Follows the audio of the engine: its state through a turn, its level
 /// on the level's own path.
-pub(super) async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
+async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };
@@ -3863,7 +3631,7 @@ pub(super) async fn follow_audio(shared: Arc<Shared>, model: ShellModel) {
 }
 
 /// Follows the engine and its sessions, and the clock of the notices.
-pub(super) async fn follow(shared: Arc<Shared>, model: ShellModel) {
+async fn follow(shared: Arc<Shared>, model: ShellModel) {
     let Some(engine) = shared.engine() else {
         return;
     };

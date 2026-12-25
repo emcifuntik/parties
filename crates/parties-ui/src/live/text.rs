@@ -10,18 +10,16 @@
 //! ([`set_local_offset`]), and in UTC until then.
 
 use core::time::Duration;
-use std::sync::{Arc, PoisonError, RwLock};
 
 use parties_core::video::{
     Backend, Codec, LimitKind, ProbedEncoder, SourceError, SourceKind, StreamAudioError,
 };
 use parties_core::{
-    ChatError, ConnectError, DisconnectReason, LeaveCause, MusicEnd, PictureError, RemovalKind,
-    RequestError, ShareEnd, ShareKind as VideoKind, SoundProblem, TransferError, VideoError,
+    ConnectError, DisconnectReason, LeaveCause, MusicEnd, PictureError, RemovalKind, RequestError,
+    ShareEnd, ShareKind as VideoKind, SoundProblem, TransferError, VideoError,
 };
 use parties_identity::{Fingerprint, PhraseError};
 use parties_proto::codes::CloseCode;
-use parties_proto::text::TextError;
 use parties_store::StoreError;
 use parties_transport::Refusal;
 
@@ -29,6 +27,14 @@ use crate::l10n::{decimal, number, sentences};
 use crate::model::permission_copy::copy_of;
 use crate::model::{KeyKind, KeyStorage, KeyTask};
 use crate::msg;
+
+mod chat;
+mod local_time;
+
+pub use self::chat::{chat_error_text, chat_refused, not_sent_text};
+use self::local_time::local;
+pub use self::local_time::{LocalOffset, set_local_offset};
+pub(super) use self::local_time::{local_date, local_time};
 
 /// Milliseconds in a second, a minute, an hour and a day.
 const SECOND: i64 = 1000;
@@ -235,71 +241,6 @@ pub fn store_error_text(error: &StoreError) -> String {
         StoreError::KeyExists => msg::store_key_exists().to_owned(),
         _ => msg::store_failed().to_owned(),
     }
-}
-
-/// The sentence for a text the protocol does not take, such as a message.
-pub fn text_error_text(error: &TextError) -> String {
-    match error {
-        TextError::Empty => msg::text_empty().to_owned(),
-        TextError::TooLong { chars, max } => msg::text_too_long(chars, max),
-        TextError::Forbidden { .. } => msg::text_forbidden().to_owned(),
-        TextError::NotAnEmoji => msg::text_not_an_emoji().to_owned(),
-        TextError::NotAMediaType => msg::text_not_a_media_type().to_owned(),
-    }
-}
-
-/// The sentence for a call of the chat that did not succeed, and for a
-/// message that was not delivered. A wait says how long.
-pub fn chat_error_text(error: &ChatError) -> String {
-    match error {
-        ChatError::Text(error) => text_error_text(error),
-        ChatError::TooManyAttachments => msg::chat_error_attachments().to_owned(),
-        ChatError::TooManyMentions => msg::chat_error_mentions().to_owned(),
-        ChatError::NoSuchChannel => msg::chat_error_no_chat().to_owned(),
-        ChatError::NotOpen => msg::chat_error_not_open().to_owned(),
-        ChatError::NoSuchMessage => msg::chat_error_no_message().to_owned(),
-        ChatError::NoSuchUpload => msg::chat_error_no_upload().to_owned(),
-        ChatError::Upload(error) => {
-            sentences(msg::chat_error_upload(), &transfer_error_text(error))
-        }
-        ChatError::SlowMode { retry_after } => msg::chat_error_slow_mode(&in_span(*retry_after)),
-        ChatError::TooManyUnsent => msg::chat_error_unsent().to_owned(),
-        ChatError::Busy => msg::chat_error_busy().to_owned(),
-        ChatError::Request(error) => request_error_text(error),
-    }
-}
-
-/// Why a message of the user was not delivered, for the line under it and
-/// for the notice: what the party said, in the words of who wrote the
-/// message. `slow_mode` says that the channel has a slow mode, and
-/// `timed_out` that the user is in a timeout: a wait in a channel without
-/// a slow mode is the party's limit on how fast one member writes, and a
-/// missing permission during a timeout is the timeout.
-pub fn not_sent_text(error: &ChatError, slow_mode: bool, timed_out: bool) -> String {
-    match error {
-        ChatError::SlowMode { retry_after } if !slow_mode => {
-            msg::chat_error_too_fast(&in_span(*retry_after))
-        }
-        ChatError::Request(RequestError::PermissionDenied { .. }) if timed_out => {
-            msg::chat_error_timeout().to_owned()
-        }
-        // A refusal that names neither a permission nor a rule of rank
-        // says at least what was refused; one that names a permission is
-        // said with its name.
-        ChatError::Request(RequestError::PermissionDenied { missing, rule, .. })
-            if rule.is_none() && !missing.iter().any(|flag| copy_of(flag).is_some()) =>
-        {
-            msg::chat_error_channel().to_owned()
-        }
-        ChatError::Request(RequestError::TooLarge)
-        | ChatError::Request(RequestError::Invalid { .. }) => msg::chat_error_message().to_owned(),
-        error => chat_error_text(error),
-    }
-}
-
-/// "Could not load older messages. The party did not answer in time."
-pub fn chat_refused(failed: &str, error: &ChatError) -> String {
-    sentences(failed, &chat_error_text(error))
 }
 
 /// The sentence for a file that did not get to the party, or from it.
@@ -638,11 +579,8 @@ pub fn size(bytes: u64) -> String {
 
 /// The time of day of an instant: "18:41", in the user's time zone.
 pub fn clock(unix_ms: i64) -> String {
-    let in_day = local(unix_ms).rem_euclid(DAY);
-    msg::time_clock(
-        &format!("{:02}", in_day / HOUR),
-        &format!("{:02}", in_day % HOUR / MINUTE),
-    )
+    let (hour, minute, _) = local_time(unix_ms);
+    msg::time_clock(&format!("{hour:02}"), &format!("{minute:02}"))
 }
 
 /// The day an instant is in, counted from 1970-01-01, in the user's time
@@ -681,69 +619,15 @@ pub fn short_fingerprint(fingerprint: &Fingerprint) -> String {
         .join(":")
 }
 
-/// A day of the proleptic Gregorian calendar, from days since 1970-01-01.
-fn civil(days: i64) -> (i64, u32, u32) {
-    // Howard Hinnant's `civil_from_days`.
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month as u32, day as u32)
-}
-
-/// How far the user's clock is ahead of UTC at an instant: from
-/// milliseconds since the Unix epoch to seconds east of UTC. It is asked
-/// for the instant a date is made of, so that a date of last winter is
-/// shown in last winter's time.
-pub type LocalOffset = Arc<dyn Fn(i64) -> i32 + Send + Sync>;
-
-/// The time zone of the user, as the shell gave it. One for the process:
-/// it is a fact about the machine, not about a window.
-static LOCAL_OFFSET: RwLock<Option<LocalOffset>> = RwLock::new(None);
-
-/// The largest offset a time zone has, with room: fourteen hours and then
-/// some. An answer outside it is not an offset.
-const MAX_OFFSET_SECONDS: i32 = 18 * 60 * 60;
-
-/// Gives the dates of this module the user's time zone, or takes it away
-/// again (`None`: UTC). The platform shell calls it before the window
-/// opens; nothing else reads the system's time zone.
-pub fn set_local_offset(offset: Option<LocalOffset>) {
-    *LOCAL_OFFSET.write().unwrap_or_else(PoisonError::into_inner) = offset;
-}
-
-/// The instant moved by the user's offset: read as UTC, it is the user's
-/// wall clock.
-fn local(unix_ms: i64) -> i64 {
-    let offset = LOCAL_OFFSET
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    let seconds = offset.map_or(0, |offset| {
-        offset(unix_ms).clamp(-MAX_OFFSET_SECONDS, MAX_OFFSET_SECONDS)
-    });
-    unix_ms.saturating_add(i64::from(seconds) * SECOND)
-}
-
 /// The year and the month of an instant, to tell two months apart.
 pub fn year_month(unix_ms: i64) -> (i64, u32) {
-    let (year, month, _) = civil(local(unix_ms).div_euclid(DAY));
+    let (year, month, _) = local_date(unix_ms);
     (year, month)
 }
 
 /// "14 Mar 2026".
 pub fn date(unix_ms: i64) -> String {
-    let (year, month, day) = civil(local(unix_ms).div_euclid(DAY));
+    let (year, month, day) = local_date(unix_ms);
     msg::date(day, month, year)
 }
 
@@ -875,85 +759,6 @@ mod tests {
         assert_eq!(day_label(now, now - 2 * DAY), "12 Mar 2026");
         assert_eq!(day_or_clock(now, now - HOUR), "11:00");
         assert_eq!(day_or_clock(now, now - DAY), "13 Mar 2026");
-    }
-
-    #[test]
-    fn a_message_that_was_not_sent_says_why() {
-        let wait = ChatError::SlowMode {
-            retry_after: Duration::from_millis(3_100),
-        };
-        // The slow mode of the channel, and the party's own limit on how
-        // fast a member writes: each by its name, with the wait.
-        assert_eq!(
-            not_sent_text(&wait, true, false),
-            "This channel is in slow mode. You can write again in 4 s."
-        );
-        assert_eq!(
-            not_sent_text(&wait, false, false),
-            "You are writing too fast. You can write again in 4 s."
-        );
-        let denied = ChatError::Request(RequestError::PermissionDenied {
-            missing: parties_perm::Permissions::EMPTY,
-            rule: None,
-            message: String::new(),
-        });
-        assert_eq!(
-            not_sent_text(&denied, false, true),
-            "You are in a timeout and cannot write until it ends."
-        );
-        assert_eq!(
-            not_sent_text(&denied, false, false),
-            "You are not allowed to write in this channel."
-        );
-        // A permission the party named is said by its name.
-        let named = ChatError::Request(RequestError::PermissionDenied {
-            missing: parties_perm::Permissions::SEND_MESSAGES,
-            rule: None,
-            message: String::new(),
-        });
-        assert_eq!(
-            not_sent_text(&named, false, false),
-            "You need the permission \"Send messages\" for that."
-        );
-        assert_eq!(
-            not_sent_text(&named, false, true),
-            "You are in a timeout and cannot write until it ends."
-        );
-        assert_eq!(
-            not_sent_text(&ChatError::Request(RequestError::TooLarge), false, false),
-            "The message is too long, or holds something the party does not accept."
-        );
-        // Everything else is said as any call of the chat says it.
-        assert_eq!(
-            not_sent_text(&ChatError::Request(RequestError::TimedOut), false, false),
-            "The party did not answer in time."
-        );
-        assert_eq!(
-            not_sent_text(&ChatError::TooManyAttachments, true, true),
-            "A message takes ten files at most."
-        );
-    }
-
-    #[test]
-    fn a_wait_of_slow_mode_is_said() {
-        assert_eq!(
-            chat_error_text(&ChatError::SlowMode {
-                retry_after: Duration::from_millis(11_200)
-            }),
-            "This channel is in slow mode. You can write again in 12 s."
-        );
-        assert_eq!(
-            chat_refused(
-                msg::failed_load_older(),
-                &ChatError::Request(RequestError::TimedOut)
-            ),
-            "Could not load older messages. The party did not answer in time."
-        );
-        // What a server wrote is never part of the sentence.
-        let refused = ChatError::Request(RequestError::Invalid {
-            message: "TEXT OF A SERVER".to_owned(),
-        });
-        assert!(!chat_error_text(&refused).contains("SERVER"));
     }
 
     #[test]

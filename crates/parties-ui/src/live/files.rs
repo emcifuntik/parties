@@ -9,9 +9,9 @@ use crate::msg;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileRequest {
     /// Files to attach to the message being written. It takes `room` more;
-    /// the core leaves out what is beyond that, and says so
-    /// ([`files_left_out`]). A shell to which each file is work may do both
-    /// itself.
+    /// the core leaves out what is beyond that, and says so. A shell to which
+    /// each file is work may leave them out itself, and says it then
+    /// ([`files_left_out`]).
     Attach { room: usize },
     /// One picture, to become the user's profile picture.
     Picture,

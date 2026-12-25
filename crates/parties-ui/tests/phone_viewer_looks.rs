@@ -4,10 +4,10 @@
 mod common;
 
 use common::{
-    chat::IMAGES,
     close,
     looks::{SIZES, fills, has_icon, is_filled, is_surface, look, restless, texts},
     phone::{Phone, SIZE},
+    phone_chat::IMAGES,
     room::{is_apart, tap},
     viewer::{
         FIRST, NEXT, PARTS, SAVE, ZOOM, at_picture, bring_parts, came, comes, double_tap, is_open,

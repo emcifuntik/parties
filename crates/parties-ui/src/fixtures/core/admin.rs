@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use parties_perm::Permissions;
 
-use super::toast;
+use super::{moves, toast};
 use crate::{
     commands::AdminCommand,
     fixtures::party_admin::{FIXTURE_NEW_CODE, effective_check, new_join_code},
@@ -19,7 +19,9 @@ use crate::{
 };
 
 pub(super) mod picks;
+mod profile;
 mod prompts;
+mod voice;
 
 /// The codes the fixture hands out after the first one.
 const MORE_CODES: [&str; 3] = ["M3VXH8T2QK", "B9RLC5WD7N", "Z4GTY6PJ1E"];
@@ -39,7 +41,8 @@ pub(super) struct AdminCore {
 impl AdminCore {
     pub(super) fn handle(&mut self, state: &mut ShellState, command: AdminCommand) {
         match command {
-            AdminCommand::CommitPartyProfile => commit_profile(state),
+            AdminCommand::CommitPartyProfile => profile::commit(state),
+            AdminCommand::ResetPartyProfile => profile::reset(&mut state.party_admin),
             // A fixture has no files to choose from: the picture the party
             // has is the one to adjust, or the sample when it has none.
             AdminCommand::ChangePartyPicture => {
@@ -135,7 +138,8 @@ impl AdminCore {
                 members.menu = (members.menu != Some(user)).then_some(user);
             }
             AdminCommand::CloseMemberMenu => state.party_admin.members.menu = None,
-            AdminCommand::SetServerMute(user, on) => set_server_mute(state, user, on),
+            AdminCommand::SetServerMute(user, on) => voice::set_server_mute(state, user, on),
+            AdminCommand::MoveMember { user, room } => moves::move_member(state, user, room),
             AdminCommand::KickMember(user) => prompts::ask_kick(state, user),
             AdminCommand::BanMember(user) => prompts::ask_ban(state, user),
             // A fixture has no members beyond the ones it lists.
@@ -485,37 +489,6 @@ pub(in crate::fixtures) fn set_party_picture(state: &mut ShellState, picture: Op
     }
 }
 
-fn commit_profile(state: &mut ShellState) {
-    let admin = &mut state.party_admin;
-    let name = admin.name.trim().to_owned();
-    if name.is_empty() {
-        // A party keeps its name when the field is emptied.
-        admin.name.clone_from(&state.party.name);
-    } else {
-        admin.name.clone_from(&name);
-        state.party.name.clone_from(&name);
-        let connected = state.switcher.connected;
-        for tab in &mut state.switcher.parties {
-            if Some(tab.id) == connected {
-                tab.name.clone_from(&name);
-            }
-        }
-        for card in &mut state.home.parties {
-            if Some(card.id) == connected {
-                card.name.clone_from(&name);
-            }
-        }
-    }
-    // What does not fit is cut, as the server would refuse it.
-    if admin.description.chars().count() > PartyAdmin::DESCRIPTION_MAX {
-        admin.description = admin
-            .description
-            .chars()
-            .take(PartyAdmin::DESCRIPTION_MAX)
-            .collect();
-    }
-}
-
 fn select_role(admin: &mut PartyAdmin, id: RoleId) {
     let roles = &mut admin.roles;
     // The owner's row is not a role anyone edits.
@@ -674,21 +647,6 @@ fn cycle_role_filter(admin: &mut PartyAdmin) {
             .copied(),
     };
     members.menu = None;
-}
-
-fn set_server_mute(state: &mut ShellState, user: UserId, on: bool) {
-    let members = &mut state.party_admin.members;
-    members.menu = None;
-    let Some(row) = members.rows.iter_mut().find(|row| row.user == user) else {
-        return;
-    };
-    if row.server_muted == on {
-        return;
-    }
-    row.server_muted = on;
-    let name = row.name.clone();
-    let action = if on { "muted" } else { "unmuted" };
-    log(state, &format!("{action} {name}"), AuditCategory::Members);
 }
 
 /// Takes a member out of the party. Returns their name; `None` for the user

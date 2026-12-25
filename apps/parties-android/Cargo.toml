@@ -91,3 +91,6 @@ parties-server = { path = "../../crates/parties-server" }
 [patch.crates-io]
 # As in the workspace.
 rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }
+# As in the workspace, where Cargo.toml says why.
+swash = { path = "../../vendor/swash" }
+cosmic-text = { path = "../../vendor/cosmic-text" }

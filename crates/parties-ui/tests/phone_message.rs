@@ -4,13 +4,13 @@
 mod common;
 
 use common::{
-    chat::{
-        ANSWER, ANSWER_TO_NONE, FAILED, FILES, IMAGES, MARKED, NAMES_ME, REACTED, SENDING, kinds,
-        open,
-    },
     close,
     looks::{fills, has_icon, ink, is_filled, is_surface, painted_in, texts},
     phone::Phone,
+    phone_chat::{
+        ANSWER, ANSWER_TO_NONE, FAILED, FILES, IMAGES, MARKED, NAMES_ME, REACTED, SENDING, kinds,
+        open,
+    },
     room::lose,
 };
 use lurq::{

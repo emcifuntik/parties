@@ -322,6 +322,9 @@ pub struct AppSettings {
     /// a copy no installer put where it is: the window then says nothing
     /// about updates.
     pub updates: Option<Updates>,
+    /// This client can send crash reports, and so has a switch for them. A
+    /// build from source has nobody to send them to.
+    pub reports_crashes: bool,
 }
 
 impl AppSettings {
@@ -390,9 +393,22 @@ pub enum AppSwitch {
     StartMinimised,
     CloseToTray,
     DiagnosticsOverlay,
+    CrashReports,
 }
 
 impl AppSwitch {
+    /// Every switch, in the order of the page.
+    pub const ALL: [Self; 8] = [
+        Self::NotifyMentions,
+        Self::NotifyRoomJoins,
+        Self::NotifyStreams,
+        Self::StartWithSystem,
+        Self::StartMinimised,
+        Self::CloseToTray,
+        Self::DiagnosticsOverlay,
+        Self::CrashReports,
+    ];
+
     /// The name of the setting.
     pub fn title(self) -> &'static str {
         match self {
@@ -404,6 +420,7 @@ impl AppSwitch {
             Self::CloseToTray if ON_A_MAC => msg::app_close_to_tray_mac(),
             Self::CloseToTray => msg::app_close_to_tray(),
             Self::DiagnosticsOverlay => msg::app_overlay(),
+            Self::CrashReports => msg::app_crash_reports(),
         }
     }
 
@@ -418,6 +435,7 @@ impl AppSwitch {
             Self::StartMinimised => msg::app_start_minimised_hint(),
             Self::CloseToTray => msg::app_close_to_tray_hint(),
             Self::DiagnosticsOverlay => msg::app_overlay_hint(),
+            Self::CrashReports => msg::app_crash_reports_hint(),
         }
     }
 
@@ -431,6 +449,7 @@ impl AppSwitch {
             Self::StartMinimised => "start-minimised",
             Self::CloseToTray => "close-to-tray",
             Self::DiagnosticsOverlay => "diagnostics-overlay",
+            Self::CrashReports => "crash-reports",
         }
     }
 }
@@ -451,6 +470,7 @@ mod tests {
             version: String::new(),
             build: String::new(),
             updates: None,
+            reports_crashes: false,
         };
         assert!(app.is_on(AppSwitch::CloseToTray));
         app.set(AppSwitch::CloseToTray, true);

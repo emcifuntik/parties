@@ -4,12 +4,12 @@
 mod common;
 
 use common::{
-    chat::{
-        ANSWER, FAILED, FILES, IMAGES, MARKED, REACTED, SENDING, kinds, message, open, open_at,
-    },
     close,
     looks::{SIZES, has_icon, ids, ink, is_surface, look, restless, safe_area, texts},
     phone::Phone,
+    phone_chat::{
+        ANSWER, FAILED, FILES, IMAGES, MARKED, REACTED, SENDING, kinds, message, open, open_at,
+    },
     room::lose,
 };
 use parties_ui::{
@@ -317,7 +317,7 @@ fn both_sheets_fit_every_window() {
         *entry = parties_ui::model::Message {
             mine: true,
             // Two rows more than a message without files has.
-            attachments: vec![common::chat::image(91), common::chat::image(92)],
+            attachments: vec![common::phone_chat::image(91), common::phone_chat::image(92)],
             text: "Look".to_owned(),
             ..message(FAILED)
         };

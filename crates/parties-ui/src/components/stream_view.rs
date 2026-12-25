@@ -1,7 +1,8 @@
 //! Watching a stream: the stream fills the middle panel, with who shares it
 //! and its format at the top left, the diagnostics card at the top right
-//! ([`super::diagnostics`]), a bar of controls along the bottom, and the
-//! people of the room in a strip under it.
+//! ([`super::diagnostics`]), a bar of controls along the bottom, and a strip
+//! of the other streams and the people of the room under it
+//! ([`super::stream_strip`]).
 //!
 //! The picture is the live picture of the stream while it has one
 //! ([`stream_picture`]), else the preview picture the room has of it. A stream
@@ -15,39 +16,18 @@
 //! it can be dragged, goes to the nearest corner when it is let go, and a
 //! button of the bar puts it away and brings it back.
 //!
-//! On the whole screen ([`StreamFullscreen`]) the stream is all the window
-//! draws: no title bar, no lists, no strip of people. What lies on the
-//! picture (who shares it, the bar of controls) fades in when the pointer
-//! moves and fades out [`FULLSCREEN_BAR_LINGER`] after it stopped, and the
-//! pointer of the mouse is hidden with it; Escape and the button of the
-//! bar go back into the window.
-//!
-//! In the middle of the bar, as high as the bar, is the *cursor parking
-//! slot*. A pointer that comes to rest in it ([`PARKING_REST`]) is hidden,
-//! and so is everything on the picture, without the long wait; it all comes
-//! back when the pointer leaves the slot. A pointer on its way from one end
-//! of the bar to the other goes through it and parks nowhere. The slot
-//! reaches down to the edge of the screen, so a pointer thrown there lands
-//! in it.
+//! On the whole screen it is drawn by [`super::stream_fullscreen`].
 //!
 //! A stream that was moved to a window of its own
 //! ([`PopOut`](super::pop_out::PopOut)) is not drawn here: its place says
 //! where it is, and brings it back.
 
-use core::time::Duration;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 
 use lurq::{
-    app::{
-        component::Component,
-        ctx::{Ctx, Timeout},
-        events::{DragEvent, KeyboardEvent, MouseEvent},
-    },
+    app::events::DragEvent,
     components::{Button, Column, Rect, Row, Spacer, Stack, Video},
-    core::{ElementRef, Signal},
+    core::ElementRef,
     layout::{
         Alignment,
         layout_kind::{Justify, ShrinkLimit},
@@ -60,16 +40,14 @@ use lurq::{
 
 use super::{
     avatar::{AvatarLook, avatar},
-    card_place::OpensCard,
     control::{Named, Off, Said, control, dragged},
     icon::{Icon, icon},
     icon_button,
     party_settings::primary_button,
-    person_tile::strip_tile,
-    slider::slider,
+    slider::{percent_behind, slider},
     stream_picture::stream_picture,
+    stream_strip::{GAP, STRIP, StreamStrip, StreamStripProps},
     surface::{FILL, surfaced, throwing},
-    tokens,
 };
 use crate::{
     commands::Command,
@@ -83,13 +61,9 @@ use crate::{
         tokens::{RADIUS_BLOCK, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_MENU},
         typography::{figures, fixed, paragraph, text},
     },
-    view_model::{CardSide, ShellModel},
+    view_model::ShellModel,
 };
 
-/// The gap between the stream and the strip, and between tiles of the strip.
-const GAP: f32 = 12.0;
-/// Height of the strip of people under the stream.
-const STRIP: f32 = 116.0;
 /// Distance of the overlays from the edge of the picture.
 const INSET: f32 = 12.0;
 /// Height of the chip at the top left and of the bar along the bottom.
@@ -120,25 +94,17 @@ const CAMERA_MARGINS: InsetMargins = InsetMargins {
     bottom: INSET + BAR + CAMERA_CLEARANCE,
 };
 
-/// How long what lies on a stream on the whole screen stays after the
-/// pointer last moved: who shares it, and the bar of controls.
-pub const FULLSCREEN_BAR_LINGER: Duration = Duration::from_secs(3);
-
-/// How long a pointer stands still in the cursor parking slot until it is
-/// parked: longer than one that only crosses the slot ever does.
-pub const PARKING_REST: Duration = Duration::from_millis(200);
-
 /// Width of the cursor parking slot in the middle of the bar.
 const SLOT_WIDTH: f32 = 168.0;
 /// What the cursor parking slot does when the pointer comes into it and
 /// when it leaves again. Only a stream on the whole screen has the slot.
 pub(crate) struct Parking {
-    enter: Arc<dyn Fn() + Send + Sync>,
-    leave: Arc<dyn Fn() + Send + Sync>,
+    pub(super) enter: Arc<dyn Fn() + Send + Sync>,
+    pub(super) leave: Arc<dyn Fn() + Send + Sync>,
     /// The bar of controls, and what happens as the keyboard comes to it
     /// (`true`) and leaves it.
-    bar: ElementRef,
-    keyboard: Arc<dyn Fn(bool) + Send + Sync>,
+    pub(super) bar: ElementRef,
+    pub(super) keyboard: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
 /// The middle panel while a stream is watched: the stream and the strip,
@@ -155,11 +121,17 @@ pub(crate) fn stream_view(
         .members
         .iter()
         .find(|member| member.user == stream.owner);
-    let mut strip = Row::new().width(FILL).height(STRIP).spacing(GAP);
-    for member in room.people_without(|user| user == stream.owner) {
-        let tile = strip_tile(tokens, member, member.user == me);
-        strip = strip.child(tile.opens_card(model, member.user, CardSide::Tile));
-    }
+    let strip = StreamStripProps {
+        model: model.clone(),
+        me,
+        room: room.clone(),
+        on_show: (stream.owner, stream.source),
+        popped_out: view.popped_out,
+        width: size.0,
+    };
+    // Named, or it would be another strip whenever the picture above has a
+    // component more or less: scrolled back, and without the keyboard.
+    let strip = Element::component_keyed::<StreamStrip>("stream-strip", strip);
     Column::new()
         .width(FILL)
         .flex(1.0)
@@ -185,7 +157,7 @@ pub(crate) fn stream_view(
 /// The diagnostics card stays while it is open: it was asked for. With
 /// `parking`, the bar has the cursor parking slot in its middle. `size` is the size
 /// of the picture: what lies on it fits itself in.
-fn picture(
+pub(super) fn picture(
     tokens: &Tokens,
     model: &ShellModel,
     stream: &RoomStream,
@@ -624,6 +596,7 @@ fn sound_controls(tokens: &Tokens, model: &ShellModel, view: &StreamView) -> Row
     } else {
         mute.off()
     };
+    let percent = msg::common_percent(view.volume);
     // Where the bar is short the number goes, then the slider narrows.
     let controls = Row::new()
         .id("stream-sound")
@@ -644,12 +617,10 @@ fn sound_controls(tokens: &Tokens, model: &ShellModel, view: &StreamView) -> Row
             .flex_shrink(1.0),
         )
         .child(
-            figures(fixed(
-                TextRole::Caption,
-                tokens.text_secondary,
-                &format!("{}%", view.volume),
-            ))
-            .id("stream-volume-value")
+            percent_behind(
+                figures(fixed(TextRole::Caption, tokens.text_secondary, &percent))
+                    .id("stream-volume-value"),
+            )
             .flex_shrink(1.0)
             .shrink_order(-1)
             .shrink_limit(ShrinkLimit::Drop),
@@ -793,214 +764,4 @@ fn control_bar(
         bar = bar.child(button);
     }
     bar
-}
-
-/// The watched stream on the whole screen: all the window draws.
-///
-/// Mounted by the shell in place of every panel while
-/// [`ShellModel::stream_fullscreen`] holds. Who shares the stream and the
-/// bar of controls are there when it opens, fade in whenever the pointer
-/// moves, and fade out [`FULLSCREEN_BAR_LINGER`] after it stopped, or
-/// [`PARKING_REST`] after it stopped in the cursor parking slot. Tab brings them
-/// back as well, with the keyboard on the first of them, and they stay for
-/// as long as it is among them. Escape goes
-/// back into the window, unless a dialog or a list is open over the
-/// stream, which takes the key first.
-///
-/// The pointer of the mouse goes with them: it is hidden while nothing
-/// lies on the picture and the pointer is over it ([`CursorIcon::None`]),
-/// and shown again by whatever brings the controls back. Over another
-/// window, a dialog over the stream, and once the stream left the whole
-/// screen the pointer shows as ever.
-pub(crate) struct StreamFullscreen {
-    model: ShellModel,
-    /// Whether what lies on the picture is shown.
-    overlays: Signal<bool>,
-    /// Hides it again.
-    hide: Timeout,
-    /// The pointer is in the cursor parking slot.
-    in_slot: Arc<AtomicBool>,
-    /// Parks a pointer that stands still in the slot.
-    park: Timeout,
-    /// It came to rest there.
-    parked: Arc<AtomicBool>,
-    /// Where the pointer last was.
-    pointer: Arc<PointerPlace>,
-    /// The bar of controls.
-    bar: ElementRef,
-    /// Tab brought the bar back, and the next render, which draws it, gives
-    /// it the keyboard.
-    enters: Arc<AtomicBool>,
-    /// The keyboard is in the bar, which stays for as long as it is.
-    keyboard: Arc<AtomicBool>,
-}
-
-/// Where the pointer of the mouse last was over the stream.
-#[derive(Default)]
-struct PointerPlace(std::sync::Mutex<Option<(f32, f32)>>);
-
-impl PointerPlace {
-    /// Whether the pointer is somewhere else than at the last report. A
-    /// window is told that the pointer moved when nothing did (what is
-    /// under it changed, another window went away): that brings nothing
-    /// back.
-    fn moved_to(&self, place: (f32, f32)) -> bool {
-        let mut last = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let moved = *last != Some(place);
-        *last = Some(place);
-        moved
-    }
-}
-
-impl Component for StreamFullscreen {
-    type Props = ShellModel;
-
-    fn create(ctx: &mut Ctx) -> Self {
-        let model = ctx.props::<ShellModel>().clone();
-        let overlays = ctx.signal(true);
-        let parked = Arc::new(AtomicBool::new(false));
-        let hide = ctx.create_timeout(FULLSCREEN_BAR_LINGER, {
-            let overlays = overlays.clone();
-            move || overlays.set(false)
-        });
-        let park = ctx.create_timeout(PARKING_REST, {
-            let (overlays, hide) = (overlays.clone(), hide.clone());
-            let parked = Arc::clone(&parked);
-            move || {
-                parked.store(true, Ordering::Release);
-                hide.cancel();
-                overlays.set(false);
-            }
-        });
-        // They are there when the stream opens, to say how to get back.
-        hide.start();
-        Self {
-            model,
-            overlays,
-            hide,
-            in_slot: Arc::default(),
-            park,
-            parked,
-            pointer: Arc::default(),
-            bar: ElementRef::new(),
-            enters: Arc::default(),
-            keyboard: Arc::default(),
-        }
-    }
-
-    fn render(&self, ctx: &mut Ctx) -> impl Into<Element> {
-        let tokens = tokens(ctx);
-        let model = self.model.clone();
-        let window = {
-            let window = ctx.window();
-            (window.logical_width(), window.logical_height())
-        };
-        let me = model.me();
-        let rooms = model.voice_rooms();
-        let room = me
-            .room_here()
-            .and_then(|own| rooms.iter().find(|room| room.id == own.id));
-        let watched = model.stream_view().and_then(|view| {
-            room?
-                .streams
-                .iter()
-                .find(|stream| stream.owner == view.owner && stream.source == view.source)
-                .map(|stream| (stream, view))
-        });
-        let linger = {
-            let (hide, keyboard) = (self.hide.clone(), Arc::clone(&self.keyboard));
-            move || {
-                if !keyboard.load(Ordering::Acquire) {
-                    hide.restart();
-                }
-            }
-        };
-        let parking = Parking {
-            enter: Arc::new({
-                let (in_slot, park) = (Arc::clone(&self.in_slot), self.park.clone());
-                move || {
-                    in_slot.store(true, Ordering::Release);
-                    park.restart();
-                }
-            }),
-            leave: Arc::new({
-                let (overlays, linger) = (self.overlays.clone(), linger.clone());
-                let (in_slot, park) = (Arc::clone(&self.in_slot), self.park.clone());
-                let parked = Arc::clone(&self.parked);
-                move || {
-                    in_slot.store(false, Ordering::Release);
-                    park.cancel();
-                    if parked.swap(false, Ordering::AcqRel) {
-                        overlays.set(true);
-                        linger();
-                    }
-                }
-            }),
-            bar: self.bar.clone(),
-            keyboard: Arc::new({
-                let (hide, keyboard) = (self.hide.clone(), Arc::clone(&self.keyboard));
-                move |here| {
-                    keyboard.store(here, Ordering::Release);
-                    if here {
-                        hide.cancel();
-                    } else {
-                        hide.restart();
-                    }
-                }
-            }),
-        };
-        let shown = self.overlays.get();
-        if shown && self.enters.swap(false, Ordering::AcqRel) {
-            ctx.focus_handle().focus_visible(&self.bar);
-        }
-        let stage = match (room, watched) {
-            (Some(room), Some((stream, view))) => {
-                let owner = room
-                    .members
-                    .iter()
-                    .find(|member| member.user == stream.owner);
-                picture(
-                    &tokens,
-                    &model,
-                    stream,
-                    owner,
-                    &view,
-                    (shown, Some(&parking), window),
-                )
-            }
-            // Between two updates of the state there is nothing to draw.
-            _ => Stack::new().id("stream-view").background(tokens.well.fill),
-        };
-        let overlays = self.overlays.clone();
-        let (parked, pointer) = (Arc::clone(&self.parked), Arc::clone(&self.pointer));
-        let (in_slot, park) = (Arc::clone(&self.in_slot), self.park.clone());
-        let (key_overlays, enters) = (self.overlays.clone(), Arc::clone(&self.enters));
-        stage
-            .width(FILL)
-            .height(FILL)
-            .on_key_down(move |event: KeyboardEvent| {
-                if event.key == "Tab" && !key_overlays.get_untracked() {
-                    event.prevent_default();
-                    enters.store(true, Ordering::Release);
-                    key_overlays.set(true);
-                }
-            })
-            .on_mouse_move(move |event: MouseEvent| {
-                // A parked pointer brings nothing back until it leaves
-                // its slot, and neither does one that did not move.
-                if !pointer.moved_to((event.x, event.y)) || parked.load(Ordering::Acquire) {
-                    return;
-                }
-                if !overlays.get_untracked() {
-                    overlays.set(true);
-                }
-                linger();
-                if in_slot.load(Ordering::Acquire) {
-                    park.restart();
-                }
-            })
-    }
 }

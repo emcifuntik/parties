@@ -5,30 +5,37 @@ use parties_proto::v2::{self, delete_overwrite, overwrite::Target};
 
 use super::super::effect::{Effect, Page, PageKind, PartyRequest, Then};
 use super::super::project::{
-    OWNER_ROW, admin_channel, channel_row, overrides, role_draft, role_list, wire_color,
+    OWNER_ROW, admin_channel, channel_row, overrides, role_draft, role_list,
 };
 use super::super::source::{PartyData, SessionSource, Sources};
 use super::super::text;
-use super::super::view::ViewState;
-use super::{ask, confirm, copy, front, picks};
+use super::super::view::{ProfileDraft, ViewState};
+use super::{ask, confirm, copy, front, picks, profile};
 use crate::commands::AdminCommand;
 use crate::model::{
-    AdminChannel, ChannelOverride, ConfirmAction, JoinQr, Nickname, NicknameOf, PartyAdmin, Prompt,
-    Role, RoleId, RoleKind, Roles, UserId,
+    AdminChannel, ChannelOverride, ConfirmAction, JoinQr, Nickname, NicknameOf, Prompt, Role,
+    RoleId, RoleKind, Roles, UserId,
 };
 use crate::msg;
 
-/// The name of a member: of the directory, or of a page the user loaded.
+mod save_role;
+mod voice;
+
+use self::save_role::save_role;
+pub use self::voice::moves_upkeep;
+pub(super) use self::voice::{move_member, move_refused};
+
+/// The name to show for an id: the party's, or that of a page the user loaded.
 pub(super) fn name_of(view: &ViewState, data: &PartyData, party: u64, user: u64) -> String {
-    match data.member(user) {
-        Some(member) => PartyData::name_of(member).to_owned(),
-        None => view
+    match data.member_name(user) {
+        "" => view
             .admin
             .pages
             .get(&party)
             .and_then(|pages| pages.members.get(&user))
             .map(|member| PartyData::name_of(member).to_owned())
             .unwrap_or_else(|| msg::member_unnamed().to_owned()),
+        name => name.to_owned(),
     }
 }
 
@@ -159,57 +166,6 @@ fn ask_remove(view: &mut ViewState, data: &PartyData, party: u64, user: u64, ban
     });
 }
 
-/// Saves the role editor: the name field and every change.
-fn save_role(
-    view: &mut ViewState,
-    data: &PartyData,
-    party: u64,
-    session: &SessionSource,
-) -> Vec<Effect> {
-    let list = role_list(data);
-    let mut role = role_draft(&list, view);
-    let Some(saved) = list.iter().find(|entry| entry.id == role.id) else {
-        return Vec::new();
-    };
-    let Some(row) = data.roles.get(role.id.0) else {
-        return Vec::new();
-    };
-    role.name = role.name.trim().to_owned();
-    if role.name.is_empty() || role.kind != RoleKind::Custom {
-        role.name.clone_from(&saved.name);
-    }
-    let update = v2::UpdateRole {
-        role_id: row.id,
-        base_revision: row.revision,
-        name: Some(role.name.clone()).filter(|name| *name != saved.name),
-        color: (role.color != saved.color).then(|| wire_color(role.color)),
-        permissions: (role.permissions != saved.permissions).then(|| role.permissions.bits()),
-        limits: None,
-        hoisted: (role.hoisted != saved.hoisted).then_some(role.hoisted),
-        mentionable: (role.mentionable != saved.mentionable).then_some(role.mentionable),
-        requires_hardware_key: None,
-    };
-    let unchanged = update.name.is_none()
-        && update.color.is_none()
-        && update.permissions.is_none()
-        && update.hoisted.is_none()
-        && update.mentionable.is_none();
-    let failed = msg::failed_save_role(&saved.name);
-    // The draft stays as edited: it reads as saved once the party says the
-    // role is what the draft is.
-    set_draft(view, Some(role));
-    if unchanged {
-        return Vec::new();
-    }
-    vec![ask(
-        party,
-        session,
-        PartyRequest::UpdateRole(update),
-        failed,
-        Then::Nothing,
-    )]
-}
-
 fn cycle_role_filter(view: &mut ViewState, data: &PartyData) {
     let roles: Vec<RoleId> = role_list(data)
         .iter()
@@ -225,49 +181,6 @@ fn cycle_role_filter(view: &mut ViewState, data: &PartyData) {
             .copied(),
     };
     view.admin.member_menu = None;
-}
-
-/// Takes the party name and description fields as the party's.
-fn commit_profile(
-    view: &mut ViewState,
-    data: &PartyData,
-    party: u64,
-    session: &SessionSource,
-) -> Vec<Effect> {
-    let settings = &data.settings;
-    let name = view.admin.name.trim().to_owned();
-    if name.is_empty() {
-        // A party keeps its name when the field is emptied.
-        view.admin.name.clone_from(&settings.name);
-    } else {
-        view.admin.name.clone_from(&name);
-    }
-    // What does not fit is cut, as the server would refuse it.
-    if view.admin.description.chars().count() > PartyAdmin::DESCRIPTION_MAX {
-        view.admin.description = view
-            .admin
-            .description
-            .chars()
-            .take(PartyAdmin::DESCRIPTION_MAX)
-            .collect();
-    }
-    let update = v2::UpdateServerSettings {
-        base_revision: settings.revision,
-        name: Some(view.admin.name.clone()).filter(|name| *name != settings.name),
-        description: Some(view.admin.description.clone())
-            .filter(|description| *description != settings.description),
-        ..v2::UpdateServerSettings::default()
-    };
-    if update.name.is_none() && update.description.is_none() {
-        return Vec::new();
-    }
-    vec![ask(
-        party,
-        session,
-        PartyRequest::UpdateServerSettings(Box::new(update)),
-        msg::failed_save_party_profile(),
-        Then::Nothing,
-    )]
 }
 
 /// Takes the name and topic fields as the channel's.
@@ -415,7 +328,7 @@ pub(super) fn route(
     view: &mut ViewState,
     sources: &Sources,
     command: AdminCommand,
-    _now_ms: i64,
+    now_ms: i64,
 ) -> Vec<Effect> {
     let Some((party, session)) = front(view, sources) else {
         return Vec::new();
@@ -427,7 +340,11 @@ pub(super) fn route(
         page,
     };
     match command {
-        AdminCommand::CommitPartyProfile => commit_profile(view, data, party, session),
+        AdminCommand::CommitPartyProfile => profile::commit(view, data, party, session),
+        AdminCommand::ResetPartyProfile => {
+            view.admin.profile = ProfileDraft::default();
+            Vec::new()
+        }
         // The shell chooses the file; the dialog that adjusts it opens once
         // it was read, and what it keeps goes to this party.
         AdminCommand::ChangePartyPicture => {
@@ -602,22 +519,10 @@ pub(super) fn route(
             Vec::new()
         }
         AdminCommand::SetServerMute(user, on) => {
-            view.admin.member_menu = None;
-            let name = name_of(view, data, party, user.0);
-            vec![ask(
-                party,
-                session,
-                PartyRequest::ServerMute(v2::ServerMute {
-                    user_id: user.0,
-                    muted: on,
-                }),
-                if on {
-                    msg::failed_mute_member(&name)
-                } else {
-                    msg::failed_unmute_member(&name)
-                },
-                Then::Nothing,
-            )]
+            voice::server_mute(view, (party, session), user.0, on)
+        }
+        AdminCommand::MoveMember { user, room } => {
+            voice::move_member(view, sources, (user.0, room.0), now_ms)
         }
         AdminCommand::KickMember(user) => {
             ask_remove(view, data, party, user.0, false);

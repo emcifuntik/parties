@@ -4,8 +4,8 @@
 mod common;
 
 use common::{
-    chat::{chat_of, holds_still, items, join, message, open, painted},
     phone::Phone,
+    phone_chat::{chat_of, holds_still, items, join, message, open, painted},
 };
 use parties_ui::{
     Command,

@@ -35,6 +35,7 @@ pub mod query;
 pub mod real;
 pub mod room;
 pub mod sound;
+mod streams;
 pub mod video;
 
 use core::future::Future;
@@ -46,7 +47,6 @@ use parties_core::{EngineConfig, ReconnectPolicy};
 use parties_identity::handshake::PasswordKey;
 use parties_identity::{Host, JoinLink, PhraseV2, PublicKey, SigningKey};
 use parties_proto::codes::CloseCode;
-use parties_proto::frame::FrameCodec;
 use parties_proto::stream::StreamType;
 use parties_proto::v2::authenticate::JoinCredential;
 use parties_proto::v2::{
@@ -478,22 +478,9 @@ impl Peer {
     /// The next bulk stream the client opens, whatever it asks for, with
     /// its request read.
     pub async fn any_bulk(&mut self) -> BulkStream {
-        let incoming = soon(self.connection.accept_stream())
-            .await
-            .expect("the connection is good");
-        let (stream_type, send, recv) = soon(incoming.accept())
-            .await
-            .expect("the stream has a type");
+        let (stream_type, send, recv) = self.any_stream().await;
         assert_eq!(stream_type, StreamType::Bulk);
-        let mut reader = FrameReader::<ClientFrame>::new(recv, FrameCodec::BULK);
-        let request = soon(reader.next())
-            .await
-            .expect("the bulk stream is good")
-            .expect("the client sends its request");
-        BulkStream {
-            request,
-            writer: FrameWriter::new(send, FrameCodec::BULK),
-        }
+        BulkStream::read(send, recv).await
     }
 
     /// The next bulk stream the client opens that a test's script is
@@ -557,9 +544,8 @@ impl BulkStream {
         }
     }
 
-    /// Answers a fetch of history with a page: `messages`, oldest first,
-    /// which reach the newest message of the channel, and `reached_start`
-    /// when nothing is older.
+    /// Answers a fetch of history with the newest page: `messages`, oldest
+    /// first, and `reached_start` when nothing is older.
     pub async fn history(mut self, messages: Vec<v2::Message>, reached_start: bool) {
         let page = Response {
             request_id: self.request.request_id,
@@ -568,6 +554,7 @@ impl BulkStream {
                 messages,
                 reached_start,
                 reached_end: true,
+                former_members: Vec::new(),
             })),
         };
         self.send(&[page]).await;

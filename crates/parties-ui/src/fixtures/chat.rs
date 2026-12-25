@@ -1,16 +1,63 @@
-//! The chats of the fixture.
+//! Fixture data of the chats: the one the design draws, the short ones of
+//! the other channels, and one whose messages hold links.
 
 use super::{
     ATTACHMENT_CAPTURE, ATTACHMENT_SCOREBOARD, CHANNEL_CLIPS, CHANNEL_GENERAL, CHANNEL_OFF_TOPIC,
-    MESSAGE_SARA, Pictures,
+    MESSAGE_SARA, Pictures, glass_shell,
 };
 use crate::{
     model::{
         Attachment, Avatar, Chat, ChatItem, Delivery, FileKind, Message, MessageId, Reaction,
-        ReplyReference, SystemLine, SystemPart, TextChannel, Transfer, UserId,
+        ReplyReference, ShellState, SystemLine, SystemPart, TextChannel, Transfer, UserId,
     },
     msg,
 };
+
+/// The party with a chat of links: an address and nothing else, one within
+/// a text, one that is longer than the panel is wide, two in one message,
+/// letters of other scripts, and messages that are not in the party yet.
+pub fn glass_links(pictures: &Pictures) -> ShellState {
+    /// The authors in turn, and what they say.
+    const SAID: [(&str, &str); 7] = [
+        (
+            "ivan",
+            "https://example.org/?id=1&host=https%3A%2F%2Fexample.org%2Fserver",
+        ),
+        (
+            "Maks",
+            "The rules of the evening are at https://example.org/rules, read them before you join.",
+        ),
+        (
+            "Sara",
+            "The whole recording: https://media.example.org/recordings/night-shift/evening/\
+             capture-1440p60-av1-with-the-sound-of-the-room.mkv?token=0123456789abcdef0123456789abcdef&\
+             start=01h12m44s&end=01h58m03s&title=The%20last%20round%20of%20the%20evening#comments \
+             (it takes a while to load)",
+        ),
+        (
+            "Maya",
+            "Either (https://example.org/a_(b)) or http://example.net:8080/maps?floor=2, not *both* of them.",
+        ),
+        (
+            "Nadia",
+            "\u{1f44d} https://ru.example.org/wiki/\u{413}\u{43e}\u{43b}\u{43e}\u{441} \
+             \u{2013} \u{441}\u{43c}. \u{440}\u{430}\u{437}\u{434}\u{435}\u{43b} 2",
+        ),
+        ("tuxick", "On its way: https://example.org/sending"),
+        ("tuxick", "Not taken: https://example.org/failed"),
+    ];
+    let mut state = glass_shell(pictures);
+    let mut messages: Vec<Message> = (1..)
+        .zip(SAID)
+        .map(|(id, (author, text))| message(id, author, &Avatar::monogram(author), "21:20", text))
+        .collect();
+    if let [.., sending, failed] = messages.as_mut_slice() {
+        sending.delivery = Delivery::Sending;
+        failed.delivery = Delivery::Failed;
+    }
+    state.chat.items = messages.into_iter().map(ChatItem::from).collect();
+    state
+}
 
 /// Who writes in the chats of the fixture, by the number the member has in
 /// the party.
@@ -41,7 +88,7 @@ fn message(id: u64, author: &str, avatar: &Avatar, time: &str, text: &str) -> Me
     }
 }
 
-pub(super) fn clips(
+pub(super) fn clips_chat(
     pictures: &Pictures,
     ice_troll: &Avatar,
     ivan: &Avatar,
@@ -150,7 +197,7 @@ pub(super) fn clips(
 
 /// The chats of the channels the design does not draw: short, so that
 /// selecting a channel visibly changes the chat panel.
-pub(super) fn other(channel: &TextChannel) -> Chat {
+pub(super) fn other_chat(channel: &TextChannel) -> Chat {
     let (topic, line) = match channel.id {
         CHANNEL_GENERAL => (
             "Everything that has no better place.",

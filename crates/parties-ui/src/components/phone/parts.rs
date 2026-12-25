@@ -20,7 +20,7 @@ use lurq::{
 
 use super::over_picture::part;
 use crate::{
-    components::{stream_view::FULLSCREEN_BAR_LINGER, surface::FILL},
+    components::{stream_fullscreen::FULLSCREEN_BAR_LINGER, surface::FILL},
     theme::{Animated, Enter, Exit, Tokens},
 };
 

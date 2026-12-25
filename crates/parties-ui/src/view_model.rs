@@ -26,12 +26,12 @@ use crate::{
         AdminChannel, AppSettings, CameraMenu, CenterView, ChannelId, Chat, ChatDrawer,
         CreateIdentity, Diagnostics, Dialog, EmojiGroup, EmojiPicker, EmojiTarget, Home, Hotkeys,
         IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyDialog, Keys, Layer, ListField,
-        MemberList, MentionPicker, MessageId, MusicHeard, MusicMenu, Onboarding, OpenList,
-        PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop, PopOutPlace,
-        Popup, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft, RestoreIdentity, SelfState,
-        SettingsPage, SharePicker, ShellState, StorageSettings, StreamView, Switcher, TextChannel,
-        Toast, TrustDialog, Upload, VideoSettings, View, VoiceBlockMenu, VoiceRoom, VoiceSettings,
-        WayOut, emoji,
+        MemberList, MemberMoves, MentionPicker, MessageId, MusicHeard, MusicMenu, Onboarding,
+        OpenList, PartyAdmin, PartyCard, PartyHeader, PartyId, PartySettingsPage, PictureCrop,
+        PopOutPlace, Popup, Profile, ProfileCard, Prompt, Reconnecting, ReplyDraft,
+        RestoreIdentity, SelfState, SettingsPage, SharePicker, ShellState, StorageSettings,
+        StreamView, Switcher, TextChannel, Toast, TrustDialog, Upload, VideoSettings, View,
+        VoiceBlockMenu, VoiceRoom, VoiceSettings, WayOut, emoji,
     },
     theme::LightId,
 };
@@ -113,6 +113,8 @@ struct Signals {
     members: Signal<MemberList>,
     member_search: Signal<String>,
     members_panel_open: Signal<bool>,
+    /// Who can be taken to another voice room, and who is on the way.
+    moves: Signal<MemberMoves>,
     me: Signal<SelfState>,
     stream_menu_open: Signal<bool>,
     presence_menu_open: Signal<bool>,
@@ -187,14 +189,6 @@ struct Signals {
     /// composer takes it when the count is not the one it last saw. Not
     /// part of the state.
     composer_focus: Signal<u64>,
-}
-
-/// A button of the window in the title bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowButton {
-    Minimise,
-    Maximise,
-    Close,
 }
 
 /// What a key that the rule of the layers looked at did.
@@ -411,13 +405,8 @@ struct Inner {
     /// How often the emoji picker was opened: each opening is a picker
     /// of its own ([`ShellModel::emoji_opening`]).
     emoji_openings: AtomicU64,
-    /// The buttons of the window in the title bar, in the order of
-    /// [`WindowButton`].
-    window_buttons: [ElementRef; 3],
-    /// Never true: what the closed list of a field follows, so that the
-    /// toolkit knows the field for something that opens a list
-    /// ([`ShellModel::closed_list_signal`]).
-    list_closed: Signal<bool>,
+    side_button: history::SideButton,
+    presses: menus::Presses,
     /// Whether the last thing a person did was a key, and not a press of
     /// the mouse ([`ShellModel::pressed`]).
     by_key: AtomicBool,
@@ -431,6 +420,7 @@ struct Inner {
     let_go_seen: AtomicU64,
     updates: updates::UpdatesPlace,
     people: people::PeoplePlace,
+    holding: holding::Holding,
     stream_pictures: stream_surfaces::StreamPictures,
     chat_pictures: chat_pictures::ChatPictures,
     platform: platform::Platform,
@@ -558,6 +548,7 @@ impl ShellModel {
             members: Signal::new(state.members),
             member_search: Signal::new(state.member_search),
             members_panel_open: Signal::new(state.members_panel_open),
+            moves: Signal::new(state.moves),
             me: Signal::new(state.me),
             stream_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Stream)),
             presence_menu_open: Signal::new(state.open_menu == Some(VoiceBlockMenu::Presence)),
@@ -632,14 +623,15 @@ impl ShellModel {
                 composer: TextInputController::new(),
                 emoji_anchor: ElementRef::new(),
                 emoji_openings: AtomicU64::new(0),
-                window_buttons: core::array::from_fn(|_| ElementRef::new()),
-                list_closed: Signal::new(false),
+                side_button: history::SideButton::default(),
+                presses: menus::Presses::default(),
                 by_key: AtomicBool::new(false),
                 layer_by_key: AtomicBool::new(false),
                 let_go: Signal::new(0),
                 let_go_seen: AtomicU64::new(0),
                 updates: updates::UpdatesPlace::new(),
                 people: people::PeoplePlace::new(),
+                holding: holding::Holding::new(),
                 stream_pictures: stream_surfaces::StreamPictures::new(),
                 chat_pictures,
                 platform: platform::Platform::new(Abilities::default()),
@@ -649,12 +641,8 @@ impl ShellModel {
 
     /// Sends what the user asked for to the owner of the state.
     pub fn dispatch(&self, command: Command) {
-        // After these the user goes on typing: a press on a button took
-        // the keyboard from the text, and it goes back.
-        let typing_goes_on = matches!(
-            command,
-            Command::SendDraft | Command::PickMention(_) | Command::RetryMessage(_)
-        );
+        // A press on a button took the keyboard from the text: it goes back.
+        let typing_goes_on = command.typing_goes_on();
         (self.inner.handler)(self, command);
         if typing_goes_on {
             self.focus_composer();
@@ -822,6 +810,7 @@ impl ShellModel {
             members: signals.members.get_untracked(),
             member_search: signals.member_search.get_untracked(),
             members_panel_open: signals.members_panel_open.get_untracked(),
+            moves: signals.moves.get_untracked(),
             me: signals.me.get_untracked(),
             open_menu: if signals.stream_menu_open.get_untracked() {
                 Some(VoiceBlockMenu::Stream)
@@ -998,6 +987,7 @@ impl ShellModel {
         set_if_changed(&signals.members, state.members);
         set_if_changed(&signals.member_search, state.member_search);
         set_if_changed(&signals.members_panel_open, state.members_panel_open);
+        self.take_moves(state.moves);
         set_if_changed(&signals.me, state.me);
         // Close before opening, so the two menus are never open together,
         // not even between two signal writes.
@@ -1497,7 +1487,8 @@ impl ShellModel {
     /// must not be lost to a key stays, and nothing under it closes
     /// either.
     pub fn escape(&self) -> KeyOutcome {
-        if self.close_emoji_picker() {
+        // Whoever is held is let go of, and nothing closes.
+        if self.end_hold() || self.close_emoji_picker() {
             return KeyOutcome::Done;
         }
         let state = self.snapshot();
@@ -1545,27 +1536,6 @@ impl ShellModel {
             return None;
         }
         self.snapshot().dialog()
-    }
-
-    /// A button of the window in the title bar. A press on one is never
-    /// only the press that closes an open menu or list: the window
-    /// closes, or goes to the taskbar, with the one press
-    /// ([`Self::closed_list_signal`]).
-    pub fn window_button(&self, button: WindowButton) -> ElementRef {
-        self.inner.window_buttons[button as usize].clone()
-    }
-
-    /// What says "closed" for the list of a field that is not open.
-    ///
-    /// A press beside an open menu or list only closes it, and is not
-    /// given to what it landed on, unless that is something that opens a
-    /// menu or a list itself: then the same press opens the other one.
-    /// The toolkit knows such a thing by the popup that is declared for
-    /// it, open or closed. The one open list is declared where it is
-    /// drawn ([`Self::list_open_signal`]); every other field declares its
-    /// own, closed, with this.
-    pub fn closed_list_signal(&self) -> Signal<bool> {
-        self.inner.list_closed.clone()
     }
 
     // --- The composer and the emoji picker. ---
@@ -2213,6 +2183,7 @@ impl ShellModel {
         set_if_changed(&signals.mention, state.mention);
         set_if_changed(&signals.members, state.members);
         set_if_changed(&signals.members_panel_open, state.members_panel_open);
+        self.take_moves(state.moves);
         set_if_changed(&signals.me, state.me);
         set_if_changed(&signals.channel_menu, state.channel_menu);
         set_if_changed(&signals.home_menu, state.home_menu);
@@ -2256,7 +2227,10 @@ impl ShellModel {
 mod changed;
 mod chat_pictures;
 mod first_run;
+mod history;
+mod holding;
 mod members;
+mod menus;
 mod people;
 mod platform;
 mod secret_on_show;
@@ -2266,6 +2240,7 @@ mod updates;
 
 pub(crate) use self::changed::set_if_changed;
 pub use self::chat_pictures::FullPixels;
+pub(crate) use self::holding::{Held, Over, RoomLook, RoomsPlace};
 pub(crate) use self::people::{CardOrigin, CardSide, OwnName};
 pub use self::platform::Abilities;
 pub use self::{share_pictures::ShareThumbnail, stream_surfaces::StreamSurface};

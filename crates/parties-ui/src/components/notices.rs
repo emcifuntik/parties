@@ -48,9 +48,9 @@ const GAP: f32 = TOAST_GAP;
 /// column less the mark and the padding, in the label's size. Fewer than
 /// really fit, so that a long notice gets a line too many rather than one
 /// too few.
-const LINE_CHARS: usize = 44;
+pub(crate) const LINE_CHARS: usize = 44;
 /// The most lines a notice is given.
-const MAX_LINES: u32 = 3;
+pub(crate) const MAX_LINES: u32 = 3;
 
 /// How many lines a notice takes: one for the short ones the design shows,
 /// more for a sentence that would not fit the column, which is wrapped
@@ -190,6 +190,11 @@ fn toast_row(tokens: &Tokens, model: &ShellModel, toast: &Toast, size: NoticeLin
             tokens.overlay_panel,
             tokens.text,
             icon(Icon::CheckCircle, 17.0, tokens.accent).into(),
+        ),
+        ToastKind::Moved => (
+            tokens.overlay_panel,
+            tokens.text,
+            icon(Icon::ArrowRight, 17.0, tokens.accent).into(),
         ),
         ToastKind::Member(picture) => (
             tokens.overlay_panel,

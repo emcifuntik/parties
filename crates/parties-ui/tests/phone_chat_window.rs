@@ -5,8 +5,8 @@
 mod common;
 
 use common::{
-    chat::{image, in_view, items, message, messages, open, over_the_end},
     phone::Phone,
+    phone_chat::{image, in_view, items, message, messages, open, over_the_end},
 };
 use lurq::layout::quad::QuadContent;
 use parties_ui::{

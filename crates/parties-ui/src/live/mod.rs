@@ -147,14 +147,14 @@
 //!   messages" rule, system lines, answers, reactions, files. A message
 //!   that was not delivered is a row; its reason is a notice once, when it
 //!   fails ([`route::chat_changed`]), not with every projection.
-//! - **Read** means on show: the window is not told how far the list is
-//!   scrolled, and the panel follows the newest message, so a chat is read
-//!   up to its newest message while the window is on it (not on a room, or
-//!   a phone's lists), somebody looks ([`LiveCore::set_attended`]) and its
-//!   window reaches the newest message ([`route::in_view`]).
+//! - **Read** means that the end is on show: the panel says when it comes
+//!   into view and leaves it ([`Command::ChatEndInView`]), somebody looks at
+//!   the window ([`LiveCore::set_attended`]), it is on the chat (not on a
+//!   room, or a phone's lists), and its window reaches the newest message
+//!   (`route::reading`).
 //! - **Back to the newest messages**, after paging far back or after a
-//!   jump to an old message: when the user sends, and when they press the
-//!   channel in the list again.
+//!   jump to an old message: when the user sends, presses the channel in
+//!   the list again, or the button there ([`Command::ShowNewestMessages`]).
 //! - **Typing** is told without a turn: a lurq effect reads the composer's
 //!   text, which the toolkit owns, and wakes the task that keeps the chat
 //!   open, at most every [`limits::TYPING_NOTICE_INTERVAL`]. Nothing is
@@ -370,7 +370,7 @@
 //!   member who shares it and apart from that member's voice: the slider
 //!   of the bar (0 to 200 %) and its speaker, which mutes the stream for
 //!   the user ([`Command::SetStreamMuted`]). Both are heard at once and
-//!   last as long as the session. A stream without sound the user hears
+//!   kept for that member. A stream without sound the user hears
 //!   has them dimmed ([`StreamView::has_sound`](crate::model::StreamView::has_sound)),
 //!   a tile says whether its stream has sound
 //!   ([`RoomStream::sound`](crate::model::RoomStream::sound)), and a share
@@ -448,17 +448,17 @@
 //!   from soon after the stream starts and anew once a minute
 //!   ([`RoomStream::preview`](crate::model::RoomStream::preview)). The
 //!   engine fetches a preview only when it is told that it is shown, so
-//!   each turn names the streams whose tiles are drawn
+//!   each turn names the streams whose stills are drawn
 //!   ([`route::wanted_stills`], at most [`limits::MAX_SHOWN_STILLS`]) and
-//!   a task of the driver tells the engine when that list changed: none
-//!   while the chat is in the middle, while a stream is on show in place
-//!   of the tiles or while the window is not on the screen, none for a
-//!   stream that is watched, and none for the user's own, whose tile
-//!   shows what is captured. What the engine holds is copied once into a
-//!   picture of the window ([`source::Stills`]) and never written to
-//!   disk; the toolkit decodes it on a thread of its own, and until it
-//!   has, the tile shows the still from before, which the window keeps
-//!   for that
+//!   a task of the driver tells the engine when that list changed: on the
+//!   tiles of the room those nobody opened, in the strip under a stream
+//!   every one of others, that stream too. None while neither is in view,
+//!   and none of the user's own, which the engine makes itself: the strip
+//!   shows it, the tile of the room what is captured. What the engine
+//!   holds is copied once into a picture of the window
+//!   ([`source::Stills`]) and never written to disk; the toolkit decodes
+//!   it on a thread of its own, and until it has, the tile shows the
+//!   still from before, which the window keeps for that
 //!   ([`RoomStream::preview_before`](crate::model::RoomStream::preview_before)).
 //!   The still fills its tile and is cut to its shape, never squeezed
 //!   ([`cover`](crate::model::cover)).
@@ -700,7 +700,7 @@
 //! | Who mentioned the user, in the notification of the shell | The shell names the channel: the unread marker says how many, not who | The author of the newest mention beside the count, in the engine |
 //! | `AttachFile`, `DownloadAttachment`, `ChangePicture`, `ChooseAnotherPicture` without [`LiveOptions::files`] | Nothing (`ChangePicture` closes the menu) | File dialogs in `PlatformServices`; until then the host gives the hook |
 //! | Slow mode, before the party says so | The composer shows nothing; a message sent too soon comes back to the composer, with a notice that says how long to wait | The slow mode of the channel in the model |
-//! | `chat.highlighted` and where the list is scrolled | The message is lit; the window is not told where the list is scrolled and cannot scroll it there | The scroll position between the panel and the core |
+//! | `chat.highlighted` and where the list is scrolled | The message is lit; the panel does not scroll to it | A place to scroll to between the core and the panel |
 //! | The list of the pins while it is open | As the party listed it when it opened, and again after the user's own pin; a pin somebody else sets meanwhile is not in it | The pins as state in the engine |
 //! | The search of a chat beyond its first page; a search across channels | The newest 25 messages that match, in the channel on show | A "more" in the list of the header |
 //! | `PartyCard::picture`, `PartyTab::picture` of a party the client is not signed in to | `None`: the built-in icon of the record. The picture a party chose is known through a session and fetched by it, like the pictures of its members | Nothing: nothing of a party is read from disk without the key its server hands out at sign-in (`parties_core::cache`) |
@@ -718,7 +718,8 @@
 //! | A key that goes missing from the keystore while the client runs | Every connect fails with "Your key could not be read from this device's keystore."; the next start asks for the recovery phrase | A check of the keystore when a connect fails for it |
 //! | Updates in a client without an updater: `AppSettings::updates`, `CheckForUpdates`, `RestartToUpdate`, `OpenFeatures` | `None`: no Updates card and no chip in the title bar; the commands do nothing. A shell with an updater says so ([`LiveCore::set_updater`]) and what it does ([`LiveCore::set_updates`]), sees `CheckForUpdates` ([`LiveOptions::observe`]), and is asked for the rest ([`updates::Updater`]) | Nothing: the updater is the shell's, and a build without a feed has none |
 //! | `OpenLogsFolder`, `ChooseKeyFile`, `SaveRecoveryPhrase` | Nothing in the window. A shell sees them ([`LiveOptions::observe`]), carries them out and says what came of it ([`LiveCore::notice`]) | Nothing: they are the shell's |
-//! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `CopyMessage`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
+//! | `CopyFingerprint`, `CopyPartyKey`, `CopyRecoveryPhrase`, `CopyMessage`, `CopyLink`, `AdminCommand::CopyPartyAddress`, `CopyNewJoinCode`, `CopyJoinLink` | Nothing, unless the host gave [`LiveOptions::clipboard`]: then the text is copied and the notice says so | A clipboard in `PlatformServices` |
+//! | `OpenLink` without [`LiveOptions::open_link`] | The notice that the link could not be opened | A browser in `PlatformServices` |
 //! | `PartyStats::storage_*` without `ManageServer` | Empty | Nothing: only who may ask sees them |
 //! | Dates and times | UTC, unless the shell gave the time zone ([`text::set_local_offset`]) | Nothing |
 
@@ -761,7 +762,7 @@ pub use self::effect::{Effect, Outcome};
 pub use self::error::LiveError;
 pub use self::files::{ChooseFiles, FileRequest, files_left_out};
 use self::limits::STOP_POLL;
-pub use self::options::{ApplyOn, Clipboard, FullScreen, LiveOptions, Observer, Wake};
+pub use self::options::{ApplyOn, Clipboard, FullScreen, LiveOptions, Observer, OpenLink, Wake};
 pub use self::project::project;
 pub use self::route::{route, settle};
 pub use self::source::{
@@ -875,33 +876,7 @@ impl LiveCore {
         });
         model.set_abilities(abilities);
         let places = Places::new();
-        let tasks = vec![
-            tokio::spawn(driver::run_effects(
-                Arc::clone(&shared),
-                model.clone(),
-                queues,
-                places.clone(),
-            )),
-            tokio::spawn(driver::follow(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::follow_audio(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_chat(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_stream(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_camera(Arc::clone(&shared))),
-            tokio::spawn(driver::keep_stills(Arc::clone(&shared))),
-            tokio::spawn(driver::keep_pictures(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_thumbnails(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_camera_preview(
-                Arc::clone(&shared),
-                model.clone(),
-            )),
-            tokio::spawn(driver::follow_encoders(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_diagnostics(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_previews(Arc::clone(&shared))),
-            tokio::spawn(driver::keep_viewer(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::follow_queries(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::follow_kept(Arc::clone(&shared), model.clone())),
-            tokio::spawn(driver::keep_lookup(Arc::clone(&shared), model.clone())),
-        ];
+        let tasks = driver::start_tasks(&shared, &model, queues, &places);
         // The composer's text is the toolkit's: it changes without a
         // command. lurq runs this whenever it was written, on the thread
         // that wrote it; all it does is look at the clock.

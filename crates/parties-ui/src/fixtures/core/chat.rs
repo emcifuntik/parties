@@ -5,10 +5,11 @@ use std::collections::HashMap;
 
 use super::toast;
 use crate::model::{
-    Attachment, Avatar, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction, Delivery,
-    FileKind, FilesComing, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message,
-    MessageId, MessageSummary, Picture, Prompt, Reaction, ReplyDraft, ReplyReference, ShellState,
-    ToastKind, Transfer, Upload, UserId, mention_order, name_matches,
+    Attachment, Avatar, ChannelId, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction,
+    Delivery, FileKind, FilesComing, MentionPicker, MentionQuery, MentionRow, MentionTarget,
+    Message, MessageId, MessageSummary, Pasted, Picture, Prompt, Reaction, ReplyDraft,
+    ReplyReference, ShellState, ToastKind, Transfer, Unseen, Upload, UserId, mention_order,
+    name_matches,
 };
 use crate::msg;
 
@@ -118,6 +119,7 @@ pub(super) fn send(state: &mut ShellState, id: MessageId) -> bool {
         failure: String::new(),
         mentions_me: false,
     }));
+    show_newest(&mut state.chat);
     true
 }
 
@@ -178,6 +180,12 @@ pub(super) fn copy(state: &mut ShellState, message: MessageId) {
     }
 }
 
+/// The same for the address of a link.
+pub(super) fn copy_link(state: &mut ShellState) {
+    state.chat.menu = None;
+    toast(state, ToastKind::Done, msg::link_copied());
+}
+
 /// Asks before a message is deleted: the user's own, or any where they
 /// moderate.
 pub(super) fn ask_delete(state: &mut ShellState, message: MessageId) {
@@ -218,6 +226,24 @@ pub(super) fn retry(state: &mut ShellState, message: MessageId) {
     {
         entry.delivery = Delivery::Sent;
         entry.failure.clear();
+    }
+}
+
+/// Goes to the end of the chat. The fixture has every message there is.
+pub(super) fn show_newest(chat: &mut Chat) {
+    chat.has_newer = false;
+    chat.unseen = Unseen::Nothing;
+    chat.end.go_there();
+}
+
+/// The panel says that the end of the chat came into view, or left it.
+pub(super) fn end_in_view(chat: &mut Chat, channel: ChannelId, in_view: bool) {
+    if chat.channel != channel {
+        return;
+    }
+    chat.end.in_view = in_view;
+    if in_view && !chat.has_newer {
+        chat.unseen = Unseen::Nothing;
     }
 }
 
@@ -273,6 +299,9 @@ const SAMPLE_FILES: [(&str, &str, Transfer); 3] = [
     ("clip-0412.mp4", "48 MB", Transfer::Running(40)),
     ("notes.txt", "2.1 KB", Transfer::Done),
 ];
+
+/// What a pasted picture is called in a fixture, which has no clock.
+const PASTED_NAME: &str = "Screenshot 2026-12-23 at 23.41.07.png";
 
 /// The pictures of the images that are not shown, by the id of their
 /// attachment: a fixture has no party to fetch them from again.
@@ -355,21 +384,43 @@ pub(super) fn show_image(hidden: &mut HiddenPictures, chat: &mut Chat, attachmen
     }
 }
 
-/// Attaches the next sample file to the message being written. `id` is
-/// the id it gets. A message takes no more than its limit of files.
-pub(super) fn attach(state: &mut ShellState, id: u64) -> bool {
-    let uploads = &mut state.chat.uploads;
-    if uploads.len() >= Chat::MAX_UPLOADS {
+/// Attaches the next sample file to the message being written.
+/// `last_id` is the id of the upload before it.
+pub(super) fn attach(state: &mut ShellState, last_id: &mut u64) {
+    let (name, size, transfer) = SAMPLE_FILES[state.chat.uploads.len() % SAMPLE_FILES.len()];
+    attach_file(state, last_id, name, size, transfer);
+}
+
+/// Attaches what was pasted, as if the party had it at once: the files by
+/// their names, and a picture by the name of a sample.
+pub(super) fn attach_pasted(state: &mut ShellState, last_id: &mut u64, pasted: &Pasted) {
+    match pasted {
+        Pasted::Files(files) => {
+            for name in files.iter().filter_map(|file| file.file_name()) {
+                let name = name.to_string_lossy();
+                attach_file(state, last_id, &name, "4.0 KB", Transfer::Done);
+            }
+        }
+        Pasted::Picture(_) => {
+            attach_file(state, last_id, PASTED_NAME, "4.0 KB", Transfer::Done);
+        }
+        Pasted::PictureTooLarge => toast(state, ToastKind::Failed, "The picture is too large"),
+    }
+}
+
+/// A message takes no more than its limit of files.
+fn attach_file(state: &mut ShellState, last_id: &mut u64, name: &str, size: &str, sent: Transfer) {
+    if state.chat.uploads.len() >= Chat::MAX_UPLOADS {
         toast(
             state,
             ToastKind::Failed,
             "A message takes ten files at most",
         );
-        return false;
+        return;
     }
-    let (name, size, transfer) = SAMPLE_FILES[uploads.len() % SAMPLE_FILES.len()];
-    uploads.push(Upload::named(id, name, size, transfer));
-    true
+    *last_id += 1;
+    let upload = Upload::named(*last_id, name, size, sent);
+    state.chat.uploads.push(upload);
 }
 
 fn file_mut(state: &mut ShellState, attachment: u64) -> Option<&mut Transfer> {

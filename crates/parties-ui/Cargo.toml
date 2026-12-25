@@ -15,12 +15,19 @@ default = ["window", "live"]
 # The window shell: winit event loop, the wgpu renderer, and pasting from
 # the clipboard of the system into text inputs. Without it the
 # crate only builds element trees, which is all the headless tests need.
-window = ["lurq/winit", "lurq/wgpu", "lurq/clipboard"]
+window = ["lurq/winit", "lurq/wgpu", "lurq/clipboard", "dep:tracing", "dep:parties-crash"]
+# What lurq's renderer has only in builds that look at it: pictures of the
+# window, and the timings of its frames. The renderer of this crate
+# (`window/renderer.rs`) hands them through, so whoever wants one asks for it
+# here and not of lurq. Off in a build that ships.
+capture = ["lurq/screenshot"]
+timings = ["lurq/perf_profile"]
 # The client core behind the window (the module `live`): the engine's state
 # becomes the window's state, and the user's commands become requests.
 # Without it the window only shows fixture data.
 live = [
     "dep:parties-core",
+    "dep:parties-crash",
     "dep:parties-store",
     "dep:parties-identity",
     "dep:parties-transport",
@@ -33,9 +40,9 @@ live = [
 # the state as JSON, the layout audit. Off by default and never in a build
 # that ships: `apps/parties-desktop` refuses it in a release build. The
 # end-to-end runner (`apps/parties-e2e`) is what it is for.
-# `lurq/perf_profile` is the toolkit's recorder of presented frames, which
-# the contact sheet is made from.
-mcp = ["window", "lurq/mcp", "lurq/perf_profile", "dep:serde_json", "dep:image", "dep:tokio"]
+# `timings` is the toolkit's recorder of presented frames, which the contact
+# sheet is made from.
+mcp = ["window", "capture", "timings", "lurq/mcp", "dep:serde_json", "dep:image", "dep:tokio"]
 
 [dependencies]
 # The texts: which language is in use, and the formatting of a message.
@@ -50,8 +57,10 @@ parties-update = { path = "../parties-update" }
 # Since 0.85 windows draw on lurq's own render thread on Windows. Without the
 # default set: the crate needs no file dialog, forms or queries of lurq's.
 # `canvas` draws the SVG icons, `image` decodes the pictures, `router` has
-# the tabs and the stacked pages of the phone.
-lurq = { version = "0.88", default-features = false, features = ["canvas", "image", "router"] }
+# the tabs and the stacked pages of the phone, `markdown` has the texts with
+# links in them: no text is read as Markdown (`components/message_text.rs`).
+# It adds `pulldown-cmark` (MIT).
+lurq = { version = "0.88", default-features = false, features = ["canvas", "image", "markdown", "router"] }
 # Phosphor icons as SVG source strings (MIT). Only the icons named in
 # `components/icon.rs` end up in the binary.
 phosphor-svgs = "0.5"
@@ -64,6 +73,10 @@ qrcode = { version = "0.14", default-features = false }
 # emoji in ten groups and adds to them every year; a table kept by hand
 # would be wrong from the first release on. No features: without serde.
 emojis = "0.9"
+# Where a letter ends that is written with several characters (MIT OR
+# Apache-2.0): what of a text can be under the pointer
+# (`components/link_place.rs`). lurq brings the same crate.
+unicode-segmentation = "1.12"
 # `live`: the client engine. Its sessions, their state and its typed
 # requests are what the window is fed from.
 parties-core = { path = "../parties-core", optional = true }
@@ -75,8 +88,8 @@ parties-store = { path = "../parties-store", optional = true }
 # six words of a server key.
 parties-identity = { path = "../parties-identity", optional = true }
 # The bounds of the wire schema that the views check too (the length of a
-# party's description), and, for `live`, its messages: the rows of a
-# session's state and the requests.
+# party's description), the addresses in the text of a message, and, for
+# `live`, its messages: the rows of a session's state and the requests.
 parties-proto = { path = "../parties-proto" }
 # `live`: the reasons a server refuses a sign-in with, to put them into
 # words.
@@ -92,6 +105,12 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # `mcp`: what the tools answer with (MIT OR Apache-2.0). lurq's MCP server
 # brings the crate already.
 serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
+# `window`: a frame the graphics card failed at, and which card it was, for
+# the crash reports. `live`: whether this build has any to switch.
+parties-crash = { path = "../parties-crash", optional = true }
+# `window`: a renderer that failed and was made again is an error of the log
+# (MIT).
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.
@@ -102,8 +121,8 @@ parties-l10n-build = { path = "../parties-l10n-build" }
 # out of `l10n/` and a control that has no room for a longer one.
 parties-l10n = { path = "../parties-l10n", features = ["pseudo"] }
 # The examples save frames (`--capture`) and print frame timings (`--profile`,
-# and all of `stream_frames`).
-lurq = { version = "0.88", default-features = false, features = ["screenshot", "perf_profile"] }
+# and all of `stream_frames`): the crate itself, with the features for it.
+parties-ui = { path = ".", default-features = false, features = ["capture", "timings"] }
 # The tests of `live` run the engine against a scripted server in one
 # process, on several worker threads so that the two ends really run
 # concurrently.
@@ -134,6 +153,9 @@ parties-testkit = { path = "../parties-testkit" }
 wgpu = "=31.0.1"
 winit = "0.30"
 pollster = "0.4"
+# What lurq draws the glyphs with, to compare an emoji of the window with all
+# of its pixels (Apache-2.0 OR MIT).
+swash = "0.2.10"
 
 [[example]]
 name = "glass_shell"

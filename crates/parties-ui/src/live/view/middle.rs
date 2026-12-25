@@ -1,6 +1,6 @@
 //! What the middle of the window shows of the party in front.
 
-use super::{AdminView, ViewState};
+use super::ViewState;
 use crate::model::{CenterView, SettingsPage, View};
 
 impl ViewState {
@@ -50,10 +50,8 @@ impl ViewState {
         self.camera = None;
         self.leave_chat();
         self.member_search.clear();
-        let pages = core::mem::take(&mut self.admin.pages);
-        self.admin = AdminView {
-            pages,
-            ..AdminView::default()
-        };
+        let admin = core::mem::take(&mut self.admin);
+        self.admin.pages = admin.pages;
+        self.admin.saves = admin.saves;
     }
 }

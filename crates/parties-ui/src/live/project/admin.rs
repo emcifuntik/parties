@@ -1,25 +1,27 @@
 //! The settings of the party in front: Overview, Roles, Members, Join
 //! codes, the audit log, the bans and Channels.
 
-use parties_perm::{
-    ChannelId as PermChannel, ChannelView, MemberView, NewMemberPolicy, Overwrite, OverwriteTarget,
-    Permissions, Role as PermRole, RoleId as PermRoleId, RoleLimits, ServerView, Timestamp,
-    UserId as PermUser, effective,
-};
+mod bans;
+mod no_admin;
+
+use parties_perm::Permissions;
 use parties_proto::ids::TimeSortableId;
 use parties_proto::v2::{self, AuditAction, ChannelKind, JoinCodeState, overwrite::Target};
 
+use self::bans::ban_rows;
+use self::no_admin::no_admin;
 use super::super::lists::{codes_per_member_label, user_limit_label};
 use super::super::source::PartyData;
 use super::super::text;
-use super::super::view::{PartyPages, ViewState};
+use super::super::view::{PartyPages, ProfileDraft, ViewState};
 use super::online_count;
 use super::party::{PartyView, count, joined, people_in, presence};
+use super::party_rules::resolve;
 use crate::model::{
-    AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditLog, AuditPart, Avatar, Ban,
-    ChannelId, ChannelOverride, ChannelSettings, CodeStatus, EffectiveCheck, JoinCodeRow,
-    JoinCodes, JoinPolicy, MemberKey, MemberRow, PartyAdmin, PartyMembers, PartyStats, Presence,
-    Role, RoleColor, RoleHolder, RoleId, RoleKind, Roles, RoomId, UserId, permission_copy::copy_of,
+    AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditLog, AuditPart, ChannelId,
+    ChannelOverride, ChannelSettings, CodeStatus, EffectiveCheck, JoinCodeRow, JoinCodes,
+    JoinPolicy, MemberKey, MemberRow, PartyAdmin, PartyMembers, PartyStats, Presence, Role,
+    RoleColor, RoleHolder, RoleId, RoleKind, Roles, RoomId, UserId, permission_copy::copy_of,
 };
 use crate::msg;
 
@@ -66,83 +68,6 @@ pub(in crate::live) fn role_color(rgb: u32) -> RoleColor {
         .map_or(RoleColor::Grey, |(color, _)| *color)
 }
 
-/// The settings of a window that is on no party: empty, with the filters
-/// the user left.
-fn no_admin(view: &ViewState) -> PartyAdmin {
-    let nothing = Role {
-        id: OWNER_ROW,
-        name: String::new(),
-        color: RoleColor::Grey,
-        kind: RoleKind::Custom,
-        member_count: 0,
-        hoisted: false,
-        mentionable: false,
-        permissions: Permissions::EMPTY,
-        holders: Vec::new(),
-    };
-    PartyAdmin {
-        stats: PartyStats {
-            members: 0,
-            joined_this_month: 0,
-            online: 0,
-            in_voice: 0,
-            voice_rooms: 0,
-            voice_rooms_in_use: 0,
-            text_channels: 0,
-            storage_used: String::new(),
-            storage_total: String::new(),
-            storage_fraction: 0.0,
-        },
-        name: String::new(),
-        description: String::new(),
-        address: String::new(),
-        fingerprint: String::new(),
-        join_policy: JoinPolicy::Open,
-        default_channel: String::new(),
-        roles: Roles {
-            list: Vec::new(),
-            draft: nothing,
-        },
-        members: PartyMembers {
-            rows: Vec::new(),
-            total: 0,
-            online: 0,
-            filter: view.admin.member_filter,
-            role_filter: None,
-            search: String::new(),
-            menu: None,
-        },
-        join_codes: JoinCodes {
-            codes: Vec::new(),
-            filter: view.admin.code_filter,
-            created: None,
-            unused_per_member: String::new(),
-        },
-        audit: AuditLog {
-            entries: Vec::new(),
-            filter: view.admin.audit_filter,
-            has_older: false,
-        },
-        bans: Vec::new(),
-        channels: ChannelSettings {
-            selected: AdminChannel::Text(ChannelId(0)),
-            name: String::new(),
-            topic: String::new(),
-            user_limit: String::new(),
-            people_now: 0,
-            overrides: Vec::new(),
-            target: OWNER_ROW,
-            effective: EffectiveCheck {
-                member: String::new(),
-                avatar: Avatar::monogram(""),
-                permission: String::new(),
-                allowed: false,
-                reason: String::new(),
-            },
-        },
-    }
-}
-
 pub(super) fn party_admin(
     party: Option<&PartyView<'_>>,
     view: &ViewState,
@@ -157,10 +82,15 @@ pub(super) fn party_admin(
     let list = role_list(data);
     let draft = role_draft(&list, view);
     let admin = &view.admin;
+    let saved = ProfileDraft::saved(&data.settings);
+    let fields = admin.profile.fields(&saved);
     PartyAdmin {
         stats: stats(party, pages, now_ms),
-        name: admin.name.clone(),
-        description: admin.description.clone(),
+        name: fields.name,
+        description: fields.description,
+        saved_profile: saved,
+        profile_saving: admin.saves.of_the_profile(party.party),
+        role_saving: admin.saves.of_a_role(party.party),
         address: data.address.to_string(),
         fingerprint: text::short_fingerprint(&data.server_key.fingerprint()),
         join_policy: match v2::JoinPolicy::try_from(data.settings.join_policy) {
@@ -462,8 +392,8 @@ fn member_rows(party: &PartyView<'_>, pages: &PartyPages) -> Vec<MemberRow> {
         .collect()
 }
 
-/// The name of whoever did something; a member the session does not mirror
-/// any more has none.
+/// The name of whoever did something; somebody who was gone before the
+/// party kept names has none.
 fn actor_name(data: &PartyData, user: u64) -> String {
     match data.member_name(user) {
         "" => msg::member_former().to_owned(),
@@ -529,42 +459,6 @@ fn made_at(id: u64) -> String {
     TimeSortableId::from_raw(id)
         .map(|id| text::date_time(i64::try_from(id.unix_ms()).unwrap_or(i64::MAX)))
         .unwrap_or_default()
-}
-
-fn ban_rows(data: &PartyData, pages: &PartyPages) -> Vec<Ban> {
-    pages
-        .bans
-        .iter()
-        .filter_map(|ban| {
-            let mut reason = if ban.reason.is_empty() {
-                msg::ban_no_reason().to_owned()
-            } else {
-                ban.reason.clone()
-            };
-            if ban.expires_at_ms != 0 {
-                reason = msg::ban_reason_until(
-                    &reason,
-                    &text::date(i64::try_from(ban.expires_at_ms).unwrap_or(i64::MAX)),
-                );
-            }
-            let by = if ban.actor_id == 0 {
-                msg::audit_server().to_owned()
-            } else {
-                actor_name(data, ban.actor_id)
-            };
-            Some(Ban {
-                id: pages.handles.get(ban.id)?,
-                name: Some(ban.display_name.clone()).filter(|name| !name.is_empty()),
-                // A ban's record does not carry the key.
-                fingerprint: String::new(),
-                reason,
-                by: match made_at(ban.id) {
-                    when if when.is_empty() => by,
-                    when => msg::ban_by_when(&by, &when),
-                },
-            })
-        })
-        .collect()
 }
 
 /// What an audit action reads as after the actor's name, and its category.
@@ -862,89 +756,6 @@ fn channel_settings(party: &PartyView<'_>, view: &ViewState, now_ms: i64) -> Cha
             member: name,
         },
     }
-}
-
-fn perm_role(role: &v2::Role) -> PermRole {
-    PermRole {
-        id: PermRoleId(role.id),
-        position: role.position,
-        permissions: Permissions::from_bits_truncate(role.permissions),
-        limits: RoleLimits::NONE,
-    }
-}
-
-/// The overwrites of a channel as `parties-perm` takes them. A mask that
-/// overlaps is malformed: the denial stands, so it cannot grant anything.
-fn perm_overwrites(channel: &v2::Channel) -> Vec<Overwrite> {
-    channel
-        .overwrites
-        .iter()
-        .filter_map(|overwrite| {
-            let target = match overwrite.target? {
-                Target::RoleId(id) => OverwriteTarget::Role(PermRoleId(id)),
-                Target::UserId(id) => OverwriteTarget::Member(PermUser(id)),
-            };
-            let deny = Permissions::from_bits_truncate(overwrite.deny);
-            let allow = Permissions::from_bits_truncate(overwrite.allow).difference(deny);
-            Overwrite::new(target, allow, deny).ok()
-        })
-        .collect()
-}
-
-/// The effective permissions of a member, server-wide or in a channel, by
-/// the resolution of `parties-perm` on the roles and overwrites the session
-/// mirrors. A preview: the server's gate is the rule.
-pub(in crate::live) fn resolve(
-    data: &PartyData,
-    member: &v2::Member,
-    channel: Option<&v2::Channel>,
-    now_ms: i64,
-) -> Permissions {
-    let now = Timestamp(u64::try_from(now_ms).unwrap_or(0));
-    let everyone = data.roles.get(data.everyone_role_id).map_or(
-        PermRole {
-            id: PermRoleId(data.everyone_role_id),
-            position: 0,
-            permissions: Permissions::EMPTY,
-            limits: RoleLimits::NONE,
-        },
-        |role| perm_role(role),
-    );
-    let held: Vec<PermRole> = member
-        .role_ids
-        .iter()
-        .filter(|id| **id != data.everyone_role_id)
-        .filter_map(|id| data.roles.get(*id))
-        .map(|role| perm_role(role))
-        .collect();
-    let held: Vec<&PermRole> = held.iter().collect();
-
-    let mut server = ServerView::new(PermUser(data.owner_id), &everyone);
-    if let Some(policy) = &data.settings.new_members {
-        server.new_members = NewMemberPolicy {
-            period_ms: policy.period_ms,
-            require_role: policy.require_role,
-            restricted: Permissions::from_bits_truncate(policy.restricted),
-        };
-    }
-    let mut view = MemberView::new(PermUser(member.user_id), &held);
-    view.joined_at = Timestamp(member.joined_at_ms);
-    view.timeout_until =
-        (member.timeout_until_ms != 0).then_some(Timestamp(member.timeout_until_ms));
-    view.speak_grant = data
-        .voice_states
-        .values()
-        .find(|state| state.user_id == member.user_id && state.speak_granted)
-        .map(|state| PermChannel(state.channel_id));
-
-    let overwrites = channel.map(perm_overwrites);
-    let channel_view = match (channel, &overwrites) {
-        (Some(channel), Some(overwrites)) => {
-            Some(ChannelView::new(PermChannel(channel.id), overwrites))
-        }
-        _ => None,
-    };
-    effective(&view, &server, channel_view.as_ref(), now)
 }
 
 /// Which rule decided a permission of a member in a channel, in words. It

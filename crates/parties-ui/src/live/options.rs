@@ -28,6 +28,11 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Puts a text on the clipboard.
 pub type Clipboard = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Opens an address in the browser of the system, and says whether it did.
+/// It is given nothing but one `http` or `https` address
+/// ([`parties_proto::links::is_link`]), on a thread that may wait.
+pub type OpenLink = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Makes the window fill the screen it is on (`true`), or brings it back
 /// to the place, the size and the state it had (`false`).
 pub type FullScreen = Arc<dyn Fn(bool) + Send + Sync>;
@@ -48,6 +53,9 @@ pub struct LiveOptions {
     /// Puts a text on the clipboard. The engine's platform has no clipboard
     /// yet; without this the "copy" commands do nothing.
     pub clipboard: Option<Clipboard>,
+    /// Opens the links of messages. Without it a press on one shows the
+    /// notice that the link could not be opened.
+    pub open_link: Option<OpenLink>,
     /// Sees every command of the user before it is routed. It is how the
     /// shell answers the commands that are its own to carry out: the file
     /// dialogs, the logs folder, the capture of a shortcut, the switch
@@ -109,6 +117,7 @@ impl core::fmt::Debug for LiveOptions {
             .field("apply", &self.apply)
             .field("wake", &self.wake.is_some())
             .field("clipboard", &self.clipboard.is_some())
+            .field("open_link", &self.open_link.is_some())
             .field("observe", &self.observe.is_some())
             .field("files", &self.files.is_some())
             .field("notifies", &self.notifies)
