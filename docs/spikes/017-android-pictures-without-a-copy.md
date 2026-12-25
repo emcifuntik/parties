@@ -69,6 +69,7 @@ All observed, but where it says otherwise:
    touched; without a stream none of 14. lurq presented the first frame of the page's fade itself, because a video had just played, and asked for
    no second one, on every system (read in its source). With the fix none of 41 changes to the three other pages stayed empty,
    and none of 14 to the chat in the build of the final code (2026-12-25), where H.264 and H.265 were looked at once more.
+   On lurq 0.87.0 with the same change (`08298ca5` of the fork) again none of 14, and H.264 in the tile and filled was right.
    Whether a page stayed empty after pictures through memory too was not tried; what lurq did wrong does not look at where a picture is (read).
 
 ## Measurements
