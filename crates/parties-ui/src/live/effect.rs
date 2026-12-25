@@ -20,7 +20,7 @@ mod answer;
 mod chat;
 mod request;
 
-pub use self::answer::{Answer, Then};
+pub use self::answer::{Answer, SettingsSave, Then};
 pub use self::chat::{Attached, ChatAsk, ChatCall, ChatDone, Draft, NotAttached};
 pub use self::request::PartyRequest;
 

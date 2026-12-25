@@ -25,7 +25,7 @@ use super::{
 use crate::{
     commands::{AdminCommand, Command},
     model::{
-        Role, RoleColor, RoleHolder, RoleKind, Roles,
+        PartyAdmin, Role, RoleColor, RoleHolder, RoleKind, Roles,
         permission_copy::{PermissionCopy, PermissionSection, ROLE_COLUMNS},
     },
     msg,
@@ -798,12 +798,12 @@ fn permissions_card(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack
 // --- Unsaved changes ---
 
 /// The bar under the page: what the editor holds that is not saved.
-pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, roles: &Roles) -> Stack {
+pub(crate) fn save_bar(tokens: &Tokens, model: &ShellModel, admin: &PartyAdmin) -> Stack {
     unsaved_bar(
         tokens,
         model,
         "roles",
-        roles.change_summary().map(Unsaved::Change),
+        (admin.roles.change_summary()).map(|line| Unsaved::change(line, admin.role_saving)),
         (AdminCommand::ResetRole, AdminCommand::SaveRole),
     )
 }

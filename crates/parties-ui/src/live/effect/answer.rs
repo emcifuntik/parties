@@ -15,6 +15,16 @@ pub enum Answer {
     Role(v2::Role),
     JoinCode(v2::CreateJoinCodeResult),
     Stats(v2::FetchServerStatsResult),
+    /// The party has what was saved, at this revision.
+    Saved(u64),
+}
+
+/// What the button of a page of the party settings saves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsSave {
+    /// The name and the description of the party.
+    Profile,
+    Role(RoleId),
 }
 
 /// What the window does once a request has been answered.
@@ -36,10 +46,8 @@ pub enum Then {
     Refetch(PageKind),
     /// The user's nickname in the party changed: keep it on the record.
     KeepNickname(Option<String>),
-    /// The save of the party's profile is over.
-    ProfileSaved,
-    /// The save of this role is over.
-    RoleSaved(RoleId),
+    /// The save is over ([`Saves`](crate::live::view::Saves)).
+    Saved(SettingsSave),
     /// The move of this member to another voice room was answered.
     Moved(u64),
 }

@@ -79,6 +79,9 @@ impl ProfileProblem {
 }
 
 impl PartyAdmin {
+    /// The longest description a party may have, in characters.
+    pub const DESCRIPTION_MAX: usize = parties_proto::limits::MAX_DESCRIPTION_CHARS;
+
     /// How many characters the description in the field has as the party
     /// counts them, for the counter under it.
     pub fn description_chars(&self) -> usize {

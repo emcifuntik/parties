@@ -281,7 +281,7 @@ impl Component for PartySettings {
             }
             PartySettingsPage::Roles => {
                 content = content.child(party_roles::page(&tokens, &model, &admin.roles));
-                bar = Some(party_roles::save_bar(&tokens, &model, &admin.roles));
+                bar = Some(party_roles::save_bar(&tokens, &model, &admin));
             }
             PartySettingsPage::Members => {
                 content = content.child(party_members::page(

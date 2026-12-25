@@ -98,6 +98,10 @@ pub struct PartyAdmin {
     pub description: String,
     /// The name and the description as the party has them.
     pub saved_profile: PartyProfile,
+    /// A save of the two is under way.
+    pub profile_saving: bool,
+    /// A save of a role is under way, of the one in the editor or another.
+    pub role_saving: bool,
     /// Host and port. Read-only here: it is set on the server host.
     pub address: String,
     /// The short form of the fingerprint of the party's key.
@@ -111,11 +115,6 @@ pub struct PartyAdmin {
     pub audit: AuditLog,
     pub bans: Vec<Ban>,
     pub channels: ChannelSettings,
-}
-
-impl PartyAdmin {
-    /// The longest description a party may have, in characters.
-    pub const DESCRIPTION_MAX: usize = parties_proto::limits::MAX_DESCRIPTION_CHARS;
 }
 
 // --- Overview ---

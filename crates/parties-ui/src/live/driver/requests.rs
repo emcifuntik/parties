@@ -1,9 +1,12 @@
-//! The requests of the window on a session.
+//! The requests a session makes for the window.
 
 use parties_core::{Engine, RequestError};
+use parties_proto::v2;
 
+use super::super::effect::{Answer, Ask, Page, PartyRequest, Rows};
+use super::super::limits::{AUDIT_PAGE, BAN_PAGE, CODE_PAGE, MEMBER_PAGE};
+use super::super::source::SessionKey;
 use super::Shared;
-use crate::live::effect::{Answer, Ask, PartyRequest};
 
 impl Shared {
     /// Sends a request and reads what the window keeps of its answer.
@@ -33,7 +36,10 @@ impl Shared {
                 .request(session, request.clone())
                 .await
                 .map(Answer::Role),
-            PartyRequest::UpdateRole(request) => done!(request),
+            PartyRequest::UpdateRole(request) => engine
+                .request(session, request.clone())
+                .await
+                .map(|role| Answer::Saved(role.revision)),
             PartyRequest::DeleteRole(request) => done!(request),
             PartyRequest::RevokeRole(request) => done!(request),
             PartyRequest::AssignRole(request) => done!(request),
@@ -47,7 +53,7 @@ impl Shared {
             PartyRequest::UpdateServerSettings(request) => engine
                 .request(session, (**request).clone())
                 .await
-                .map(|_| Answer::Done),
+                .map(|settings| Answer::Saved(settings.revision)),
             PartyRequest::CreateJoinCode(request) => engine
                 .request(session, request.clone())
                 .await
@@ -56,6 +62,61 @@ impl Shared {
             PartyRequest::FetchServerStats(request) => {
                 engine.request(session, *request).await.map(Answer::Stats)
             }
+        }
+    }
+
+    /// Runs a bulk request.
+    pub(super) async fn fetch(
+        engine: &Engine,
+        session: SessionKey,
+        page: Page,
+    ) -> Result<Rows, RequestError> {
+        let session = Self::session_id(engine, session).ok_or(RequestError::NoSuchSession)?;
+        match page {
+            Page::Members { after } => engine
+                .fetch(
+                    session,
+                    v2::ListMembers {
+                        after_id: after,
+                        limit: MEMBER_PAGE,
+                        ..v2::ListMembers::default()
+                    },
+                )
+                .await
+                .map(|page| Rows::Members { after, page }),
+            Page::JoinCodes => engine
+                .fetch(
+                    session,
+                    v2::ListJoinCodes {
+                        limit: CODE_PAGE,
+                        include_inactive: true,
+                        ..v2::ListJoinCodes::default()
+                    },
+                )
+                .await
+                .map(Rows::JoinCodes),
+            Page::Bans => engine
+                .fetch(
+                    session,
+                    v2::ListBans {
+                        limit: BAN_PAGE,
+                        ..v2::ListBans::default()
+                    },
+                )
+                .await
+                .map(Rows::Bans),
+            Page::Audit { before } => engine
+                .fetch(
+                    session,
+                    v2::FetchAuditLog {
+                        anchor: (before != 0)
+                            .then_some(v2::fetch_audit_log::Anchor::BeforeId(before)),
+                        limit: AUDIT_PAGE,
+                        ..v2::FetchAuditLog::default()
+                    },
+                )
+                .await
+                .map(|page| Rows::Audit { before, page }),
         }
     }
 }

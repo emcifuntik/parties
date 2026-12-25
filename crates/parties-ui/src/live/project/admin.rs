@@ -1,12 +1,14 @@
 //! The settings of the party in front: Overview, Roles, Members, Join
 //! codes, the audit log, the bans and Channels.
 
+mod bans;
 mod no_admin;
 
 use parties_perm::Permissions;
 use parties_proto::ids::TimeSortableId;
 use parties_proto::v2::{self, AuditAction, ChannelKind, JoinCodeState, overwrite::Target};
 
+use self::bans::ban_rows;
 use self::no_admin::no_admin;
 use super::super::lists::{codes_per_member_label, user_limit_label};
 use super::super::source::PartyData;
@@ -16,7 +18,7 @@ use super::online_count;
 use super::party::{PartyView, count, joined, people_in, presence};
 use super::party_rules::resolve;
 use crate::model::{
-    AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditLog, AuditPart, Ban, ChannelId,
+    AdminChannel, AuditActor, AuditCategory, AuditEntry, AuditLog, AuditPart, ChannelId,
     ChannelOverride, ChannelSettings, CodeStatus, EffectiveCheck, JoinCodeRow, JoinCodes,
     JoinPolicy, MemberKey, MemberRow, PartyAdmin, PartyMembers, PartyStats, Presence, Role,
     RoleColor, RoleHolder, RoleId, RoleKind, Roles, RoomId, UserId, permission_copy::copy_of,
@@ -87,6 +89,8 @@ pub(super) fn party_admin(
         name: fields.name,
         description: fields.description,
         saved_profile: saved,
+        profile_saving: admin.saves.of_the_profile(party.party),
+        role_saving: admin.saves.of_a_role(party.party),
         address: data.address.to_string(),
         fingerprint: text::short_fingerprint(&data.server_key.fingerprint()),
         join_policy: match v2::JoinPolicy::try_from(data.settings.join_policy) {
@@ -455,42 +459,6 @@ fn made_at(id: u64) -> String {
     TimeSortableId::from_raw(id)
         .map(|id| text::date_time(i64::try_from(id.unix_ms()).unwrap_or(i64::MAX)))
         .unwrap_or_default()
-}
-
-fn ban_rows(data: &PartyData, pages: &PartyPages) -> Vec<Ban> {
-    pages
-        .bans
-        .iter()
-        .filter_map(|ban| {
-            let mut reason = if ban.reason.is_empty() {
-                msg::ban_no_reason().to_owned()
-            } else {
-                ban.reason.clone()
-            };
-            if ban.expires_at_ms != 0 {
-                reason = msg::ban_reason_until(
-                    &reason,
-                    &text::date(i64::try_from(ban.expires_at_ms).unwrap_or(i64::MAX)),
-                );
-            }
-            let by = if ban.actor_id == 0 {
-                msg::audit_server().to_owned()
-            } else {
-                actor_name(data, ban.actor_id)
-            };
-            Some(Ban {
-                id: pages.handles.get(ban.id)?,
-                name: Some(ban.display_name.clone()).filter(|name| !name.is_empty()),
-                // A ban's record does not carry the key.
-                fingerprint: String::new(),
-                reason,
-                by: match made_at(ban.id) {
-                    when if when.is_empty() => by,
-                    when => msg::ban_by_when(&by, &when),
-                },
-            })
-        })
-        .collect()
 }
 
 /// What an audit action reads as after the actor's name, and its category.

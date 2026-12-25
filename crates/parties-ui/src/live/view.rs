@@ -38,7 +38,7 @@ pub use self::handles::Handles;
 pub use self::moving::{MovingMembers, NotBegun};
 pub use self::notices::TimedToast;
 pub use self::profile_draft::ProfileDraft;
-pub use self::saving::Saving;
+pub use self::saving::Saves;
 use super::effect::ChatKey;
 use super::limits::{MAX_KEPT_DRAFTS, MAX_PAGE_ROWS};
 use super::pictures::PicturesView;
@@ -619,11 +619,9 @@ impl ViewState {
         self.camera = None;
         self.leave_chat();
         self.member_search.clear();
-        let pages = core::mem::take(&mut self.admin.pages);
-        self.admin = AdminView {
-            pages,
-            ..AdminView::default()
-        };
+        let admin = core::mem::take(&mut self.admin);
+        self.admin.pages = admin.pages;
+        self.admin.saves = admin.saves;
     }
 
     /// The texts are in another language from now on. A dialog that asks for

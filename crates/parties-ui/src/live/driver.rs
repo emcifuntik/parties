@@ -151,12 +151,12 @@ use super::authenticator::{
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
     ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Lookup, Outcome, Page,
-    PageKind, Rows, ShownStream, StreamKey,
+    PageKind, ShownStream, StreamKey,
 };
 use super::limits::{
-    AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
-    LINK_REPORT_TIMEOUT, LOOKUP_STILL, MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES,
-    MEMBER_PAGE, PICTURE_ASK_INTERVAL, TYPING_NOTICE_INTERVAL,
+    DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE, LINK_REPORT_TIMEOUT, LOOKUP_STILL,
+    MAX_DEFERRED_COMMANDS, MAX_LINK_LINES, MAX_SHOWN_PICTURES, PICTURE_ASK_INTERVAL,
+    TYPING_NOTICE_INTERVAL,
 };
 use super::picture;
 use super::pictures::{FullNews, WantedFull, WantedPreview};
@@ -190,7 +190,7 @@ mod full_picture;
 mod lookup;
 mod pictures;
 mod previews;
-mod request;
+mod requests;
 mod run;
 mod surfaces;
 mod thumbnails;
@@ -1057,7 +1057,7 @@ impl Shared {
                 if (unsent.iter()).any(|effect| matches!(effect, Effect::WatchParties(_))) {
                     core.watching = !core.watching;
                 }
-                core.view.attaching.not_asked(&unsent);
+                core.view.not_asked(&unsent);
                 // The queue is full, or the driver has stopped: the rest of
                 // what the turn asked for is not done, and the window says
                 // so.
@@ -1884,57 +1884,6 @@ impl Shared {
                 .session(session)
                 .and_then(|summary| summary.party)
                 .and_then(party_id),
-        }
-    }
-
-    /// Runs a bulk request.
-    async fn fetch(engine: &Engine, session: SessionKey, page: Page) -> Result<Rows, RequestError> {
-        let session = Self::session_id(engine, session).ok_or(RequestError::NoSuchSession)?;
-        match page {
-            Page::Members { after } => engine
-                .fetch(
-                    session,
-                    v2::ListMembers {
-                        after_id: after,
-                        limit: MEMBER_PAGE,
-                        ..v2::ListMembers::default()
-                    },
-                )
-                .await
-                .map(|page| Rows::Members { after, page }),
-            Page::JoinCodes => engine
-                .fetch(
-                    session,
-                    v2::ListJoinCodes {
-                        limit: CODE_PAGE,
-                        include_inactive: true,
-                        ..v2::ListJoinCodes::default()
-                    },
-                )
-                .await
-                .map(Rows::JoinCodes),
-            Page::Bans => engine
-                .fetch(
-                    session,
-                    v2::ListBans {
-                        limit: BAN_PAGE,
-                        ..v2::ListBans::default()
-                    },
-                )
-                .await
-                .map(Rows::Bans),
-            Page::Audit { before } => engine
-                .fetch(
-                    session,
-                    v2::FetchAuditLog {
-                        anchor: (before != 0)
-                            .then_some(v2::fetch_audit_log::Anchor::BeforeId(before)),
-                        limit: AUDIT_PAGE,
-                        ..v2::FetchAuditLog::default()
-                    },
-                )
-                .await
-                .map(|page| Rows::Audit { before, page }),
         }
     }
 

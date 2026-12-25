@@ -76,17 +76,19 @@ impl MovingMembers {
         Ok(())
     }
 
-    /// The party answered: it moved the member, or it did not.
-    pub fn answered(&mut self, party: u64, user: u64, taken: bool, now_ms: i64) {
-        if !taken {
-            self.0
-                .retain(|moving| (moving.party, moving.user) != (party, user));
-        }
-        let mut answered = self.0.iter_mut();
-        if let Some(moving) = answered.find(|moving| (moving.party, moving.user) == (party, user)) {
+    /// The party said that it moved the member.
+    pub fn taken(&mut self, party: u64, user: u64, now_ms: i64) {
+        let mut moves = self.0.iter_mut();
+        if let Some(moving) = moves.find(|moving| (moving.party, moving.user) == (party, user)) {
             moving.taken = true;
             moving.due_ms = after(now_ms, MOVE_SEEN_WITHIN);
         }
+    }
+
+    /// The party did not move the member, or was not asked.
+    pub fn failed(&mut self, party: u64, user: u64) {
+        self.0
+            .retain(|moving| (moving.party, moving.user) != (party, user));
     }
 
     /// Lets go of the moves one sees the end of: `rooms` says which rooms
@@ -168,7 +170,7 @@ mod tests {
     #[test]
     fn a_move_is_over_when_it_is_seen_and_not_when_it_is_answered() {
         let mut moving = begun();
-        moving.answered(PARTY, JONAS, true, NOW);
+        moving.taken(PARTY, JONAS, NOW);
         moving.keep(|_, _| Some(vec![50]));
         assert_eq!(
             users(&moving),
@@ -182,7 +184,7 @@ mod tests {
     #[test]
     fn a_refusal_a_lost_party_and_time_end_a_move() {
         let mut moving = begun();
-        moving.answered(PARTY, JONAS, false, NOW);
+        moving.failed(PARTY, JONAS);
         assert_eq!(users(&moving), [0; 0], "refused");
 
         let mut moving = begun();
@@ -191,7 +193,7 @@ mod tests {
 
         // Moved, and back before the window looked.
         let mut moving = begun();
-        moving.answered(PARTY, JONAS, true, NOW);
+        moving.taken(PARTY, JONAS, NOW);
         let due = moving.next_due().expect("the window waits to see it");
         moving.tick(due);
         assert_eq!(users(&moving), [0; 0]);
