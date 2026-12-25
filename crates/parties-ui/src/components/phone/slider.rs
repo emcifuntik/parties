@@ -5,6 +5,7 @@ use lurq::{
     components::{Column, Row, Slider},
     core::Signal,
     layout::Alignment,
+    node::color::Color,
 };
 
 use super::frame::{GAP, TARGET};
@@ -45,10 +46,42 @@ pub(super) fn slider_that(
     is_held: &Signal<bool>,
     moved: impl Fn(f32) + Send + Sync + 'static,
 ) -> Column {
+    Column::new()
+        .width(FILL)
+        .child(slider_title(tokens, (id, name), (said, tokens.text_muted)))
+        .child(slides(tokens, (id, name), (value, range), is_held, moved))
+}
+
+/// What stands over the slider `id`: what it sets, and its value.
+pub(super) fn slider_title(
+    tokens: &Tokens,
+    (id, name): (&'static str, &str),
+    (said, color): (&str, Color),
+) -> Row {
+    Row::new()
+        .width(FILL)
+        .spacing(GAP)
+        .align_items(Alignment::Center)
+        .child(
+            Row::new()
+                .flex(1.0)
+                .child(text(TextRole::Label, tokens.text, name)),
+        )
+        .child(fixed(TextRole::Control, color, said).id(format!("{id}-value")))
+}
+
+/// The track of a slider with its knob.
+pub(super) fn slides(
+    tokens: &Tokens,
+    (id, name): (&'static str, &str),
+    (value, range): (Signal<i32>, (i32, i32)),
+    is_held: &Signal<bool>,
+    moved: impl Fn(f32) + Send + Sync + 'static,
+) -> Slider {
     let (track, fill, knob) = (tokens.switch_track, tokens.accent, tokens.slider_thumb);
     let side = if is_held.get() { KNOB_HELD } else { KNOB };
     let (lands, lifts, lost) = (is_held.clone(), is_held.clone(), is_held.clone());
-    let slides = Slider::new(value)
+    Slider::new(value)
         .range(range.0, range.1)
         .on_change(move |value, _| moved(value))
         .tab_index(0)
@@ -62,18 +95,7 @@ pub(super) fn slider_that(
         .height(TARGET)
         .on_touch_start(move |_| lands.set(true))
         .on_touch_end(move |_| lifts.set(false))
-        .on_touch_cancel(move |_| lost.set(false));
-    let title = Row::new()
-        .width(FILL)
-        .spacing(GAP)
-        .align_items(Alignment::Center)
-        .child(
-            Row::new()
-                .flex(1.0)
-                .child(text(TextRole::Label, tokens.text, name)),
-        )
-        .child(fixed(TextRole::Control, tokens.text_muted, said).id(format!("{id}-value")));
-    Column::new().width(FILL).child(title).child(slides)
+        .on_touch_cancel(move |_| lost.set(false))
 }
 
 /// `part`, which holds a slider, as it is while that sets nothing.

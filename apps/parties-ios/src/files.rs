@@ -75,18 +75,20 @@ impl Files {
         }
     }
 
-    /// The files the user chooses, each ready to be sent.
-    fn chosen(&self, wanted: Wanted, words: &Words) -> Vec<PathBuf> {
+    /// The files the user chooses, each ready to be sent. `is_made` hears that
+    /// they chose some.
+    fn chosen(&self, wanted: Wanted, words: &Words, is_made: &dyn Fn()) -> Vec<PathBuf> {
         let Access {
             pickers,
             choices,
             temporary,
             ..
         } = &self.access;
-        let answer = choices.ask(|number| {
+        let ask = |number| {
             pickers.open(number, wanted);
             true
-        });
+        };
+        let answer = choices.ask(ask, is_made);
         let Some(chosen) = answer else {
             words.say(true, msg::files_no_choice().to_owned());
             return Vec::new();
@@ -157,10 +159,12 @@ impl Files {
 impl FileService for Files {
     /// Blocks until the user has chosen and the photos are ready, or the client
     /// ends.
-    fn paths(&self, request: &FileRequest, words: &Words) -> Vec<PathBuf> {
+    fn paths(&self, request: &FileRequest, words: &Words, chosen: &dyn Fn()) -> Vec<PathBuf> {
         match request {
-            FileRequest::Attach { room } => self.chosen(Wanted::Files { most: *room }, words),
-            FileRequest::Picture => self.chosen(Wanted::Picture, words),
+            FileRequest::Attach { room } => {
+                self.chosen(Wanted::Files { most: *room }, words, chosen)
+            }
+            FileRequest::Picture => self.chosen(Wanted::Picture, words, chosen),
             FileRequest::Save { name, earlier } => {
                 Vec::from_iter(self.saved_as(name, earlier.as_deref(), words))
             }

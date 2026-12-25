@@ -28,13 +28,8 @@ pub(super) use self::{channels::Channels, emoji::emoji_sheet, menu::message_shee
 use std::time::Duration;
 
 use lurq::{
-    app::{
-        component::Component,
-        ctx::{Ctx, Timeout},
-        events::MouseEvent,
-    },
+    app::{component::Component, ctx::Ctx, events::MouseEvent},
     components::{Column, Stack},
-    core::Signal,
     node::Element,
 };
 
@@ -49,34 +44,38 @@ use super::{
     frame::{Frame, GAP},
     navigation::Navigation,
     panel::{middle, panel, panels},
+    waits::Wait,
 };
 use crate::{
     components::{surface::FILL, tokens},
-    model::Chat,
+    model::{Chat, FilesComing},
     theme::{Tokens, tokens::RADIUS_PANEL},
 };
 
 /// How long messages may take before the page says that it waits.
 const SAYS_IT_WAITS: Duration = Duration::from_millis(600);
 
+/// How long the files the user chose may take before a card says so. Those of
+/// the phone itself are here by then.
+const SAYS_FILES_COME: Duration = Duration::from_millis(300);
+
 /// The page of one channel. Another channel is another one.
 pub(super) struct Channel {
     messages: Messages,
-    /// The messages take long.
-    is_slow: Signal<bool>,
-    slow: Timeout,
+    /// For the messages.
+    slow: Wait,
+    /// For the files the user chose.
+    coming: Wait,
 }
 
 impl Component for Channel {
     type Props = Navigation;
 
     fn create(ctx: &mut Ctx) -> Self {
-        let is_slow = ctx.signal(false);
-        let say = is_slow.clone();
         Self {
             messages: Messages::new(ctx),
-            is_slow,
-            slow: ctx.create_timeout(SAYS_IT_WAITS, move || say.set(true)),
+            slow: Wait::new(ctx, SAYS_IT_WAITS),
+            coming: Wait::new(ctx, SAYS_FILES_COME),
         }
     }
 
@@ -88,10 +87,12 @@ impl Component for Channel {
         let chat = model.chat();
         let is_lost = lost_in_front(&model).is_some();
         let (may_write, typing_line) = (chat.may_write, chat.typing_line());
+        let are_coming = self.coming.follow(chat.files_coming == FilesComing::Here);
         let composer = ComposerProps {
             navigation: navigation.clone(),
             channel: chat.name.clone(),
             is_lost,
+            are_files_coming: chat.files_coming != FilesComing::No,
         };
 
         let mut content = Column::new().size(FILL, FILL).child(self.over_composer(
@@ -110,7 +111,7 @@ impl Component for Channel {
             if let Some(line) = purpose(&tokens, &model) {
                 content = content.child(line.inert(is_lost));
             }
-            if let Some(line) = uploads(&tokens, &model) {
+            if let Some(line) = uploads(&tokens, &model, are_coming) {
                 content = content.child(line.inert(is_lost));
             }
         }
@@ -155,7 +156,7 @@ impl Channel {
     ) -> Stack {
         let model = navigation.model();
         let is_empty = chat.items.is_empty();
-        let says_it_waits = self.waits(is_empty && chat.loading);
+        let says_it_waits = self.slow.follow(is_empty && chat.loading);
         let is_lost = lost_in_front(model).is_some();
         let away = navigation.clone();
         let place = Stack::new()
@@ -201,21 +202,5 @@ impl Channel {
             Some(button) => place.child(button),
             None => place,
         }
-    }
-
-    /// Whether to say that the messages are on their way, while they `are`.
-    fn waits(&self, are: bool) -> bool {
-        let is_slow = self.is_slow.get();
-        if !are {
-            self.slow.cancel();
-            if is_slow {
-                self.is_slow.set(false);
-            }
-            return false;
-        }
-        if !is_slow && !self.slow.is_active() {
-            self.slow.start();
-        }
-        is_slow
     }
 }

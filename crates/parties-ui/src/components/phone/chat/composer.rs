@@ -64,6 +64,8 @@ pub(super) struct ComposerProps {
     pub(super) channel: String,
     /// The party is lost: what is written stays, and nothing goes out.
     pub(super) is_lost: bool,
+    /// Files the user chose are on their way, to this chat or another one.
+    pub(super) are_files_coming: bool,
 }
 
 pub(super) struct Composer {
@@ -132,10 +134,11 @@ impl Component for Composer {
                 tokens.row_hover.fill,
             )
         };
-        // A file is attached where the platform lets the user choose one.
+        // A file is attached where the platform lets the user choose one, one
+        // choice after the other, whatever chat that is for.
         let attach = model.picks_files().then(|| {
             let attach = button(Icon::Attach, tokens.text_secondary).id("phone-attach");
-            let can_add = uploads.len() < Chat::MAX_UPLOADS;
+            let can_add = uploads.len() < Chat::MAX_UPLOADS && !props.are_files_coming;
             able(attach, can_add, goes_on(&model, Command::AttachFile))
                 .named(msg::control_attach_file())
         });

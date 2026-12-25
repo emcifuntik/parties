@@ -67,6 +67,10 @@ phone-chat-empty = Nothing here yet
 phone-chat-empty-hint = Write the first message.
 # The name of the round button over the messages.
 phone-to-newest = To the newest message
+# A card over the field a message is written into: files the user chose are not
+# here yet. The second line is under the first. Tight: about 30 letters each.
+phone-files-coming = Getting your files
+phone-files-coming-hint = Photos can take a while
 # In place of the field a message is written into.
 phone-may-not-write = You may read this channel, but not write in it.
 

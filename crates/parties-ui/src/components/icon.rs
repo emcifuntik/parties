@@ -42,6 +42,7 @@ pub enum Icon {
     Sharing,
     Mic,
     MicOff,
+    Noise,
     Hash,
     // Voice block.
     Signal,
@@ -171,6 +172,7 @@ impl Icon {
             Self::Sharing => regular::SCREENCAST,
             Self::Mic => regular::MICROPHONE,
             Self::MicOff => regular::MICROPHONE_SLASH,
+            Self::Noise => regular::WAVEFORM_SLASH,
             Self::Hash => regular::HASH,
             Self::Signal => regular::CELL_SIGNAL_HIGH,
             Self::Headphones => regular::HEADPHONES,

@@ -75,7 +75,8 @@ async fn the_window_knows_what_its_shell_can_do() {
         let live = Live::with(Setup {
             options: LiveOptions {
                 clipboard: (only == 0).then(|| -> Clipboard { Arc::new(|_text: &str| {}) }),
-                files: (only == 1).then(|| -> ChooseFiles { Arc::new(|_request| Vec::new()) }),
+                files: (only == 1)
+                    .then(|| -> ChooseFiles { Arc::new(|_request, _chosen| Vec::new()) }),
                 notifies: only == 2,
                 ..LiveOptions::default()
             },

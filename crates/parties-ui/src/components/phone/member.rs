@@ -1,14 +1,17 @@
 //! The sheet of a member: how loud they are for the user, and what the user
 //! may do to them.
 
+mod music;
+
 use lurq::{
     app::window::{Haptic, WindowHandle},
-    components::{Column, Row},
+    components::{Button, Column, Row},
     core::Signal,
     layout::Alignment,
     node::Element,
 };
 
+use self::music::MusicVolume;
 use super::{
     buttons::{able, wide_button},
     connection_lost::lost_in_front,
@@ -25,10 +28,10 @@ use crate::{
         icon::{Icon, icon},
         surface::{FILL, surfaced},
     },
-    model::{Presence, ProfileCard},
+    model::{MusicHeard, Presence, ProfileCard},
     msg,
     theme::{
-        Surface, TextRole, Tokens,
+        Animated, Surface, TextRole, Tokens,
         tokens::RADIUS_BLOCK,
         typography::{paragraph, text},
     },
@@ -50,6 +53,8 @@ pub(super) struct Shown {
     /// The name of the highest role they hold.
     pub(super) role: Option<String>,
     pub(super) speaks: bool,
+    /// How the user hears the music they share, while the user does.
+    pub(super) music: Option<MusicHeard>,
 }
 
 impl Shown {
@@ -59,6 +64,7 @@ impl Shown {
         Some(Self {
             role: card.role.and_then(|role| model.role_name(role)),
             speaks: model.with_members(|members| members.speaks(card.user)),
+            music: (model.hears_music_of(card.user)).then(|| model.music_heard(card.user)),
             card,
         })
     }
@@ -66,7 +72,7 @@ impl Shown {
 
 /// How loud a member is, for the slider of one sheet and the finger on it.
 #[derive(Clone)]
-pub(super) struct Volume {
+struct Volume {
     value: Signal<i32>,
     is_held: Signal<bool>,
 }
@@ -80,22 +86,44 @@ impl Default for Volume {
     }
 }
 
+/// The sliders of one sheet. Every sheet has its own: the toolkit lets a finger
+/// that holds a slider go on with whatever slider has the same value.
+#[derive(Clone, Default)]
+pub(super) struct Volumes {
+    voice: Volume,
+    music: MusicVolume,
+}
+
+impl Volumes {
+    /// Goes on with the sheet as it is `shown` now.
+    pub(super) fn follow(&mut self, shown: &Shown) {
+        self.music.follow(shown.music.is_some());
+    }
+}
+
 /// `is_up` is whether the state is still at this member: the finger that is on
-/// the volume of a sheet on its way out sets nothing.
+/// a slider of a sheet on its way out sets nothing.
 pub(super) fn member_sheet(
     tokens: &Tokens,
     frame: &Frame,
     model: &ShellModel,
     window: &WindowHandle,
     shown: &Shown,
-    (loud, is_up): (&Volume, bool),
+    (volumes, is_up): (&Volumes, bool),
 ) -> Column {
     let card = &shown.card;
-    let mut content = sheet(frame).id("phone-member").child(who(tokens, shown));
+    // The music goes while the rest stays: it fades over what takes its place.
+    let content = sheet(frame).id("phone-member").keeps_leaving();
+    let mut content = content.child(who(tokens, shown).key("who"));
     if !card.is_self {
+        let volume = volume(tokens, model, window, card, (&volumes.voice, is_up));
         content = content
-            .child(volume(tokens, model, window, card, (loud, is_up)))
-            .child(mute(tokens, model, card.muted_for_me));
+            .child(volume.key("volume"))
+            .child(mute(tokens, model, card.muted_for_me).key("mute"));
+        if let Some(heard) = &shown.music {
+            let music = volumes.music.row(tokens, model, window, heard, is_up);
+            content = content.child(music.key(volumes.music.key()));
+        }
         let can_act = lost_in_front(model).is_none();
         let acts = acts(tokens, model, card, can_act);
         if !acts.is_empty() {
@@ -106,7 +134,7 @@ pub(super) fn member_sheet(
                     ..tokens.control
                 }
             );
-            content = content.child(group);
+            content = content.child(group.key("acts"));
         }
     }
     // A party of today's protocol does not tell it.
@@ -124,7 +152,7 @@ pub(super) fn member_sheet(
                     .id("phone-member-key")
                     .width(FILL),
             );
-        content = content.child(key);
+        content = content.child(key.key("key"));
     }
     content
 }
@@ -153,6 +181,8 @@ fn who(tokens: &Tokens, shown: &Shown) -> Row {
         .width(FILL)
         .spacing(SPACE)
         .align_items(Alignment::Center)
+        // The ring of who speaks hangs over the picture.
+        .overflow_visible()
         .child(avatar(tokens, &card.avatar, look))
         .child(words)
 }
@@ -197,7 +227,7 @@ fn volume(
     }
 }
 
-fn mute(tokens: &Tokens, model: &ShellModel, is_muted: bool) -> Element {
+fn mute(tokens: &Tokens, model: &ShellModel, is_muted: bool) -> Button {
     let (look, label) = if is_muted {
         (
             (tokens.control_danger, tokens.danger_label),
@@ -210,7 +240,6 @@ fn mute(tokens: &Tokens, model: &ShellModel, is_muted: bool) -> Element {
         .switched(is_muted)
         .id("phone-member-mute")
         .on_click(model.command(Command::SetMutedForMe(!is_muted)))
-        .into()
 }
 
 /// What the user may do to them, which the party has to hear: `can_act` is

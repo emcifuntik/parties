@@ -227,7 +227,9 @@ impl Client {
                 }) as parties_ui::live::Clipboard
             }),
             files: files.clone().map(|files| {
-                Arc::new(move |request: &FileRequest| files.paths(request, &says)) as ChooseFiles
+                Arc::new(move |request: &FileRequest, chosen: &dyn Fn()| {
+                    files.paths(request, &says, chosen)
+                }) as ChooseFiles
             }),
             full_screen: Some(Arc::new({
                 let screen = Arc::clone(&screen);

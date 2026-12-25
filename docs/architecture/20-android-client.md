@@ -218,12 +218,12 @@ earpiece and any headset, a change between them, a phone, another version of And
 - **The microphone is asked for with the first room**, by the dialog of the system, once in a run of the program. Playback works
   meanwhile and after a refusal. The client looks again every second, so a permission given later in the settings of the system works
   without a new start.
-- **Noise suppression is that of the desktop**: the client carries the network of DeepFilterNet3 ([12](12-decisions.md), D-47). It is always
-  on: the phone layout has no switch for it yet. Seen in the emulator (Android 16, x86_64, 2026-12-24): it starts, keeps up with the
+- **Noise suppression is that of the desktop**: the client carries the network of DeepFilterNet3 ([12](12-decisions.md), D-47). It is on
+  from the first start, and its switch is on the page "Voice and audio" of the phone. Seen in the emulator (Android 16, x86_64, 2026-12-24): it starts, keeps up with the
   microphone, and the thread of the audio takes about 15 % of one core. The tests of parties-audio with computed speech and typing (`--test
   noise`) pass there too. The even signal that the microphone of the emulator gives is no speech and is not sent, so a trial of the voice
   there needs speech. **Not known:** whether a phone is fast enough for it. One that is not takes it off (`SuppressionState::TooSlow`), and
-  the microphone passes as it is, 30 ms late; after three more tries only a new start of the client tries again, for want of the switch.
+  the microphone passes as it is, 30 ms late; after three more tries only the switch, turned off and on, or a new start of the client tries again.
   **Not known either:** what it does together with the suppression of the system, which the preset `VoiceCommunication` may bring.
 - **Cancelling the echo is left to the system**, which the preset and the mode of the phone ask for it. Our own canceller is off and can be
   turned on.
@@ -367,6 +367,9 @@ Ctrl with an arrow still reach nobody as such: that takes a change in `GameActiv
   provider that dies, and `ContentResolver.openInputStream` takes one (seen: a copy from `com.android.externalstorage` ended the client).
   `Files.java` holds an unstable one. The file counts as one that could not be read, also when it came through a pipe, which ends then as
   if it were whole: the other side is asked once more after the last byte.
+- **While the chosen files are copied the window says so**, with the card "Getting your files" over the composer, once that has taken 300 ms. The
+  answer of the chooser is the moment the user has chosen, and the copies are made after it (`Files::chosen`). An answer without files brings no card.
+  How the state knows is in [08](08-client-design.md). Tested without a phone; **not looked at on one.**
 - As many as the message still takes, ten at most (`Chat::MAX_UPLOADS`); if more were chosen, the window says how many were taken. A copy leaves `RESERVE` of the storage free. An application that gives nothing for
   `MAX_SILENCE` is not waited for. What could not be read is said in the window, and the others are sent.
 - Ten files are more announcements than a server of the first budgets takes at once, five in five seconds ([03](03-protocol-v2.md), "Rate

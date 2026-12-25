@@ -5,8 +5,8 @@ mod common;
 
 use common::{
     entrance,
-    looks::{ids, ink, restless, texts},
-    own::{go_to, me, page},
+    looks::{SIZES, cut, fills, has_icon, ids, ink, look, restless, texts},
+    own::{go_to, me, page, page_at},
     phone::Phone,
     room,
 };
@@ -20,6 +20,7 @@ use parties_ui::{
 };
 
 const LISTENS: Command = Command::ShowSettingsPage(SettingsPage::VoiceAndAudio);
+const NOISE: &str = "phone-noise";
 const PARTS: [&str; 3] = ["phone-level-quiet", "phone-level-heard", "phone-level-rest"];
 
 fn tokens(phone: &Phone) -> Tokens {
@@ -141,6 +142,98 @@ fn a_test_says_what_is_heard_and_how_to_stop_it() {
     phone.press(row);
     assert_eq!(phone.sent(), [Command::TestMicrophone]);
     assert_eq!(texts(&phone, row), ["Test microphone"]);
+}
+
+#[test]
+fn noise_suppression_is_a_switch_over_the_test() {
+    let mut phone = page(me(), "voice");
+    let tokens = tokens(&phone);
+    let hint = "Removes keyboard and background noise. May cut whispers and music.";
+    assert_eq!(texts(&phone, NOISE), ["Noise suppression", hint]);
+    assert_eq!(ink(&mut phone, NOISE), [tokens.text, tokens.text_muted]);
+    assert!(has_icon(
+        &mut phone,
+        NOISE,
+        Icon::Noise,
+        tokens.text_secondary
+    ));
+    // In one panel with the test, and a line of one between them.
+    let (row, test) = (phone.bounds(NOISE), phone.bounds("phone-test-microphone"));
+    assert_eq!((row.0, row.2), (test.0, test.2));
+    assert_eq!(test.1, row.1 + row.3 + 1.0);
+
+    let was_on = phone.window.model.voice().noise_suppression;
+    phone.sent();
+    for on in [!was_on, was_on] {
+        // The whole row is the target.
+        phone.tap((row.0 + 20.0, row.1 + 6.0));
+        assert_eq!(phone.sent(), [Command::SetNoiseSuppression(on)]);
+        let track = if on {
+            tokens.accent
+        } else {
+            tokens.switch_track
+        };
+        assert_eq!(fills(&mut phone, NOISE, (52.0, 32.0)), [track]);
+    }
+}
+
+/// So the user hears what it does.
+#[test]
+fn noise_suppression_is_switched_during_a_test_and_without_a_microphone() {
+    let mut phone = page(me(), "voice");
+    let was_on = phone.window.model.voice().noise_suppression;
+    phone.press("phone-test-microphone");
+    phone.sent();
+    phone.press(NOISE);
+    assert_eq!(phone.sent(), [Command::SetNoiseSuppression(!was_on)]);
+    let voice = phone.window.model.voice();
+    assert!(voice.microphone_test, "the test goes on");
+    assert_eq!(voice.noise_suppression, !was_on);
+
+    let mut state = me();
+    state.voice.no_microphone = true;
+    let mut phone = page(state, "voice");
+    assert!(!phone.window.has_class(NOISE, "dim"));
+    phone.sent();
+    phone.press(NOISE);
+    assert_eq!(phone.sent(), [Command::SetNoiseSuppression(!was_on)]);
+}
+
+#[test]
+fn keys_go_through_the_page_from_the_top_down() {
+    let mut phone = page(me(), "voice");
+    while phone.window.focused().as_deref() != Some("phone-back") {
+        phone.window.key("Tab");
+    }
+    let mut order = Vec::new();
+    for _ in 0..4 {
+        phone.window.key("Tab");
+        order.extend(phone.window.focused());
+    }
+    let expected = [
+        "phone-sensitivity",
+        "phone-output-volume",
+        NOISE,
+        "phone-test-microphone",
+    ];
+    assert_eq!(order, expected);
+}
+
+#[test]
+fn the_page_fits_every_window_during_a_test() {
+    for size in SIZES {
+        for wide in [false, true] {
+            let mut phone = page_at(me(), "voice", size);
+            if wide {
+                phone.wider_texts();
+            }
+            phone.change(|state| state.voice.microphone_test = true);
+            look(&mut phone, "voice and audio", false);
+            assert_eq!(cut(&phone), [] as [String; 0], "{size:?}");
+            let (x, _, width, _) = phone.bounds(NOISE);
+            assert!(x + width <= size.0 as f32, "{size:?}");
+        }
+    }
 }
 
 #[test]
@@ -272,12 +365,7 @@ fn a_party_that_comes_to_the_front_ends_it() {
 fn the_page_offers_nothing_a_phone_does_by_itself() {
     let phone = page(me(), "voice");
     let words = texts(&phone, "phone-content");
-    for text in [
-        "Input mode",
-        "Noise suppression",
-        "Echo cancellation",
-        "Input device",
-    ] {
+    for text in ["Input mode", "Echo cancellation", "Input device"] {
         assert!(!words.iter().any(|word| word == text), "{text}");
     }
     assert!(ids(&phone, "voice-").is_empty());

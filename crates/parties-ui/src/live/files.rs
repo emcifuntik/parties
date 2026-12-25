@@ -31,7 +31,13 @@ pub enum FileRequest {
 /// Asks the user for files, as a file dialog does, and returns the paths
 /// they chose: none when they chose nothing. It is called on a thread that
 /// may block for as long as the dialog is open.
-pub type ChooseFiles = Arc<dyn Fn(&FileRequest) -> Vec<PathBuf> + Send + Sync>;
+///
+/// A shell that has to get the chosen files first, which may take minutes on
+/// a phone, calls the second argument once the user has chosen, and not when
+/// they are asked. For files of a message the window then says that they are
+/// on their way ([`FilesComing`](crate::model::FilesComing)), until this
+/// returns; for anything else the call does nothing.
+pub type ChooseFiles = Arc<dyn Fn(&FileRequest, &dyn Fn()) -> Vec<PathBuf> + Send + Sync>;
 
 /// What the user is told when they chose more files than the message takes:
 /// only the first `taken` were.

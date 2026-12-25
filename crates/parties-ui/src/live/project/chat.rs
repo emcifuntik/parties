@@ -36,6 +36,7 @@ pub(in crate::live) use self::images::{
     ImagePolicy, delivered_file, is_picture, picture_beside, preview_candidate, preview_files,
 };
 pub(in crate::live) use self::mentions::mention_rows;
+use self::transfers::files_coming;
 pub(in crate::live) use self::transfers::{download_of, uploads};
 use super::super::effect::Draft;
 use super::super::source::{ChatData, PartyData, Sources};
@@ -454,6 +455,7 @@ impl PartyView<'_> {
             // did not arrive: that it has no rows says nothing yet.
             chat.loading = window.is_none_or(|window| !window.loaded);
         }
+        chat.files_coming = files_coming(self, chat.channel);
         if let Some(window) = window {
             chat.has_older = window.has_older;
             chat.has_newer = window.has_newer;

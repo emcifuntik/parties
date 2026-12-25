@@ -178,7 +178,7 @@ use super::text;
 use super::updates::Told;
 use super::video::{FreezeBook, UndecodableBook};
 use super::view::{Owned, ViewState};
-use super::{ApplyOn, FileRequest, LiveOptions};
+use super::{ApplyOn, LiveOptions};
 use crate::commands::Command;
 use crate::model::{KeyKind, KeyLinkState, KeyStorage, KeyTask, PartyLinkLine, Picture};
 use crate::view_model::{FullPixels, ShareThumbnail, ShellModel, StreamSurface};
@@ -1543,7 +1543,12 @@ impl Shared {
     /// Runs one call of a chat. Returns what it led to, when the window
     /// has something to do about it: what a call changes in the chat
     /// arrives as state.
-    async fn chat(self: &Arc<Self>, engine: &Engine, ask: ChatAsk) -> Option<Outcome> {
+    async fn chat(
+        self: &Arc<Self>,
+        model: &ShellModel,
+        engine: &Engine,
+        ask: ChatAsk,
+    ) -> Option<Outcome> {
         let ChatAsk { chat, call } = ask;
         let channel = chat.channel;
         let done = |done: ChatDone| Some(Outcome::Chat { chat, done });
@@ -1708,7 +1713,7 @@ impl Shared {
                     .map(|found| found.messages);
                 done(ChatDone::Found { query, result })
             }
-            ChatCall::Attach { room } => self.attach(chat, &session, room).await,
+            ChatCall::Attach { room } => self.attach(model, chat, &session, room).await,
             ChatCall::CancelTransfer(number) => {
                 if let Some(id) = transfer_of(number) {
                     session.cancel_transfer(id).await;
@@ -1761,7 +1766,7 @@ impl Shared {
     }
 
     /// A turn that reads the state of every session.
-    fn refresh_sessions(self: &Arc<Self>, model: &ShellModel) {
+    pub(super) fn refresh_sessions(self: &Arc<Self>, model: &ShellModel) {
         self.background(model, Input::Sessions);
     }
 
@@ -3059,20 +3064,8 @@ impl Shared {
                 clipboard(&text);
                 Some(Outcome::Copied { said })
             }
-            Effect::Chat(ask) => self.chat(&engine, *ask).await,
-            Effect::ChoosePicture => {
-                let files = self.options.files.clone()?;
-                // The shell's dialog and the read of the file both block.
-                let chosen = tokio::task::spawn_blocking(move || {
-                    match files(&FileRequest::Picture).into_iter().next() {
-                        Some(path) => picture::read(&path).map(Some),
-                        None => Ok(None),
-                    }
-                })
-                .await
-                .ok()?;
-                Some(Outcome::PictureChosen(chosen))
-            }
+            Effect::Chat(ask) => self.chat(model, &engine, *ask).await,
+            Effect::ChoosePicture => self.choose_picture().await,
             Effect::SavePicture(crop) => {
                 // Decoding and encoding take a moment: off the runtime.
                 let cut = tokio::task::spawn_blocking(move || picture::cut(&crop))

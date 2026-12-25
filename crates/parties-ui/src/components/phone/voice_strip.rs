@@ -143,6 +143,8 @@ fn room_button(
         .height(FILL)
         .spacing(MARGIN)
         .align_items(Alignment::Center)
+        // The ring of who speaks hangs over the picture.
+        .overflow_visible()
         .rounded(RADIUS_CONTROL)
         .on_click(navigation.on_press(Navigation::open_own_room));
     if has_picture {

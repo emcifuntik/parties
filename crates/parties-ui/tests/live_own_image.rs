@@ -40,7 +40,7 @@ async fn attaching(file: PathBuf) -> Live {
     Live::with(Setup {
         options: LiveOptions {
             files: Some(std::sync::Arc::new(
-                move |request: &FileRequest| match request {
+                move |request: &FileRequest, _: &dyn Fn()| match request {
                     FileRequest::Attach { .. } => vec![file.clone()],
                     _ => Vec::new(),
                 },

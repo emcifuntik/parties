@@ -22,7 +22,7 @@ use crate::{
             frame::{Frame, ICON},
             navigation::Navigation,
             panel::{panel, panels},
-            setting_rows::{SETTING, grows, rows_panel, words},
+            setting_rows::{SETTING, grows, rows_panel, switch_row, words},
             slider::{KNOB, deaf_slider, slider},
         },
         surface::FILL,
@@ -77,6 +77,15 @@ impl Component for Voice {
         let content = content
             .child(self.sensitivity(&tokens, &model, &voice))
             .child(output);
+        // Also while the user hears themselves: what it does is heard then.
+        let is_on = voice.noise_suppression;
+        let says = (
+            msg::voice_noise_suppression(),
+            Some(msg::voice_noise_suppression_hint()),
+        );
+        let noise = switch_row(&tokens, Some(Icon::Noise), says, is_on, SETTING)
+            .id("phone-noise")
+            .on_click(model.command(Command::SetNoiseSuppression(!is_on)));
         let test = test_row(&tokens, &voice).id("phone-test-microphone");
         let test = able(
             test,
@@ -85,7 +94,7 @@ impl Component for Voice {
         );
         let page = panels()
             .child(panel(&tokens, content).id("phone-voice"))
-            .child(rows_panel(&tokens, [test.into()]));
+            .child(rows_panel(&tokens, [noise.into(), test.into()]));
         scrolls(&tokens, &frame, page)
     }
 }

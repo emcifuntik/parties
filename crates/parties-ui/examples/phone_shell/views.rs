@@ -5,8 +5,8 @@ use parties_ui::{
     Command, ShellModel,
     fixtures::{self, MESSAGE_SARA, Pictures},
     model::{
-        Confirm, KeyStorage, Prompt, Reconnecting, SettingsPage, ShellState, TrustKind,
-        View as Showing,
+        Confirm, FilesComing, KeyStorage, Prompt, Reconnecting, SettingsPage, ShellState,
+        TrustKind, UserId, View as Showing,
     },
 };
 
@@ -15,6 +15,8 @@ use super::{held::Pose, viewer};
 /// The keys of two parties that are none.
 const KEY: &str = "amber vessel orbit lunar candle river";
 const OTHER_KEY: &str = "copper meadow violet anchor summit falcon";
+/// Who shares music into the room of the user in the fixture.
+const MUSICIAN: UserId = UserId(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -31,6 +33,7 @@ pub enum View {
     ChatWriting,
     ChatSheet,
     ChatEmpty,
+    ChatFilesComing,
     Picture,
     PictureOfSeveral,
     PictureLoading,
@@ -39,6 +42,8 @@ pub enum View {
     PictureTurned,
     Members,
     Member,
+    MemberMusic,
+    MemberMusicMuted,
     You,
     Keys,
     Voice,
@@ -69,7 +74,7 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 51] = [
         Self::Parties,
         Self::NoParties,
         Self::Party,
@@ -83,6 +88,7 @@ impl View {
         Self::ChatWriting,
         Self::ChatSheet,
         Self::ChatEmpty,
+        Self::ChatFilesComing,
         Self::Picture,
         Self::PictureOfSeveral,
         Self::PictureLoading,
@@ -91,6 +97,8 @@ impl View {
         Self::PictureTurned,
         Self::Members,
         Self::Member,
+        Self::MemberMusic,
+        Self::MemberMusicMuted,
         Self::You,
         Self::Keys,
         Self::Voice,
@@ -135,6 +143,7 @@ impl View {
             Self::ChatWriting => "chat-writing",
             Self::ChatSheet => "chat-sheet",
             Self::ChatEmpty => "chat-empty",
+            Self::ChatFilesComing => "chat-files-coming",
             Self::Picture => "picture",
             Self::PictureOfSeveral => "picture-of-several",
             Self::PictureLoading => "picture-loading",
@@ -143,6 +152,8 @@ impl View {
             Self::PictureTurned => "picture-turned",
             Self::Members => "members",
             Self::Member => "member",
+            Self::MemberMusic => "member-music",
+            Self::MemberMusicMuted => "member-music-muted",
             Self::You => "you",
             Self::Keys => "keys",
             Self::Voice => "voice",
@@ -229,6 +240,12 @@ impl View {
                 state.chat.items.clear();
                 state.chat.has_older = false;
             }
+            Self::ChatFilesComing => state.chat.files_coming = FilesComing::Here,
+            Self::MemberMusic => return fixtures::glass_music(pictures),
+            Self::MemberMusicMuted => {
+                let mutes = Command::SetMusicMuted(MUSICIAN, true);
+                return after(fixtures::glass_music(pictures), &[mutes]);
+            }
             Self::PictureOfSeveral => viewer::give_several(&mut state),
             _ => {}
         }
@@ -308,6 +325,7 @@ impl View {
             Self::Chat
             | Self::ChatSheet
             | Self::ChatEmpty
+            | Self::ChatFilesComing
             | Self::Picture
             | Self::PictureOfSeveral
             | Self::PictureLoading
@@ -319,6 +337,7 @@ impl View {
             }
             Self::Members => &["phone-open-members"],
             Self::Member => &["phone-open-members", "phone-member-4"],
+            Self::MemberMusic | Self::MemberMusicMuted => &["phone-open-members", "phone-member-2"],
             Self::You => &["phone-tab-you", "phone-tab-you"],
             Self::Keys => &["phone-tab-you", "phone-tab-you", "phone-you-keys"],
             Self::Voice => &["phone-tab-you", "phone-tab-you", "phone-you-voice"],
@@ -350,6 +369,7 @@ impl View {
             Self::Chat | Self::ChatWriting => "phone-messages",
             Self::ChatSheet => "phone-message-sheet",
             Self::ChatEmpty => "phone-chat-empty",
+            Self::ChatFilesComing => "phone-uploads-coming",
             // It goes by itself after three seconds: a picture without what
             // lies over the picture is none of this view.
             Self::Picture | Self::PictureSaving | Self::PictureTurned => "phone-viewer-save",
@@ -358,6 +378,7 @@ impl View {
             Self::PictureNotLoaded => "phone-viewer-problem",
             Self::Members => "phone-member-list",
             Self::Member => "phone-member",
+            Self::MemberMusic | Self::MemberMusicMuted => "phone-member-music",
             Self::You => "phone-you-rows",
             Self::Keys => "phone-keys-list",
             Self::Voice => "phone-voice",
@@ -387,6 +408,8 @@ impl View {
                 | Self::JoinCodeMade
                 | Self::ChatSheet
                 | Self::Member
+                | Self::MemberMusic
+                | Self::MemberMusicMuted
                 | Self::Question
         )
     }

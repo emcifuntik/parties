@@ -145,7 +145,12 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
   not be read, in the same way.
   When the client stops, whoever waits is released at once, with the picker still open. The loading goes on until the process ends, which is within
   seconds: it answers with an `NSProgress` that can be cancelled, but no header says that this stops it.
-  **Known gap:** while photos are fetched, "Attach" does nothing, and nothing shows why.
+- **While the chosen photos are fetched the window says so**, with the card "Getting your files" over the composer, once that has taken 300 ms, and
+  "Attach" is off. The delegate of the photo picker is the moment the user has chosen: `Sheet::has_photos` tells the open question
+  (`Choices::choice_is_made` of `parties-phone`), and the answer follows with the last photo. What is chosen in Files is there with the answer.
+  A picker that is left brings no card. How the state knows is in [08](08-client-design.md).
+  A photo for the user's own picture shows nothing meanwhile, and "Attach" does nothing until it is here.
+  The other way round "Change picture" does nothing while photos for a message are fetched: one question is open at a time.
 - **Files that are saved** go into `Documents` without a question, under a name that is free there, by the rules Android has
   (`downloads.rs` of `parties-phone`). The application Files shows that folder as "On My iPhone / Parties", because of two keys in
   the `Info.plist`, and the window says so once in a run. The user may open, move and delete there what they like, and also sees
@@ -205,7 +210,7 @@ crates/parties-ui/src/components/phone/    the phone layout, for both phones
 - **The software canceller and gain** are to be off on a phone, where the unit does the same. The settings are those of a
   computer, where both are off unless the user turns them on.
 - **Noise suppression is that of the desktop**: the client carries the network of DeepFilterNet3 (D-47 in
-  [12](12-decisions.md)), and voice activity goes by it. It is built and linted for iOS and has not run there. Not known:
+  [12](12-decisions.md)), and voice activity goes by it. Its switch is on the page "Voice and audio" of the phone. It is built and linted for iOS and has not run there. Not known:
   whether an iPhone keeps up with it (a phone that is too slow is found out, and the microphone then passes as it is),
   what it takes of the battery, and what it does together with the suppression of the voice-processing unit.
 - **What the phones share.** The layout knows neither iOS nor Android: it asks for the safe area, for "back", and for

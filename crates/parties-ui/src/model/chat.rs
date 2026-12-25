@@ -32,6 +32,9 @@ pub struct Chat {
     pub menu: Option<MessageId>,
     /// The files attached to the message being written.
     pub uploads: Vec<Upload>,
+    /// Whether files the user chose are not here yet. They come to
+    /// [`uploads`](Self::uploads) once they are.
+    pub files_coming: FilesComing,
     /// The list that hangs from the header, if one is open: the pinned
     /// messages, or the search.
     pub drawer: Option<ChatDrawer>,
@@ -43,6 +46,19 @@ pub struct Chat {
     pub picture_menu: Option<u64>,
     /// The picture of a message that is looked at at its full size.
     pub viewer: Option<PictureViewer>,
+}
+
+/// Whether files the user chose are on their way to a message, seen from one
+/// chat. A phone gets them one after another, some from far away. One choice is
+/// open at a time, so meanwhile nothing more is attached in any chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilesComing {
+    #[default]
+    No,
+    /// They were chosen for a message of this chat.
+    Here,
+    /// They were chosen for one of another chat, or of another party.
+    Elsewhere,
 }
 
 impl Chat {
@@ -64,6 +80,7 @@ impl Chat {
             can_moderate: false,
             menu: None,
             uploads: Vec::new(),
+            files_coming: FilesComing::No,
             drawer: None,
             highlighted: None,
             picture_menu: None,

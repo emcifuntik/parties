@@ -99,6 +99,8 @@ impl Sheet {
         if !self.ends() || self.question.choices.has_ended() {
             return Vec::new();
         }
+        // The picker is gone, and a photo may have to come out of the cloud.
+        self.question.choices.choice_is_made(self.question.number);
         let loading = Arc::new(Loading {
             question: self.question.clone(),
             files: Mutex::new(vec![None; count]),
@@ -189,15 +191,25 @@ mod tests {
     }
 
     fn open(choices: &Arc<Choices<Chosen>>) -> (mpsc::Receiver<Answer<Chosen>>, Sheet) {
+        // Not every test asks when the user had chosen.
+        open_telling(choices, || {})
+    }
+
+    /// The same, and `chosen` once the user is known to have chosen.
+    fn open_telling(
+        choices: &Arc<Choices<Chosen>>,
+        chosen: impl Fn() + Send + 'static,
+    ) -> (mpsc::Receiver<Answer<Chosen>>, Sheet) {
         let (shows, shown) = mpsc::channel();
         let (tells, told) = mpsc::channel();
         let choices = Arc::clone(choices);
         thread::spawn(move || {
-            let answer = choices.ask(|number| {
+            let ask = |number| {
                 let sheet = Sheet::new(number, Arc::clone(&choices));
                 shows.send(sheet).expect("the test waits");
                 true
-            });
+            };
+            let answer = choices.ask(ask, &chosen);
             // The test may have seen enough.
             let _ = tells.send(answer);
         });
@@ -284,6 +296,25 @@ mod tests {
             missing: 0,
         };
         assert_eq!(answers.recv(), Ok(Some(expected)));
+    }
+
+    /// The window says that they are on their way: from the choice on, and not
+    /// while the picker is open.
+    #[test]
+    fn photos_are_chosen_as_soon_as_the_picker_says_so() {
+        let choices = Arc::default();
+        let (tells, told) = mpsc::channel();
+        let tell = move || tells.send(()).expect("the test listens");
+        let (answers, menu) = open_telling(&choices, tell);
+        let picker = picker(&menu);
+        let early = told.recv_timeout(Duration::from_millis(50));
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        let photos = picker.has_photos(2);
+        assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(()));
+        assert_eq!(answers.try_recv(), Err(mpsc::TryRecvError::Empty));
+        drop(photos);
+        assert!(answers.recv().is_ok());
+        assert_eq!(told.recv(), Err(mpsc::RecvError), "once");
     }
 
     #[test]

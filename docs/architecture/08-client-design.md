@@ -2306,6 +2306,22 @@ decides when the message arrives. A third, `has_newer`, says that the
 messages are an older part of the chat, which gets nothing that comes: the
 phone offers the way to the newest while it is set.
 
+A phone gets the files somebody chose for a message one after another, and one
+that is only in a cloud first from there, so between the choice and the rows
+of the files may be minutes. `Chat::files_coming` says so. The shell answers
+`ChooseFiles` with the files when it has them all, as a dialog of a computer
+does, and calls the function it was given with the question as soon as the
+user has chosen: with that call `driver/files.rs` puts the chat into
+`ViewState::files_coming`, and with the end of the question, whatever that is
+(files, none, a shell that panicked), it takes it out again, after the files
+have their rows. A shell that says nothing, as that of a computer, changes
+nothing. On both phones the call comes from one place, `Choices::ask` in
+`parties-phone`: with an answer that holds something, or before it where the
+system tells of the choice earlier. The chat is kept with its session: the
+files of a chat that is gone go nowhere else. Until the question is over
+nothing more is attached in any chat, because the phone has one question at a
+time; messages are sent meanwhile.
+
 A picture of a message at its full size is the viewer of the state on both
 roots. The phone has a layout of its own for it (`phone/viewer.rs`,
 `docs/design/specs/phone-picture-viewer.md`), as a layer over the page of the

@@ -1,3 +1,4 @@
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::{fs, io};
@@ -118,7 +119,7 @@ impl Bench {
     }
 
     fn paths(&self, request: &FileRequest) -> Vec<PathBuf> {
-        self.files.paths(request, &self.says)
+        self.files.paths(request, &self.says, &|| {})
     }
 
     fn said(&mut self) -> Vec<Word> {
@@ -139,6 +140,24 @@ fn names(paths: &[PathBuf]) -> Vec<&str> {
         .map(|name| name?.to_str())
         .map(Option::unwrap)
         .collect()
+}
+
+/// Making them ready takes a moment for each.
+#[test]
+fn a_choice_is_told_before_its_photos_are_made_ready() {
+    let bench = Bench::new();
+    let copies = bench.chooses(&[(Kind::Photo, "a.heic", "heic here")]);
+    let told = AtomicUsize::new(0);
+    let is_chosen = || {
+        assert!(copies[0].exists(), "it is as it was chosen");
+        told.fetch_add(1, Ordering::Relaxed);
+    };
+    let paths = bench.files.paths(&ATTACH, &bench.says, &is_chosen);
+    assert_eq!(names(&paths), ["a.jpg"]);
+    assert_eq!(told.load(Ordering::Relaxed), 1);
+    bench.answers(Some(Chosen::default()));
+    let nobody = || panic!("the user went back");
+    assert!(bench.files.paths(&ATTACH, &bench.says, &nobody).is_empty());
 }
 
 #[test]
@@ -265,7 +284,8 @@ fn a_phone_that_could_not_ask_says_so_and_no_choice_says_nothing() {
 fn the_end_releases_who_waits_and_a_later_choice_goes_nowhere() {
     let mut bench = Bench::new();
     let (files, says) = (Arc::clone(&bench.files), bench.says.clone());
-    let waits = thread::spawn(move || files.paths(&ATTACH, &says));
+    let waits =
+        thread::spawn(move || files.paths(&ATTACH, &says, &|| panic!("nothing was chosen")));
     let (number, _) = bench.asked.recv().expect("it is asked");
     // A second question while the first is on the screen.
     assert!(bench.paths(&FileRequest::Picture).is_empty());

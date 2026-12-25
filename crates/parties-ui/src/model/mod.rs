@@ -45,8 +45,9 @@ pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     camera::{CameraChoice, CameraMenu},
     chat::{
-        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, Message, MessageSummary,
-        Reaction, ReplyDraft, ReplyReference, SystemLine, SystemPart, Transfer, Upload,
+        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, FilesComing, Message,
+        MessageSummary, Reaction, ReplyDraft, ReplyReference, SystemLine, SystemPart, Transfer,
+        Upload,
     },
     cover::{PicturePart, cover},
     diagnostics::{

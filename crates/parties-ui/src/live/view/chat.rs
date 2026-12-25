@@ -5,6 +5,24 @@ use super::{MAX_KEPT_DRAFTS, Picked, ViewState};
 use crate::live::effect::ChatKey;
 use crate::model::ReplyDraft;
 
+/// What the window remembers of the chat it shows, for as long as it
+/// shows that chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatSeen {
+    /// The chat.
+    pub chat: ChatKey,
+    /// The chat has come into view since it was last out of it, with its
+    /// first page there: where the "new messages" rule goes was decided
+    /// then.
+    pub arrived: bool,
+    /// The newest message the user had read when the chat came into view:
+    /// the rule lies under it. `None` when there was nothing new, and once
+    /// the user has written.
+    pub read_line: Option<u64>,
+    /// The newest message the engine was told the user read.
+    pub marked: u64,
+}
+
 /// What the composer held in a chat that was left: its text, the message
 /// it answered, and the mentions taken for the text.
 #[derive(Clone, Debug, PartialEq, Eq)]

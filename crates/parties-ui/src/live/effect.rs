@@ -2,19 +2,21 @@
 //! ([`Outcome`]). Both are plain values, so that routing and the handling of
 //! outcomes are tested without an engine.
 
+mod chat;
 mod join;
 mod voice;
 
 use parties_core::video::{Codec, SourceError};
 use parties_core::{
-    AudioSettings, Camera, CameraFormat, ChatError, ChatMessage, KeyChange, LeaveCause, MusicEnd,
-    MusicSource, NamedKey, RequestError, ShareEnd, ShareKind as VideoKind, ShareSettings,
-    ShareSource, ShareTargets, TransferError, VideoError,
+    AudioSettings, Camera, CameraFormat, KeyChange, LeaveCause, MusicEnd, MusicSource, NamedKey,
+    RequestError, ShareEnd, ShareKind as VideoKind, ShareSettings, ShareSource, ShareTargets,
+    VideoError,
 };
 use parties_identity::{Fingerprint, PublicKey};
 use parties_proto::v2;
 use parties_store::Settings;
 
+pub use self::chat::ChatDone;
 pub use self::join::{JoinTarget, Looked, Lookup};
 pub use self::voice::{JoinEnd, RoomJoin};
 use super::authenticator::AuthenticatorError;
@@ -452,47 +454,6 @@ impl ChatCall {
 pub struct Draft {
     pub text: String,
     pub picked: Vec<Picked>,
-}
-
-/// What a call of the chat led to, where the window has something to do
-/// about it. What a call changes in the chat itself arrives as state.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ChatDone {
-    /// The chat was opened; an error when its first page could not be
-    /// fetched.
-    Opened(Result<(), ChatError>),
-    /// A call was refused: "load older messages", and why.
-    Refused { failed: String, error: ChatError },
-    /// A message was not taken: nothing was queued, and no row was made.
-    /// What the composer held goes back to it.
-    NotSent {
-        draft: Draft,
-        reply_to: Option<u64>,
-        error: ChatError,
-    },
-    /// The new text of a message was not taken.
-    NotEdited {
-        message: u64,
-        draft: Draft,
-        error: ChatError,
-    },
-    /// The window was moved to a message, or could not be.
-    Jumped {
-        message: u64,
-        result: Result<(), ChatError>,
-    },
-    /// The pinned messages of the channel, newest first.
-    Pins(Result<Vec<ChatMessage>, ChatError>),
-    /// What a search found, newest first.
-    Found {
-        query: String,
-        result: Result<Vec<ChatMessage>, ChatError>,
-    },
-    /// A message was pinned, or its pin removed.
-    PinSet { pinned: bool },
-    /// A file could not be attached, or an attachment not be fetched: the
-    /// transfer never started.
-    FileRefused { upload: bool, error: TransferError },
 }
 
 /// A request on a session, with what the window does about its answer.

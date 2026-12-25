@@ -34,14 +34,16 @@
 //!   `unheard-writing` are those of somebody nobody hears in the room.
 //!   `chat` is a channel, `chat-writing` the same with a message begun
 //!   over the space a keyboard takes (nothing draws the keyboard),
-//!   `chat-sheet` with the sheet of a message, and `chat-empty` a channel
-//!   nobody wrote in. `picture` is a picture of a message at its full size,
+//!   `chat-sheet` with the sheet of a message, `chat-empty` a channel nobody
+//!   wrote in, and `chat-files-coming` one whose files the user chose and that
+//!   are not here yet. `picture` is a picture of a message at its full size,
 //!   `picture-of-several` the second of four, `picture-loading` one that is on
 //!   its way over its small copy, `picture-not-loaded` one that did not come,
 //!   `picture-saving` one that is being saved, and `picture-turned` the first
 //!   after the window was turned on its side. `members` are those of a party
-//!   and `member` the sheet of one, `keys`, `voice` and `appearance` pages of
-//!   the tab `you`. The pages of the whole window are `join`, just opened and
+//!   and `member` the sheet of one, `member-music` that of somebody whose music
+//!   the user hears, and `member-music-muted` the same once it is muted; `keys`,
+//!   `voice` and `appearance` are pages of the tab `you`. The pages of the whole window are `join`, just opened and
 //!   over the space of the keyboard, `join-found` with the party of its code,
 //!   `trust` and `key-changed` about the key of a party, and `first-start`,
 //!   `backup` and `restore` of the first run.
