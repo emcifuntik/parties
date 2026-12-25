@@ -57,10 +57,11 @@ All **observed** unless it says otherwise.
    server got. The pictures of the simulator have one.
 6. The picture that iOS keeps for the application switcher is a plain surface when the recovery phrase is shown, and
    the page itself when it is an ordinary one.
-7. A stream that is watched is received and decoded also while another page is in front, and with the application in
-   the background: about 30 % of a core in this debug build. On a phone that is battery and mobile data for nothing.
-   The decoder was OpenH264, on the processor: VideoToolbox offered none in the simulator. A stream of 640 x 360 with
-   30 frames a second lost none in the ten seconds the log counts.
+7. The decoder of the stream was OpenH264, on the processor: VideoToolbox offered none in the simulator. A stream of
+   640 x 360 with 30 frames a second lost none in the ten seconds the log counts. Once another page was in front the
+   log named no received pictures any more, as the rule is (`wanted_stream` in `live/route/video.rs`). The application
+   still used about 30 % of a core in a room, also in the background. What for was not looked into; the sound was the
+   silent one, and all of it a debug build.
 8. After "Paste" in the menu of iOS lurq draws the caret before the pasted text until the next key. What is typed goes
    to its end, where it belongs.
 9. Notices lie over the head of a page, and "back" cannot be pressed until they go.
@@ -73,7 +74,7 @@ All **observed** unless it says otherwise.
 |---|---|---|
 | Processor, a page at rest | 0.0 % | Once, debug build, `ps` |
 | Memory with a chat with pictures | 285 MB resident | Once, debug build, `ps` |
-| Processor while a stream is watched, page of the chat in front | 22 % and 37 % | Two samples of 2 s, debug build, `top` |
+| Processor in a voice room with a stream on show, page of the chat in front | 22 % and 37 % | Two samples of 2 s, debug build, `top` |
 | The same in the background | 27 % and 29 % | Two samples of 2 s, debug build, `top` |
 
 They say nothing about a phone.
@@ -123,4 +124,4 @@ Pictures: a stream, upright and turned.
   can show them.
 - Does the result contradict a document? Yes: that a sheet names who shows it right after the call was wrong for
   the pickers (finding 2). The document is corrected.
-- Next step: no video for a stream that nobody sees (finding 7); then CallKit, and an iPhone.
+- Next step: CallKit, then an iPhone, with the load in a voice room measured in a release build (finding 7).
