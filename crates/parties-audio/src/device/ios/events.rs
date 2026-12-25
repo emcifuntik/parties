@@ -34,12 +34,18 @@
 //! That it came to the front is no notification of the session. The
 //! application says it ([`Front`]), and it counts as a change around the
 //! client: behind a locked screen the system refuses what it allows in front.
+//!
+//! It also says when the system activates the session in place of the client,
+//! and that it took the sound away again ([`super::activation`]). That lasts
+//! like an interruption, and nobody asks for the sound meanwhile. What was said
+//! is taken in whenever somebody looks at the log.
 
 use core::time::Duration;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use super::activation::{Activation, Follower, Heard, Right};
 use super::route::Route;
 use crate::device::call::{CallState, SoundFocus};
 
@@ -126,6 +132,8 @@ pub(super) struct SessionLog {
     resets: u64,
     /// See [`SessionLog::changes`].
     front: Front,
+    /// Who activates the session.
+    follower: Follower,
     /// Where the sound goes.
     pub(super) route: Route,
 }
@@ -143,13 +151,40 @@ impl SharedLog {
         })))
     }
 
+    /// The same log, for a program that says at `activation` when the system
+    /// activates the session.
+    #[must_use]
+    pub(super) fn following(self, activation: Activation) -> Self {
+        self.lock().follower = Follower::of(activation);
+        self
+    }
+
     /// The log, for a moment. Nothing is asked of the system meanwhile.
     pub(super) fn lock(&self) -> MutexGuard<'_, SessionLog> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        log.listen();
+        log
     }
 }
 
 impl SessionLog {
+    /// Takes in what the application said of the activation.
+    fn listen(&mut self) {
+        let Some(Heard {
+            losses,
+            active,
+            settles,
+        }) = self.follower.listen()
+        else {
+            return;
+        };
+        self.losses += losses;
+        self.active = active.unwrap_or(self.active);
+        if settles {
+            self.asks_at = None;
+        }
+    }
+
     /// Writes down what a notification says.
     pub(super) fn note(&mut self, event: Event, now: Instant) {
         match event {
@@ -160,6 +195,7 @@ impl SessionLog {
             }
             Event::InterruptionEnded => {
                 self.ends += 1;
+                self.follower.interruption_ended();
                 self.asks_at = None;
             }
             Event::RouteMoved => self.route.moved(),
@@ -171,6 +207,8 @@ impl SessionLog {
             Event::ServicesReset => {
                 self.resets += 1;
                 self.forget_the_services();
+                self.follower.interrupted(now);
+                self.follower.interruption_ended();
                 self.asks_at = None;
             }
         }
@@ -179,6 +217,7 @@ impl SessionLog {
     /// Without a call there is nothing to interrupt: the sound is asked for
     /// when one begins.
     fn interrupt(&mut self, now: Instant) {
+        self.follower.interrupted(now);
         if self.runs {
             self.asks_at = Some(now + ASK_AGAIN);
         }
@@ -202,19 +241,25 @@ impl SessionLog {
         self.resets
     }
 
-    /// How often an interruption or the media services began or ended, or
-    /// the application came to the front.
+    /// How often an interruption or the media services began or ended, the
+    /// application came to the front, or it said something of the activation.
     pub(super) fn changes(&self) -> u64 {
-        self.losses + self.ends + self.front.times()
+        self.losses + self.ends + self.front.times() + self.words()
+    }
+
+    /// How often the application said something of the activation.
+    pub(super) fn words(&self) -> u64 {
+        self.follower.words()
     }
 
     /// What the call is told. The system does not say here whether the
     /// interruption is a telephone call, and it makes no difference.
     pub(super) const fn state(&self) -> CallState {
         CallState {
-            focus: match self.asks_at {
-                Some(_) => SoundFocus::LostForATime,
-                None => SoundFocus::Kept,
+            focus: if self.asks_at.is_some() || self.follower.rests() {
+                SoundFocus::LostForATime
+            } else {
+                SoundFocus::Kept
             },
             telephone_call: false,
         }
@@ -230,6 +275,16 @@ impl SessionLog {
 
     pub(super) const fn category(&self) -> Option<bool> {
         self.category
+    }
+
+    /// What the call may do for its sound at `now`.
+    pub(super) fn right(&mut self, now: Instant) -> Right {
+        self.follower.right(now)
+    }
+
+    /// The call activated the session, and gives it back.
+    pub(super) const fn is_own(&mut self) {
+        self.follower.activated();
     }
 
     /// Something is asked of the session now.
@@ -265,9 +320,11 @@ impl SessionLog {
     }
 
     /// The unit did not work, so the session may have lost the sound without
-    /// a word: it is activated again before the next try.
-    pub(super) const fn doubt(&mut self) {
+    /// a word: it is activated again before the next try, by the call itself
+    /// if the system had done it.
+    pub(super) fn doubt(&mut self) {
         self.active = false;
+        self.follower.doubt();
     }
 
     /// A call begins.
@@ -275,12 +332,20 @@ impl SessionLog {
         self.runs = true;
     }
 
-    /// The call is over, or did not begin.
-    pub(super) fn end(&mut self) {
+    /// The call is over, or did not begin. Whether the session is to be given
+    /// back: not when the system activated it.
+    pub(super) fn end(&mut self) -> bool {
         self.runs = false;
         self.active = false;
         self.asks_at = None;
         self.route.end();
+        self.follower.end()
+    }
+
+    /// See [`Follower::has_waited`].
+    #[cfg(test)]
+    pub(super) fn has_waited(&mut self) {
+        self.follower.has_waited();
     }
 }
 

@@ -78,7 +78,11 @@ pub trait FileService: Send + Sync {
     /// The paths for `request`; none when there is nothing to do. What there is
     /// to say goes to `words`. On a thread that may block, until the user has
     /// chosen or [`Self::end`] is called.
-    fn paths(&self, request: &FileRequest, words: &Words) -> Vec<PathBuf>;
+    ///
+    /// `chosen` is called when the user has chosen and the files are still to be
+    /// fetched or copied: [`Choices::ask`](crate::choices::Choices::ask) knows
+    /// when that is.
+    fn paths(&self, request: &FileRequest, words: &Words, chosen: &dyn Fn()) -> Vec<PathBuf>;
 
     /// The client ends, and waits for the threads that ask: whoever waits in
     /// [`Self::paths`] gets nothing, and so does whoever asks from now on.

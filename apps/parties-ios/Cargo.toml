@@ -63,7 +63,7 @@ block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL", "objc2"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSFileManager", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSRange", "NSSet", "NSString", "NSTimeZone", "NSURL", "NSValue", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSError", "NSFileManager", "NSLocale", "NSNotification", "NSObject", "NSOperation", "NSPathUtilities", "NSRange", "NSSet", "NSString", "NSTimeZone", "NSURL", "NSUUID", "NSValue", "block2"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [dev-dependencies]

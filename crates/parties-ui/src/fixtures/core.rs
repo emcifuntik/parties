@@ -580,7 +580,7 @@ impl FixtureCore {
             .parked_chats
             .remove(&channel)
             .unwrap_or_else(|| chats::other(&target));
-        let previous = std::mem::replace(&mut state.chat, next);
+        let previous = chat::turn_to(state, next);
         self.parked_chats.insert(previous.channel, previous);
         // A draft belongs to the channel it was typed in; the fixture drops it.
         state.draft.clear();

@@ -38,7 +38,8 @@
 //!   a sheet shows.
 //! - [`question`], [`party_menu`], [`join_code`]: what the sheets show, made
 //!   from [`sheet_parts`] and [`field`].
-//! - [`buttons`]: the shapes of button they all have.
+//! - [`buttons`]: the shapes of button they all have. [`waits`]: how a page
+//!   says that something lasts.
 //!
 //! Nothing here knows an operating system. It reads how much of the window
 //! is covered and hears an event "back"; both are the toolkit's.
@@ -93,6 +94,7 @@ mod turning;
 mod viewer;
 mod voice_notice;
 mod voice_strip;
+mod waits;
 mod whole;
 mod whole_page;
 mod you;

@@ -749,11 +749,12 @@ pace pictures sleep as ordinary ones; how late a client with a window in
 front is woken has to be measured on a real Mac.
 
 Interruptions (phone calls) and route changes on iOS are handled by that
-backend, and not tried on a phone; background audio is still to come. CallKit
-integration
-is planned so an active voice session appears as a call and survives the
-lock screen; it is isolated in the host so it can be disabled for regions
-where CallKit is not permitted.
+backend, and not tried on a phone; background audio is still to come. With
+CallKit the voice room is a call of iOS: it is on the locked screen, a
+telephone call puts it on hold, and iOS activates the audio session in place
+of the backend. It is in the application alone (`apps/parties-ios`), the
+backend is only told who activates the session, and it is off where CallKit is
+not permitted. Written, not run: [18](18-ios-client.md) section 2.
 
 Target: mouth-to-ear delay of at most 150 ms on a good connection.
 
@@ -1887,7 +1888,7 @@ most of them in lurq itself:
 |---|---|---|
 | Showing a GPU texture the app already owns | A picture that is already a texture could only be read back, against the rules in [02](02-target-architecture.md) section 10 | Done in lurq (`images::CardFrames`, used since 0.85): a few shared textures by handle, NV12 or two planes, a crop, a lease that ends when the card has finished with a frame, and word of how it draws them, on both renderers. On Windows the window draws the hardware decoders' textures with it (section 6.4); the user's own preview of a captured screen is still read back small (section 5.2.1). On macOS and iOS lurq draws a `CVPixelBuffer` the same way (`images::CvPixelBufferFrames`, in 0.85); the client does not use it yet, because it has no decoder there |
 | One GPU device for UI and video | A decoder's texture can only be sampled without a copy on the card that owns it | Done for the card: `card_frames_adapter` names the adapter that draws, and the decoder is made on it. The devices stay apart; textures cross by shared handle |
-| iOS | A shell with touch, safe areas and the software keyboard | In lurq since 0.85, which names iOS among its systems (`app/winit_shell/ios.rs`). Not tried by us. Ours: a layout for the phone, the audio session, calls in the background |
+| iOS | A shell with touch, safe areas and the software keyboard | In lurq since 0.85, which names iOS among its systems (`app/winit_shell/ios.rs`). Tried in the simulator ([spike 013](../spikes/013-ios-client-in-the-simulator.md)). Ours: a layout for the phone, the audio session, calls in the background |
 | Accessibility | A public product needs screen-reader support; lurq has a semantic tree (used by its MCP server) but no platform accessibility | In lurq: map that tree through `accesskit` to UI Automation on Windows and to the Apple accessibility interfaces. Ours is done: every control has its name, role and state (section 6.7) |
 | Tray icon, global hotkeys, native menus on Windows | Not part of the toolkit | Stay in the platform shell |
 | Backdrop blur behind a translucent element | The Glass design blurs what is behind every panel and menu. lurq 0.60 had no backdrop filter; 0.61 has `.backdrop_blur(radius)` on both renderers | In use since 0.61. Checked against a CPU Gaussian: at most 2/255 off, rounded corners and window edges included. When lurq first had it, blurring every glass of this window cost +0.4 ms of work per frame and about twice the GPU time, on every frame. Since [pull request 113](https://github.com/ivanzaida/lurq/pull/113) (in 0.61) a blur is kept while what is behind its glass stays the same; blurring every glass now costs +0.3 ms of work on a frame that changes something (1.4 to 1.7 ms) and a fifth more GPU time (0.19 to 0.23 ms). `parties-ui` still blurs only what floats over content (the menus): panels rest on the smooth backdrop, where the blur changes no pixel by more than 3/255 (the lower edge of the switcher by up to 11/255, the bleeding described below). The blur of an open menu costs 0.05 ms of work on a frame that changes something and nothing measurable on a frame that only moves a hover highlight |
@@ -2306,6 +2307,22 @@ right to send in the channel as far as the mirrored roles say. The party
 decides when the message arrives. A third, `has_newer`, says that the
 messages are an older part of the chat, which gets nothing that comes: the
 phone offers the way to the newest while it is set.
+
+A phone gets the files somebody chose for a message one after another, and one
+that is only in a cloud first from there, so between the choice and the rows
+of the files may be minutes. `Chat::files_coming` says so. The shell answers
+`ChooseFiles` with the files when it has them all, as a dialog of a computer
+does, and calls the function it was given with the question as soon as the
+user has chosen: with that call `driver/files.rs` puts the chat into
+`ViewState::files_coming`, and with the end of the question, whatever that is
+(files, none, a shell that panicked), it takes it out again, after the files
+have their rows. A shell that says nothing, as that of a computer, changes
+nothing. On both phones the call comes from one place, `Choices::ask` in
+`parties-phone`: with an answer that holds something, or before it where the
+system tells of the choice earlier. The chat is kept with its session: the
+files of a chat that is gone go nowhere else. Until the question is over
+nothing more is attached in any chat, because the phone has one question at a
+time; messages are sent meanwhile.
 
 A picture of a message at its full size is the viewer of the state on both
 roots. The phone has a layout of its own for it (`phone/viewer.rs`,
@@ -3945,7 +3962,7 @@ check of a `parties://` link and its wait for the end of the first run
 | Chat attachments on Apple | Cross-platform file dialogs and the iOS document picker, Phase 4 |
 | In-app share picker on macOS | Done with ScreenCaptureKit (section 5.1) |
 | iOS publishing (screen, camera) | Camera in Phase 6; screen through ReplayKit after launch |
-| CallKit and notifications on iOS | Phase 6 |
+| CallKit and notifications on iOS | Written, not run: [18](18-ios-client.md) section 2 |
 | Localisation | Done for every platform the window runs on (section 6.3); a macOS or iOS shell takes its own texts from `l10n/` in the same way |
 
 New in the redesigned client, specified in

@@ -27,7 +27,7 @@ use super::{
     frame::Frame,
     join_code::{self, Targets},
     long_list::{LongList, no_bar},
-    member::{Volume, member_sheet},
+    member::{Volumes, member_sheet},
     navigation::Navigation,
     party_menu::{listed_party, party_menu},
     question::asks,
@@ -74,10 +74,8 @@ struct Stage {
     by_key: bool,
     /// The window it was drawn in last.
     frame: Option<Frame>,
-    /// How loud its member is, for a finger on it. Every sheet has its own:
-    /// the toolkit lets a finger that holds a slider go on with whatever
-    /// slider has the same value.
-    volume: Volume,
+    /// The sliders of its member.
+    volumes: Volumes,
 }
 
 impl Component for Sheets {
@@ -201,10 +199,13 @@ impl Sheets {
                 self.going.cancel();
                 self.open.set(true);
                 (stage.up, stage.by_key) = (true, by_key);
-                stage.volume = Volume::default();
+                stage.volumes = Volumes::default();
             }
             if shows.starts_anew(stage.shows.as_ref()) {
                 self.list.scroll().set_scroll(0.0, 0.0);
+            }
+            if let Shows::Member(shown) = &shows {
+                stage.volumes.follow(shown);
             }
             stage.shows = Some(shows);
         }
@@ -240,8 +241,8 @@ impl Sheets {
             Shows::PartyMenu(party) => party_menu(tokens, frame, model, party),
             Shows::ListedParty(party) => listed_party(tokens, frame, model, party),
             Shows::Member(shown) => {
-                let volume = (&stage.volume, stage.up);
-                member_sheet(tokens, frame, model, window, shown, volume)
+                let volumes = (&stage.volumes, stage.up);
+                member_sheet(tokens, frame, model, window, shown, volumes)
             }
             Shows::Phrase(words) => phrase_sheet(tokens, frame, model, words),
         };

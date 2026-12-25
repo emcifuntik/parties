@@ -67,7 +67,8 @@ impl Form {
         }
     }
 
-    /// The size the window has when nobody says another.
+    /// The size the window has when nobody says another. On a phone the window
+    /// is the screen, and this is the size until it is known.
     pub(super) const fn size(self) -> (u32, u32) {
         match self {
             Self::Desktop => (WINDOW_WIDTH, WINDOW_HEIGHT),
@@ -79,10 +80,16 @@ impl Form {
     pub(super) fn framed(self, window: WinitWindow) -> WinitWindow {
         match self {
             Self::Desktop => frameless(window),
-            Self::Phone => window
-                .with_title(l10n::APP)
-                .with_size(PHONE_SIZE.0, PHONE_SIZE.1)
-                .with_decorations(false),
+            Self::Phone => {
+                let window = window.with_title(l10n::APP).with_decorations(false);
+                // A phone's window is its screen, and iOS would take a
+                // smaller size at its word.
+                if cfg!(any(target_os = "ios", target_os = "android")) {
+                    window
+                } else {
+                    window.with_size(PHONE_SIZE.0, PHONE_SIZE.1)
+                }
+            }
         }
     }
 }

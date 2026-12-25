@@ -7,17 +7,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use lurq::{
-    app::ctx::{Ctx, Timeout},
-    components::{Rect, Row, Stack},
-    core::Signal,
+    app::ctx::Ctx,
+    components::{Row, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::color::Color,
-    ui::{Spinner, SpinnerPart},
 };
 
 use super::{
     controls::HELD,
     frame::{BAR_HEIGHT, Frame, GAP, MARGIN, TARGET},
+    waits::{Wait, turning_ring},
 };
 use crate::{
     components::{
@@ -41,10 +40,6 @@ const PADDING: f32 = 14.0;
 const SPACING: f32 = 10.0;
 /// The sign before the words.
 pub(super) const SIGN: f32 = 18.0;
-/// The ring that turns: its line, and the side of the toolkit's icon whose own
-/// ring, a sixth smaller, is as large as the sign.
-const RING_LINE: f32 = 2.0;
-const RING_ICON: f32 = SIGN * 1.2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum VoiceNotice {
@@ -86,7 +81,7 @@ impl VoiceNotice {
     /// it what is [`taken`]. It is no press target.
     pub(super) fn over_controls(&self, tokens: &Tokens, frame: &Frame) -> Stack {
         let (sign, border) = match self {
-            Self::Going(_) => (turning_ring(tokens), tokens.divider),
+            Self::Going(_) => (turning_ring(tokens, SIGN), tokens.divider),
             Self::Unheard => (unheard_sign(tokens), tokens.idle_line),
         };
         let row = Row::new()
@@ -140,25 +135,6 @@ pub(super) fn unheard_sign(tokens: &Tokens) -> Stack {
         .child(icon(Icon::Warning, SIGN, tokens.idle))
 }
 
-/// A ring of which a part is lit and goes round.
-fn turning_ring(tokens: &Tokens) -> Stack {
-    let track = Rect::new(SIGN, SIGN)
-        .rounded(SIGN / 2.0)
-        .border_inside(RING_LINE, tokens.switch_track);
-    let lit = tokens.accent;
-    let spinner = Spinner::new()
-        .decorative(true)
-        .style(SpinnerPart::Indicator, |style| {
-            style.square(RING_ICON).foreground(lit)
-        });
-    let around = (SIGN - RING_ICON) / 2.0;
-    Stack::new().size(SIGN, SIGN).child(track).child(
-        Stack::new()
-            .absolute(around, around, RING_ICON, RING_ICON)
-            .child(spinner),
-    )
-}
-
 /// A room, whichever party it is in.
 type Place = (PartyId, RoomId);
 
@@ -174,21 +150,14 @@ fn has_arrived(ahead: &mut Option<Place>, me: &SelfState) -> bool {
 /// there. The pages keep it, and give it to what is in them.
 #[derive(Clone)]
 pub(super) struct OnTheWay {
-    is_long: Signal<bool>,
-    long: Timeout,
+    wait: Wait,
     ahead: Arc<Mutex<Option<Place>>>,
 }
 
 impl OnTheWay {
     pub(super) fn new(ctx: &mut Ctx) -> Self {
-        let is_long = ctx.signal(false);
-        let long = ctx.create_timeout(LONG, {
-            let is_long = is_long.clone();
-            move || is_long.set(true)
-        });
         Self {
-            is_long,
-            long,
+            wait: Wait::new(ctx, LONG),
             ahead: Arc::default(),
         }
     }
@@ -196,22 +165,14 @@ impl OnTheWay {
     /// Goes on with `me`. Whether they came into the room they were on the way
     /// to.
     pub(super) fn follow(&self, me: &SelfState) -> bool {
-        let is_long = self.is_long.get();
-        if me.going_into.is_none() {
-            self.long.cancel();
-            if is_long {
-                self.is_long.set(false);
-            }
-        } else if !is_long && !self.long.is_active() {
-            self.long.start();
-        }
+        self.wait.follow(me.going_into.is_some());
         let mut ahead = self.ahead.lock().unwrap_or_else(PoisonError::into_inner);
         has_arrived(&mut ahead, me)
     }
 
     /// What stands over the controls. A render that asks follows it.
     pub(super) fn notice(&self, me: &SelfState) -> Option<VoiceNotice> {
-        let is_long = self.is_long.get();
+        let is_long = self.wait.is_long();
         VoiceNotice::of(me).filter(|notice| is_long || *notice == VoiceNotice::Unheard)
     }
 

@@ -1,6 +1,7 @@
 //! What the audio thread says while somebody chooses a device, and while
 //! something more important has the sound of a phone.
 
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
@@ -105,6 +106,65 @@ fn an_interrupted_device_opens_again_by_itself() {
     devices.withhold_microphone(None);
     let state = until(&service, |state| state.input.active.is_some());
     assert_eq!(state.input.problem, None);
+}
+
+/// Devices whose system says something all the time, once it began.
+struct Talkative {
+    devices: VirtualBackend,
+    talks: Arc<AtomicBool>,
+    /// How often the microphones were listed.
+    lists: Arc<AtomicU32>,
+}
+
+impl AudioBackend for Talkative {
+    fn devices(&self, direction: Direction) -> Result<DeviceList, DeviceError> {
+        if direction == Direction::Capture {
+            self.lists.fetch_add(1, Ordering::Relaxed);
+        }
+        self.devices.devices(direction)
+    }
+
+    fn open_capture(&mut self, choice: &DeviceChoice) -> Result<CaptureStream, DeviceError> {
+        self.devices.open_capture(choice)
+    }
+
+    fn open_playback(&mut self, choice: &DeviceChoice) -> Result<PlaybackStream, DeviceError> {
+        self.devices.open_playback(choice)
+    }
+
+    fn has_news(&self) -> bool {
+        self.talks.load(Ordering::Relaxed)
+    }
+}
+
+#[test]
+fn news_of_the_system_does_not_wait_for_the_next_poll() {
+    let devices = VirtualBackend::null();
+    devices.withhold_microphone(Some(DeviceError::Awaited));
+    let (talks, lists) = (Arc::default(), Arc::default());
+    let of_the_service = Talkative {
+        devices: devices.clone(),
+        talks: Arc::clone(&talks),
+        lists: Arc::clone(&lists),
+    };
+    let service = AudioService::new(
+        &VoiceSettings::default(),
+        Box::new(move || AudioHost::devices(of_the_service)),
+    );
+    service.set_monitoring(true);
+    let awaited = Some(DeviceProblem::Unavailable(DeviceError::Awaited));
+    until(&service, |state| state.input.problem == awaited);
+
+    devices.withhold_microphone(None);
+    talks.store(true, Ordering::Relaxed);
+    until(&service, |state| state.input.active.is_some());
+    // As many polls would take longer than a step may.
+    let enough = lists.load(Ordering::Relaxed) + 2 * STEP.as_secs() as u32;
+    let state = until(&service, |_| lists.load(Ordering::Relaxed) >= enough);
+    // The worker had no time for a step between two of them, and is no less
+    // alive for it.
+    assert_eq!(state.fault, None);
+    assert!(state.running);
 }
 
 /// The state of the service once it is as `wanted`.

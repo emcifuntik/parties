@@ -52,6 +52,8 @@ pub(super) struct World {
     /// Who has the sound, when the session cannot.
     pub(super) held: Option<DeviceError>,
     pub(super) active: bool,
+    /// How often it was said what is wished of the hardware.
+    pub(super) wishes: u32,
     /// What is connected, and hears.
     pub(super) headset: Option<NamedPort>,
     /// The headset is unplugged while the ports are read next.
@@ -289,6 +291,10 @@ impl SystemSession for Phone {
         world.done.push("category");
         world.default_to_speaker = default_to_speaker;
         Ok(())
+    }
+
+    fn wish(&self) {
+        self.world().wishes += 1;
     }
 
     fn activate(&self) -> Result<(), DeviceError> {

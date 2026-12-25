@@ -6,11 +6,22 @@ use std::collections::HashMap;
 use super::toast;
 use crate::model::{
     Attachment, Avatar, Chat, ChatDrawer, ChatItem, ChatSearch, Confirm, ConfirmAction, Delivery,
-    FileKind, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message, MessageId,
-    MessageSummary, Picture, Prompt, Reaction, ReplyDraft, ReplyReference, ShellState, ToastKind,
-    Transfer, Upload, UserId, mention_order, name_matches,
+    FileKind, FilesComing, MentionPicker, MentionQuery, MentionRow, MentionTarget, Message,
+    MessageId, MessageSummary, Picture, Prompt, Reaction, ReplyDraft, ReplyReference, ShellState,
+    ToastKind, Transfer, Upload, UserId, mention_order, name_matches,
 };
 use crate::msg;
+
+/// Shows `next`, and gives back the chat that was on show. Files the user chose
+/// stay on their way to the one they were chosen for.
+pub(super) fn turn_to(state: &mut ShellState, mut next: Chat) -> Chat {
+    next.files_coming = match (next.files_coming, state.chat.files_coming) {
+        (_, FilesComing::No) => FilesComing::No,
+        (FilesComing::Here, _) => FilesComing::Here,
+        _ => FilesComing::Elsewhere,
+    };
+    std::mem::replace(&mut state.chat, next)
+}
 
 /// Opens the menu of a message that is in the chat.
 pub(super) fn open_menu(state: &mut ShellState, message: MessageId) {

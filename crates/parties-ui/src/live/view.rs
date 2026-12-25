@@ -28,7 +28,7 @@ use parties_core::{Camera, ChatMessage, PictureHash, ShareKind as VideoKind, Sha
 use parties_proto::v2;
 use parties_store::settings as stored;
 
-pub use self::chat::KeptDraft;
+pub use self::chat::{ChatSeen, KeptDraft};
 pub use self::join::{JoinAttempts, JoinLine};
 pub use self::notices::MicrophoneAway;
 pub use self::owned::Owned;
@@ -54,24 +54,6 @@ pub enum Drawer {
     Pinned,
     /// The search.
     Search,
-}
-
-/// What the window remembers of the chat it shows, for as long as it
-/// shows that chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ChatSeen {
-    /// The chat.
-    pub chat: ChatKey,
-    /// The chat has come into view since it was last out of it, with its
-    /// first page there: where the "new messages" rule goes was decided
-    /// then.
-    pub arrived: bool,
-    /// The newest message the user had read when the chat came into view:
-    /// the rule lies under it. `None` when there was nothing new, and once
-    /// the user has written.
-    pub read_line: Option<u64>,
-    /// The newest message the engine was told the user read.
-    pub marked: u64,
 }
 
 /// One thing the share dialog lists: a screen, a window, or a test pattern
@@ -350,6 +332,9 @@ pub struct ViewState {
     /// chat its composer holds it again. Kept while the client runs, and
     /// nowhere else.
     pub kept_drafts: Vec<(ChatKey, KeptDraft)>,
+    /// The chat the user chose files for that are not here yet, from the
+    /// choice until the shell has handed over what came.
+    pub files_coming: Option<ChatKey>,
     /// The images the user asked to see while "Show images in chat" is
     /// off, by the party they were asked for in and the hash of their
     /// file, in the order they were asked for: at most
@@ -627,6 +612,7 @@ impl ViewState {
             chat_found: None,
             chat_seen: None,
             kept_drafts: Vec::new(),
+            files_coming: None,
             revealed: Vec::new(),
             attended: true,
             shown: true,

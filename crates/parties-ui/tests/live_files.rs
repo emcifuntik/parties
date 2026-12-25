@@ -38,7 +38,7 @@ async fn in_a_chat(shell: &Arc<Shell>, content: &[u8]) -> (TestServer, Peer, Liv
         options: LiveOptions {
             files: Some({
                 let shell = Arc::clone(shell);
-                Arc::new(move |request: &FileRequest| {
+                Arc::new(move |request: &FileRequest, _: &dyn Fn()| {
                     shell.asked.lock().unwrap().push(request.clone());
                     shell.paths.lock().unwrap().clone()
                 })

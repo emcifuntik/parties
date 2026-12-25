@@ -98,6 +98,27 @@ fn an_interruption_of_both_directions_is_said_once_and_its_end_is_not() {
 }
 
 #[test]
+fn a_sound_the_system_gives_in_a_moment_is_not_said() {
+    let mut window = Window::new();
+    let awaited = Some(DeviceProblem::Unavailable(DeviceError::Awaited));
+    let mut waits = audio(false, false);
+    for device in [&mut waits.input, &mut waits.output] {
+        device.problem.clone_from(&awaited);
+        device.active = None;
+    }
+    // On the way into the room, and after a telephone call.
+    window.told(waits.clone());
+    window.wait(ms(MICROPHONE_AWAY_AFTER) * 10);
+    window.told(audio(false, false));
+    assert!(window.says().is_empty());
+    window.told(audio(true, true));
+    window.wait(ms(TOAST_LIFETIME) * 10);
+    window.told(waits);
+    window.wait(ms(MICROPHONE_AWAY_AFTER) * 10);
+    assert!(window.says().is_empty());
+}
+
+#[test]
 fn a_microphone_that_alone_is_off_is_said_once_until_it_is_back() {
     let mut window = Window::new();
     window.told(audio(true, false));

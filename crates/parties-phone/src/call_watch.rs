@@ -20,6 +20,12 @@ use crate::orders::Order;
 pub trait CallDisplay: Send + Sync {
     /// The call is this one from now on; `None` ends it.
     fn show(&self, notice: Option<&CallNotice>);
+
+    /// Whether the user is on the way into a room, said before the room is
+    /// shown and before its sound begins, and taken back after the room was
+    /// shown or was not entered. For a system that has to be told before the
+    /// sound.
+    fn expect(&self, _coming: bool) {}
 }
 
 /// Told that the texts may be in another language now.
@@ -54,9 +60,38 @@ impl LanguageWatch {
 struct Shown {
     display: Arc<dyn CallDisplay>,
     notice: Option<CallNotice>,
+    /// Whether it was told to expect a call.
+    expects: bool,
 }
 
 impl Shown {
+    fn new(display: Arc<dyn CallDisplay>) -> Self {
+        Self {
+            display,
+            notice: None,
+            expects: false,
+        }
+    }
+
+    /// Tells the display of `call`, and before it that one is `coming`, or
+    /// after it that none is.
+    fn follow(&mut self, call: Option<&Call>, coming: bool) {
+        if coming {
+            self.expect(true);
+        }
+        self.update(call);
+        if !coming {
+            self.expect(false);
+        }
+    }
+
+    fn expect(&mut self, coming: bool) {
+        if self.expects != coming {
+            self.expects = coming;
+            self.display.expect(coming);
+        }
+    }
+
     /// Tells the display of `call` when it shows something else.
     fn update(&mut self, call: Option<&Call>) {
         let notice = call.map(CallNotice::of);
@@ -96,14 +131,14 @@ pub async fn follow(
     language: Arc<LanguageWatch>,
     display: Arc<dyn CallDisplay>,
 ) {
-    let mut shown = Shown {
-        display,
-        notice: None,
-    };
+    let mut shown = Shown::new(display);
     let mut followed: Option<Followed> = None;
     let mut call = None;
     loop {
-        let microphone = engine.engine().microphone;
+        let (microphone, pressed) = {
+            let engine = engine.engine();
+            (engine.microphone, engine.on_the_way.is_some())
+        };
         if microphone != followed.as_ref().map(|followed| followed.id) {
             followed = microphone.and_then(|id| Some(Followed::new(id, engine.session(id)?)));
         }
@@ -116,7 +151,7 @@ pub async fn follow(
             // and ask for another. Android may refuse that one its service.
             Place::OnTheWay => {}
         }
-        shown.update(call.as_ref());
+        shown.follow(call.as_ref(), pressed || between_rooms);
         tokio::select! {
             _ = engine.engine_changed() => {}
             () = change_of(&mut followed) => {}
@@ -169,10 +204,7 @@ mod tests {
     #[test]
     fn the_phone_is_told_of_a_change_and_of_nothing_else() {
         let phone = Arc::new(Phone::default());
-        let mut shown = Shown {
-            display: Arc::clone(&phone) as Arc<dyn CallDisplay>,
-            notice: None,
-        };
+        let mut shown = Shown::new(Arc::clone(&phone) as Arc<dyn CallDisplay>);
         // No call yet, and none was shown.
         shown.update(None);
         assert_eq!(phone.told(), 0);
@@ -203,5 +235,49 @@ mod tests {
         shown.update(None);
         shown.update(None);
         assert_eq!(*phone.0.lock().expect("one thread"), [None]);
+    }
+
+    /// Notes in which order it is told.
+    #[derive(Default)]
+    struct Order(Mutex<Vec<&'static str>>);
+
+    impl CallDisplay for Order {
+        fn show(&self, notice: Option<&CallNotice>) {
+            let told = if notice.is_some() { "room" } else { "none" };
+            self.0.lock().expect("one thread").push(told);
+        }
+
+        fn expect(&self, coming: bool) {
+            let told = if coming { "coming" } else { "not coming" };
+            self.0.lock().expect("one thread").push(told);
+        }
+    }
+
+    #[test]
+    fn a_room_is_expected_before_it_is_shown_and_no_longer_after() {
+        let phone = Arc::new(Order::default());
+        let mut shown = Shown::new(Arc::clone(&phone) as Arc<dyn CallDisplay>);
+        let room = call(in_a_room());
+        for (call, coming) in [
+            // Pressed, on the way, there.
+            (None, true),
+            (None, true),
+            (room.as_ref(), true),
+            (room.as_ref(), false),
+            // The way into another room, which is not entered, and the end.
+            (room.as_ref(), true),
+            (room.as_ref(), false),
+            (None, false),
+            // A server that lets nobody in.
+            (None, true),
+            (None, false),
+        ] {
+            shown.follow(call, coming);
+        }
+        let told = phone.0.lock().expect("one thread");
+        let first = ["coming", "room", "not coming"];
+        assert_eq!(told[..3], first);
+        assert_eq!(told[3..6], ["coming", "not coming", "none"]);
+        assert_eq!(told[6..], ["coming", "not coming"]);
     }
 }

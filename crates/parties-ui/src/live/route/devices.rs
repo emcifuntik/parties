@@ -255,8 +255,9 @@ pub fn audio_changed(view: &mut ViewState, before: &AudioData, after: &AudioData
                 },
                 now_ms,
             ),
-            // The system asks by itself, in a window of its own.
-            Some(DeviceProblem::Unavailable(DeviceError::NotAnswered)) => {}
+            // The system asks by itself, in a window of its own, or gives the
+            // sound in a moment.
+            Some(DeviceProblem::Unavailable(DeviceError::NotAnswered | DeviceError::Awaited)) => {}
             Some(DeviceProblem::Unavailable(DeviceError::NotAllowed)) if microphone => {
                 view.failed(
                     if crate::ON_A_MAC {

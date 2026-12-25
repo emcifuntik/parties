@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
 
 use parties_phone::files::Word;
 use parties_ui::model::Chat;
@@ -90,7 +91,7 @@ impl Bench {
     }
 
     fn paths(&self, request: &FileRequest) -> Vec<PathBuf> {
-        self.files.paths(request, &self.says)
+        self.files.paths(request, &self.says, &|| {})
     }
 
     fn said(&mut self) -> Vec<Word> {
@@ -111,6 +112,29 @@ fn names(paths: &[PathBuf]) -> Vec<&str> {
         .map(|name| name?.to_str())
         .map(Option::unwrap)
         .collect()
+}
+
+/// The copies are what takes long.
+#[test]
+fn a_choice_is_told_before_anything_of_it_is_copied() {
+    let bench = Bench::new(&["content://media/b.jpg", "content://documents/a.pdf"]);
+    let copies = bench.place.path().join("chosen");
+    let told = AtomicUsize::new(0);
+    let is_chosen = || {
+        let there = fs::read_dir(&copies).map_or(0, Iterator::count);
+        assert_eq!(there, 0, "nothing is copied yet");
+        told.fetch_add(1, Ordering::Relaxed);
+    };
+    let paths = bench.files.paths(&ATTACH, &bench.says, &is_chosen);
+    assert_eq!((paths.len(), told.load(Ordering::Relaxed)), (2, 1));
+
+    let bench = Bench::new(&[]);
+    let nobody = || panic!("the user went back");
+    assert!(
+        (bench.files)
+            .paths(&ATTACH, &bench.says, &nobody)
+            .is_empty()
+    );
 }
 
 #[test]

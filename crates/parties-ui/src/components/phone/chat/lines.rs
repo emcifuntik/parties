@@ -14,7 +14,7 @@ use crate::{
     commands::Command,
     components::{
         avatar::{AvatarLook, avatar},
-        control::{Named, control},
+        control::{Named, Role, Said, control},
         file_name::cut_name,
         icon::{Icon, icon},
         icon_button,
@@ -24,6 +24,7 @@ use crate::{
             buttons::goes_on,
             frame::{Frame, GAP, ICON, MARGIN, TARGET},
             long_list::{indicator, no_bar},
+            waits::turning_ring,
         },
         picture::picture as pictured,
         surface::{FILL, glass, surfaced},
@@ -117,10 +118,11 @@ pub(super) fn purpose(tokens: &Tokens, model: &ShellModel) -> Option<Row> {
 }
 
 /// The files that go with the message, beside each other as far as they
-/// need. They go after the line of who is typing where there is no room.
-pub(super) fn uploads(tokens: &Tokens, model: &ShellModel) -> Option<Column> {
+/// need, and after them that more `are_coming`. They go after the line of who is
+/// typing where there is no room.
+pub(super) fn uploads(tokens: &Tokens, model: &ShellModel, are_coming: bool) -> Option<Column> {
     let uploads = model.uploads();
-    if uploads.is_empty() {
+    if uploads.is_empty() && !are_coming {
         return None;
     }
     let mut cards = Row::new()
@@ -130,6 +132,15 @@ pub(super) fn uploads(tokens: &Tokens, model: &ShellModel) -> Option<Column> {
         .align_items(Alignment::Center);
     for upload in &uploads {
         cards = cards.child(upload_card(tokens, model, upload));
+    }
+    if are_coming {
+        let card = coming_card(tokens);
+        cards = cards.child(if uploads.is_empty() {
+            // The whole line comes.
+            card
+        } else {
+            card.entering(tokens.motion, Enter::Fade)
+        });
     }
     let line = ScrollHorizontal::new(cards)
         .scrollbar(no_bar())
@@ -234,6 +245,33 @@ fn upload_card(tokens: &Tokens, model: &ShellModel, upload: &Upload) -> Grid {
                 .id(format!("phone-upload-{id}-progress")),
         );
     place.child(line)
+}
+
+/// Says that files the user chose are not here yet. Neither how far they are is
+/// known, nor can they be stopped.
+fn coming_card(tokens: &Tokens) -> Row {
+    let (says, hint) = (msg::phone_files_coming(), msg::phone_files_coming_hint());
+    let ring = Row::new()
+        .size(PICTURE, PICTURE)
+        .align_items(Alignment::Center)
+        .justify(Justify::Center)
+        .child(turning_ring(tokens, ICON));
+    let words = Column::new()
+        .child(text(TextRole::Caption, tokens.text, says))
+        .child(text(TextRole::Micro, tokens.text_secondary, hint));
+    let surface = Surface {
+        radius: RADIUS_CONTROL,
+        ..tokens.card
+    };
+    surfaced!(Row::new().key("coming").height(TARGET), surface)
+        .id("phone-uploads-coming")
+        .padding_custom(Padding::new().left(10.0).right(14.0))
+        .spacing(GAP)
+        .align_items(Alignment::Center)
+        .role(Role::Status)
+        .called(&msg::common_list_next(says, hint))
+        .child(ring)
+        .child(words)
 }
 
 /// The names of the mention that is being written, over the end of the

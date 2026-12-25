@@ -51,6 +51,8 @@
 //! is fetched by itself, and the engine needs no word about the setting,
 //! since it fetches a file only when it is asked for.
 
+mod files;
+
 use parties_core::limits::MAX_UNSENT_MESSAGES;
 use parties_core::{ChatError, ChatMessage, Delivery, RequestError, TransferKind, TransferStatus};
 use parties_perm::Permissions;
@@ -69,8 +71,8 @@ use super::{confirm, copy, front, pictures};
 use crate::commands::Command;
 use crate::l10n::sentences;
 use crate::model::{
-    CenterView, Chat, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId,
-    PartyId, RoleId, UserId, View,
+    CenterView, ConfirmAction, MentionPicker, MentionQuery, MentionTarget, MessageId, PartyId,
+    RoleId, UserId, View,
 };
 use crate::msg;
 
@@ -762,15 +764,7 @@ pub(super) fn route(
                 vec![call(chat, ChatCall::JumpTo(message))]
             }
         }
-        Command::AttachFile => {
-            let room = Chat::MAX_UPLOADS.saturating_sub(window.uploads.len());
-            if room == 0 {
-                view.failed(msg::chat_error_attachments(), now_ms);
-                Vec::new()
-            } else {
-                vec![call(chat, ChatCall::Attach { room })]
-            }
-        }
+        Command::AttachFile => files::attach(view, chat, window, now_ms),
         Command::RemoveUpload(upload) => {
             if window.uploads.contains(&upload) {
                 vec![call(chat, ChatCall::CancelTransfer(upload))]
@@ -968,6 +962,8 @@ pub(super) fn settle(
             ),
             now_ms,
         ),
+        ChatDone::FilesChosen => view.files_coming = Some(chat),
+        ChatDone::FilesHere => view.files_coming = None,
     }
     Vec::new()
 }

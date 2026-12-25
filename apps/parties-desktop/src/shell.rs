@@ -1091,7 +1091,7 @@ impl Shell {
             files: Some({
                 // Called on the blocking pool: a dialog may stay open.
                 let dialogs = Arc::clone(&inner.dialogs);
-                Arc::new(move |request: &FileRequest| match request {
+                Arc::new(move |request: &FileRequest, _: &dyn Fn()| match request {
                     FileRequest::Attach { .. } => dialogs.open_attachments(),
                     FileRequest::Picture => dialogs.open_picture().into_iter().collect(),
                     FileRequest::Save { name, .. } => Vec::from_iter(dialogs.save_download(name)),

@@ -201,6 +201,10 @@ track, flex 1 x 44, 0 to 200 %; `phone-member-music-mute`, an icon button plain 
 There is no line of words for the mute, unlike "Mute for me": two wide buttons with almost the same words would be mixed up. The sheet of D8, with all rows,
 is 522 high at 390 and scrolls where the window is lower.
 
+**As built**: the title is 22 high, as that of every slider of the phone: it is the line of `Label`. With it, and with the key as the sheet had it
+before, the sheet with all rows is 549 high at 390. Music that begins again while its row still fades gets a row and a slider of its own, so a finger
+that is still down goes on with neither.
+
 **Differs**: "Move to another room" is not built: there is no command for it.
 **As built**: role and state are one line of the list's own form, "Moderator, Online, in General". The sheet belongs to one member: another
 who comes to the same place in the list never takes it over. When the connection is lost the sheet goes once, with every other layer over

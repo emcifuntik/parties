@@ -169,7 +169,7 @@ struct Undecided {
 }
 
 impl FileService for Undecided {
-    fn paths(&self, _request: &FileRequest, words: &Words) -> Vec<PathBuf> {
+    fn paths(&self, _request: &FileRequest, words: &Words, _chosen: &dyn Fn()) -> Vec<PathBuf> {
         words.say(true, "Take your time".to_owned());
         let ended = self.ended.lock().expect("no test panics");
         drop(self.changed.wait_while(ended, |ended| !*ended));
