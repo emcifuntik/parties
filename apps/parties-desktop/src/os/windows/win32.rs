@@ -29,9 +29,8 @@
 //!
 //! - **The languages of the user** (`GetUserPreferredUILanguages`), which
 //!   choose the one of the interface, in the module [`languages`].
-//!
-//! - **The size of an icon in the taskbar**, in the module [`taskbar`], for
-//!   the one of the tray.
+//! - **The size of an icon in the taskbar**, in [`taskbar`], for the tray's.
+//! - **A window in full screen** fills its monitor, in [`full_screen`].
 //!
 //! - **Passkeys and security keys**: `webauthn.dll`, in the module
 //!   [`webauthn`] below this one, which has its own account of what it
@@ -102,6 +101,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::services::ServiceError;
 
 pub mod authenticode;
+pub mod full_screen;
 pub mod languages;
 pub mod taskbar;
 pub mod webauthn;

@@ -16,7 +16,9 @@
 //! three of macOS: what it starts at sign-in and how it installs an update,
 //! which work on files, and their tests give them files of their own; and
 //! the window of a popped-out stream, whose test (`tests/stream_window.rs`)
-//! puts windows of its own on the desktop, wholly transparent.
+//! puts windows of its own on the desktop, wholly transparent. And one of
+//! Windows: the client's window in full screen, whose test
+//! (`tests/full_screen.rs`) has a desktop of its own for it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,7 +28,7 @@ use parties_audio::sounds::Cue;
 use parties_ui::live::authenticator::Authenticator;
 #[cfg(windows)]
 use parties_ui::window::NativeWindow;
-use parties_ui::window::{HoldShape, Host};
+use parties_ui::window::{ChangeFullScreen, HoldShape, Host};
 
 use crate::cues::{CueDevices, CueOutput};
 use crate::l10n::msg;
@@ -249,11 +251,11 @@ impl WindowControl for SystemWindow {
         }
     }
 
-    fn set_full_screen(&self, full_screen: bool) {
+    fn set_full_screen(&self, full_screen: bool, carried_out: Box<dyn Fn() + Send>) {
         // lurq's borderless full screen on the monitor the window is on;
         // leaving it puts the window back where the system remembers it.
         if let Some(host) = self.host() {
-            host.set_full_screen(full_screen);
+            host.set_full_screen_and(full_screen, move |_| carried_out());
         }
     }
 
@@ -307,6 +309,25 @@ pub fn hold_shape() -> Option<HoldShape> {
         }))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// When the main window changes its full screen, and what has to be done to
+/// it so that it fills its monitor, where the toolkit falls short: on
+/// Windows.
+#[must_use]
+pub fn change_full_screen() -> Option<ChangeFullScreen> {
+    #[cfg(windows)]
+    {
+        Some(Arc::new(|window, ask| {
+            if !windows::win32::full_screen::change(window, ask) {
+                tracing::warn!("a maximised window may end at the taskbar in full screen");
+            }
+        }))
+    }
+    #[cfg(not(windows))]
     {
         None
     }

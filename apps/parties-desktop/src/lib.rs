@@ -44,25 +44,27 @@
 //! The tests of this crate run headless: on [`services::fake`], on a
 //! temporary data directory, on synthetic audio devices, on test patterns
 //! in place of the screen and the camera, against a real server in the
-//! same process. They never open a window, never show a tray icon or a
-//! notification, never read the keyboard, never write the clipboard or
-//! the registry, never open a sound device, never capture a screen, a
-//! window or a camera, never ask the graphics card to encode or decode,
-//! never touch the credential store of the system, and never ask the
-//! system for a passkey or a security key (that opens a dialog and waits
-//! for a touch: the tests have credentials in memory instead,
-//! `parties_ui::live::authenticator::FakeAuthenticator`). So the
-//! implementations in [`os`] and the window itself are compiled and not
-//! run; the report of this crate lists them one by one.
+//! same process. They never open a window where the user sees one (the two
+//! about windows, `tests/stream_window.rs` and `tests/full_screen.rs`, say
+//! how), never show a tray icon or a notification, never read the keyboard,
+//! never write the clipboard or the registry, never open a sound device,
+//! never capture a screen, a window or a camera, never ask the graphics card
+//! to encode or decode, never touch the credential store of the system, and
+//! never ask the system for a passkey or a security key (that opens a dialog
+//! and waits for a touch: the tests have credentials in memory instead,
+//! `parties_ui::live::authenticator::FakeAuthenticator`). So nearly all
+//! implementations in [`os`] are compiled and not run; the report of this
+//! crate lists them one by one.
 //!
 //! # `unsafe`
 //!
 //! One module, [`os::windows::win32`], calls Win32 directly: the state of
 //! a key, the client's own window in front, and the proportions of the
-//! window of a popped-out stream while it is resized; and,
-//! in the module below it ([`os::windows::win32::webauthn`]), the
-//! passkeys and security keys of the system, and in another
-//! ([`os::windows::win32::authenticode`]) who signed an executable. Every
+//! window of a popped-out stream while it is resized; and, in the modules
+//! below it, the passkeys and security keys of the system
+//! ([`os::windows::win32::webauthn`]), who signed an executable
+//! ([`os::windows::win32::authenticode`]) and the window that fills its
+//! monitor in full screen ([`os::windows::win32::full_screen`]). Every
 //! other module is checked to hold none (`unsafe_code = "deny"` in the
 //! crate's lint table).
 
