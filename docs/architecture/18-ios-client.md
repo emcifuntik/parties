@@ -30,8 +30,10 @@ does is a `Command`.
 
 ### lurq
 
-In use is 0.87.0, since 2026-12-25. The table was made with 0.85.0, and what was tried was tried with that. The files for iOS
-(`app/winit_shell/ios.rs`, `ios_text.rs`) and the clipboard outside Android are the same in 0.87.0 (compared).
+In use is 0.88.0, since 2026-12-25. The table was made with 0.85.0, and what was tried was tried with that; the run in the simulator
+([spike 013](../spikes/013-ios-client-in-the-simulator.md)) was with 0.87.0. The text input of iOS (`app/winit_shell/ios_text.rs`) and
+the clipboard outside Android are the same in all three (compared). What 0.88.0 changes for iOS is when the next frame is asked for
+after a video has left the window: a page that follows a video could stay half drawn before (seen in its source, not run on iOS).
 
 | Need | State (seen in its source; what was tried says so) |
 |---|---|
@@ -43,7 +45,7 @@ In use is 0.87.0, since 2026-12-25. The table was made with 0.85.0, and what was
 | A phone on a desktop | `App::emulate` gives a window the size and safe area of a phone, and the mouse as fingers: the phone layout can be built and tested on Windows |
 | Copying a text | `copy_to_clipboard` goes through `arboard`, which has no iOS and takes it for a Linux with X11. It is expected to compile and to fail when used. Copy and paste inside text inputs use the system's own pasteboard, and so does our clipboard (section 2) |
 | Screen readers | Nothing for VoiceOver was found. The macOS part names `NSAccessibility`, the iOS part does not |
-| Building | The renderer's texture is not `Send`, which stopped the build on macOS and iOS; lurq has that since 0.85.2, and 0.87.0 compiled for iOS as it is (tried 2026-12-25; 0.88.0 not tried). `wgpu-hal` 31.0.1 ends the program in the simulator unless one line of it is changed (tried); `packaging/macos/patch-wgpu-hal.sh` changes it, for the simulator alone |
+| Building | The renderer's texture is not `Send`, which stopped the build on macOS and iOS; lurq has that since 0.85.2, and 0.88.0 compiles for iOS as it is, for the simulator and for a phone (tried 2026-12-25). `wgpu-hal` 31.0.1 ends the program in the simulator unless one line of it is changed (tried); `packaging/macos/patch-wgpu-hal.sh` changes it, for the simulator alone |
 | Systems | Its README supports "the latest release" of iOS only |
 
 ### The Mac
