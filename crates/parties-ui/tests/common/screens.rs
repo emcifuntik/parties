@@ -124,6 +124,7 @@ pub fn screens() -> Vec<Screen> {
         screen(&format!("updates, {what}"), state)
     };
     let mut all = vec![
+        screen("links in messages", fixtures::glass_links(&none)),
         updates("none"),
         updates("feature"),
         updates("removed"),

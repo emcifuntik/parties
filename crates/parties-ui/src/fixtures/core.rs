@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use self::admin::AdminCore;
 use super::{
-    FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, crop_of, hardware_key_wait,
-    music::music_menu, other_chat, passkey_links, sample_picture, share_picker,
+    FIXTURE_FINGERPRINT, FIXTURE_PHRASE, Pictures, camera_menu, chat::other_chat, crop_of,
+    hardware_key_wait, music::music_menu, passkey_links, sample_picture, share_picker,
 };
 use crate::{
     commands::{AdminCommand, Command},
@@ -457,7 +457,6 @@ impl FixtureCore {
             // There are no audio devices behind a fixture: the test of
             // the microphone is on or off, and nothing is heard.
             Command::TestMicrophone => state.voice.microphone_test = !state.voice.microphone_test,
-            Command::TestOutput => {}
             Command::SetCameraPreview(on) => state.video.camera_preview = on,
             Command::SetPreferredCodec(codec) => state.video.codec = codec,
             Command::SetShareAudio(on) => state.video.share_audio = on,
@@ -500,8 +499,7 @@ impl FixtureCore {
             Command::CloseFeatures => updates::close_features(state),
             Command::FollowFeature(feature) => updates::follow_feature(state, feature),
             Command::RestartToUpdate => updates::restart(state),
-            // The log folder opens outside the window.
-            Command::OpenLogsFolder => {}
+            Command::OpenLogsFolder | Command::TestOutput => {}
             Command::CycleLight => state.light = state.light.next(),
             Command::ToggleReaction { message, index } => toggle_reaction(state, message, index),
             Command::ToggleMembersPanel => state.members_panel_open = !state.members_panel_open,
@@ -524,6 +522,8 @@ impl FixtureCore {
             }
             Command::TogglePin(message) => chat::toggle_pin(state, message),
             Command::CopyMessage(message) => chat::copy(state, message),
+            Command::CopyLink(_) => chat::copy_link(state),
+            Command::OpenLink(_) => state.chat.menu = None,
             Command::AskDeleteMessage(message) => {
                 close_menus(state);
                 chat::ask_delete(state, message);

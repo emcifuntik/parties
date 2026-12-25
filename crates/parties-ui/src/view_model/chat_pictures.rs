@@ -203,6 +203,7 @@ impl ShellModel {
     pub fn menu_asked_at(&self, point: Option<(f32, f32)>) {
         let place = &self.inner.chat_pictures.menu_point;
         *place.lock().unwrap_or_else(PoisonError::into_inner) = point;
+        self.menu_takes_link();
     }
 
     /// What [`Self::menu_asked_at`] noted last.

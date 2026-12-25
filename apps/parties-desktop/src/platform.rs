@@ -269,12 +269,12 @@ impl PlatformServices for DesktopPlatform {
 /// The memory the process holds right now, in bytes, for the diagnostics
 /// overlay: its private working set, which is what the task manager shows
 /// for a program (see
-/// [`private_working_set`](crate::os::windows::win32::private_working_set)
+/// [`private_working_set`](crate::os::windows::win32::memory::private_working_set)
 /// for why this figure and not the working set or the private bytes).
 #[cfg(windows)]
 #[must_use]
 pub fn process_memory() -> Option<u64> {
-    crate::os::windows::win32::private_working_set()
+    crate::os::windows::win32::memory::private_working_set()
 }
 
 /// The memory the process holds right now, in bytes, for the diagnostics

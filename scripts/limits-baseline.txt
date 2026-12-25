@@ -1,12 +1,11 @@
 # lines over-long-lines file: what was over the limits when they came. Written by check-limits.ps1 -Tighten.
-1588 0 apps/parties-desktop/src/driven.rs
+1550 0 apps/parties-desktop/src/driven.rs
 836 0 apps/parties-desktop/src/facts.rs
 1318 0 apps/parties-desktop/src/hotkeys.rs
 855 0 apps/parties-desktop/src/instance.rs
-1365 0 apps/parties-desktop/src/os/windows/win32.rs
+1286 0 apps/parties-desktop/src/os/windows/win32.rs
 755 0 apps/parties-desktop/src/os/windows/win32/webauthn.rs
-884 0 apps/parties-desktop/src/services.rs
-1358 0 apps/parties-desktop/src/shell.rs
+1354 0 apps/parties-desktop/src/shell.rs
 863 0 apps/parties-desktop/tests/wiring.rs
 700 1 apps/parties-e2e/src/audit.rs
 1337 0 apps/parties-e2e/src/client.rs
@@ -114,7 +113,7 @@
 700 0 crates/parties-encdec/tests/selection.rs
 701 0 crates/parties-encdec/tests/software_av1.rs
 621 0 crates/parties-encdec/tests/software_h264.rs
-946 0 crates/parties-fuzz/tests/corpus.rs
+937 0 crates/parties-fuzz/tests/corpus.rs
 654 0 crates/parties-identity/src/join.rs
 881 0 crates/parties-identity/src/join/code.rs
 944 0 crates/parties-identity/tests/join_code.rs
@@ -208,11 +207,11 @@
 1042 0 crates/parties-ui/src/components/stream_view.rs
 1316 0 crates/parties-ui/src/fixtures/core.rs
 856 0 crates/parties-ui/src/fixtures/core/admin.rs
-1350 0 crates/parties-ui/src/fixtures/mod.rs
-3948 0 crates/parties-ui/src/live/driver.rs
-659 0 crates/parties-ui/src/live/effect.rs
+1194 0 crates/parties-ui/src/fixtures/mod.rs
+3946 0 crates/parties-ui/src/live/driver.rs
+631 0 crates/parties-ui/src/live/effect.rs
 711 0 crates/parties-ui/src/live/lists.rs
-1213 0 crates/parties-ui/src/live/mod.rs
+1105 0 crates/parties-ui/src/live/mod.rs
 920 0 crates/parties-ui/src/live/project/admin.rs
 1059 0 crates/parties-ui/src/live/project/diagnostics_tests.rs
 1456 0 crates/parties-ui/src/live/project/diagnostics.rs
@@ -225,7 +224,7 @@
 832 0 crates/parties-ui/src/live/route/devices_tests.rs
 887 0 crates/parties-ui/src/live/route/key_tests.rs
 638 0 crates/parties-ui/src/live/route/lookup_tests.rs
-1914 0 crates/parties-ui/src/live/route/mod.rs
+1905 0 crates/parties-ui/src/live/route/mod.rs
 830 0 crates/parties-ui/src/live/route/settle.rs
 4578 0 crates/parties-ui/src/live/route/tests.rs
 3228 0 crates/parties-ui/src/live/route/video_tests.rs

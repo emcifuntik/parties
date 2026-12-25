@@ -289,6 +289,14 @@ bench = false
 required-features = ["client"]
 
 [[bin]]
+name = "message_links"
+path = "fuzz_targets/message_links.rs"
+test = false
+doc = false
+bench = false
+required-features = ["client"]
+
+[[bin]]
 name = "chat_search"
 path = "fuzz_targets/chat_search.rs"
 test = false
