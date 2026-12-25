@@ -395,11 +395,10 @@ fn the_members_page_lists_everyone_with_the_menu_of_the_frame() {
 #[test]
 fn the_filters_and_the_search_narrow_the_members() {
     let mut shell = Harness::party_settings(PartySettingsPage::Members);
-    // The first press while the menu is open closes it and nothing more.
+    // The press that closes the menu of a member chooses the filter too.
+    assert!(members(&shell).menu.is_some());
     shell.click("members-filter-offline");
     assert_eq!(members(&shell).menu, None);
-    assert!(!shell.has_class("members-filter-offline", "current"));
-    shell.click("members-filter-offline");
     assert!(shell.has_class("members-filter-offline", "current"));
     for (user, listed) in [(1, false), (7, false), (8, true), (9, true), (10, true)] {
         assert_eq!(shell.exists(&format!("member-row-{user}")), listed);

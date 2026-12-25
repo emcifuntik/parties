@@ -2209,7 +2209,8 @@ panel under themselves: the pinned messages, or a search field with what
 it found (Enter searches; the core asks the server, whose search is whole
 words). A press on a message of either list closes it and lights the
 message in the chat; scrolling to a message that is out of view is not
-built. The panel is part of the chat and not a popup, for the pictures in
+built. The pointer is an I-beam over all of a text field from which a press
+puts the caret into it (`theme::typography::text_input`, `text_area`). The panel is part of the chat and not a popup, for the pictures in
 its rows. Not built yet in the chat: dropping files onto the window, and a
 list that draws only the rows in view.
 
@@ -2473,15 +2474,28 @@ has four parts, three of them pure:
   so that the engine keeps them, up to the eight chats it keeps open. The rows of the panel are projected whole from the
   engine's window of the chat, which is bounded; the row-level changes of
   the engine are not used for it, because the panel is not virtualised.
-- **Read is "on show".** The window is not told how far the list of
-  messages is scrolled, and the panel follows the newest message. So a chat
-  is read up to its newest message while the window is on it, somebody
-  looks at the window (the shell says so) and the engine's window of the
-  chat reaches the newest message. The "new messages" rule lies under the
-  message the user had read when the chat came into view, until they write
-  or leave. A window of a chat that was paged far back, or moved to an old
-  message, returns to the newest messages when the user sends or presses
-  the channel again.
+- **Where the list of messages is** (`components::chat_scroll`). It
+  follows the newest message only while the end of the chat is in view, or
+  at most 24 px under the edge: when one comes, when a row grows, when the
+  composer grows and when somebody types. Further up it moves nothing the
+  user reads: after every layout it looks where the first message in view
+  went and scrolls by as much in the same frame, whether older messages
+  came in above, rows left at the top of the engine's window, or a message
+  was edited or deleted. A message sent from this window and a press on the
+  channel that is on show go to the end from anywhere (`ChatEnd::returns`),
+  and a chat opens there.
+- **Read is "the end is on show".** A chat is read up to its newest message
+  while the window is on it, somebody looks at the window (the shell says
+  so), the engine's window of the chat reaches the newest message, and the
+  end of the list is in view. The panel says when the end comes into view
+  and when it leaves it (`Command::ChatEndInView`), and never else. What
+  comes while the user reads further up is not read: the channel keeps its
+  marker and the number of its mentions until the end is in view. The "new
+  messages" rule lies under the message the user had read when the chat
+  came into view, until they write or leave; when something comes that they
+  do not see, it goes under the last message they read. A window of a chat
+  that was paged far back, or moved to an old message, returns to the newest
+  messages when the user sends or presses the channel again.
 - **What was not delivered** is a row, and its reason is a notice once,
   when the row fails. A message the engine did not take at all (slow mode,
   a text that is too long) goes back to the composer.
@@ -3332,9 +3346,29 @@ has four parts, three of them pure:
   keyboard is its own: its first field has the caret; without a field the
   first Tab, or the key that opened the dialog, goes to the control it
   starts with (section 6.7).
-  A press on a second list while one is open opens the second in the same
-  press, and a press on a button of the title bar is taken whatever is
-  open: the close button ends the client with one press.
+- **A press beside a menu** closes it and does what it is on, with either
+  button and wherever it lands, the title bar included: Settings opens, a
+  field takes the caret, a second list opens. One rule at the root of the
+  window and one at the title bar do it (`view_model::menus`), and no menu
+  puts anything over the window to catch the press. A press on what the menu
+  belongs to only closes it, a press of the right button on a message moves
+  the menu there, and a press inside the menu or the card stays inside. A
+  dialog over a scrim stays modal: a press beside it does not reach what is
+  under the scrim, and leaves the dialog, or with a menu open only the menu,
+  as Escape does. The picker of emoji, a list of a field, the card of a member
+  and the lists of the chat's header (pins, search) are menus here.
+- **Back and forward** (`model::history`). The window remembers up to 50
+  places the user was on: Home, a page of Settings, and in a party its chat
+  with the channel, the voice room, the stream that is watched, or a page of
+  its settings. The same place twice is one, and a new place drops what
+  Forward would lead to. `GoBack` and `GoForward` turn the window with the
+  commands a press would use. Back first closes what lies over the place, by
+  the rule of Escape, one layer at a time; Forward does nothing under a
+  layer. A place that is gone (a party that was left or is not connected, a
+  deleted channel, a room the user is no longer in, a stream that ended) is
+  passed. Neither ever joins or leaves a room, connects, leaves a party or
+  shares, and there is none before the first run is done. lurq's router is
+  not used: it changes the view by itself, and here only a command does.
 - **A watched stream** is left without leaving the room: the first
   control of its bar (an arrow back) and Escape go back to the tiles;
   on the whole screen the first Escape goes back into the window and the
@@ -3731,6 +3765,7 @@ stop without a name.
 | Anywhere | Tab, Shift+Tab | To the next or the previous control, in the order the window is read. A list, a menu, the tabs of a page and a set of choices are one stop |
 | | Enter, Space | Press the control |
 | | Escape | Closes the topmost thing that is open, one at a time, and gives the keyboard back to what opened it |
+| | Alt+Left, Alt+Right (Cmd+[, Cmd+]) | Back to the place before, and forward again. So do the two side buttons of a mouse |
 | | Menu key, Shift+F10 | The menu of a voice room, a text channel, a message or a picture; the card of a member |
 | A list, tabs, choices | Arrows | To the next or the previous |
 | | Home, End, Page Up, Page Down | To the ends, or a page on |
@@ -3766,7 +3801,10 @@ itself, so the window hears the same key as well. The root of the window
 drops a key that belongs to a shortcut in force, before any control sees
 it, unless a text field has the keyboard. Push to talk and push to mute are
 in force in a room and in their own mode only. Somebody who talks with
-Space presses buttons with Enter during a call.
+Space presses buttons with Enter during a call. A side button of the mouse
+that is a shortcut does not lead back: any chord with it, push to talk or
+push to mute while it is the chosen mode, whether in a room or not, and
+every button while a shortcut is being chosen. The keys lead back always.
 
 **Names.** A control that shows no text is called by a message of
 `l10n/en/ui/controls.ftl`, which its tooltip shows after a rest of the

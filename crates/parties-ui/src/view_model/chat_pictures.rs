@@ -139,7 +139,7 @@ impl ChatPictures {
             .filter(|_| self.menu_open.get_untracked());
     }
 
-    fn viewer_open_untracked(&self) -> bool {
+    pub(super) fn viewer_open_untracked(&self) -> bool {
         self.viewer.with_untracked(Option::is_some)
     }
 
@@ -195,15 +195,6 @@ impl ShellModel {
     /// [`Self::stream_menu_signal`].
     pub fn picture_menu_signal(&self) -> Signal<bool> {
         self.inner.chat_pictures.menu_signal().clone()
-    }
-
-    /// Closes the menu of a picture for a press on the picture it hangs
-    /// from. Whether it was open.
-    pub(crate) fn close_picture_menu(&self) -> bool {
-        let open = self.inner.chat_pictures.menu_signal();
-        let was_open = open.get_untracked();
-        set_if_changed(open, false);
-        was_open
     }
 
     /// Notes where in the window the menu of a picture was asked for.

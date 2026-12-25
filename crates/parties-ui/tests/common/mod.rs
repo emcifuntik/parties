@@ -209,6 +209,17 @@ impl Harness {
         self.press(id, 0.5, MouseButton::Left);
     }
 
+    /// A left click on nothing: the gap between the left panel of a party
+    /// and the middle one.
+    pub fn click_between_panels(&mut self) {
+        let (x, y, width, height) = self.bounds("left-panel");
+        let (x, y) = (x + width + 2.0, y + height - 20.0);
+        self.tree.mouse_move(x, y);
+        self.tree.mouse_down(x, y, MouseButton::Left);
+        self.tree.mouse_up(x, y, MouseButton::Left);
+        self.pass();
+    }
+
     /// The same with the right button.
     pub fn right_click(&mut self, id: &str) {
         self.press(id, 0.5, MouseButton::Right);

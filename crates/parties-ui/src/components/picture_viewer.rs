@@ -211,7 +211,7 @@ impl Component for ViewerLayer {
 /// bar, which keeps its presses, and one under it, a press on which
 /// closes.
 fn scrims(tokens: &Tokens, model: &ShellModel) -> [Rect; 2] {
-    let beside = model.clone();
+    let (beside, scrim) = (model.clone(), model.clone());
     [
         Rect::new(FILL, TITLE_BAR_HEIGHT)
             .id("viewer-title-scrim")
@@ -222,7 +222,14 @@ fn scrims(tokens: &Tokens, model: &ShellModel) -> [Rect; 2] {
             .id("viewer-scrim")
             .absolute(0.0, TITLE_BAR_HEIGHT, FILL, FILL)
             .background(tokens.viewer_scrim)
-            .on_click(move |event: MouseEvent| closes(&beside, &event)),
+            .on_mouse_down(move |_: MouseEvent| scrim.press_on_scrim())
+            .on_click(move |event: MouseEvent| {
+                if beside.scrim_leaves() {
+                    closes(&beside, &event);
+                } else {
+                    event.stop_propagation();
+                }
+            }),
     ]
 }
 
@@ -358,7 +365,6 @@ impl ViewerLayer {
         viewer: &PictureViewer,
         (full, place, density): (Option<FullPixels>, Place, f32),
     ) -> Stack {
-        let pressed = model.clone();
         let (width, height) = (place.width, place.height);
         let frame = Stack::new()
             .id("viewer-picture")
@@ -374,10 +380,7 @@ impl ViewerLayer {
             .ref_element(self.spots.picture.clone())
             .focusable(true)
             .tab_index(-1)
-            .on_click(move |event: MouseEvent| {
-                event.stop_propagation();
-                pressed.close_picture_menu();
-            })
+            .on_click(|event: MouseEvent| event.stop_propagation())
             .has_menu(model, Command::OpenPictureMenu(viewer.attachment));
         if let Some(full) = full {
             let nearest = full.at_least(width * density, height * density).clone();

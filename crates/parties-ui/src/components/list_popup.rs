@@ -10,7 +10,7 @@
 
 use lurq::{
     app::{component::Component, ctx::Ctx, events::MouseEvent},
-    components::{Button, Column, Placement, Popup, ScrollVertical, Spacer, Stack},
+    components::{Button, Column, Placement, ScrollVertical, Spacer, Stack},
     layout::{Alignment, layout_kind::Justify},
     node::Element,
 };
@@ -45,18 +45,10 @@ const MARK: f32 = 14.0;
 /// field the list hangs from is not one outside: it comes here. The list
 /// is closed the way the toolkit closes it, through the signal it
 /// follows, and the owner of the state learns of it the same way.
-///
-/// A press on this field while another list or a menu is open closes
-/// that one and opens this list, in the one press. The toolkit does that
-/// for what it knows to open a popup: something a press belongs to, with
-/// a popup declared for it. So the field declares its list while it is
-/// closed
-/// ([`ShellModel::closed_list_signal`]); [`ListLayer`] declares the open
-/// one.
 pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Button) -> Button {
     let model_of_press = model.clone();
     let anchor = model.list_anchor(field);
-    row.ref_element(anchor.clone())
+    row.ref_element(anchor)
         .role(Role::Field)
         .on_click(move |event: MouseEvent| {
             let model = &model_of_press;
@@ -67,7 +59,6 @@ pub(crate) fn opens_list(model: &ShellModel, field: ListField, row: Button) -> B
                 model.dispatch(Command::OpenList(field));
             }
         })
-        .child(Popup::new(anchor, Stack::new()).open_signal(model.closed_list_signal()))
 }
 
 /// The open list, under its field and at least as wide. The shell mounts

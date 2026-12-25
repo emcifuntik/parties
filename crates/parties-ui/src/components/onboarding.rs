@@ -744,8 +744,7 @@ fn phrase_entry(tokens: &Tokens, model: &ShellModel, restore: &RestoreIdentity) 
                     .called(RestoreMethod::Phrase.label())
                     .caret_color(TRANSPARENT)
                     .selection_color(TRANSPARENT)
-                    .absolute(0.0, 0.0, FILL, WORDS_HEIGHT)
-                    .cursor(CursorIcon::Text),
+                    .absolute(0.0, 0.0, FILL, WORDS_HEIGHT),
                     move || submit.dispatch(Command::RestoreIdentity),
                 )),
         )

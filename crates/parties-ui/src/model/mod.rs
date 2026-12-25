@@ -7,10 +7,13 @@
 mod account;
 mod camera;
 mod chat;
+mod chat_drawer;
+mod chat_end;
 mod cover;
 mod diagnostics;
 pub mod emoji;
 mod file_kind;
+mod history;
 mod home;
 mod hotkeys;
 mod inset;
@@ -42,10 +45,12 @@ pub use self::{
     account::{KeyEntry, KeyKind, Keys, PartyName, Profile},
     camera::{CameraChoice, CameraMenu},
     chat::{
-        Attachment, Chat, ChatDrawer, ChatItem, ChatSearch, Delivery, MentionPicker, MentionQuery,
-        MentionRow, MentionTarget, Message, MessageSummary, Reaction, ReplyDraft, ReplyReference,
-        SystemLine, SystemPart, Transfer, Upload, mention_order, name_matches,
+        Attachment, Chat, ChatItem, Delivery, MentionPicker, MentionQuery, MentionRow,
+        MentionTarget, Message, Reaction, ReplyDraft, ReplyReference, SystemLine, SystemPart,
+        Transfer, Upload, mention_order, name_matches,
     },
+    chat_drawer::{ChatDrawer, ChatSearch, MessageSummary},
+    chat_end::ChatEnd,
     cover::{PicturePart, cover},
     diagnostics::{
         Diagnostics, FreezeKind, FreezeLine, GRAPH_FULL, GRAPH_SAMPLES, Graph, Health, Overlay,
@@ -53,6 +58,7 @@ pub use self::{
     },
     emoji::{EmojiChoice, EmojiGroup, EmojiPicker, EmojiTarget},
     file_kind::FileKind,
+    history::{Direction, History, MAX_PLACES, PartyPlace, Place},
     home::{
         Home, IdentityCard, JoinDialog, JoinHolds, JoinServer, KeyStorage, PartyCard, PartyLink,
         RoomPreview, TrustDialog, TrustKind,

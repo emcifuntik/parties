@@ -132,10 +132,9 @@ use std::time::{Duration, Instant};
 
 use parties_core::{
     CameraPreviewState, Change, ChatError, Connect, ConnectError, DeviceChoice, DeviceId,
-    EncoderSurvey, Engine, MessageKey, NamedKey, NewMessage, PictureHash, PictureLookup,
-    PlatformServices, QueryFailure, RequestError, SearchQuery, SessionHandle, SessionId,
-    SessionState, ShareKind as VideoKind, TransferId, TrustPrompt, Update, VideoDiagnostics,
-    VideoError, VideoFrames,
+    EncoderSurvey, Engine, MessageKey, NewMessage, PictureHash, PictureLookup, PlatformServices,
+    RequestError, SearchQuery, SessionHandle, SessionId, SessionState, ShareKind as VideoKind,
+    TransferId, TrustPrompt, Update, VideoDiagnostics, VideoError, VideoFrames,
 };
 use parties_identity::key_link::LinkStatement;
 use parties_identity::{PhraseV2, passkey};
@@ -151,8 +150,8 @@ use super::authenticator::{
 };
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
-    Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Looked,
-    Lookup, Outcome, Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey,
+    Answer, Ask, ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyFailure, Lookup,
+    Outcome, Page, PageKind, PartyRequest, Rows, ShownStream, StreamKey,
 };
 use super::limits::{
     AUDIT_PAGE, BAN_PAGE, CODE_PAGE, DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE,
@@ -165,10 +164,10 @@ use super::project::{NoteBasis, note_basis, project};
 use super::route::{
     DiagnosticsWish, StreamWish, audio_changed, camera_preview_changed, camera_wish,
     capture_upkeep, chat_changed, chat_upkeep, devices_upkeep, diagnostics_in_view, full_news,
-    full_screen, join_upkeep, kept_in_view, meter_effect, route, sessions_changed, settle,
-    shown_streams, slider_settings, stats_in_view, stream_upkeep, stream_wish, updates_told,
-    updates_upkeep, wanted_chat, wanted_full, wanted_lookup, wanted_previews, wanted_stills,
-    watch_effect, watch_steps, write_through,
+    full_screen, join_upkeep, kept_in_view, meter_effect, note_place, route, sessions_changed,
+    settle, shown_streams, slider_settings, stats_in_view, stream_upkeep, stream_wish,
+    updates_told, updates_upkeep, wanted_chat, wanted_full, wanted_lookup, wanted_previews,
+    wanted_stills, watch_effect, watch_steps, write_through,
 };
 use super::source::{
     AudioData, ClientData, Pictures, SessionKey, SessionRead, SessionSource, Sources, Still,
@@ -188,6 +187,7 @@ use lurq::images::ImageData;
 
 mod attach;
 mod full_picture;
+mod lookup;
 mod pictures;
 mod previews;
 mod run;
@@ -196,6 +196,7 @@ mod thumbnails;
 mod updates;
 
 pub(super) use self::full_picture::keep_viewer;
+pub(super) use self::lookup::keep_lookup;
 pub(super) use self::pictures::{keep_camera_preview, keep_pictures};
 use self::previews::PreviewBook;
 pub(super) use self::previews::keep_previews;
@@ -1071,6 +1072,7 @@ impl Shared {
         } else {
             self.speak(core);
             let state = project(&core.sources, &core.view, now_ms);
+            note_place(&mut core.view, &core.sources, &state);
             // Where the turn left a signal of the toolkit as `base` had it,
             // the signal is not written and may hold something newer: the
             // next turn sees that it differs from this and takes it.
@@ -3428,109 +3430,6 @@ pub(super) async fn keep_chat(shared: Arc<Shared>, model: ShellModel) {
                     session.typing(chat.channel).await;
                 }
             }
-        }
-    }
-}
-
-/// What the line of the join dialog says about `lookup`, as the outcome a
-/// turn takes.
-fn looked(lookup: &Lookup, found: Looked) -> Input {
-    Input::Outcome(Outcome::Looked {
-        address: lookup.text.clone(),
-        found,
-    })
-}
-
-/// Asks the engine how the party is that the join dialog names, and no
-/// other: always the latest wish, and only once the address field has
-/// been left alone for [`LOOKUP_STILL`].
-///
-/// The field is the toolkit's and changes without a command. Whoever
-/// writes it wakes this task ([`Shared::address_typed`]); the task waits
-/// for the field to be still, lets one turn take its text, and then asks
-/// about what that turn wants. A query that is under way when the field
-/// is written again, when the wish changes or when the dialog closes is
-/// dropped where it stands: its socket closes, and nothing it would have
-/// brought is shown.
-pub(super) async fn keep_lookup(shared: Arc<Shared>, model: ShellModel) {
-    let Some(engine) = shared.engine() else {
-        return;
-    };
-    // The queries of this window's join dialog: the engine holds them to
-    // its budget, whatever is typed.
-    let mut lookups = engine.queries().lookups();
-    drop(engine);
-    let mut wanted = shared.lookup_wanted.subscribe();
-    let mut stopped = shared.stopped();
-    // The wish that was last asked about, answered or not.
-    let mut asked: Option<Lookup> = None;
-    loop {
-        if *stopped.borrow() {
-            break;
-        }
-        // What a new text in the field holds is read from it at once: a
-        // turn, and no query.
-        if shared.link_arrived.swap(false, Ordering::AcqRel) {
-            shared.background(&model, Input::Refresh);
-        }
-        // Nothing is asked about a field that is being typed into.
-        if let Some(wait) = shared.address_unsettled() {
-            tokio::select! {
-                _ = stopped.changed() => break,
-                () = shared.address_changed.notified() => {}
-                () = tokio::time::sleep(wait) => {}
-            }
-            continue;
-        }
-        // The field is still: a turn takes its text and says which party
-        // it names.
-        if shared.address_dirty.swap(false, Ordering::AcqRel) {
-            shared.background(&model, Input::Refresh);
-        }
-        let wish = wanted.borrow_and_update().clone();
-        if wish != asked {
-            asked.clone_from(&wish);
-            if let Some(lookup) = wish {
-                shared.background(&model, looked(&lookup, Looked::Looking));
-                let answer = tokio::select! {
-                    _ = stopped.changed() => break,
-                    // Another wish: this one was not asked to its end, and
-                    // is not remembered as asked.
-                    _ = wanted.changed() => {
-                        asked = None;
-                        continue;
-                    }
-                    () = shared.address_changed.notified() => {
-                        // The text is being changed: what the field holds
-                        // once it is still is asked about anew, also when
-                        // it is this text again.
-                        asked = None;
-                        continue;
-                    }
-                    answer = lookups.ask(
-                        lookup.address.clone(),
-                        Some(NamedKey::Hash(lookup.key_hash)),
-                    ) => answer,
-                };
-                // An answer of another key says nothing of the party; why
-                // nothing answered is not the user's concern here: the line
-                // says that nothing did, and they may still connect.
-                let found = match answer {
-                    Ok(answer) => Looked::Found(answer),
-                    Err(QueryFailure::WrongKey) => Looked::OtherKey,
-                    Err(_) => Looked::Nobody,
-                };
-                shared.background(&model, looked(&lookup, found));
-            }
-        }
-        tokio::select! {
-            _ = stopped.changed() => break,
-            changed = wanted.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-            }
-            () = shared.address_changed.notified() => {}
         }
     }
 }

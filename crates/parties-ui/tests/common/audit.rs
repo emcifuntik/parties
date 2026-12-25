@@ -20,7 +20,7 @@ const TOLERANCE: f32 = 1.0;
 const TEXT_VERTICAL_TOLERANCE: f32 = 2.7;
 
 /// What dims or tints the window and is larger than it by design.
-const BACKDROPS: [&str; 3] = ["backdrop", "dialog-scrim", "profile-card-outside"];
+const BACKDROPS: [&str; 2] = ["backdrop", "dialog-scrim"];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rect {

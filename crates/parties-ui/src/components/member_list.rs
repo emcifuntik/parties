@@ -17,7 +17,6 @@ use super::{
     tokens,
 };
 use crate::{
-    commands::Command,
     model::{Member, MemberGroup, Presence, name_matches},
     msg,
     theme::{
@@ -180,8 +179,7 @@ fn member_row(tokens: &Tokens, model: &ShellModel, member: &Member, open: bool) 
         .align_items(Alignment::Center)
         .rounded(RADIUS_CONTROL)
         .hover_fill(hover)
-        .on_click(model.command(Command::ToggleProfileCard(member.user)))
-        .opens_card(model, member.user, CardSide::MembersPanel)
+        .toggles_card(model, member.user, CardSide::MembersPanel)
         .child(avatar(tokens, &member.avatar, look))
         .child(
             Column::new()

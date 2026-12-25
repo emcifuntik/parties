@@ -1,21 +1,21 @@
 //! The chat panel: channel header, message list, composer.
 
-use std::sync::{Mutex, PoisonError};
-
 use lurq::{
-    app::{component::Component, ctx::Ctx},
+    app::{
+        component::Component,
+        ctx::Ctx,
+        events::{MouseButton, MouseEvent},
+    },
     components::{Button, Column, Placement, Rect, Row, Stack, Text},
     core::ElementRef,
-    layout::{
-        Alignment,
-        layout_kind::{ScrollState, ShrinkLimit},
-    },
+    layout::{Alignment, layout_kind::ShrinkLimit},
     node::{Element, border::Border, padding::Padding},
 };
 
 use super::{
     Arrivals,
     chat_drawer::{drawer_layer, lit, over},
+    chat_scroll::ChatScroll,
     composer::Composer,
     control::{Grouped, Named, hangs},
     emoji_picker::{self, EmojiPickerView},
@@ -45,10 +45,9 @@ const ACTION: f32 = 32.0;
 const TOPIC_LEAST: f32 = 160.0;
 
 pub(crate) struct ChatPanel {
-    scroll: ScrollState,
-    /// The channel and the number of rows the list last showed, to tell when
-    /// to jump to the newest message.
-    shown: Mutex<Option<(ChannelId, usize)>>,
+    model: ShellModel,
+    /// Where the list of messages is.
+    scroll: ChatScroll,
     /// The message the menu of a message hangs from.
     menu: ElementRef,
     /// The messages the channel was opened with: the ones that come
@@ -59,10 +58,10 @@ pub(crate) struct ChatPanel {
 impl Component for ChatPanel {
     type Props = ShellModel;
 
-    fn create(_ctx: &mut Ctx) -> Self {
+    fn create(ctx: &mut Ctx) -> Self {
         Self {
-            scroll: ScrollState::new(),
-            shown: Mutex::new(None),
+            model: ctx.props::<ShellModel>().clone(),
+            scroll: ChatScroll::new(ctx),
             menu: ElementRef::new(),
             arrivals: Arrivals::new(),
         }
@@ -74,15 +73,7 @@ impl Component for ChatPanel {
         let chat = model.chat();
         let emoji = model.emoji_target();
 
-        // A chat opens at its newest message and follows new ones. Editing
-        // a row (a reaction) keeps the place the user scrolled to.
-        let showing = Some((chat.channel, chat.items.len()));
-        let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        if *shown != showing {
-            *shown = showing;
-            self.scroll.scroll_to_bottom_pending();
-        }
-        drop(shown);
+        self.scroll.show(&chat);
 
         let mut column = Column::new()
             .id("chat")
@@ -174,6 +165,12 @@ impl Component for ChatPanel {
             layer,
         )
     }
+
+    fn after_layout(&self) {
+        if let Some(command) = self.scroll.settle() {
+            self.model.dispatch(command);
+        }
+    }
 }
 
 fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) -> Row {
@@ -236,6 +233,7 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                 .child(
                     header_list(
                         tokens,
+                        model,
                         action(Icon::Pin),
                         matches!(chat.drawer, Some(ChatDrawer::Pinned(_))),
                     )
@@ -246,6 +244,7 @@ fn header(tokens: &Tokens, model: &ShellModel, chat: &Chat, members_open: bool) 
                 .child(
                     header_list(
                         tokens,
+                        model,
                         action(Icon::Search),
                         matches!(chat.drawer, Some(ChatDrawer::Search(_))),
                     )
@@ -289,6 +288,12 @@ pub(crate) fn header_topic(tokens: &Tokens, id: &str, topic: &str) -> Row {
 }
 
 /// A header button that opens a list: lit while its list is open.
-fn header_list(tokens: &Tokens, button: Button, open: bool) -> Button {
+fn header_list(tokens: &Tokens, model: &ShellModel, button: Button, open: bool) -> Button {
+    let toggles = model.press_on_chat_drawer();
+    let button = button.on_mouse_down(move |event: MouseEvent| {
+        if event.button == MouseButton::Left {
+            toggles();
+        }
+    });
     if open { lit(tokens, button) } else { button }
 }

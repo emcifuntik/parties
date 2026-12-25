@@ -38,14 +38,14 @@ use std::sync::Arc;
 use lurq::{
     app::{
         component::Component,
-        ctx::Ctx,
+        ctx::{Ctx, OutsidePress},
         events::{KeyboardEvent, MouseButton, MouseEvent},
     },
     components::{Button, Column, Popup, Row, Slider, Stack, TextInput},
     core::{ElementRef, Signal},
     layout::Alignment,
     node::{
-        CursorIcon, Element, FocusGroup, FocusRows,
+        CursorIcon, Element, FocusGroup, FocusRows, HitTestBehavior,
         border::{Border, BorderPlacement},
         color::Color,
     },
@@ -338,6 +338,10 @@ pub(crate) fn entered_by_keys(
 /// opened it as it closes; opened by the mouse it is [`entered_by_keys`]. Tab
 /// does not leave it.
 ///
+/// A press beside it closes it and does what it is on as well: the rule,
+/// and the presses the toolkit does not close it for, are in
+/// `view_model::menus`.
+///
 /// `content` needs an id of its own: it is how the toolkit knows it again
 /// at the next render of what it hangs in. Without one it opens anew then.
 pub(crate) fn hangs(
@@ -347,10 +351,15 @@ pub(crate) fn hangs(
     open: Signal<bool>,
     content: Stack,
 ) -> Popup {
-    let shown = open.clone();
-    let content = entered_by_keys(ctx, move || shown.get_untracked(), content);
+    let (shown, inside) = (open.clone(), model.clone());
+    let content = entered_by_keys(ctx, move || shown.get_untracked(), content)
+        .on_mouse_down(move |event: MouseEvent| inside.note_side_button(&event));
     Popup::new(anchor, content)
+        // As it stands, a popup lets a press through its content, which
+        // then hears of none.
+        .hit_test(HitTestBehavior::Auto)
         .open_signal(open)
+        .outside_press(OutsidePress::PassThrough)
         .takes_focus(model.pressed_by_key())
         .tab_after_anchor(true)
         .traps_tab(true)
@@ -403,7 +412,8 @@ fn asks_for_menu(event: &KeyboardEvent) -> bool {
 /// What has a menu of its own under the right button.
 pub(crate) trait HasMenu: Sized {
     /// Sends `command`, which opens the menu, on a press of the right
-    /// button and on the menu key.
+    /// button and on the menu key. The press closes what is open first: a
+    /// menu goes from one place to another in the one press.
     fn has_menu(self, model: &ShellModel, command: Command) -> Self;
 }
 
@@ -418,6 +428,8 @@ macro_rules! has_menu {
                         event.stop_propagation();
                         press.pressed(&event);
                         press.let_go(&event);
+                        press.close_popups();
+                        press.close_chat_drawer();
                         press.menu_asked_at(Some((event.x, event.y)));
                         press.dispatch(command.clone());
                     }

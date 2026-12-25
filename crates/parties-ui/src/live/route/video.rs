@@ -963,7 +963,7 @@ pub fn camera_wish(view: &ViewState, sources: &Sources) -> Option<StreamKey> {
 
 /// What a kind of stream of the window is to the engine; `None` for
 /// music, which is no video.
-const fn video_kind(source: StreamSource) -> Option<VideoKind> {
+pub(super) const fn video_kind(source: StreamSource) -> Option<VideoKind> {
     match source {
         StreamSource::Screen => Some(VideoKind::Screen),
         StreamSource::Camera => Some(VideoKind::Camera),

@@ -7,7 +7,7 @@
 //! the card beside it, wholly inside the window.
 
 use lurq::{
-    app::events::{KeyboardEvent, MouseEvent},
+    app::events::{KeyboardEvent, MouseButton, MouseEvent},
     components::{Button, Column, Row},
     core::ElementRef,
 };
@@ -31,6 +31,10 @@ pub(crate) trait OpensCard: Sized {
     /// Opens the card of `user` on a press of the right button and on the
     /// menu key. The card stands beside this element, whatever opens it.
     fn opens_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
+
+    /// The same for the row of a member, whose click opens their card and
+    /// closes it again.
+    fn toggles_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self;
 }
 
 macro_rules! opens_card {
@@ -53,6 +57,17 @@ macro_rules! opens_card {
                         }
                     })
                     .has_menu(model, Command::ToggleProfileCard(user))
+            }
+
+            fn toggles_card(self, model: &ShellModel, user: UserId, side: CardSide) -> Self {
+                let pressed = model.clone();
+                self.on_click(model.command(Command::ToggleProfileCard(user)))
+                    .on_mouse_down(move |event: MouseEvent| {
+                        if event.button == MouseButton::Left {
+                            pressed.note_card_toggle(user);
+                        }
+                    })
+                    .opens_card(model, user, side)
             }
         }
     )*};
