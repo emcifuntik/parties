@@ -19,7 +19,7 @@ use super::{
     list_popup::opens_list,
     settings::{card, switch},
     settings_voice::{device_field, icon_text_button},
-    slider::slider,
+    slider::{percent_behind, slider},
     split,
     surface::FILL,
     updates_card::updates_card,
@@ -225,7 +225,7 @@ fn notifications(tokens: &Tokens, model: &ShellModel, app: &AppSettings) -> Stac
             )
             .flex(1.0),
         )
-        .child(volume);
+        .child(percent_behind(volume));
     described_settings_card(
         tokens,
         "settings-notifications",
