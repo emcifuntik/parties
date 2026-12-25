@@ -65,7 +65,7 @@ impl SessionState {
         }
         self.seq = event.seq;
         // A kind of event a later version added.
-        let Some(body) = event.body else {
+        let Some(body) = event.body.map(super::texts::of_event) else {
             return Ok(());
         };
         self.learn_from_event(&body, changes);

@@ -104,25 +104,23 @@ fn is_hangul(c: char) -> bool {
     (SBASE..(SBASE + SCOUNT)).contains(&c)
 }
 
+// Changed by Parties (see the root Cargo.toml): composed only what the Unicode
+// Standard composes, a leading consonant with one of the 21 vowels, and a
+// syllable without a final consonant with one of the 27 of them. The old vowels
+// after U+1175 counted as vowels too, and gave a surrogate as a `char` or a
+// wrong syllable; a syllable with a vowel after it was a subtraction below zero.
 fn compose_hangul(a: char, b: char) -> Option<char> {
     let a = a as u32;
     let b = b as u32;
-    if !(VBASE..(TBASE + TCOUNT)).contains(&b) {
-        return None;
-    }
-    if !(LBASE..(LBASE + LCOUNT)).contains(&a) && !(SBASE..(SBASE + SCOUNT)).contains(&a) {
-        return None;
-    }
-    if a >= SBASE {
-        if (a - SBASE) % TCOUNT == 0 {
-            Some(unsafe { from_u32_unchecked(a + (b - TBASE)) })
-        } else {
-            None
-        }
+    if (LBASE..LBASE + LCOUNT).contains(&a) && (VBASE..VBASE + VCOUNT).contains(&b) {
+        char::from_u32(SBASE + (a - LBASE) * NCOUNT + (b - VBASE) * TCOUNT)
+    } else if (SBASE..SBASE + SCOUNT).contains(&a)
+        && (a - SBASE) % TCOUNT == 0
+        && (TBASE + 1..TBASE + TCOUNT).contains(&b)
+    {
+        char::from_u32(a + (b - TBASE))
     } else {
-        let li = a - LBASE;
-        let vi = b - VBASE;
-        Some(unsafe { from_u32_unchecked(SBASE + li * NCOUNT + vi * TCOUNT) })
+        None
     }
 }
 

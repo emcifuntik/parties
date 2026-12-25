@@ -18,6 +18,7 @@ mod former;
 mod leaving;
 mod perms;
 mod table;
+pub(crate) mod texts;
 mod voice;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -218,10 +219,12 @@ impl SessionState {
     /// session and not to one connection stays: the revision, the party,
     /// the address, the voice intent, the names of former members.
     ///
-    /// A snapshot is taken as it is. A field the server left out reads as
+    /// A snapshot is taken as it is, but for a text that is longer than it
+    /// may be ([`texts`]). A field the server left out reads as
     /// empty, and of two rows with one id the later stays: nothing a
     /// server sends here is an error.
     pub(crate) fn install(&mut self, ready: Ready, accepted: &AuthOk) {
+        let ready = texts::of_snapshot(ready);
         self.connection = ConnectionState::Connected;
         self.removal = None;
         self.user_id = accepted.user_id;
