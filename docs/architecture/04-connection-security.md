@@ -354,6 +354,14 @@ string from the network is untrusted text, images are decoded with size and
 memory limits, downloads are never opened automatically, and a
 `parties://` link always leads to a confirmation dialog.
 
+A malicious server sends texts that break the rules of the table, a message may
+hold any character but NUL, and people paste what they like. So no text that is
+only drawn may do harm, whatever is in it. That rule has one home, the place
+where all of the client's texts become lines: the copy of cosmic-text the
+workspace builds ([08](08-client-design.md), "Texts that ended the client").
+No component checks a text before it shows it, and the server refuses no
+character for the sake of the client's drawing.
+
 ## 8. Resource limits
 
 Named bounds for every buffer and queue are listed in

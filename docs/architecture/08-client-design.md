@@ -2296,6 +2296,41 @@ that has the correction
 ([pull request 153](https://github.com/dfrg/swash/pull/153), open as of
 2026-12-24).
 
+#### Texts that ended the client
+
+lurq lays out every text with cosmic-text: plain and rich text, what is typed
+into a field, and what is only measured. In 0.19.0 two kinds of text ended the
+program there, and one message was enough to do it to everybody who opened the
+channel:
+
+- **A paragraph separator between two directions.** For the rules of the
+  directions a paragraph ends at U+2029, U+0085 and U+001C to U+001E as it does
+  at a line break. cosmic-text cuts plain text and the text of a field only at
+  `\r` and `\n`, and asserted that all the paragraphs of a line run the same way:
+  a Hebrew letter, U+2029 and "abc" are two that do not. Where they do, it and
+  lurq go through the whole line once for each of them: 64 KB of U+001E kept an
+  optimised build busy for 48 s (one run on one computer, 2026-12-25).
+- **A row all at the deepest level.** 125 embeddings before a few words put the
+  words at level 126, the last there is. When they wrapped, the order of a row
+  was worked out from the next odd level, which does not exist.
+
+The workspace builds a copy of cosmic-text 0.19.0 with neither
+(`vendor/cosmic-text`, selected in the root `Cargo.toml`; its changes are marked
+"Changed by Parties"). Where a line takes its text it puts a space in the place
+of each separator, one of as many bytes. So a line is one paragraph for
+everything that reads it, a separator is drawn as a space, and every place in
+the line is the place in the text. The text itself, in the model and in a field,
+is not touched: what is copied is what was sent. Rich text was cut at the
+separators and counted one byte for each, whatever it had, so a selection behind
+one was off; it is cut where plain text is.
+
+This is the one home of the rule because it cannot be passed by: lurq draws and
+measures nothing but such lines. `crates/parties-ui/tests/hostile_texts.rs`
+holds it to that, with separators wherever the chat shows a text, and with
+random texts made of what the rules of directions, graphemes and fonts treat in
+a way of its own. The copy goes with the first release of cosmic-text that
+passes those tests; the faults have not been reported to its authors yet.
+
 Pictures on the graphics card are drawn through `CardFrames`, pictures in
 memory through `StreamingImage` (section 6.4).
 
