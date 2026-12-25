@@ -19,6 +19,7 @@
        Without `enableOnBackInvokedCallback="false"` Android 16 ends the activity on Back and gives the window no key. -->
   <application
     android:label="Parties"
+    android:icon="@mipmap/ic_launcher"
     android:theme="@style/Parties"
     android:allowBackup="false"
     android:dataExtractionRules="@xml/data_extraction_rules"

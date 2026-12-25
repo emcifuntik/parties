@@ -7,7 +7,7 @@
   the Vulkan driver of the emulator ends the process on such a name (docs/spikes/003-lurq-on-android.md, finding 11).
   With x86_64 the assembly of the AV1 decoder needs nasm on the PATH.
 
-  After it, in host/: gradle :app:assembleDebug
+  After it, in host/: ./gradlew :app:assembleDebug
 .PARAMETER Target
   A phone, or the emulator on a computer with an Intel or AMD processor.
 .PARAMETER Lint
@@ -21,6 +21,12 @@ param(
   [switch]$Lint
 )
 $ErrorActionPreference = 'Stop'
+
+# Adds flags to those a variable has.
+function Add-Flags([string]$Variable, [string[]]$Flags, [string]$Between) {
+  $had = [Environment]::GetEnvironmentVariable($Variable)
+  Set-Item "env:$Variable" ((@($had) + $Flags | Where-Object { $_ }) -join $Between)
+}
 
 # minSdk in host/app/build.gradle.
 $ApiLevel = 29
@@ -52,9 +58,48 @@ if ($Lint) {
   exit $LASTEXITCODE
 }
 
-cargo build --locked --release --lib --target $Target --manifest-path $manifest
+$cargo = cargo metadata --locked --no-deps --format-version 1 --manifest-path $manifest | ConvertFrom-Json
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$built = (cargo metadata --locked --no-deps --format-version 1 --manifest-path $manifest | ConvertFrom-Json).target_directory
+$built = $cargo.target_directory
+
+# The library names the source file of every place that can fail, with the folders of the computer it was built on and
+# so with the name of its user. Those folders get short names. What lies in cargo's keeps its path below it, by which
+# a crash report tells the crate (crates/parties-crash/src/allowed.rs). Where two fit the last one counts, for both
+# compilers, and the build directory may lie in the repository.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$HOME/.cargo" }
+$names = @(
+  @((Join-Path $cargo.workspace_root '../..' -Resolve), ''),
+  @($cargoHome, '/cargo'),
+  @((rustc --print sysroot), '/rust'),
+  @($env:ANDROID_NDK_HOME, '/ndk'),
+  @($built, '/target')
+) | ForEach-Object {
+  # Nothing in the place of the repository, and no separator that would begin what is left.
+  $end = if ($_[1]) { '' } else { '/' }
+  '{0}{1}={2}' -f $_[0].Replace('\', '/').TrimEnd('/'), $end, $_[1]
+}
+# For C they stand in a file, and only its own path must be without a space: the crate `cmake` puts the flags into
+# CMake's without quotes, whatever `cc` was told.
+$forC = "$built/$Target/names-of-folders.txt".Replace('\', '/')
+if ($forC -match '\s') { throw "The build directory $built has a space in its path: name another one in CARGO_TARGET_DIR" }
+New-Item -ItemType Directory -Force "$built/$Target" | Out-Null
+$names | ForEach-Object { "`"-ffile-prefix-map=$_`"" } | Set-Content $forC
+
+# Not for the shell this was called from, where they would go into the next build of something else.
+$flags = 'CARGO_ENCODED_RUSTFLAGS', "CFLAGS_$name", "CXXFLAGS_$name"
+$before = $flags | ForEach-Object { , [Environment]::GetEnvironmentVariable($_) }
+try {
+  # The one variable that takes a path with a space in it. It hides RUSTFLAGS, which is therefore taken over.
+  $unit = [string][char]0x1f
+  if ($env:RUSTFLAGS -and -not $env:CARGO_ENCODED_RUSTFLAGS) { $env:CARGO_ENCODED_RUSTFLAGS = (-split $env:RUSTFLAGS) -join $unit }
+  Add-Flags $flags[0] ($names | ForEach-Object { "--remap-path-prefix=$_" }) $unit
+  $flags[1..2] | ForEach-Object { Add-Flags $_ "@$forC" ' ' }
+
+  cargo build --locked --release --lib --target $Target --manifest-path $manifest
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+} finally {
+  0..2 | ForEach-Object { Set-Item "env:$($flags[$_])" $before[$_] }
+}
 
 $packed = "$PSScriptRoot/host/app/src/main/jniLibs/$Abi"
 New-Item -ItemType Directory -Force $packed | Out-Null

@@ -6,6 +6,9 @@ Make the icons of the client from the mark of the title bar:
     apps/parties-release/res/AppIcon.icns    macOS, 16 to 1024 pixels
     apps/parties-ios/res/Assets.xcassets/AppIcon.appiconset/icon.png
                                              iOS, 1024 pixels
+    apps/parties-android/host/app/src/main/res/drawable/ic_launcher_mark.xml
+    apps/parties-android/host/app/src/main/res/values/ic_launcher.xml
+                                             Android, the mark and the colour behind it
     apps/parties-desktop/res/tray/*.rgba     the tray of Windows and the menu bar of macOS
 
 Requirements:
@@ -29,6 +32,7 @@ ROOT = HERE.parent.parent
 ICO = ROOT / "apps/parties-setup/res/parties.ico"
 ICNS = ROOT / "apps/parties-release/res/AppIcon.icns"
 IOS = ROOT / "apps/parties-ios/res/Assets.xcassets/AppIcon.appiconset/icon.png"
+ANDROID = ROOT / "apps/parties-android/host/app/src/main/res"
 TRAY = ROOT / "apps/parties-desktop/res/tray"
 
 # `Tokens::accent` and `Tokens::on_accent` of the light Night.
@@ -72,6 +76,12 @@ MAC_MARGIN = 100 / 1024
 # filled to the edges and has no opacity.
 IOS_SIDE = 1024
 
+# Android draws the icon by itself, from paths: a picture of 108 dp, of which
+# a phone shows a shape of its own. A circle of 66 dp in the middle is inside
+# every such shape.
+ANDROID_SIDE = 108
+ANDROID_SAFE = 66
+
 # An icon in the tray of Windows at 100, 125, 150, 175, 200, 225, 250 and 300 %.
 TRAY_SIDES = (16, 20, 24, 28, 32, 36, 40, 48)
 
@@ -84,9 +94,11 @@ TRAY_DRAWINGS = {20: "mark-20.svg", 24: "mark-24.svg"}
 MENU_BAR_SIDE = 36
 MENU_BAR_MARK = 32 / 36
 
-# The mark in its drawing: the longer side, and the middle.
+# The mark in its drawing: the longer side, the middle, and how far from the
+# middle its farthest point is, which is on the round corner below on the left.
 MARK_SIDE = 218
 MARK_MIDDLE = (141, 116)
+MARK_REACH = 147
 
 
 def drawing(name):
@@ -216,6 +228,45 @@ def ios():
     return png(rendered(IOS_SIDE, square + mark).convert("RGB"))
 
 
+def android_mark():
+    """The mark for Android, reaching the edge of the safe circle.
+
+    A launcher paints it in a colour of its own where the user asks for that,
+    and looks at nothing but its shape then.
+    """
+    scale = ANDROID_SAFE / 2 / MARK_REACH
+    x, y = (ANDROID_SIDE / 2 - scale * middle for middle in MARK_MIDDLE)
+    paths = "".join(
+        f'    <path android:fillColor="{ON_ACCENT}" android:pathData="{data}"/>\n'
+        for data in re.findall(r'<path d="([^"]*)"', drawing("mark.svg"))
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<!-- Made by packaging/icons/make.py from packaging/icons/mark.svg. -->\n"
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        f'  android:width="{ANDROID_SIDE}dp"\n'
+        f'  android:height="{ANDROID_SIDE}dp"\n'
+        f'  android:viewportWidth="{ANDROID_SIDE}"\n'
+        f'  android:viewportHeight="{ANDROID_SIDE}">\n'
+        "  <group\n"
+        f'    android:scaleX="{scale:.5f}"\n'
+        f'    android:scaleY="{scale:.5f}"\n'
+        f'    android:translateX="{x:.3f}"\n'
+        f'    android:translateY="{y:.3f}">\n'
+        f"{paths}"
+        "  </group>\n"
+        "</vector>\n"
+    )
+
+
+def android_colour():
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<!-- Made by packaging/icons/make.py. -->\n"
+        f'<resources>\n  <color name="ic_launcher_background">{ACCENT}</color>\n</resources>\n'
+    )
+
+
 def tray():
     """The pictures of the tray as rows of RGBA, which need no decoder."""
     pictures = {str(side): picture(side, own=TRAY_DRAWINGS.get(side)) for side in TRAY_SIDES}
@@ -230,6 +281,8 @@ if __name__ == "__main__":
     ICO.write_bytes(ico())
     ICNS.write_bytes(icns())
     IOS.write_bytes(ios())
+    for name, text in (("drawable/ic_launcher_mark", android_mark()), ("values/ic_launcher", android_colour())):
+        (ANDROID / f"{name}.xml").write_text(text, encoding="utf-8", newline="\n")
     TRAY.mkdir(parents=True, exist_ok=True)
     for name, image in tray().items():
         (TRAY / f"{name}.rgba").write_bytes(image.tobytes())

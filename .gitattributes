@@ -17,3 +17,7 @@ crates/parties-ui/fonts/*.txt text eol=lf
 # The network of the noise suppression, and its licence texts, one of which is read into the notices
 crates/parties-audio/model/**/*.onnx binary
 crates/parties-audio/model/**/LICENSE-* text eol=lf
+# Run on a Mac and on Linux, and on Windows
+apps/parties-android/host/gradlew     text eol=lf
+apps/parties-android/host/gradlew.bat text eol=crlf
+apps/parties-android/host/gradle/wrapper/gradle-wrapper.jar binary

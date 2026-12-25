@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon in the parts Android puts together: the shape is the phone's. Of the mark for a themed icon only the shape
+     counts, so it is the same one. What it names is made by packaging/icons/make.py. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@color/ic_launcher_background"/>
+  <foreground android:drawable="@drawable/ic_launcher_mark"/>
+  <monochrome android:drawable="@drawable/ic_launcher_mark"/>
+</adaptive-icon>

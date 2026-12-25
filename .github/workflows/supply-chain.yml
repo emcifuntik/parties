@@ -11,6 +11,7 @@ on:
     paths:
       - "**/Cargo.toml"
       - "Cargo.lock"
+      - "apps/parties-android/Cargo.lock"
       - "rust-toolchain.toml"
       - "deny.toml"
       - ".github/workflows/supply-chain.yml"
@@ -19,6 +20,7 @@ on:
     paths:
       - "**/Cargo.toml"
       - "Cargo.lock"
+      - "apps/parties-android/Cargo.lock"
       - "rust-toolchain.toml"
       - "deny.toml"
       - ".github/workflows/supply-chain.yml"
@@ -48,8 +50,15 @@ jobs:
         if: steps.tool.outputs.cache-hit != 'true'
         run: cargo install cargo-deny --version 0.22.3 --locked
       - name: Check
+        id: check
         shell: bash
         run: cargo deny --locked check 2>&1 | tee "$RUNNER_TEMP/deny.log"
+      # A workspace of its own, with a lock file of its own, held to the same
+      # deny.toml.
+      - name: Check of the client for Android
+        if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
+        shell: bash
+        run: cargo deny --locked --manifest-path apps/parties-android/Cargo.toml check 2>&1 | tee -a "$RUNNER_TEMP/deny.log"
       - name: What it found
         if: failure()
         run: python3 .github/scripts/annotate.py cargo-deny "$RUNNER_TEMP/deny.log"

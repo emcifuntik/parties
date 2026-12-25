@@ -8,8 +8,17 @@ android {
     // The API level ../../build.ps1 builds the library for.
     minSdk 29
     targetSdk 36
-    versionCode 1
+    // Both are written by .github/scripts/set_version.py, which has the rule of the number. It writes 0 for a
+    // version that has none, and the Android plugin packs nothing then: it asks for 1 at least.
+    versionCode 9000
     versionName '0.0.0'
+  }
+  buildTypes {
+    release {
+      minifyEnabled true
+      shrinkResources true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    }
   }
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_17

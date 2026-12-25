@@ -18,6 +18,7 @@ document sets the bar for that.
 | Schema | Breaking-change check on the `.proto` files | A field number is reused or a type changes |
 | UI rules | `xtask check-ui` | A component sets font properties directly, or a string is not in a resource file |
 | iOS | Build check for device and simulator targets | Does not compile |
+| Android | The job `android` of `rust.yml`: clippy for a phone, the release build of the library and of the package, `apps/parties-android/check_apk.py` | A warning; it does not build; the library names a folder of the computer it was built on, a call that logs what is typed is left, or a name that native code looks up is gone. Its tests that need no phone have a job of their own on Windows, `android-tests`. Written 2026-12-25, **not run on GitHub yet** ([20](20-android-client.md), section 6) |
 | Docs | Link check on `docs/` | Broken link |
 
 CI runs the whole suite on every platform it can.
@@ -170,7 +171,7 @@ and runs in every test run from then on.
 |---|---|
 | Pinned toolchain and lockfile | `rust-toolchain.toml` and `Cargo.lock` are committed; updates are deliberate changes |
 | Licence allow-list | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode; MPL-2.0 case by case. Copyleft and proprietary licences need an explicit, recorded exception (see D-18) |
-| Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover; a schedule against the lockfile of the last release is still to be added when there is one. A crate in `vendor/` is, as far as we know, compared with no advisory: look at those by hand while the copy is here |
+| Advisories | `cargo deny` on every change of the dependencies and once a day (`deny.toml`, `.github/workflows/supply-chain.yml`). Written 2026-12-22 and **not run yet**. GitHub runs a daily job for the default branch only, so it begins with the cutover. The lock file of the Android client is checked too, by the same `deny.toml` (since 2026-12-25, not run yet); a schedule against the lockfile of the last release is still to be added when there is one. A crate in `vendor/` is, as far as we know, compared with no advisory: look at those by hand while the copy is here |
 | Dependency review | New direct dependencies are justified in the change that adds them; prefer widely used crates; avoid build scripts that download |
 | Build provenance | A release of the client and its server is built by a run that is started by hand on a named branch, and goes out after an approval (section 5.7). Still to do: actions are pinned by commit; artifacts carry checksums, a software bill of materials and provenance attestations |
 | Licence notices and bill of materials | Made from the crates that are linked, for every package and program: section 5.4. A crate without its licence text fails the tests of `parties-release` |
@@ -217,7 +218,7 @@ tag `v<version>`, one page, one approval.
 
    | Field | What to type |
    |---|---|
-   | Version | One that is higher than the last on that channel: `2.1.0`, or a test version, `2.1.0-beta.1`. No number above 65535: Windows takes none. Nothing is changed in the repository for it |
+   | Version | One that is higher than the last on that channel: `2.1.0`, or a test version, `2.1.0-beta.1`. No number above 65535: Windows takes none. Android has a number up to `20.99.99`, and for a test version that is `alpha`, `beta`, `rc` or the name of a feature, and behind a dot a count from 1 to 999, which only the first three may go without; another version is released for the other systems as always, and only its package for Android cannot be built ([20](20-android-client.md), section 6). Nothing is changed in the repository for it |
    | Channel | `beta` is filled in. `stable` has to be typed. Any other name is a feature |
    | Percent | Empty for everybody, or a number such as `10` |
 
@@ -267,7 +268,8 @@ everywhere (`crates/parties-update/src/made_for.rs`).
 
 1. Put the version into the workspace, on every machine that builds:
    `python .github/scripts/set_version.py 2.0.1`. It changes the `version` in `Cargo.toml` and the ones of
-   our crates in `Cargo.lock`, and is not committed.
+   our crates in `Cargo.lock`, the same two of the Android client, and the version and its number in the `build.gradle` of that
+   client. It is not committed.
 2. On the Windows build machine, which never sees the release key:
 
    ```powershell
@@ -530,7 +532,8 @@ of the title bar: `confetti` of Phosphor Icons (MIT, named in the notices of
 section 5.4) on the accent of the light Night. `packaging/icons/make.py`
 makes both files from the drawings next to it, and the pictures of the tray
 (`apps/parties-desktop/res/tray`). Up to 20 pixels it takes the simplified
-one; the tray has drawings of its own for 20 and 24 pixels.
+one; the tray has drawings of its own for 20 and 24 pixels. For Android it
+writes the path of the mark and the accent, of which the phone makes the icon.
 
 ### 5.6 The macOS client
 
@@ -629,8 +632,9 @@ When a job of the first three columns fails or is cancelled, everything to its r
 jobs" goes on from there.
 
 **The version** is in no commit. The repository says 0.0.0, and each job that builds puts the typed
-one into `Cargo.toml` and `Cargo.lock` after its checkout (`set_version.py`), which leaves
-everything else as the commit has it: `--locked` goes on to refuse a lock file that does not fit.
+one into `Cargo.toml` and `Cargo.lock` after its checkout (`set_version.py`), and into those and the
+`build.gradle` of the Android client, which no job of a release builds yet. Everything else stays
+as the commit has it: `--locked` goes on to refuse a lock file that does not fit.
 
 **The channel** is compiled into the client, from what was typed and after it was judged. A package
 that was made for another channel than the one it is signed for is refused by the release command,
@@ -863,7 +867,7 @@ them alone.
 | `sign-windows.ps1`: a good answer, one after two bad ones, an error, a refusal, a redirect, an empty answer, text, the executable as it was, one cut off, another signer, no answer, nobody there, an address without a scheme | With the `curl` of Git for Windows, which the releases of 1.x use, on Windows against a stand-in for the service on the same machine (`.github/scripts/test_sign_windows.py`, which the workflow runs too) |
 | `client-release.sh` | Variables that are missing or are not what they should be, and branches Depot does not take (`test-client-release.sh`, which the workflow runs too) |
 | What is typed: wrong versions and channels, with markup and the characters of a shell, numbers Windows does not take, a lower version, one that is out elsewhere, 0 for one that is not out | The release command and `depot.py` (`apps/parties-release/src/plan/tests.rs`, `test_depot.py`) |
-| `set_version.py`: only the versions of our own crates change, with either end of lines; `cargo --locked` takes the result, and refuses it without the change of the lock file | On Windows, with the files of the repository and with a small workspace (`test_set_version.py`, which the workflow runs too) |
+| `set_version.py`: only the versions of our own crates change, with either end of lines; `cargo --locked` takes the result, and refuses it without the change of the lock file; the number for Android rises with the version, a version that has none is written with 0, and the next good one replaces that | On Windows, with the files of the repository and with a small workspace beside one like the Android client's (`test_set_version.py`, which the workflow runs too) |
 | `depot.py`, `sign-release.sh`: a release from its plan to the look back; more users, taking back, fetching; a job that ends half way, a server that fails now and then, a second try; one that ended between two channels; a red run that is tried again after the release was taken back, and a run for `stable` that waits while `beta` is taken back; a feature that was deleted since, and its name used again; a taking back that was planned between the two channels of another run; whether a version is still offered; another run that was quicker, by days or by seconds; a wrong key; a cache with the old manifest, also for ever; other bytes behind the manifest | On Windows, with Depot itself in the local runtime of Cloudflare, tokens that were made for the test and stand-ins for the packages (`test_depot.py`, which the job `depot` of `rust.yml` runs too) |
 | `depot.py look-again`: a share that another run changed since, on both channels and on one; a version that was taken back, a higher one, other packages; a run that was started for its share | On Windows, with stand-ins for the feed and the release command (`test_look_again.py`, which the workflow and `rust.yml` run too). The same is written for Depot itself in `test_depot.py` and was not run yet |
 | `github_release.py`: each kind of release with the files of client and server, the text of the page, each package missing in turn, uploads that fail, a second and a third try, files of another build, a tag by hand, a refused tag, an older release after a higher one, and the look at the tag on `main` and on another branch | On Windows, with a stand-in for the API made after its documentation (`test_github_release.py`, which the workflow and `rust.yml` run too) |
