@@ -8,15 +8,16 @@ license = "MIT"
 publish = false
 
 # A workspace of its own, with its own lock file: the window needs a lurq that
-# runs on Android, which is a fork until lurq has the support itself, and no
-# other client is built on that fork
+# draws the hardware buffers of Android's decoders, which is a fork until lurq
+# does so itself, and no other client is built on that fork
 # (docs/architecture/20-android-client.md, section 4).
 [workspace]
 
-# The rules of the workspace, but for `unsafe_code`, which two files allow:
+# The rules of the workspace, but for `unsafe_code`, which three files allow:
 # the system finds `android_main` and the native methods of Java by their
 # names, and naming a function for them counts as unsafe (`src/activity.rs`);
-# and the activity comes to us as a pointer (`src/java.rs`).
+# the activity comes to us as a pointer (`src/java.rs`); and lurq takes a
+# picture of the decoder as one (`src/drawn_buffers.rs`).
 [lints.rust]
 unsafe_code = "deny"
 unused_must_use = "deny"
@@ -66,6 +67,9 @@ thiserror = { version = "2", default-features = false, features = ["std"] }
 # (MIT OR Apache-2.0).
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
+# How the window draws the buffers of the decoder. `parties-ui` chooses its
+# features.
+lurq = { version = "0.87", default-features = false }
 
 [build-dependencies]
 # Makes a function of each message in `l10n/`, and checks the files.
@@ -88,9 +92,8 @@ parties-transport = { path = "../../crates/parties-transport" }
 parties-server = { path = "../../crates/parties-server" }
 
 [patch.crates-io]
-# lurq with a window in an activity of Android, its software keyboard and its
-# emoji: our pull requests ivanzaida/lurq#428, #429 and #430 in one branch.
-# Goes when lurq has them.
-lurq = { git = "https://github.com/emcifuntik/lurq", rev = "6041ef602df458952bb7da54264b954bf95296b6" }
+# lurq 0.87.0 with what it has not taken yet: the frames of a video in hardware
+# buffers, and a page that appears whole after a video. Goes when lurq has both.
+lurq = { git = "https://github.com/emcifuntik/lurq", rev = "08298ca51ca6ebab616ce04bd4243d7612abbe65" }
 # As in the workspace.
 rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "1cdd04065421c51acf1900a5fbb03dcd4da344ed" }

@@ -47,11 +47,11 @@ parties-perm = { path = "../parties-perm" }
 # list of features of the feed. Without its HTTPS: the shell does the
 # fetching.
 parties-update = { path = "../parties-update" }
-# 0.85: windows draw on lurq's own render thread on Windows. Without the
+# Since 0.85 windows draw on lurq's own render thread on Windows. Without the
 # default set: the crate needs no file dialog, forms or queries of lurq's.
 # `canvas` draws the SVG icons, `image` decodes the pictures, `router` has
 # the tabs and the stacked pages of the phone.
-lurq = { version = "0.85", default-features = false, features = ["canvas", "image", "router"] }
+lurq = { version = "0.87", default-features = false, features = ["canvas", "image", "router"] }
 # Phosphor icons as SVG source strings (MIT). Only the icons named in
 # `components/icon.rs` end up in the binary.
 phosphor-svgs = "0.5"
@@ -103,7 +103,7 @@ parties-l10n-build = { path = "../parties-l10n-build" }
 parties-l10n = { path = "../parties-l10n", features = ["pseudo"] }
 # The examples save frames (`--capture`) and print frame timings (`--profile`,
 # and all of `stream_frames`).
-lurq = { version = "0.85", default-features = false, features = ["screenshot", "perf_profile"] }
+lurq = { version = "0.87", default-features = false, features = ["screenshot", "perf_profile"] }
 # The tests of `live` run the engine against a scripted server in one
 # process, on several worker threads so that the two ends really run
 # concurrently.
