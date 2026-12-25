@@ -5,11 +5,11 @@ use core::time::Duration;
 
 use parties_core::ConnectionState;
 
-use super::super::effect::Outcome;
+use super::super::effect::{KeyOutcome, Outcome};
 use super::super::source::{SessionKey, StoredKey};
-use super::super::testing::{NOW, data, one_party};
+use super::super::testing::{NOW, came, data, one_party};
 use super::*;
-use crate::model::ToastKind;
+use crate::model::{KeyLinkState, PartyLinkLine, ToastKind};
 
 fn go(view: &mut ViewState, sources: &Sources, command: Command) -> Vec<Effect> {
     route(view, sources, command, NOW)
@@ -133,4 +133,49 @@ fn a_key_is_removed_after_a_question() {
             ),
         ]
     );
+}
+
+/// "Passkey added" opens as the key is stored, and says of each party when
+/// it took the key; the news of another key changes nothing in it.
+#[test]
+fn passkey_added_follows_the_parties_that_take_the_key() {
+    let sources = one_party();
+    let mut view = ViewState::new(true, "Mila");
+    let line = |state| {
+        vec![PartyLinkLine {
+            party: "Night Shift".to_owned(),
+            state,
+        }]
+    };
+    go(&mut view, &sources, Command::AddPasskey);
+    go(&mut view, &sources, Command::KeyDialogAccept);
+    let added = KeyOutcome::Added {
+        key: 2,
+        links: line(KeyLinkState::Linking),
+    };
+    came(&mut view, &sources, added);
+    assert!(
+        !view.asks_a_key(),
+        "the key is stored: nothing is left to end"
+    );
+    let shown = |state| Some(KeyDialog::PasskeyLinked(line(state)));
+    assert_eq!(view.key_dialog, shown(KeyLinkState::Linking));
+    for (key, state, wanted) in [
+        (3, KeyLinkState::Later, KeyLinkState::Linking),
+        (2, KeyLinkState::Linked, KeyLinkState::Linked),
+    ] {
+        let links = line(state);
+        settle(&mut view, &sources, Outcome::KeyLinks { key, links }, NOW);
+        assert_eq!(view.key_dialog, shown(wanted));
+    }
+    // "Done", and the news of a party that was slow opens nothing.
+    go(&mut view, &sources, Command::KeyDialogAccept);
+    let links = line(KeyLinkState::Linked);
+    settle(
+        &mut view,
+        &sources,
+        Outcome::KeyLinks { key: 2, links },
+        NOW,
+    );
+    assert_eq!(view.key_dialog, None);
 }

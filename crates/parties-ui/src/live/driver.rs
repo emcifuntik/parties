@@ -146,8 +146,8 @@ use tokio::task::JoinHandle;
 
 use super::diagnostics::{DiagnosticsBook, DiagnosticsData, Sample, SessionSample, ShownPictures};
 use super::effect::{
-    ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, Lookup, Outcome, Page, PageKind,
-    ShownStream, StreamKey,
+    ChatAsk, ChatCall, ChatDone, ChatKey, Connected, Effect, KeyRequestId, Lookup, Outcome, Page,
+    PageKind, ShownStream, StreamKey,
 };
 use super::limits::{
     DIAGNOSTICS_SAMPLE_INTERVAL, DIAGNOSTICS_SETTLE, LINK_REPORT_TIMEOUT, LOOKUP_STILL,
@@ -175,7 +175,7 @@ use super::video::{FreezeBook, UndecodableBook};
 use super::view::{Owned, ViewState};
 use super::{ApplyOn, FileRequest, LiveOptions};
 use crate::commands::Command;
-use crate::model::{KeyStorage, Picture};
+use crate::model::Picture;
 use crate::view_model::{FullPixels, ShareThumbnail, ShellModel, StreamSurface};
 use crate::{l10n, msg};
 use lurq::images::ImageData;
@@ -183,6 +183,7 @@ use lurq::images::ImageData;
 mod attach;
 mod full_picture;
 mod key_links;
+mod key_tasks;
 mod keys;
 mod lookup;
 mod outside;
@@ -997,7 +998,8 @@ impl Shared {
         // A whole projection carries the level its own path last brought,
         // so that the two agree.
         core.sources.audio.level = f32::from_bits(self.level.load(Ordering::Acquire));
-        let mut effects = effects.into_iter();
+        // What the user says to a key does not wait in the queue.
+        let mut effects = self.keys.hear(effects).into_iter();
         while let Some(effect) = effects.next() {
             let sets_audio = effect.sets_audio();
             if sets_audio {
@@ -2344,18 +2346,13 @@ impl Shared {
                 Some(self.store_identity(model, None, Some(phrase)).await)
             }
             Effect::RestoreSecret { phrase } => Some(self.restore_secret(model, phrase).await),
-            asks_a_key @ (Effect::CreateKeyIdentity { .. }
-            | Effect::RestoreKeyIdentity { .. }
-            | Effect::UnlockKey { .. }
-            | Effect::AddKey { .. }) => self.ask_a_key(model, asks_a_key).await,
-            Effect::AnswerKey(reply) => {
-                self.keys.reply(reply);
+            Effect::AskKey { request, ask } => {
+                self.ask_a_key(model, request, ask).await;
                 None
             }
-            Effect::CancelKey => {
-                self.cancel_key();
-                None
-            }
+            // The turn that asked for them carried them out
+            // ([`KeyRequests::hear`](keys::KeyRequests::hear)).
+            Effect::AnswerKey { .. } | Effect::CancelKey { .. } => None,
             Effect::LinkKeys { session } => {
                 if let Some(session) = Self::session_id(&engine, session) {
                     self.link_pending(&engine, session).await;
@@ -2488,48 +2485,10 @@ impl Shared {
                 Some(Outcome::PictureRemoved(removed))
             }
             Effect::ReadRecoveryPhrase => {
-                // A key in a passkey: the words come from the passkey,
-                // once it verified its user, never from the copy on this
-                // device alone.
-                match self.reveal_from_passkey(model, &engine).await {
-                    keys::Reveal::NotInPasskey => {}
-                    keys::Reveal::Asked(outcome) => return outcome.map(|outcome| *outcome),
-                }
                 let platform = Arc::clone(&self.platform);
-                // The keystore asks whatever it asks before it hands the
-                // secret out.
                 let read = engine
-                    .with_store(move |store| -> Result<Vec<String>, String> {
-                        let key = store
-                            .identity()
-                            .map_err(|error| text::store_error_text(&error))?
-                            .ok_or_else(|| text::no_phrase_text(KeyStorage::Device).to_owned())?
-                            .primary;
-                        // The key a hardware key gives has no phrase on
-                        // record, and the notice says that, not that one
-                        // went missing.
-                        let none = || {
-                            text::no_phrase_text(match key.home {
-                                parties_store::KeyHome::HardwareKey => KeyStorage::HardwareKey,
-                                parties_store::KeyHome::Passkey => KeyStorage::Passkey,
-                                parties_store::KeyHome::Device => KeyStorage::Device,
-                            })
-                            .to_owned()
-                        };
-                        let phrase = store
-                            .recovery_phrase(platform.keystore(), key.id)
-                            .map_err(|error| match error {
-                                StoreError::NoSecretOnDevice
-                                | StoreError::SecretMissing
-                                | StoreError::KeyLocked => none(),
-                                other => text::store_error_text(&other),
-                            })?
-                            .ok_or_else(none)?;
-                        Ok(phrase
-                            .expose()
-                            .split_whitespace()
-                            .map(str::to_owned)
-                            .collect())
+                    .with_store(move |store| {
+                        key_tasks::phrase_on_this_device(store, platform.as_ref())
                     })
                     .await?;
                 Some(Outcome::RecoveryPhrase(read))
@@ -2637,7 +2596,7 @@ impl Shared {
     /// ([`Engine::close`]).
     pub(super) fn stop(&self) -> Option<Arc<Engine>> {
         self.stop.send_replace(true);
-        self.keys.end();
+        self.keys.end(KeyRequestId::LAST);
         lock(&self.trust).take();
         lock(&self.engine).take()
     }
@@ -2657,9 +2616,12 @@ impl Shared {
         self.effects_owed.load(Ordering::Acquire) == 0
     }
 
-    /// A turn on the calling thread that only takes what the toolkit holds
-    /// and applies the state.
-    pub(super) fn flush(self: &Arc<Self>, model: &ShellModel) {
+    /// The last turn before a stop, on the calling thread: it only takes
+    /// what the toolkit holds and applies the state. A key that is being
+    /// asked is let go first: the stop waits for every effect, and nobody
+    /// is there any more to touch it.
+    pub(super) fn last_turn(self: &Arc<Self>, model: &ShellModel) {
+        self.keys.end(KeyRequestId::LAST);
         self.turn(model, Input::Refresh, Apply::FromAnotherThread);
     }
 }

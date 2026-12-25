@@ -95,8 +95,15 @@ impl ViewState {
     pub fn not_asked(&mut self, effects: &[Effect]) {
         self.attaching.not_asked(effects);
         for effect in effects {
-            let Effect::Request(ask) = effect else {
-                continue;
+            let ask = match effect {
+                Effect::Request(ask) => ask,
+                Effect::AskKey { request, .. } => {
+                    if self.keys.request() == Some(*request) {
+                        self.end_key_request();
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             match ask.then {
                 Then::Saved(save) => self.admin.saves.failed(ask.party, save),

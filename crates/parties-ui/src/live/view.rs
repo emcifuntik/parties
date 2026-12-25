@@ -36,7 +36,7 @@ pub use self::attaching::{Attaching, AttachingRows};
 pub use self::chat::{Drawer, KeptDraft};
 pub use self::chat_seen::{ChatSeen, Fetching};
 pub use self::handles::Handles;
-pub use self::key_request::KeyRequests;
+pub use self::key_request::{KeyRequests, UnderWay};
 pub use self::moving::{MoveNumber, MovingMembers, NotBegun};
 pub use self::notices::TimedToast;
 pub use self::profile_draft::ProfileDraft;
@@ -325,9 +325,6 @@ pub struct ViewState {
     pub key_dialog: Option<KeyDialog>,
     /// What of keys can be asked for, and the request that is under way.
     pub keys: KeyRequests,
-    /// The user closed the wait for the system's dialog: that is no
-    /// failure to tell them about.
-    pub key_cancelled: bool,
     /// The hardware key that was just added and is being given a name.
     pub key_named: Option<u32>,
     /// The text of the field that renames the user in the party in front.
@@ -543,7 +540,6 @@ impl ViewState {
             prompt: None,
             key_dialog: None,
             keys: KeyRequests::of_the_system(),
-            key_cancelled: false,
             key_named: None,
             renaming: None,
             draft: String::new(),

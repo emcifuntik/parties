@@ -241,6 +241,10 @@ pub trait Authenticator: Send + Sync {
     /// [`AuthenticatorError::Cancelled`]. The [`KeyTalk`] of the request
     /// was ended before; this is for what the implementation waits for
     /// besides.
+    ///
+    /// Called again now and then until the request has returned, since the
+    /// first call may come before there is anything to end. It does not
+    /// wait for that itself.
     fn cancel(&self);
 
     /// Whether keys of `kind` can be asked for at all. One that cannot is

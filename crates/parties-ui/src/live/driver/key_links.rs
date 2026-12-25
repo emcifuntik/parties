@@ -9,52 +9,117 @@ use parties_proto::bytes::Bytes;
 use parties_proto::v2;
 use parties_store::StoreError;
 
+use super::super::effect::{KeyOutcome, Outcome};
 use super::super::limits::MAX_LINK_LINES;
 use super::super::text;
-use super::Shared;
+use super::{Input, Shared};
 use crate::model::{KeyLinkState, PartyLinkLine};
 use crate::msg;
 use crate::view_model::ShellModel;
 
+/// A key of the identity that was just stored, and the parties of the list
+/// it is to be linked to.
+pub(super) struct Added {
+    key: parties_store::KeyId,
+    parties: Vec<ToLink>,
+}
+
+/// One party of the list, and how far it is with the key.
+struct ToLink {
+    party: parties_store::PartyId,
+    name: String,
+    /// Its session, when it is connected.
+    session: Option<SessionId>,
+    state: KeyLinkState,
+}
+
+impl Added {
+    /// The key as the window knows it.
+    fn row(&self) -> u32 {
+        u32::try_from(self.key.get()).unwrap_or(0)
+    }
+
+    fn lines(&self) -> Vec<PartyLinkLine> {
+        self.parties
+            .iter()
+            .take(MAX_LINK_LINES)
+            .map(|party| PartyLinkLine {
+                party: party.name.clone(),
+                state: party.state,
+            })
+            .collect()
+    }
+
+    /// What came of the request that made the key.
+    pub(super) fn came(&self) -> KeyOutcome {
+        KeyOutcome::Added {
+            key: self.row(),
+            links: self.lines(),
+        }
+    }
+}
+
 impl Shared {
-    /// Links a key to every party of the list that is connected, and says
-    /// how far each party is.
-    pub(super) async fn link_everywhere(
-        self: &Arc<Self>,
-        engine: &Engine,
-        key: parties_store::KeyId,
-    ) -> Vec<PartyLinkLine> {
+    /// The parties a key that was just stored is to be linked to: now
+    /// where they are connected, and later where not.
+    pub(super) async fn to_be_linked(engine: &Engine, key: parties_store::KeyId) -> Added {
         let parties = engine
             .with_store(|store| store.parties())
             .await
             .and_then(Result::ok)
             .unwrap_or_default();
         let summaries = engine.state().engine();
-        let mut lines = Vec::new();
-        for party in parties {
-            let session = summaries
-                .sessions
-                .iter()
-                .find(|session| session.party == Some(party.id))
-                .filter(|session| session.connection.is_connected());
-            let state = match session {
-                Some(session) => {
-                    if self.link_key(engine, session.id, party.id, key).await {
-                        KeyLinkState::Linked
+        let parties = parties
+            .into_iter()
+            .map(|party| {
+                let session = summaries
+                    .sessions
+                    .iter()
+                    .find(|session| session.party == Some(party.id))
+                    .filter(|session| session.connection.is_connected())
+                    .map(|session| session.id);
+                ToLink {
+                    party: party.id,
+                    name: party.name,
+                    session,
+                    state: if session.is_some() {
+                        KeyLinkState::Linking
                     } else {
                         KeyLinkState::Later
-                    }
+                    },
                 }
-                None => KeyLinkState::Later,
+            })
+            .collect();
+        Added { key, parties }
+    }
+
+    /// Links a key to every party that is connected, one after the other,
+    /// and says of each how it went.
+    pub(super) async fn link_everywhere(self: &Arc<Self>, model: &ShellModel, mut added: Added) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        for index in 0..added.parties.len() {
+            let to_link = &added.parties[index];
+            let Some(session) = to_link.session else {
+                continue;
             };
-            if lines.len() < MAX_LINK_LINES {
-                lines.push(PartyLinkLine {
-                    party: party.name,
-                    state,
-                });
-            }
+            let linked = self
+                .link_key(&engine, session, to_link.party, added.key)
+                .await;
+            added.parties[index].state = if linked {
+                KeyLinkState::Linked
+            } else {
+                KeyLinkState::Later
+            };
+            let links = Outcome::KeyLinks {
+                key: added.row(),
+                links: added.lines(),
+            };
+            self.background(model, Input::Outcome(links));
         }
-        lines
+        // The rows of "Your keys" follow what was linked.
+        self.reload_rows(model, false).await;
     }
 
     /// Links one key of the identity to the account of a session:

@@ -8,16 +8,16 @@ use parties_identity::pin::Pin;
 use super::super::authenticator::{
     Authenticator, AuthenticatorError, FakeAuthenticator, KeyFailure, ScriptedAuthenticator,
 };
-use super::super::effect::{Effect, Outcome};
+use super::super::effect::{Effect, KeyAsk, KeyOutcome, KeyRequestId, Outcome};
 use super::super::project::project;
 use super::super::source::Sources;
-use super::super::testing::{NOW, one_party, sources};
+use super::super::testing::{NOW, asks, came, one_party, sources};
 use super::super::view::{KeyRequests, ViewState};
 use super::{route, settle};
 use crate::commands::Command;
 use crate::model::{
-    KeyAsker, KeyDialog, KeyFault, KeyHome, KeyKind, KeyOffer, KeyReply, KeyStep, KeyTask,
-    Onboarding, PinAsked, PinField, RestoreMethod, TypedPin,
+    KeyAsker, KeyDialog, KeyFault, KeyHome, KeyKind, KeyOffer, KeyReply, KeyStep, Onboarding,
+    PinAsked, PinField, RestoreMethod, TypedPin,
 };
 
 const STEPS: [KeyStep; 9] = [
@@ -61,7 +61,23 @@ fn go(view: &mut ViewState, sources: &Sources, command: Command) -> Vec<Effect> 
 }
 
 fn told(view: &mut ViewState, sources: &Sources, step: KeyStep) {
-    settle(view, sources, Outcome::KeyStep(step), NOW);
+    came(view, sources, KeyOutcome::Step(step));
+}
+
+/// The request that is under way.
+fn asked(view: &ViewState) -> KeyRequestId {
+    view.keys.request().expect("a key is being asked")
+}
+
+/// What a press sends to the key.
+fn answers(view: &ViewState, reply: KeyReply) -> Vec<Effect> {
+    let request = asked(view);
+    vec![Effect::AnswerKey { request, reply }]
+}
+
+/// Something comes of `request`, whichever is under way.
+fn late(view: &mut ViewState, sources: &Sources, request: KeyRequestId, came: KeyOutcome) {
+    settle(view, sources, Outcome::Key { request, came }, NOW);
 }
 
 /// The window with "Add a hardware key" pressed, and the key at `step`.
@@ -70,9 +86,12 @@ fn adding(step: KeyStep) -> (ViewState, Sources) {
     let effects = go(&mut view, &sources, Command::AddHardwareKey);
     assert_eq!(
         effects,
-        [Effect::AddKey {
-            kind: KeyKind::HardwareKey
-        }]
+        asks(
+            &view,
+            KeyAsk::Add {
+                kind: KeyKind::HardwareKey
+            }
+        )
     );
     told(&mut view, &sources, step);
     (view, sources)
@@ -148,14 +167,15 @@ fn after_fifteen_seconds_without_a_key_the_note_says_what_to_do() {
 #[test]
 fn cancel_ends_the_request_in_every_step() {
     let cancelled = |view: &mut ViewState, sources: &Sources| {
+        let request = asked(view);
         assert_eq!(
             go(view, sources, Command::KeyDialogCancel),
-            [Effect::CancelKey]
+            [Effect::CancelKey { request }]
         );
         assert_eq!(view.key_dialog, None);
         assert_eq!(notices(view), ["Cancelled. No key was added."]);
         for step in STEPS {
-            told(view, sources, step);
+            late(view, sources, request, KeyOutcome::Step(step));
             view.key_request_tick(NOW + 60_000);
             assert_eq!(view.key_dialog, None);
         }
@@ -183,7 +203,7 @@ fn what_was_typed_goes_to_the_key_once() {
     view.keys.typed = Some(TypedPin::Pin(typed("482913")));
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogAccept),
-        [Effect::AnswerKey(KeyReply::Pin(typed("482913")))]
+        answers(&view, KeyReply::Pin(typed("482913")))
     );
     assert_eq!(view.keys.typed, None);
     assert!(matches!(&view.key_dialog, Some(KeyDialog::Pin(pin)) if pin.checking));
@@ -195,7 +215,7 @@ fn what_was_typed_goes_to_the_key_once() {
     view.keys.typed = Some(TypedPin::New(typed("482913")));
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogAccept),
-        [Effect::AnswerKey(KeyReply::NewPin(typed("482913")))]
+        answers(&view, KeyReply::NewPin(typed("482913")))
     );
     // The key does not take it: asked for anew, in a dialog of its own.
     let before = view.key_dialog.as_ref().and_then(KeyDialog::pin_opening);
@@ -231,7 +251,7 @@ fn a_wait_has_nothing_to_accept_and_only_the_finger_a_way_around() {
     let (mut view, sources) = adding(KeyStep::Finger { refused: Some(2) });
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogAlternative),
-        [Effect::AnswerKey(KeyReply::UsePin)]
+        answers(&view, KeyReply::UsePin)
     );
     // The wait stays until the key asks for its PIN.
     assert!(matches!(view.key_dialog, Some(KeyDialog::Waiting(_))));
@@ -240,15 +260,10 @@ fn a_wait_has_nothing_to_accept_and_only_the_finger_a_way_around() {
 #[test]
 fn use_another_key_asks_for_the_same_thing_from_the_start() {
     let (mut view, sources) = adding(PIN);
-    settle(
+    came(
         &mut view,
         &sources,
-        Outcome::KeyFailed {
-            kind: KeyKind::HardwareKey,
-            task: KeyTask::Add,
-            failure: KeyFailure::Asked(AuthenticatorError::PinBlocked),
-        },
-        NOW,
+        KeyOutcome::Failed(KeyFailure::Asked(AuthenticatorError::PinBlocked)),
     );
     let Some(KeyDialog::Problem(problem)) = view.key_dialog else {
         panic!("the key is locked, not {:?}", view.key_dialog);
@@ -259,9 +274,12 @@ fn use_another_key_asks_for_the_same_thing_from_the_start() {
     );
     assert_eq!(
         go(&mut view, &sources, Command::KeyDialogAccept),
-        [Effect::AddKey {
-            kind: KeyKind::HardwareKey
-        }]
+        asks(
+            &view,
+            KeyAsk::Add {
+                kind: KeyKind::HardwareKey
+            }
+        )
     );
     assert_eq!((&view.key_dialog, view.asks_a_key()), (&None, true));
 }
@@ -318,10 +336,132 @@ fn an_identity_comes_back_from_a_key_this_window_asks() {
     assert!(matches!(view.onboarding, Some(Onboarding::Restore(_))));
     assert_eq!(
         go(&mut view, &sources, Command::RestoreIdentity),
-        [Effect::RestoreKeyIdentity {
-            kind: KeyKind::HardwareKey
-        }]
+        asks(
+            &view,
+            KeyAsk::Restore {
+                kind: KeyKind::HardwareKey
+            }
+        )
     );
     view.key_request_tick(NOW + 300);
     assert_eq!(note(&view), Some("Use the key you made the identity with."));
+}
+
+/// What can still come of a request the user ended.
+fn everything_late() -> Vec<KeyOutcome> {
+    let failed = |error| KeyOutcome::Failed(KeyFailure::Asked(error));
+    vec![
+        KeyOutcome::Step(NEW_PIN),
+        KeyOutcome::Created { words: None },
+        KeyOutcome::Created {
+            words: Some(vec!["word".to_owned()]),
+        },
+        KeyOutcome::Restored,
+        KeyOutcome::Added {
+            key: 2,
+            links: Vec::new(),
+        },
+        KeyOutcome::Words(vec!["word".to_owned()]),
+        failed(AuthenticatorError::Cancelled),
+        failed(AuthenticatorError::Timeout),
+        KeyOutcome::Failed(KeyFailure::WrongKey),
+        KeyOutcome::Failed(KeyFailure::NotKept("The keystore refused.".to_owned())),
+    ]
+}
+
+/// A cancel crosses what came of the request, and another request has begun
+/// by then: the second keeps its dialog, can still be answered and ended,
+/// and nothing is said of the first. Where the window asks and where a
+/// dialog of the system does.
+#[test]
+fn what_comes_of_a_cancelled_request_does_not_touch_the_next() {
+    let system = || (ViewState::new(true, "Mila"), one_party());
+    for ((mut view, sources), of_the_window) in [(window(), true), (system(), false)] {
+        for came in everything_late() {
+            go(&mut view, &sources, Command::AddHardwareKey);
+            let first = asked(&view);
+            go(&mut view, &sources, Command::KeyDialogCancel);
+            go(&mut view, &sources, Command::AddHardwareKey);
+            let second = asked(&view);
+            assert_ne!(first, second);
+            if of_the_window {
+                told(&mut view, &sources, PIN);
+            }
+            view.toasts.clear();
+            let before = (view.key_dialog.clone(), view.onboarding.clone(), view.view);
+            assert!(before.0.is_some());
+
+            late(&mut view, &sources, first, came.clone());
+            let after = (view.key_dialog.clone(), view.onboarding.clone(), view.view);
+            assert_eq!(after, before, "{came:?}");
+            assert!(view.toasts.is_empty(), "{came:?}");
+            assert_eq!(asked(&view), second, "{came:?}");
+            assert_eq!(
+                go(&mut view, &sources, Command::KeyDialogCancel),
+                [Effect::CancelKey { request: second }]
+            );
+        }
+    }
+}
+
+/// An answer is kept when its request is under way, and then it is too late
+/// to cancel; after a cancel it is not kept.
+#[test]
+fn an_answer_is_kept_or_cancelled_and_never_both() {
+    let (mut view, sources) = adding(KeyStep::Touch { second: true });
+    let first = asked(&view);
+    go(&mut view, &sources, Command::KeyDialogCancel);
+    assert!(!view.keys.keep_answer(first));
+    assert_eq!(notices(&view), ["Cancelled. No key was added."]);
+
+    go(&mut view, &sources, Command::AddHardwareKey);
+    // Nor is the answer to the first kept while the second is asked.
+    assert!(!view.keys.keep_answer(first));
+    told(&mut view, &sources, KeyStep::Touch { second: true });
+    let second = asked(&view);
+    assert!(view.keys.keep_answer(second));
+    let before = view.key_dialog.clone();
+    assert!(go(&mut view, &sources, Command::KeyDialogCancel).is_empty());
+    assert_eq!((&view.key_dialog, notices(&view).len()), (&before, 1));
+    let added = KeyOutcome::Added {
+        key: 2,
+        links: Vec::new(),
+    };
+    came(&mut view, &sources, added);
+    assert!(matches!(
+        view.key_dialog,
+        Some(KeyDialog::NameHardwareKey(_))
+    ));
+}
+
+/// The request itself did not fit into the queue of effects: nobody asks
+/// the key, and the window waits for nothing.
+#[test]
+fn a_request_nobody_carries_out_is_not_waited_for() {
+    let system = (ViewState::new(true, "Mila"), one_party());
+    for (mut view, sources) in [window(), system] {
+        let effects = go(&mut view, &sources, Command::AddHardwareKey);
+        view.not_asked(&effects);
+        assert_eq!((&view.key_dialog, view.asks_a_key()), (&None, false));
+        let again = go(&mut view, &sources, Command::AddHardwareKey);
+        // What was not asked before is not about this one.
+        view.not_asked(&effects);
+        let ask = KeyAsk::Add {
+            kind: KeyKind::HardwareKey,
+        };
+        assert_eq!(again, asks(&view, ask));
+    }
+}
+
+/// The identity came back from its phrase while the key was still asked:
+/// the key is let go.
+#[test]
+fn a_key_is_not_asked_any_longer_once_the_phrase_brought_the_identity_back() {
+    let (mut view, sources) = adding(PIN);
+    let request = asked(&view);
+    assert_eq!(
+        settle(&mut view, &sources, Outcome::IdentityRestored, NOW),
+        [Effect::CancelKey { request }]
+    );
+    assert_eq!((&view.key_dialog, view.asks_a_key()), (&None, false));
 }

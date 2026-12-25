@@ -51,6 +51,7 @@
 //! | [`MAX_FAKE_CREDENTIALS`] | The authenticator of the tests ([`FakeAuthenticator`](super::authenticator::FakeAuthenticator)) answers that it is full, as a security key with every slot taken does |
 //! | [`MAX_LINK_LINES`] | "Passkey added" lists no more parties than this; the rest are linked without a line |
 //! | [`KEY_STEP_LIMIT`] | A step of a security key that nobody answers ends the request: "The request ran out of time" |
+//! | [`KEY_CANCEL_AGAIN`] | How often an authenticator is told again that the user ended its request, until it lets go; not a bound of anything that grows |
 //! | [`KEY_LOOKING`] | A request the authenticator has said nothing about yet shows its first step, with the way to cancel it; not a bound of anything that grows |
 //! | [`KEY_UNSEEN`] | "Plug in your security key" says what to do with a key that is in already; not a bound of anything that grows |
 //!
@@ -350,3 +351,8 @@ pub const KEY_LOOKING: Duration = Duration::from_millis(300);
 /// How long no key is seen before the window says that one may be in and
 /// not be seen.
 pub const KEY_UNSEEN: Duration = Duration::from_secs(15);
+
+/// How long after a cancel an authenticator that has not let go is told
+/// again: a cancel that comes before its dialog is open finds nothing to
+/// close there.
+pub const KEY_CANCEL_AGAIN: Duration = Duration::from_millis(250);

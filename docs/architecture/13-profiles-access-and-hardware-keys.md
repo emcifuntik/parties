@@ -732,18 +732,47 @@ call comes a `KeyTalk`, the talk with the user while the call runs:
   what the first made, so the PIN is asked once for the two touches.
 - **What the system has not is not offered** (`has`): neither the home of a
   new key, nor the way back in, nor "Add a passkey" on the Keys page.
-- **A cancel ends every step**, also while a PIN is waited for. After it no
-  step reaches the window, and one request runs at a time.
+- **A cancel ends every step**, also while a PIN is waited for, and one
+  request runs at a time. The next one waits until the cancelled one has let
+  go of the key.
+- **Every request has an id** (`KeyRequestId`), and every step, answer and
+  failure carries it. What is said of a request that is over changes nothing
+  in the window: it was on its way while the user cancelled, and may arrive
+  when another key is being asked.
+- **A cancel or an answer, and never both.** Before anything of an answer is
+  stored the core is asked whether its request is still under way. If not,
+  nothing is stored; a credential that was just made is remembered, and the
+  next try reads it instead of making another. If it is, "Cancel" does nothing
+  for the moment the storing takes. A key that is added ends its request as it
+  is stored: the dialog goes on at once, and the parties are linked after that,
+  each with a line in "Passkey added".
+- **The user's words do not wait in a queue.** An answer and a cancel reach the
+  talk from the turn that asks for them. The queue of effects is bounded, and a
+  cancel it dropped would leave a key asked that nobody sees. An authenticator
+  with a dialog of its own is told to close it from the task that waits for it,
+  and again every quarter of a second until it has: the first word may come
+  before the dialog is open. Closing the client ends the request too.
 - **The numbers of a key are not trusted.** Attempts are shown as 1 to 8, the
   least length as 4 to 63, the keys to choose from as 2 to 99.
 - **The PIN** is in the field of the window and nowhere in its state: the
   state says that something is typed, and never what. On "Continue" it leaves
   the field as a `parties_identity::pin::Pin`, which wipes itself and prints
   nothing of itself, and goes to the authenticator in the answer. Hidden, it
-  cannot be copied or cut, and lurq's MCP tools see a mark for each character. What
-  is left: lurq's text input holds the text as ordinary strings, with its undo
-  steps, and does not wipe them; the client replaces the field each time it is emptied,
-  which frees them.
+  cannot be copied or cut, and lurq's MCP tools see a mark for each character.
+  **While it is shown with the eye, they give the PIN itself**, as the text of
+  any other field (`src/mcp/tools/inspect.rs` and `semantics.rs` of lurq).
+  What is left in memory:
+  - lurq's text input holds the text as ordinary strings, with its undo steps,
+    and does not wipe them. The client replaces the field each time it is
+    emptied, which frees them.
+  - A PIN that was shown with the eye was laid out as it is, and lurq keeps
+    laid out texts, by their text, for the whole window and not for the field
+    (read in lurq 0.88.0: `src/layout/layout_engine/input_layout.rs` asks
+    `caret_positions` of `src/app/glyph_engine.rs`). Its text cache
+    (`src/app/glyph_engine/text_cache.rs`) looks for unused entries only once
+    it holds 1024, and it keeps short texts shaped besides, up to 4 MiB
+    (`shaped_texts.rs`, next to it). Such a PIN can stay in memory until the
+    client is closed. A hidden one is laid out as its mask.
 
 **A Mac, as built: the steps are there, the USB part is not.** The dialogs, the
 texts and the seam are written and tested with an authenticator that a test

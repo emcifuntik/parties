@@ -1067,7 +1067,7 @@ impl LiveCore {
     pub async fn stop(mut self) {
         // A slider writes its value without a command: the last value is
         // taken now.
-        self.shared.flush(&self.model);
+        self.shared.last_turn(&self.model);
         loop {
             // Nothing new starts while all places are held; the queues are
             // empty when nothing waits to start either.

@@ -4,10 +4,20 @@
 //! core keeps, nor in [`ShellModel::snapshot`], which the MCP interface
 //! reads. The state says that a field is there and whether it is empty.
 //! The PIN leaves its field once, as the user goes on
-//! ([`ShellModel::take_typed_pin`]), and is wiped where it was. What the
-//! toolkit keeps of a text on its own (its undo steps, what it measured)
-//! goes with the field: each time one is emptied it is another field for
-//! the toolkit ([`PinPlace::round`]).
+//! ([`ShellModel::take_typed_pin`]), and is wiped where it was. The undo
+//! steps the toolkit keeps of a field go with it: each time one is emptied
+//! it is another field for the toolkit ([`PinPlace::round`]).
+//!
+//! What the toolkit measured does not go with the field. A hidden PIN is
+//! laid out as its mask. One that is shown with the eye is laid out as it
+//! is, and lurq 0.88.0 keeps laid out texts, by their text, for the whole
+//! window: `layout_text_input`
+//! (`src/layout/layout_engine/input_layout.rs`) asks the glyph engine
+//! (`caret_positions`, `src/app/glyph_engine.rs`), whose cache
+//! (`src/app/glyph_engine/text_cache.rs`) looks for unused entries only
+//! once it holds 1024, and which keeps short texts shaped besides, up to
+//! 4 MiB (`src/app/glyph_engine/shaped_texts.rs`). Nothing here reaches
+//! those copies.
 
 use lurq::core::{ElementRef, Signal};
 use parties_identity::pin::Pin;

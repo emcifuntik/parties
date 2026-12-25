@@ -448,43 +448,19 @@ pub fn settle(
             }));
             Vec::new()
         }
-        // A key in a passkey has a recovery phrase as a key on this device
-        // has (doc 13, 7.2): the passkey just gave it, and it is written
-        // down before the identity is used.
-        Outcome::KeyIdentityCreated { words: Some(words) } => {
-            view.display_name
-                .clone_from(&sources.client.settings.account.display_name);
-            view.end_key_request();
-            view.onboarding = Some(Onboarding::Backup(crate::model::BackupPhrase {
-                words,
-                written: false,
-                in_passkey: true,
-            }));
+        Outcome::IdentityRestored => {
+            keys::identity_in_use(view, sources);
+            // The phrase was faster than a key that is still being asked.
+            let asked = view.end_key_request();
+            let ended = asked.map(|asked| Effect::CancelKey { request: asked.id });
+            ended.into_iter().collect()
+        }
+        Outcome::Key { request, came } => {
+            keys::key_came(view, sources, request, came, now_ms);
             Vec::new()
         }
-        Outcome::IdentityRestored | Outcome::KeyIdentityCreated { words: None } => {
-            view.display_name
-                .clone_from(&sources.client.settings.account.display_name);
-            view.onboarding = None;
-            view.view = View::Home;
-            // The passkey or the hardware key answered: the wait is over.
-            view.end_key_request();
-            Vec::new()
-        }
-        Outcome::KeyStep(step) => {
-            view.key_step(step, now_ms);
-            Vec::new()
-        }
-        Outcome::KeyFailed {
-            kind,
-            task,
-            failure,
-        } => {
-            keys::key_failed(view, kind, task, failure, now_ms);
-            Vec::new()
-        }
-        Outcome::KeyAdded { kind, key, links } => {
-            keys::key_added(view, kind, key, links);
+        Outcome::KeyLinks { key, links } => {
+            keys::key_links(view, key, links);
             Vec::new()
         }
         Outcome::KeyRemoved(removed) => {
@@ -559,8 +535,6 @@ pub fn settle(
             Vec::new()
         }
         Outcome::RecoveryPhrase(read) => {
-            // The passkey answered, when it was asked.
-            view.end_key_request();
             match read {
                 Ok(words) => view.key_dialog = Some(KeyDialog::RecoveryPhrase(words)),
                 Err(text) => view.failed(text, now_ms),

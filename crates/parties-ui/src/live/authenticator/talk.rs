@@ -9,6 +9,8 @@
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use tokio::sync::watch;
+
 use super::super::limits::KEY_STEP_LIMIT;
 use super::{AuthenticatorError, KeyReply, KeyStep};
 
@@ -21,6 +23,9 @@ pub struct KeyTalk {
     state: Mutex<State>,
     /// The user answered, or ended the talk.
     heard: Condvar,
+    /// Whether the user ended the talk, for who waits for it and has no
+    /// thread to block ([`KeyTalk::until_ended`]).
+    end: watch::Sender<bool>,
     teller: Teller,
     /// How long one step waits for the user.
     step_limit: Duration,
@@ -50,8 +55,10 @@ const fn answers(reply: &KeyReply, step: KeyStep) -> bool {
 }
 
 impl KeyTalk {
-    /// A talk whose steps go to `teller`. It is called one step at a time,
-    /// in order, and never after [`KeyTalk::end`] has returned.
+    /// A talk whose steps go to `teller`. It is called one step at a time
+    /// and in order. A step that is on its way while the user ends the talk
+    /// may arrive after the end: who takes it knows whether the request is
+    /// over.
     #[must_use]
     pub fn new(teller: impl Fn(KeyStep) + Send + Sync + 'static) -> Self {
         Self::with_limit(teller, KEY_STEP_LIMIT)
@@ -68,6 +75,7 @@ impl KeyTalk {
                 reads_new_credential: false,
             }),
             heard: Condvar::new(),
+            end: watch::Sender::new(false),
             teller: Box::new(teller),
             step_limit,
         }
@@ -105,7 +113,9 @@ impl KeyTalk {
         state.since = Instant::now();
         state.reply = None;
         state.answered = false;
-        // Under the lock: an end that has returned is the last word.
+        // Not under the lock: the teller waits for the core of the window,
+        // which may be ending this very talk.
+        drop(state);
         (self.teller)(step);
         Ok(())
     }
@@ -173,6 +183,13 @@ impl KeyTalk {
         state.ended = true;
         state.reply = None;
         self.heard.notify_all();
+        self.end.send_replace(true);
+    }
+
+    /// Waits until the user ends the request.
+    pub async fn until_ended(&self) {
+        // The sender is this talk: it is there for as long as this waits.
+        let _ = self.end.subscribe().wait_for(|ended| *ended).await;
     }
 
     /// Whether the user ended the request.

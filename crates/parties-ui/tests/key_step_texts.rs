@@ -149,15 +149,13 @@ fn a_finger_is_asked_for_beside_the_pin() {
         ..shown
     };
     let mut shell = at(KeyTask::Unlock, KeyStep::Finger { refused: None });
-    let mut now = says(&mut shell);
-    let mut expected = with_pin(wait(
+    let expected = with_pin(wait(
         "Put your finger on your key",
         "Its reader checks that it is you.",
         "Most keys blink while they wait.",
     ));
-    now.buttons.sort();
-    expected.buttons.sort();
-    assert_eq!(now, expected);
+    // The buttons too, from left to right.
+    assert_eq!(says(&mut shell), expected);
 
     for (left, line) in [
         (2, "Not recognised. 2 attempts left."),
@@ -169,10 +167,8 @@ fn a_finger_is_asked_for_beside_the_pin() {
                 refused: Some(left),
             },
         );
-        let mut now = says(&mut shell);
-        now.buttons.sort();
         assert_eq!(
-            now,
+            says(&mut shell),
             ShownKey {
                 line: line.to_owned(),
                 note: Some("Lift the finger, then put it down flat.".to_owned()),

@@ -2,13 +2,13 @@
 //! passkey or a hardware key, the dialogs around it, and the rows of
 //! "Your keys".
 
-use super::super::effect::Effect;
+use super::super::effect::{Effect, KeyAsk};
 use super::super::source::Sources;
 use super::super::text;
 use super::super::view::ViewState;
 use crate::model::{
-    Confirm, KeyDialog, KeyHome, KeyKind, KeyReply, KeyTask, Onboarding, Prompt, RestoreMethod,
-    WaitInstead,
+    Confirm, KeyAsker, KeyDialog, KeyHome, KeyKind, KeyReply, KeyTask, Onboarding, Prompt,
+    RestoreMethod, WaitInstead,
 };
 
 /// Asks for a passkey or a hardware key: opens the dialog that waits for
@@ -26,7 +26,7 @@ pub(super) fn ask_key(
     if view.asks_a_key() {
         return Vec::new();
     }
-    let effect = match task {
+    let ask = match task {
         KeyTask::Create => {
             let Some(Onboarding::Create(create)) = &view.onboarding else {
                 return Vec::new();
@@ -35,7 +35,7 @@ pub(super) fn ask_key(
             if name.is_empty() {
                 return Vec::new();
             }
-            Effect::CreateKeyIdentity { name, kind }
+            KeyAsk::Create { name, kind }
         }
         KeyTask::Restore | KeyTask::Unlock => {
             // Both belong to the step that brings a key back.
@@ -43,9 +43,9 @@ pub(super) fn ask_key(
                 return Vec::new();
             };
             if restore.missing.is_some() {
-                Effect::UnlockKey { kind }
+                KeyAsk::Unlock { kind }
             } else {
-                Effect::RestoreKeyIdentity { kind }
+                KeyAsk::Restore { kind }
             }
         }
         KeyTask::Add => {
@@ -53,17 +53,26 @@ pub(super) fn ask_key(
             if view.onboarding.is_some() {
                 return Vec::new();
             }
-            Effect::AddKey { kind }
+            KeyAsk::Add { kind }
         }
         KeyTask::Reveal => {
             if view.onboarding.is_some() {
                 return Vec::new();
             }
-            Effect::ReadRecoveryPhrase
+            KeyAsk::Reveal
         }
     };
-    view.begin_key_request(kind, task, now_ms);
-    vec![effect]
+    let request = view.begin_key_request(kind, task, now_ms);
+    vec![Effect::AskKey { request, ask }]
+}
+
+/// The user's answer to the key that is being asked.
+fn answer_key(view: &ViewState, reply: KeyReply) -> Vec<Effect> {
+    let request = view.keys.request();
+    request
+        .map(|request| Effect::AnswerKey { request, reply })
+        .into_iter()
+        .collect()
 }
 
 /// "Add a passkey": what one is, before the system is asked for it.
@@ -118,7 +127,7 @@ pub(super) fn accept_key_dialog(
         Some(mut asks @ (KeyDialog::Pin(_) | KeyDialog::SetPin(_))) => {
             let reply = typed.and_then(|typed| asks.answer(typed));
             view.key_dialog = Some(asks);
-            reply.map(Effect::AnswerKey).into_iter().collect()
+            reply.map_or_else(Vec::new, |reply| answer_key(view, reply))
         }
         // The key or the system is waited for: there is nothing to accept.
         Some(waiting @ (KeyDialog::Waiting(_) | KeyDialog::Replug(_))) => {
@@ -139,7 +148,7 @@ pub(super) fn key_dialog_alternative(view: &mut ViewState, now_ms: i64) -> Vec<E
     match &view.key_dialog {
         // The wait goes on until the key asks for the PIN.
         Some(KeyDialog::Waiting(wait)) if wait.instead == Some(WaitInstead::Pin) => {
-            return vec![Effect::AnswerKey(KeyReply::UsePin)];
+            return answer_key(view, KeyReply::UsePin);
         }
         Some(KeyDialog::Pin(_) | KeyDialog::SetPin(_) | KeyDialog::Replug(_)) => {
             return Vec::new();
@@ -174,20 +183,25 @@ pub(super) fn key_dialog_alternative(view: &mut ViewState, now_ms: i64) -> Vec<E
 /// Of a request the window asked for a notice says what was not done, as
 /// for one that was ended in a dialog of the system. Where the user closed
 /// the window's wait for such a dialog, they know.
+///
+/// Once the key answered and the answer is being stored there is nothing
+/// left to end: the dialog stays for that moment, and what follows it says
+/// what was done.
 pub(super) fn cancel_key(view: &mut ViewState, now_ms: i64) -> Vec<Effect> {
-    let asked = view.asks_a_key();
-    let asked_by_window = view.end_key_request();
+    if view.keys.is_kept() {
+        return Vec::new();
+    }
+    let ended = view.end_key_request();
     view.key_dialog = None;
     // A hardware key that was not named keeps the name it was stored with.
     view.key_named = None;
-    if !asked {
+    let Some(ended) = ended else {
         return Vec::new();
+    };
+    if view.keys.asker == KeyAsker::Window {
+        view.failed(text::key_cancelled(ended.task), now_ms);
     }
-    match asked_by_window {
-        Some(task) => view.failed(text::key_cancelled(task), now_ms),
-        None => view.key_cancelled = true,
-    }
-    vec![Effect::CancelKey]
+    vec![Effect::CancelKey { request: ended.id }]
 }
 
 /// "Remove" of a row of "Your keys": asks first.
