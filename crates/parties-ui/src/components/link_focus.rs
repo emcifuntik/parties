@@ -2,103 +2,103 @@
 //!
 //! The toolkit follows the link that has the keyboard on Enter and says of
 //! no other key which link that is, only that it is one within the text. But
-//! what moves the keyboard are keys and left presses, and the text hears
-//! both. So this follows the arrows as the row of a message does
-//! ([`super::control::grid_row`]): along the links, in at the first from the
-//! left and in at the last from the right. Up and down go along them too: a
-//! link has no place in the grid that they could keep to. Where a key may
-//! have led to any of them, as a page up does, it says none, and the menu is
-//! that of the message alone: it never names a link that does not have the
-//! keyboard.
+//! it says when the keyboard comes into the text and leaves it, and the text
+//! hears every key before it moves anything. So this follows the arrows as
+//! the row of a message does ([`super::control::grid_row`]): along the
+//! links, in at the first from the left and in at the last from the right.
+//! Up and down go along them too: a link has no place in the grid that they
+//! could keep to.
+//!
+//! Everything else that brings the keyboard to a link may bring it to any of
+//! them: a page up, a press, a message that goes from the list while it has
+//! the keyboard. Then this knows of none, and the menu is that of the
+//! message alone: it never names a link that does not have the keyboard.
+//! The one exception is the menu itself, which gives the keyboard back to
+//! the link it was opened from.
 
 use lurq::app::events::KeyboardEvent;
 
-/// How the keyboard comes into the text, if the last key brought it.
+use super::control::is_menu_key;
+
+/// What a key that goes down finds.
 #[derive(Clone, Copy)]
-enum Arrival {
-    AtFirst,
-    AtLast,
-    Anywhere,
+pub(super) struct Around {
+    /// How many links the text has.
+    pub(super) links: usize,
+    /// The menu that is open is that of a link of this text: the keys are
+    /// the menu's.
+    pub(super) in_menu: bool,
+    /// The list of messages: another number once it is built anew, as it is
+    /// when a message goes.
+    pub(super) list: u64,
 }
 
 /// What a text knows of the keyboard.
 #[derive(Default)]
 pub(super) struct LinkFocus {
-    /// The link that has it, or had it when it was in the text last: a menu
-    /// that closes gives it back.
+    /// The link that has it.
     at: Option<usize>,
-    /// Whether it was in the text at the last key.
-    within: bool,
-    arrival: Option<Arrival>,
+    /// The link the menu was opened from, which gets it back.
+    left: Option<usize>,
+    /// The link the key that is down leads to, should it lead into the text,
+    /// and the list it goes through.
+    next: Option<(usize, u64)>,
 }
 
 impl LinkFocus {
-    /// A left press moves the keyboard to what it lands on, and another text
-    /// has other links.
+    /// Whatever has the keyboard, it is not known here.
     pub(super) fn forget(&mut self) {
         *self = Self::default();
     }
 
     /// A key goes down, and has not moved anything yet. The link that has
-    /// the keyboard now, of the `links` of the text.
-    pub(super) fn key_down(&mut self, event: &KeyboardEvent, links: usize) -> Option<usize> {
-        self.settle(event.focus_within, links);
-        let now = self.at.filter(|_| self.within);
-        let last = links.checked_sub(1);
+    /// the keyboard now.
+    pub(super) fn key_down(&mut self, event: &KeyboardEvent, around: Around) -> Option<usize> {
+        let last = around.links.checked_sub(1);
+        let plain = !(event.ctrl || event.alt || event.meta);
         let key = event.line_key();
-        if self.within {
-            let plain = !(event.ctrl || event.alt || event.meta);
-            self.at = match key {
-                "ArrowRight" | "ArrowDown" if plain => {
-                    self.at.map(|at| (at + 1).min(last.unwrap_or(0)))
-                }
-                "ArrowLeft" | "ArrowUp" if plain => self.at.map(|at| at.saturating_sub(1)),
-                "End" if plain => last,
-                _ if moves(key) => None,
-                _ => self.at,
-            };
-        } else {
-            self.arrival = match key {
-                "ArrowRight" => Some(Arrival::AtFirst),
-                "ArrowLeft" | "End" => Some(Arrival::AtLast),
-                _ if moves(key) => Some(Arrival::Anywhere),
-                _ => None,
-            };
+        if !event.focus_within {
+            self.next = None;
+            if !around.in_menu {
+                self.left = None;
+                let link = match key {
+                    "ArrowRight" if plain => Some(0),
+                    "ArrowLeft" | "End" if plain => last,
+                    _ => None,
+                };
+                self.next = link.map(|link| (link, around.list));
+            }
+            return None;
         }
+        let now = self.at;
+        self.next = None;
+        self.left = now.filter(|_| is_menu_key(event));
+        self.at = match key {
+            "ArrowRight" | "ArrowDown" if plain => now.map(|at| (at + 1).min(last.unwrap_or(0))),
+            "ArrowLeft" | "ArrowUp" if plain => now.map(|at| at.saturating_sub(1)),
+            "End" if plain => last,
+            "ArrowRight" | "ArrowLeft" | "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown"
+            | "Home" | "End" => None,
+            _ => now,
+        };
         now
     }
 
-    /// A key is let go, and has moved what it moves.
-    pub(super) fn key_up(&mut self, event: &KeyboardEvent, links: usize) {
-        self.settle(event.focus_within, links);
+    /// The key is up: what moves the keyboard now is something else.
+    pub(super) fn key_up(&mut self) {
+        self.next = None;
     }
 
-    /// Notes where the keyboard is after the last key.
-    fn settle(&mut self, within: bool, links: usize) {
-        let arrival = self.arrival.take();
-        if within && !self.within {
-            match arrival {
-                Some(Arrival::AtFirst) => self.at = Some(0),
-                Some(Arrival::AtLast) => self.at = links.checked_sub(1),
-                Some(Arrival::Anywhere) => self.at = None,
-                None => {}
-            }
-        }
-        self.within = within;
+    /// The keyboard comes into the text, `by_key` if a key was the last
+    /// thing pressed, while the list is the `list`th.
+    pub(super) fn came(&mut self, by_key: bool, list: u64) {
+        let led = self.next.take().filter(|(_, through)| *through == list);
+        let back = self.left.take().filter(|_| by_key);
+        self.at = led.map(|(link, _)| link).or(back);
     }
-}
 
-/// Whether `key` moves the keyboard in the list of messages.
-fn moves(key: &str) -> bool {
-    matches!(
-        key,
-        "ArrowRight"
-            | "ArrowLeft"
-            | "ArrowUp"
-            | "ArrowDown"
-            | "PageUp"
-            | "PageDown"
-            | "Home"
-            | "End"
-    )
+    /// The keyboard leaves the text, however it does.
+    pub(super) fn went(&mut self) {
+        self.at = None;
+    }
 }

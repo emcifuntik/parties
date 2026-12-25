@@ -23,9 +23,15 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// How far two edges that are the same may be apart, in pixels: the width
 /// of a letter alone and in a word differ by less.
 const SAME: f32 = 1.0;
+
+/// The most letters that are drawn as one shape, an arrow of `-` and `>` or
+/// a word of an Arabic script.
+const LONGEST_SHAPE: usize = 24;
 
 /// A text as it is laid out.
 pub(super) struct Letters<'a> {
@@ -36,6 +42,8 @@ pub(super) struct Letters<'a> {
     /// The caret before a byte: how far along its row, and the middle of the
     /// row, from the corner of the text.
     pub(super) caret: &'a dyn Fn(usize) -> Option<(f32, f32)>,
+    /// Half as high as a row.
+    pub(super) half_row: f32,
     /// How wide a piece of the text is.
     pub(super) width: &'a dyn Fn(&str) -> f32,
 }
@@ -60,8 +68,6 @@ impl Letters<'_> {
     pub(super) fn link_at(&self, (x, y): (f32, f32)) -> Option<usize> {
         let (row, ends) = self.row_at(y)?;
         let boxes = self.boxes(&ends, row);
-        // Between words that are read from the right, one link may stand
-        // around another. The toolkit gives the press to the first of them.
         self.links.iter().position(|link| {
             // What is drawn as one is the link's it begins in.
             let of_link = || {
@@ -81,40 +87,58 @@ impl Letters<'_> {
     /// toolkit goes through all it has for each.
     fn row_at(&self, y: f32) -> Option<(f32, Vec<End>)> {
         let len = self.text.len();
-        let bytes: Vec<usize> = (0..=len)
-            .filter(|at| self.text.is_char_boundary(*at))
-            .collect();
+        let bytes = self.bounds();
         // Where the toolkit says a byte is that has no caret: at the last.
         let within_a_letter = (0..len).find(|at| !self.text.is_char_boundary(*at));
         let (nowhere, _) = (self.caret)(within_a_letter.unwrap_or(len))?;
 
-        // The row of a byte, or of the next one with a caret.
-        let row_from = |at: usize| {
-            let after = self.text[at..]
-                .char_indices()
-                .map(|(offset, _)| at + offset);
-            after
-                .filter_map(self.caret)
-                .find(|(x, _)| *x != nowhere)
-                .or_else(|| (self.caret)(len))
-                .map_or(f32::INFINITY, |(_, row)| row)
+        // How far down the byte at a place is, by the next one that has a
+        // caret for certain.
+        let down = |place: usize| {
+            let shape = bytes[place..].iter().take(LONGEST_SHAPE);
+            let mut carets = shape.filter_map(|at| (self.caret)(*at));
+            let own = carets.find(|(x, _)| *x != nowhere);
+            let own = own.or_else(|| (self.caret)(bytes[place]));
+            own.map_or(f32::INFINITY, |(_, row)| row)
         };
-        let below = bytes.partition_point(|at| row_from(*at) <= y);
-        let row = [below.checked_sub(1), Some(below)]
-            .into_iter()
-            .flatten()
-            .filter_map(|place| bytes.get(place))
-            .map(|at| row_from(*at))
-            .min_by(|one, other| (one - y).abs().total_cmp(&(other - y).abs()))?;
+        let places: Vec<usize> = (0..bytes.len()).collect();
+        let first = places.partition_point(|place| down(*place) <= y - self.half_row);
+        let past = places.partition_point(|place| down(*place) < y + self.half_row);
         // The first letter of the row begins at the end of the one before.
-        let first = bytes.partition_point(|at| row_from(*at) < row);
-        let past = bytes.partition_point(|at| row_from(*at) <= row);
-        let bytes = &bytes[first.saturating_sub(1)..past.saturating_add(1).min(bytes.len())];
-        Some((row, self.ends(bytes, nowhere)))
+        let of_row = first.saturating_sub(1)..past.saturating_add(1).min(bytes.len());
+        let ends = self.ends(bytes.get(of_row)?, nowhere);
+        // Between two rows it is the lower one.
+        let row = ends
+            .iter()
+            .rev()
+            .map(|end| end.row)
+            .min_by(|one, other| (one - y).abs().total_cmp(&(other - y).abs()))
+            .filter(|row| (row - y).abs() < self.half_row + SAME)?;
+        Some((row, ends))
+    }
+
+    /// Where a letter may begin or end: the bounds of what a reader takes
+    /// for one, however many characters it is made up of, and of the links.
+    fn bounds(&self) -> Vec<usize> {
+        let mut bounds: Vec<usize> = self
+            .text
+            .grapheme_indices(true)
+            .map(|(at, _)| at)
+            .chain(self.links.iter().flat_map(|link| [link.start, link.end]))
+            .chain([self.text.len()])
+            .collect();
+        bounds.sort_unstable();
+        bounds.dedup();
+        bounds
     }
 
     /// Those of `bytes` that have a caret of their own, which the ones the
     /// toolkit places `nowhere` have not.
+    ///
+    /// A letter may well stand there. It makes no difference but at the end
+    /// of a link: anywhere else it is one with the letter before it. So only
+    /// there is anything measured, and nothing twice, however long a text
+    /// goes without a caret.
     fn ends(&self, bytes: &[usize], nowhere: f32) -> Vec<End> {
         let mut ends: Vec<End> = Vec::with_capacity(bytes.len());
         for &byte in bytes {
@@ -124,12 +148,12 @@ impl Letters<'_> {
             let own = x != nowhere
                 || byte == self.text.len()
                 || self.links.iter().any(|link| link.start == byte)
-                // A letter may well stand there: then it is as far from the
-                // one before it as that one is wide.
-                || ends.last().is_some_and(|before| {
-                    let wide = (self.width)(&self.text[before.byte..byte]);
-                    before.row == row && ((x - before.x).abs() - wide).abs() < SAME
-                });
+                || (self.links.iter().any(|link| link.end == byte)
+                    && ends.last().is_some_and(|before| {
+                        // As far from the one before it as that one is wide.
+                        let wide = (self.width)(&self.text[before.byte..byte]);
+                        before.row == row && ((x - before.x).abs() - wide).abs() < SAME
+                    }));
             if own {
                 ends.push(End { byte, x, row });
             }
@@ -190,5 +214,121 @@ impl Letters<'_> {
             }
         }
         boxes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use parties_proto::links::links;
+
+    use super::*;
+
+    const LETTER: f32 = 8.0;
+    const HALF_ROW: f32 = 10.0;
+
+    /// What was asked of the toolkit to find a link.
+    struct Asked {
+        link: Option<usize>,
+        carets: usize,
+        measured: usize,
+    }
+
+    /// `text` with a row for each line and every letter as wide as the
+    /// others, however many characters it is written with.
+    fn press(text: &str, at: (f32, f32)) -> Asked {
+        let mut carets: Vec<Option<(f32, f32)>> = vec![None; text.len() + 1];
+        let (mut x, mut row, mut end) = (0.0, HALF_ROW, (0.0, HALF_ROW));
+        for (byte, letter) in text.grapheme_indices(true) {
+            carets[byte] = Some((x, row));
+            x += LETTER;
+            if letter == "\n" {
+                (x, row) = (0.0, row + 2.0 * HALF_ROW);
+            }
+            end = (x, row);
+        }
+        carets[text.len()] = Some(end);
+        let (asked, measured) = (Cell::new(0), Cell::new(0));
+        let letters = Letters {
+            text,
+            links: &links(text),
+            half_row: HALF_ROW,
+            // One without a caret is where the last is, on the row of the
+            // toolkit's own.
+            caret: &|byte| {
+                asked.set(asked.get() + 1);
+                Some(carets[byte].unwrap_or((end.0, HALF_ROW)))
+            },
+            width: &|piece| {
+                measured.set(measured.get() + piece.len());
+                piece.graphemes(true).count() as f32 * LETTER
+            },
+        };
+        Asked {
+            link: letters.link_at(at),
+            carets: asked.get(),
+            measured: measured.get(),
+        }
+    }
+
+    /// A press asks for no more than the text is long, whatever it is made
+    /// up of. Measured from a letter to every byte behind it, any of these
+    /// with a letter of thousands of characters held the window for seconds.
+    #[test]
+    fn a_press_costs_no_more_than_the_text_is_long() {
+        let address = "https://a.example/1";
+        for piece in [
+            "\u{1f468}\u{200d}",
+            "\u{301}",
+            "\u{1f1fa}\u{1f1e6}",
+            "\u{200b}",
+            "\n",
+            "->",
+            "a ",
+        ] {
+            let many = piece.repeat(3_900 / piece.chars().count());
+            for text in [
+                format!("e{many} {address}"),
+                format!("{address} e{many}"),
+                format!("{address}/e{many}"),
+                format!("{address} e{many}\n{address}"),
+            ] {
+                for at in [(4.0, 5.0), (60.0, 5.0), (4.0, 1_005.0), (60.0, 25.0)] {
+                    let asked = press(&text, at);
+                    let most = 4 * text.len();
+                    assert!(asked.carets < most, "{piece:?}: {}", asked.carets);
+                    assert!(asked.measured < most, "{piece:?}: {}", asked.measured);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_is_found_on_its_own_row_only() {
+        let text = "https://a.b\n\n\nand https://c.d so\n\n\u{200b}";
+        for (at, link) in [
+            ((1.0, 1.0), Some(0)),
+            ((87.0, 19.0), Some(0)),
+            ((89.0, 10.0), None),
+            // The rows with nothing on them.
+            ((1.0, 30.0), None),
+            ((40.0, 50.0), None),
+            ((31.0, 70.0), None),
+            ((33.0, 61.0), Some(1)),
+            ((119.0, 79.0), Some(1)),
+            ((121.0, 70.0), None),
+            ((40.0, 90.0), None),
+        ] {
+            assert_eq!(press(text, at).link, link, "{at:?}");
+        }
+    }
+
+    /// Its end is where the last caret of the text is, one row up.
+    #[test]
+    fn a_link_ends_where_the_text_does_on_another_row() {
+        let text = "https://a.b so\nabcdefghij\u{e9}";
+        assert_eq!(press(text, (87.0, 10.0)).link, Some(0));
+        assert_eq!(press(text, (89.0, 10.0)).link, None);
     }
 }

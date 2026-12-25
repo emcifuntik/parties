@@ -4164,6 +4164,7 @@ dependencies = [
  "swash",
  "tokio",
  "tracing",
+ "unicode-segmentation",
  "wgpu",
  "winit",
 ]

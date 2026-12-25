@@ -55,7 +55,7 @@ use super::{
     channel_list::{MENU_ROW, menu_row},
     control::is_menu_key,
     icon::Icon,
-    link_focus::LinkFocus,
+    link_focus::{Around, LinkFocus},
     link_place::Letters,
     surface::FILL,
     tokens,
@@ -84,21 +84,25 @@ pub(crate) fn message_text(
     model: &ShellModel,
     entry: &Message,
 ) -> (Element, bool) {
-    let found = links(&entry.text);
+    // The two ways to draw a text do not agree on the rows of line breaks at
+    // its end, which only another client leaves there.
+    let text = entry.text.trim_end_matches(['\n', '\r']);
+    let found = links(text);
     if found.is_empty() {
-        let plain = paragraph(TextRole::Body, tokens.text_body, &entry.text)
+        let plain = paragraph(TextRole::Body, tokens.text_body, text)
             .id(text_id(entry.id))
             .selectable(true)
             .selection_color(tokens.accent_line)
             .width(FILL);
         return (plain.into(), false);
     }
+    model.list_is_built();
     let linked = Element::component_keyed::<LinkedText>(
         text_id(entry.id),
         LinkedProps {
             model: model.clone(),
             message: entry.id,
-            text: entry.text.clone(),
+            text: text.to_owned(),
             links: found,
         },
     );
@@ -229,6 +233,7 @@ impl Place {
         let letters = Letters {
             text: &self.props.text,
             links: &self.props.links,
+            half_row: style.font_size * style.line_height / 2.0,
             caret: &|at| {
                 let point = self.letters.caret_point(at).ok()?;
                 Some((point.x, point.y + point.height / 2.0))
@@ -259,14 +264,22 @@ impl Place {
     }
 
     fn key_down(&self, event: &KeyboardEvent) {
-        let link = lock(&self.focus).key_down(event, self.props.links.len());
+        let LinkedProps { model, links, .. } = &self.props;
+        let around = Around {
+            links: links.len(),
+            in_menu: model.menu_of_link_is_open(self.props.message),
+            list: model.list_built(),
+        };
+        let link = lock(&self.focus).key_down(event, around);
         if is_menu_key(event) && event.focus_within {
             self.menu_about(link);
         }
     }
 
-    fn key_up(&self, event: &KeyboardEvent) {
-        lock(&self.focus).key_up(event, self.props.links.len());
+    /// The keyboard comes to one of the links from outside the text.
+    fn came(&self) {
+        let model = &self.props.model;
+        lock(&self.focus).came(model.pressed_by_key(), model.list_built());
     }
 }
 
@@ -286,11 +299,7 @@ fn linked(
             StyledSpan::new(link.clone(), SpanStyle::new().link(address))
         })
         .collect();
-    // The styled text gives the end of the last line a row of its own, which
-    // a paragraph does not. No link goes that far.
-    let shown = props.text.strip_suffix('\n').unwrap_or(&props.text);
-    let shown = shown.strip_suffix('\r').unwrap_or(shown);
-    let text = RichText::new(shown, spans, Vec::new());
+    let text = RichText::new(props.text.as_str(), spans, Vec::new());
     let look = link_look(tokens);
     // A theme of its own, for this one drawing: it says how the editor is
     // drawn, and has no looks for it (a room around the text, a frame).
@@ -313,7 +322,8 @@ fn linked(
 fn only_text(tokens: &Tokens, place: &Place, view: &RichTextEditorView) -> Element {
     let mut style = TextRole::Body.style();
     style.color = tokens.text_body;
-    let (pressed, down, up) = (place.clone(), place.clone(), place.clone());
+    let (pressed, down, came) = (place.clone(), place.clone(), place.clone());
+    let (up, went) = (Arc::clone(&place.focus), Arc::clone(&place.focus));
     view.content()
         // The lines of a message are lines, with no room between them.
         .paragraphs(Signal::new(Vec::new()), ParagraphStyles::new())
@@ -328,7 +338,9 @@ fn only_text(tokens: &Tokens, place: &Place, view: &RichTextEditorView) -> Eleme
         // Before the message, which opens its menu on the menu key.
         .keys_first(true)
         .on_key_down(move |event: KeyboardEvent| down.key_down(&event))
-        .on_key_up(move |event: KeyboardEvent| up.key_up(&event))
+        .on_key_up(move |_: KeyboardEvent| lock(&up).key_up())
+        .on_focus(move || came.came())
+        .on_blur(move || lock(&went).went())
         .into()
 }
 

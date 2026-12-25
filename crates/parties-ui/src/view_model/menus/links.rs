@@ -8,12 +8,18 @@
 //! forgotten with the press. This is the window's own: the command that
 //! opens the menu names the message and no link.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{
+    Mutex, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
 
 use lurq::core::Signal;
 
 use super::super::{ShellModel, set_if_changed};
-use crate::{commands::Command, model::MessageId};
+use crate::{
+    commands::Command,
+    model::{MessageId, Popup},
+};
 
 /// An address, and the message it is in.
 type LinkOf = (MessageId, String);
@@ -24,6 +30,8 @@ pub(super) struct MenuLink {
     pressed: Mutex<Option<LinkOf>>,
     /// The address the menu that is open was asked for on.
     shown: Signal<Option<LinkOf>>,
+    /// Another number each time the list of messages is built.
+    list: AtomicU64,
 }
 
 impl Default for MenuLink {
@@ -31,6 +39,7 @@ impl Default for MenuLink {
         Self {
             pressed: Mutex::new(None),
             shown: Signal::new(None),
+            list: AtomicU64::new(0),
         }
     }
 }
@@ -68,6 +77,26 @@ impl ShellModel {
     pub(crate) fn menu_link(&self, message: MessageId) -> Option<String> {
         let shown = self.inner.presses.link.shown.get();
         shown.and_then(|(of, address)| (of == message).then_some(address))
+    }
+
+    /// Whether the menu of a link of `message` is open.
+    pub(crate) fn menu_of_link_is_open(&self, message: MessageId) -> bool {
+        let of_message =
+            |shown: &Option<LinkOf>| shown.as_ref().is_some_and(|(of, _)| *of == message);
+        self.popup_signal(Popup::MessageMenu).get_untracked()
+            && self.inner.presses.link.shown.with_untracked(of_message)
+    }
+
+    /// The list of messages is built, and with it a text with links.
+    pub(crate) fn list_is_built(&self) {
+        let list = &self.inner.presses.link.list;
+        list.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Which list of messages this is: another number after
+    /// [`Self::list_is_built`].
+    pub(crate) fn list_built(&self) -> u64 {
+        self.inner.presses.link.list.load(Ordering::Relaxed)
     }
 
     /// A link was pressed, or Enter was on it. The press left the keyboard

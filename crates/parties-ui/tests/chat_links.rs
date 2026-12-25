@@ -249,6 +249,8 @@ fn a_text_with_a_link_has_the_rows_of_a_text_without_one() {
         "https://example.org\n".to_owned(),
         "https://example.org\nand on\n".to_owned(),
         "https://example.org\r\n".to_owned(),
+        "https://example.org\n\n\n".to_owned(),
+        "https://example.org\r\n\r\n".to_owned(),
     ] {
         let plain = linked.replace("https", "htpts");
         let mut chat = Chat::new(&[&linked, &plain]);

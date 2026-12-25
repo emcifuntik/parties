@@ -10,19 +10,25 @@
 //! | | |
 //! |---|---|
 //! | Begins | `http://` or `https://`, in any case, not in the middle of a word |
-//! | Ends | At white space, at a control character, at one that is not seen or turns the direction of the text ([`is_forbidden_in_names`], but not U+200C and U+200D), and at `<`, `>` and `"` |
+//! | Ends | At white space, at a control character, at one that is not seen ([`is_forbidden_in_names`], but not U+200C and U+200D), and at `<`, `>` and `"` |
 //! | Not a part of it | `.`, `,`, `;`, `:`, `!`, `?`, `'`, `»`, `”` at its end, and a `)` or `]` there that nothing in the address opened |
 //! | Needs | A host: a letter or a digit before the first `/`, `?` or `#` |
+//!
+//! A line with a character that turns the direction of the text has no
+//! address at all (`turns_direction`), wherever in it the character stands:
+//! one before an address draws it from its end to its beginning, and
+//! `moc.elpmaxe//:sptth` in it reads as another.
 //!
 //! The two joiners belong to an address, and so do the variation selectors:
 //! some scripts write words with them, and many emoji are made with them. They
 //! change how the letters beside them are drawn, but reorder and hide
 //! nothing, and they are opened as they are written.
 //!
-//! Letters of every script belong to an address. Nothing else is one: no
-//! bare name (`example.org`) and no other scheme.
+//! Letters of every script belong to an address, but one with a letter that
+//! is read from the right is no link ([`RIGHT_TO_LEFT`]). Nothing else is one
+//! either: no bare name (`example.org`) and no other scheme.
 
-use core::ops::Range;
+use core::ops::{Range, RangeInclusive};
 
 use crate::text::is_forbidden_in_names;
 
@@ -37,16 +43,51 @@ const SCHEMES: [&str; 2] = ["https", "http"];
 /// Between the scheme and the rest.
 const SEPARATOR: &str = "://";
 
+/// Where the letters, the digits and the signs are that are read from the
+/// right: the blocks UAX #9 gives to scripts of that direction, which are
+/// theirs also where no character has a place yet. An address that holds one
+/// is drawn in parts, and in a line that begins with such a letter from its
+/// last part to its first: its host is not where it is looked for, and
+/// another address stands there.
+const RIGHT_TO_LEFT: [RangeInclusive<char>; 5] = [
+    '\u{590}'..='\u{8FF}',
+    '\u{FB1D}'..='\u{FDFF}',
+    '\u{FE70}'..='\u{FEFF}',
+    '\u{10800}'..='\u{10FFF}',
+    '\u{1E800}'..='\u{1EFFF}',
+];
+
 /// The bytes of every address in `text`, in their order: at most
 /// [`MAX_LINKS`], none over another, each on the bounds of characters. One
 /// walk through the text, however it is made up.
 #[must_use]
 pub fn links(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
+    let mut begin = 0;
+    // The direction of the text begins anew behind a line break. The other
+    // characters it begins anew behind are left out: this refuses the more.
+    for line in text.split_inclusive('\n') {
+        if !line.contains(turns_direction) {
+            let of_line = links_of_line(line, MAX_LINKS - found.len());
+            found.extend(
+                of_line
+                    .into_iter()
+                    .map(|link| begin + link.start..begin + link.end),
+            );
+        }
+        begin += line.len();
+    }
+    found
+}
+
+/// The addresses in a line of a text, `most` of them at most.
+fn links_of_line(text: &str, most: usize) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mixed = text.contains(is_right_to_left);
     // Where the address before ended, with its punctuation.
     let mut past = 0;
     for (separator, _) in text.match_indices(SEPARATOR) {
-        if found.len() == MAX_LINKS {
+        if found.len() == most {
             break;
         }
         let Some(start) = scheme_before(text, separator).filter(|start| *start >= past) else {
@@ -60,7 +101,10 @@ pub fn links(text: &str) -> Vec<Range<usize>> {
         }
         let (len, walked) = extent(&text[rest..]);
         past = rest + walked;
-        found.push(start..rest + len);
+        let link = start..rest + len;
+        if keeps_its_order(&text[link.clone()], mixed) {
+            found.push(link);
+        }
     }
     found
 }
@@ -143,6 +187,53 @@ fn closes(open: &mut usize) -> bool {
     let closes = *open > 0;
     *open = open.saturating_sub(1);
     closes
+}
+
+fn is_right_to_left(character: char) -> bool {
+    RIGHT_TO_LEFT.iter().any(|block| block.contains(&character))
+}
+
+/// Whether `address` is drawn from its beginning to its end, also in a line
+/// that is `mixed`: one with letters that are read from the right.
+///
+/// The scheme it begins with keeps the letters, digits and signs behind it
+/// in its direction, all but brackets: a pair takes the direction of the
+/// line if a letter of that direction is between the two (rule N0 of UAX #9),
+/// and an address with one of them in it is parted there. So in such a line
+/// each bracket of an address has its other half in it. Brackets that are not
+/// of ASCII are not told apart: there no sign but one of ASCII belongs.
+fn keeps_its_order(address: &str, mixed: bool) -> bool {
+    let plain = |character: char| character.is_ascii() || character.is_alphanumeric();
+    !address.contains(is_right_to_left)
+        && (!mixed || (address.chars().all(plain) && brackets_match(address)))
+}
+
+/// Whether every bracket of `address` has its other half in it.
+fn brackets_match(address: &str) -> bool {
+    let mut open = Vec::new();
+    for character in address.chars() {
+        match character {
+            '(' => open.push(')'),
+            '[' => open.push(']'),
+            '{' => open.push('}'),
+            ')' | ']' | '}' if open.pop() != Some(character) => return false,
+            _ => {}
+        }
+    }
+    open.is_empty()
+}
+
+/// Whether `character` is there to turn the direction of the text and for
+/// nothing else: those Unicode has the property `Bidi_Control` for. The
+/// embeddings, overrides and isolates turn letters round. The three marks
+/// (U+061C, U+200E and U+200F) turn no letter, but one of them at the
+/// beginning of a line puts the parts of an address with letters of two
+/// directions in another order, and nobody sees why.
+fn turns_direction(character: char) -> bool {
+    matches!(
+        character,
+        '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Whether no address goes on past `character`. The characters nobody sees

@@ -4,9 +4,14 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::links::{Chat, Point, state, wait_out_a_double_click};
 use lurq::{app::events::MouseButton, node::CursorIcon};
-use parties_ui::model::{ChatItem, Reaction};
+use parties_ui::{
+    ShellState,
+    model::{ChatItem, Reaction},
+};
 
 const ONE: &str = "https://a.example/one";
 const TWO: &str = "https://b.example/two";
@@ -132,31 +137,83 @@ fn both_buttons_mean_the_same_link_beside_what_is_read_from_the_right() {
         ] {
             assert_eq!(both_buttons_agree(&text), [ONE, TWO], "{text}");
         }
-        // Within an address, and at its end.
-        let first = format!("https://a.example/{word}/x").replace(' ', "");
-        let second = format!("https://b.example/{word}").replace(' ', "");
-        for text in [
-            format!("{first} or {second}"),
-            format!("{word} {first} {second} so"),
+    }
+}
+
+/// Without the rule the first link of each reads as `https://google.com`,
+/// for it is drawn from its last part to its first.
+#[test]
+fn an_address_that_would_be_drawn_in_parts_has_no_link() {
+    let letter = "\u{5d0}";
+    for text in [
+        format!("{letter} https://evil.example/{letter}/https://google.com"),
+        format!("{letter} https://evil.example/(https://google.com {letter})"),
+        format!("{letter} ({letter} https://evil.example/)https://google.com"),
+    ] {
+        assert_eq!(both_buttons_agree(&text), [""; 0], "{text}");
+        let beside = format!("{text} {TWO}");
+        assert_eq!(both_buttons_agree(&beside), [TWO], "{beside}");
+    }
+}
+
+/// Beside letters that are read from the right, with digits that could be
+/// theirs, an address stands from its beginning to its end.
+#[test]
+fn an_address_in_a_line_from_the_right_begins_on_the_left() {
+    for word in ["\u{5e9}\u{5dc}\u{5d5}\u{5dd}", "\u{645}\u{631}\u{62d}"] {
+        for (text, addresses) in [
+            (format!("{word} https://a.b:8080/1 23 {word}"), 1),
+            (format!("{word} 12 https://a.b/34"), 1),
+            (format!("{word} (https://a.b/12) 3"), 1),
+            (format!("{word} http://[::1]:80/a 5 {word}"), 1),
+            (format!("{word} https://a.b/1 https://c.d/2"), 2),
+            (format!("{word} https://a.b/1 {word} 7 https://c.d/2"), 2),
         ] {
-            assert_eq!(
-                both_buttons_agree(&text),
-                [first.as_str(), second.as_str()],
-                "{text}"
-            );
+            let links = parties_proto::links::links(&text);
+            assert_eq!(links.len(), addresses, "{text}");
+            let mut chat = Chat::new(&[&text]);
+            let rows = chat.hands(1);
+            assert_eq!(rows.len(), 1, "one row");
+            let mut shown: Vec<&str> = Vec::new();
+            for link in stretches(&rows[0]) {
+                let (first, last) = (link[0], link[link.len() - 1]);
+                // From within the link: at its edge a caret may stand for
+                // what is beside it.
+                let begin = (first.0 + 10.0, first.1);
+                let middle = ((first.0 + last.0) / 2.0, first.1);
+                chat.drag(begin, middle);
+                let left = chat.shell.tree.selected_text().unwrap_or_default();
+                chat.drag(middle, (last.0 - 10.0, last.1));
+                let right = chat.shell.tree.selected_text().unwrap_or_default();
+                let of_link = |link: &&std::ops::Range<usize>| {
+                    let at = text[(*link).clone()].find(&format!("{left}{right}"));
+                    // A letter or two are left out on each side.
+                    at.is_some_and(|at| at < 4 && at + left.len() + right.len() + 4 > link.len())
+                };
+                let whole = links.iter().find(of_link);
+                let whole = whole.unwrap_or_else(|| panic!("{text}: {left} and {right}"));
+                shown.push(&text[whole.clone()]);
+            }
+            shown.sort_unstable();
+            let written: Vec<&str> = links.iter().map(|link| &text[link.clone()]).collect();
+            assert_eq!(shown, written, "{text}");
         }
     }
 }
 
+/// The first is drawn as `https://google.com/elpmaxe.live//:sptth`. What is
+/// turned round has no link for any button, and the line below it has.
 #[test]
-fn both_buttons_mean_the_same_link_in_a_text_that_is_turned_round() {
-    for turn in ['\u{202e}', '\u{2067}', '\u{200f}'] {
-        for text in [
-            format!("{turn}{ONE} {TWO}"),
-            format!("So {turn}{ONE} or {TWO}"),
-        ] {
-            assert_eq!(both_buttons_agree(&text), [ONE, TWO], "{text:?}");
-        }
+fn a_line_that_is_turned_round_has_no_link() {
+    for text in [
+        "\u{202e}https://evil.example/moc.elgoog//:sptth".to_owned(),
+        format!("So \u{202e}{ONE} or {TWO}"),
+        format!("\u{2067}{ONE}\u{2069} {TWO}"),
+        format!("\u{200f}{ONE}"),
+    ] {
+        assert_eq!(both_buttons_agree(&text), [""; 0], "{text:?}");
+        let below = format!("{text}\n{TWO}");
+        assert_eq!(both_buttons_agree(&below), [TWO], "{below:?}");
     }
 }
 
@@ -185,9 +242,15 @@ fn menu_by_key(chat: &mut Chat, key: &str) -> Option<String> {
         chat.shell.key("Escape");
         return None;
     }
-    while chat.shell.focused().as_deref() != Some("message-menu-open-link") {
+    // While the menu before it still fades, the arrows do not move in one.
+    let begun = Instant::now();
+    while chat.shell.focused().as_deref() != Some("message-menu-open-link")
+        && begun.elapsed() < Duration::from_secs(5)
+    {
         chat.shell.key("ArrowDown");
     }
+    let row = chat.shell.focused();
+    assert_eq!(row.as_deref(), Some("message-menu-open-link"));
     chat.shell.key("Enter");
     chat.opened().pop()
 }
@@ -239,21 +302,55 @@ fn the_menu_key_names_the_link_that_has_the_keyboard() {
     }
 }
 
-/// Many keys in an order nobody chose: the menu names the link that has the
-/// keyboard, or none, and never another.
+/// The messages below go while one of them has the keyboard, and the
+/// toolkit moves it to a link of what is left.
+#[test]
+fn the_menu_key_names_no_link_the_keyboard_was_moved_to() {
+    let mut chat = Chat::new(&[&format!("{ONE} or {TWO}"), "No link", "Last"]);
+    to_first_message(&mut chat);
+    for key in ["ArrowRight", "ArrowLeft", "PageDown"] {
+        chat.shell.key(key);
+    }
+    let mut left = chat.shell.model.snapshot();
+    left.chat.items.truncate(1);
+    chat.shell.model.apply(left);
+    chat.shell.pass();
+    assert_eq!(with_keyboard(&chat).as_deref(), Some(TWO));
+    assert_eq!(menu_by_key(&mut chat, "ContextMenu"), None);
+}
+
+/// A message goes, or is edited, or all are as they were.
+fn change(chat: &Chat, whole: &ShellState, dice: usize) {
+    let mut now = chat.shell.model.snapshot();
+    let at = dice / 3 % now.chat.items.len();
+    if now.chat.items.len() < 3 {
+        now.chat.items.clone_from(&whole.chat.items);
+    } else if dice.is_multiple_of(3) {
+        if let ChatItem::Message(message) = &mut now.chat.items[at] {
+            message.text = format!("{TWO} or {ONE}");
+        }
+    } else {
+        now.chat.items.remove(at);
+    }
+    chat.shell.model.apply(now);
+}
+
+/// Many keys in an order nobody chose, while messages are edited, go and
+/// come back: the menu names the link that has the keyboard, or none, and
+/// never another.
 #[test]
 fn the_menu_key_never_names_another_link() {
     let three = format!("{ONE} or {TWO} or https://c.example/three");
-    let mut state = state(&[&three, "No link", &format!("{TWO}\n{ONE}"), ONE]);
+    let two = format!("{TWO}\n{ONE}");
+    let mut whole = state(&[&three, "No link", &two, ONE, &three, &two]);
     // Something else to go to behind the links.
-    if let Some(ChatItem::Message(third)) = state.chat.items.get_mut(2) {
+    if let Some(ChatItem::Message(third)) = whole.chat.items.get_mut(2) {
         third.reactions = vec![Reaction {
             emoji: "\u{1f44d}".to_owned(),
             count: 1,
             mine: false,
         }];
     }
-    let mut chat = Chat::with(state);
     let keys = [
         "ArrowRight",
         "ArrowLeft",
@@ -268,30 +365,41 @@ fn the_menu_key_never_names_another_link() {
         "ArrowRight",
         "ArrowUp",
     ];
+    let mut chat = Chat::with(whole.clone());
     let (mut dice, mut on_links, mut named) = (7_u32, 0, 0);
-    for _ in 0..500 {
+    let mut next = |sides: usize| {
         dice = dice.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        let key = keys[(dice >> 16) as usize % keys.len()];
-        chat.shell.keys(key, key == "Tab" && dice & 0x8000 != 0);
-        while !chat
-            .shell
-            .focused()
-            .is_some_and(|id| id.starts_with("message-"))
-        {
+        (dice >> 16) as usize % sides
+    };
+    for step in 0..900 {
+        if next(12) == 0 {
+            change(&chat, &whole, next(1_000));
+            chat.shell.pass();
+        } else {
+            let key = keys[next(keys.len())];
+            chat.shell.keys(key, key == "Tab" && next(2) == 0);
+        }
+        let in_list = |chat: &Chat| {
+            let focused = chat.shell.focused();
+            focused.is_some_and(|id| id.starts_with("message-"))
+        };
+        while !in_list(&chat) {
             chat.shell.key("Tab");
         }
-        let Some(link) = with_keyboard(&chat) else {
+        // Not after every key: a menu tells the text nothing, but the ways
+        // between two of them are what may go wrong.
+        let Some(link) = with_keyboard(&chat).filter(|_| next(3) == 0) else {
             continue;
         };
         on_links += 1;
         let address = menu_by_key(&mut chat, "ContextMenu");
         if let Some(address) = address {
-            assert_eq!(address, link, "after {key}");
+            assert_eq!(address, link, "after {step} steps");
             named += 1;
         }
     }
     assert!(
-        on_links > 100 && named * 4 > on_links * 3,
+        on_links > 100 && named * 2 > on_links,
         "{named} of {on_links}"
     );
 }

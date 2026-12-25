@@ -72,6 +72,10 @@ qrcode = { version = "0.14", default-features = false }
 # emoji in ten groups and adds to them every year; a table kept by hand
 # would be wrong from the first release on. No features: without serde.
 emojis = "0.9"
+# Where a letter ends that is written with several characters (MIT OR
+# Apache-2.0): what of a text can be under the pointer
+# (`components/link_place.rs`). lurq brings the same crate.
+unicode-segmentation = "1.12"
 # `live`: the client engine. Its sessions, their state and its typed
 # requests are what the window is fed from.
 parties-core = { path = "../parties-core", optional = true }

@@ -358,13 +358,40 @@ An address in a message is text of another person too. The client opens only
 one that begins with `http://` or `https://`, only after a press on it, and
 checks it once more on the way to the browser (`parties_proto::links::is_link`):
 no other scheme, no path of a file and nothing before or after the address
-gets there. What is opened is what the message shows, letter for letter. A
-character that turns the direction of the text or is not seen ends an
-address, so that it cannot be shown as another. The exceptions are the two
+gets there. What is opened is what the message holds, letter for letter.
+
+So that it is not drawn as another address, three things are no link and
+stay text that can be selected and copied.
+
+A line of a message has no links at all if it holds a character that is there
+only to turn the direction of the text (those with the Unicode property
+`Bidi_Control`: U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069),
+wherever in the line it stands and whether or not it is closed. An override
+before an address draws it from its end to its beginning, and
+`https://evil.example/moc.elgoog//:sptth` then begins with
+`https://google.com/`. The three marks turn no letters, but unseen they can
+put the parts of an address in another order. The next line begins anew. A
+person who writes such a character for a good reason loses the click, not the
+address.
+
+An address with a letter, a digit or a sign of a script that is read from the
+right is none (the blocks UAX #9 gives to such scripts). In a line that begins
+with such a letter it is drawn from its last part to its first, and
+`https://google.com/` at its end stands where its host is looked for. One of
+other letters stays a link beside them, for the scheme it begins with keeps
+its parts in order. Browsers copy a path of such letters percent-encoded.
+
+In a line with such a letter, an address is none if it has a bracket whose
+other half is not in it, or a sign that is not of ASCII, which may be a
+bracket too. A pair of brackets takes the direction of what is between the
+two (rule N0 of UAX #9), and one that opens in an address and closes behind a
+letter read from the right parts it as such a letter in it does.
+
+A character that is not seen ends an address. The exceptions are the two
 joiners (U+200C and U+200D) and the variation selectors: words of some
 scripts and many emoji are written with them. They reorder nothing and hide
 nothing beside them, and stand in the address that is opened as they do in
-the one that is shown. The client itself never contacts it.
+the one that is shown. The client itself never contacts an address.
 
 ## 8. Resource limits
 

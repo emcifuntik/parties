@@ -3,7 +3,7 @@
 836 0 apps/parties-desktop/src/facts.rs
 1318 0 apps/parties-desktop/src/hotkeys.rs
 855 0 apps/parties-desktop/src/instance.rs
-1365 0 apps/parties-desktop/src/os/windows/win32.rs
+1286 0 apps/parties-desktop/src/os/windows/win32.rs
 755 0 apps/parties-desktop/src/os/windows/win32/webauthn.rs
 1395 0 apps/parties-desktop/src/shell.rs
 863 0 apps/parties-desktop/tests/wiring.rs
